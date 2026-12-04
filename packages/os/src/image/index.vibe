@@ -48,6 +48,7 @@ export {
   verifySecureCameraSource,
   writeImageCapability,
   writeImageProvisioningOverlay,
+  writeLauncherAccess,
   writeListenerActivation,
   writeProvisioningOverlay,
   writeRoleOverrides,

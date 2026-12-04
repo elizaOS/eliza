@@ -11,6 +11,7 @@ import {
   provisioningComponents,
   writeImageCapability,
   writeImageProvisioningOverlay,
+  writeLauncherAccess,
   writeListenerActivation,
   writeProvisioningOverlay,
 } from "../src/image/provisioning.vibe"
@@ -261,6 +262,33 @@ it.effect.skipIf(skipped !== null)(`Enable the launcher's disabled phone and mes
     const withoutProvider = try k.tree("no-provider", launcher([home(), ...telephony(false, false).slice(0, -1)]))
     const unfit = (provisioningComponents(withoutProvider, PACKAGE, roles) |> map(%, () => "admitted")) catch (error) => error._tag === "ProvisioningNotAdmitted" && error.problem.tag === "RoleHandlerUnfit" ? error.problem.handles : error._tag
     assert.strictEqual(unfit, "MmsAuthority")
+  }
+}, 240_000)
+
+it.effect.skipIf(skipped !== null)(`Give the launcher notification, Do Not Disturb and power-save access at first boot only through a protected listener it declares and the permission it requests${suffix} (spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"; spec/os/image/provisioning.md, "Launcher access names only a notification listener the APK declares once, exported and protected for the system, and Do Not Disturb access only for a launcher that requests it")`, effect () => {
+  provide NodeServices.layer {
+    const k = try kit("image-provisioning-access")
+    if (k === undefined) return
+    const listener = (permission: string) => `    <service android:name=".Listen" android:exported="true" android:permission="${permission}">\n      <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>\n    </service>`
+    const access = { listener: `${PACKAGE}.Listen`, dndAccess: true, powerSaveExempt: true }
+    const fit = try k.tree("access", launcher([home(), listener("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")], ["android.permission.ACCESS_NOTIFICATION_POLICY"]))
+    const output = try k.product("access")
+    const sysconfig = `launcher-access/sysconfig/launcher-access-${PACKAGE}.xml`
+    const config = "launcher-access/overlay/frameworks/base/core/res/res/values/config.xml"
+    assert.deepStrictEqual(try writeLauncherAccess(output, PACKAGE, fit, access), [config, sysconfig])
+    const tree = try readTree(output)
+    assert.include(tree[config] ?? "", `<string name="config_defaultListenerAccessPackages" translatable="false">${PACKAGE}</string>`)
+    assert.include(tree[config] ?? "", `<string name="config_defaultDndAccessPackages" translatable="false">com.android.camera2:${PACKAGE}</string>`)
+    assert.include(tree[sysconfig] ?? "", `<allow-in-power-save package="${PACKAGE}" />`)
+    assert.include(tree["product.mk"] ?? "", "PRODUCT_PACKAGE_OVERLAYS += $(launcher_access_dir)/overlay\n")
+    assert.include(tree["product.mk"] ?? "", `PRODUCT_COPY_FILES += $(launcher_access_dir)/sysconfig/launcher-access-${PACKAGE}.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/launcher-access-${PACKAGE}.xml\n`)
+    const refused = effect (name: string, tree: string, wanted: typeof access) => {
+      const output = try k.product(name)
+      return (writeLauncherAccess(output, PACKAGE, tree, wanted) |> map(%, () => "written")) catch (error) => error._tag === "LauncherAccessNotAdmitted" ? error.problem : error._tag
+    }
+    assert.strictEqual(try refused("gone", fit, { ...access, listener: `${PACKAGE}.Gone` }), "ListenerNotDeclared")
+    assert.strictEqual(try refused("unprotected", try k.tree("unprotected", launcher([home(), listener("android.permission.BIND_JOB_SERVICE")], ["android.permission.ACCESS_NOTIFICATION_POLICY"])), access), "ListenerUnprotected")
+    assert.strictEqual(try refused("no-dnd", try k.tree("no-dnd", launcher([home(), listener("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")])), access), "DndAccessUnrequested")
   }
 }, 240_000)
 

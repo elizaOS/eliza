@@ -1,7 +1,8 @@
 # Image provisioning
 
 What an image sets up for the consumer's launcher before its first boot:
-the default Home, assistant and Autofill offer, the component overrides that
+the default Home, assistant and Autofill offer, the launcher's notification,
+Do Not Disturb and power-save access, the component overrides that
 keep the launcher eligible for the phone and messages roles, the image
 features that image-only surfaces check, power-button voice on a listener
 image, and the system apps that keep the lock screen, alarms and secure
@@ -144,7 +145,8 @@ pure val manifestValues = {
   val autofill = { ...home, name: "p.Fill", kind: ServiceKind, permission: autofillPermission, handles: List(AutofillIntent) }
   val roles = telephonyHandlers.listMap(h => { name: "p.Role", kind: h.kind, exported: h.exported, enabledByDefault: false, permission: h.permission, handles: List(h.handles), marks: h.marks })
   val launcher = List(home, assist, power, autofill)
-  val full = { components: launcher.concat(roles), requestedPermissions: List(allFilesAccessPermission), powerVoiceActivity: "p.Power" }
+  val listen = { ...home, name: "p.Listen", kind: ServiceKind, permission: notificationListenerPermission, handles: List() }
+  val full = { components: launcher.concat(roles).append(listen), requestedPermissions: List(allFilesAccessPermission, dndAccessPermission), powerVoiceActivity: "p.Power" }
   Set(full, { ...full, components: launcher }, { ...full, components: List(home, { ...assist, enabledByDefault: true }, power, autofill) },
     { ...full, components: List(home, home, assist) }, { ...full, components: List({ ...home, exported: false }, assist) },
     { ...full, components: List(home, assist, { ...autofill, permission: "" }) }, { ...full, components: List(home, assist), requestedPermissions: List() },
@@ -175,6 +177,47 @@ pure def lawDeclaredRolesHaveAdmittedHandlers(manifest: LauncherManifest, reques
   match defaults { | ProvisioningAdmitted(d) => (imageRoles(request).contains(AssistantRole) implies d.assistant != NoDefault)
     and (imageRoles(request).contains(DialerRole) implies d.overrides.length() > 0) | _ => true }
 }
+```
+
+## Story: Give my launcher notification, Do Not Disturb and power-save access on first boot
+
+> As a consumer whose launcher is the person's assistant, I want the image to
+> give it notification access, Do Not Disturb access and the battery
+> optimisation exemption before first boot, each one the person can still turn
+> off in Settings, so that the person is never asked for what my image already
+> decided.
+
+### Launcher access names only a notification listener the APK declares once, exported and protected for the system, and Do Not Disturb access only for a launcher that requests it
+
+The listener's package is `config_defaultListenerAccessPackages`, Do Not
+Disturb access `config_defaultDndAccessPackages` beside AOSP's own Camera2,
+and the power-save exemption a product sysconfig `allow-in-power-save` entry,
+which also exempts the launcher's exact alarms. Android applies these
+defaults at first boot; the person can revoke each one. An empty listener
+asks for no notification access. This is written apart from Home, so an image
+gives it whether or not it provisions Home.
+
+```quint
+type LauncherAccess = { listener: str, dndAccess: bool, powerSaveExempt: bool }
+type AccessProblem = ListenerNotDeclared | ListenerUnprotected | DndAccessUnrequested
+type LauncherAccessResult = LauncherAccessAdmitted | LauncherAccessRefused({ problem: AccessProblem })
+pure val notificationListenerPermission = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+pure val dndAccessPermission = "android.permission.ACCESS_NOTIFICATION_POLICY"
+pure def listenersNamed(manifest: LauncherManifest, name: str): List[ManifestComponent] = manifest.components.select(c => c.kind == ServiceKind and c.name == name)
+pure def launcherAccess(manifest: LauncherManifest, access: LauncherAccess): LauncherAccessResult = {
+  val named = listenersNamed(manifest, access.listener)
+  if (access.listener != "" and named.length() != 1) LauncherAccessRefused({ problem: ListenerNotDeclared })
+  else if (access.listener != "" and not(sole(named).exported and sole(named).permission == notificationListenerPermission)) LauncherAccessRefused({ problem: ListenerUnprotected })
+  else if (access.dndAccess and not(manifest.requestedPermissions.includes(dndAccessPermission))) LauncherAccessRefused({ problem: DndAccessUnrequested })
+  else LauncherAccessAdmitted
+}
+pure val accessValues = Set({ listener: "p.Listen", dndAccess: true, powerSaveExempt: true }, { listener: "", dndAccess: false, powerSaveExempt: true },
+  { listener: "p.Home", dndAccess: false, powerSaveExempt: false }, { listener: "p.Gone", dndAccess: true, powerSaveExempt: true })
+pure def lawAccessNamesOnlyAProtectedDeclaredListener(manifest: LauncherManifest, access: LauncherAccess): bool =
+  launcherAccess(manifest, access) == LauncherAccessAdmitted implies
+    ((access.listener != "" implies listenersNamed(manifest, access.listener).length() == 1
+      and listenersNamed(manifest, access.listener).every(c => c.exported and c.permission == notificationListenerPermission))
+      and (access.dndAccess implies manifest.requestedPermissions.includes(dndAccessPermission)))
 ```
 
 ## Story: Keep image-only features honest
