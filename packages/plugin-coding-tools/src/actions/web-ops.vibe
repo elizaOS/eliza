@@ -310,19 +310,18 @@ export function createWebFetchAction(reader: WebFetchReader = guardedHttpsFetch)
       const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
       const extractPath = readStringParam(options, "extract")
       let rendered = fetched.text
-      if (mime === "application/json" || mime.endsWith("+json")) {
-        if (extractPath) {
-          try {
-            const parsed = JSON.parse(fetched.text)
-            const extracted = resolveJsonPath(parsed, extractPath)
-            if (extracted === undefined) {
-              return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
-            }
-            rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
-          } catch {
-            return failureToActionResult({ reason: "invalid_param", message: "response body is not valid JSON" })
-          }
+      if (extractPath) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(fetched.text)
+        } catch {
+          return failureToActionResult({ reason: "invalid_param", message: "extract requires a JSON response" })
         }
+        const extracted = resolveJsonPath(parsed, extractPath)
+        if (extracted === undefined) {
+          return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
+        }
+        rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
       } else if (mime.includes("html")) {
         rendered = htmlToReadableText(fetched.text)
       }
