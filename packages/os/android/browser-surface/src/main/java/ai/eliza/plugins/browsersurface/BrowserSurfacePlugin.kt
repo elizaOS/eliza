@@ -2902,6 +2902,16 @@ internal class OccludingSurfaceLayout(
     fun pageOwns(x: Float, y: Float): Boolean =
         hostRectsReceived && pageOwnsPoint(x, y, width, height, outerClip, occlusions)
 
+    fun ownsVisibleBounds(bounds: Rect): Boolean =
+        layer == SurfaceLayer.BELOW_HOST && !bounds.isEmpty &&
+            pageOwns(bounds.left.toFloat(), bounds.top.toFloat()) &&
+            pageOwns(bounds.right - 0.5f, bounds.top.toFloat()) &&
+            pageOwns(bounds.left.toFloat(), bounds.bottom - 0.5f) &&
+            pageOwns(bounds.right - 0.5f, bounds.bottom - 0.5f) &&
+            occlusions.none { clip ->
+                bounds.left < clip.right && bounds.right > clip.left && bounds.top < clip.bottom && bounds.bottom > clip.top
+            }
+
     override fun dispatchDraw(canvas: Canvas) {
         if (layer == SurfaceLayer.BELOW_HOST) {
             val clip = outerClip ?: return super.dispatchDraw(canvas)

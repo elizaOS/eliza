@@ -1,5 +1,6 @@
 // spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
-import { labelMatch, screenLabelUnits, screenRun, screenValueUnits, type ScreenRun } from "../../../gen/agent__deviceActions__operations.effect.vibe"
+import { labelMatch, screenControlSupportsAction, screenLabelUnits, screenRun, screenValueUnits, type ScreenRun } from "../../../gen/agent__deviceActions__operations.effect.vibe"
+import type { ScreenControl } from "../../conversation/turn-context.schema.vibe"
 import { withoutResult } from "./device.schema.vibe"
 import type { FamilySchemas } from "./family.vibe"
 
@@ -38,11 +39,18 @@ function asListed<C extends { readonly label: string; readonly role: string }>(c
   return named === undefined || ofRole.length === 0 || literal ? { controls, label } : { controls: ofRole, label: named }
 }
 
-export function chooseScreenControl<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
+type ControlForAction = Pick<ScreenControl, "opensOptions"> & { readonly role: string }
+
+export function screenControlSupports(control: ControlForAction, action: "press" | "fill"): boolean {
+  const kind = control.role === "field" ? (control.opensOptions === true ? "ChoiceControl" : "FillOnlyControl") : "PressOnlyControl"
+  return screenControlSupportsAction(kind, action === "press")
+}
+
+export function chooseScreenControl<C extends ControlForAction & { readonly label: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
   const listed = asListed(controls, label)
   const wanted = spaced(listed.label)
   const lower = folded(listed.label)
-  const reachable = listed.controls.filter(({ role }) => (role === "field") === fill)
+  const reachable = listed.controls.filter((control) => screenControlSupports(control, fill ? "fill" : "press"))
   const exact = reachable.filter((control) => spaced(control.label) === wanted)
   const sameLetters = reachable.filter((control) => folded(control.label) === lower)
   const beginnings = reachable.filter((control) => folded(control.label).startsWith(lower))

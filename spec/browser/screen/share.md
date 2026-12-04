@@ -168,6 +168,9 @@ already shown that its
 address is an HTTPS one, so it leaves without a secure mark; a private
 tab's failed page is not offered another browser.
 
+Android shows its browser chooser even when one browser is eligible. The
+chosen browser receives the address after the owner picks it.
+
 ```quint
 pure def leavesFailed(s: Share, kind: Kind): bool = s.stranded and kind == Normal
 
