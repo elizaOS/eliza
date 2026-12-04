@@ -631,6 +631,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
   const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
   const cancelByTaskRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId } }))
+  const cancelledLabel = tasks.getTask(taskId)!.sessions[0]!.label
   const historyAfterCancelRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
   const acpBlocked = new AcpService(undefined, { transport: new FakeAcpTransport() })
   acpBlocked.setDiskBackpressure(true)
@@ -741,7 +742,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(archiveRes.success, true)
     assert.strictEqual(reopenRes.success, true)
     assert.strictEqual(stopRes.success, true)
-    assert.ok((historyAfterCancelRes.text ?? "").includes(`${spawnedLabel}:cancelled`))
+    assert.ok((historyAfterCancelRes.text ?? "").includes(`${cancelledLabel}:cancelled`))
     assert.strictEqual((historyAfterCancelRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
     assert.strictEqual(looksLikePersonalLifeOpsTask("create a task to buy groceries"), true)
     assert.strictEqual(pAvail1.text, pAvail2.text)
