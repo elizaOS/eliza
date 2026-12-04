@@ -2,6 +2,8 @@
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, Service, UUID } from "@elizaos/core"
 import {
+  DEFAULT_OUTPUT_MAX_BYTES,
+  DEFAULT_OUTPUT_MAX_LINES,
   FILE_STATE_SERVICE,
   FileStateService,
   SANDBOX_SERVICE,
@@ -78,9 +80,12 @@ it.effect('lsHandler reports how many entries a truncated listing shows (spec/co
       const listed = await lsHandler(runtime, message, undefined, { path: manyDir })
       assert.strictEqual(listed.success, true)
       assert.strictEqual((listed.data as Record<string, unknown>).truncated, true)
-      assert.match(listed.text ?? "", /\[Showing 299\/350 entries\]/)
+      assert.match(listed.text ?? "", /\[Showing 298\/350 entries\]/)
+      assert.strictEqual((listed.text ?? "").split("\n").length <= DEFAULT_OUTPUT_MAX_LINES, true)
+      assert.strictEqual(new TextEncoder().encode(listed.text ?? "").byteLength <= DEFAULT_OUTPUT_MAX_BYTES, true)
       assert.strictEqual((listed.text ?? "").includes("f-000.txt"), true)
-      assert.strictEqual((listed.text ?? "").includes("f-298.txt"), true)
+      assert.strictEqual((listed.text ?? "").includes("f-297.txt"), true)
+      assert.strictEqual((listed.text ?? "").includes("f-298.txt"), false)
       assert.strictEqual((listed.text ?? "").includes("f-299.txt"), false)
 
       const small = await lsHandler(runtime, message, undefined, { path: smallDir })
