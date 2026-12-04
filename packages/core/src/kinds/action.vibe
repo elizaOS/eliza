@@ -62,7 +62,7 @@ export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["ef
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string })
 
-export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain">
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain" | "transcriptVisibility">
 
 export type Asked = { readonly asked: string } & Pick<ActionResult, "data" | "userFacingText" | "values">
 
@@ -74,6 +74,7 @@ export interface ActionTools<By> {
   readonly callback: HandlerCallback | undefined
   readonly purpose: HandlerOptions["executionPurpose"]
   readonly signal: AbortSignal | undefined
+  readonly earlier: readonly ActionResult[]
 }
 
 export type Bounds = Pick<ActionParameterSchema, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern">
@@ -185,6 +186,12 @@ function parametersOf(variants: readonly Variant[], describe: Readonly<Record<st
   ]
 }
 
+function earlierIn(options: unknown): readonly ActionResult[] {
+  if (typeof options !== "object" || options === null || !("actionContext" in options)) return []
+  const context: unknown = options.actionContext
+  return typeof context === "object" && context !== null && "previousResults" in context && Array.isArray(context.previousResults) ? context.previousResults as ActionResult[] : []
+}
+
 function parametersIn(options: unknown): Record<string, unknown> {
   if (typeof options !== "object" || options === null) return {}
   const record = options as Record<string, unknown>
@@ -201,7 +208,7 @@ function raw(variant: Variant, params: Record<string, unknown>): unknown {
   }
 }
 
-function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain"> = {}): ActionResult {
+function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResult {
   return { ...told, success: false, text, error: text }
 }
 
@@ -259,7 +266,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
       const purpose = options?.executionPurpose === "scheduled-communications-recap" ? "scheduled-communications-recap" : undefined
       const signal = options?.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
-      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, purpose, signal })
+      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, purpose, signal, earlier: earlierIn(options) })
       if ("refused" in done) {
         const { refused, ...told } = done
         return refusal(refused, told)
@@ -270,7 +277,11 @@ export function defineAction<B extends ActionBound, By = undefined>(
       }
       const { filed, ...handled } = done
       const { resourceId = instance.name, resourceVersion, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string } = handled
-      return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion)) }
+      return {
+        ...result,
+        success: true,
+        ...(instance.effects.length === 0 ? {} : { effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion)) }),
+      }
     },
   }
 }
