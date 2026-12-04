@@ -678,7 +678,7 @@ function makefileTargets(text: string, directory: string): string[] {
   return targets
 }
 
-effect function consumerMakefiles(output: string, d: ProductDescriptor, product: string) {
+effect function consumerMakefiles(output: string, d: ProductDescriptor, product: string, featureProduct: string | undefined) {
   const path = try Path.Path
   const prefix = `vendor/${d.vendorDirectory}/`
   const seed = `${prefix}${d.productName}.mk`
@@ -686,11 +686,16 @@ effect function consumerMakefiles(output: string, d: ProductDescriptor, product:
   const owned = (place: string): boolean => place.startsWith(prefix) && ours.has(place.slice(prefix.length).split("/")[0] ?? "")
   const makefiles: string[] = []
   const seen = new Set<string>([seed])
-  const pending: { place: string; directory: string; text: string }[] = [{ place: seed, directory: prefix.slice(0, -1), text: product }]
+  const pending: { place: string; directory: string; text: string; counted: boolean }[] = [{ place: seed, directory: prefix.slice(0, -1), text: product, counted: false }]
+  if (featureProduct !== undefined) {
+    const place = `${prefix}${FEATURE_DIRECTORY}/product.mk`
+    seen.add(place)
+    pending.push({ place, directory: `${prefix}${FEATURE_DIRECTORY}`, text: featureProduct, counted: false })
+  }
   for (let index = 0; index < pending.length; index++) {
     const current = pending[index]
     if (current === undefined) break
-    if (current.place !== seed) makefiles.push(current.text)
+    if (current.counted) makefiles.push(current.text)
     for (const target of makefileTargets(current.text, current.directory)) {
       if (seen.has(target) || !target.startsWith(prefix) || owned(target)) continue
       seen.add(target)
@@ -698,7 +703,7 @@ effect function consumerMakefiles(output: string, d: ProductDescriptor, product:
       if (relative === "") continue
       const bytes = readBytes(path.join(output, ...relative.split("/"))) catch (): Uint8Array | undefined => undefined
       if (bytes === undefined) continue
-      pending.push({ place: target, directory: target.slice(0, target.lastIndexOf("/")), text: textOf(bytes) })
+      pending.push({ place: target, directory: target.slice(0, target.lastIndexOf("/")), text: textOf(bytes), counted: true })
     }
   }
   if (makefiles.length === 0) throw new ProductInputUnreadable({ place: output, message: "No staged launcher makefile; stage the launcher into this overlay first" })
@@ -749,14 +754,14 @@ export effect function composeProduct(request: ComposeRequest) {
   if (request.purpose === "Production" && staged.call.stagingMode !== "StageProduction")
     throw new ProductRefused({ product: d.productName, problems: ["LauncherDiffers"], message: `${d.productName} needs a production launcher staging record` })
   const launcher = staged.call.descriptor
-  const consumer = try consumerMakefiles(request.output, d, productMakefile(d, { bootAnimation: false, clock: false, features: request.contribution !== undefined }))
+  const featureProduct = features.find((file) => file.path === "product.mk")
+  const consumer = try consumerMakefiles(request.output, d, productMakefile(d, { bootAnimation: false, clock: false, features: request.contribution !== undefined }), featureProduct === undefined ? undefined : textOf(featureProduct.bytes))
   const boot = try readBootAnimation(request.bootAnimation ?? { kind: "stock" })
   const updater = d.systemUpdater ? try readSourceTree(path.join(aosp, "system-updater")) : []
   const firstRun = d.firstRun ? try readSourceTree(path.join(aosp, "first-run")) : []
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
   const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
-  const featureProduct = features.find((file) => file.path === "product.mk")
   for (const file of features)
     if (file.path !== "product.mk" && file.path.endsWith(".mk") && clockLines(textOf(file.bytes)) > 0)
       throw new ProductInputUnreadable({ place: file.path, message: "Declare DeskClock in the product contribution's inherited product.mk" })
