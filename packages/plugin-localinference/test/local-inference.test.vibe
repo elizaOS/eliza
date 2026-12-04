@@ -19,7 +19,7 @@ import {
   speechLimitChanged, speechRouting, type SpeechFailure, type SpeechRoute,
 } from "@elizaos/plugin-local-inference-client"
 import { decodeWav, encodeWav } from "../src/wav.ts"
-import { generated, misuseCompiled, repoText } from "./support/endpoints.ts"
+import { generated, misuseCompiled, repoText } from "./support/endpoints.vibe"
 import { digestOf, hub } from "./support/hub.ts"
 
 const textWeights = "chat model text weights"
@@ -194,6 +194,12 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     assert.strictEqual(removed?.status, 200)
     assert.isFalse(try fs.exists(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf")))
     assert.deepStrictEqual((try unreadable.view()).models[1], { name: "bge-small-en-v1.5", role: "embedding", install: "absent", evalsPassed: false, active: false, slots: [] })
+    published.stall("https://hub.test/bge-small-en-v1.5-f16.gguf")
+    assert.strictEqual((try call(routes, "POST", "/api/local-inference/downloads", { body: { modelId: "bge-small-en-v1.5" } }))?.status, 202)
+    assert.strictEqual((try unreadable.view()).models[1].install, "downloading")
+    assert.deepStrictEqual(try call(routes, "DELETE", "/api/local-inference/downloads/{modelId}", { parameters: { modelId: "bge-small-en-v1.5" } }), { status: 200, body: try unreadable.view() })
+    assert.strictEqual((try unreadable.view()).models[1].install, "absent")
+    published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", embeddingWeights)
     assert.deepStrictEqual(try call(routes, "POST", "/api/asr/local-inference/end-of-turn", { body: { transcript: " Water the plants. " } }), { status: 200, body: { available: true, complete: true, probability: 0.9 } })
     try unreadable.close()
 
@@ -415,24 +421,26 @@ it.effect('Serve each route the models spec declares, the two it leaves to hand-
 })
 
 it.effect('Refuse a route that names no step, a read that sends one, a sender on a machine with none and a path two routes share, and compile no route built against its declaration (spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more")', effect () => {
-  const kind = try promise(() => repoText("vibestack/std/kinds/endpoint.md"))
-  const [drives, admitted, distinct] = ["A POST, PUT, PATCH or DELETE drives a step of its machine, and a GET drives none", "An endpoint's sender is one its step's guard admits, or none where it is a GET or its machine names no sender", "No two endpoints of the project share a method and a path"]
-  const breaking = (spec: string, name: string, rule: string, heading: string, found: string, among = "") =>
-    `spec/localInference/models.md:${spec.split("\n").findIndex((line) => line.includes(`pure val ${name}: `)) + 1}: ${name} breaks ${rule}${among}, "${heading}" (std/kinds/endpoint.md:${kind.split("\n").findIndex((line) => line === `### ${heading}`) + 1}): ${found}`
-  const mistaken = try promise(() => generated((spec) => spec
-    .replace(`does: "startDownload"`, `does: "startDownlod"`)
-    .replace(`path: "/api/local-inference/models", does: ""`, `path: "/api/local-inference/models", does: "startDownload"`)
-    .replace(`does: "activateModel", as: ""`, `does: "activateModel", as: "Owner"`)))
-  assert.strictEqual(mistaken.status, 1, mistaken.said)
-  assert.includeMembers(mistaken.said.split("\n"), [
-    breaking(mistaken.spec, "downloadRoute", "wfDrives", drives, `"startDownlod"`),
-    breaking(mistaken.spec, "modelsRoute", "wfDrives", drives, `"startDownload"`),
-    breaking(mistaken.spec, "activateRoute", "wfSenderAdmitted", admitted, `("activateModel", "Owner")`),
-  ], mistaken.said)
-  const shared = try promise(() => generated((spec) => spec.replace(`path: "/api/local-inference/assignments/repair"`, `path: "/api/local-inference/downloads"`)))
-  assert.strictEqual(shared.status, 1, shared.said)
-  assert.includeMembers(shared.said.split("\n"), ["downloadRoute", "repairRoute"].map((name) =>
-    breaking(shared.spec, name, "wfAllDistinct", distinct, `"/api/local-inference/downloads"`, " beside the project's other Endpoints")), shared.said)
-  const { refused, misuses, said } = try promise(() => misuseCompiled())
-  assert.deepStrictEqual([misuses.length, refused], [7, misuses], said)
+  provide NodeServices.layer {
+    const kind = try repoText("vibestack/std/kinds/endpoint.md")
+    const [drives, admitted, distinct] = ["A POST, PUT, PATCH or DELETE drives a step of its machine, and a GET drives none", "An endpoint's sender is one its step's guard admits, or none where it is a GET or its machine names no sender", "No two endpoints of the project share a method and a path"]
+    const breaking = (spec: string, name: string, rule: string, heading: string, found: string, among = "") =>
+      `spec/localInference/models.md:${spec.split("\n").findIndex((line) => line.includes(`pure val ${name}: `)) + 1}: ${name} breaks ${rule}${among}, "${heading}" (std/kinds/endpoint.md:${kind.split("\n").findIndex((line) => line === `### ${heading}`) + 1}): ${found}`
+    const mistaken = try generated((spec) => spec
+      .replace(`does: "startDownload"`, `does: "startDownlod"`)
+      .replace(`path: "/api/local-inference/models", does: ""`, `path: "/api/local-inference/models", does: "startDownload"`)
+      .replace(`does: "activateModel", as: ""`, `does: "activateModel", as: "Owner"`))
+    assert.strictEqual(mistaken.status, 1, mistaken.said)
+    assert.includeMembers(mistaken.said.split("\n"), [
+      breaking(mistaken.spec, "downloadRoute", "wfDrives", drives, `"startDownlod"`),
+      breaking(mistaken.spec, "modelsRoute", "wfDrives", drives, `"startDownload"`),
+      breaking(mistaken.spec, "activateRoute", "wfSenderAdmitted", admitted, `("activateModel", "Owner")`),
+    ], mistaken.said)
+    const shared = try generated((spec) => spec.replace(`path: "/api/local-inference/assignments/repair"`, `path: "/api/local-inference/downloads"`))
+    assert.strictEqual(shared.status, 1, shared.said)
+    assert.includeMembers(shared.said.split("\n"), ["downloadRoute", "repairRoute"].map((name) =>
+      breaking(shared.spec, name, "wfAllDistinct", distinct, `"/api/local-inference/downloads"`, " beside the project's other Endpoints")), shared.said)
+    const { refused, misuses, said } = try misuseCompiled()
+    assert.deepStrictEqual([misuses.length, refused], [9, misuses], said)
+  }
 }, 600_000)

@@ -375,12 +375,13 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       fibers.set(id, fiber)
       return started
     },
-    cancelDownload: (id) => lock.withPermits(1)(effect {
-      const cancelled = try changed({ type: "cancelDownload", modelId: id })
-      const fiber = fibers.get(id)
-      if (fiber !== undefined) try Fiber.interrupt(fiber)
-      return cancelled
-    }),
+    effect cancelDownload(id) {
+      const held = try lock.withPermits(1)(effect {
+        return { cancelled: try changed({ type: "cancelDownload", modelId: id }), fiber: fibers.get(id) }
+      })
+      if (held.fiber !== undefined) try Fiber.interrupt(held.fiber)
+      return held.cancelled
+    },
     effect assign(slot, id) {
       try change(id === undefined ? { type: "clearAssignment", slot } : { type: "assignModel", slot, modelId: id })
     },

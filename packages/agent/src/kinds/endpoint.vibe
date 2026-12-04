@@ -37,17 +37,24 @@ function refusal(refused: EndpointRefused): Answer {
   return { status: refused.status, body: { error: refused.code } }
 }
 
+function declares(declared: readonly EndpointInstance[], instance: EndpointInstance): boolean {
+  return declared.some((entry) => entry.method === instance.method && entry.path === instance.path && entry.does === instance.does && entry.as === instance.as)
+}
+
 function answered(work: object!EndpointRefused, status: number, signal: AbortSignal): Promise<Answer> {
   return runPromise(Effect.catch(map(work, (body): Answer => ({ status, body })), (refused) => succeed(refusal(refused))), { signal })
 }
 
-export function localRead(bound: { readonly instance: EndpointInstance & { readonly method: "Get" } }, shell: ReadShell): LocalRoute {
+export function localRead<D extends readonly EndpointInstance[], B extends { readonly instance: D[number] & { readonly method: "Get" } }>(declared: D, bound: B, shell: ReadShell): LocalRoute {
+  const instance: EndpointInstance = bound.instance
+  const served = declares(declared, instance)
   const { read, ...limits } = shell
-  return { ...limits, method: "GET", path: bound.instance.path, handler: (input) => answered(read(input), 200, input.signal) }
+  return { ...limits, method: "GET", path: instance.path, handler: (input) => answered(served ? read(input) : Effect.die(`GET ${instance.path} is not an Endpoint its spec declares`), 200, input.signal) }
 }
 
-export function localRoute<B extends { readonly instance: EndpointInstance & { readonly method: "Post" | "Put" | "Patch" | "Delete"; readonly as: "" } }>(bound: B, shell: WriteShell<B>): LocalRoute {
+export function localRoute<D extends readonly EndpointInstance[], B extends { readonly instance: D[number] & { readonly method: "Post" | "Put" | "Patch" | "Delete"; readonly as: "" } }>(declared: D, bound: B, shell: WriteShell<B>): LocalRoute {
   const instance: EndpointInstance = bound.instance
+  const served = declares(declared, instance)
   const { handle, status = 200, ...limits } = shell
-  return { ...limits, method: methods[instance.method], path: instance.path, handler: (input) => answered(map(handle(input), (handled) => handled.done), status, input.signal) }
+  return { ...limits, method: methods[instance.method], path: instance.path, handler: (input) => answered(served ? map(handle(input), (handled) => handled.done) : Effect.die(`${methods[instance.method]} ${instance.path} is not an Endpoint its spec declares`), status, input.signal) }
 }

@@ -1,6 +1,6 @@
 // spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
 import { EndpointRefused, localRead, localRoute, type LocalRoute } from "@elizaos/agent-host"
-import { activateRoute, cancelDownloadRoute, deactivateRoute, downloadRoute, modelsRoute, repairRoute, uninstallRoute } from "../gen/localInference__models.effect.vibe"
+import { activateRoute, cancelDownloadRoute, deactivateRoute, downloadRoute, instances, modelsRoute, repairRoute, uninstallRoute } from "../gen/localInference__models.effect.vibe"
 import { modelNamed, type Catalog } from "./catalog.vibe"
 import type { InferenceEngine } from "./engine.vibe"
 import { slotNamed, type LocalModelsApi } from "./models.vibe"
@@ -35,8 +35,8 @@ effect function modelIn(name: string | undefined, catalog: Catalog) {
 
 export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEngine.Shape): readonly LocalRoute[] {
   return [
-    localRead(modelsRoute, { read: () => models.view() }),
-    localRoute(downloadRoute, {
+    localRead(instances.Endpoint, modelsRoute, { read: () => models.view() }),
+    localRoute(instances.Endpoint, downloadRoute, {
       maxBodyBytes: 4096, status: 202,
       handle: effect (input) => {
         const model = try modelIn(chosenName(input.body), models.catalog)
@@ -44,7 +44,7 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
         return { done: try models.view(), filed: downloadRoute.receipt("answered", started) }
       },
     }),
-    localRoute(cancelDownloadRoute, {
+    localRoute(instances.Endpoint, cancelDownloadRoute, {
       handle: effect (input) => {
         const model = try modelIn(input.parameters.get("modelId"), models.catalog)
         const cancelled = try refusing(models.cancelDownload(model.id))
@@ -68,13 +68,13 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
         }, { signal })
       },
     },
-    localRoute(repairRoute, {
+    localRoute(instances.Endpoint, repairRoute, {
       handle: effect () => {
         const repaired = try refusing(models.repairAssignments())
         return { done: try models.view(), filed: repairRoute.receipt("answered", repaired) }
       },
     }),
-    localRoute(activateRoute, {
+    localRoute(instances.Endpoint, activateRoute, {
       maxBodyBytes: 4096, status: 202,
       handle: effect (input) => {
         const model = try modelIn(chosenName(input.body), models.catalog)
@@ -82,13 +82,13 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
         return { done: try models.view(), filed: activateRoute.receipt("answered", activated) }
       },
     }),
-    localRoute(deactivateRoute, {
+    localRoute(instances.Endpoint, deactivateRoute, {
       handle: effect () => {
         const deactivated = try refusing(models.deactivate())
         return { done: try models.view(), filed: deactivateRoute.receipt("answered", deactivated) }
       },
     }),
-    localRoute(uninstallRoute, {
+    localRoute(instances.Endpoint, uninstallRoute, {
       handle: effect (input) => {
         const model = try modelIn(input.parameters.get("modelId"), models.catalog)
         const removed = try refusing(models.uninstall(model.id))
