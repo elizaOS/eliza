@@ -553,6 +553,13 @@ fails or is cancelled ends optional fields for that connection: nothing is
 learned under it again. Ending the connection discards what it learned; a
 new verified connection starts unlearned.
 
+The screen's `opensOptions` control marker goes only to a compared process
+whose authenticated status for the turn advertises `screenChoiceFields`
+as `true`. A process that accepts the ordinary screen format without
+advertising the marker receives the entire ordinary screen with only
+`opensOptions` omitted. A client can use that advertisement only while
+the turn is routed to the process that supplied it.
+
 ```quint
 type PeerSupport = NotLearned | SamePeer({ instance: str }) | OrdinaryOnly
 type StatusRead = Read({ instance: str }) | NoInstance | ReadFailed
@@ -566,6 +573,8 @@ pure def sendsOptionalFields(support: PeerSupport, read: StatusRead): bool = {
   val compared = comparePeer(support, read)
   match compared { | SamePeer(_) => true | _ => false }
 }
+pure def sendsScreenChoiceFields(optionalFields: bool, advertised: bool): bool =
+  optionalFields and advertised
 pure val readValues = Set(Read({ instance: "instance1" }), Read({ instance: "instance2" }), NoInstance, ReadFailed)
 pure val supportValues = Set(NotLearned, SamePeer({ instance: "instance1" }), OrdinaryOnly)
 pure val firstValues = readValues

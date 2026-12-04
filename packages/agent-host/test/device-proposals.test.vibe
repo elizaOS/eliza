@@ -103,7 +103,7 @@ module node {
       const already = new Set((await proposals(client)).map(({ id }) => id))
       const observation = { view: "clock", revision: index + 1, sensitive: false }
       const screen = { view: observation.view, revision: observation.revision, controls, text: "Alarm editor", truncated: false }
-      const metadata = encodeTurnContext({ observation, screen }, { optionalFields: true })
+      const metadata = encodeTurnContext({ observation, screen }, { optionalFields: true, screenChoiceFields: true })
       cloud.script(toolCalls("", { name: proposeTool, arguments: { operation } }), text(reply))
       const turn = await client.call("POST", path, { text: words, metadata })
       const prompt = JSON.stringify(completions(cloud)[read]?.messages?.filter(({ role }) => role === "user").at(-1)?.content ?? "")

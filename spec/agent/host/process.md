@@ -176,10 +176,13 @@ pure def alwaysHealthyMeansServing(s: AgentProcess): bool = healthy(s) implies
 ### Status says running only when health says ready, and the agent can respond only with a text backend and an unblocked account
 
 `GET /api/status` (Root) answers `{state, canRespond, blocked,
-lastCloudFailure?, serverInstanceId, backend, embeddings, requestBodyLimit}`:
+lastCloudFailure?, serverInstanceId, backend, embeddings, requestBodyLimit,
+screenChoiceFields}`:
 `state` is `starting`, `running` or `stopping`, read from core's lifecycle;
-`blocked` and `lastCloudFailure` are the binding's. `GET /api/agents` lists
-exactly the one agent, `running` exactly when status says so.
+`blocked` and `lastCloudFailure` are the binding's. `screenChoiceFields` is
+`true` when this process accepts the `opensOptions` screen control marker.
+`GET /api/agents` lists exactly the one agent, `running` exactly when status
+says so.
 
 ```quint
 import binding as B from "../models/binding"
