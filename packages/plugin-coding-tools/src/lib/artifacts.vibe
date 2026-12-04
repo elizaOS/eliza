@@ -1,4 +1,5 @@
 // spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
+import { truncateWellFormed } from "@elizaos/core"
 import { canCreateArtifact, canReadArtifactPage, createArtifact, initial as initialShellSession, readArtifactPage } from "../../gen/codingTools__shellSession.effect.vibe"
 import { newUuid, sha256Hex } from "./security.vibe"
 
@@ -232,7 +233,7 @@ export async function readShellOutputArtifactPage(options: {
       readArtifactPage(withArt, specOffset, limit)
     }
   }
-  const content = raw.slice(offset, offset + limit)
+  const content = truncateWellFormed(raw.slice(offset), limit)
   const nextOffset = offset + content.length
   return {
     ok: true,
