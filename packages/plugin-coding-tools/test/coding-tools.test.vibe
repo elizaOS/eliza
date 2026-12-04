@@ -833,6 +833,9 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const fileTool = try Effect.try(() => actionToTool(fileAction))
       const editItems = (editTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
       const fileEditItems = (fileTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
+      const exactTail = truncateTail(Array.from({ length: 300 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overTail = truncateTail(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overHead = truncateHead(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
 
       try check(() => {
         assert.deepEqual(Object.keys(editItems?.properties ?? {}).sort(), ["new_string", "old_string", "replace_all"])
@@ -907,6 +910,9 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
+        assert.deepEqual([exactTail.truncated, exactTail.totalLines, exactTail.shownLines, exactTail.startLine, exactTail.endLine], [false, 300, 300, 1, 300])
+        assert.deepEqual([overTail.truncated, overTail.totalLines, overTail.shownLines, overTail.startLine, overTail.endLine], [true, 301, 300, 2, 301])
+        assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 301, 300, 1, 300])
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)

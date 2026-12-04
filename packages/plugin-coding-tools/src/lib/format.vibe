@@ -58,12 +58,12 @@ function truncateWindow(
     return {
       text: input,
       truncated: false,
-      totalLines: lines.length,
+      totalLines: lineCount,
       totalBytes,
-      shownLines: lines.length,
+      shownLines: lineCount,
       shownBytes: totalBytes,
-      startLine: lines.length === 0 ? 0 : 1,
-      endLine: lines.length,
+      startLine: lineCount === 0 ? 0 : 1,
+      endLine: lineCount,
     }
   }
   const kept: string[] = []
@@ -83,7 +83,7 @@ function truncateWindow(
     return {
       text,
       truncated: true,
-      totalLines: lines.length,
+      totalLines: lineCount,
       totalBytes,
       shownLines: kept.length,
       shownBytes: utf8ByteLength(text),
@@ -104,15 +104,16 @@ function truncateWindow(
   }
   kept.reverse()
   const text = kept.join("\n")
-  const endLine = lines.length
+  const endLine = lineCount
+  const shownLines = kept.length - (input.endsWith("\n") ? 1 : 0)
   return {
     text,
     truncated: true,
-    totalLines: lines.length,
+    totalLines: lineCount,
     totalBytes,
-    shownLines: kept.length,
+    shownLines,
     shownBytes: utf8ByteLength(text),
-    startLine: Math.max(1, endLine - kept.length + 1),
+    startLine: shownLines === 0 ? 0 : endLine - shownLines + 1,
     endLine,
   }
 }
