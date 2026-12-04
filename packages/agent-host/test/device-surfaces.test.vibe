@@ -81,11 +81,11 @@ module node {
     const path = `/api/conversations/${conversation.id}/messages`
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
     const refusals: Array<"unasked" | "dedicated" | "incomplete"> = []
-    const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated">) => {
+    const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated">, label = control.label) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const operation = value === undefined
-        ? { type: "screen_press", label: control.label }
-        : { type: "screen_fill", label: control.label, value }
+        ? { type: "screen_press", label }
+        : { type: "screen_fill", label, value }
       cloud.replaceScript(toolCalls("", propose(operation)), answer("Okay."), answer(retold))
       const revision = 1
       const metadata = {
@@ -135,6 +135,7 @@ module node {
         await ask("Tap the Timer tab", "clock", timers, undefined, clockTabs),
         await ask("Tap the new note button", "notes", newNote, undefined, notesHeader),
         await ask("Show my voicemail", "phone", voicemail, undefined, phoneTabs),
+        await ask("Show my voicemail", "phone", voicemail, undefined, phoneTabs, 'tab "Voicemail"'),
         await ask("Tap This event only", "calendar", thisEventOnly, undefined, editScope),
       ],
       unrelated: [
@@ -285,8 +286,9 @@ module node {
     const notShownTold = toldAgain(cloud)
     cloud.script(toolCalls("", propose({ type: "photos_share", selected: true })), answer("Okay."))
     await say("Share this photo", onPhotos)
-    cloud.script(toolCalls("", propose({ type: "photos_share", ids: ["lib:i:99:1"] })), answer("Okay."), answer(retold))
+    cloud.script(toolCalls("", propose({ type: "photos_share", ids: ["lib:i:99:1"] })), answer("Okay."))
     const guessed = await say("Share my latest photo")
+    const guessedTool = lastToolText(cloud)
     const guessedTold = toldAgain(cloud)
     cloud.script(toolCalls("", propose({ type: "photos_open", id: openPhoto.id })), answer("Okay."))
     await say("Open this one full screen", onPhotos)
@@ -297,8 +299,9 @@ module node {
     const searched = await settle(client, search, {
       outcome: "applied", operationId: "search-1", result: { kind: "photo_library_search", scope: "full", items: [found], more: false },
     })
-    cloud.script(toolCalls("", propose({ type: "photo_library_review", action: "favorite", items: [{ id: found.id, revision: "rev-a1-2" }] })), answer("Okay."), answer(retold))
+    cloud.script(toolCalls("", propose({ type: "photo_library_review", action: "favorite", items: [{ id: found.id, revision: "rev-a1-2" }] })), answer("Okay."))
     const staleRevision = await say("Favorite it")
+    const staleRevisionTool = lastToolText(cloud)
     const staleRevisionTold = toldAgain(cloud)
     cloud.script(toolCalls("", propose({ type: "photo_library_review", action: "favorite", items: [{ id: found.id, revision: found.revision }] })), answer("Okay."))
     await say("Favorite it")
@@ -358,8 +361,8 @@ module node {
         photos: firstOffer.description.includes("use the one item the owner has open in the Photos viewer instead of ids"), capabilitiesNamed: negotiated.filter((name) => firstOffer.tools.includes(name)),
       },
       staleMaps: [staleMapsTold.includes(`own report: ${JSON.stringify(staleMaps)}`), staleMapsTold.includes("Select the place or route in Maps")], hiddenMaps: [hiddenMapsTold.includes(`own report: ${JSON.stringify(hiddenMaps)}`), hiddenMapsTold.includes("Select the place or route in Maps")],
-      notShown: [notShownTold.includes(`own report: ${JSON.stringify(notShown)}`), notShownTold.includes("Open the photo in Photos first")], guessed: [guessedTold.includes(`own report: ${JSON.stringify(guessed)}`), guessedTold.includes("couldn't tell which photos you meant")],
-      searched, staleRevision: [staleRevisionTold.includes(`own report: ${JSON.stringify(staleRevision)}`), staleRevisionTold.includes("couldn't tell which photos you meant")],
+      notShown: [notShownTold.includes(`own report: ${JSON.stringify(notShown)}`), notShownTold.includes("Open the photo in Photos first")], guessed: [guessedTool.includes("PHOTOS_ID_NOT_RETURNED"), guessedTold === "" && !guessed.includes("couldn't tell which photos you meant")],
+      searched, staleRevision: [staleRevisionTool.includes("PHOTOS_ID_NOT_RETURNED"), staleRevisionTold === "" && !staleRevision.includes("couldn't tell which photos you meant")],
       navigating: {
         sameTools: navigating.tools === firstOffer.tools, openView: navigating.types.includes("open_view"),
         views: navigating.note.includes("Open app views with VIEWS (mode show) on this message"), offered: navigating.views,
@@ -482,7 +485,7 @@ module node {
       toolCalls("", propose({ type: "create_note", title: "Milk", body: "Buy milk" })), answer("Okay."))
     const noSelection = await send("How far is this place?", { observation: { view: "maps", revision: 7, sensitive: false } },
       toolCalls("", propose({ type: "maps_read_selected", target: place })), answer("Okay."))
-    const guessedId = await send("Open my latest photo", undefined, toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1" })), answer("Okay."), answer(retold))
+    const guessedId = await send("Open my latest photo", undefined, toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1" })), answer("Okay."))
     const taken = await settle(client, selfie.fresh[0], { outcome: "applied", operationId: savedPhoto.operationId, result: savedPhoto })
     const cards = (seen: { readonly fresh: readonly Proposal[] }) => seen.fresh.map(({ payload, state }) => ({ operation: payload.operation, bound: payload.requestMessageId !== undefined, state }))
     const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId]
@@ -525,7 +528,7 @@ module node {
       refused: {
         noteElsewhere: { code: noteElsewhere.toolText.includes("DEVICE_OPERATION_NOT_AVAILABLE_NOW"), sent: noteElsewhere.fresh.length, reply: noteElsewhere.reply },
         noSelection: { code: noSelection.toolText.includes("MAPS_SELECTION_UNAVAILABLE"), sent: noSelection.fresh.length },
-        guessedId: { sent: guessedId.fresh.length, reply: [guessedId.told.includes(`own report: ${JSON.stringify(guessedId.reply)}`), guessedId.told.includes("couldn't tell which photos you meant"), guessedId.toolText.includes("To open an item the screen description lists, press its listed control with screen_press")] },
+        guessedId: { sent: guessedId.fresh.length, reply: [guessedId.toolText.includes("PHOTOS_ID_NOT_RETURNED"), guessedId.told === "" && !guessedId.reply.includes("couldn't tell which photos you meant"), guessedId.toolText.includes("To open an item the screen description lists, press its listed control with screen_press")] },
       },
     }
   }
@@ -536,7 +539,7 @@ import { navigationHomes, navigationWithoutViews, oneConversation, proposeScreen
 it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "use the requested screen controls", proposeScreenControls)
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
+    positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
     unrelated: [[], [], [], [], [], [], [], [], [], []],
     dedicated: [[], [], []],
     reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],

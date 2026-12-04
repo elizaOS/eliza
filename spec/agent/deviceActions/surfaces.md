@@ -238,7 +238,8 @@ observation selects in the Photos view on a screen that is not sensitive,
 however an album or share would name that item. A review names each item's
 revision as that search or inspection returned it. A search or a grid
 filter names no photo. Anything else is refused, so a guessed ID never
-reaches the phone.
+reaches the phone. A guessed library ID is handed back to the model as
+coaching; the owner hears no family sentence.
 
 ```quint
 type PhotoNaming = NoPhotoNamed | OpenItemNamed | LibraryIdsNamed

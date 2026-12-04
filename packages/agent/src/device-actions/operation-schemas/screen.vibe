@@ -27,11 +27,22 @@ export type ControlChoice<C> =
   | { readonly kind: "none"; readonly nearest: readonly C[] }
 
 const folded = (label: string) => spaced(label).toLowerCase()
+const listedLine = /^(\S+) ("(?:[^"\\\p{Cc}]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")$/u
+const listedQuote = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
+
+function asListed<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string): { readonly controls: readonly C[]; readonly label: string } {
+  const [, role, quoted] = listedLine.exec(spaced(label)) ?? []
+  const ofRole = controls.filter((control) => control.role === role)
+  const literal = controls.some((control) => spaced(control.label) === spaced(label))
+  const named = quoted === undefined ? undefined : Option.getOrUndefined(listedQuote(quoted))
+  return named === undefined || ofRole.length === 0 || literal ? { controls, label } : { controls: ofRole, label: named }
+}
 
 export function chooseScreenControl<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
-  const wanted = spaced(label)
-  const lower = folded(label)
-  const reachable = controls.filter(({ role }) => (role === "field") === fill)
+  const listed = asListed(controls, label)
+  const wanted = spaced(listed.label)
+  const lower = folded(listed.label)
+  const reachable = listed.controls.filter(({ role }) => (role === "field") === fill)
   const exact = reachable.filter((control) => spaced(control.label) === wanted)
   const sameLetters = reachable.filter((control) => folded(control.label) === lower)
   const beginnings = reachable.filter((control) => folded(control.label).startsWith(lower))
