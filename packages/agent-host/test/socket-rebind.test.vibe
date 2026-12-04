@@ -16,8 +16,6 @@ module node {
     return new Promise((resolve) => server.close(() => resolve()))
   }
 
-  // Each listener child gets this test process's pid and exits on its own once its parent is gone, so a run
-  // that is killed or cut short cannot leave it behind holding the socket.
   function spawnListener(path: string, script: string): Promise<ChildProcess> {
     return new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ["-e", script, path, String(process.pid)], { stdio: ["ignore", "pipe", "ignore"] })
@@ -37,8 +35,6 @@ module node {
     await new Promise((resolve) => child.once("exit", resolve))
   }
 
-  // The owner blocks its own event loop so it never accepts, which lets the accept queue fill. It blocks in
-  // Atomics.wait rather than a busy loop, so it burns no CPU, and wakes every 100ms to exit once orphaned.
   export function stalledOwner(path: string): Promise<ChildProcess> {
     return spawnListener(path, "require('node:net').createServer().listen(process.argv[1], () => { require('node:fs').writeSync(1, 'ready'); const gate = new Int32Array(new SharedArrayBuffer(4)); while (process.ppid === Number(process.argv[2])) Atomics.wait(gate, 0, 0, 100); process.exit(1) })")
   }
