@@ -277,6 +277,8 @@ interface SingleReadResult {
   readonly unit: "line" | "byte"
   readonly hasMore: boolean
   readonly truncated: boolean
+  readonly restoredFrom: readonly string[]
+  readonly restoredCwd: string
 }
 
 async function performSingleRead(params: {
@@ -294,6 +296,8 @@ async function performSingleRead(params: {
   readonly recordRead?: boolean
 }): Promise<{ readonly ok: true; readonly value: SingleReadResult } | { readonly ok: false; readonly result: ActionResult }> {
   let targetPath: string
+  let restoredFrom: readonly string[] = []
+  let restoredCwd = ""
   if (params.reference) {
     if (!params.expectedRevision) {
       return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "reference requires expectedRevision" }) }
@@ -314,6 +318,8 @@ async function performSingleRead(params: {
     if (session) {
       const existing = await session.getExistingCwd(params.conversationId)
       for (const poppedPath of existing.popped) params.sandbox.removeRoot(params.conversationId, poppedPath)
+      restoredFrom = existing.popped
+      restoredCwd = existing.cwd
     }
     const input = resolveInputPath(params.runtime, params.conversationId, params.filePath)
     if (!input.ok) return { ok: false, result: failureToActionResult(input.failure) }
@@ -391,6 +397,8 @@ async function performSingleRead(params: {
         unit: "byte",
         hasMore,
         truncated: hasMore,
+        restoredFrom,
+        restoredCwd,
       },
     }
   }
@@ -430,6 +438,8 @@ async function performSingleRead(params: {
       unit: "line",
       hasMore,
       truncated: bounded.truncated || hasMore,
+      restoredFrom,
+      restoredCwd,
     },
   }
 }
@@ -455,17 +465,21 @@ async function prepareWritableTarget(
   message: Memory,
   options: unknown,
 ): Promise<
-  | { readonly ok: true; readonly conversationId: string; readonly fileState: FileStateService; readonly resolved: string; readonly exists: boolean }
+  | { readonly ok: true; readonly conversationId: string; readonly fileState: FileStateService; readonly resolved: string; readonly exists: boolean; readonly restoredFrom: readonly string[]; readonly restoredCwd: string }
   | { readonly ok: false; readonly result: ActionResult }
 > {
   const core = requireFileCore(runtime, message)
   if (!core.ok) return core
   const rawPath = readStringParam(options, "file_path") ?? readStringParam(options, "path")
   if (!rawPath) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "file_path is required" }) }
+  let restoredFrom: readonly string[] = []
+  let restoredCwd = ""
   const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
   if (session) {
     const existing = await session.getExistingCwd(core.conversationId)
     for (const poppedPath of existing.popped) core.sandbox.removeRoot(core.conversationId, poppedPath)
+    restoredFrom = existing.popped
+    restoredCwd = existing.cwd
   }
   const input = resolveInputPath(runtime, core.conversationId, rawPath)
   if (!input.ok) return { ok: false, result: failureToActionResult(input.failure) }
@@ -484,7 +498,7 @@ async function prepareWritableTarget(
   if (gate.exists && !core.sandbox.mayEdit(validated.root, resolved, gate.currentRevision, gate.readRevision)) {
     return { ok: false, result: failureToActionResult({ reason: "stale_read", message: `re-read ${resolved} before editing it` }, { path: resolved }) }
   }
-  return { ok: true, conversationId: core.conversationId, fileState: core.fileState, resolved, exists: gate.exists }
+  return { ok: true, conversationId: core.conversationId, fileState: core.fileState, resolved, exists: gate.exists, restoredFrom, restoredCwd }
 }
 
 async function commitAtomicFile(
@@ -677,6 +691,7 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
         unit: val.unit,
         hasMore: fitted.end < val.total,
         ...(fitted.cut ? { stoppedAt: fitted.end } : {}),
+        ...(val.restoredFrom.length > 0 ? { cwd_restored_from: val.restoredFrom } : {}),
       })
     }
     const cutShort = notShown.length > 0 || entries.some((entry) => entry.stoppedAt !== undefined)
@@ -715,8 +730,10 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
     unit: val.unit,
     hasMore: val.hasMore,
     truncated: val.truncated,
+    ...(val.restoredFrom.length > 0 ? { cwd_restored_from: val.restoredFrom } : {}),
   }
-  return successActionResult(val.content, data, data)
+  const restoredNotice = cwdRestoredNotice(val.restoredFrom, val.restoredCwd)
+  return successActionResult(restoredNotice ? `${restoredNotice}\n${val.content}` : val.content, data, data)
 }
 
 function fileContentRefusal(content: string, path: string): ActionResult | undefined {
@@ -733,7 +750,7 @@ export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, 
   if (content === undefined) return failureToActionResult({ reason: "missing_param", message: "content is required" })
   const target = await prepareWritableTarget(runtime, message, options)
   if (!target.ok) return target.result
-  const { conversationId, fileState, resolved, exists } = target
+  const { conversationId, fileState, resolved, exists, restoredFrom, restoredCwd } = target
   if (exists && readBoolParam(options, "overwrite") !== true) {
     return failureToActionResult(
       { reason: "invalid_param", message: "existing file requires overwrite=true after reading, or use EDIT for localized changes" },
@@ -747,8 +764,9 @@ export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, 
   const committed = await commitAtomicFile(resolved, content, "write")
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "write")
-  const text = `Wrote ${committed.bytes} bytes to ${resolved}`
-  const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision }
+  const restoredNotice = cwdRestoredNotice(restoredFrom, restoredCwd)
+  const text = restoredNotice ? `${restoredNotice}\nWrote ${committed.bytes} bytes to ${resolved}` : `Wrote ${committed.bytes} bytes to ${resolved}`
+  const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision, ...(restoredFrom.length > 0 ? { cwd_restored_from: restoredFrom } : {}) }
   return fileMutationResult({ receipt: committed.receipt, text, content, data: summary, promptData: summary, callback })
 }
 
@@ -793,7 +811,7 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
 
   const target = await prepareWritableTarget(runtime, message, options)
   if (!target.ok) return target.result
-  const { conversationId, fileState, resolved } = target
+  const { conversationId, fileState, resolved, restoredFrom, restoredCwd } = target
 
   let working: string
   try {
@@ -856,13 +874,16 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
   const diffPreview = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096).text
   const summaryText = `Edited ${resolved} (${totalReplacements} replacement${totalReplacements === 1 ? "" : "s"}, line ${firstLine}, rev=${meta.revision})`
-  const text = diffPreview.length > 0 ? `${summaryText}\n${diffPreview}` : summaryText
+  const restoredNotice = cwdRestoredNotice(restoredFrom, restoredCwd)
+  const baseText = diffPreview.length > 0 ? `${summaryText}\n${diffPreview}` : summaryText
+  const text = restoredNotice ? `${restoredNotice}\n${baseText}` : baseText
   const summary: ProviderDataRecord = {
     path: resolved,
     replacements: totalReplacements,
     hunks: hunks.length,
     firstLine,
     revision: meta.revision,
+    ...(restoredFrom.length > 0 ? { cwd_restored_from: restoredFrom } : {}),
   }
   return fileMutationResult({ receipt: committed.receipt, text, content: working, data: summary, promptData: summary, callback })
 }
