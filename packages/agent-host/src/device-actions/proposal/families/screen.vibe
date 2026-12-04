@@ -59,7 +59,9 @@ const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/gu, 
 
 function commandOf(text: string): string {
   if (text.length > 4500 || /[\r\n\u2028\u2029]/u.test(text)) return ""
-  return text.trim().replace(/^(?:please[ ,]+|(?:can|could|would) you (?:please )?)/iu, "")
+  return text.trim().replace(
+    /^(?:please[ ,]+|(?:can|could|would) you (?:please )?|i(?: (?:want|need|would like)|['’]d like) you to (?:please )?(?!not\b))/iu, "",
+  )
 }
 
 function quotedValue(words: string): string | undefined {
