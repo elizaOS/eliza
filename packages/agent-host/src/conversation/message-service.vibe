@@ -502,6 +502,7 @@ async function respond(
           } }),
           ...(options?.onPlanningAcknowledgment === undefined ? {} : { onPlanningAcknowledgment: options.onPlanningAcknowledgment }),
           ...(options?.onActivityStatus === undefined ? {} : { onActivityStatus: options.onActivityStatus }),
+          ...(options?.onSteps === undefined ? {} : { onSteps: options.onSteps }),
         }, recap === undefined ? actions : [])
         signal.throwIfAborted()
         const steps = planned?.steps ?? []
