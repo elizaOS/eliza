@@ -3,6 +3,7 @@ import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
 import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
+const DEFAULT_CEREBRAS_BASE_URL = "https://api.cerebras.ai/v1"
 export const DEFAULT_EVOLINK_TEXT_MODEL = "gpt-5.2"
 export const DEFAULT_OPENAI_SMALL_MODEL = "gpt-5.6-luna"
 export const DEFAULT_OPENAI_LARGE_MODEL = "gpt-5.6-sol"
@@ -176,7 +177,7 @@ export function resolveOpenAIBaseURL(readSetting: EndpointSettingReader, configu
         && openAIBaseURL === undefined)
   return (
     openAIBaseURL
-    ?? (cerebrasMode ? (read("CEREBRAS_BASE_URL") ?? "https://api.cerebras.ai/v1") : undefined)
+    ?? (cerebrasMode ? (read("CEREBRAS_BASE_URL") ?? DEFAULT_CEREBRAS_BASE_URL) : undefined)
     ?? (evolinkMode ? (read("EVOLINK_BASE_URL") ?? "https://direct.evolink.ai/v1") : undefined)
     ?? "https://api.openai.com/v1"
   )
@@ -197,6 +198,14 @@ export function getApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined 
   return (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance, endpoint) : undefined)
     ?? (isEvoLinkMode(runtime) ? credential(runtime, evoLinkApiKey.instance, endpoint) : undefined)
     ?? credential(runtime, openAiApiKey.instance, endpoint)
+}
+
+export function getCerebrasApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
+  return credential(runtime, cerebrasApiKey.instance, getCerebrasBaseURL(runtime))
+}
+
+export function getCerebrasBaseURL(runtime: IAgentRuntime): string {
+  return getTrimmedSetting(runtime, "CEREBRAS_BASE_URL") || DEFAULT_CEREBRAS_BASE_URL
 }
 
 export function getOpenRouterApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
