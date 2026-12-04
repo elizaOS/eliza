@@ -75,7 +75,7 @@ function hasBytesAt(bytes: Uint8Array, offset: number, expected: readonly number
 }
 
 function matchesDeclaredMime(mimeType: string, bytes: Uint8Array): boolean {
-  if (mimeType === "image/jpeg") return bytes.length >= 5 && hasBytesAt(bytes, 0, [0xff, 0xd8, 0xff]) && hasBytesAt(bytes, bytes.length - 2, [0xff, 0xd9])
+  if (mimeType === "image/jpeg") return bytes.length >= 4 && hasBytesAt(bytes, 0, [0xff, 0xd8, 0xff])
   if (mimeType === "image/png") return hasBytesAt(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
   if (mimeType === "image/gif") return bytes.length >= 6 && hasBytesAt(bytes, 0, [0x47, 0x49, 0x46, 0x38])
   if (mimeType === "image/webp") return bytes.length >= 12 && hasBytesAt(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && hasBytesAt(bytes, 8, [0x57, 0x45, 0x42, 0x50])

@@ -89,6 +89,8 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
+  overrideNextUploadUrl(url: string): void;
+  returnEmptyNextCompleteUpload(): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
@@ -169,6 +171,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const searchQueries: string[] = [];
   const uploadedFiles: FakeUploadedFile[] = [];
   const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
+  let nextUploadUrlOverride: string | undefined;
+  let emptyNextCompleteUpload = false;
   let mailboxRefusing = false;
   let minted = 0;
   let mintedUpload = 0;
@@ -318,12 +322,18 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           mintedUpload += 1;
           const fileId = `F${mintedUpload}`;
           pendingUploads.set(fileId, { fileName, expectedLength, hadAuthHeader: false });
-          return answer({ upload_url: `${origin}/external-upload/${fileId}`, file_id: fileId });
+          const uploadUrl = nextUploadUrlOverride ?? `${origin}/external-upload/${fileId}`;
+          nextUploadUrlOverride = undefined;
+          return answer({ upload_url: uploadUrl, file_id: fileId });
         }
         case "files.completeUploadExternal": {
           const targetChannel = find(fields.channel_id ?? "");
           const targetMember = targetChannel !== undefined && targetChannel.members.includes(user);
           if (!targetMember) return reply(response, { ok: false, error: "not_in_channel" });
+          if (emptyNextCompleteUpload) {
+            emptyNextCompleteUpload = false;
+            return answer({ files: [] });
+          }
           const listed = JSON.parse(fields.files ?? "[]") as { id?: string; title?: string }[];
           const first = listed[0];
           const pending = first?.id === undefined ? undefined : pendingUploads.get(first.id);
@@ -446,6 +456,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
+    overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
+    returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
       else refusedIn.set(`${method} ${channel}`, error);

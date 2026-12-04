@@ -91,16 +91,21 @@ export effect function slackMethod<A, I>(web: SlackWeb, method: string, fields: 
   return Schema.decodeUnknownEffect(shape)(body) catch effect () => { throw new SlackLost({ stage: `${method} answer` }) }
 }
 
-function allowedUploadUrl(api: string, candidate: string): boolean {
+function isSlackUploadHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "slack.com" || host.endsWith(".slack.com") || host === "slack-gov.com" || host.endsWith(".slack-gov.com")
+}
+
+export function isAllowedSlackUploadUrl(api: string, candidate: string): boolean {
   const parsed = URL.parse(candidate)
-  if (parsed === null) return false
-  if (parsed.protocol === "https:") return true
-  const apiOrigin = URL.parse(api)?.origin
-  return apiOrigin !== undefined && parsed.origin === apiOrigin
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return false
+  if (parsed.protocol === "https:" && isSlackUploadHost(parsed.hostname)) return true
+  const apiUrl = URL.parse(api)
+  return apiUrl !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === apiUrl.origin
 }
 
 export effect function slackUploadBytes(web: SlackWeb, url: string, bytes: Uint8Array, mimeType: string): void!SlackFailure {
-  if (!allowedUploadUrl(web.api, url)) throw new SlackLost({ stage: "upload url" })
+  if (!isAllowedSlackUploadUrl(web.api, url)) throw new SlackLost({ stage: "upload url" })
   const request = HttpClientRequest.bodyUint8Array(HttpClientRequest.post(url), bytes, mimeType)
   for (let attempt = 1; ; attempt++) {
     const outcome = try within(web, effect {

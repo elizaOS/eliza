@@ -6,6 +6,7 @@ import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type IAgentRu
 import { FetchHttpClient } from "effect/http"
 import { SlackAccountsWire, SlackDraftWire, slackAgent, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
 import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackUserScopes, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -964,6 +965,37 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         slack.expireAccess()
         const afterRefresh = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "refreshed.png", mimeType: "image/png" }))
         assert.equal(afterRefresh.ok, true)
+
+        const jpegWithTrailer = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9, 0x01, 0x02])
+        const jpegUpload = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: Base64.encode(jpegWithTrailer),
+          fileName: "motion.jpg",
+          mimeType: "image/jpeg",
+        }))
+        assert.deepEqual([jpegUpload.ok, jpegUpload.mimeType, jpegUpload.size], [true, "image/jpeg", jpegWithTrailer.byteLength])
+
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com/upload/v1/abc"))
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack-gov.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "http://files.slack.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+
+        const fakePort = new URL(slack.origin).port
+        for (const rogueUrl of [
+          "https://evil.example/upload",
+          "https://slack.com.evil.example/upload",
+          "https://files.slack.com@evil.example/upload",
+          `http://localhost:${fakePort}/external-upload/rogue`,
+        ]) {
+          const uploadsBeforeRogue = slack.calls.filter((method) => method === "external-upload").length
+          slack.overrideNextUploadUrl(rogueUrl)
+          assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "blocked.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+          assert.equal(slack.calls.filter((method) => method === "external-upload").length, uploadsBeforeRogue)
+        }
+
+        slack.returnEmptyNextCompleteUpload()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "empty-complete.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
 
         const completesBeforeLost = slack.calls.filter((method) => method === "files.completeUploadExternal").length
         slack.loseNextAnswerOf("files.completeUploadExternal")
