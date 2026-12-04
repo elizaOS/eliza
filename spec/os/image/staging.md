@@ -240,7 +240,12 @@ pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool 
 The call renders its private overlay (`P::create`, `P::write`) only after
 admission and publishes it by `P::rename`. While waiting to publish, the
 overlay is complete and the publication receipt is pending. An existing
-output makes the rename fail and stays untouched. A failed write
+output makes the call refuse publication and stays untouched. Calls through
+the rule-backed stager reserve the destination exclusively across the last
+existence check and the rename. The model's publication guarantee assumes
+all writers to that destination honor the reservation. An independent
+filesystem writer can still create an empty directory between the check
+and the rename. A failed write
 (`WriteFailed`) or rename (`OutputNotPublished`) ends the call like a
 refusal. After a write attempt, cleanup tries to remove the private
 overlay and the caller gets the publication receipt.
