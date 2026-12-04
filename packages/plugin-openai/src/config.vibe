@@ -34,7 +34,7 @@ function credential(runtime: IAgentRuntime, setting: OpenAiKeySetting, endpoint:
   return key === undefined ? undefined : { slot: setting.key, origin, key }
 }
 
-function hasKey(runtime: IAgentRuntime, setting: OpenAiKeySetting): boolean {
+function hasKey(runtime: Pick<IAgentRuntime, "getSecret">, setting: OpenAiKeySetting): boolean {
   return runtime.getSecret(setting, Schemas.SecretOpenAiKey) !== undefined
 }
 
@@ -116,7 +116,7 @@ export function isCerebrasMode(runtime: IAgentRuntime): boolean {
   if (explicitProvider) return explicitProvider === "cerebras"
   const baseURL = getTrimmedSetting(runtime, "OPENAI_BASE_URL")
   if (baseURL && /(^|\.)cerebras\.ai(\/|$)/i.test(baseURL)) return true
-  if (hasKey(runtime, cerebrasApiKey.instance) && !hasKey(runtime, openAiApiKey.instance) && !baseURL) return true
+  if (hasCerebrasKey(runtime) && !hasKey(runtime, openAiApiKey.instance) && !baseURL) return true
   return false
 }
 
@@ -198,6 +198,10 @@ export function getApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined 
   return (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance, endpoint) : undefined)
     ?? (isEvoLinkMode(runtime) ? credential(runtime, evoLinkApiKey.instance, endpoint) : undefined)
     ?? credential(runtime, openAiApiKey.instance, endpoint)
+}
+
+export function hasCerebrasKey(runtime: Pick<IAgentRuntime, "getSecret">): boolean {
+  return hasKey(runtime, cerebrasApiKey.instance)
 }
 
 export function getCerebrasApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
