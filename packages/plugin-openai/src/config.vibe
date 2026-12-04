@@ -189,6 +189,14 @@ export function getApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined 
     ?? credential(runtime, openAiApiKey.instance)
 }
 
+export function getCerebrasApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
+  return credential(runtime, cerebrasApiKey.instance)
+}
+
+export function getCerebrasBaseURL(runtime: IAgentRuntime): string {
+  return getTrimmedSetting(runtime, "CEREBRAS_BASE_URL") || "https://api.cerebras.ai/v1"
+}
+
 export function getOpenRouterApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
   return credential(runtime, openRouterApiKey.instance)
 }
