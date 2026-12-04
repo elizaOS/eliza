@@ -973,7 +973,7 @@ function wrapperOptionConsumesValue(token: string, valueFlags: ReadonlySet<strin
 function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]+\])?\+?=/.test(tokens[idx])) idx += 1
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*(\[.*\])?\+?=/.test(tokens[idx])) idx += 1
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
     if (!valueFlags) return { kind: "argv", tokens: tokens.slice(idx) }
