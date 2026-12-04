@@ -54,6 +54,18 @@ export {
   writeRoleOverrides,
   writeSecureCameraOverlay,
 } from "./provisioning.vibe"
+export {
+  appliedResources,
+  builtLauncher,
+  frameworkProtections,
+  launcherHoldings,
+  requestedPermissions,
+  stagedHoldings,
+  type AppliedResource,
+  type AppliedResourcesOptions,
+  type BuiltLauncherOptions,
+  type LauncherHoldingsOptions,
+} from "./holdings.vibe"
 export { listenerPermissions, prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "./listener.vibe"
 export { composeProduct, enrollUpdater, prepareProductContribution, type ProductContribution } from "./compose-product.vibe"
 export { archiveEntries as releaseArchiveEntries } from "./signing-archive.vibe"

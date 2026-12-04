@@ -2,12 +2,13 @@
 
 What an image sets up for the consumer's launcher before its first boot:
 the default Home, assistant and Autofill offer, the launcher's notification,
-Do Not Disturb and power-save access, the component overrides that
+Do Not Disturb and power-save access, the check that the launcher holds
+everything it asks for, the component overrides that
 keep the launcher eligible for the phone and messages roles, the image
 features that image-only surfaces check, power-button voice on a listener
 image, and the system apps that keep the lock screen, alarms and secure
-capture. The writer is `src/image/provisioning.vibe`, exported from
-`@elizaos/os`; the sources are develop's `launcher-provisioning.mjs`,
+capture. The writer is `src/image/provisioning.vibe` and the check
+`src/image/holdings.vibe`, both exported from `@elizaos/os`; the sources are develop's `launcher-provisioning.mjs`,
 `image-capability.mjs`, `aosp-clock-handlers.mjs` and `secure-camera.mjs`.
 
 The shell reads the admitted APK's manifest ([APK admission](./apk.md)) with
@@ -183,9 +184,8 @@ pure def lawDeclaredRolesHaveAdmittedHandlers(manifest: LauncherManifest, reques
 
 > As a consumer whose launcher is the person's assistant, I want the image to
 > give it notification access, Do Not Disturb access and the battery
-> optimisation exemption before first boot, each one the person can still turn
-> off in Settings, so that the person is never asked for what my image already
-> decided.
+> optimisation exemption before first boot, so that the person is never asked
+> for what my image already decided.
 
 ### Launcher access names only a notification listener the APK declares once, exported and protected for the system, and Do Not Disturb access only for a launcher that requests it
 
@@ -193,9 +193,14 @@ The listener's package is `config_defaultListenerAccessPackages`, Do Not
 Disturb access `config_defaultDndAccessPackages` beside AOSP's own Camera2,
 and the power-save exemption a product sysconfig `allow-in-power-save` entry,
 which also exempts the launcher's exact alarms. Android applies these
-defaults at first boot; the person can revoke each one. An empty listener
-asks for no notification access. This is written apart from Home, so an image
-gives it whether or not it provisions Home.
+defaults at first boot. The person can turn notification and Do Not Disturb
+access off in Settings. The power-save exemption is permanent: it puts the
+launcher on Android's system allow-list, which Settings shows as not
+changeable and only another image removes, so a consumer that wants the
+person to decide leaves it out and asks for the exemption from the
+launcher instead. An empty listener asks for no notification access. This is
+written apart from Home, so an image gives it whether or not it provisions
+Home.
 
 ```quint
 type LauncherAccess = { listener: str, dndAccess: bool, powerSaveExempt: bool }
@@ -218,6 +223,110 @@ pure def lawAccessNamesOnlyAProtectedDeclaredListener(manifest: LauncherManifest
     ((access.listener != "" implies listenersNamed(manifest, access.listener).length() == 1
       and listenersNamed(manifest, access.listener).every(c => c.exported and c.permission == notificationListenerPermission))
       and (access.dndAccess implies manifest.requestedPermissions.includes(dndAccessPermission)))
+```
+
+## Story: Check that my launcher holds everything it asks for
+
+> As a consumer, I want a check that the launcher I staged, and the product
+> built from it, hold every permission, role and access the launcher asks for,
+> so that nothing my image could give is left for the person to allow.
+
+### A staged launcher is a privileged product app holding each permission it asks for in a way Android allows
+
+Each permission the launcher's APK asks for on the image's SDK is classed by
+the protection the frameworks manifest of the image's source,
+`frameworks/base/core/res/AndroidManifest.xml`, gives it; one it does not
+declare is the launcher's own or another app's and needs nothing. Android
+grants a normal permission at install, a privileged one only when the
+launcher's allow-list names it, and a dangerous one only as a first-boot
+grant. One gated behind an app-op needs a way the image has: the
+preinstalled grant for all-files access, the assistant role for drawing
+over other apps, Android's own default for full-screen intents and special
+foreground services, or the consumer naming it the person's own choice.
+Android applies a first-boot grant only to a dangerous permission the
+launcher asks for, so each grant must be one. The launcher is a privileged
+module of the product partition, and every access the consumer requires is
+staged: Home, the assistant, dialer and SMS defaults, Autofill, notification
+and Do Not Disturb access, the power-save exemption and the image feature.
+The check reads what the stagers wrote, and a refusal names every problem.
+
+```quint
+type Protection = NormalPermission | DangerousPermission | PrivilegedPermission | AppOpPermission | OtherPermission
+type Requested = { name: str, protection: Protection }
+type LauncherHeld = HomeHeld | AssistantHeld | DialerHeld | SmsHeld | AutofillHeld | ListenerAccessHeld | DndAccessHeld | PowerSaveHeld | ImageFeatureHeld
+type HoldingWay = InstallTime | PrivappAllowList | FirstBootGrant | ByPreinstall | ByAssistantRole | ByDefault | OwnersChoice | NotAndroids | NoWay
+type Holdings = { productPrivApp: bool, allowList: List[str], grants: List[str], access: List[LauncherHeld], requested: List[Requested] }
+type HoldingPolicy = { ownersChoices: List[str], required: List[LauncherHeld] }
+type HoldingProblem = NotAProductPrivApp | PrivilegeUnlisted | DangerousNotGranted | GrantNotRequested | AppOpWithoutAWay | AccessMissing
+pure val drawOverAppsPermission = "android.permission.SYSTEM_ALERT_WINDOW"
+pure val appOpsAllowedByDefault = List("android.permission.USE_FULL_SCREEN_INTENT", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
+pure def appOpWay(permission: str, holdings: Holdings, consumer: HoldingPolicy): HoldingWay =
+  if (permission == allFilesAccessPermission) ByPreinstall
+  else if (permission == drawOverAppsPermission and holdings.access.includes(AssistantHeld)) ByAssistantRole
+  else if (appOpsAllowedByDefault.includes(permission)) ByDefault
+  else if (consumer.ownersChoices.includes(permission)) OwnersChoice
+  else NoWay
+pure def wayOf(r: Requested, holdings: Holdings, consumer: HoldingPolicy): HoldingWay = {
+  val protection = r.protection
+  match protection {
+    | NormalPermission => InstallTime
+    | PrivilegedPermission => if (holdings.allowList.includes(r.name)) PrivappAllowList else NoWay
+    | DangerousPermission => if (holdings.grants.includes(r.name)) FirstBootGrant else NoWay
+    | AppOpPermission => appOpWay(r.name, holdings, consumer)
+    | OtherPermission => NotAndroids
+  }
+}
+pure def unheld(holdings: Holdings, consumer: HoldingPolicy, protection: Protection): bool =
+  holdings.requested.some(r => r.protection == protection and wayOf(r, holdings, consumer) == NoWay)
+pure def holdingProblemIf(found: bool, problem: HoldingProblem): List[HoldingProblem] = if (found) List(problem) else List()
+pure def holdingProblems(holdings: Holdings, consumer: HoldingPolicy): List[HoldingProblem] =
+  holdingProblemIf(not(holdings.productPrivApp), NotAProductPrivApp)
+    .concat(holdingProblemIf(unheld(holdings, consumer, PrivilegedPermission), PrivilegeUnlisted))
+    .concat(holdingProblemIf(unheld(holdings, consumer, DangerousPermission), DangerousNotGranted))
+    .concat(holdingProblemIf(holdings.grants.some(g => not(holdings.requested.some(r => r.name == g and r.protection == DangerousPermission))), GrantNotRequested))
+    .concat(holdingProblemIf(unheld(holdings, consumer, AppOpPermission), AppOpWithoutAWay))
+    .concat(holdingProblemIf(consumer.required.some(a => not(holdings.access.includes(a))), AccessMissing))
+pure val heldLauncher: Holdings = { productPrivApp: true, allowList: List("p.PRIVILEGED"), grants: List("p.DANGEROUS"), access: List(HomeHeld, AssistantHeld),
+  requested: List({ name: "p.PRIVILEGED", protection: PrivilegedPermission }, { name: "p.DANGEROUS", protection: DangerousPermission }, { name: "p.NORMAL", protection: NormalPermission },
+    { name: allFilesAccessPermission, protection: AppOpPermission }, { name: drawOverAppsPermission, protection: AppOpPermission }, { name: "p.OWN", protection: OtherPermission }) }
+pure val holdingsValues = Set(heldLauncher, { ...heldLauncher, productPrivApp: false }, { ...heldLauncher, allowList: List() }, { ...heldLauncher, grants: List() },
+  { ...heldLauncher, grants: List("p.DANGEROUS", "p.UNASKED") }, { ...heldLauncher, access: List(HomeHeld) },
+  { ...heldLauncher, requested: heldLauncher.requested.append({ name: "p.INSTALLS", protection: AppOpPermission }) })
+pure val consumerValues = Set({ ownersChoices: List(), required: List(HomeHeld) }, { ownersChoices: List("p.INSTALLS"), required: List(HomeHeld, AssistantHeld) },
+  { ownersChoices: List(), required: List(PowerSaveHeld) })
+pure def lawAHeldLauncherHasAWayForEverythingItAsksFor(holdings: Holdings, consumer: HoldingPolicy): bool =
+  holdingProblems(holdings, consumer).length() == 0 implies (holdings.productPrivApp and holdings.requested.every(r => wayOf(r, holdings, consumer) != NoWay)
+    and consumer.required.every(a => holdings.access.includes(a)))
+```
+
+### A built product holds the staged launcher in its product priv-app directory and keeps each default the launcher needs after every overlay Android applies
+
+A phone takes a framework default from `framework-res.apk` and then from
+each static overlay that targets `android`, partition by partition in
+Android's order (system, vendor, odm, oem, product, system_ext) and within a
+partition by priority and then path; the last one that sets it wins. A
+product that enforces runtime resource overlays builds its
+`PRODUCT_PACKAGE_OVERLAYS` into such overlays rather than into
+`framework-res.apk`, and a device's own overlays can set the same default,
+so the check reads them all. The defaults are `config_defaultAssistant`,
+`config_defaultDialer`, `config_defaultSms`,
+`config_defaultAutofillService`, `config_defaultListenerAccessPackages` and
+`config_defaultDndAccessPackages`, each for an access the consumer
+requires. Overlays ordered by a partition's configuration file, or
+partitions reordered by the product, are not read, so such a product is
+refused rather than passed on an order the check did not see. A settings
+default is read the same way, from `SettingsProvider.apk` and the overlays
+that target it.
+
+```quint
+type BuiltDefault = { held: LauncherHeld, applied: List[bool] }
+type BuiltLauncher = { installed: bool, orderUnread: bool, defaults: List[BuiltDefault] }
+type BuiltProblem = LauncherNotInstalled | OverlayOrderUnread | DefaultLost({ held: LauncherHeld })
+pure def keepsTheLauncher(d: BuiltDefault): bool = d.applied.length() > 0 and d.applied.nthOr(d.applied.length() - 1, false)
+pure def builtProblems(built: BuiltLauncher): List[BuiltProblem] =
+  (if (built.installed) List() else List(LauncherNotInstalled))
+    .concat(if (built.orderUnread) List(OverlayOrderUnread) else List())
+    .concat(built.defaults.select(d => not(keepsTheLauncher(d))).listMap(d => DefaultLost({ held: d.held })))
 ```
 
 ## Story: Keep image-only features honest
