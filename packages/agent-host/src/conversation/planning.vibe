@@ -329,7 +329,9 @@ function elsewhereOf(runtime: IAgentRuntime, message: Memory, action: Action | u
   }
 }
 
-function forTurn(runtime: AgentRuntime, message: Memory, action: Action): Action {
+type ToolForm = Parameters<typeof buildPlannerToolsFromActions>[0][number]
+
+function forTurn(runtime: AgentRuntime, message: Memory, action: Action): ToolForm {
   const form = turnToolForms.get(action)?.(runtime, message)
   if (form === undefined) return action
   const registered = action.parameters ?? []
