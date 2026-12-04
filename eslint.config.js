@@ -118,28 +118,39 @@ const secretSettings = {
     }
   },
 }
-const isAction = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && type.typeName.name === "Action"
+const isAction = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && type.typeName.name === "Action" && !type.typeArguments
+const isActions = (type) => type?.type === "TSTypeOperator" ? isActions(type.typeAnnotation)
+  : type?.type === "TSArrayType" ? isAction(type.elementType)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) && isAction(type.typeArguments?.params[0])
 const enclosing = (node) => {
   let at = node.parent
   while (at && !/Function/.test(at.type)) at = at.parent
   return at
+}
+const typedAs = (node) => {
+  const { parent } = node
+  if (parent?.type === "VariableDeclarator" && parent.init === node) return parent.id.typeAnnotation?.typeAnnotation
+  if ((parent?.type === "TSSatisfiesExpression" || parent?.type === "TSAsExpression") && parent.expression === node) return parent.typeAnnotation
+  if (parent?.type === "ReturnStatement") return enclosing(parent)?.returnType?.typeAnnotation
+  if (parent?.type === "ArrowFunctionExpression" && parent.body === node) return parent.returnType?.typeAnnotation
+  return undefined
 }
 const kinds = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
     const generated = new Set()
-    const handBuilt = (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })
     return {
       ImportDeclaration: (node) => {
         if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
       },
-      "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": handBuilt,
-      "VariableDeclarator[id.typeAnnotation.typeAnnotation.type='TSArrayType'][id.typeAnnotation.typeAnnotation.elementType.typeName.name='Action'] > ArrayExpression.init > ObjectExpression": handBuilt,
-      "TSSatisfiesExpression > ObjectExpression.expression, TSAsExpression > ObjectExpression.expression": (node) => isAction(node.parent.typeAnnotation) && handBuilt(node),
-      "ReturnStatement > ObjectExpression.argument": (node) => isAction(enclosing(node)?.returnType?.typeAnnotation) && handBuilt(node),
-      "ArrowFunctionExpression > ObjectExpression.body": (node) => isAction(node.parent.returnType?.typeAnnotation) && handBuilt(node),
-      "CallExpression[callee.name='defineAction']": (node) => {
+      ObjectExpression: (node) => {
+        const handBuilt = isAction(typedAs(node)) || (node.parent?.type === "ArrayExpression" && isActions(typedAs(node.parent)))
+        if (handBuilt) found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })
+      },
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || callee.name !== "defineAction") return
         const [bound] = node.arguments
         if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
       },

@@ -262,8 +262,8 @@ export function defineAction<B extends ActionBound, By = undefined>(
       }
       const { filed, ...result } = done
       const due = instance.effects.filter((effect) => effect.on === variant.tag)
-      const stray = filed.length === due.length ? filed.find((receipt, at) => receipt.effect !== due[at].name || receipt.step !== (due[at].binding.tag === "Step" ? due[at].binding.value : null)) : filed[0] ?? due[0]
-      if (stray !== undefined) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
+      const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
+      if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
       return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }
     },
