@@ -623,6 +623,10 @@ async function handleStopOrCancel(
     })
     if ("failure" in routed) return failWith(runtime, op, "STOP_FAILED", routed.failure, "Could not stop the subagent")
     if (routed.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No running subagent in this room is addressed by this request.")
+    for (const id of routed) {
+      const live = acp.getSession(id)
+      if (live) tasks?.syncSessionStatus(id, live.status)
+    }
     return {
       success: true,
       text: `Stopped the current turn of ${routed.length} session(s): ${routed.join(", ")}`,
@@ -653,6 +657,8 @@ async function handleStopOrCancel(
     const ok = await (op === "cancel" ? acp.cancelSession(s.id) : acp.stopSession(s.id))
     if (ok) stoppedIds.push(s.id)
     else failed.push(s.id)
+    const live = acp.getSession(s.id)
+    if (live) tasks?.syncSessionStatus(s.id, live.status)
   }
   if (stoppedIds.length === 0) return failResult(op, "STOP_FAILED", `No session could be stopped: ${failed.join(", ")}`)
   return {
