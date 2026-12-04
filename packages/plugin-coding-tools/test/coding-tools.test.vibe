@@ -317,6 +317,14 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         action: "ls",
         path: joinFs(root, "src"),
       }))
+      const manyMatches = joinFs(root, "many-matches.txt")
+      try tryPromise(() => writeDiskFile(manyMatches, Array.from({ length: 400 }, (_, i) => `needle line ${i}`).join("\n")))
+      const truncatedGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: manyMatches,
+        output_mode: "content",
+      }))
       try tryPromise(() => Promise.all(Array.from({ length: 5001 }, (_, i) => writeDiskFile(joinFs(root, "many", `m-${i}.txt`), ""))))
       const cappedGlob = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "glob",
@@ -375,6 +383,14 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         assert.equal(grepRes.success, true)
         assert.match(grepRes.text ?? "", /gamma/)
         assert.match(grepRes.text ?? "", /beta/)
+        assert.notMatch(grepRes.text ?? "", /\[Truncated:/)
+        assert.equal(truncatedGrep.success, true)
+        const truncatedLines = (truncatedGrep.text ?? "").split("\n")
+        assert.ok(truncatedLines.length <= 300, `returned ${truncatedLines.length} lines`)
+        assert.ok(new TextEncoder().encode(truncatedGrep.text ?? "").length <= 16384, `returned ${new TextEncoder().encode(truncatedGrep.text ?? "").length} bytes`)
+        const truncationNotice = /\[Truncated: (\d+)\/400 lines shown/.exec(truncatedGrep.text ?? "")
+        assert.ok(truncationNotice, (truncatedGrep.text ?? "").slice(-200))
+        assert.equal(truncatedLines.length, Number(truncationNotice[1]) + 1)
         assert.equal(globRes.success, true)
         assert.match(globRes.text ?? "", /gamma\.ts/)
         assert.equal(lsRes.success, true)
