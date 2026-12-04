@@ -161,6 +161,18 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
   assert.strictEqual(await refusal(agent.phone.alarm({ type: "create", hour: 24, minute: 0, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "", sound: "Radar" })), 409)
   assert.strictEqual(await refusal(agent.phone.alarm({ type: "create", hour: 6, minute: 0, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "\u0007", sound: "Radar" })), 400)
 
+  const agentDeleted = await agent.act(clockAlarmActionName, { action: "delete", id: 2 })
+  assert.isTrue(agentDeleted.success, agentDeleted.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => entry.id), [1])
+  const mismatchedUndo = await agent.act(clockAlarmActionName, { action: "undo", id: 1 })
+  assert.isFalse(mismatchedUndo.success)
+  const mislabeledUndo = await agent.act(clockAlarmActionName, { action: "undo", label: "Wake" })
+  assert.isFalse(mislabeledUndo.success)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => entry.id), [1])
+  const agentUndone = await agent.act(clockAlarmActionName, { action: "undo" })
+  assert.isTrue(agentUndone.success, agentUndone.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => entry.id), [1, 2])
+
   const held = await run(agent.phone.alarm({ type: "requestDelete", id: 2 }))
   assert.deepStrictEqual(held.alarms.items.map((entry) => entry.id), [1])
   const undone = await run(agent.phone.alarm({ type: "undoDelete" }))
