@@ -817,6 +817,7 @@ it.effect('Reopening an archived task whose session errored shows the ended sess
     assert.strictEqual(resumeRes.success, false)
     assert.strictEqual(resumeRes.error, "RESUME_NO_LIVE_SESSION")
     assert.ok((resumeRes.text ?? "").includes("no session received the instruction"))
+    assert.ok(!(resumeRes.text ?? "").includes("has ended"))
   })
 })
 
