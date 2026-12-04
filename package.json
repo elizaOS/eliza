@@ -220,7 +220,15 @@
   },
   "packageManager": "pnpm@10.24.0",
   "vibestack": {
-    "signOff": true
+    "signOff": true,
+    "remote": {
+      "commands": {
+        "check": { "memoryGb": 14 },
+        "verify": { "memoryGb": 14 },
+        "typecheck": { "memoryGb": 12 },
+        "turbo": { "memoryGb": 12 }
+      }
+    }
   },
   "exports": {
     "./alchemy": "./vibestack/alchemy.ts",
