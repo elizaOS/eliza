@@ -783,6 +783,39 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   })
 })
 
+it.effect('Reopening an archived task whose session errored shows the ended session instead of a live one (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-reopen-crash")
+  const createRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
+    parameters: { action: "create", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  const taskId = (createRes.promptData as { taskId: string }).taskId
+  const listRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
+  const sessionId = (listRes.data as { sessions: { id: string }[] }).sessions[0]!.id
+  const sessionLabel = acp.getSession(sessionId)!.label
+  try tryPromise(() => acp.handleAgentExit(sessionId, "agent exited"))
+  const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
+  const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
+  const historyRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+
+  try Effect.try(() => {
+    assert.strictEqual(createRes.success, true)
+    assert.strictEqual(acp.getSession(sessionId)?.status, "errored")
+    assert.strictEqual(archiveRes.success, true)
+    assert.strictEqual(reopenRes.success, true)
+    assert.strictEqual((reopenRes.data as { task: { status: string } }).task.status, "open")
+    assert.strictEqual((reopenRes.data as { task: { activeSessionCount: number } }).task.activeSessionCount, 0)
+    assert.ok((historyRes.text ?? "").includes(`${sessionLabel}:errored`))
+    assert.strictEqual((historyRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
+  })
+})
+
 it.effect('A create releases the slot of a lane whose session failed, reports a lane held by the concurrency cap as held, and forgets its wave when it returns (spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps")', effect () => {
   const flakyTransport = {
     id: "flaky",
