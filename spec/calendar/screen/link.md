@@ -141,15 +141,18 @@ pure def alwaysBudgetsHold(s: Link): bool =
 A control revision different from the one setup wrote ends the review
 unlinked. A saved destination absent from the list or outside the owner's
 writable calendars also ends unlinked. A stopped setup ends unconfirmed
-after sending a write and unlinked otherwise. A saved, authorized and unpaused
-destination with no pending dispatch is read back through its links. With
-a pending dispatch it is reviewed once more. The same dispatch again is
-unconfirmed and a new dispatch is still syncing. If the authorized destination
-is paused, or no destination was saved, a pending dispatch ends unlinked
-while it waits. With no pending dispatch, those cases end unconfirmed on the
-third review. Before that limit, setup resumes the paused destination or
-selects the one authorized primary calendar if none was saved. If there is
-no such primary calendar, the owner is asked to choose in Google Calendar.
+after sending a write and unlinked otherwise. A saved, authorized and
+unpaused destination with no pending dispatch is read back through its
+links. The first time setup sees a pending dispatch, before any write, it
+reviews once more, within the three-review limit. The same dispatch again
+is unconfirmed. A new dispatch, or any pending dispatch after a write, is
+still syncing. If the authorized destination is paused, or no destination
+was saved, a pending dispatch ends unlinked while it waits. With no
+pending dispatch, those cases end unconfirmed on the third review. Before
+that limit, setup resumes the paused destination, or selects the one
+authorized primary calendar if none was saved. If there is no such primary
+calendar, the owner is asked to choose in Google Calendar. A review that
+gets no answer ends unconfirmed after a write, and unlinked otherwise.
 
 ```quint
 pure def canReviewed(s: Link, ticket: int, revision: int, destination: bool, listed: bool, authorized: bool, paused: bool, pending: int, onePrimary: bool): bool =
