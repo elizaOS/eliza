@@ -1323,6 +1323,7 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
       const deviceBytes = new Map<string, Uint8Array>([
         ["img.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])],
         ["raw.bin", new Uint8Array([0xff, 0xfe, 0x41])],
+        ["ctrl.bin", new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0e, 0x0f, 0x10, 0x7f, 0x48, 0x44, 0x52])],
         ["note.txt", new TextEncoder().encode("a\uFFFDb")],
       ])
       const deviceRuntime = {
@@ -1349,6 +1350,7 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
       const binaryRead = try deviceFile({ action: "read", file_path: "img.png" })
       const binaryOverwrite = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })
       const invalidRead = try deviceFile({ action: "read", file_path: "raw.bin" })
+      const controlRead = try deviceFile({ action: "read", file_path: "ctrl.bin" })
       const binaryBase64 = try deviceFile({ action: "read", file_path: "img.png", encoding: "base64" })
       const replacementTextRead = try deviceFile({ action: "read", file_path: "note.txt" })
       try check(() => {
@@ -1359,6 +1361,8 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
         assert.deepEqual([...(deviceBytes.get("img.png") ?? [])], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
         assert.equal(invalidRead.success, false)
         assert.match(invalidRead.text ?? "", /binary/)
+        assert.equal(controlRead.success, false)
+        assert.match(controlRead.text ?? "", /binary/)
         assert.equal(binaryBase64.success, true)
         assert.equal(binaryBase64.text, btoa(String.fromCharCode(...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])))
         assert.equal(replacementTextRead.success, true)
