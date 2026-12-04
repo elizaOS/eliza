@@ -10,7 +10,16 @@ import { androidTools, buildApk, testSigner } from "./support/android-tools.ts"
 import { pinnedCheckout, readTree, scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
+  import { execFileSync } from "node:child_process"
   import { X509Certificate, createHash } from "node:crypto"
+  import { join } from "node:path"
+  import { compileAdapter } from "./drivers/jvm-adapter.ts"
+
+  export function firstRunSettlement() {
+    const main = "ai.eliza.firstrun.FirstRunReplay"
+    const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", "java") : "java"
+    return execFileSync(java, ["-cp", compileAdapter(main), main, "--settlement"], { encoding: "utf8", timeout: 30_000 }).trim()
+  }
 
   /** @throws {never} */
   export function sha256(bytes: Uint8Array | string): string {
@@ -48,7 +57,7 @@ module node {
 `
   }
 }
-import { fingerprint, launcherManifest, parsed, sha256 } from node
+import { fingerprint, firstRunSettlement, launcherManifest, parsed, sha256 } from node
 
 const tools = androidTools()
 const skipped = tools.kind === "missing" ? tools.reason : null
@@ -245,6 +254,8 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.strictEqual(sha256(new Uint8Array(try files.readFile(path.join(staged.output, "brand", "bootanimation.zip")))), packed.sha256)
     assert.include(tree["system-updater/res/values/config.xml"] ?? "", `<bool name="os_update_enabled">false</bool>`)
     const roles = tree["first-run/overlay/vendor/acme/first-run/res/values/config.xml"] ?? ""
+    // spec/os/image/firstRun.md, "First run is done only when every required role reads back as the product's, and otherwise tries again at the next boot"
+    assert.strictEqual(try Effect.try(firstRunSettlement), "UNSAVED ASSIGNING DONE FINISHED 1")
     assert.include(roles, `<bool name="first_run_enabled">true</bool>`)
     assert.include(roles, "<item>home=com.acme.home</item>\n        <item>assistant=com.acme.home</item>")
 
