@@ -844,7 +844,8 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
   const boundedDiff = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096)
   const diffLinesPerSide = Math.floor(editDiffMaxLines / 2)
-  const diffOmittedLines = hunks.some((hunk) => hunk.old_string.split("\n").length > diffLinesPerSide || hunk.new_string.split("\n").length > diffLinesPerSide)
+  const diffLineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+  const diffOmittedLines = hunks.some((hunk) => diffLineCount(hunk.old_string) > diffLinesPerSide || diffLineCount(hunk.new_string) > diffLinesPerSide)
   const diffTruncated = showDiff && (boundedDiff.truncated || diffOmittedLines)
   const diffNotice = boundedDiff.truncated
     ? `\n[Diff truncated: showing ${boundedDiff.shownLines}/${boundedDiff.totalLines} diff lines. Read the file to verify the full edit.]`
