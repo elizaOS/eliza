@@ -1,0 +1,33 @@
+// spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"
+import { assert, it } from "@effect/vitest"
+import { computeNextCronRunAtMs } from "../src/services/trigger-scheduling.vibe"
+
+const FROM_WEDNESDAY = Date.parse("2026-12-02T10:00:00Z")
+
+it('A stepped day-of-month still counts as restricted, so a cron fires on the stepped day even when the weekday does not match (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits")', () => {
+  assert.strictEqual(
+    computeNextCronRunAtMs("0 9 */2 * 1", FROM_WEDNESDAY, "UTC"),
+    Date.parse("2026-12-03T09:00:00Z"),
+  )
+})
+
+it('A stepped day-of-week still counts as restricted, so a cron fires on the stepped weekday even when the month day does not match (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits")', () => {
+  assert.strictEqual(
+    computeNextCronRunAtMs("0 9 1 * */2", FROM_WEDNESDAY, "UTC"),
+    Date.parse("2026-12-03T09:00:00Z"),
+  )
+})
+
+it('An unrestricted day-of-month keeps weekday-only matching (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits")', () => {
+  assert.strictEqual(
+    computeNextCronRunAtMs("0 9 * * 1", FROM_WEDNESDAY, "UTC"),
+    Date.parse("2026-12-07T09:00:00Z"),
+  )
+})
+
+it('Two plain restricted day fields keep either-matches matching (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits")', () => {
+  assert.strictEqual(
+    computeNextCronRunAtMs("0 9 3 * 1", FROM_WEDNESDAY, "UTC"),
+    Date.parse("2026-12-03T09:00:00Z"),
+  )
+})
