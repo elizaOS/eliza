@@ -275,8 +275,8 @@ export function defineAction<B extends ActionBound, By = undefined>(
         const { asked, ...told } = done
         return { ...told, success: true, text: asked }
       }
-      const { filed, ...result } = done
-      const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
+      const { filed, ...handled } = done
+      const { resourceId = instance.name, ...result }: typeof handled & { readonly resourceId?: string } = handled
       return {
         ...result,
         success: true,
