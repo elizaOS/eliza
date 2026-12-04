@@ -1,12 +1,15 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
-import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramMediaData } from "@elizaos/plugin-telegram-client"
-import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, declassifyCodeToTelegram, declassifyPasswordToTelegram, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, type SendOutcome, Schemas as AccountSchemas } from "../../gen/telegram__account.effect.vibe"
+import type {
+  AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult,
+} from "@elizaos/plugin-telegram-client"
+import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, Schemas as AccountSchemas, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
-import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { revokedCodes, type AccountUpdate, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
+import { checkCloudPassword, signInWithCode } from "./sign-in.egress.vibe"
 
 module files {
   import { createHash, randomUUID } from "node:crypto"
@@ -239,11 +242,16 @@ export interface TelegramAccount {
   dayHistory(window: DayWindow): (DayHistory | undefined)!TelegramAccountRefused
   search(text: string, chat: string, cursor: string, limit: number): SearchPage!TelegramAccountRefused
   send(chat: string, text: string, key: string, replyTo: number, observeReceipt?: ObserveSendReceipt): Change!TelegramAccountRefused
+  sendMedia(request: SendMediaRequest): Change!TelegramAccountRefused
   edit(chat: string, message: number, text: string): Change!TelegramAccountRefused
   remove(chat: string, messages: readonly number[]): Change!TelegramAccountRefused
   react(chat: string, message: number, emoji: string): Change!TelegramAccountRefused
+  forward(request: ForwardRequest): TelegramForwardResult!TelegramAccountRefused
+  pin(request: PinRequest): TelegramPinResult!TelegramAccountRefused
   markRead(chat: string, upTo: number): Marked!TelegramAccountRefused
   mute(chat: string, muted: boolean): Muted!TelegramAccountRefused
+  profile(chat: string, offset: number, limit: number): TelegramPeerProfile!TelegramAccountRefused
+  updateMeProfile(update: MeProfileUpdate): TelegramMeProfile!TelegramAccountRefused
   resolve(name: string): ({ readonly person: Person; readonly chat: string } | undefined)!TelegramAccountRefused
   contacts(): (readonly Person[])!TelegramAccountRefused
   front(chat: string): void!!
@@ -556,6 +564,113 @@ function signInEvent(step: SignInStep, current: typeof signedOut, now: number) {
   }
 }
 
+interface AccountOpsDeps {
+  readonly account: AccountMachine.Shape
+  readonly user: Ref.Ref<Person | undefined>
+  readonly updates: Updates
+  readonly run: string
+  readonly currentCredential: (credentialRev: number) => boolean!!
+  readonly photoReads: <B, E, R>(work: B!E!R) => Option.Option<B>!E!R
+  readonly mediaReads: <B, E, R>(work: B!E!R) => Option.Option<B>!E!R
+  readonly guarded: <A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>, credential?: number) => A!TelegramAccountRefused
+  readonly changed: <A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>, chat: string) => (A | Failed)!TelegramAccountRefused
+  readonly announce: () => void!!
+}
+
+function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configured" | "status" | "signedIn" | "signIn" | "signOut" | "restore" | "close" | "front" | "onSession"> {
+  const { account, user, updates, run, currentCredential, photoReads, mediaReads, guarded, changed, announce } = deps
+  return {
+    chats: (query) => guarded((api, signal) => api.chats(query, signal)),
+    chat: (chat) => guarded((api, signal) => api.chat(chat, signal)),
+    chatPhoto: (chat, revision, request) => credentialedRead(account, guarded, photoReads, photosBusy, request, (api, signal) => api.chatPhoto(chat, revision, signal)),
+    messageMedia: (chat, message, id, request) => credentialedRead(account, guarded, mediaReads, mediaBusy, request, (api, signal) => api.messageMedia(chat, message, id, signal)),
+    history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal)),
+    effect dayHistory(window) {
+      const state = try account.get()
+      if (state.stage !== "Authenticated") throw notSignedIn
+      const credential = state.credentialRev
+      const found = try telegramDayHistory({ chats: (query) => guarded((api, signal) => api.chats(query, signal), credential), history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal), credential) }, window)
+      if (!(try currentCredential(credential))) throw changedDuringRecap
+      return found
+    },
+    search: (text, chat, cursor, limit) => guarded((api, signal) => api.search(text, chat, cursor, limit, signal)),
+    effect send(chat, text, key, replyTo, observeReceipt) {
+      const target = try guarded((api, signal) => api.chat(chat, signal))
+      if (target !== undefined && !target.canPost) return { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies Change
+      const sent = try changed((api, signal) => api.send(chat, text, `${run}:${key}`, replyTo, signal, observeReceipt), chat)
+      return isFailed(sent) ? outcomeOf(sent.failed) : { outcome: "delivered", message: sent }
+    },
+    effect sendMedia(request) {
+      const target = try guarded((api, signal) => api.chat(request.chat, signal))
+      if (target !== undefined && !target.canPost) return { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies Change
+      const keyed: SendMediaRequest = request.key === "" ? request : { ...request, key: `${run}:${request.key}` }
+      const sent = try changed((api, signal) => api.sendMedia(keyed, signal), request.chat)
+      return isFailed(sent) ? outcomeOf(sent.failed) : { outcome: "delivered", message: sent }
+    },
+    effect edit(chat, message, text) {
+      const edited = try changed((api, signal) => api.edit(chat, message, text, signal), chat)
+      return isFailed(edited) ? outcomeOf(edited.failed) : { outcome: "delivered", message: edited }
+    },
+    effect remove(chat, messages) {
+      const removed = try changed((api, signal) => api.remove(chat, messages, signal), chat)
+      return isFailed(removed) ? outcomeOf(removed.failed) : { outcome: "delivered" }
+    },
+    effect react(chat, message, emoji) {
+      const reacted = try changed((api, signal) => api.react(chat, message, emoji, signal), chat)
+      return isFailed(reacted) ? outcomeOf(reacted.failed) : { outcome: "delivered", message: reacted }
+    },
+    effect forward(request) {
+      const target = try guarded((api, signal) => api.chat(request.toChat, signal))
+      if (target !== undefined && !target.canPost) return { outcome: "not-delivered", messages: [], reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies TelegramForwardResult
+      const forwarded = try changed((api, signal) => api.forward(request, signal), request.toChat)
+      if (isFailed(forwarded)) {
+        const failed = outcomeOf(forwarded.failed)
+        return { outcome: failed.outcome, messages: [], ...(failed.reason === undefined ? {} : { reason: failed.reason }) } satisfies TelegramForwardResult
+      }
+      return { outcome: "delivered", messages: [...forwarded] } satisfies TelegramForwardResult
+    },
+    effect pin(request) {
+      const pinned = try changed((api, signal) => api.pin(request, signal), request.chat)
+      if (isFailed(pinned)) {
+        const failed = outcomeOf(pinned.failed)
+        return { outcome: failed.outcome, chat: request.chat, message: request.message, pinned: false, ...(failed.reason === undefined ? {} : { reason: failed.reason }) } satisfies TelegramPinResult
+      }
+      return { outcome: "delivered", chat: request.chat, message: request.message, pinned: !request.unpin } satisfies TelegramPinResult
+    },
+    effect markRead(chat, upTo) {
+      const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
+      try updates.read(chat)
+      return { chat, unread: read.unread, readUpTo: read.readUpTo }
+    },
+    effect mute(chat, muted) {
+      const until = try changed((api, signal) => api.mute(chat, muted ? forever : 0, signal), chat)
+      try updates.changed(chat)
+      if (isFailed(until)) return { outcome: until.failed.code === "UNREACHABLE" ? "unknown" : "not-delivered", chat, muteUntil: 0 } satisfies Muted
+      return { outcome: "delivered", chat, muteUntil: until } satisfies Muted
+    },
+    effect profile(chat, offset, limit) {
+      const state = try account.get()
+      if (state.stage !== "Authenticated") throw notSignedIn
+      const credential = state.credentialRev
+      const found = try guarded((api, signal) => api.profile(chat, offset, limit, signal), credential)
+      if (!(try currentCredential(credential))) throw notSignedIn
+      return found
+    },
+    effect updateMeProfile(update) {
+      const state = try account.get()
+      if (state.stage !== "Authenticated") throw notSignedIn
+      const credential = state.credentialRev
+      const updated = try guarded((api, signal) => api.updateMeProfile(update, signal), credential)
+      if (!(try currentCredential(credential))) throw notSignedIn
+      try Ref.set(user, updated.user)
+      try announce()
+      return updated
+    },
+    resolve: (name) => guarded((api, signal) => api.resolve(name, signal)),
+    contacts: () => guarded((api, signal) => api.contacts(signal)),
+  }
+}
+
 export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
   const auth = try Ref.make(signedOut)
   const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
@@ -589,6 +704,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
           if (!("failed" in sent)) try Ref.set(lobby, { code: { delivery: sent.delivery, length: sent.length, phone: effect.phone } })
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
+          if ("failed" in sent) continue
           break
         }
         case "ResendPhoneCode": {
@@ -596,16 +712,19 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
           if (!("failed" in sent)) try Ref.update(lobby, (shown) => ({ code: { delivery: sent.delivery, length: sent.length, phone: shown.code?.phone ?? "" } }))
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
+          if ("failed" in sent) continue
           break
         }
         case "VerifyPhoneCode": {
-          const answer = call((api, signal) => api.signIn(declassifyCodeToTelegram(effect.code), signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => signInWithCode(api, effect.code, signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "codeVerified", ticket: effect.ticket }))) local = "session-not-stored"
+          if ("failed" in answer) continue
           break
         }
         case "CheckCloudPassword": {
-          const answer = call((api, signal) => api.checkPassword(declassifyPasswordToTelegram(effect.password), signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => checkCloudPassword(api, effect.password, signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "passwordChecked", ticket: effect.ticket }))) local = "session-not-stored"
+          if ("failed" in answer) continue
           break
         }
         case "StartQrLogin": {
@@ -616,21 +735,27 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
             if (offered !== undefined && offered.state.qrExpiresAt > now) {
               try Ref.set(lobby, { qrUrl: answer.url })
               try Effect.forkIn(qrScope)(effect {
-                try sleep(Duration.millis(qrCheckAt(offered.state) - now))
+                const due = qrCheckAt(offered.state)
+                let checkedAt = try Clock.currentTimeMillis
+                while (checkedAt < due) {
+                  try sleep(Duration.millis(due - checkedAt))
+                  checkedAt = try Clock.currentTimeMillis
+                }
                 const current = try account.get()
                 if (current.ticket !== offered.state.ticket) return
-                const checked = account.send({ type: "checkQr", now: try Clock.currentTimeMillis }) catch () => undefined
+                const checked = account.send({ type: "checkQr", now: checkedAt }) catch () => undefined
                 if (checked !== undefined) try carry(checked)
               })
             } else if (offered !== undefined) try Ref.set(lobby, {})
           } else {
             if (!(try answered(answer, { type: "qrAnswered", ticket: effect.ticket }))) local = "session-not-stored"
+            if ("failed" in answer) continue
           }
           break
         }
         case "StopLogin":
           try Ref.set(lobby, {})
-          call((api) => api.cancelLogin()) catch () => undefined
+          if (!(map(call((api) => api.cancelLogin()), () => true) catch () => false)) continue
           break
         case "CheckStoredSession": {
           const stored = try sessions.read()
@@ -641,6 +766,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           if (!("failed" in answer) && answer.kind === "user") try Ref.set(user, answer.user)
           const moved = account.send({ type: "restored", ticket: effect.ticket, authOutcome: outcome }) catch () => undefined
           if (moved !== undefined) try carry(moved)
+          if ("failed" in answer) continue
           break
         }
         case "LogOutRemote": {
@@ -696,7 +822,9 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         throw notSignedIn
       }
       if (floodCodes.has(failure.code)) throw new TelegramAccountRefused({ status: 429, code: "TELEGRAM_FLOOD_WAIT", message: `Telegram asks to wait ${failure.seconds} seconds.` })
-      if (failure.code === "PEER_ID_INVALID") throw new TelegramAccountRefused({ status: 404, code: failure.code, message: "Telegram does not know that chat." })
+      if (failure.code === "PEER_ID_INVALID" || failure.code === "USER_ID_INVALID" || failure.code === "CHAT_ID_INVALID" || failure.code === "CHANNEL_INVALID") {
+        throw new TelegramAccountRefused({ status: 404, code: failure.code, message: "Telegram does not know that chat." })
+      }
       throw new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: failure.code === "UNREACHABLE" ? "Telegram could not be reached." : "Telegram refused the request." })
     })
   }
@@ -759,51 +887,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       try updates.close()
       if (api !== undefined) tryPromise(() => api.close()) catch () => undefined
     },
-    chats: (query) => guarded((api, signal) => api.chats(query, signal)),
-    chat: (chat) => guarded((api, signal) => api.chat(chat, signal)),
-    chatPhoto: (chat, revision, request) => credentialedRead(account, guarded, photoReads, photosBusy, request, (api, signal) => api.chatPhoto(chat, revision, signal)),
-    messageMedia: (chat, message, id, request) => credentialedRead(account, guarded, mediaReads, mediaBusy, request, (api, signal) => api.messageMedia(chat, message, id, signal)),
-    history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal)),
-    effect dayHistory(window) {
-      const state = try account.get()
-      if (state.stage !== "Authenticated") throw notSignedIn
-      const credential = state.credentialRev
-      const found = try telegramDayHistory({ chats: (query) => guarded((api, signal) => api.chats(query, signal), credential), history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal), credential) }, window)
-      if (!(try currentCredential(credential))) throw changedDuringRecap
-      return found
-    },
-    search: (text, chat, cursor, limit) => guarded((api, signal) => api.search(text, chat, cursor, limit, signal)),
-    effect send(chat, text, key, replyTo, observeReceipt) {
-      const target = try guarded((api, signal) => api.chat(chat, signal))
-      if (target !== undefined && !target.canPost) return { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies Change
-      const sent = try changed((api, signal) => api.send(chat, text, `${run}:${key}`, replyTo, signal, observeReceipt), chat)
-      return isFailed(sent) ? outcomeOf(sent.failed) : { outcome: "delivered", message: sent }
-    },
-    effect edit(chat, message, text) {
-      const edited = try changed((api, signal) => api.edit(chat, message, text, signal), chat)
-      return isFailed(edited) ? outcomeOf(edited.failed) : { outcome: "delivered", message: edited }
-    },
-    effect remove(chat, messages) {
-      const removed = try changed((api, signal) => api.remove(chat, messages, signal), chat)
-      return isFailed(removed) ? outcomeOf(removed.failed) : { outcome: "delivered" }
-    },
-    effect react(chat, message, emoji) {
-      const reacted = try changed((api, signal) => api.react(chat, message, emoji, signal), chat)
-      return isFailed(reacted) ? outcomeOf(reacted.failed) : { outcome: "delivered", message: reacted }
-    },
-    effect markRead(chat, upTo) {
-      const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
-      try updates.read(chat)
-      return { chat, unread: read.unread, readUpTo: read.readUpTo }
-    },
-    effect mute(chat, muted) {
-      const until = try changed((api, signal) => api.mute(chat, muted ? forever : 0, signal), chat)
-      try updates.changed(chat)
-      if (isFailed(until)) return { outcome: until.failed.code === "UNREACHABLE" ? "unknown" : "not-delivered", chat, muteUntil: 0 } satisfies Muted
-      return { outcome: "delivered", chat, muteUntil: until } satisfies Muted
-    },
-    resolve: (name) => guarded((api, signal) => api.resolve(name, signal)),
-    contacts: () => guarded((api, signal) => api.contacts(signal)),
+    ...accountOperations({ account, user, updates, run, currentCredential, photoReads, mediaReads, guarded, changed, announce }),
     front: (chat) => updates.front(chat),
     effect onSession(listener) { listeners.push(listener) },
   }

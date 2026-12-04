@@ -426,7 +426,7 @@ pure def alwaysReadyServesTheAllowlistBetweenSwaps(s: PluginPlan): bool =
 ### A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it
 
 The shell follows a saved file through the modules that import it, up to
-the agent. When that walk reaches the agent host, core or a reserved plugin,
+the agent. When that walk reaches the agent host, core or a loaded reserved plugin,
 the agent restarts; otherwise the loaded plugins it reaches are swapped, and
 a file no loaded plugin reaches changes nothing.
 

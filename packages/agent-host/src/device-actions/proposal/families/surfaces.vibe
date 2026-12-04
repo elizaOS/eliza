@@ -11,7 +11,7 @@ import { viewProfile, type DeviceStoreUnavailable } from "../../store.vibe"
 import { directRequests, type DeviceProposalFamily, type DeviceTurn, type Grounding, type MessageAvailability, type NegotiatedDevice, type ProposalForm } from "../family.vibe"
 import { cameraWords } from "../surfaces/camera-request.ts"
 
-type Refusal = Extract<Grounding, { readonly kind: "Refused" }>
+type Refusal = Extract<Grounding, { readonly kind: "Refused" | "Coached" }>
 type CameraCapture = Extract<DeviceOperation, { readonly type: "camera_capture_photo" }>
 
 const text = (description: string): ActionParameterSchema => ({ type: "string", description })

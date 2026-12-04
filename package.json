@@ -157,6 +157,7 @@
     "dist",
     ".agents/skills",
     ".agents/claude-settings.json",
+    "vibestack/template/pnpm-workspace.yaml",
     "README.md",
     "AGENTS.md",
     "SPEC.md",

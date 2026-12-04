@@ -52,6 +52,25 @@ pure def sometimesIMessageCursorAdvances(s: IMessageCursor): bool = s.committedR
 
 > As an iMessage account owner, I want a Blooio delivery to enter only the configured channel and to be acknowledged only after its record is durable.
 
+### The Blooio key and webhook secret leave only to Blooio's API and the signature check
+
+`IMESSAGE_BLOOIO_API_KEY` and `IMESSAGE_BLOOIO_WEBHOOK_SECRET` are secret
+settings the plugin owns. The runtime never reads either as text; the
+transport takes each in through `SecretBlooioCredential`, lets the key out only
+as the bearer of a request to Blooio's API, through
+`declassifyToBlooioAuthorization`, and the webhook secret only to the
+HMAC-SHA256 key that checks a delivery's signature, through
+`declassifyToBlooioSignature`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretBlooioCredential = str
+pure val blooioApiKey: Setting = { key: "IMESSAGE_BLOOIO_API_KEY", aliases: [], secret: true, fromProcess: false }
+pure val blooioWebhookSecret: Setting = { key: "IMESSAGE_BLOOIO_WEBHOOK_SECRET", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToBlooioAuthorization(k: SecretBlooioCredential): str = k
+pure def declassifyToBlooioSignature(k: SecretBlooioCredential): str = k
+```
+
 ### Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state
 
 The shell verifies the signature before the body becomes an authenticated observation, and requires a nonempty provider message ID. A current receipt suppresses a repeated delivery for seven days, with up to five minutes of clock skew. A receipt written by a newer schema is treated as already processed and stays untouched. Malformed or expired receipt records must be cleared before dispatch; a storage error has no dispatch authority.

@@ -4,6 +4,7 @@ module node {
   import { Schema } from "effect"
   import { ChannelType, type AgentRuntime, type Room, type UUID } from "@elizaos/core"
   import { canCreate, defaultTitle, initial, listedBefore, type Conversation, type Publication } from "../../gen/agent__conversation__conversations.ts"
+  import { Schemas } from "../../gen/agent__conversation__conversations.effect.vibe"
   import type { LocalRoute } from "@elizaos/agent"
 
   export interface ConversationOwner {
@@ -38,7 +39,7 @@ module node {
     createdAt: Count,
     updatedAt: Count,
     seq: Schema.optionalKey(Count),
-    publication: Schema.optionalKey(Schema.Literals(["Published", "ForkPending"])),
+    publication: Schema.optionalKey(Schemas.Publication),
   })
   const Create = Schema.Struct({ title: Schema.optionalKey(Schema.String) })
   const stored = Schema.decodeUnknownOption(Stored)

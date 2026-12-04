@@ -229,8 +229,8 @@ export function boxRequirements(layers: readonly RemoteProject[]): { memoryBytes
 export const SHIMMED = ["pnpm", "npx", "pnpx", "vsr"] as const;
 export type Tool = (typeof SHIMMED)[number];
 
-/** What `vsr` answers itself, about this worktree's runs and files on its box, instead of running a program of that name there. */
-const RUNNER_COMMANDS = ["runs", "attach", "cancel", "pull"] as const;
+/** What `vsr` answers itself, about this worktree's box, its runs and files there, instead of running a program of that name on it. */
+const RUNNER_COMMANDS = ["runs", "attach", "cancel", "pull", "status", "help"] as const;
 type RunnerCommand = (typeof RUNNER_COMMANDS)[number];
 const isRunnerCommand = (name: string | undefined): name is RunnerCommand => RUNNER_COMMANDS.some((command) => command === name);
 
@@ -270,12 +270,39 @@ function pnpmScript(args: readonly string[]): { name: string | null; index: numb
   return { name: script.name, index: command.index + 1 + script.index };
 }
 
+/** `env` options that take a value. */
+const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0"]);
+
+/** The command line `env [options] [NAME=value]... command...` runs; `-S "a b"` splits its value into words of it. */
+function afterEnv(args: readonly string[]): readonly string[] {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "-S" || arg === "--split-string") return afterEnv([...(args[i + 1] ?? "").split(/\s+/).filter(Boolean), ...args.slice(i + 2)]);
+    if (arg.startsWith("--split-string=")) return afterEnv([...arg.slice(15).split(/\s+/).filter(Boolean), ...args.slice(i + 1)]);
+    if (ENV_VALUE_FLAGS.has(arg)) i++;
+    else if (arg === "--") return args.slice(i + 1);
+    else if (!arg.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) return args.slice(i);
+  }
+  return [];
+}
+
+/** The name of a program's command line, through `env` and into the shimmed tools it runs: `env -u X pnpm verify` is `verify`. */
+function programScript(argv: readonly string[]): string | null {
+  const name = argv[0]?.split("/").at(-1);
+  if (name === "env") return programScript(afterEnv(argv.slice(1)));
+  return SHIMMED.some((tool) => tool === name) ? scriptOf(name as Tool, argv.slice(1)) : name ?? null;
+}
+
 /** The name `commands` overrides are looked up by. */
 export function scriptOf(tool: Tool, args: readonly string[]): string | null {
-  if (tool === "vsr") return args[0]?.split("/").at(-1) ?? null;
+  if (tool === "vsr") return programScript(args);
   if (tool !== "pnpm") return args.find((arg) => !arg.startsWith("-")) ?? null;
   const { name, index } = pnpmSubcommand(args);
-  if (name === "exec" || name === "dlx") return args.slice(index + 1).find((arg) => !arg.startsWith("-")) ?? null;
+  if (name === "exec" || name === "dlx") {
+    const rest = args.slice(index + 1);
+    const program = rest.findIndex((arg) => !arg.startsWith("-"));
+    return program < 0 ? null : programScript(rest.slice(program));
+  }
   return pnpmScript(args).name;
 }
 
@@ -287,7 +314,7 @@ export function route(tool: Tool, args: readonly string[], needsFor: (script: st
     const script = pnpmScript(args);
     if (LOCAL_SCRIPTS.has(`${script.name} ${pnpmSubcommand(args.slice(script.index + 1)).name}`)) return { where: "local" };
   }
-  if (tool === "vsr" && args.length === 0) return { where: "local" };
+  if (tool === "vsr" && (args.length === 0 || args[0] === "--help" || args[0] === "-h")) return { where: "runner", command: "help", args: [] };
   if (tool === "vsr" && isRunnerCommand(args[0])) return { where: "runner", command: args[0], args: args.slice(1) };
   // Managing remote runs (`pnpm exec vibestack remote enable`) and this machine's checkouts (`worktrees`, `clean`) always happens here.
   if (args.some((arg, i) => /(?:^|\/)(?:vibestack|spec)(?:\.ts|\.js)?$/.test(arg) && LOCAL_COMMANDS.has(args[i + 1] ?? ""))) return { where: "local" };

@@ -21,7 +21,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { adoptImage, boxFacts, seal, sealRequest } from "./adopt.ts";
-import { depotEnv, depotPaths, openDepot, turboCache, upkeep } from "./depot.ts";
+import { depotEnv, depotPaths, linkTurboCache, openDepot, turboCache, upkeep } from "./depot.ts";
 import {
   BOAT_ON, bootId, buryJob, claimJob, collected, epitaph, findJob, forgetJob, isLive, jobDir, jobsOf, judge, keepOn, LISTENER_MS, moveWorktree, openJournal, OWED_MS, PREPARE_MS, readJob, runs, runsDir,
   stallCpuMs, stopJob, stopWhy, superseded, sweepJobs, worktreeAt, writeJob,
@@ -1286,9 +1286,10 @@ async function serve(session: Session) {
 
   if (run.needs.memoryBytes > limit) say(`[remote] ${run.script ?? run.argv[0]} asks for ${gb(run.needs.memoryBytes)} GB but this box has ${gb(capacity())} GB; running with a ${gb(limit)} GB limit\n`);
   const depot = openDepot(run.home, wt);
+  const turboLinked = linkTurboCache(wt, depotPaths(depot, run.repoKey).turbo);
   const [shared, nodeBin] = await Promise.all([sharedCache(run, wt), ensureNode(run.needs.node)]);
   if (session.cancelled) return stop();
-  const tools = depotEnv({ depot, repoKey: run.repoKey, nodeBin, path: PATH });
+  const tools = depotEnv({ depot, repoKey: run.repoKey, nodeBin, path: PATH, turboLinked });
   const compileCache = process.env.NODE_COMPILE_CACHE || path.join(ROOT, "node-compile-cache");
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_COMPILE_CACHE: compileCache, ...tools, ...shared.turbo, ...systemChrome(), ...run.env, PATH: tools.PATH, VIBESTACK_REMOTE_SIDE: "1", VIBESTACK_REMOTE_RUN: runId };
   const initial = await pullPool({ depot, repoKey: run.repoKey, node: run.needs.node, packs: shared.packs }, session.whenCancelled);
@@ -1302,6 +1303,7 @@ async function serve(session: Session) {
   const killedBefore = sliceOomKills();
   const unprepared = await prepare({
     run, worktree: wt, stateDir, depot, boot: bootId(), say, stopped: () => session.cancelled,
+    restored: run.stayOn ? () => restored({ cli: run.stayOn!.argv[0]!, say, stop: session.whenCancelled }) : undefined,
     shell: (command) => runShell(session, command, wt, setupEnv, setupLimit),
     phase: (phase, detail) => send({ t: "phase", phase, detail }),
   });
@@ -1311,7 +1313,7 @@ async function serve(session: Session) {
     const outOfMemory = sliceOomKills() > killedBefore;
     say(outOfMemory
       ? `[remote] ${unprepared.phase} ran out of memory at its ${gb(setupLimit)} GB limit (exit ${unprepared.code}); raise remote.memoryGb, or the memoryGb of the project's largest command, in vibestack.json\n`
-      : `[remote] ${unprepared.phase} failed with exit ${unprepared.code}\n`);
+      : `[remote] ${unprepared.phase} failed with exit ${unprepared.code}: \`${unprepared.command}\` (remote.${unprepared.phase}); its output is above\n`);
     send({ t: "exit", record: record("failed", unprepared.code) });
     return;
   }

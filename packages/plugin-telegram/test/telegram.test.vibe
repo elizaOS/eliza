@@ -1,10 +1,11 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, it } from "@effect/vitest"
-import { NotificationService, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
+import { NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
+import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
 module host {
   import { createHash } from "node:crypto"
@@ -119,7 +120,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   }
   const notices = new RecordedNotices(runtime)
   const context = { runtime, stateDirectory, publishEvent: (stream: string, payload: unknown) => { if (stream === telegramAccountEvent) events.push(payload as AccountEvent) } } as unknown as ModuleContext
-  const api = mtcuteTelegram({ apiId: 1, apiHash: "0123456789abcdef0123456789abcdef", deviceModel: "journey", appVersion: "1.0", keptFile: keptFile(stateDirectory), transport: fake.transport, middlewares: [fake.rpc] })
+  const api = mtcuteTelegram({ apiId: 1, apiHash: readSecretSetting(AccountSchemas.SecretTelegramApiHash, "0123456789abcdef0123456789abcdef") ?? assert.fail("the API hash reads as a secret"), deviceModel: "journey", appVersion: "1.0", keptFile: keptFile(stateDirectory), transport: fake.transport, middlewares: [fake.rpc] })
   const plugin = (await runPromise(telegramAccountModuleWith({ api })(context))).plugin
   await plugin.init?.({}, runtime)
   const routes = plugin.routes ?? []
@@ -269,6 +270,32 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const newest = await run(phone.history("user:2001", undefined, 2))
     const older = await run(phone.history("user:2001", newest.cursor, 2))
     assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
+
+    fake.setPhoto("user:2002", 908, photo)
+    assert.strictEqual(await run(phone.chatPhoto("user:2002", "908")), undefined)
+    const groupHistory = await run(phone.history("chat:3001", undefined, 10))
+    const fromCy = groupHistory.messages.find((m) => m.id === 104)
+    const fromBo = groupHistory.messages.find((m) => m.id === 105)
+    assert.deepStrictEqual(
+      [fromCy?.from, fromCy?.fromName, fromCy?.fromUsername, fromCy?.fromPhotoVersion],
+      ["user:2002", "Cy", "cyp", "908"],
+    )
+    assert.deepStrictEqual(
+      [fromBo?.from, fromBo?.fromName, fromBo?.fromUsername, fromBo?.fromPhotoVersion],
+      ["user:2001", "Bo Chen", "bochen", "905"],
+    )
+    assert.deepStrictEqual(await run(phone.chatPhoto("user:2002", "908")), jpeg)
+    const searchMatch = (await run(phone.search("dessert", "chat:3001"))).messages.find((m) => m.id === 104)
+    assert.deepStrictEqual(
+      [searchMatch?.fromName, searchMatch?.fromUsername, searchMatch?.fromPhotoVersion],
+      ["Cy", "cyp", "908"],
+    )
+    fake.setPhoto("user:2002", 909, photo)
+    const refreshedGroup = await run(phone.history("chat:3001", undefined, 10))
+    assert.deepStrictEqual(
+      [refreshedGroup.messages.find((m) => m.id === 104)?.fromPhotoVersion, await run(phone.chatPhoto("user:2002", "908")), await run(phone.chatPhoto("user:2002", "909"))],
+      ["909", undefined, jpeg],
+    )
 
     assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
     assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])

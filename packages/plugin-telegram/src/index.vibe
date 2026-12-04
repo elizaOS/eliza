@@ -1,17 +1,11 @@
-// spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"
-import { Input, Telegraf, type Context } from "telegraf"
+// spec/telegram/index.md, "The bot token leaves only to the bot client and the poller's credential fingerprint"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"
+import { Input, type Context } from "telegraf"
 import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
-import { initial, machineOver, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode } from "../gen/telegram.effect.vibe"
+import { initial, instances as telegramSettings, machineOver, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
-module node {
-  import { createHash, randomUUID } from "node:crypto"
-  export function pollerIdentity(token: string): { fingerprint: string; instanceId: string } {
-    return { fingerprint: createHash("sha256").update(token).digest("hex"), instanceId: randomUUID() }
-  }
-}
-import { pollerIdentity } from node
+import { pollerIdentity, telegramBot } from "./bot.egress.vibe"
 
 const activePollers = new Map<string, string>()
 const plainMessage = Schema.Struct({ message_id: Schema.Int, date: Schema.Int, text: Schema.optionalKey(Schema.String), caption: Schema.optionalKey(Schema.String), message_thread_id: Schema.optionalKey(Schema.Int), is_topic_message: Schema.optionalKey(Schema.Boolean) })
@@ -20,7 +14,7 @@ export error TelegramRequestFailed { stage: string }
 
 export interface TelegramConnection {
   readonly accountId: string
-  readonly token: Redacted.Redacted<string>
+  readonly token: Redacted.Redacted<SecretTelegramBotToken>
   readonly ownerId: string
   readonly apiRoot?: string
   readonly dmPolicy: TelegramDmPolicy
@@ -32,12 +26,11 @@ export interface TelegramConnection {
 }
 
 export effect function connectTelegramAccount(runtime: IAgentRuntime, config: TelegramConnection) {
-  const token = Redacted.value(config.token)
-  const key = try Effect.try({ try: () => pollerIdentity(token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
+  const key = try Effect.try({ try: () => pollerIdentity(config.token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
   if (activePollers.has(key.fingerprint)) throw new TelegramRequestFailed({ stage: "token-in-use" })
   activePollers.set(key.fingerprint, key.instanceId)
   const release = () => { if (activePollers.get(key.fingerprint) === key.instanceId) activePollers.delete(key.fingerprint) }
-  const bot = try Effect.try({ try: () => new Telegraf(token, config.apiRoot === undefined ? {} : { telegram: { apiRoot: config.apiRoot } }), catch: () => { release(); return new TelegramRequestFailed({ stage: "client" }) } })
+  const bot = try Effect.try({ try: () => telegramBot(config.token, config.apiRoot), catch: () => { release(); return new TelegramRequestFailed({ stage: "client" }) } })
   const current = try Ref.make(initial)
   const poller = try machineOver(() => Ref.get(current), next => Ref.set(current, next))
   const claim = { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode, generation: 1 }
@@ -154,17 +147,17 @@ class TelegramConnector extends Service {
   constructor(runtime: IAgentRuntime, close: () => Promise<void>)
   constructor(runtime?: IAgentRuntime, readonly close: () => Promise<void> = () => Promise.resolve()) { super(runtime) }
   static override async start(runtime: IAgentRuntime): Promise<TelegramConnector> {
-    const token = runtime.getSetting("TELEGRAM_BOT_TOKEN")
-    if (typeof token !== "string" || token === "") return new TelegramConnector(runtime)
+    const token = runtime.getSecret(telegramBotToken.instance, Schemas.SecretTelegramBotToken)
+    if (token === undefined) return new TelegramConnector(runtime)
     const mode = runtime.getSetting("TELEGRAM_DM_POLICY")
     const apiRoot = runtime.getSetting("TELEGRAM_API_ROOT")
-    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token: Redacted.make(token), ...(typeof apiRoot === "string" && /^https?:\/\//.test(apiRoot) ? { apiRoot } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_LIFEOPS_PASSIVE_CONNECTORS") === "true" }))
+    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(typeof apiRoot === "string" && /^https?:\/\//.test(apiRoot) ? { apiRoot } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_LIFEOPS_PASSIVE_CONNECTORS") === "true" }))
     return new TelegramConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }
 }
 
-export const telegramPlugin: Plugin = { name: "@elizaos/plugin-telegram", description: "Telegram connector", services: [TelegramConnector] }
+export const telegramPlugin: Plugin = { name: "@elizaos/plugin-telegram", description: "Telegram connector", services: [TelegramConnector], settings: telegramSettings.Setting }
 export default telegramPlugin
 
 export {
@@ -174,4 +167,6 @@ export {
   telegramAccountProviderName, telegramContext, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName,
 } from "./account/agent.vibe"
 export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
-export { troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./account/api.vibe"
+export {
+  troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
+} from "./account/api.vibe"

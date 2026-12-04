@@ -99,8 +99,62 @@ const countedConsole = {
     return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, node, found, "logged") } }
   },
 }
-const code = { rules: { comments, effects, console: countedConsole } }
+const sealed = 'spec/core/settings.md, "A key declared secret never reads as text"'
+const credentialSuffixes = ["API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY", "_ACCESS_KEY", "_PASSWORD", "_PRIVATE_KEY", "_PAT", "_MNEMONIC", "_SEED_PHRASE"]
+const credentialNames = new Set(["API_TOKEN", "BOT_TOKEN", "DATABASE_URL", "POSTGRES_URL", "ENCRYPTION_KEY"])
+const credential = (key) => typeof key === "string" && /^[A-Z][A-Z0-9_]*$/.test(key) && (credentialNames.has(key) || credentialSuffixes.some((suffix) => key.endsWith(suffix)))
+const settingReader = /^(?:getSetting|get\w*Setting|resolveSetting|readEnv|rawEnv|getStr)$/
+const secretSettings = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const found = []
+    return {
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || !settingReader.test(callee.name)) return
+        for (const argument of node.arguments) if (argument.type === "Literal" && credential(argument.value)) found.push({ node: argument, message: `${argument.value} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+      },
+      "Program:exit": (node) => excess(context, node, found, "credential read"),
+    }
+  },
+}
+const kinds = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const found = []
+    return {
+      "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` }),
+      "Program:exit": (node) => excess(context, node, found, "hand-built action"),
+    }
+  },
+}
+const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
+const handBuilt = {
+  "packages/agent-host/src/conversation/message-service.vibe": 3,
+  "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
+  "packages/agent-host/src/plugins/basic-actions.vibe": 1,
+  "packages/agent-host/src/views/show-action.vibe": 1,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
+  "packages/plugin-assistant/src/brief.vibe": 1,
+  "packages/plugin-assistant/src/goals.vibe": 1,
+  "packages/plugin-assistant/src/reminders.vibe": 1,
+  "packages/plugin-assistant/src/routines.vibe": 1,
+  "packages/plugin-assistant/src/todos.vibe": 1,
+  "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+  "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
+  "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
+  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
+  "packages/plugin-computeruse/src/actions.vibe": 4,
+  "packages/plugin-github/src/index.vibe": 1,
+  "packages/plugin-inbox/src/agent/compose.vibe": 1,
+  "packages/plugin-inbox/src/agent/read.vibe": 1,
+  "packages/plugin-native-photo-graph/src/agent.vibe": 4,
+  "packages/plugin-reminders/src/agent.vibe": 1,
+  "packages/plugin-telegram/src/account/agent.vibe": 5,
+  "packages/plugin-web-search/src/index.vibe": 1,
+  "packages/plugin-workflows/src/agent.vibe": 1,
+}
 const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
@@ -125,6 +179,7 @@ const scheduled = {
   "packages/core/src/utils/retry.vibe": 1,
 }
 const consoleCounts = { "packages/core/src/logger.vibe": 3 }
+const credentialReads = { "packages/core/test/core.test.vibe": 2 }
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }
@@ -133,8 +188,8 @@ const coreUnused = { ...unused, ignoreRestSiblings: true }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 
 export default withWorkspaceBarrels(defineConfig(
-  // Generated or disposable, .claude/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  // Generated or disposable, .claude/worktrees, .muse/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -270,7 +325,8 @@ export default withWorkspaceBarrels(defineConfig(
   { files: ["{apps,packages}/**/*.{vibe,vibex}"], languageOptions: { parser: guarded(vibelang) } },
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
-  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }] } },
+  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
+  { files: own, ignores: ["**/test/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {

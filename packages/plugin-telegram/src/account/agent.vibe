@@ -91,7 +91,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
         case "SendText": {
           const observed: { message?: number } = {}
           const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
-          fileReceipt("telegram__agent", effect.tag, acted)
+          if (sent.outcome === "delivered") fileReceipt("telegram__agent", effect.tag, acted)
           const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer)
           if (answer !== undefined && sent.outcome === "unknown") {

@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveChromiumPath } from "./chromium.ts";
-import { evaluatorIdentity } from "./installed.ts";
+import { installChromium, resolveChromiumPath } from "./chromium.ts";
+import { evaluatorIdentity, type PinnedEvaluator, pinnedEvaluators } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
-import { GENERATED_AGENT_DIRECTORIES, worktreeHookStatus } from "./skill-links.ts";
+import { GENERATED_AGENT_DIRECTORIES, vibestackCommand, worktreeHookStatus } from "./skill-links.ts";
 import { readDafnyVersionFast, resolveSolver } from "./toolchain.ts";
 import { fileDigest } from "./util.ts";
 import { formatBytes, staleWorktrees } from "./worktrees.ts";
@@ -16,8 +16,11 @@ export interface DoctorCheck {
   detail: string;
 }
 
+/** What `doctor` installs when it is missing: nothing, Dafny and its Z3 (`--install-dafny`), or every tool `pnpm check` runs (`--install`). */
+export type DoctorInstall = "none" | "dafny" | "all";
+
 export interface DoctorOptions {
-  installDafny?: boolean;
+  install?: DoctorInstall;
 }
 
 export interface DoctorReport {
@@ -26,7 +29,7 @@ export interface DoctorReport {
 }
 
 const DAFNY_VERSION = "4.11.0";
-const DAFNY_DOWNLOAD_TIMEOUT_MS = 120_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 const MIN_NODE = 26;
 
 interface DafnyAsset {
@@ -55,7 +58,7 @@ function dafnyReleaseAsset(): DafnyAsset {
     },
   };
   const entry = assets[key];
-  if (!entry) throw new Error(`no official Dafny ${DAFNY_VERSION} release asset for ${key}`);
+  if (!entry) throw new Error(`no official Dafny ${DAFNY_VERSION} release asset for ${key}: run on an x64 machine or container (\`docker run --platform linux/amd64\`), or put Dafny ${DAFNY_VERSION} and its Z3 on PATH`);
   return entry;
 }
 
@@ -88,7 +91,7 @@ export async function installDafny(): Promise<string> {
   const extracted = path.join(staging, "out");
   let backupDir: string | undefined;
   try {
-    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(DAFNY_DOWNLOAD_TIMEOUT_MS) });
+    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`failed to download ${url}: HTTP ${response.status}`);
     const bytes = Buffer.from(await response.arrayBuffer());
     const actualHash = createHash("sha256").update(bytes).digest("hex");
@@ -134,6 +137,49 @@ export async function installDafny(): Promise<string> {
   }
 }
 
+const QUINT_RELEASES = "https://github.com/quint-co/quint/releases/download";
+
+const QUINT_EVALUATOR_ASSETS: Readonly<Record<string, string>> = {
+  "darwin:arm64": "quint_evaluator-aarch64-apple-darwin.tar.gz",
+  "darwin:x64": "quint_evaluator-x86_64-apple-darwin.tar.gz",
+  "linux:arm64": "quint_evaluator-aarch64-unknown-linux-gnu.tar.gz",
+  "linux:x64": "quint_evaluator-x86_64-unknown-linux-gnu.tar.gz",
+  "win32:x64": "quint_evaluator-x86_64-pc-windows-msvc.zip",
+};
+
+/**
+ * Downloads the evaluator a Quint pins from its release, where Quint's own first-run downloader asks GitHub's API,
+ * which limits the addresses cloud containers, boxes and CI runners share.
+ */
+export async function installQuintEvaluator({ version, file }: Pick<PinnedEvaluator, "version" | "file">, download: typeof fetch = fetch): Promise<void> {
+  const asset = QUINT_EVALUATOR_ASSETS[`${process.platform}:${process.arch}`];
+  if (!asset) throw new Error(`Quint publishes no evaluator for ${process.platform} ${process.arch}`);
+  const url = `${QUINT_RELEASES}/evaluator/${version}/${asset}`;
+  const target = path.dirname(file);
+  console.log(`downloading Quint's evaluator ${version}, which simulation runs, from ${url} into ${target}`);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const staging = fs.mkdtempSync(path.join(path.dirname(target), ".evaluator-install-"));
+  try {
+    const response = await download(url, { redirect: "follow", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+    if (!response.ok) throw new Error(`failed to download ${url}: HTTP ${response.status}`);
+    const archive = path.join(staging, asset);
+    const extracted = path.join(staging, "out");
+    fs.writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
+    fs.mkdirSync(extracted);
+    const unpack = asset.endsWith(".zip")
+      ? await exec("powershell", ["-NoProfile", "-Command", `Expand-Archive -Path ${psSingleQuote(archive)} -DestinationPath ${psSingleQuote(extracted)} -Force`], staging)
+      : await exec("tar", ["-xzf", archive, "-C", extracted], staging);
+    if (unpack.status !== 0 || unpack.stopped) throw new Error(`failed to extract ${asset}: ${unpack.stderr || unpack.stdout || unpack.stopped}`);
+    const binary = path.join(extracted, path.basename(file));
+    if (!fs.existsSync(binary)) throw new Error(`${asset} did not contain ${path.basename(file)}`);
+    if (process.platform !== "win32") fs.chmodSync(binary, 0o755);
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(extracted, target);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 async function checkPnpm(root: string): Promise<DoctorCheck> {
   const pnpm = onPath("pnpm");
   if (!pnpm) return { name: "pnpm", status: "fail", detail: "pnpm not found on PATH" };
@@ -155,7 +201,7 @@ async function checkDafny(install: boolean): Promise<DoctorCheck> {
     return {
       name: "dafny",
       status: "fail",
-      detail: `Dafny 4.11 not found on PATH or in ${cachedDafnyDir()} (run \`vibestack doctor --install-dafny\`)`,
+      detail: `Dafny 4.11 not found on PATH or in ${cachedDafnyDir()} (run \`${vibestackCommand("doctor --install-dafny")}\`)`,
     };
   }
   const checked = await readDafnyVersionFast();
@@ -186,33 +232,48 @@ async function checkDafny(install: boolean): Promise<DoctorCheck> {
 async function checkSolver(): Promise<DoctorCheck> {
   const managed = (fs.existsSync(cachedDafnyDir()) ? fs.realpathSync(cachedDafnyDir()) : cachedDafnyDir()) + path.sep;
   return resolveSolver().then(
-    ({ path: chosen, version }) => ({ name: "z3", status: "ok", detail: `${version} (${chosen})${chosen.startsWith(managed) ? "" : `; \`vibestack doctor --install-dafny\` installs the Z3 bundled with Dafny ${DAFNY_VERSION}, which CI proves with`}` }),
+    ({ path: chosen, version }) => ({ name: "z3", status: "ok", detail: `${version} (${chosen})${chosen.startsWith(managed) ? "" : `; \`${vibestackCommand("doctor --install-dafny")}\` installs the Z3 bundled with Dafny ${DAFNY_VERSION}, which CI proves with`}` }),
     (error: Error) => ({ name: "z3", status: "fail", detail: error.message }));
 }
 
-function checkQuint(root: string): DoctorCheck {
+async function checkQuint(root: string, install: boolean): Promise<DoctorCheck> {
   const quint = findBin("quint", root);
   if (!quint) return { name: "quint", status: "fail", detail: "quint CLI not found; run pnpm install" };
-  const evaluator = evaluatorIdentity(root);
-  if (!evaluator) {
-    return { name: "quint", status: "warn", detail: `CLI found (${quint}), Rust evaluator not yet cached (will download on first check)` };
+  if (install && !evaluatorIdentity(root)) {
+    try {
+      for (const pinned of pinnedEvaluators(root)?.pinned ?? []) {
+        if (!fs.existsSync(pinned.file)) await installQuintEvaluator(pinned);
+      }
+    } catch (error) {
+      return { name: "quint", status: "fail", detail: `evaluator install failed: ${(error as Error).message}` };
+    }
+  }
+  if (!evaluatorIdentity(root)) {
+    return { name: "quint", status: "warn", detail: `CLI found (${quint}), Rust evaluator missing: run \`${vibestackCommand("doctor --install")}\`, or the first check downloads it through GitHub's rate-limited API` };
   }
   return { name: "quint", status: "ok", detail: `CLI and Rust evaluator ready (${quint})` };
 }
 
-async function checkChromium(): Promise<DoctorCheck> {
+async function checkChromium(root: string, install: boolean): Promise<DoctorCheck> {
   const exe = await resolveChromiumPath();
   if (exe === undefined) {
     return { name: "chromium", status: "warn", detail: "Playwright not installed (optional unless running browser tests/explore)" };
   }
+  if (install) {
+    try {
+      await installChromium("both", root);
+    } catch (error) {
+      return { name: "chromium", status: "fail", detail: `install failed: ${(error as Error).message}` };
+    }
+  }
   if (exe && fs.existsSync(exe)) return { name: "chromium", status: "ok", detail: exe };
-  return { name: "chromium", status: "warn", detail: "Chromium not installed (optional unless running browser tests/explore; run `spec ci chromium`)" };
+  return { name: "chromium", status: "warn", detail: `Chromium not installed (optional unless running browser tests/explore; run \`${vibestackCommand("doctor --install")}\`)` };
 }
 
 function checkSkillLinks(root: string): DoctorCheck {
   const canonical = path.join(root, ".agents/skills");
   if (!fs.existsSync(canonical)) {
-    return { name: "skills", status: "warn", detail: ".agents/skills not present (run `vibestack init`)" };
+    return { name: "skills", status: "warn", detail: `.agents/skills not present (run \`${vibestackCommand("init")}\`)` };
   }
   const missing: string[] = [];
   for (const agent of GENERATED_AGENT_DIRECTORIES) {
@@ -224,7 +285,7 @@ function checkSkillLinks(root: string): DoctorCheck {
     missing.push("CLAUDE.md");
   }
   if (missing.length) {
-    return { name: "skills", status: "warn", detail: `missing links: ${missing.join(", ")} (run \`vibestack link\`)` };
+    return { name: "skills", status: "warn", detail: `missing links: ${missing.join(", ")} (run \`${vibestackCommand("link")}\`)` };
   }
   return { name: "skills", status: "ok", detail: `all ${GENERATED_AGENT_DIRECTORIES.length} agent skill links present` };
 }
@@ -232,7 +293,7 @@ function checkSkillLinks(root: string): DoctorCheck {
 function checkManifest(root: string): DoctorCheck {
   const manifestFile = path.join(root, ".agents/.vibestack-manifest.json");
   if (!fs.existsSync(manifestFile)) {
-    return { name: "manifest", status: "warn", detail: ".agents/.vibestack-manifest.json not present (run `vibestack init` to track managed assets)" };
+    return { name: "manifest", status: "warn", detail: `.agents/.vibestack-manifest.json not present (run \`${vibestackCommand("init")}\` to track managed assets)` };
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(manifestFile, "utf8")) as { version?: string; files?: Record<string, string> };
@@ -308,7 +369,7 @@ async function checkWorktrees(root: string): Promise<DoctorCheck | undefined> {
   const stale = await staleWorktrees(root).catch(() => undefined);
   if (!stale) return undefined;
   return stale.count
-    ? { name: "worktrees", status: "warn", detail: `${stale.count} stale worktrees, ${formatBytes(stale.bytes)} reclaimable (run \`vibestack clean\`)` }
+    ? { name: "worktrees", status: "warn", detail: `${stale.count} stale worktrees, ${formatBytes(stale.bytes)} reclaimable (run \`${vibestackCommand("clean")}\`)` }
     : { name: "worktrees", status: "ok", detail: "none stale" };
 }
 
@@ -323,13 +384,16 @@ export async function doctor(root: string, options: DoctorOptions = {}): Promise
     ? { name: "node", status: "ok", detail: `v${process.versions.node} (${process.execPath})` }
     : { name: "node", status: "fail", detail: `v${process.versions.node} found; requires Node >=${MIN_NODE}` };
 
-  const install = Boolean(options.installDafny);
-  const [pnpmCheck, dafnyCheck, chromiumCheck, worktreesCheck, initialSolverCheck] = await Promise.all([
+  const install = options.install ?? "none";
+  const installDafny = install !== "none";
+  const installAll = install === "all";
+  const [pnpmCheck, dafnyCheck, quintCheck, chromiumCheck, worktreesCheck, initialSolverCheck] = await Promise.all([
     checkPnpm(root),
-    checkDafny(install),
-    checkChromium(),
+    checkDafny(installDafny),
+    checkQuint(root, installAll),
+    checkChromium(root, installAll),
     checkWorktrees(root),
-    install ? Promise.resolve(undefined) : checkSolver(),
+    installDafny ? Promise.resolve(undefined) : checkSolver(),
   ]);
   const solverCheck = initialSolverCheck ?? await checkSolver();
 
@@ -340,7 +404,7 @@ export async function doctor(root: string, options: DoctorOptions = {}): Promise
     pnpmCheck,
     dafnyCheck,
     solverCheck,
-    checkQuint(root),
+    quintCheck,
     chromiumCheck,
     checkSkillLinks(root),
     checkManifest(root),

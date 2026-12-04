@@ -159,21 +159,34 @@ export function packageRoots(exe: string, name: string, exists: (file: string) =
 
 const evaluatorVersion = lastingFile("quint-eval-ver", (bytes) => bytes.toString("utf8").match(/QUINT_EVALUATOR_VERSION\s*=\s*['"]([^'"]+)['"]/)?.[1]);
 
-function readEvaluator(root: string, observed?: string[]): string | undefined {
+/** An evaluator a Quint that a project runs pins: the version its `binaryManager.js` names, and where it keeps that build. */
+export interface PinnedEvaluator { readonly manager: string; readonly version: string; readonly file: string }
+
+/** The evaluators each Quint that `root` runs looks for; undefined when one of them cannot say which. */
+export function pinnedEvaluators(root: string): { exe: string; home: string; pinned: PinnedEvaluator[] } | undefined {
   const exe = findBin("quint", root);
-  if (!exe) return undefined;
-  const roots = new Set(packageRoots(exe, "@informalsystems/quint"));
   const home = process.env.QUINT_HOME ?? path.join(os.homedir(), ".quint");
-  if (!path.isAbsolute(home)) return undefined;
+  if (!exe || !path.isAbsolute(home)) return undefined;
   const binary = process.platform === "win32" ? "quint_evaluator.exe" : "quint_evaluator";
-  const digests = new Set<string>();
-  for (const location of roots) {
+  const pinned: PinnedEvaluator[] = [];
+  for (const location of new Set(packageRoots(exe, "@informalsystems/quint"))) {
     if (!location) return undefined;
+    const manager = path.join(location, "dist/src/rust/binaryManager.js");
+    let version: string | undefined;
+    try { version = evaluatorVersion(manager); } catch { return undefined; }
+    if (!version) return undefined;
+    pinned.push({ manager, version, file: path.join(home, `rust-evaluator-${version}`, binary) });
+  }
+  return { exe, home, pinned };
+}
+
+function readEvaluator(root: string, observed?: string[]): string | undefined {
+  const found = pinnedEvaluators(root);
+  if (!found) return undefined;
+  const { exe, home } = found;
+  const digests = new Set<string>();
+  for (const { manager, file } of found.pinned) {
     try {
-      const manager = path.join(location, "dist/src/rust/binaryManager.js");
-      const version = evaluatorVersion(manager);
-      if (!version) return undefined;
-      const file = path.join(home, `rust-evaluator-${version}`, binary);
       fs.accessSync(file, fs.constants.X_OK);
       const stat = fs.statSync(file, { bigint: true });
       if (!stat.isFile()) return undefined;

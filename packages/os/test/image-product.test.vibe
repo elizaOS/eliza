@@ -159,7 +159,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     const frames = path.join(staged.work, "frames")
     try writeTree(frames, FRAMES)
     const packed = try packBootAnimation(frames)
-    const pixel = { ...PIXEL, bootAnimation: { sha256: packed.sha256 } }
+    const pixel = { ...PIXEL, productName: "acme_stallion_phone", bootAnimation: { sha256: packed.sha256 } }
     const base = { output: staged.output, source: staged.sources.pixel, purpose: "Production" as const, provisioning: PROVISIONING, bootAnimation: { kind: "frames" as const, directory: frames } }
     const at = (name: string, value: unknown) => writeJson(path.join(staged.work, `${name}.json`), value)
     const before = Object.keys(try readTree(staged.output)).sort()
@@ -167,6 +167,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("unset", { ...pixel, model: "UNSET" }) }), ["PlaceholderInProduction"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("brand", { ...pixel, brand: "Other" }) }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("target", { ...pixel, productName: "acme_cf_x86_64_phone" }) }), ["SourceNotAdmitted"])
+    assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("unknown-phone", { ...pixel, productName: "acme_stallion_phone_phone" }) }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.developmentPixel }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.cuttlefish }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.virtualPixel }), ["SourceNotAdmitted"])
@@ -209,8 +210,8 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     const record = try composeProduct(withFeatures)
     const descriptorSha256 = sha256(new Uint8Array(try files.readFile(descriptorFile)))
     const tree = try readTree(staged.output)
-    assert.strictEqual(record.lunch, "acme_stallion-bp4a-user")
-    assert.deepStrictEqual(record.lunchChoices, ["acme_stallion-bp4a-userdebug", "acme_stallion-bp4a-user"])
+    assert.strictEqual(record.lunch, "acme_stallion_phone-bp4a-user")
+    assert.deepStrictEqual(record.lunchChoices, ["acme_stallion_phone-bp4a-userdebug", "acme_stallion_phone-bp4a-user"])
     assert.strictEqual(record.device, "stallion")
     assert.deepStrictEqual(record.claims, ["ProductStaged"])
     assert.deepStrictEqual(record.firstRun, { roles: ["home=com.acme.home", "assistant=com.acme.home"] })
@@ -222,11 +223,11 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.include(tree["brand/image-features/product.mk"] ?? "", "PRODUCT_COPY_FILES += $(image_capability_dir)/com.acme.home.aosp_image.xml")
     assert.isDefined(tree["brand/image-features/image-capability/com.acme.home.aosp_image.xml"])
     assert.deepStrictEqual(parsed(tree["physical-product.json"] ?? ""), parsed(JSON.stringify(record)))
-    assert.strictEqual(tree["AndroidProducts.mk"], "PRODUCT_MAKEFILES := $(LOCAL_DIR)/acme_stallion.mk\nCOMMON_LUNCH_CHOICES := \\\n    acme_stallion-bp4a-userdebug \\\n    acme_stallion-bp4a-user\n")
-    const makefile = tree["acme_stallion.mk"] ?? ""
+    assert.strictEqual(tree["AndroidProducts.mk"], "PRODUCT_MAKEFILES := $(LOCAL_DIR)/acme_stallion_phone.mk\nCOMMON_LUNCH_CHOICES := \\\n    acme_stallion_phone-bp4a-userdebug \\\n    acme_stallion_phone-bp4a-user\n")
+    const makefile = tree["acme_stallion_phone.mk"] ?? ""
     assert.strictEqual(makefile.split("$(call inherit-product, vendor/acme/brand/image-features/product.mk)").length, 2)
     assert.include(makefile, "USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/stallion/stallion.mk)\n$(call inherit-product, vendor/acme/product.mk)\n")
-    assert.include(makefile, "PRODUCT_NAME := acme_stallion\nPRODUCT_DEVICE := stallion\nPRODUCT_MODEL := Acme Phone\nPRODUCT_BRAND := Acme\nPRODUCT_MANUFACTURER := Acme\n")
+    assert.include(makefile, "PRODUCT_NAME := acme_stallion_phone\nPRODUCT_DEVICE := stallion\nPRODUCT_MODEL := Acme Phone\nPRODUCT_BRAND := Acme\nPRODUCT_MANUFACTURER := Acme\n")
     assert.include(makefile, "PRODUCT_COPY_FILES += vendor/acme/brand/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip\n")
     assert.include(makefile, "PRODUCT_PACKAGES += DeskClock\n")
     assert.include(makefile, "$(call inherit-product, vendor/acme/system-updater/product.mk)\n")
@@ -243,7 +244,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.include(roles, "<item>home=com.acme.home</item>\n        <item>assistant=com.acme.home</item>")
 
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: descriptorFile }), ["OutputExists"])
-    assert.strictEqual(try files.readFileString(path.join(staged.output, "acme_stallion.mk")), makefile)
+    assert.strictEqual(try files.readFileString(path.join(staged.output, "acme_stallion_phone.mk")), makefile)
   }
 }, 240_000)
 
@@ -267,6 +268,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }), ["ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 # DeskClock is already listed above\n" })
 
+    assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("foreign-phone", { ...CUTTLEFISH, productName: "acme_stallion_phone" }) }), ["SourceNotAdmitted"])
     const record = try composeProduct({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) })
     const tree = try readTree(staged.output)
     assert.strictEqual(record.lunch, "acme_cf_x86_64_phone-bp4a-userdebug")

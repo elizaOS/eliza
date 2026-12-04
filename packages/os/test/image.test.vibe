@@ -16,6 +16,7 @@ import {
   HELD_FOR_THE_RUN, acquireDeviceLease, instrumentationDeclarations, leaseStateDirectory, readDeviceLease,
   requireInstrumentationInterruption, requireInstrumentationSuccess, withIsolatedAndroidUser,
 } from "../src/image/index.vibe"
+import { type LockScreenPolicy } from "../gen/os__image__provisioning.effect.vibe"
 
 module node {
   import { spawnSync } from "node:child_process"
@@ -283,6 +284,7 @@ const COMPANION = "example.fixture.updater"
 const IDENTITY = { brand: "example", moduleName: "ExampleHome", packageName: LAUNCHER }
 const PRIVILEGED = "android.permission.READ_PRIVILEGED_PHONE_STATE"
 const SELF_UPDATE = "android.permission.INSTALL_SELF_UPDATES"
+const WRITE_SECURE_SETTINGS = "android.permission.WRITE_SECURE_SETTINGS"
 const suffix = skipped === null ? "" : ` (skipped: ${skipped})`
 
 effect function kit(prefix: string) {
@@ -483,7 +485,7 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
     const path = try Path.Path
     const files = try FileSystem.FileSystem
     const launcher = try k.build("runtime", launcherManifest(LAUNCHER, false), { x86_64: runtimeNatives("x86_64") })
-    const descriptor = try writeDescriptor(path.join(k.work, "privileged.json"), { schemaVersion: 1, ...IDENTITY, apkSha256: launcher.sha256, certificateSha256: k.signer.certificateSha256, privilegedPermissions: [PRIVILEGED] })
+    const descriptor = try writeDescriptor(path.join(k.work, "privileged.json"), { schemaVersion: 1, ...IDENTITY, apkSha256: launcher.sha256, certificateSha256: k.signer.certificateSha256, privilegedPermissions: [PRIVILEGED, SELF_UPDATE] })
     const options = { aapt: k.aapt, apksigner: k.apksigner, descriptor, apk: launcher.apk, development: false, nativeAbi: "x86_64" as const, nativeInstall: "soong" as const, deferSoong: true, soongOnly: true }
 
     const output = path.join(k.checkout, "launcher")
@@ -503,7 +505,7 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
     const home = path.join(k.checkout, "provisioned-home")
     const provisioned = try stageLauncher({ ...options, output: home, provisioning: compose.provisioning })
     assert.deepStrictEqual(provisioned.provisioning?.home, `${LAUNCHER}.HomeActivity`)
-    const inspected = effect (lockScreen: "SystemOwnsLockScreen" | "LauncherMayUseLockScreen" = "SystemOwnsLockScreen") => {
+    const inspected = effect (lockScreen: LockScreenPolicy = "SystemOwnsLockScreen") => {
       return (inspectPublishedLauncher(home, { aapt: k.aapt, expectedProvisioning: { ...compose.provisioning, lockScreen } }) |> map(%, (state) => state.phase.tag)) catch (error) => error._tag
     }
     assert.strictEqual(try inspected(), "Published")
@@ -640,7 +642,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
     const reviewed: LauncherDescriptor = { ...plain, defaultPermissions: ["android.permission.CAMERA"], privilegedPermissions: [PRIVILEGED, SELF_UPDATE] }
     const companion = { moduleName: "ExampleUpdater", packageName: COMPANION, apkSha256: updater.sha256 }
     const pinned: LauncherDescriptor = { ...reviewed, companions: [companion] }
-    const admitted: readonly unknown[] = [plain, reviewed, { ...plain, privilegedPermissions: [SELF_UPDATE] }, pinned, { ...plain, partition: "system" }]
+    const admitted: readonly unknown[] = [plain, reviewed, { ...plain, privilegedPermissions: [SELF_UPDATE] }, { ...plain, privilegedPermissions: [WRITE_SECURE_SETTINGS] }, pinned, { ...plain, partition: "system" }]
     const refusedDescriptors: readonly unknown[] = [
       null, { ...plain, schemaVersion: 2 }, { ...plain, brand: '../evil"' }, { ...plain, moduleName: '../evil"' }, { ...plain, packageName: '../evil"' }, { ...plain, apkSha256: "A".repeat(64) }, { ...plain, certificateSha256: "short" },
       { ...plain, defaultPermissions: [] }, { ...plain, defaultPermissions: ["android.permission.CAMERA", "android.permission.CAMERA"] }, { ...plain, defaultPermissions: ['android.permission.X"/><permission name="android.permission.Y'] },
@@ -648,7 +650,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
       { ...plain, defaultPermissions: [PRIVILEGED] }, { ...plain, defaultPermissions: [SELF_UPDATE] },
       { ...plain, defaultPermissions: [SELF_UPDATE], privilegedPermissions: [PRIVILEGED] },
       { ...plain, privilegedPermissions: [] }, { ...plain, privilegedPermissions: PRIVILEGED }, { ...plain, privilegedPermissions: [PRIVILEGED, PRIVILEGED] }, { ...plain, privilegedPermissions: [SELF_UPDATE, SELF_UPDATE] },
-      { ...plain, privilegedPermissions: ["android.permission.WRITE_SECURE_SETTINGS"] }, { ...plain, privilegedPermissions: ["android.permission.INSTALL_PACKAGES"] },
+      { ...plain, defaultPermissions: [WRITE_SECURE_SETTINGS] }, { ...plain, privilegedPermissions: ["android.permission.INSTALL_PACKAGES"] },
       { ...plain, privilegedPermissions: [PRIVILEGED, "android.permission.INSTALL_PACKAGES"] },
       { ...plain, privilegedPermissions: [null] }, { ...reviewed, defaultPermissions: ["android.permission.CAMERA", PRIVILEGED] }, { ...reviewed, defaultPermissions: ["android.permission.CAMERA", SELF_UPDATE] }, { ...plain, partition: "vendor" },
       { ...plain, companions: [] }, { ...plain, companions: [{ ...companion, moduleName: IDENTITY.moduleName }] }, { ...plain, companions: [{ ...companion, moduleName: "Launcher" }] },
@@ -663,7 +665,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
         assert.deepStrictEqual([byPath, byRule], [verdict, verdict], JSON.stringify(candidate))
       }
     }
-    assert.deepStrictEqual(reviewedPrivilegedPermissions, [PRIVILEGED, SELF_UPDATE])
+    assert.deepStrictEqual(reviewedPrivilegedPermissions, [PRIVILEGED, SELF_UPDATE, WRITE_SECURE_SETTINGS])
     assert.deepStrictEqual([...stager.REVIEWED_PRIVILEGED_PERMISSIONS], reviewedPrivilegedPermissions)
     const installed: readonly LauncherDescriptor[] = [plain, pinned, { ...pinned, partition: "system" }]
     for (const descriptor of installed) {
@@ -708,6 +710,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
       ["two-signers", pinnedTo(twice), { apk: twice.apk }, /Exactly one valid launcher signer/, "SignerNotTheDescriptors"],
       ["undeclared", pinnedTo(debug, { defaultPermissions: ["android.permission.RECORD_AUDIO"] }), { apk: debug.apk, development: true }, /does not declare android\.permission\.RECORD_AUDIO/, "PermissionUndeclared"],
       ["undeclared-self-update", pinnedTo(debug, { privilegedPermissions: [SELF_UPDATE] }), { apk: debug.apk, development: true }, /does not declare android\.permission\.INSTALL_SELF_UPDATES/, "PermissionUndeclared"],
+      ["privileged-request-unlisted", { ...plain, privilegedPermissions: [PRIVILEGED] }, { apk: release.apk }, /requests android\.permission\.INSTALL_SELF_UPDATES, which its allow-list does not name/, "PrivilegedRequestUnlisted"],
       ["self-update-as-default", { ...plain, defaultPermissions: [SELF_UPDATE] }, { apk: release.apk }, /Invalid default permissions/, "DescriptorInvalid"],
       ["self-update-as-default-with-other-privilege", { ...plain, defaultPermissions: [SELF_UPDATE], privilegedPermissions: [PRIVILEGED] }, { apk: release.apk }, /Invalid default permissions/, "DescriptorInvalid"],
       ["unreviewed", { ...plain, privilegedPermissions: ["android.permission.CAMERA"] }, { apk: release.apk }, /Invalid privileged permissions/, "DescriptorInvalid"],

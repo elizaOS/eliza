@@ -5,6 +5,7 @@ import { computeNextCronRunAtMs, createReminderPresentation, parseCronExpression
 import {
   Machine, alertWhenUnstated, answersKeptReminder, dayReminderMinute, firstAlert, intervalRepeats, machine, minutesUntilTomorrowMorning, minutesUntilTonight, moveAdmitted, moveToAdmitted,
   movedDueAt, maxMoveDelayMs, recoveredChoice, renameAdmitted, repeatsOnDay, retractsRecentSave, skipAdmitted, type DeliveryChoice, type ReminderClock, type ReminderIntent,
+  Schemas,
 } from "../gen/assistant__reminders.effect.vibe"
 import { namedCount } from "../gen/assistant__names.effect.vibe"
 import {
@@ -166,8 +167,7 @@ const RecentSave = Schema.Struct({ taskId: Schema.String, title: Schema.String, 
 const decodeRecentSave = Schema.decodeUnknownOption(RecentSave)
 const recentSaveKey = (roomId: string) => `reminder-recent-save:${roomId}`
 
-const Choice = Schema.Literals(["UnknownChoice", "FirstChoice", "SecondChoice"])
-const KeptReminder = Schema.Struct({ messageId: Schema.String, keptAt: Schema.Number, title: Schema.String, body: Schema.String, destination: Choice, alert: Choice, important: Schema.Boolean })
+const KeptReminder = Schema.Struct({ messageId: Schema.String, keptAt: Schema.Number, title: Schema.String, body: Schema.String, destination: Schemas.DeliveryChoice, alert: Schemas.DeliveryChoice, important: Schema.Boolean })
 type KeptReminder = typeof KeptReminder.Type
 const decodeKept = Schema.decodeUnknownOption(KeptReminder)
 const keptKey = (roomId: string) => `reminder-awaiting-time:${roomId}`

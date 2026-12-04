@@ -290,9 +290,8 @@ module node {
         switch (command.tag) {
           case "Send": {
             const input = pending.get(command.request)
-            if (input?.delivery === "Stream") void open(command.request, input, command.over, generation.signal)
-            else if (input) void dispatch(command.request, input, command.over, generation.signal)
-            if (input) fileReceipt("agent__client__runtimeClient", command.tag, update.step)
+            if (input?.delivery === "Stream") void open(command.request, input, command.over, update.step, generation.signal)
+            else if (input) void dispatch(command.request, input, command.over, update.step, generation.signal)
             break
           }
           case "Open": {
@@ -366,7 +365,7 @@ module node {
       }
     }
 
-    async function dispatch(id: number, input: PlainRequest, route: Route, signal: AbortSignal) {
+    async function dispatch(id: number, input: PlainRequest, route: Route, asked: ClientStepped, signal: AbortSignal) {
       try {
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.requestTimeoutMs)])
         const method = input.body === undefined ? "GET" : "POST"
@@ -383,6 +382,7 @@ module node {
             })
           return { status: response.status, data }
         })
+        fileReceipt("agent__client__runtimeClient", "Send", asked)
         send({ type: "reply", id, httpStatus: answer.status, retry: retryOf(answer.data) }, answer)
       } catch {
         send({ type: "transportFailed", id })
@@ -429,7 +429,7 @@ module node {
       }
     }
 
-    async function open(id: number, input: StreamRequest, route: Route, signal: AbortSignal) {
+    async function open(id: number, input: StreamRequest, route: Route, asked: ClientStepped, signal: AbortSignal) {
       const stop = input.stop
       const live = AbortSignal.any([signal, stop.signal])
       const deadline = AbortSignal.any([live, AbortSignal.timeout(options.requestTimeoutMs)])
@@ -437,6 +437,7 @@ module node {
       try {
         const connected = await abortable(deadline, () => connectStream(httpOrigin, input, route, live))
         wire = connected
+        fileReceipt("agent__client__runtimeClient", "Send", asked)
         if (wire.status >= 200 && wire.status < 300) {
           input.opened = { status: wire.status, headers: wire.headers, body: body(id, wire, live, stop) }
           send({ type: "reply", id, httpStatus: wire.status, retry: { tag: "NoAdvice" } })

@@ -9,6 +9,7 @@ import { installedPackages, otherToolBuild, toolScripts, toolsCode, withExploreT
 import { chromiumForExplore } from "./chromium.ts";
 import { currentCheckMemo } from "./installed.ts";
 import { bin, exec, findBin, startGroup } from "./run.ts";
+import { vibestackCommand } from "./skill-links.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 import { appScript, COLOUR, COUNTEREXAMPLES, dependencyFiles, DRIVERS, fileDigest, filesUnder, indent, isTestFile, lockSliceDigest, manifest, NAMES_PATHS, packageFiles, packageManager, readFileWithDigest, servedAt, TRACES, tsApi, type Remember, type Reported } from "./util.ts";
 
@@ -359,7 +360,7 @@ export function explored(status: number, stdout: string, stderr: string, replay:
     const before = actions.length > last.length ? [`… ${actions.length - last.length} actions before these`] : [];
     return { kind: "broke", properties, report: [...before, ...last, ...last.length ? [""] : [], violations].join("\n") };
   }
-  if (/failed to locate chromium/.test(tail)) return { kind: "failed", why: "Bombadil found no Chromium: run `pnpm exec playwright install chromium`, or set CHROME to a Chrome or Chromium executable", output: tail };
+  if (/failed to locate chromium/.test(tail)) return { kind: "failed", why: `Bombadil found no Chromium: run \`${vibestackCommand("doctor --install")}\`, or set CHROME to a Chrome or Chromium executable`, output: tail };
   if (replay && /reproduction and original test diverged!/.test(tail)) return { kind: "diverged", output: tail };
   return { kind: "failed", why: /stalled/i.test(tail) ? "the browser stalled while Bombadil explored the page" : `Bombadil could not ${replay ? "replay the trace" : "explore the page"} (exit ${status})`, output: tail };
 }

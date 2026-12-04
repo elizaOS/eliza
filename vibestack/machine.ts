@@ -78,9 +78,16 @@ export type Bare<E extends Sent> = E extends unknown ? ({ readonly type: E["type
 /**
  * An instance of a kind as its spec's Effect adapter exports it, for the kind's lowering in the program to take: the
  * instance; the Schema of the input its spec declares for it (`<Name>Input`), or undefined where it declares none;
- * and, as a type alone, the events of the machine it binds.
+ * as a type alone, the events of the machine it binds; and `fileReceipt` and `fileDebt` of the package that owns the
+ * machine `Spec`, so that a lowering in another package files that package's receipts without its runtime.
  */
-export interface Bound<Instance, Input, Event extends Sent> { readonly instance: Instance; readonly input: Input; readonly event?: Event }
+export interface Bound<Instance, Input, Event extends Sent, Spec extends string = string> {
+  readonly instance: Instance;
+  readonly input: Input;
+  readonly event?: Event;
+  receipt<Effect extends string, E extends Event>(effect: Effect, proof: Accepted<Spec, E>): Receipt<Spec, Effect, E["type"]>;
+  debt<Effect extends string>(effect: Effect): Receipt<Spec, Effect, null>;
+}
 
 const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent }>();
 

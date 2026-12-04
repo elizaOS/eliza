@@ -3,6 +3,7 @@ import { showsApp, type AgentPlugin } from "@elizaos/agent-host"
 import { inboxAccessProvider } from "./agent/access.vibe"
 import { inboxComposeAction } from "./agent/compose.vibe"
 import { inboxContext, inboxReadAction } from "./agent/read.vibe"
+import { instances as managedReadSettings } from "../gen/inbox__managedRead.effect.vibe"
 
 export { inboxAccess, inboxAccessProvider, inboxAccessProviderName } from "./agent/access.vibe"
 export { emailDraftAnswer, inboxComposeAction } from "./agent/compose.vibe"
@@ -19,6 +20,7 @@ export const inboxPlugin: AgentPlugin = {
   description: "Reads the owner's connected Gmail fresh and bounded, hands a new email to the phone's own composer, and reports Gmail access; sending and mailbox changes stay with the owner in Inbox",
   actions: [inboxReadAction, inboxComposeAction],
   providers: [inboxAccessProvider],
+  settings: managedReadSettings.Setting,
   init: async (_config, runtime) => { runtime.contexts.tryRegister(inboxContext) },
 }
 

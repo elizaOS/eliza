@@ -44,13 +44,13 @@ lemma exitPoolSession_ensures(pool: PtyPool, sessionId: string)
   }
 }
 
-lemma stopPoolSession_ensures(pool: PtyPool, sessionId: string, killSucceeded: bool)
-  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded) ==> alwaysPoolWithinCapacity(stopPoolSession(pool, sessionId, killSucceeded)))
-  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded) ==> alwaysPoolIdsUnique(stopPoolSession(pool, sessionId, killSucceeded)))
-  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded) ==> stepPoolEpochMonotonic(pool, stopPoolSession(pool, sessionId, killSucceeded)))
+lemma stopPoolSession_ensures(pool: PtyPool, sessionId: string, killSucceeded: bool, by_: PtyCaller)
+  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded, by_) ==> alwaysPoolWithinCapacity(stopPoolSession(pool, sessionId, killSucceeded, by_)))
+  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded, by_) ==> alwaysPoolIdsUnique(stopPoolSession(pool, sessionId, killSucceeded, by_)))
+  ensures (inv(pool) ==> canStopPoolSession(pool, sessionId, killSucceeded, by_) ==> stepPoolEpochMonotonic(pool, stopPoolSession(pool, sessionId, killSucceeded, by_)))
 {
-  if inv(pool) && canStopPoolSession(pool, sessionId, killSucceeded) {
-    var after := stopPoolSession(pool, sessionId, killSucceeded);
+  if inv(pool) && canStopPoolSession(pool, sessionId, killSucceeded, by_) {
+    var after := stopPoolSession(pool, sessionId, killSucceeded, by_);
     EntriesBridge(pool);
     EntriesBridge(after);
     var p := (e: PoolEntry) => (e.sessionId != sessionId);

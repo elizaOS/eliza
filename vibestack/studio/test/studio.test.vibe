@@ -666,7 +666,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const invalid = try scratch({ "plain.txt": "not a project", "file-spec/spec": "not a directory" })
     for (const target of [invalid, path.join(invalid, "file-spec")]) failures.push(try Effect.flip(serve(repo, [target, "--port", "0"])))
     try check(() => assert.deepStrictEqual(failures.map((e) => (e as Error).message.replace(/^.*: /, "")),
-      ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `spec init` in the project first", "no spec/ directory; run `spec init` in the project first"]))
+      ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `pnpm exec vibestack init` in the project first", "no spec/ directory; run `pnpm exec vibestack init` in the project first"]))
 
     // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
     // and `.studio/serving.json` names the address while Studio serves, in place of one a stopped Studio left. A second

@@ -198,3 +198,24 @@ pure def lawUnreportedCacheIsAbsent(cached: int): bool = reportedCacheRead(false
 pure def lawReportedCacheIsKept(cached: int): bool = cached >= 0 implies reportedCacheRead(true, cached) == cached
 pure val cachedValues = Set(0, 896, 1920)
 ```
+
+### An API key leaves only in the Authorization header of the endpoint it was configured for
+
+Each key the plugin reads is a secret setting it owns, which the process
+environment may supply. The runtime never reads one as text; the plugin
+takes it in through `SecretOpenAiKey` and lets it out only as the bearer of a
+request to the endpoint selected for that key, through
+`declassifyToOpenAiAuthorization`. A cooldown names the key's setting, its
+credential slot, never the key.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretOpenAiKey = str
+pure val openAiApiKey: Setting = { key: "OPENAI_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val cerebrasApiKey: Setting = { key: "CEREBRAS_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val evoLinkApiKey: Setting = { key: "EVOLINK_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val openRouterApiKey: Setting = { key: "OPENROUTER_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val openAiEmbeddingApiKey: Setting = { key: "OPENAI_EMBEDDING_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val openAiImageDescriptionApiKey: Setting = { key: "OPENAI_IMAGE_DESCRIPTION_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToOpenAiAuthorization(k: SecretOpenAiKey): str = k
+```

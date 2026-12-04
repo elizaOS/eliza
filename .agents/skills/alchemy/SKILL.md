@@ -13,7 +13,7 @@ Eliza on Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/
 - **Never install `@cloudflare/vite-plugin`** alongside Alchemy: `Cloudflare.Website.Vite` injects `@alchemy.run/cloudflare-runtime/vite` automatically and conflicts with `@cloudflare/vite-plugin`.
 - **Keep `pnpm check` offline and fast.** Never run live cloud deploys inside `pnpm check` or default `pnpm test`. Run offline `workerd` boot/integration verification in `pnpm test:deploy` (using `@alchemy.run/test/Vitest` with `dev: true`) and live post-deploy checks inside `Alchemy.Action`.
 - **Always set `ALCHEMY_FAST_DISTILLED=1`** (or `--fast-distilled`) on Node 26 CLI invocations to lazy-load distilled cloud operations and cut startup time and heap usage.
-- **Allow `workerd` build scripts** in `pnpm-workspace.yaml` (`allowBuilds: { workerd: true }`).
+- **Allow `workerd` build scripts** in `pnpm-workspace.yaml` (`onlyBuiltDependencies: [workerd]`, the setting the pinned pnpm 10 reads).
 - **Ignore local state directories**: keep `.alchemy/` and `.wrangler/` out of Git, ESLint, Stylelint, and Turborepo task inputs.
 - **Isolate `deploy/` from package `tsconfig.json` and `typescript-eslint` `projectService`**: files importing `@alchemy.run/cloudflare` pull `@distilled.cloud/cloudflare` declarations; typecheck them via a dedicated `deploy/tsconfig.json` and list `**/deploy/**` and `**/alchemy.run.ts` in `untyped` in `eslint.config.js` so `lint:js` never OOMs.
 - **Never commit secrets or pass them through cached Turbo tasks.** Put `CLOUDFLARE_*`, `ALCHEMY_*`, `R2_STATE_*`, and `ELIZA_CLOUD_*` only in `passThroughEnv` on `cache: false` deploy tasks.

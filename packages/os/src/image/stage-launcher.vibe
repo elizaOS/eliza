@@ -25,7 +25,7 @@ import {
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { Abi } from "../../gen/os__build__runtimePayload.effect.vibe"
 import { hexOf, type ApkBuildType, type SignerObservation } from "../../gen/os__image__apk.effect.vibe"
-import type { ProvisioningRequest } from "../../gen/os__image__provisioning.effect.vibe"
+import { type ProvisioningRequest, Schemas } from "../../gen/os__image__provisioning.effect.vibe"
 import { artifactJson, hashArtifact, readArtifact } from "./artifact.vibe"
 import { aaptManifestTree, manifestFacts, parseDigest, parseXmlTree, readApkSigner, readApkSignerDigest, type AaptOptions, type Environment, type ManifestNode } from "./apk.vibe"
 import { provisioningComponents, provisioningOverlayFiles, writeProvisioningOverlay, type ProvisioningAdmitted } from "./provisioning.vibe"
@@ -222,21 +222,8 @@ export type {
   NativeFinalizeRefused,
 }
 
-const Assistant = Schema.Union([
-  Schema.Struct({ tag: Schema.Literal("NoAssistant") }),
-  Schema.Struct({ tag: Schema.Literal("LauncherAssistant") }),
-  Schema.Struct({ tag: Schema.Literal("ListenerAssistant"), power: Schema.Boolean }),
-])
-schema ProductRequires { autofill: boolean; allFilesAccess: boolean }
-const LockScreen = Schema.Literals(["LauncherMayUseLockScreen", "SystemOwnsLockScreen"])
-schema ProvisioningInput {
-  assistant: Assistant
-  requires: ProductRequires
-  telephonyRoles: boolean
-  lockScreen: LockScreen
-}
-const decodeProvisioningRequest = Schema.decodeUnknownEffect(ProvisioningInput, { onExcessProperty: "error" })
-const sameProvisioningRequest = Schema.toEquivalence(ProvisioningInput)
+const decodeProvisioningRequest = Schema.decodeUnknownEffect(Schemas.ProvisioningRequest, { onExcessProperty: "error" })
+const sameProvisioningRequest = Schema.toEquivalence(Schemas.ProvisioningRequest)
 
 interface LauncherInspectionOptions extends AaptOptions {
   readonly expectedProvisioning?: ProvisioningRequest
@@ -619,6 +606,7 @@ function refusalMessage(reason: StagingRefusal): string {
     case "BuildNotAllowed": return "a debuggable build is staged only in development, and an unreadable build never"
     case "SignerNotTheDescriptors": return "the APK does not have exactly the descriptor's signer"
     case "PermissionUndeclared": return "the APK does not declare every permission the descriptor grants"
+    case "PrivilegedRequestUnlisted": return "a privileged launcher requests a reviewed privileged permission its allow-list does not name"
     case "CompanionRefused": return "a companion is missing, supplied twice, not pinned, a home launcher, a disallowed build or another signer's"
     case "RuntimeNativesNotStaged": return "the APK carries the Node runtime, so its natives must be staged for the image ABI"
     case "NoNativesForAbi": return "the APK has no native libraries for the image ABI"

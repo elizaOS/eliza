@@ -14,27 +14,36 @@ device's own cached reads are [mailbox reads](./reads.md).
 
 ### Only a bounded read is dispatched; any other request fails without a call
 
-A managed read must be bounded. A read with a missing limit, an account
-override or a missed-only filter is refused before any Cloud request.
-For a bounded read, look up the owner's Gmail grants. If exactly one
-connected grant has Gmail read access, make one search naming that
-grant. If none or several are readable, refuse without searching.
+A managed read must be bounded. A read with a missing limit or a missed-only
+filter is refused before any Cloud request. For a bounded read, look up the
+owner's connected Gmail grants. When the request names an account, match it
+against the owner's readable grants and refuse without searching if none
+matches. When no account is named, search each connected readable grant of the
+owner (one grant directly, or each readable grant in turn when several are
+connected) and attribute every message to its connected account. If no
+connected grant has Gmail read access, refuse without searching.
 
 ```quint
-type ManagedReadKind = BoundedRead | MissingLimitRead | AccountOverrideRead | MissedOnlyRead | InvalidDayRead
+type ManagedReadKind = BoundedRead | MissingLimitRead | MissedOnlyRead | InvalidDayRead
 type ManagedReadPhase = ReadIdle | ReadPending | ReadDone | ReadFailed
-type ManagedReadGrant = NoReadableGrant | SeveralReadableGrants | OneReadableGrant({ grantId: str })
+type ManagedReadGrant = NoReadableGrant | UnknownRequestedGrant | OneReadableGrant({ grantId: str })
 type ManagedInboxRead = { owner: int, pendingOwner: int, pendingGrant: str, returnedOwner: int, phase: ManagedReadPhase,
   permission: bool, kind: ManagedReadKind, calls: int }
 pure val initial: ManagedInboxRead = { owner: 1, pendingOwner: 0, pendingGrant: "", returnedOwner: 0, phase: ReadIdle,
   permission: true, kind: BoundedRead, calls: 0 }
-pure val grantValues = Set(NoReadableGrant, SeveralReadableGrants, OneReadableGrant({ grantId: "grant-a" }), OneReadableGrant({ grantId: "grant-b" }))
+pure val grantValues = Set(NoReadableGrant, UnknownRequestedGrant, OneReadableGrant({ grantId: "grant-a" }), OneReadableGrant({ grantId: "grant-b" }))
 pure val grantIdValues = Set("", "grant-a", "grant-b")
-pure def chooseManagedReadGrant(readableIds: List[str]): ManagedReadGrant =
+pure val readableIdsValues = Set(List(), List("grant-a"), List("grant-a", "grant-b"))
+pure val requestedIdValues = Set("", "grant-a", "grant-b", "grant-c")
+pure def chooseManagedReadGrant(readableIds: List[str], requestedId: str): ManagedReadGrant =
   val id = readableIds.nthOr(0, "")
-  if (readableIds.length() > 1) SeveralReadableGrants
-  else if (id == "") NoReadableGrant
-  else OneReadableGrant({ grantId: id })
+  if (readableIds.length() == 0) NoReadableGrant
+  else if (requestedId != "") (if (readableIds.foldl(false, (ok, g) => ok or g == requestedId)) OneReadableGrant({ grantId: requestedId }) else UnknownRequestedGrant)
+  else if (readableIds.length() == 1 and id != "") OneReadableGrant({ grantId: id })
+  else NoReadableGrant
+pure def lawRequestedGrantMustBeReadable(readableIds: List[str], requestedId: str): bool =
+  requestedId != "" implies (chooseManagedReadGrant(readableIds, requestedId) == OneReadableGrant({ grantId: requestedId }) iff
+    (readableIds.length() > 0 and readableIds.foldl(false, (ok, g) => ok or g == requestedId)))
 pure def canBeginRead(s: ManagedInboxRead): bool = s.phase == ReadIdle
 pure def beginRead(s: ManagedInboxRead, kind: ManagedReadKind, grant: ManagedReadGrant): ManagedInboxRead =
   val id = match grant { | OneReadableGrant(named) => named.grantId | _ => "" }
@@ -78,8 +87,8 @@ pure def lawRecapEndIsExclusive(first: int, until: int): bool = not(inRecapWindo
 
 While a read is pending the signed-in owner can change and permission
 can be revoked. After searching, look up the owner's grants again.
-Return mail only while the owner and permission still hold and the
-searched grant remains the only readable grant. A source failure also
+Return mail only while the owner and permission still hold and every
+searched grant remains readable for the owner. A source failure also
 returns no mail. A finished read is followed by a fresh one, which uses
 whoever is the owner then. A read not yet begun or still pending holds
 no mail.
@@ -148,6 +157,24 @@ pure def lawMailIsReadThroughABrokerOnlyWhenItIsPrivate(brokerNamed: bool, broke
   (mailReaderOf(brokerNamed, brokerPrivate, cloudLinked) == DeviceBroker) iff (brokerNamed and brokerPrivate)
 pure def lawWithoutABrokerTheCloudLinkReads(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
   (mailReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudLink) iff (not(brokerNamed) and cloudLinked)
+```
+
+### The broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` is a secret setting the plugin owns,
+which the process environment, where the host names the broker, may supply.
+The runtime never reads it as text. The agent takes it in as a
+`SecretBrokerBearer` and lets it out only twice: to the check that it is 64
+URL-safe characters, through `declassifyToBrokerBearerShape`, and as the
+`Bearer` of the `authorization` header of a read sent to the broker, through
+`declassifyToBrokerAuthorization`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretBrokerBearer = str
+pure val managedReadBrokerToken: Setting = { key: "ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToBrokerBearerShape(b: SecretBrokerBearer): str = b
+pure def declassifyToBrokerAuthorization(b: SecretBrokerBearer): str = b
 ```
 
 ### The agent tells a broker refusal as the cloud refusal of the same cause
