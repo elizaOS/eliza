@@ -171,24 +171,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 1, shards: 4, android: "true", os_json_java: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 2, shards: 4, android: "true", os_json_java: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 3, shards: 4, android: "true", os_json_java: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 4, shards: 4, android: "true", os_json_java: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 4, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 2, shards: 4, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 3, shards: 4, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 4, shards: 4, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 1, shards: 4, android: "false", os_json_java: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 2, shards: 4, android: "false", os_json_java: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 3, shards: 4, android: "false", os_json_java: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 4, shards: 4, android: "false", os_json_java: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 1, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 2, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 1, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 2, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: root, pkg: "//", dir: ".", shard: 1, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "true", quint: "true" }
-          - { label: root, pkg: "//", dir: ".", shard: 2, shards: 2, android: "false", os_json_java: "false", redis: "false", dafny: "true", quint: "true" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 1, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 2, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 3, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 4, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 2, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 3, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 4, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 1, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
+          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 2, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
+          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 3, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
+          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 4, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
+          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: root, pkg: "//", dir: ".", shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "true", quint: "true" }
+          - { label: root, pkg: "//", dir: ".", shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "true", quint: "true" }
     env: *cache-env
     steps:
       - uses: actions/checkout@v7
@@ -196,10 +196,10 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: test-${{ matrix.label }}-${{ matrix.shard }}
-          verification: ${{ matrix.dafny == 'true' || matrix.quint == 'true' || matrix.android == 'true' || matrix.os_json_java == 'true' }}
+          verification: ${{ matrix.dafny == 'true' || matrix.quint == 'true' || matrix.android == 'true' || matrix.os_json_java == 'true' || matrix.chromium == 'true' }}
           install-dafny: ${{ matrix.dafny }}
           install-quint: ${{ matrix.quint }}
-          install-chromium: ${{ matrix.label == 'os' && 'true' || 'false' }}
+          install-chromium: ${{ matrix.chromium }}
           install-redis: ${{ matrix.redis }}
           install-android: ${{ matrix.android }}
           install-os-json-java: ${{ matrix.os_json_java }}
@@ -236,7 +236,7 @@ jobs:
           VITEST_MAX_WORKERS: "2"
         run: |
           if [[ $PKG != "//" ]]; then
-            node vibestack/spec.ts tasks build --filter="${PKG}^..." --log-order=stream --concurrency=4
+            node vibestack/spec.ts tasks build --filter="${PKG}..." --log-order=stream --concurrency=4
           fi
           pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
           mkdir -p .cache
