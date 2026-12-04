@@ -235,17 +235,27 @@ function unsafeGlobPattern(pattern: string): string | undefined {
   return undefined
 }
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (needle.length === 0) return 0
-  let count = 0
+function occurrenceIndices(haystack: string, needle: string): number[] {
+  if (needle.length === 0) return []
+  const indices: number[] = []
   let pos = 0
   for (;;) {
     const idx = haystack.indexOf(needle, pos)
     if (idx === -1) break
-    count += 1
+    indices.push(idx)
     pos = idx + needle.length
   }
-  return count
+  return indices
+}
+
+function shiftPastReplacements(start: number, regions: readonly number[], oldLength: number, newLength: number): number {
+  let shift = 0
+  for (const region of regions) {
+    if (region + oldLength <= start) shift += newLength - oldLength
+    else if (region < start && start < region + oldLength) return region + shift
+    else break
+  }
+  return start + shift
 }
 
 function lineNumberOf(content: string, charIndex: number): number {
@@ -791,8 +801,7 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
 
   const showDiff = detectSecrets(working).length === 0
   let totalReplacements = 0
-  let firstLine = 1
-  const diffs: string[] = []
+  const hunkStarts: number[] = []
 
   for (let i = 0; i < hunks.length; i += 1) {
     const hunk = hunks[i]
@@ -815,7 +824,8 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
         { path: resolved },
       )
     }
-    const count = countOccurrences(working, hunk.old_string)
+    const indices = occurrenceIndices(working, hunk.old_string)
+    const count = indices.length
     if (count === 0) {
       return failureToActionResult({ reason: "no_match", message: `old_string not found in ${resolved} (hunk ${i})` }, { path: resolved })
     }
@@ -825,15 +835,22 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
         { path: resolved },
       )
     }
-    const idx = working.indexOf(hunk.old_string)
-    const hunkLine = lineNumberOf(working, idx)
-    if (i === 0) firstLine = hunkLine
+    const idx = indices[0]
+    const regions = hunk.replace_all ? indices : [idx]
+    for (let j = 0; j < hunkStarts.length; j += 1) {
+      hunkStarts[j] = shiftPastReplacements(hunkStarts[j], regions, hunk.old_string.length, hunk.new_string.length)
+    }
     working = hunk.replace_all
       ? working.split(hunk.old_string).join(hunk.new_string)
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
-    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+    hunkStarts.push(idx)
   }
+
+  const firstLine = lineNumberOf(working, hunkStarts[0] ?? 0)
+  const diffs = showDiff
+    ? hunks.map((hunk, i) => formatCompactEditDiff(resolved, lineNumberOf(working, hunkStarts[i] ?? 0), hunk.old_string, hunk.new_string, 16))
+    : []
 
   const refusal = fileContentRefusal(working, resolved)
   if (refusal) return refusal

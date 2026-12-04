@@ -1167,6 +1167,27 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const orderPath = joinFs(root, "order.txt")
+      try tryPromise(() => writeDiskFile(orderPath, "alpha\nbeta\ngamma\n"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: orderPath }))
+      const orderEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: orderPath,
+        edits: [
+          { old_string: "gamma", new_string: "GAMMA" },
+          { old_string: "alpha", new_string: "alpha one\nalpha two" },
+        ],
+      }))
+      const orderDisk = try tryPromise(() => readDiskFile(orderPath))
+      const tickPath = joinFs(root, "tick.txt")
+      try tryPromise(() => writeDiskFile(tickPath, "tick tick\ntick\n"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: tickPath }))
+      const tickEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: tickPath,
+        old_string: "tick",
+        new_string: "tock",
+        replace_all: true,
+      }))
+      const tickDisk = try tryPromise(() => readDiskFile(tickPath))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1182,6 +1203,18 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(editShown.success, true)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(orderEdit.success, true)
+        assert.equal(orderDisk, "alpha one\nalpha two\nbeta\nGAMMA\n")
+        assert.equal((orderEdit.data as Record<string, unknown>).replacements, 2)
+        assert.equal((orderEdit.data as Record<string, unknown>).firstLine, 4)
+        assert.match(orderEdit.text ?? "", /\(2 replacements, line 4,/)
+        assert.match(orderEdit.text ?? "", /@@ order\.txt:4 @@/)
+        assert.match(orderEdit.text ?? "", /@@ order\.txt:1 @@/)
+        assert.equal(tickEdit.success, true)
+        assert.equal(tickDisk, "tock tock\ntock\n")
+        assert.equal((tickEdit.data as Record<string, unknown>).replacements, 3)
+        assert.match(tickEdit.text ?? "", /\(3 replacements, line 1,/)
+        assert.match(tickEdit.text ?? "", /@@ tick\.txt:1 @@/)
       })
     },
     Effect.ignore(effect {
