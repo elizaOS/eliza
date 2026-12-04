@@ -468,7 +468,10 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
   return { text: parsed.text, provider: "parallel" }
 }
 
-export const webSearchAction: Action = {
+export type WebSearcher = (query: string, signal?: AbortSignal) => Promise<{ readonly text: string; readonly provider: string } | undefined>
+
+export function createWebSearchAction(searcher: WebSearcher = runCodingKeylessWebSearch): Action {
+  return {
   name: "WEB_SEARCH",
   ...WEB_ACTION_BASE,
   similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
@@ -489,7 +492,7 @@ export const webSearchAction: Action = {
       return failureToActionResult({ reason: "missing_param", message: "query is required" })
     }
     try {
-      const result = await runCodingKeylessWebSearch(query.trim())
+      const result = await searcher(query.trim())
       if (!result) {
         return failureToActionResult(
           { reason: "no_match", message: "search returned no usable results" },
@@ -497,14 +500,23 @@ export const webSearchAction: Action = {
         )
       }
       const bounded = truncateHead(result.text, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+      let text = bounded.text
+      if (bounded.truncated) {
+        const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
+        const reserved = truncateHead(result.text, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footerReserve)
+        text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
+      }
       const data: ProviderDataRecord = {
         action: "WEB_SEARCH",
         provider: result.provider,
         truncated: bounded.truncated,
       }
-      return successActionResult(bounded.text, data, data)
+      return successActionResult(text, data, data)
     } catch (err) {
       return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
     }
   },
+  }
 }
+
+export const webSearchAction: Action = createWebSearchAction()

@@ -26,6 +26,7 @@ import {
   createCodingAgentContext,
   createWebFetchAction,
   createWebFetchEdgeAction,
+  createWebSearchAction,
   detectSecrets,
   detectTerminalSupported,
   editAction,
@@ -687,6 +688,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       }
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+      const mockSearchAction = createWebSearchAction(async (query) => query === "long" ? { text: Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n"), provider: "fixture" } : query === "short" ? { text: "one result", provider: "fixture" } : undefined)
+      const longSearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "long" }))
+      const shortSearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "short" }))
+      const emptySearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "empty" }))
 
       const p1 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
       const p2 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
@@ -875,6 +880,16 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
+        assert.equal(longSearch.success, true)
+        assert.equal((longSearch.data as Record<string, unknown>).truncated, true)
+        assert.match(longSearch.text ?? "", /\[Truncated: showing \d+\/400 lines/)
+        assert.equal((longSearch.text ?? "").split("\n").length <= 300, true)
+        assert.equal((longSearch.text ?? "").length <= 16384, true)
+        assert.equal(shortSearch.success, true)
+        assert.equal(shortSearch.text, "one result")
+        assert.equal((shortSearch.data as Record<string, unknown>).truncated, false)
+        assert.equal(emptySearch.success, false)
+        assert.include(emptySearch.text, "no_match")
         assert.equal(availableToolsProvider.cacheStable, true)
         assert.equal(p1.text, p2.text)
         assert.equal(schemaOk, true)
