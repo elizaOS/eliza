@@ -217,8 +217,8 @@ runs:
       if: steps.spec-cache.outputs.key != ''
       shell: bash
       run: |
-        digest=$(find .spec-cache apps packages vibestack/studio vibestack/examples .cache/selftest \
-          -path '*/.spec-cache/*.json.*' -type f -printf '%p %s\n' 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
+        digest=$( (find .spec-cache apps packages vibestack/studio vibestack/examples .cache/selftest \
+          \( -path '.spec-cache/*.json.*' -o -path '*/.spec-cache/*.json.*' \) -type f -printf '%p %s\n' 2>/dev/null || true) | LC_ALL=C sort | sha256sum | cut -d' ' -f1 )
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
     - id: turbo-cache
       if: >-

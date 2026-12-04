@@ -717,8 +717,8 @@ jobs:
             ' "$report" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not read the Turbo run summary"
           done
           if [[ -n $RESTORED_SPEC_FINGERPRINT ]]; then
-            after=$(find .spec-cache apps packages vibestack/studio vibestack/examples .cache/selftest \
-              -path '*/.spec-cache/*.json.*' -type f -printf '%p %s\n' 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
+            after=$( (find .spec-cache apps packages vibestack/studio vibestack/examples .cache/selftest \
+              \( -path '.spec-cache/*.json.*' -o -path '*/.spec-cache/*.json.*' \) -type f -printf '%p %s\n' 2>/dev/null || true) | LC_ALL=C sort | sha256sum | cut -d' ' -f1 )
             if [[ $after == "$RESTORED_SPEC_FINGERPRINT" ]]; then
               echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
               echo 'Skipping spec cache upload: contents unchanged.'
