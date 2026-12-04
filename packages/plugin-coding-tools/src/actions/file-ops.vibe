@@ -789,6 +789,7 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
     return failureToActionResult({ reason: "io_error", message: `read failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved })
   }
 
+  const original = working
   const showDiff = detectSecrets(working).length === 0
   let totalReplacements = 0
   let firstLine = 1
@@ -833,6 +834,10 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
     if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+  }
+
+  if (working === original) {
+    return failureToActionResult({ reason: "unchanged", message: `edits leave ${resolved} unchanged` }, { path: resolved })
   }
 
   const refusal = fileContentRefusal(working, resolved)
