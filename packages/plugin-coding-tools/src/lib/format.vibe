@@ -292,6 +292,35 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
 
+function pureLineDeletion(oldText: string, newText: string): { readonly prefixLines: number; readonly deletedLines: string[] } | undefined {
+  const oldLines = oldText.split("\n")
+  const newLines = newText.split("\n")
+  let suffixLines = 0
+  while (
+    suffixLines < oldLines.length &&
+    suffixLines < newLines.length &&
+    oldLines[oldLines.length - 1 - suffixLines] === newLines[newLines.length - 1 - suffixLines]
+  ) {
+    suffixLines += 1
+  }
+  let prefixLines = 0
+  while (
+    prefixLines < oldLines.length - suffixLines &&
+    prefixLines < newLines.length - suffixLines &&
+    oldLines[prefixLines] === newLines[prefixLines]
+  ) {
+    prefixLines += 1
+  }
+  if (prefixLines + suffixLines !== newLines.length) return undefined
+  const deletedLines = oldLines.slice(prefixLines, oldLines.length - suffixLines)
+  return deletedLines.length === 0 ? undefined : { prefixLines, deletedLines }
+}
+
+export function editDisplayLine(firstLine: number, oldText: string, newText: string): number {
+  const deletion = pureLineDeletion(oldText, newText)
+  return deletion ? firstLine + deletion.prefixLines : firstLine
+}
+
 export function formatCompactEditDiff(
   filePath: string,
   firstLine: number,
@@ -299,6 +328,11 @@ export function formatCompactEditDiff(
   newText: string,
   maxLines = 24,
 ): string {
+  const deletion = pureLineDeletion(oldText, newText)
+  if (deletion) {
+    const removed = deletion.deletedLines.slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
+    return [`@@ ${basename(filePath)}:${firstLine + deletion.prefixLines} @@`, ...removed].join("\n")
+  }
   const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
   const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
   return [`@@ ${basename(filePath)}:${firstLine} @@`, ...removed, ...added].join("\n")
