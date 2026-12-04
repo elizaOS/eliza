@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "assistant-biller",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "ASSISTANT_WORLD_BASE_URL",
+      "docsUrl": "https://github.com/lalalune/vibestack/blob/main/examples/assistant/spec/assistant.md",
+      "files": [
+        "test/emulator.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "12b0f6c6e61bc7c878bdf321ab441456383a04d151d121e79fc55b57018954d8",
+      "notes": "Example contract: stateful loopback HTTP biller and browser world emulator built with vibestack/emulate createEmulatorServer with idempotent delivery receipts and page checks."
+    },
+    {
+      "service": "assistant-model",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "ASSISTANT_MODEL_BASE_URL",
+      "docsUrl": "https://github.com/lalalune/vibestack/blob/main/examples/assistant/spec/assistant.md",
+      "files": [
+        "test/emulator.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "12b0f6c6e61bc7c878bdf321ab441456383a04d151d121e79fc55b57018954d8",
+      "notes": "Example contract: stateful loopback HTTP LLM choice emulator built with vibestack/emulate createEmulatorServer + strict createCannedMatcher({ strict: true })."
+    }
+  ]
+}
