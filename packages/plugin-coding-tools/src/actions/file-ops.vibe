@@ -556,7 +556,7 @@ function spendBatchBudget(budget: BatchBudget, chunk: string, separated: boolean
 }
 
 function batchHeader(val: SingleReadResult, end: number): string {
-  const first = val.unit === "line" ? val.start + 1 : val.start
+  const first = val.unit === "line" ? (val.total === 0 ? 0 : val.start + 1) : val.start
   return `=== ${val.path} [${first}..${end}/${val.total}${val.unit === "byte" ? " bytes" : ""} rev=${val.revision}] ===`
 }
 
