@@ -688,9 +688,9 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   )
   multiCloud.state.paths.splice(0)
   const missed = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, missedOnly: true } }))
-  const invalid = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, startAt: "", endAt: "" } }))
-  const invalidFlat = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { limit: 1, startAt: null, endAt: null }))
-  assert.deepEqual([missed, invalid, invalidFlat].map((answer) => [answer.success, answer.data?.refusal, answer.effectReceipts]),
+  const blankCutoffs = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, startAt: "", endAt: "" } }))
+  const nullCutoffs = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { limit: 1, startAt: null, endAt: null }))
+  assert.deepEqual([missed, blankCutoffs, nullCutoffs].map((answer) => [answer.success, answer.data?.refusal, answer.effectReceipts]),
     [[false, "missed-only", undefined], [false, "day-window", undefined], [false, "day-window", undefined]])
   assert.deepEqual(multiCloud.state.paths, [])
   const read = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, account: "ana@work.example" } }))
