@@ -771,10 +771,9 @@ async function handleControl(
   const instruction = strParam(bag, "instruction")
   if ((controlAction === "resume" || controlAction === "continue") && instruction) {
     const live = updated.sessions.find((s) => !isSessionTerminal(s.status))
-    if (live) {
-      const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
-      if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
-    }
+    if (!live) return failResult(op, "RESUME_NO_LIVE_SESSION", `Task ${updated.task.id} resumed, but no session received the instruction: its session has ended.`)
+    const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
+    if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
   }
   let resultDoc = updated
   if (controlAction === "reopen") {
