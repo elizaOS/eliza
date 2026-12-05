@@ -469,6 +469,31 @@ effect function renameWorkflow(
   }
 }
 
+effect function changeWorkflowLifecycle(
+  runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, op: "remove" | "restore_removed", at: string, ask: Asking,
+): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
+  const resolved = try Effect.result(resolve(service, params, op, { timeZone: zone }))
+  if (Result.isFailure(resolved)) {
+    if (op !== "remove") throw resolved.failure
+    const confirmation = try askedOnPart(ask, service, resolved.failure, { verb: "remove" })
+    return confirmation ?? (try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask))
+  }
+  const current = resolved.success
+  if (op === "remove") {
+    const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "remove" })
+    if (confirmation !== undefined) return confirmation
+  }
+  const operation = op === "remove" ? "remove" : "restore"
+  const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
+  if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
+  if (op === "remove") try consumeConfirmation(ask)
+  const versionId = String((receipt as Bag).versionId)
+  return {
+    success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
+    effectReceipts: [committed(`workflow.${op}`, "workflow.definition", current.id, versionId, String((receipt as Bag).appliedAt), at)], data: { receipt },
+  }
+}
+
 effect function perform(
   runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, message: Memory,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
@@ -602,31 +627,7 @@ effect function perform(
       }
     }
     case "remove":
-    case "restore_removed": {
-      const resolved = try Effect.result(resolve(service, params, op, reading))
-      if (Result.isFailure(resolved)) {
-        if (op === "remove") {
-          const confirmation = try askedOnPart(ask, service, resolved.failure, { verb: "remove" })
-          if (confirmation !== undefined) return confirmation
-          return try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
-        }
-        throw resolved.failure
-      }
-      const current = resolved.success
-      if (op === "remove") {
-        const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "remove" })
-        if (confirmation !== undefined) return confirmation
-      }
-      const operation = op === "remove" ? "remove" : "restore"
-      const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
-      if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
-      if (op === "remove") try consumeConfirmation(ask)
-      const versionId = String((receipt as Bag).versionId)
-      return {
-        success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
-        effectReceipts: [committed(`workflow.${op}`, "workflow.definition", current.id, versionId, String((receipt as Bag).appliedAt), at)], data: { receipt },
-      }
-    }
+    case "restore_removed": return try changeWorkflowLifecycle(runtime, service, params, zone, op, at, ask)
     case "run": {
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) {
