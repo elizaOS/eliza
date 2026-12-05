@@ -14,6 +14,10 @@ it.effect('parseClampedFloat and parseClampedInteger reject NaN/inverted bounds 
   assert.strictEqual(parseClampedInteger("5", { min: Number.NaN, max: 10, fallback: 3 }), 3)
   assert.strictEqual(parseClampedInteger("5", { min: 0, max: Number.NaN, fallback: 3 }), 3)
   assert.strictEqual(parseClampedInteger("5", { min: 10, max: 2, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedFloat("5", { min: Infinity, max: Infinity, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedFloat("5", { min: -Infinity, max: -Infinity, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedInteger("5", { min: Infinity, max: Infinity, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedInteger("5", { min: -Infinity, max: -Infinity, fallback: 3 }), 3)
 
   assert.strictEqual(parseClampedInteger("0", { min: 1.5, max: 9.5 }), 2)
   assert.strictEqual(parseClampedInteger("20", { min: 1.5, max: 9.5 }), 9)
