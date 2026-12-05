@@ -879,3 +879,26 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
   })
 })
+
+it.effect('Detail lookup by task id shows an archived task while plain history still hides it (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: new AcpService(undefined, { transport: new FakeAcpTransport() }),
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const created = tasks.createTask({ title: "Migrate auth", goal: "Migrate auth service and pass unit tests", acceptanceCriteria: ["auth service migrated", "unit tests pass"] })
+  const taskId = created.task.id
+  tasks.attachSession(taskId, { id: "coord-1", agentType: "pi-agent", label: "Ada", status: "ready", workdir: "/tmp/w" })
+  const archived = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
+  const detail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+  const sessionDetail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", sessionId: "coord-1" } }))
+  const plain = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history" } }))
+  try Effect.try(() => {
+    assert.strictEqual(archived.success, true)
+    assert.strictEqual(detail.success, true)
+    assert.ok((detail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by taskId shows the archived task goal")
+    assert.ok((detail.text ?? "").includes("criteria ("), "detail lookup by taskId shows the archived task criteria instead of reporting no match")
+    assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
+    assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
+  })
+})

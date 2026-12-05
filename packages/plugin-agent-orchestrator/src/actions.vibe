@@ -702,13 +702,15 @@ function handleHistory(acp: AcpService, tasks: OrchestratorTaskService | undefin
     }
   }
   const nowMs = Date.now()
+  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
+  const sessionId = strParam(bag, "sessionId")
   const docs = tasks.listTasks({
     statuses,
     search: strParam(bag, "search"),
-    includeArchived: boolParam(bag, "includeArchived") === true,
+    includeArchived: boolParam(bag, "includeArchived") === true || taskId !== undefined || (metric === "detail" && sessionId !== undefined),
     projectId: strParam(bag, "projectId"),
-    sessionId: strParam(bag, "sessionId"),
-    taskId: strParam(bag, "taskId") ?? strParam(bag, "threadId"),
+    sessionId,
+    taskId,
     limit: 100,
   }).filter((d) => matchesHistoryWindow(d.task.lastActivityAt, window, nowMs)).slice(0, limit)
   const text = metric === "count"
