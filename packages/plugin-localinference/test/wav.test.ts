@@ -49,14 +49,28 @@ describe('WAV decoding validation (spec/localInference/speechRoute.md, "Story: H
     const shortRiff = valid.slice();
     new DataView(shortRiff.buffer).setUint32(4, 36, true);
     expect(decodeWav(shortRiff)).toBeUndefined();
+
+    const partialChunk = new Uint8Array(valid.byteLength + 3);
+    partialChunk.set(valid);
+    new DataView(partialChunk.buffer).setUint32(4, partialChunk.byteLength - 8, true);
+    expect(decodeWav(partialChunk)).toBeUndefined();
+    new DataView(partialChunk.buffer).setUint32(4, valid.byteLength - 8, true);
+    expect(decodeWav(partialChunk)).toBeUndefined();
   });
 
-  it("rejects odd-byte PCM16 data chunks instead of silently dropping the trailing byte", () => {
+  it("rejects PCM16 that declares or contains partial sample frames", () => {
     const oddData = buildWav([
       { id: "fmt ", payload: pcm16Fmt(16000) },
       { id: "data", payload: new Uint8Array([0, 0, 0x7f]) },
     ]);
     expect(decodeWav(oddData)).toBeUndefined();
+
+    const badAlignment = pcm16Fmt(16000);
+    new DataView(badAlignment.buffer).setUint16(12, 4, true);
+    expect(decodeWav(buildWav([
+      { id: "fmt ", payload: badAlignment },
+      { id: "data", payload: new Uint8Array(4) },
+    ]))).toBeUndefined();
   });
 
   it("rejects malformed fmt chunks shorter than 16 bytes even when another fmt chunk precedes them", () => {
@@ -68,18 +82,35 @@ describe('WAV decoding validation (spec/localInference/speechRoute.md, "Story: H
     expect(decodeWav(badFmt)).toBeUndefined();
   });
 
-  it("decodes valid RIFF WAVE files when the data chunk precedes the fmt chunk", () => {
+  it("requires exactly one PCM format before the audio data", () => {
+    const format = { id: "fmt ", payload: pcm16Fmt(16000) };
+    const audio = { id: "data", payload: new Uint8Array(4) };
+    for (const chunks of [[audio, format], [format, audio, format], [format, audio, audio]]) {
+      expect(decodeWav(buildWav(chunks))).toBeUndefined();
+    }
+  });
+
+  it("decodes PCM16 with extended format fields and padded metadata", () => {
     const sampleBytes = new Uint8Array(4);
     const view = new DataView(sampleBytes.buffer);
     view.setInt16(0, 16384, true);
     view.setInt16(2, -16384, true);
-    const reordered = buildWav([
+    const format = new Uint8Array(18);
+    format.set(pcm16Fmt(24000));
+    const withMetadata = buildWav([
+      { id: "JUNK", payload: new Uint8Array([1]) },
+      { id: "fmt ", payload: format },
       { id: "data", payload: sampleBytes },
-      { id: "fmt ", payload: pcm16Fmt(24000) },
+      { id: "JUNK", payload: new Uint8Array([2]) },
     ]);
-    const decoded = decodeWav(reordered);
-    expect(decoded).toBeDefined();
+    const paddedBuffer = new Uint8Array(withMetadata.byteLength + 5);
+    paddedBuffer.set(withMetadata, 5);
+    const decoded = decodeWav(paddedBuffer.subarray(5));
     expect(decoded?.sampleRate).toBe(24000);
     expect(Array.from(decoded?.samples ?? [])).toEqual([0.5, -0.5]);
+
+    const missingPad = withMetadata.slice(0, -1);
+    new DataView(missingPad.buffer).setUint32(4, missingPad.byteLength - 8, true);
+    expect(decodeWav(missingPad)).toBeUndefined();
   });
 });

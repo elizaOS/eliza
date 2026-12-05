@@ -12,6 +12,7 @@ import { EngineFailed, InferenceEngine, type InstalledModel } from "../src/engin
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
+import { SpeechInputRefused } from "../src/speech.vibe"
 import {
   bootstrapStreamedSpeech, cancelReply, publishReply, speechOutput,
   type BootstrapRequest, type Connection, type MisroutedSpeech, type Playback, type PlaybackSlot,
@@ -268,8 +269,17 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     const audio = try promise(() => runtime.getModel(ModelType.TEXT_TO_SPEECH)!(runtime, { text: "Your keys are on the hook." }))
     const wav = decodeWav(audio as Uint8Array)
     assert.deepStrictEqual([wav?.sampleRate, wav?.samples.length], [24000, 3])
-    const heard = try promise(() => runtime.getModel(ModelType.TRANSCRIPTION)!(runtime, { audio: encodeWav({ sampleRate: 16000, samples: new Float32Array(8) }) }))
+    const transcribe = runtime.getModel(ModelType.TRANSCRIPTION)!
+    const recorded = encodeWav({ sampleRate: 16000, samples: new Float32Array(8) })
+    const heard = try promise(() => transcribe(runtime, { audio: recorded }))
     assert.strictEqual(heard, "heard 8 samples at 16000")
+    const trailing = new Uint8Array(recorded.byteLength + 1)
+    trailing.set(recorded)
+    const refused = try Effect.flip(Effect.tryPromise({
+      try: () => transcribe(runtime, { audio: trailing }),
+      catch: (failure) => failure instanceof SpeechInputRefused ? failure.reason : "unexpected",
+    }))
+    assert.strictEqual(refused, "not-wav")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
 
