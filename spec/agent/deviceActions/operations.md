@@ -616,9 +616,11 @@ creates no change proposal.
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
 phone kept, or the text size it applied. A mute attempt may leave the
-stream's volume and mute state unchanged. The agent says it is trying to
-mute the stream, and a later readback gives the actual level and whether
-the stream is muted. The phone makes the change after the reply.
+stream's volume and mute state unchanged. When a change is offered for
+direct execution, the agent says it is trying the change and the phone
+makes the attempt after the reply. When a change is offered for review,
+the agent says what awaits the owner's approval. A later readback gives
+the actual state, including the volume level and whether it is muted.
 
 What the phone reads of itself as a message is sent (battery level,
 charging and whether it is plugged in, the three volumes, the appearance,
