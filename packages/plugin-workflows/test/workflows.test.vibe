@@ -1100,9 +1100,11 @@ it.live('List an every-minute task on the requested local day (spec/workflow/lif
     try promise(() => tasks.create({ kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions, trigger: { kind: "cron", expression, tz: "UTC" } }))
   }
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
-  const listed = try promise(() => workflowAction.handler(runtime,
-    { content: { text: "Which workflows are scheduled March 8?", metadata: { voiceUi: { uiTimeZone: "America/Los_Angeles" } } } } as Memory,
-    undefined, { parameters: { action: "list", date: "2026-03-08" } }) as Promise<ActionResult>)
+  const message: Memory = {
+    entityId: stringToUuid("workflow-civil-day-owner"), roomId: stringToUuid("workflow-civil-day-room"),
+    content: { text: "Which workflows are scheduled March 8?", metadata: { voiceUi: { uiTimeZone: "America/Los_Angeles" } } },
+  }
+  const listed = try promise(() => workflowAction.handler(runtime, message, undefined, { parameters: { action: "list", date: "2026-03-08" } }) as Promise<ActionResult>)
   const schedule = listed.data?.scheduled as { readonly date: string; readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } | undefined
   try check(() => assert.deepStrictEqual({
     date: schedule?.date, items: schedule?.items.map(({ name, times }) => [name, times[0], times.at(-1), times.length]),
