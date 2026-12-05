@@ -666,7 +666,8 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 export function addressWrittenInWords(address: string, text: string): boolean {
   const asked = address.trim().toLowerCase()
-  const pattern = String.raw`(?<![\w.+@-])` + literal(asked) + String.raw`(?![\w@+-])`
+  const addressWord = String.raw`\p{L}\p{M}\p{N}_`
+  const pattern = String.raw`(?<![${addressWord}.+@-])${literal(asked)}(?![${addressWord}@+-]|\.[${addressWord}])`
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(asked) && compiled(pattern, "u").test(text.normalize("NFKC").toLowerCase())
 }
 
