@@ -999,8 +999,10 @@ function workflowWorker(
 
   effect function cancel(runId: string) {
     const fiber = running.get(runId)
+    let newlyRequested = false
     const asked = try updateRun(runId, effect (row) => {
       if (row.finished || row.execution.cancelAsked) return row
+      newlyRequested = true
       const marked = try executed({ ...row, cancellationRequestedAt: iso(try now) }, { type: "askCancellation" })
       if (marked.execution.worker) return marked
       const confirmed = try executed({ ...marked, events: [...marked.events, try event("RunCancelled")] }, { type: "confirmCancellation", native: "NativeRunCancelled" })
@@ -1013,10 +1015,10 @@ function workflowWorker(
         return try finishApprovals(stopped)
       } : succeed(row))
       try resultNotice(settled)
-      return { execution: runView(settled) }
+      return { execution: runView(settled), newlyRequested }
     }
     if (asked.finished) try resultNotice(asked)
-    return { execution: runView(asked) }
+    return { execution: runView(asked), newlyRequested }
   }
 
   effect function stop(): void!! {

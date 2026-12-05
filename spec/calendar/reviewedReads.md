@@ -104,15 +104,17 @@ sensitive screen, or a Calendar screen whose selection is malformed or a
 calendar record of another kind, is about no records the agent may name.
 A Calendar screen with a phone event or phone calendar selected is about
 the phone's records; any other screen is about the app's records. The next
-event read may be proposed from any screen; a new event on the phone's own
-calendar, a named event and an availability check from Home or Calendar;
+event read, a read of the days the owner asked about, a new event, which
+only opens Calendar's new-event form, and a change to an event the owner
+pointed at, which only opens that event's edit form, may
+be proposed from any screen; a named event and an availability check from
+Home or Calendar;
 a selected read, delete or new event in a chosen calendar only with that
 phone record selected. A selected app calendar record is never proposed to
-the phone. The tool form for a new event on the phone's own calendar is
-advertised wherever the phone negotiated it, beside the agent's own
-calendar, and admitted from Home or Calendar: the model reads from
-the owner's request which calendar it names, so one request writes one
-store, and code matches no calendar words.
+the phone. The tool form for a new event is advertised wherever the phone
+negotiated `calendar.draft.v1`: there every new event the owner asks for,
+in whichever calendar, is that form, and the owner chooses the calendar
+and saves it in Calendar's own form.
 
 ```quint
 type CalendarView = HomeView | CalendarAppView | OtherView
@@ -172,31 +174,54 @@ pure def lawADenseNameIsNamedByItsWholeDelete(wholeWordsSaid: bool): bool = name
 
 ### A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock
 
-A new event is proposed with the title, start and end the model read from
-the owner's request; code reads no day or time from the words. It is
-proposed only when the phone reported its zone for the turn and the model
+A new event (`calendar_create_local`) opens Calendar's new-event form on the
+phone filled with only the title, start and end the model read from the
+owner's request, any of them or none, so a bare "create an event" is
+proposed at once; the owner checks and saves it there, and the agent learns
+only that the form opened, or that another unsaved event held Calendar so
+it did not, never that an event was saved: that answer follows the reply. Code reads no day
+or time from the words. A start is proposed only when the phone reported its zone for the turn and the model
 placed the event on that zone (a time in another zone the owner named,
 "3pm Tokyo time", offers nothing and asks for the phone's clock), its
 start on that clock is no time the owner's words contradict, as a
 [stated clock is
 checked](./readClock.md#a-stated-clock-time-is-refused-only-where-the-owners-words-give-another),
-its start is still ahead of the turn, and the title's words are among
-the owner's; the phone's operation already holds an end
-after its start. One phone event holds
-no repeat, guests or all-day time, so the model sends those to the
-Calendar action instead; code reads no repeat words, so a one-off phone
-event the model sent for a repeating request is proposed as that one
-event, which the owner sees as one event on the review before it is saved. A description or location is kept only when its
+and a title only when its words are among the owner's. Its start is still
+ahead of the turn, unless the form is the owner's to save and their words
+name its day ("5pm today", asked that evening): then the form opens at
+that time, already past, for the owner to check. A past start whose day
+the owner did not say ("add lunch at noon", asked at four) still offers
+nothing and asks which day, and so does any past start of an event the
+phone would save at once (`calendar_create`). Code reads only whether the
+words name a day, never which; a start comes with its end after it and its zone. The
+form opens with no repeat, guests or all-day time, which the owner sets
+there before saving. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
-the model wrote with its offset ("2026-11-27T12:00:00-08:00") is that same
-instant, written in UTC before the operation is checked, for a new event
-and for an availability window alike; a time with no offset names no
-instant and is checked as sent.
+in a new-event form is read from the owner's request as a civil date and
+wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
+Calendar converts it to the unique instant in that zone before checking the
+operation. A nonexistent or ambiguous local time does not open a form.
+A stated end is resolved on its own. When the planner sends only a start
+or also sends the owner's requested duration in minutes, the form derives
+its end by adding the duration or a default hour to the resolved start.
+The elapsed length holds across a daylight saving transition, using
+[Calendar's duration rule](./actions.md#a-new-event-with-a-start-and-no-end-lasts-the-asked-minutes-else-one-hour).
+An invalid duration cannot fill the form. The resulting operation holds
+start and end as instants and has no duration field.
+If the proposed clock contradicts the owner's wording, the model can try
+the explicit local clock again without dispatching the contradicted draft.
+A start or end already written with its offset is still that same instant,
+normalized to UTC before the operation is checked. Availability windows and
+direct calendar writes still use instants.
 
 ```quint
 pure def newEventStated(phoneZoneKnown: bool, onPhoneZone: bool, startUncontradicted: bool, startAhead: bool, titleInOwnerWords: bool): bool =
   phoneZoneKnown and onPhoneZone and startUncontradicted and startAhead and titleInOwnerWords
 pure def ownerWordsKept(stated: bool, proposed: str): str = if (stated) proposed else ""
+pure def formStartAdmitted(ownerSaves: bool, daySaid: bool, startAhead: bool): bool = startAhead or (ownerSaves and daySaid)
+pure def lawAPastStartOpensOnlyInAFormOnADayTheOwnerSaid(ownerSaves: bool, daySaid: bool): bool =
+  formStartAdmitted(ownerSaves, daySaid, false) == (ownerSaves and daySaid)
+pure def lawAStartAheadIsAlwaysAdmitted(ownerSaves: bool, daySaid: bool): bool = formStartAdmitted(ownerSaves, daySaid, true)
 pure def lawAnotherZoneIsNeverAStart(phoneZoneKnown: bool, startUncontradicted: bool, startAhead: bool, titleInOwnerWords: bool): bool =
   not(newEventStated(phoneZoneKnown, false, startUncontradicted, startAhead, titleInOwnerWords))
 pure def lawAContradictedClockIsNeverAStart(phoneZoneKnown: bool, onPhoneZone: bool, startAhead: bool, titleInOwnerWords: bool): bool =
@@ -204,6 +229,80 @@ pure def lawAContradictedClockIsNeverAStart(phoneZoneKnown: bool, onPhoneZone: b
 pure def lawAPastStartIsNeverProposed(phoneZoneKnown: bool, onPhoneZone: bool, startUncontradicted: bool, titleInOwnerWords: bool): bool =
   not(newEventStated(phoneZoneKnown, onPhoneZone, startUncontradicted, false, titleInOwnerWords))
 pure def lawUnstatedWordsAreNeverKept(proposed: str): bool = ownerWordsKept(false, proposed) == ""
+```
+
+### The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words
+
+"What's on my calendar today?", "what's on my calendar for December 15?"
+and "do I have anything this week?" are a day read (`calendar_read_day`):
+the model gives the first civil day on the phone's clock (today when the
+owner named none) and how many days, at most 31. It is offered wherever the
+phone negotiated `calendar.day-read.v1`, from any screen, grounded as
+asked, so the phone reads its own calendar with no card and changes
+nothing. The phone answers with the titles and times of the events that
+overlap those days in its own zone, whether it could read every calendar,
+or that Calendar has no access to the phone's calendar yet. That answer
+completes the owner's message in fixed words built from the result, with
+every time in the phone's zone: the events in order, that nothing is on
+those days when the read is complete, or how to give Calendar access.
+When an incomplete read finds nothing, the answer says that the phone
+found no events in the calendars it could read and that there may be
+more. The model writes none of it and says nothing about the calendar
+before the phone answers.
+
+```quint
+type CalendarDayAnswer = CalendarDayPermissionRequired | CalendarDayCompleteEmpty | CalendarDayPartialEmpty | CalendarDayCompleteEvents | CalendarDayPartialEvents
+pure def calendarDayAnswer(hasPermission: bool, complete: bool, hasEvents: bool): CalendarDayAnswer =
+  if (not(hasPermission)) CalendarDayPermissionRequired
+  else if (hasEvents and complete) CalendarDayCompleteEvents
+  else if (hasEvents) CalendarDayPartialEvents
+  else if (complete) CalendarDayCompleteEmpty
+  else CalendarDayPartialEmpty
+pure def lawOnlyACompleteAuthorizedDayReadCanSayThereAreNoEvents(hasPermission: bool, complete: bool, hasEvents: bool): bool =
+  (calendarDayAnswer(hasPermission, complete, hasEvents) == CalendarDayCompleteEmpty) == (hasPermission and complete and not(hasEvents))
+```
+
+### A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for
+
+"Change the 5pm event today to 6pm" and "change the test event to 7pm"
+are an edit form (`calendar_edit_local`), offered wherever the phone
+negotiated `calendar.edit-draft.v1`, from any screen and with nothing
+selected. The model says how the owner pointed at the event (its title,
+its day, its current start on the phone's clock, at least one) and only
+what should change (a new start, day, length, title, place or notes, at
+least one), as wall-clock times and civil days on the phone's clock, never
+instants. A title not among the owner's words, read from the screen
+instead, is dropped where the owner pointed by day or time, so the phone
+finds the event by those alone. Likewise a current start the owner's words
+contradict is dropped where the owner named the event by its title and the
+only clock time in their words is the new start, so "move “QA sync” to
+4pm" finds the event by its title and day alone. It is proposed only when the title left
+is among the owner's words, each clock time is one the owner's words do not contradict, and a new title
+is among the owner's words; a new place or notes not among them is left
+out. Grounded as asked, it runs with no card: the phone finds the event on
+its own calendar (on the day given, else on the first day from today that
+has a match), and
+when exactly one matches and Calendar may change it, opens its edit form
+filled with the change, keeping its day and length unless changed. The
+owner checks and saves it there. The phone answers that the form opened,
+with the event as found and as the form holds it, that no event matched,
+that several did, that the event cannot be changed here, that another
+unsaved event is open, or that Calendar has no access; that answer
+completes the owner's message in fixed words. The agent never says an
+event was changed.
+
+```quint
+type EditAsked = EditAsAsked | EventUnpointed | EventUnnamed | ChangeUnstated | TitleUnsaid | ClockContradicted
+pure def editAsked(pointed: bool, titleInOwnerWords: bool, changes: bool, newTitleInOwnerWords: bool, clocksUncontradicted: bool): EditAsked =
+  if (not(pointed)) EventUnpointed
+  else if (not(titleInOwnerWords)) EventUnnamed
+  else if (not(changes)) ChangeUnstated
+  else if (not(newTitleInOwnerWords)) TitleUnsaid
+  else if (not(clocksUncontradicted)) ClockContradicted
+  else EditAsAsked
+pure def lawOnlyAPointedStatedEditIsAsked(pointed: bool, titleInOwnerWords: bool, changes: bool, newTitleInOwnerWords: bool, clocksUncontradicted: bool): bool =
+  (editAsked(pointed, titleInOwnerWords, changes, newTitleInOwnerWords, clocksUncontradicted) == EditAsAsked)
+    iff (pointed and titleInOwnerWords and changes and newTitleInOwnerWords and clocksUncontradicted)
 ```
 
 ### A change after a shared read is the edit the model read from the owner's request, keeping every other field

@@ -15,7 +15,7 @@ import {
   type TokenUsage,
 } from "@elizaos/core"
 import { openAiCooldownHoldMs, openAiErrorRetryable, openAiSelectModel } from "../gen/openai.effect.vibe"
-import { getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
+import { credentialSlot, getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
 
 export const MODEL_ATTEMPT_IDLE_TIMEOUT = "MODEL_ATTEMPT_IDLE_TIMEOUT"
 export const RATE_LIMIT_MAX_HOLD_MS = 4000
@@ -199,7 +199,7 @@ const exhaustedEndpointRetries = new WeakMap<object, WeakMap<object, Map<string,
 export function runtimeRateLimitCooldowns(
   runtime: IAgentRuntime,
   endpoint = getBaseURL(runtime),
-  credential = getApiKey(runtime),
+  credential = credentialSlot(getApiKey(runtime)),
 ): Map<string, number> {
   let endpoints = rateLimitCooldowns.get(runtime)
   if (!endpoints) {

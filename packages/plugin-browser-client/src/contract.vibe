@@ -22,7 +22,7 @@ export const BROWSER_HISTORY_ACTIONS = ["back", "forward", "reload", "stop"] as 
 export type BrowserHistoryAction = (typeof BROWSER_HISTORY_ACTIONS)[number]
 
 export type BrowserControlOperation =
-  | { readonly type: "browser_search"; readonly query: string }
+  | { readonly type: "browser_search"; readonly query: string; readonly site?: string }
   | { readonly type: "browser_tab_new"; readonly private?: true }
   | { readonly type: "browser_tab_switch"; readonly target: string }
   | { readonly type: "browser_tab_close"; readonly target?: string; readonly all?: true }
@@ -196,14 +196,24 @@ function field(value: object, key: string): unknown {
 
 const refuse = (reason: string): BrowserParse<never> => ({ ok: false, reason })
 
+function searchSite(value: unknown): string | undefined {
+  const text = words(value, BROWSER_SEARCH_QUERY_MAX)
+  const url = text === undefined ? null : URL.parse(text)
+  return url === null || url.protocol !== "https:" || url.username !== "" || url.password !== "" ? undefined : url.href
+}
+
 export function parseBrowserControl(value: unknown): BrowserParse<BrowserControlOperation> {
   if (!isBrowserControl(value)) return refuse("Unsupported Browser operation")
   const accept = (operation: BrowserControlOperation): BrowserParse<BrowserControlOperation> => ({ ok: true, operation })
   switch (value.type) {
     case "browser_search": {
-      if (!onlyKeys(value, ["query"])) return refuse("Unexpected Browser field")
+      if (!onlyKeys(value, ["query", "site"])) return refuse("Unexpected Browser field")
       const query = words(field(value, "query"), BROWSER_SEARCH_QUERY_MAX)
-      return query === undefined ? refuse("Invalid search query") : accept({ type: value.type, query })
+      if (query === undefined) return refuse("Invalid search query")
+      const named = field(value, "site")
+      const site = named === undefined ? undefined : searchSite(named)
+      if (named !== undefined && site === undefined) return refuse("Invalid search site")
+      return accept(site === undefined ? { type: value.type, query } : { type: value.type, query, site })
     }
     case "browser_tab_new": {
       if (!onlyKeys(value, ["private"])) return refuse("Unexpected Browser field")
@@ -275,7 +285,9 @@ function closingList(closing: readonly BrowserTabLine[]): string {
 export function describeBrowserControl(operation: BrowserControlOperation, closing?: readonly BrowserTabLine[]): { readonly title: string; readonly description: string } {
   switch (operation.type) {
     case "browser_search":
-      return { title: "Search the web", description: `${quoted(operation.query)}\n\nOpens a web search for these words in Browser, with your search engine.` }
+      return operation.site === undefined
+        ? { title: "Search the web", description: `${quoted(operation.query)}\n\nOpens a web search for these words in Browser, with your search engine.` }
+        : { title: `Search ${URL.parse(operation.site)?.host ?? operation.site}`, description: `${quoted(operation.query)}\n\nOpens this site in Browser and searches it for these words; where the site has no search field, searches the web for them and the site.` }
     case "browser_tab_new":
       return operation.private === true
         ? { title: "Open a private tab", description: "Opens an empty private tab in Browser." }

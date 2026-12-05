@@ -2,17 +2,19 @@
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
-import { ChannelType, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
+import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
-import { SlackAccountsWire, SlackDraftWire, slackAgent, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
-import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { SlackAccountsWire, SlackDraftWire, slackAgent, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
+import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackUserScopes, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
-import { act, call, decoded, hostFor, keptAccounts, offered, serve } from "./slack-host.ts"
+import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
-  import { Redacted } from "effect"
+  import { Redacted, Schema } from "effect"
+  import { Schemas, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
   export type FirstAnswer = "502" | "reset" | "429"
   export interface SlackApi { readonly apiUrl: string; readonly kept: string[]; close(): void }
@@ -58,11 +60,11 @@ module node {
     return work().then(() => "accepted" as const, () => "failed" as const)
   }
 
-  export function secret(value: string): Redacted.Redacted<string> {
-    return Redacted.make(value)
+  export function slackToken(value: string): Redacted.Redacted<SecretSlackToken> {
+    return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretSlackToken)(value))
   }
 }
-import { noteBytes, outcome, secret, slackApi, type FirstAnswer } from node
+import { noteBytes, outcome, slackApi, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -87,8 +89,8 @@ function slackRuntime(handled: Memory[]): IAgentRuntime {
 function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
   return {
     accountId: "acct-1",
-    botToken: secret("xoxb-test"),
-    appToken: secret("xapp-test"),
+    botToken: slackToken("xoxb-test"),
+    appToken: slackToken("xapp-test"),
     channels: new Set(),
     directUsers: new Set(),
     allowBots: false,
@@ -492,8 +494,122 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     }
   }))
 
-  it.live("resolves group and self DM titles, mentions, bot and deactivated senders, chronological threads, idempotent reactions, and search polish", () => scoped(effect {
+  it.live("reads connected workspaces in a scheduled recap and keeps interactive workspace selection (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize })(host.context)
+    try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    try promise(async () => {
+      const beta = { id: "T2", name: "Beta", user: "UBETA" }
+      slack.addUser({ id: beta.user, name: "beta-owner" })
+      slack.addChannel({ id: "CBETA", name: "beta", kind: "channel", members: [beta.user] })
+      const connect = async (workspace?: typeof beta) => {
+        const started = await Effect.runPromise(agent.startSignIn())
+        const callback = new URL(started.authorizeUrl).searchParams
+        const code = slack.consent(callback.get("code_challenge") ?? "", callback.get("redirect_uri") ?? "", workspace)
+        await Effect.runPromise(agent.finishSignIn(code, started.state))
+      }
+      await connect()
+      await connect(beta)
+      slack.postRaw("CGENERAL", { ts: "1793505600.000000", user: slack.owner, text: "Acme exact start" })
+      slack.postRaw("CBETA", { ts: "1793505601.000000", user: beta.user, text: `Beta excerpt ${"x".repeat(1600)}` })
+      slack.postRaw("CBETA", { ts: "1793595600.000000", user: beta.user, text: "Beta next day" })
+      const search = plugin.actions?.find(({ name }) => name === "SLACK_SEARCH_MESSAGES")
+      if (search === undefined) throw new Error("Slack search missing")
+      const parameters = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z", limit: 25 }
+      const scheduled = { ...ownerTurn, content: { ...ownerTurn.content, source: MESSAGE_SOURCE_TRIGGER_PROMPT } }
+      const forged = await search.handler(host.runtime, scheduled, undefined, {
+        parameters: { ...parameters, executionPurpose: "scheduled-communications-recap" },
+      })
+      const wrongTurn = await search.handler(host.runtime, ownerTurn, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      assert.deepEqual([forged?.data?.refusal, wrongTurn?.data?.refusal, slack.searchQueries], ["several-workspaces", "invalid-recap", []])
+
+      const exchangesBefore = slack.calls.filter((method) => method === "oauth.v2.access").length
+      slack.expireAccess()
+      const recap = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      assert.equal(slack.calls.filter((method) => method === "oauth.v2.access").length - exchangesBefore, 2)
+      const evidence = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({
+          workspace: Schema.String, coverage: Schema.String, incompleteBodies: Schema.Int,
+          matches: Schema.Array(Schema.Struct({ text: Schema.String })),
+        })),
+      }), recap?.data)
+      assert.deepEqual(evidence.workspaces.map(({ workspace, coverage, incompleteBodies }) => [workspace, coverage, incompleteBodies]), [
+        ["Acme", "complete", 0], ["Beta", "partial", 1],
+      ])
+      assert.deepEqual([recap?.success, evidence.complete, evidence.skippedWorkspaces], [true, false, 0])
+      assert.deepEqual(slack.searchQueries, ["after:2026-10-30 before:2026-11-04", "after:2026-10-30 before:2026-11-04"])
+      const observed = JSON.stringify(evidence)
+      assert.include(observed, "Acme exact start")
+      assert.include(observed, "Beta excerpt ")
+      assert.notInclude(observed, "Beta next day")
+      assert.isAtMost(observed.length, 5_250)
+
+      const selected = await search.handler(host.runtime, ownerTurn, undefined, { parameters: { ...parameters, workspace: "Beta" } })
+      assert.include(selected?.text, "Beta excerpt")
+      assert.notInclude(JSON.stringify(selected), "Acme exact start")
+
+      const held = slack.holdNextReplyOf("search.messages", "T2")
+      const previousConnection = search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      await held.started
+      try {
+        await connect(beta)
+      } finally {
+        held.finish()
+      }
+      const changed = await previousConnection
+      const changedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), changed?.data)
+      assert.isFalse(changedCoverage.complete)
+      assert.deepEqual(changedCoverage.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "complete"], ["Beta", "unavailable"],
+      ])
+      assert.notInclude(JSON.stringify(changed?.data), "Beta excerpt ")
+
+      slack.refuseIn("search.messages", "T1", "internal_error")
+      const partial = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const missing = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), partial?.data)
+      assert.isFalse(missing.complete)
+      assert.deepEqual(missing.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "unavailable"], ["Beta", "partial"],
+      ])
+
+      for (const index of [3, 4, 5]) {
+        await connect({ id: `T${index}`, name: `Workspace ${index}`, user: `UTEAM${index}` })
+      }
+      slack.refuseIn("search.messages", "T1", undefined)
+      const previousReads = slack.searchQueries.length
+      const bounded = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const boundedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String })),
+      }), bounded?.data)
+      assert.deepEqual([
+        boundedCoverage.complete, boundedCoverage.skippedWorkspaces, boundedCoverage.workspaces.map(({ workspace }) => workspace),
+        slack.searchQueries.length - previousReads,
+      ], [false, 1, ["Acme", "Beta", "Workspace 3", "Workspace 4"], 4])
+      assert.isAtMost(JSON.stringify(bounded?.data).length, 10_250)
+    })
+  }))
+
+  it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
     const routes = built.plugin.routes ?? []
@@ -600,6 +716,102 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         [["Bob Stone", "Bob Stone"]],
       )
 
+      const search = (query: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50 })
+      const coverage = (answer: Awaited<ReturnType<typeof search>>) => {
+        const { total, coverage, omittedMatches, incompleteBodies, matches } = answer?.data ?? {}
+        return [answer?.success, total, coverage, omittedMatches, incompleteBodies, Array.isArray(matches) ? matches.length : undefined]
+      }
+      const complete = await search("handover")
+      assert.deepEqual(coverage(complete), [true, 1, "complete", 0, 0, 1])
+      assert.include(complete?.text, "handover docs")
+
+      for (let index = 1; index <= 7; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000040${index}.000000`, user: "UBOB", text: `recap provider page ${index}` })
+      }
+      const providerPage = await search("recap provider page")
+      assert.deepEqual(coverage(providerPage), [true, 7, "partial", 1, 0, 6])
+      assert.include(providerPage?.text, "Slack reported 7 matches. Showing 6.")
+      assert.include(providerPage?.text, "recap provider page 6")
+      assert.notInclude(providerPage?.text, "recap provider page 7")
+      assert.equal(slack.searchQueries.at(-1), "recap provider page")
+
+      slack.postRaw("CGENERAL", { ts: "1700000410.000000", user: "UBOB", text: `recap clipping ${"\"🌙\n".repeat(1_100)}hidden ending` })
+      slack.postRaw("CGENERAL", { ts: "1700000411.000000", user: "UBOB", text: "recap clipping short follow-up" })
+      const clipped = await search("recap clipping")
+      assert.deepEqual(coverage(clipped), [true, 2, "partial", 0, 1, 2])
+      assert.include(clipped?.text, "Text was shortened")
+      assert.include(clipped?.text, "recap clipping short follow-up")
+      assert.notInclude(JSON.stringify(clipped), "hidden ending")
+      assert.isAtMost(JSON.stringify(clipped).length, 3_600)
+
+      for (let index = 1; index <= 3; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000042${index}.000000`, user: "UBOB", text: `recap crowded ${index} ${"a".repeat(1_450)}` })
+      }
+      const crowded = await search("recap crowded")
+      assert.deepEqual(coverage(crowded), [true, 3, "partial", 2, 0, 1])
+      assert.include(crowded?.text, "Slack reported 3 matches. Showing 1.")
+      assert.notInclude(JSON.stringify(crowded), "recap crowded 2")
+      assert.isAtMost(JSON.stringify(crowded).length, 3_600)
+
+      const window = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z" }
+      const timedSearch = (query?: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50, ...window })
+      for (const [ts, label] of [
+        ["1793505599.999999", "before start"], ["1793505600.000000", "inclusive start"],
+        ["1793505601.000000", "inside"], ["1793595599.999999", "before cutoff"],
+        ["1793595600.000000", "exact cutoff"], ["1793595601.000000", "past cutoff"],
+      ]) {
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap bounds ${label}` })
+      }
+      const scoped = await timedSearch("recap bounds")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds after:2026-10-30 before:2026-11-04")
+      assert.deepEqual(coverage(scoped), [true, 3, "complete", 0, 0, 3])
+      assert.deepEqual(scoped?.data?.scope, {
+        kind: "indexed-search-page", startAt: "2026-11-01T04:00:00.000Z", endAt: "2026-11-02T05:00:00.000Z",
+        reportedCandidates: 6, returnedCandidates: 6, outsideWindow: 3, invalidTimestamps: 0,
+      })
+      assert.include(scoped?.text, "inclusive start")
+      assert.include(scoped?.text, "before cutoff")
+      for (const excluded of ["before start", "exact cutoff", "past cutoff"]) {
+        assert.notInclude(JSON.stringify(scoped), excluded)
+      }
+      assert.include(scoped?.text, "indexed search evidence only")
+
+      const phrase = '"status on:today"'
+      assert.equal((await search(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phrase)
+      assert.equal((await timedSearch(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), `${phrase} after:2026-10-30 before:2026-11-04`)
+      const phraseWithFilter = `${phrase} on:2026-11-01`
+      assert.equal((await timedSearch(phraseWithFilter))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phraseWithFilter)
+
+      const filtered = await timedSearch("recap bounds on:2026-11-01")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds on:2026-11-01")
+      assert.deepEqual(coverage(filtered), coverage(scoped))
+      assert.equal((await timedSearch())?.success, true)
+      assert.equal(slack.searchQueries.at(-1), "after:2026-10-30 before:2026-11-04")
+
+      for (let index = 1; index <= 7; index++) {
+        const ts = index === 1 ? "1793505600.000000.broken" : index === 2 ? "1793595600.000000" : `179350560${index}.000000`
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap candidates ${index}` })
+      }
+      const truncated = await timedSearch("recap candidates")
+      assert.deepEqual(coverage(truncated), [true, 4, "partial", 0, 0, 4])
+      assert.deepEqual(truncated?.data?.scope, {
+        ...(scoped?.data?.scope as object), reportedCandidates: 7, returnedCandidates: 6, outsideWindow: 1, invalidTimestamps: 1,
+      })
+      assert.include(truncated?.text, "Showing 4 of 4 returned matches inside the UTC window")
+      assert.include(truncated?.text, "reported and returned candidate counts differ")
+      assert.include(truncated?.text, "lacked a usable timestamp")
+      for (const excluded of ["recap candidates 1", "recap candidates 2", "recap candidates 7"]) {
+        assert.notInclude(JSON.stringify(truncated), excluded)
+      }
+      assert.isAtMost(JSON.stringify(truncated).length, 3_600)
+
+      const priorQueries = slack.searchQueries.length
+      const invalidWindow = await act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query: "recap bounds", limit: 50, ...window, startAt: "2026-10-30T04:00:00Z" })
+      assert.deepEqual([invalidWindow?.success, invalidWindow?.data?.refusal, slack.searchQueries.length], [false, "invalid-range", priorQueries])
+
       const threadRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 })
       const lines = (threadRead?.text ?? "").split("\n").slice(2)
       assert.deepEqual(
@@ -664,4 +876,138 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       })
     })
   }))
+
+  it.effect("Upload photos and files to Slack channels and threads with strict payload, scope, and error checks (spec/slack/screen.md, \"Story: Browse my Slack workspaces from the device\"; spec/slack/accounts.md, \"Slack requests explain a missing connection and act only while a workspace is connected\")", () => effect {
+    assert.include(slackUserScopes.split(","), "files:write")
+    const slack = try promise(() => startFakeSlack())
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const uploadRoute = routes.find((route) => route.method === "POST" && route.path === "/api/slack/accounts/{accountId}/channels/{channelId}/files")
+    assert.equal(uploadRoute?.maxBodyBytes, slackUploadMaxBodyBytes)
+    const served = try promise(() => serve(routes))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = <A, E>(work: A!E) => runPromise(work)
+    const refused = (work: unknown!SlackAgentFailed) => runPromise(Effect.match(work, {
+      onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+      onSuccess: () => ({ status: 200, code: "ok" }),
+    }))
+    try promise(async () => {
+      try {
+        const started = await run(agent.startSignIn())
+        const challenge = new URL(started.authorizeUrl).searchParams.get("code_challenge") ?? ""
+        await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
+
+        const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+        const pngBase64 = Base64.encode(pngBytes)
+        const photo = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: pngBase64,
+          fileName: "launch-photo.png",
+          mimeType: "IMAGE/PNG",
+          comment: "Ship screenshot",
+        }))
+        assert.deepEqual(
+          [photo.ok, photo.fileName, photo.mimeType, photo.size, photo.channelId, photo.threadTs],
+          [true, "launch-photo.png", "image/png", pngBytes.byteLength, "CGENERAL", undefined],
+        )
+        assert.isDefined(photo.fileId)
+        assert.isDefined(photo.permalink)
+        assert.isDefined(photo.ts)
+        const recordedPhoto = slack.uploadedFiles.at(-1)
+        assert.deepEqual(
+          [recordedPhoto?.fileName, recordedPhoto?.mimeType, recordedPhoto?.comment, recordedPhoto?.hadAuthHeader, recordedPhoto?.size],
+          ["launch-photo.png", "image/png", "Ship screenshot", false, pngBytes.byteLength],
+        )
+        assert.deepEqual(recordedPhoto === undefined ? undefined : Array.from(recordedPhoto.bytes), Array.from(pngBytes))
+
+        const textBytes = new TextEncoder().encode("release checklist\n")
+        const threadUpload = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: Base64.encode(textBytes),
+          fileName: "checklist.txt",
+          mimeType: "text/plain",
+          initialComment: "Thread notes",
+          threadTs: "1700000200.000000",
+        }))
+        assert.deepEqual(
+          [threadUpload.ok, threadUpload.fileName, threadUpload.mimeType, threadUpload.threadTs],
+          [true, "checklist.txt", "text/plain", "1700000200.000000"],
+        )
+        const threadPage = await run(agent.replies("T1", "CGENERAL", "1700000200.000000"))
+        assert.ok(threadPage.messages.some((message) => message.ts === threadUpload.ts && message.text === "Thread notes"))
+
+        const callsBeforeBad = slack.calls.length
+        const oversizedBase64 = Base64.encode(new Uint8Array(slackUploadMaxBytes + 1))
+        for (const badBody of [
+          { base64: oversizedBase64, fileName: "huge.bin", mimeType: "application/octet-stream" },
+          { base64: "not-valid-base64!!!", fileName: "note.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "spoofed.png", mimeType: "image/png" },
+          { base64: Base64.encode(textBytes), fileName: "../escape.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "dir/file.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "bad mime" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", threadTs: "not-a-ts" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", comment: "one", initialComment: "two" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", comment: "x".repeat(40_001) },
+        ]) {
+          assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/channels/CGENERAL/files", badBody)).status, 400)
+        }
+        assert.equal(slack.calls.length, callsBeforeBad)
+
+        assert.deepEqual(await refused(agent.uploadFile("T_MISSING", "CGENERAL", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 404, code: "SlackNoAccount" })
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CRANDOM", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 422, code: "not_in_channel" })
+
+        slack.failNext("files.getUploadURLExternal", ["missing_scope"])
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 422, code: "missing_scope" })
+
+        slack.limitNext("files.getUploadURLExternal")
+        const afterRateLimit = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "retry.png", mimeType: "image/png" }))
+        assert.equal(afterRateLimit.ok, true)
+
+        slack.expireAccess()
+        const afterRefresh = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "refreshed.png", mimeType: "image/png" }))
+        assert.equal(afterRefresh.ok, true)
+
+        const jpegWithTrailer = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9, 0x01, 0x02])
+        const jpegUpload = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: Base64.encode(jpegWithTrailer),
+          fileName: "motion.jpg",
+          mimeType: "image/jpeg",
+        }))
+        assert.deepEqual([jpegUpload.ok, jpegUpload.mimeType, jpegUpload.size], [true, "image/jpeg", jpegWithTrailer.byteLength])
+
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com/upload/v1/abc"))
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack-gov.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "http://files.slack.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+
+        const fakePort = new URL(slack.origin).port
+        for (const rogueUrl of [
+          "https://evil.example/upload",
+          "https://slack.com.evil.example/upload",
+          "https://files.slack.com@evil.example/upload",
+          `http://localhost:${fakePort}/external-upload/rogue`,
+        ]) {
+          const uploadsBeforeRogue = slack.calls.filter((method) => method === "external-upload").length
+          slack.overrideNextUploadUrl(rogueUrl)
+          assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "blocked.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+          assert.equal(slack.calls.filter((method) => method === "external-upload").length, uploadsBeforeRogue)
+        }
+
+        slack.returnEmptyNextCompleteUpload()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "empty-complete.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+
+        const completesBeforeLost = slack.calls.filter((method) => method === "files.completeUploadExternal").length
+        slack.loseNextAnswerOf("files.completeUploadExternal")
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "lost.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+        assert.equal(slack.calls.filter((method) => method === "files.completeUploadExternal").length, completesBeforeLost + 1)
+
+        slack.revokeAll()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "revoked.png", mimeType: "image/png" })), { status: 401, code: "token_revoked" })
+      } finally {
+        served.close()
+        slack.close()
+      }
+    })
+  })
 })

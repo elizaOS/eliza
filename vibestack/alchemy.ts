@@ -1,8 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Effect } from "effect/Effect";
+import type { Layer } from "effect/Layer";
 
 export type StageTarget =
   | { readonly kind: "dev"; readonly stage: `dev_${string}`; readonly user: string; readonly worktree: string }
@@ -140,6 +143,7 @@ export type R2BucketConfig =
       readonly secretAccessKey: string;
       readonly endpoint?: string;
       readonly timeoutMs?: number;
+      readonly maxRetries?: number;
       readonly fetch?: typeof globalThis.fetch;
     }
   | {
@@ -149,8 +153,21 @@ export type R2BucketConfig =
       readonly apiToken: string;
       readonly baseUrl?: string;
       readonly timeoutMs?: number;
+      readonly maxRetries?: number;
       readonly fetch?: typeof globalThis.fetch;
     };
+
+export interface WorkerOnlyProvidersOptions {
+  readonly from?: string | URL;
+  readonly localOnly?: boolean;
+  readonly includeCommands?: boolean;
+}
+
+export interface ResolveAlchemyStateOptions {
+  readonly from?: string | URL;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly defaultPrefix?: string;
+}
 
 export class R2RequestError extends Error {
   readonly status?: number;
@@ -186,7 +203,9 @@ export interface AlchemyBucketObjects<E> {
 }
 
 const ASSET_SKIP_DIRS = new Set([".git", ".alchemy", ".wrangler", "node_modules"]);
+const ASSET_HASH_CHUNK_BYTES = 256 * 1024;
 const RETRYABLE_STATUSES = new Set([404, 408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+const R2_RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 function sanitizeSlug(raw: string, fallback: string, maxLen = 24): string {
   const cleaned = raw
@@ -339,13 +358,23 @@ export function hashAssetDirectory(dir: string): HashedAssetDirectory {
     throw new Error(`Asset directory is empty: ${absDir}`);
   }
   const hasher = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(ASSET_HASH_CHUNK_BYTES);
   let totalBytes = 0;
   for (const rel of files) {
-    const bytes = fs.readFileSync(path.join(absDir, rel));
-    totalBytes += bytes.byteLength;
-    hasher.update(`${rel}\0${String(bytes.byteLength)}\0`);
-    hasher.update(bytes);
-    hasher.update("\0");
+    const fd = fs.openSync(path.join(absDir, rel), "r");
+    try {
+      const size = fs.fstatSync(fd).size;
+      totalBytes += size;
+      hasher.update(`${rel}\0${String(size)}\0`);
+      for (;;) {
+        const read = fs.readSync(fd, chunk, 0, chunk.byteLength, null);
+        if (read === 0) break;
+        hasher.update(read === chunk.byteLength ? chunk : chunk.subarray(0, read));
+      }
+      hasher.update("\0");
+    } finally {
+      fs.closeSync(fd);
+    }
   }
   const hash = hasher.digest("hex");
   return { directory: absDir, path: absDir, hash, fileCount: files.length, totalBytes };
@@ -495,7 +524,8 @@ export async function verifyDeploymentEndpoints(
       }
       lastError = result.error;
       if (!result.retryable || attempt === maxAttempts) break;
-      const delay = Math.min(maxDelayMs, initialDelayMs * 2 ** (attempt - 1));
+      const baseDelay = Math.min(maxDelayMs, initialDelayMs * 2 ** (attempt - 1));
+      const delay = baseDelay > 0 ? Math.min(maxDelayMs, Math.round(baseDelay * (0.75 + Math.random() * 0.5))) : 0;
       if (delay > 0) await sleepFn(delay);
     }
 
@@ -748,16 +778,19 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
     async deleteMany(keys) {
       if (!keys.length) return;
       if (transport.deleteBatch) {
-        let supported = true;
-        for (let i = 0; i < keys.length; i += 1000) {
-          const handled = await transport.deleteBatch(keys.slice(i, i + 1000));
-          if (!handled) {
-            supported = false;
-            await runWithConcurrency(keys.slice(i), 10, (key) => this.delete(key));
-            break;
-          }
+        const chunks: (readonly string[])[] = [];
+        for (let i = 0; i < keys.length; i += 1000) chunks.push(keys.slice(i, i + 1000));
+        const firstHandled = await transport.deleteBatch(chunks[0]!);
+        if (!firstHandled) {
+          await runWithConcurrency(keys, 10, (key) => this.delete(key));
+          return;
         }
-        if (supported) return;
+        if (chunks.length > 1) {
+          await runWithConcurrency(chunks.slice(1), 4, async (chunk) => {
+            const handled = await transport.deleteBatch!(chunk);
+            if (!handled) await runWithConcurrency(chunk, 10, (key) => this.delete(key));
+          });
+        }
       } else {
         await runWithConcurrency(keys, 10, (key) => this.delete(key));
       }
@@ -765,9 +798,28 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
   };
 }
 
+async function fetchWithR2Retry(
+  send: () => Promise<Response>,
+  maxRetries: number,
+): Promise<Response> {
+  const attempts = Math.max(1, maxRetries + 1);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await send();
+      if (attempt >= attempts || !R2_RETRYABLE_STATUSES.has(response.status)) return response;
+      await cancelBody(response);
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+    }
+    const baseDelay = Math.min(2_000, 150 * 2 ** (attempt - 1));
+    await defaultSleep(Math.round(baseDelay * (0.75 + Math.random() * 0.5)));
+  }
+}
+
 function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" }>): R2BucketClient {
   const fetchFn = config.fetch ?? globalThis.fetch;
   const timeoutMs = Math.max(100, config.timeoutMs ?? 30_000);
+  const maxRetries = Math.max(0, config.maxRetries ?? 2);
   const endpoint = new URL(config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`);
 
   async function request(options: {
@@ -780,23 +832,25 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
     const canonicalUri = encodeS3Path(config.bucket, options.key);
     const queryString = options.query ? canonicalQueryString(options.query) : "";
     const payloadHash = sha256Hex(options.body ?? "");
-    const signed = signS3Request({
-      method: options.method,
-      host: endpoint.host,
-      canonicalUri,
-      query: queryString,
-      payloadHash,
-      extraHeaders: options.headers,
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    });
     const url = `${endpoint.origin}${canonicalUri}${queryString ? `?${queryString}` : ""}`;
-    return fetchFn(url, {
-      method: options.method,
-      headers: signed,
-      signal: AbortSignal.timeout(timeoutMs),
-      ...(options.body !== undefined ? { body: options.body } : {}),
-    });
+    return fetchWithR2Retry(() => {
+      const signed = signS3Request({
+        method: options.method,
+        host: endpoint.host,
+        canonicalUri,
+        query: queryString,
+        payloadHash,
+        extraHeaders: options.headers,
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey,
+      });
+      return fetchFn(url, {
+        method: options.method,
+        headers: signed,
+        signal: AbortSignal.timeout(timeoutMs),
+        ...(options.body !== undefined ? { body: options.body } : {}),
+      });
+    }, maxRetries);
   }
 
   return buildR2BucketClient({
@@ -854,6 +908,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
 function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api" }>): R2BucketClient {
   const fetchFn = config.fetch ?? globalThis.fetch;
   const timeoutMs = Math.max(100, config.timeoutMs ?? 30_000);
+  const maxRetries = Math.max(0, config.maxRetries ?? 2);
   const baseUrl = (config.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
   const objectsBase = `${baseUrl}/accounts/${encodeURIComponent(config.accountId)}/r2/buckets/${encodeURIComponent(config.bucket)}/objects`;
   const authHeader = { authorization: `Bearer ${config.apiToken}` };
@@ -870,7 +925,10 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
         if (prefix) url.searchParams.set("prefix", prefix);
         if (delimiter) url.searchParams.set("delimiter", delimiter);
         if (cursor) url.searchParams.set("cursor", cursor);
-        const response = await fetchFn(url, { method: "GET", headers: authHeader, signal: AbortSignal.timeout(timeoutMs) });
+        const response = await fetchWithR2Retry(
+          () => fetchFn(url, { method: "GET", headers: authHeader, signal: AbortSignal.timeout(timeoutMs) }),
+          maxRetries,
+        );
         if (!response.ok) {
           await cancelBody(response);
           throw new R2RequestError(`Cloudflare R2 API list failed (HTTP ${String(response.status)})`, response.status);
@@ -896,12 +954,16 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
       return { keys, children };
     },
     sendObject: ({ method, key, body, headers }) =>
-      fetchFn(`${objectsBase}/${encodeKeyPath(key)}`, {
-        method,
-        headers: { ...authHeader, ...(headers ?? {}) },
-        signal: AbortSignal.timeout(timeoutMs),
-        ...(body !== undefined ? { body } : {}),
-      }),
+      fetchWithR2Retry(
+        () =>
+          fetchFn(`${objectsBase}/${encodeKeyPath(key)}`, {
+            method,
+            headers: { ...authHeader, ...(headers ?? {}) },
+            signal: AbortSignal.timeout(timeoutMs),
+            ...(body !== undefined ? { body } : {}),
+          }),
+        maxRetries,
+      ),
   });
 }
 
@@ -964,4 +1026,148 @@ export function createHyperdriveRef<TDev, TResult>(
     throw new Error(`Invalid Hyperdrive lookup reference for "${id}"`);
   }
   return ref;
+}
+
+function loadFromOrigin(from: string | URL | undefined): (specifier: string) => Promise<any> {
+  const origin = from ?? pathToFileURL(path.join(process.cwd(), "package.json"));
+  const req = createRequire(origin);
+  return (specifier: string) => import(pathToFileURL(req.resolve(specifier)).href);
+}
+
+export async function workerOnlyProviders<ROut = unknown>(
+  options: WorkerOnlyProvidersOptions = {},
+): Promise<Layer<ROut, never, never>> {
+  const load = loadFromOrigin(options.from);
+  if (options.localOnly) {
+    const [LayerMod, ProviderMod, ProviderLayerMod, WorkerMod, LocalWorkerMod, LocalRuntimeMod, CfEnvMod, AuthMod, CredsStoreMod, ProfStoreMod, RandomMod, CommandMod] = await Promise.all([
+      load("effect/Layer"),
+      load("alchemy/Provider"),
+      load("alchemy/Local/ProviderLayer"),
+      load("@alchemy.run/cloudflare/Workers/Worker"),
+      load("@alchemy.run/cloudflare/Workers/LocalWorkerProvider"),
+      load("@alchemy.run/cloudflare/LocalRuntime"),
+      load("@alchemy.run/cloudflare/CloudflareEnvironment"),
+      load("@alchemy.run/cloudflare/Auth/AuthProvider"),
+      load("alchemy/Auth/Credentials"),
+      load("alchemy/Auth/Profile"),
+      load("alchemy/Random"),
+      options.includeCommands ? load("alchemy/Command") : Promise.resolve(undefined),
+    ]);
+    const cfEnvLive = CfEnvMod.fromProfile().pipe(
+      LayerMod.provideMerge(AuthMod.CloudflareAuth),
+      LayerMod.provideMerge(ProfStoreMod.ProfileStoreLive),
+      LayerMod.provideMerge(CredsStoreMod.CredentialsStoreLive),
+    );
+    const localWorkerLayer = LocalWorkerMod.LocalWorkerProvider().pipe(LayerMod.provide(LocalRuntimeMod.localRuntimeServices()));
+    const dualWorkerProvider = ProviderLayerMod.dual(WorkerMod.Worker, {
+      local: () => localWorkerLayer,
+      live: () => LayerMod.die(new Error("workerOnlyProviders({ localOnly: true }) cannot deploy live")),
+    });
+    class CloudflareProviders extends ProviderMod.ProviderCollection()("Cloudflare") {}
+    let layer = LayerMod.effect(CloudflareProviders, ProviderMod.collection([WorkerMod.Worker, RandomMod.Random])).pipe(
+      LayerMod.provide(dualWorkerProvider),
+      LayerMod.provideMerge(RandomMod.RandomProvider()),
+      LayerMod.provideMerge(cfEnvLive),
+    );
+    if (CommandMod) layer = layer.pipe(LayerMod.provideMerge(CommandMod.providers()));
+    return layer.pipe(LayerMod.orDie);
+  }
+  const [
+    LayerMod,
+    ProviderMod,
+    WorkerMod,
+    WorkerProviderMod,
+    CredentialsMod,
+    CfEnvMod,
+    AccessMod,
+    AuthMod,
+    CredsStoreMod,
+    ProfStoreMod,
+    Http1Mod,
+    RandomMod,
+    CommandMod,
+  ] = await Promise.all([
+    load("effect/Layer"),
+    load("alchemy/Provider"),
+    load("@alchemy.run/cloudflare/Workers/Worker"),
+    load("@alchemy.run/cloudflare/Workers/WorkerProvider"),
+    load("@alchemy.run/cloudflare/Credentials"),
+    load("@alchemy.run/cloudflare/CloudflareEnvironment"),
+    load("@alchemy.run/cloudflare/Access"),
+    load("@alchemy.run/cloudflare/Auth/AuthProvider"),
+    load("alchemy/Auth/Credentials"),
+    load("alchemy/Auth/Profile"),
+    load("alchemy/Util/Http1Dispatcher"),
+    load("alchemy/Random"),
+    options.includeCommands ? load("alchemy/Command") : Promise.resolve(undefined),
+  ]);
+  const apiLive = CredentialsMod.fromAuthProvider().pipe(
+    LayerMod.provideMerge(CfEnvMod.fromProfile()),
+    LayerMod.provideMerge(AuthMod.CloudflareAuth),
+    LayerMod.provideMerge(AccessMod.AccessLive),
+    LayerMod.provideMerge(ProfStoreMod.ProfileStoreLive),
+    LayerMod.provideMerge(CredsStoreMod.CredentialsStoreLive),
+    LayerMod.provideMerge(Http1Mod.Http1FetchHttpClient),
+  );
+  class CloudflareProviders extends ProviderMod.ProviderCollection()("Cloudflare") {}
+  let layer = LayerMod.effect(CloudflareProviders, ProviderMod.collection([WorkerMod.Worker, RandomMod.Random])).pipe(
+    LayerMod.provide(WorkerProviderMod.WorkerProvider()),
+    LayerMod.provideMerge(RandomMod.RandomProvider()),
+  );
+  if (CommandMod) layer = layer.pipe(LayerMod.provideMerge(CommandMod.providers()));
+  return layer.pipe(LayerMod.provideMerge(apiLive), LayerMod.orDie);
+}
+
+export async function resolveAlchemyStateLayer<TState = unknown>(
+  options: ResolveAlchemyStateOptions = {},
+): Promise<Layer<TState, never, never>> {
+  const env = options.env ?? process.env;
+  const load = loadFromOrigin(options.from);
+  if (env.ALCHEMY_STATE_STORE === "cloudflare") {
+    const StateStoreMod = await load("@alchemy.run/cloudflare/StateStore");
+    return StateStoreMod.state({
+      ...(env.CLOUDFLARE_ACCOUNT_ID ? { accountId: env.CLOUDFLARE_ACCOUNT_ID } : {}),
+    });
+  }
+  const bucket = env.R2_STATE_BUCKET;
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  const accessKeyId = env.R2_STATE_ACCESS_KEY_ID;
+  const secretAccessKey = env.R2_STATE_SECRET_ACCESS_KEY;
+  if (bucket && accountId && accessKeyId && secretAccessKey) {
+    const [EffectMod, LayerMod, ScopeMod, BucketStateMod, StateMod] = await Promise.all([
+      load("effect/Effect"),
+      load("effect/Layer"),
+      load("effect/Scope"),
+      load("alchemy/State/BucketState"),
+      load("alchemy/State/State"),
+    ]);
+    const objects = makeR2BucketObjects(
+      { kind: "s3", accountId, bucket, accessKeyId, secretAccessKey },
+      {
+        tryPromise: EffectMod.tryPromise,
+        makeError: ({ message, cause, status }) =>
+          new StateMod.StateStoreError({
+            message,
+            ...(cause ? { cause } : {}),
+            ...(status !== undefined ? { http: { status } } : {}),
+          }),
+      },
+    );
+    return LayerMod.effect(
+      StateMod.State,
+      EffectMod.gen(function* () {
+        const context = yield* EffectMod.context();
+        const scope = yield* EffectMod.scope;
+        const make = BucketStateMod.makeBucketState({
+          id: "r2",
+          label: "Cloudflare R2",
+          prefix: env.R2_STATE_PREFIX ?? options.defaultPrefix ?? "alchemy/",
+          objects: EffectMod.succeed(objects),
+        }).pipe(ScopeMod.provide(scope), EffectMod.provideContext(context));
+        return yield* EffectMod.cached(make);
+      }),
+    );
+  }
+  const LocalStateMod = await load("alchemy/State/LocalState");
+  return LocalStateMod.localState();
 }

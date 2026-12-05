@@ -489,7 +489,7 @@ effect function runTool(tool: string, args: readonly string[], env: Environment 
   }), (cause) => new ToolFailed({ tool, args, code: undefined, message: `${tool} could not run: ${cause.message}` }))
 }
 
-effect function toolOutput(tool: string, args: readonly string[], env: Environment | undefined) {
+export effect function toolOutput(tool: string, args: readonly string[], env: Environment | undefined) {
   const result = try runTool(tool, args, env)
   if (result.code !== 0) throw new ToolFailed({ tool, args, code: result.code, message: `${tool} ${args.join(" ")} exited with ${result.code}: ${(result.stderr || result.stdout).trim()}` })
   return result.stdout

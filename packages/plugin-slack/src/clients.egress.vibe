@@ -1,0 +1,11 @@
+// spec/slack/index.md, "The bot and app tokens leave only to the Slack clients the connector opens"
+import { App, webApi } from "@slack/bolt"
+import { declassifyToSlackClient, type SecretSlackToken } from "../gen/slack.effect.vibe"
+
+export function slackApp(botToken: Redacted.Redacted<SecretSlackToken>, appToken: Redacted.Redacted<SecretSlackToken>): App {
+  return new App({ token: declassifyToSlackClient(Redacted.value(botToken)), appToken: declassifyToSlackClient(Redacted.value(appToken)), socketMode: true })
+}
+
+export function slackWriter(botToken: Redacted.Redacted<SecretSlackToken>, options: webApi.WebClientOptions): webApi.WebClient {
+  return new webApi.WebClient(declassifyToSlackClient(Redacted.value(botToken)), options)
+}

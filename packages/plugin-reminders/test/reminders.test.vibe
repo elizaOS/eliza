@@ -271,7 +271,7 @@ it.effect("A reminder keeps one task when its due time moves from a skipped hour
   }))
 })
 
-it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without one, and the summary names what is due (spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\"; spec/reminders/lists.md, \"A smart view holds the open reminders it names, and Completed holds only the completed ones\"; spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without one, and the summary names what is due (spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\"; spec/reminders/lists.md, \"REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me\"; spec/reminders/lists.md, \"A smart view holds the open reminders it names, and Completed holds only the completed ones\"; spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
   const dir = scratch()
   const scheduled = scheduler()
   const phone = phoneOver(dir, scheduled.port)
@@ -285,9 +285,9 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     const deleted = await run({ op: "delete", title: "Read a book" })
     const item = (made.data as { readonly item: ReminderItem }).item
     const summary = await provider.get(runtime, message(item.id), { values: {}, data: {}, text: "" })
-    const inherited = await run({ op: "create", title: "Pick a day", due: "constructor" })
+    const inherited = await run({ op: "create", title: "Pick a day", dueDate: "constructor" })
     return {
-      made: { success: made.success, receipts: made.effectReceipts?.map((receipt) => receipt.operation), task: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
+      made: { success: made.success, receipts: made.effectReceipts?.map((receipt) => receipt.operation), revision: made.effectReceipts?.[0]?.resource.version === String(item.revision), task: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
       undated: (undated.data as { readonly item: ReminderItem }).item.agentTaskId,
       listed: { success: listed.success, receipts: listed.effectReceipts, titles: ((listed.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title) },
       deleted: { success: deleted.success, receipts: deleted.effectReceipts?.map((receipt) => receipt.operation) },
@@ -296,12 +296,47 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
-    made: { success: true, receipts: ["reminders.create"], task: { kind: "once", atIso: "2026-11-30T13:00:00.000Z" } },
+    made: { success: true, receipts: ["reminders.create"], revision: true, task: { kind: "once", atIso: "2026-11-30T13:00:00.000Z" } },
     undated: null,
-    listed: { success: true, receipts: undefined, titles: ["Call the dentist"] },
+    listed: { success: true, receipts: [], titles: ["Call the dentist"] },
     deleted: { success: true, receipts: ["reminders.delete"] },
     summary: { values: { openCount: 1, overdueCount: 1, dueTodayCount: 0, flaggedCount: 0, listCount: 1 }, selected: true },
     inherited: { success: false, receipts: undefined },
+  }))
+})
+
+it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only the exact matching subtask (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    const missingList = await run({ op: "create", title: "Buy milk", listName: "Groceries" })
+    const afterMissing = await run({ op: "list_reminders" })
+    const created = await run({ op: "create", title: "Shop" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    return {
+      missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
+      afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
+      created: created.success,
+      toggled: { success: toggled.success, subtasks },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
+    afterMissingCount: 0,
+    created: true,
+    toggled: {
+      success: true,
+      subtasks: [
+        { title: "Almond milk", done: false },
+        { title: "Milk", done: true },
+      ],
+    },
   }))
 })
 

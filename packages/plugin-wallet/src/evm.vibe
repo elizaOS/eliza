@@ -1,6 +1,6 @@
 // spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation"
 module node {
-  import { Interface } from "ethers/abi"
+  import { Interface, decodeBytes32String } from "ethers/abi"
   import { getAddress } from "ethers/address"
   import { SigningKey, keccak256 } from "ethers/crypto"
   import { Transaction, computeAddress } from "ethers/transaction"
@@ -35,6 +35,7 @@ module node {
   async function read(rpc: Rpc, token: string, method: "balanceOf" | "decimals" | "symbol", inputs: readonly string[]): Promise<unknown> {
     const answered = await rpc("eth_call", [{ to: token, data: erc20.encodeFunctionData(method, inputs) }, "latest"])
     if (typeof answered !== "string" || !/^0x([0-9a-fA-F]{2})+$/.test(answered)) throw new Error("The token contract answered malformed data")
+    if (method === "symbol" && answered.length === 66) return decodeBytes32String(answered)
     const [value]: unknown[] = [...erc20.decodeFunctionResult(method, answered)]
     return value
   }
@@ -96,7 +97,8 @@ module node {
       nativeBalance: async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString(),
       tokenFacts: (token) => tokenFacts(rpc, token),
       tokenHoldings: async (listed) => {
-        const rows = await Promise.all(listed.map(async (token): Promise<TokenHolding> => {
+        const unique = [...new Set(listed.map(getAddress))]
+        const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding> => {
           const facts = await tokenFacts(rpc, token)
           const held = await read(rpc, facts.address, "balanceOf", [address])
           if (typeof held !== "bigint") throw new Error("The token contract gave no exact balance")

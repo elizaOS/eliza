@@ -1,5 +1,5 @@
 // spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
-import type { ActionResult, IAgentRuntime, ProviderDataRecord } from "@elizaos/core"
+import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused } from "@elizaos/core"
 import { toWellFormedUnicode } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
@@ -163,52 +163,25 @@ export function capTranscriptForChat(text: string, maxChars = 1500): string {
   return `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
 }
 
-export function readParam(options: unknown, name: string): unknown {
-  if (typeof options !== "object" || options === null) return undefined
-  const record = options as Record<string, unknown>
-  const nested = record.parameters
-  if (typeof nested === "object" && nested !== null && Object.hasOwn(nested, name)) {
-    return (nested as Record<string, unknown>)[name]
-  }
-  if (Object.hasOwn(record, name)) return record[name]
-  return undefined
+export function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {
+  return "given" in maybe ? (maybe as Extract<M, { readonly given: unknown }>).given : undefined
 }
 
-export function readStringParam(options: unknown, name: string): string | undefined {
-  const value = readParam(options, name)
-  return typeof value === "string" ? value : undefined
+export function refusedBy(result: ActionResult): Refused {
+  const { success: _success, text, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, refused: text ?? "" }
 }
 
-export function readNumberParam(options: unknown, name: string): number | undefined {
-  const value = readParam(options, name)
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  return undefined
+export function filedBy<R>(result: ActionResult, resourceId: string, receipt: () => R): Handled<readonly [R]> | Refused {
+  if (result.success === false) return refusedBy(result)
+  const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, filed: [receipt()], resourceId }
 }
 
-export function readBoolParam(options: unknown, name: string): boolean | undefined {
-  const value = readParam(options, name)
-  if (typeof value === "boolean") return value
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase()
-    if (normalized === "true" || normalized === "1") return true
-    if (normalized === "false" || normalized === "0") return false
-  }
-  return undefined
-}
-
-export function readArrayParam(options: unknown, name: string): readonly unknown[] | undefined {
-  const value = readParam(options, name)
-  return Array.isArray(value) ? value : undefined
-}
-
-export function readStringArrayParam(options: unknown, name: string): string[] | undefined {
-  const items = readArrayParam(options, name)
-  if (!items) return undefined
-  return items.filter((item): item is string => typeof item === "string")
+export function settled(result: ActionResult): Handled<readonly []> | Refused {
+  if (result.success === false) return refusedBy(result)
+  const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, filed: [] }
 }
 
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {

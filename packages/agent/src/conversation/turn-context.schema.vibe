@@ -1,9 +1,9 @@
-// spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/turnContext.md, "A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes"; spec/agent/conversation/turnContext.md, "A reviewed email is kept only when every field is valid and it fits 48,000 bytes"; spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"; spec/agent/conversation/turnContext.md, "An observation is kept only when every field is valid, a sensitive screen names no record, a civil day is on the calendar stated not sensitive in its own zone, and it fits 2,048 bytes"; spec/agent/conversation/turnContext.md, "A voice view context is accepted only when every stated field has an allowed value and direct requests have completed-action delivery and a routing identity"; spec/agent/conversation/turnContext.md, "Optional fields go only to the process instance the client compared for this turn"; spec/agent/conversation/turnContext.md, "A location is kept on any screen only when each coordinate, its accuracy and its time are in range, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A chat height is kept on any screen only when it names a valid overlay height, and it counts within the 2,048 bytes"
+// spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/turnContext.md, "A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes"; spec/agent/conversation/turnContext.md, "A reviewed email is kept only when every field is valid and it fits 48,000 bytes"; spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"; spec/agent/conversation/turnContext.md, "An observation is kept only when every field is valid, a sensitive screen names no record, a civil day is on the calendar stated not sensitive in its own zone, and it fits 2,048 bytes"; spec/agent/conversation/turnContext.md, "A voice view context is accepted only when every stated field has an allowed value and direct requests have completed-action delivery and a routing identity"; spec/agent/conversation/turnContext.md, "Optional fields go only to the process instance the client compared for this turn"; spec/agent/conversation/turnContext.md, "A location is kept on any screen only when each coordinate, its accuracy and its time are in range, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A chat height is kept on any screen only when it names a valid overlay height, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes"
 import type { Content } from "@elizaos/core"
 import { parseViewInteractionClientId } from "@elizaos/core"
 import {
-  browserPageAccepted, comparePeer, emptyTextTurnAccepted, learnPeer, maxSafeInteger, observationOutcome, reviewedEmailAccepted, sendsOptionalFields, unauthoredTurnAllowsCall, voiceNoteTranscriptAccepted, voiceUiOutcome,
-  type BrowserPageFacts, type NoteBinding, type ObservationFacts, type PageBinding, type PageContent, type PeerSupport, type ReviewedEmailFacts, type Sensitivity, type StatusRead, type TextField, type VoiceNoteTranscriptFacts, type VoiceUiFacts,
+  browserPageAccepted, comparePeer, emptyTextTurnAccepted, learnPeer, maxSafeInteger, observationOutcome, reviewedEmailAccepted, screenAccepted, screenControlsMost, sendsOptionalFields, unauthoredTurnAllowsCall, voiceNoteTranscriptAccepted, voiceUiOutcome,
+  type BrowserPageFacts, type NoteBinding, type ObservationFacts, type PageBinding, type PageContent, type PeerSupport, type ReviewedEmailFacts, type ScreenBinding, type ScreenFacts, type Sensitivity, type StatusRead, type TextField, type VoiceNoteTranscriptFacts, type VoiceUiFacts,
 } from "../../gen/agent__conversation__turnContext.effect.vibe"
 
 export { comparePeer, emptyTextTurnAccepted, learnPeer, sendsOptionalFields, unauthoredTurnAllowsCall, type PeerSupport, type StatusRead }
@@ -74,6 +74,7 @@ const ReadPage = Schema.Struct({
   truncated: Schema.Boolean,
   selection: Schema.optionalKey(lines(1000)),
   links: Schema.optionalKey(Schema.Array(PageLink).check(Schema.isMaxLength(20))),
+  pageWorld: Schema.optionalKey(Schema.Literal(true)),
 })
 const WithheldPage = Schema.Struct({ ...pageFields, withheld: Schema.Literals(["sensitive-page", "unreadable"]) })
 
@@ -87,6 +88,25 @@ export const ReviewedEmail = Schema.Struct({
   bodyText: emailLines(48_000),
 })
 export type ReviewedEmail = typeof ReviewedEmail.Type
+
+const ScreenControl = Schema.Struct({
+  role: Schema.Literals(["button", "field", "toggle", "tab", "link", "option"]),
+  label: line(120).check(Schema.makeFilter((value: string) => value.trim() !== "")),
+  value: Schema.optionalKey(line(200)),
+  disabled: Schema.optionalKey(Schema.Literal(true)),
+  consequence: Schema.optionalKey(Schema.Literals(["outward", "destructive"])),
+})
+export const ScreenDescription = Schema.Struct({
+  view: Name,
+  revision: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxSafeInteger })),
+  tab: Schema.optionalKey(line(120)),
+  layer: Schema.optionalKey(line(120)),
+  controls: Schema.Array(ScreenControl).check(Schema.isMaxLength(screenControlsMost)),
+  text: lines(2000),
+  truncated: Schema.Boolean,
+})
+export type ScreenDescription = typeof ScreenDescription.Type
+export type ScreenControl = typeof ScreenControl.Type
 
 export const VoiceUiContext = Schema.Struct({
   uiViewPath: Schema.optionalKey(Schema.String),
@@ -112,12 +132,14 @@ export interface TurnContext {
   readonly browserPage?: BrowserPage
   readonly reviewedEmail?: ReviewedEmail
   readonly useSelectedVoiceNoteTranscript?: true
+  readonly screen?: ScreenDescription
 }
 
 export error ObservationDropped { facts: ObservationFacts | undefined }
 export error BrowserPageDropped { facts: BrowserPageFacts | undefined }
 export error ReviewedEmailDropped { facts: ReviewedEmailFacts | undefined }
 export error VoiceNoteTranscriptDropped { facts: VoiceNoteTranscriptFacts | undefined }
+export error ScreenDropped { facts: ScreenFacts | undefined }
 export error VoiceUiContextInvalid { facts: VoiceUiFacts | undefined }
 
 type Decided<A, F> = { readonly kind: "carried"; readonly value: A } | { readonly kind: "refused"; readonly facts: F | undefined }
@@ -130,9 +152,11 @@ const locationOf = Schema.decodeUnknownOption(Location, strict)
 const chatHeightOf = Schema.decodeUnknownOption(ChatHeightSchema)
 const browserPageOf = Schema.decodeUnknownOption(BrowserPage, strict)
 const reviewedEmailOf = Schema.decodeUnknownOption(ReviewedEmail, strict)
-const browserPageKeys: ReadonlySet<string> = new Set(["tabId", "revision", "url", "title", "capturedAt", "withheld", "text", "truncated", "selection", "links"])
+const screenOf = Schema.decodeUnknownOption(ScreenDescription, strict)
+const screenKeys: ReadonlySet<string> = new Set(["view", "revision", "tab", "layer", "controls", "text", "truncated"])
+const browserPageKeys: ReadonlySet<string> = new Set(["tabId", "revision", "url", "title", "capturedAt", "withheld", "text", "truncated", "selection", "links", "pageWorld"])
 const reviewedEmailKeys: ReadonlySet<string> = new Set(["from", "to", "subject", "bodyText"])
-const pageContentKeys = ["text", "truncated", "selection", "links"] as const
+const pageContentKeys = ["text", "truncated", "selection", "links", "pageWorld"] as const
 const isName = Schema.is(Name)
 const isZoneName = Schema.is(ZoneName)
 
@@ -251,6 +275,7 @@ function canonicalPage(page: BrowserPage): BrowserPage {
     ...shared, text: page.text, truncated: page.truncated,
     ...(page.selection === undefined ? {} : { selection: page.selection }),
     ...(page.links === undefined ? {} : { links: page.links.map(({ text, url }) => ({ text, url })) }),
+    ...(page.pageWorld === undefined ? {} : { pageWorld: page.pageWorld }),
   }
 }
 
@@ -295,6 +320,43 @@ function decideReviewedEmail(input: unknown): Decided<ReviewedEmail, ReviewedEma
     bytes: email === undefined ? 0 : new TextEncoder().encode(JSON.stringify(email)).byteLength,
   }
   return email !== undefined && reviewedEmailAccepted(facts) ? { kind: "carried", value: email } : { kind: "refused", facts }
+}
+
+function canonicalScreen(screen: ScreenDescription): ScreenDescription {
+  return {
+    view: screen.view,
+    revision: screen.revision,
+    ...(screen.tab === undefined ? {} : { tab: screen.tab }),
+    ...(screen.layer === undefined ? {} : { layer: screen.layer }),
+    controls: screen.controls.map(({ role, label, value, disabled, consequence }) => ({
+      role, label,
+      ...(value === undefined ? {} : { value }),
+      ...(disabled === undefined ? {} : { disabled }),
+      ...(consequence === undefined ? {} : { consequence }),
+    })),
+    text: screen.text,
+    truncated: screen.truncated,
+  }
+}
+
+function screenBindingOf(view: unknown, revision: unknown, observation: Observation | undefined): ScreenBinding {
+  if (observation === undefined) return "NoScreenObservation"
+  if (observation.sensitive) return "SensitiveScreen"
+  return observation.view === view && observation.revision === revision ? "ObservedScreen" : "OtherScreen"
+}
+
+function decideScreen(input: unknown, observation: Observation | undefined): Decided<ScreenDescription, ScreenFacts> {
+  const fields = table(input)
+  if (fields === undefined) return { kind: "refused", facts: undefined }
+  const decoded = Option.getOrUndefined(screenOf(fields))
+  const screen = decoded === undefined ? undefined : canonicalScreen(decoded)
+  const facts: ScreenFacts = {
+    unknownField: Object.keys(fields).some((key) => !screenKeys.has(key)),
+    fieldsValid: screen !== undefined,
+    binding: screenBindingOf(fields.view, fields.revision, observation),
+    bytes: screen === undefined ? 0 : new TextEncoder().encode(JSON.stringify(screen)).byteLength,
+  }
+  return screen !== undefined && screenAccepted(facts) ? { kind: "carried", value: screen } : { kind: "refused", facts }
 }
 
 function noteBindingOf(observation: Observation | undefined): NoteBinding {
@@ -381,6 +443,12 @@ export effect function decodeReviewedEmail(input: unknown) {
   return decided.value
 }
 
+export effect function decodeScreen(input: unknown, observation: Observation | undefined) {
+  const decided = decideScreen(input, observation)
+  if (decided.kind === "refused") throw new ScreenDropped({ facts: decided.facts })
+  return decided.value
+}
+
 export effect function decodeSelectedVoiceNoteTranscript(input: unknown, observation: Observation | undefined) {
   const decided = decideSelectedVoiceNoteTranscript(input, observation)
   if (decided.kind === "refused") throw new VoiceNoteTranscriptDropped({ facts: decided.facts })
@@ -412,23 +480,26 @@ export function readTurnContext(message: { readonly content: Content | { readonl
   const page = metadata?.browserPage === undefined ? undefined : decideBrowserPage(metadata.browserPage, kept)
   const email = metadata?.reviewedEmail === undefined ? undefined : decideReviewedEmail(metadata.reviewedEmail)
   const voiceNote = metadata?.useSelectedVoiceNoteTranscript === undefined ? undefined : decideSelectedVoiceNoteTranscript(metadata.useSelectedVoiceNoteTranscript, kept)
+  const screen = metadata?.screen === undefined ? undefined : decideScreen(metadata.screen, kept)
   return {
     ...(kept === undefined ? {} : { observation: kept }),
     ...(voiceUi?.kind === "carried" ? { voiceUi: voiceUi.value } : {}),
     ...(page?.kind === "carried" ? { browserPage: page.value } : {}),
     ...(email?.kind === "carried" ? { reviewedEmail: email.value } : {}),
     ...(voiceNote?.kind === "carried" ? { useSelectedVoiceNoteTranscript: voiceNote.value } : {}),
+    ...(screen?.kind === "carried" ? { screen: screen.value } : {}),
   }
 }
 
 export function encodeTurnContext(context: TurnContext, peer: { readonly optionalFields: boolean }): TurnContext {
-  const { observation, voiceUi, browserPage, reviewedEmail, useSelectedVoiceNoteTranscript } = context
+  const { observation, voiceUi, browserPage, reviewedEmail, useSelectedVoiceNoteTranscript, screen } = context
   return {
     ...(observation === undefined ? {} : { observation: canonical(peer.optionalFields ? observation : withoutOptionalFields(observation)) }),
     ...(voiceUi === undefined ? {} : { voiceUi }),
     ...(browserPage === undefined || observation === undefined || !peer.optionalFields ? {} : { browserPage: canonicalPage(browserPage) }),
     ...(reviewedEmail === undefined || !peer.optionalFields ? {} : { reviewedEmail: canonicalEmail(reviewedEmail) }),
     ...(useSelectedVoiceNoteTranscript !== true || observation === undefined || !peer.optionalFields ? {} : { useSelectedVoiceNoteTranscript: true }),
+    ...(screen === undefined || observation === undefined || observation.sensitive || !peer.optionalFields ? {} : { screen: canonicalScreen(screen) }),
   }
 }
 

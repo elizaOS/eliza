@@ -177,6 +177,17 @@ pure def lawOnlyTheResidentCalendarIsNotConnected(otherListed: int, unlisted: in
   calendarConnection(otherListed, unlisted) == NoAccountConnected iff (otherListed == 0 and unlisted == 0)
 ```
 
+### The next day of the owner's events is offered to the owner alone, and only where the owner alone hears it
+
+The owner's events over the next 24 hours from the active account's calendars
+are offered in the general context, to the owner, and reach a turn only where
+the owner alone will hear the reply.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```
+
 ## Story: Ask when I am free and get openings from my real calendar
 
 > As the owner, I want the agent to tell me whether a whole period is
@@ -653,19 +664,26 @@ is the model's reading of the request, in any language, sent with the
 create; code matches no calendar words. When the model reads that and the
 phone negotiated its own calendar for the turn, the Calendar action saves
 nothing and the result tells the model to propose the event on the phone
-instead. On a device that offers no phone calendar, or when the model did
-not read a phone calendar, the create goes on as any chat create.
+instead. A phone that negotiated `calendar.draft.v1` for the turn opens its own
+new-event form for every new event, in whichever calendar the owner then
+chooses there, so on that turn the Calendar action saves nothing and tells
+the model to propose the event on the phone, and no approval is queued in
+the chat. On a device that offers neither, or when the model did not read a
+phone calendar on a phone without the form, the create goes on as any chat
+create.
 
 ```quint
 type CreateStore = CreateHere | ProposeOnPhone
-pure def createStore(phoneCalendarAsked: bool, phoneCalendarOffered: bool): CreateStore =
-  if (phoneCalendarAsked and phoneCalendarOffered) ProposeOnPhone else CreateHere
-pure def lawAPhoneCalendarCreateIsNeverSavedHere(phoneCalendarOffered: bool): bool =
-  (createStore(true, phoneCalendarOffered) == CreateHere) iff not(phoneCalendarOffered)
+pure def createStore(phoneCalendarAsked: bool, phoneCalendarOffered: bool, draftOffered: bool): CreateStore =
+  if (draftOffered or (phoneCalendarAsked and phoneCalendarOffered)) ProposeOnPhone else CreateHere
+pure def lawAPhoneCalendarCreateIsNeverSavedHere(phoneCalendarOffered: bool, draftOffered: bool): bool =
+  (createStore(true, phoneCalendarOffered, draftOffered) == CreateHere) iff not(phoneCalendarOffered or draftOffered)
 pure def lawWithoutAPhoneCalendarTheCreateGoesOn(phoneCalendarAsked: bool): bool =
-  createStore(phoneCalendarAsked, false) == CreateHere
-pure def lawAnUnaskedCreateGoesOn(phoneCalendarOffered: bool): bool =
-  createStore(false, phoneCalendarOffered) == CreateHere
+  createStore(phoneCalendarAsked, false, false) == CreateHere
+pure def lawAnUnaskedCreateGoesOnWithoutTheForm(phoneCalendarOffered: bool): bool =
+  createStore(false, phoneCalendarOffered, false) == CreateHere
+pure def lawThePhoneFormTakesEveryCreate(phoneCalendarAsked: bool, phoneCalendarOffered: bool): bool =
+  createStore(phoneCalendarAsked, phoneCalendarOffered, true) == ProposeOnPhone
 ```
 
 ### A resident delete runs at once only for the one event the owner named, and otherwise asks in chat

@@ -42,6 +42,8 @@ const oneOff = { at: 1_800_000_000_000, recurrence: null, dueAt: 1_800_000_000_0
 
 const samples: readonly Wire[] = [
   { type: "calendar_create_local", fields },
+  { type: "calendar_edit_local", event: { title: "Dentist", date: "2026-11-24", time: "15:00" }, change: { time: "16:00" } },
+  { type: "calendar_read_day", date: "2026-11-24" },
   { type: "calendar_read_next" },
   { type: "calendar_create", source: { sourceId: "cal-1", sourceRevision: rev("a") }, fields },
   { type: "calendar_read_selected", target: calendarTarget },
@@ -92,6 +94,11 @@ it('A proposal outside its owning bounds has no valid shape (spec/agent/deviceAc
     { type: "calendar_create_local", fields: { ...fields, end: "2027-12-01T00:00:00.000Z" } },
     { type: "calendar_create_local", fields: { ...fields, timeZone: "Mars/Olympus" } },
     { type: "calendar_create_local", fields: { ...fields, start: "2026-11-24T15:00:00Z" } },
+    { type: "calendar_create_local", fields: { title: "Lunch", start: fields.start } },
+    { type: "calendar_edit_local", event: { time: "5pm" }, change: { time: "18:00" } },
+    { type: "calendar_edit_local", event: { title: "Dentist" }, change: { time: "24:00" } },
+    { type: "calendar_read_day", date: "2026-02-30" },
+    { type: "calendar_read_day", date: "2026-11-24", days: 32 },
     { type: "calendar_update", target: { ...calendarTarget, revision: "short" }, fields },
     { type: "calendar_availability", start: "2026-11-24T00:00:00.000Z", end: "2026-12-04T00:00:00.000Z", timeZone: "UTC" },
     { type: "reminder_update", target: { ...reminderTarget, timingVersion: 2 }, fields: { title: "Call mom", body: "", schedule: { at: 0, recurrence: null } } },

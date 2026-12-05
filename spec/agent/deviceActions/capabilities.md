@@ -41,7 +41,7 @@ type Capability =
   | SmsLatestSenderV1 | SmsLatestSenderV2 | NotesRecordV1 | PhotosViewSelectedV1 | CameraLibraryIdV1 | CameraCaptureLensV1
   | SmsComposeV2 | ContactsWriteV2 | ContactsShowV1 | ContactsReadV1 | ContactsLookupV1 | PhoneKeypadV1
   | BrowserSearchV1 | BrowserTabsV1 | BrowserTabsCloseAllV1 | BrowserTabsShowV1 | BrowserFindV1 | BrowserHistoryV1 | BrowserOpenNewTabV1 | BrowserOpenDirectV1
-  | FilesShownTargetV1 | TelephonyViewsV1
+  | FilesShownTargetV1 | TelephonyViewsV1 | ContactsDraftV1 | CalendarDraftV1 | CalendarDayReadV1 | CalendarEditDraftV1 | MessagesRecentReadV1 | CallsRecentReadV1 | ScreenControlV1 | SystemControlsV1
 pure def capabilityName(c: Capability): str = match c {
   | CalendarLocalEventV1 => "calendar.local-event.v1" | CalendarCreateV1 => "calendar.create.v1" | CalendarNextReadV1 => "calendar.next-read.v1"
   | CalendarAgendaReadV1 => "calendar.agenda-read.v1" | CalendarAvailabilityReadV1 => "calendar.availability-read.v1"
@@ -61,17 +61,22 @@ pure def capabilityName(c: Capability): str = match c {
   | BrowserTabsShowV1 => "browser.tabs.show.v1"
   | BrowserFindV1 => "browser.find.v1" | BrowserHistoryV1 => "browser.history.v1" | BrowserOpenNewTabV1 => "browser.open-new-tab.v1"
   | BrowserOpenDirectV1 => "browser.open-direct.v1"
-  | FilesShownTargetV1 => "files.shown-target.v1" | TelephonyViewsV1 => "views.telephony.v1"
+  | FilesShownTargetV1 => "files.shown-target.v1" | TelephonyViewsV1 => "views.telephony.v1" | ContactsDraftV1 => "contacts.draft.v1"
+  | CalendarDraftV1 => "calendar.draft.v1" | CalendarDayReadV1 => "calendar.day-read.v1" | CalendarEditDraftV1 => "calendar.edit-draft.v1" | MessagesRecentReadV1 => "messages.recent-read.v1" | CallsRecentReadV1 => "calls.recent-read.v1" | ScreenControlV1 => "screen.control.v1" | SystemControlsV1 => "system.controls.v1"
 }
-pure val allCapabilities: Set[Capability] = Set(
+pure val recordCapabilities: Set[Capability] = Set(
   CalendarLocalEventV1, CalendarCreateV1, CalendarNextReadV1, CalendarAgendaReadV1, CalendarAvailabilityReadV1, CalendarNamedReadV1,
   NamedTargetV1, NotesLocalRecordV1, NotesQueryV1, NotesSearchV1, NotesListFilterV1, NotesOrganizeV1, RemindersLocalRecordV1,
-  RemindersLocalRecordV2, RemindersCreateV1, PhotosLibraryV1, PhotosViewV1, CameraCapturePhotoV1, FilesBrowserV1,
+  RemindersLocalRecordV2, RemindersCreateV1, PhotosLibraryV1, PhotosViewV1, CameraCapturePhotoV1)
+pure val otherCapabilities: Set[Capability] = Set(
+  FilesBrowserV1,
   MapsSelectedReadV1, ClockHandoffV1, ClockHandoffV2, SmsSendV1, MmsSendV1, SmsComposeV1, MessagesReadV1, PhoneDialV1,
   PhoneCallV1, ContactsWriteV1, VoicemailReadV1, VoicemailDeleteV1, SmsLatestSenderV1, SmsLatestSenderV2, NotesRecordV1,
   PhotosViewSelectedV1, CameraLibraryIdV1, CameraCaptureLensV1, SmsComposeV2, ContactsWriteV2, ContactsShowV1, ContactsReadV1, ContactsLookupV1,
   PhoneKeypadV1, BrowserSearchV1, BrowserTabsV1, BrowserTabsCloseAllV1, BrowserTabsShowV1, BrowserFindV1, BrowserHistoryV1,
-  BrowserOpenNewTabV1, BrowserOpenDirectV1, FilesShownTargetV1, TelephonyViewsV1)
+  BrowserOpenNewTabV1, BrowserOpenDirectV1, FilesShownTargetV1, TelephonyViewsV1, ContactsDraftV1, CalendarDraftV1, CalendarDayReadV1, CalendarEditDraftV1, MessagesRecentReadV1, CallsRecentReadV1, ScreenControlV1, SystemControlsV1)
+pure def capabilityVocabulary(records: Set[Capability], others: Set[Capability]): Set[Capability] = records.union(others)
+pure val allCapabilities: Set[Capability] = capabilityVocabulary(recordCapabilities, otherCapabilities)
 pure def isCapabilityName(name: str): bool = allCapabilities.exists(c => capabilityName(c) == name)
 pure def lawTheVocabularyListsEveryCapability(c: Capability): bool = allCapabilities.contains(c)
 pure def lawNoTwoCapabilitiesShareAName(a: Capability, b: Capability): bool = capabilityName(a) == capabilityName(b) implies a == b
@@ -167,7 +172,24 @@ Messages draft tied to the latest sender's thread also needs
 under `sms.compose.v1`. A contact change that adds or removes single numbers
 or email addresses needs `contacts.write.v2` beside `contacts.write.v1`, and
 a dial to a contact needs `contacts.lookup.v1` beside `phone.dial.v1`, since
-only that phone looks the name up for the owner to pick a number.
+only that phone looks the name up for the owner to pick a number. A new
+contact needs `contacts.draft.v1` alone: the phone only opens its
+new-contact form filled in, and the owner saves it there. A new event on
+the phone needs `calendar.draft.v1` alone, for the same reason: the phone
+only opens its new-event form filled in. Reading the events of the days
+the owner asked about from the phone's own calendar needs
+`calendar.day-read.v1` alone, and finding the event the owner named there
+to open its edit form filled with the change needs `calendar.edit-draft.v1`
+alone: neither writes, and a phone that declared only `calendar.draft.v1`
+opens new events and nothing else. A read of the owner's recent
+Messages conversations needs `messages.recent-read.v1` alone: a phone that
+declared only `messages.read.v1` shares the thread open on screen and
+nothing else. A read of the phone's recent calls needs
+`calls.recent-read.v1` alone.
+
+A change of a volume, the appearance or the text size needs
+`system.controls.v1` alone: the phone changes only its own setting and reports
+what it read back ([operations](./operations.md)).
 
 ```quint
 pure def clockHandoffNeed(withRepeatDays: bool): Need =

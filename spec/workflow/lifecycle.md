@@ -93,7 +93,8 @@ pure def lawPreModelRoutingIsNeverAdmitted(source: PlannerSource): bool =
 ### A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name
 
 A name is compared after NFKC folding, lowercasing, dropping quotes and
-collapsing spaces. It names a workflow in full when it is that workflow's
+reading every other mark as a space, so a spoken "check in" names
+"Check-in". It names a workflow in full when it is that workflow's
 name, or the same once the, my, workflow(s) and automation(s) are set aside
 on both sides; it names it in part when it is whole words of the name,
 with a plural only after a word of four or more letters. The first of the
@@ -195,6 +196,69 @@ pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or 
 pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
 ```
 
+## Story: Hear, run and schedule from chat everything my Workflows list holds
+
+> As the owner, I want chat to answer for every row my Workflows list
+> shows, not only the workflows: to name the scheduled prompts and tasks
+> too, to tell me what runs on a day, to run, switch off or remove the one
+> I name, and to save a prompt on the schedule I said.
+
+The Workflows list holds three kinds of row: workflows, the prompt
+triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
+(a check-in, a routine, a reminder) of `@elizaos/agent/scheduled-tasks`.
+The workflow action reads the other two through those modules' services
+and never restates their rules.
+
+A list names every current workflow, every prompt trigger, and each
+owner-visible scheduled task that still waits or repeats, each with its
+kind, whether it is on, and its schedule: its cron and zone or its one
+time, the times it runs on the day asked about, and its next run, and a
+task also when it last ran or that it has not run yet; a time on the day
+is when a row is scheduled, never a claim that it ran. The day
+is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
+today. A row that is off has no times, a cron's times are found with the
+agent's own scheduler, at most twelve for a day, and the result ends by
+naming what is scheduled to run that day or saying that nothing is. A
+source that could not be read is named as unread, never as empty. The
+workflows context and the workflow status the agent reads on a turn name
+the prompts and tasks beside the workflows, at most twenty and without the
+reminders, which the reminders context holds, so the model never concludes
+from them that the list is empty while a prompt or a task is in it.
+
+A run whose name matches no workflow looks among the prompts and tasks: a
+name that is a row's name as spoken, else whole words of it. One match
+runs; several ask which; none lists every row. A prompt starts as its own
+turn without waiting for it, and the result says its reply appears in the
+conversation it posts to; a task is fired as its Run now is, and the
+result says what the scheduler answered: ran, deferred with its next
+attempt, skipped, failed, or an occurrence that was already handled or
+had changed. A busy prompt says it is already running. Only a run that
+started carries a receipt.
+
+A remove or a switch off whose name matches no workflow looks among them
+the same way, but only a row's whole name will do, as for a workflow. A
+prompt is removed, or switched off, at the revision the list read, and the
+result says what its triggers answered: done, already gone, or changed
+since it was read; a task is neither removed nor switched off from chat,
+and the result says to dismiss or skip it in Workflows. Only a change that
+applied carries a receipt. A name that matches no row of any kind is
+answered with every row the list holds, so a remove never says the list is
+empty while a prompt or a task is in it.
+
+A create that carries a cron saves a prompt trigger named as the owner
+named it, else by its instruction's first sixty characters, on that
+five-field cron in the owner's zone, posting to the owner's current
+conversation, and then switches it on; the owner's own words set the
+schedule, so nothing else reviews it. An owner's name another workflow or
+prompt has is refused as a workflow's is. The result names the prompt, its
+cron, its on or off state and its next scheduled time when on. When the
+switch gives no confirmation, the action reads the exact saved trigger ID
+without switching it again. It reports the state of that same definition
+and delivery conversation, with the refusal reason when known and still
+off. An absent trigger is reported as gone. An unreadable or changed
+trigger leaves activation unconfirmed. A cron that is not five valid fields
+creates nothing. A create without a cron drafts a code workflow as before.
+
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
 A change that failed before its write, while the workflow was read, drafted
@@ -228,4 +292,16 @@ pure def lawAReadWorkflowIsListedOrSaidMissing(searched: bool, shown: int): bool
 pure def retryAllowed(report: FailureReport): bool = report != ReconcileFirst
 pure def lawOnlyAChangeThatMayHaveCommittedIsNotRetried(read: bool, beforeWrite: bool): bool =
   retryAllowed(failureReport(read, beforeWrite)) iff (read or beforeWrite)
+```
+
+### The workflow status and the active workflows are offered to administrators
+
+The current workflows with their last run are offered in the automation and
+connectors contexts, and the active workflows that match the turn in the
+general, automation, tasks and connectors contexts, each to administrators.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val workflowStatusProvider: Provider = { name: "workflow_status", contexts: Set(C::Automation, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val activeWorkflowsProvider: Provider = { name: "ACTIVE_WORKFLOWS", contexts: Set(C::General, C::Automation, C::Tasks, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
 ```

@@ -7,7 +7,7 @@ supervising host: the os bridge, which holds the per-launch token of the
 the two public reads. There are no owner sessions, pairing codes or logout,
 and no address, interface or header other than the token grants anything.
 Which routes a product lists is the route gate, `access/routes.md`; roles
-are core's [authorization](../../core/authorization.md).
+are core's [roles](../../core/roles.md).
 
 ## Story: Admit only the supervising host
 
@@ -24,7 +24,7 @@ with no token, a wrong token or the token of an earlier launch is
 without the token is anonymous like any other.
 
 ```quint
-import authorization as Z from "../../core/authorization"
+import roles as Z from "../../core/roles"
 import launch as L from "../host/launch"
 import routes as R from "./routes"
 type Caller = Root | Anonymous
@@ -188,6 +188,47 @@ pure def lawWalletApprovalConsumesTheRequestId(s: NativeWalletReplay, requestedS
 }
 pure def lawWalletApprovalClockNeverGoesBack(s: NativeWalletReplay, now: int): bool =
   observeNativeWalletTime(s, now).observedAt >= s.observedAt
+```
+
+### An approval of scheduled Messages names the launch, owner, device, and exact review
+
+A fresh native proof confirms the exact source review and the decision the
+owner saw. It uses the launch's Messages review key and the signed purpose
+`eliza.native.scheduled-messages-review.v1`, separate from the wallet.
+The proof names the launch epoch, account, device enrollment and owner
+generation, exact trigger, revision and delivery conversation, the digest
+of the displayed review, the decision, the grant's expiry, and the review
+ID and proof expiry. The proof is current for up to 30 seconds by the last observed time of that
+launch. A valid signature verifies those fields for the grant store, which
+alone consumes the review ID and changes the approved grant.
+The private decision route exists only on the sealed local socket of a
+signed-in owner launch. It checks the current installed device and locks
+its enrollment incarnation with the saved communications recap before
+changing the grant. A launch token alone carries no native approval.
+The verifier compares the owner generation to the one in the private
+launch frame, even if an older generation carries a correct signature.
+To prepare what the owner will see, a different native signature names the
+same launch, device, trigger, revision, original conversation and
+decision, together with the review ID and proof expiry. The proposed grant
+expiry is included on authorize. On preparation the host reads the
+enrollment under the saved trigger's lock and adds its current private
+incarnation to the terms to display and sign. It uses the saved expiry
+on revoke. A preparation proof cannot approve or revoke a grant.
+
+```quint
+pure val nativeMessagesReviewPurpose = "eliza.native.scheduled-messages-review.v1"
+pure val nativeMessagesReviewPreparePurpose = "eliza.native.scheduled-messages-review-prepare.v2"
+pure def observeNativeMessagesReviewTime(observedAt: int, now: int): int =
+  if (now > observedAt) now else observedAt
+pure def nativeMessagesReviewFresh(observedAt: int, expiresAt: int): bool =
+  observedAt < expiresAt and expiresAt - observedAt <= 30000
+pure def lawNativeMessagesReviewDoesNotUseAnExpiredProof(observedAt: int, expiresAt: int): bool =
+  nativeMessagesReviewFresh(observedAt, expiresAt) implies expiresAt > observedAt
+pure def lawNativeMessagesReviewClockNeverGoesBack(observedAt: int, now: int): bool =
+  observeNativeMessagesReviewTime(observedAt, now) >= observedAt
+pure def lawNativeMessagesPreparationHasItsOwnPurpose(reviewPurpose: str): bool =
+  reviewPurpose == nativeMessagesReviewPreparePurpose implies reviewPurpose != nativeMessagesReviewPurpose
+pure val reviewPurposeValues = Set(nativeMessagesReviewPreparePurpose, nativeMessagesReviewPurpose)
 ```
 
 ### The Root caller is the local owner of this agent

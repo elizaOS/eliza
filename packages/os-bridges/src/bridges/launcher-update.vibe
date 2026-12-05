@@ -3,7 +3,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as LauncherUpdate from "../../gen/os__launcherUpdate.effect.vibe"
 import * as LauncherUpdatePage from "../../gen/os__launcherUpdate__page.effect.vibe"
 import type { Activity, Ending, Event, Feed, Permission, Release, Updates } from "../../gen/os__launcherUpdate.ts"
-import type { Engaged, Event as PageEvent, Settlement } from "../../gen/os__launcherUpdate__page.ts"
+import type { Engaged, Event as PageEvent, Page, Settlement } from "../../gen/os__launcherUpdate__page.ts"
 import { BridgeUnavailable, nativeReply, type BridgeFailure } from "./bridge.vibe"
 import type { LauncherUpdatePlugin } from "./definitions/launcher-update.ts"
 
@@ -120,6 +120,18 @@ export service LauncherPageHost {
   saveDrafts(): boolean!!
   reconnect(): void!!
   tell(text: string): void!!
+}
+
+export service LauncherUpdateMachine {
+  readonly changes: Stream.Stream<Updates>
+  get(): Updates!!
+  send(event: Event): unknown!LauncherUpdate.Rejected
+}
+
+export service LauncherPageMachine {
+  readonly changes: Stream.Stream<Page>
+  get(): Page!!
+  send(event: PageEvent): unknown!LauncherUpdatePage.Rejected
 }
 
 const hex64 = /^[0-9a-f]{64}$/
@@ -305,20 +317,20 @@ export const launcherClock = Layer.succeed(LauncherClock, {
 })
 
 // spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
-export effect function observeLauncher(): boolean!!(LauncherUpdates | UpdateNames | LauncherUpdate.Machine) {
+export effect function observeLauncher(): boolean!!(LauncherUpdates | UpdateNames | LauncherUpdateMachine) {
   const mine = Option.getOrUndefined(try Effect.option((try LauncherUpdates).installed()))
   if (mine === undefined || !hex64.test(mine.signer)) return false
   const signer = try (try UpdateNames).number(mine.signer)
-  const updates = try LauncherUpdate.Machine
+  const updates = try LauncherUpdateMachine
   const event: Event = { type: "observePhone", installed: whole(mine.version), signer, permission: mine.permission }
   if (!LauncherUpdate.canObservePhone(try updates.get(), event.installed, event.signer, event.permission)) return false
   return Exit.isSuccess(try Effect.exit(updates.send(event)))
 }
 
 // spec/os/launcherUpdate/index.md, "Only the answer to the newest check is taken: a complete manifest replaces the offer, a withdrawn one removes it, and anything else keeps it"
-export effect function checkFeed(format: ManifestFormat, ticket: number): Event!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdate.Machine | LauncherClock) {
+export effect function checkFeed(format: ManifestFormat, ticket: number): Event!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdateMachine | LauncherClock) {
   const store = try KeyValueStore.KeyValueStore
-  const updates = try LauncherUpdate.Machine
+  const updates = try LauncherUpdateMachine
   const clock = try LauncherClock
   const deadline = (try clock.now()) + patience
   const channel = try race(Effect.option((try LauncherUpdates).check()), Effect.as(clock.until(deadline), Option.none()))
@@ -360,7 +372,7 @@ export effect function startInstall(format: ManifestFormat, offer: Extract<Launc
 }
 
 // spec/os/launcherUpdate/index.md, "Allow automatic updates is offered only while the permission is required, and opens Android's setting"
-export effect function carryLauncherUpdate(format: ManifestFormat, out: LauncherUpdate.Effect): (Event | undefined)!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdate.Machine | LauncherClock) {
+export effect function carryLauncherUpdate(format: ManifestFormat, out: LauncherUpdate.Effect): (Event | undefined)!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdateMachine | LauncherClock) {
   if (out.tag === "CheckFeed") return try checkFeed(format, out.ticket)
   if (out.tag === "StartInstall") return try startInstall(format, out)
   try (try LauncherUpdates).allowAutomatic()
@@ -376,8 +388,8 @@ export function nextLauncherWake(state: Updates, now: number): Option.Option<num
 }
 
 // spec/os/launcherUpdate/index.md, "The launcher checks on its own only while on screen, when a check is due, and never during another check or an install"; spec/os/launcherUpdate/index.md, "An automatic update starts only on screen, with the owner idle, the phone quiet, Android's permission, and an offer from a check that succeeded"; spec/os/launcherUpdate/index.md, "An install Android took is not started again automatically before a new check"
-export effect function scheduleLauncherUpdates(): void!!(LauncherUpdate.Machine | LauncherClock) {
-  const updates = try LauncherUpdate.Machine
+export effect function scheduleLauncherUpdates(): void!!(LauncherUpdateMachine | LauncherClock) {
+  const updates = try LauncherUpdateMachine
   const clock = try LauncherClock
   for (;;) {
     const state = try updates.get()
@@ -394,8 +406,8 @@ export effect function scheduleLauncherUpdates(): void!!(LauncherUpdate.Machine 
 }
 
 // spec/os/launcherUpdate/index.md, "Android's install permission is unsupported, required, starting or supported"
-export effect function followLauncher(returned: Stream.Stream<unknown>): void!!(LauncherUpdates | UpdateNames | LauncherUpdate.Machine | LauncherClock) {
-  const updates = try LauncherUpdate.Machine
+export effect function followLauncher(returned: Stream.Stream<unknown>): void!!(LauncherUpdates | UpdateNames | LauncherUpdateMachine | LauncherClock) {
+  const updates = try LauncherUpdateMachine
   const clock = try LauncherClock
   const returns = try Queue.sliding<void>(1)
   try fork(Stream.runForEach(returned, () => Queue.offer(returns, undefined)))
@@ -420,8 +432,8 @@ export effect function followLauncher(returned: Stream.Stream<unknown>): void!!(
 }
 
 // spec/os/launcherUpdate/page.md, "A pending update is read for this page, never an older one than the page has taken up"; spec/os/launcherUpdate/page.md, "A page that cannot read the update state holds rather than mount"; spec/os/launcherUpdate/page.md, "The update settles for this page when nothing is pending, or with the outcome of its own activation"; spec/os/launcherUpdate/page.md, "An update read under another bridge is never taken up or answered by this page"; spec/os/launcherUpdate/page.md, "An unknown outcome lets a page go only once Android's updater is idle, and then neither reconnects nor explains"
-export effect function readActivation(): void!!(LauncherUpdates | LauncherActivations | LauncherUpdatePage.Machine) {
-  const page = try LauncherUpdatePage.Machine
+export effect function readActivation(): void!!(LauncherUpdates | LauncherActivations | LauncherPageMachine) {
+  const page = try LauncherPageMachine
   const activations = try LauncherActivations
   const reply = try Effect.option((try LauncherUpdates).activation())
   if (Option.isNone(reply) || (reply.value.pending && Option.isNone(reply.value.ids))) {
@@ -449,14 +461,14 @@ export function engagedOf(activity: Activity): Engaged {
 }
 
 // spec/os/launcherUpdate/page.md, "When every area has saved its drafts the page answers ready, and otherwise it refuses"; spec/os/launcherUpdate/page.md, "A page answers each activation at most once"; spec/os/launcherUpdate/page.md, "Continue update is sent once per tap, never while the last one is still going"; spec/os/launcherUpdate/page.md, "A page reconnects only after a cancelled update it was ready for"; spec/os/launcherUpdate/page.md, "The refusal is explained only for a manual update this page itself refused"
-export effect function carryLauncherPage(out: LauncherUpdatePage.Effect): (PageEvent | undefined)!!(LauncherUpdates | LauncherActivations | LauncherUpdate.Machine | LauncherUpdatePage.Machine | LauncherPageHost) {
+export effect function carryLauncherPage(out: LauncherUpdatePage.Effect): (PageEvent | undefined)!!(LauncherUpdates | LauncherActivations | LauncherUpdateMachine | LauncherPageMachine | LauncherPageHost) {
   const host = try LauncherPageHost
   const updates = try LauncherUpdates
   const activations = try LauncherActivations
   const known = (activation: number) => Effect.map(activations.ids(activation), Option.getOrUndefined)
   if (out.tag === "Flush") {
     const saved = try host.saveDrafts()
-    const { activity } = try (try LauncherUpdate.Machine).get()
+    const { activity } = try (try LauncherUpdateMachine).get()
     return { type: "flushed", activation: out.activation, saved, engaged: engagedOf(activity) }
   }
   if (out.tag === "Answer") {
@@ -473,14 +485,14 @@ export effect function carryLauncherPage(out: LauncherUpdatePage.Effect): (PageE
     try host.reconnect()
     return undefined
   }
-  const text = LauncherUpdatePage.noticeText(try (try LauncherUpdatePage.Machine).get())
+  const text = LauncherUpdatePage.noticeText(try (try LauncherPageMachine).get())
   if (text !== "") try host.tell(text)
   return undefined
 }
 
 // spec/os/launcherUpdate/page.md, "While an update is pending or the page holds, Android's activation is read again every second"
-export effect function followLauncherPage(returned: Stream.Stream<unknown>): void!!(LauncherUpdates | LauncherActivations | LauncherUpdatePage.Machine | LauncherClock) {
-  const page = try LauncherUpdatePage.Machine
+export effect function followLauncherPage(returned: Stream.Stream<unknown>): void!!(LauncherUpdates | LauncherActivations | LauncherPageMachine | LauncherClock) {
+  const page = try LauncherPageMachine
   const clock = try LauncherClock
   const told = try Queue.sliding<void>(1)
   const deaf = try Ref.make(false)

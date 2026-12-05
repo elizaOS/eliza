@@ -286,7 +286,10 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
           if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(...issued)
           else if (issued.length) await run(returnUnusedCapacity(issued))
         } catch (cause) {
-          await runPromise(annotateLogs(logWarning("public inference permits could not be issued"), { provider: operation.provider, operation: operation.operation, failure: String(cause) }))
+          const problem = cause && typeof cause === "object" && "problem" in cause && typeof cause.problem === "string" ? cause.problem : undefined
+          await runPromise(annotateLogs(logWarning("public inference permits could not be issued"), {
+            provider: operation.provider, operation: operation.operation, failure: problem ? `${String(cause)}: ${problem}` : String(cause)
+          }))
         } finally {
           slot.pending = false
         }

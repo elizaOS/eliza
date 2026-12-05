@@ -1,6 +1,7 @@
 // The program around spec/assistant.md: it knows who sent each event from the service the event came
 // through, never from what was said (spec/assistant.md, "Who sends an event").
-import { canAcknowledge, Machine, type NotAnEvent, type Rejected, seen } from "../gen/assistant.effect.vibe"
+import type { Bare, SentBy } from "../gen/_machine.ts"
+import { type admits, canAcknowledge, Machine, type NotAnEvent, type Rejected, seen } from "../gen/assistant.effect.vibe"
 import type * as T from "../gen/assistant.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -23,7 +24,8 @@ export service World {
   perform(delivery: number, carried: T.Effect): void!NoAnswer
 }
 
-export type Said = "begin" | "confirm" | "decline"
+/** What the person can say with a word: the events the spec lets the Person send that carry nothing more. */
+export type Said = Bare<SentBy<T.Event, typeof admits, "Person">>
 export type Refusal = Rejected | NotAnEvent | NoAnswer
 
 /** Where a turn stopped, and each answer of the model that ended it instead of becoming a choice. */

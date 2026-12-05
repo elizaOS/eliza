@@ -43,7 +43,7 @@ admitted. The character needs a trimmed name of 1 to 50 units and a
 nonblank system prompt. Chat callers act as the owner or as a user.
 
 ```quint
-import authorization as Z from "../../core/authorization"
+import roles as Z from "../../core/roles"
 type Character = { name: str, nameUnits: int, systemBlank: bool }
 type UrlShape = HttpsOrigin | HttpsWithPath | NotHttps
 type OwnerAccount = SignedIn({ userId: str, organizationId: str }) | NoAccount
@@ -203,11 +203,11 @@ pure val docValues = {
     { ...good, environment: List({ key: "NODE_OPTIONS", keyKind: ReservedKey, singleLine: true }) })
 }
 pure val fValues = Set(
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: StorageKey({ key: "s" }), nativeWalletKey: NativeWalletKey({ key: "w" }) },
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 2048 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 1, token: "t", epoch: 2, credential: NoCredential, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 2, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 0, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey })
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: StorageKey({ key: "s" }), nativeWalletKey: NativeWalletKey({ key: "w" }), nativeMessagesReviewKey: NativeMessagesReviewKey({ key: "m", ownerGeneration: 1 }), nativeScheduledMessages: NativeScheduledMessages({ port: 4000, secret: "r" }) },
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 2048 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey, nativeScheduledMessages: NoNativeScheduledMessages },
+  { version: 1, token: "t", epoch: 2, credential: NoCredential, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey, nativeScheduledMessages: NoNativeScheduledMessages },
+  { version: 2, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey, nativeScheduledMessages: NoNativeScheduledMessages },
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 0, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey, nativeScheduledMessages: NoNativeScheduledMessages })
 pure def lawRefusedDocumentIsAConfigErrorWhateverTheFrame(doc: LaunchDocument, f: LaunchFrame): bool =
   not(documentAdmitted(doc)) implies launchVerdict(doc, f) == LaunchRefused({ cause: Config })
 pure def lawKeylessCloudOrOwnKeyLaunchIsACredentialError(doc: LaunchDocument, f: LaunchFrame): bool =
@@ -255,12 +255,22 @@ pure def lawOnlyAnExternalNameOnAPhoneWithoutResolverUsesTheListedResolvers(host
 ### The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key
 
 The host writes one JSON line on stdin and closes it:
-`{version: 1, token, epoch, credential?: {version, value}, storageKey?, nativeWalletKey?}`.
+`{version: 1, token, epoch, credential?: {version, value}, storageKey?, nativeWalletKey?, nativeMessagesReviewKey?, nativeMessagesReviewOwnerGeneration?, nativeScheduledMessages?: {port, token}}`.
 The credential is the cloud device key for a cloud launch and the owner's
 provider key for an own-key launch; the storage key seals the task store.
-The wire schema accepts the optional native wallet key only as the canonical
-base64url encoding of 32 bytes. The model receives either that opaque key
-for native approvals on this launch or `NoNativeWalletKey`.
+The wire schema accepts each optional native approval key only as the
+canonical base64url encoding of 32 bytes. The host keeps the wallet and
+scheduled Messages review keys separate. An absent key supplies no native
+approval authority for its operation. The Messages key can verify a review
+for this launch and does not itself grant a read.
+The native supervisor supplies the Messages key and the positive owner
+generation from active native custody together. A review cannot choose the
+owner generation for its own proof.
+The signed-in local owner process may also receive the port and distinct
+32-byte secret for the scheduled Messages exchange below. A frame carrying the exchange needs
+an active native review key and the sealed storage key. The supervisor
+admits the exchange only for the ready child of that owner generation and
+retires it with that child.
 The frame is admitted only at version 1 with a positive epoch and, when a
 credential is given, a positive credential version; the schema refuses an
 empty token or storage key, and a credential that is not 8 to 16,384
@@ -270,22 +280,37 @@ counts; it says nothing else about the value. Nothing secret arrives in a file,
 and no credential arrives in the environment: a cloud launch's environment
 names at most the device's mail broker and a bearer that admits only that
 broker's reads ([agent data files](../../os/agentService/config.md)).
+A launch credential establishes the current agent launch. A scheduled Messages
+read also requires the separate source review described in
+[prompt triggers](../schedule/triggers.md#a-scheduled-messages-source-needs-the-owners-current-review-of-the-exact-occurrence).
 
 ```quint
 type SecretLaunchToken = str
 type SecretCredential = str
 type SecretStorageKey = str
 type SecretNativeWalletKey = str
+type SecretNativeMessagesReviewKey = str
+type SecretNativeScheduledMessages = str
 type FrameCredential = Keyed({ version: int, value: SecretCredential, units: int }) | NoCredential
 type FrameStorageKey = StorageKey({ key: SecretStorageKey }) | NoStorageKey
 type FrameNativeWalletKey = NativeWalletKey({ key: SecretNativeWalletKey }) | NoNativeWalletKey
-type LaunchFrame = { version: int, token: SecretLaunchToken, epoch: int, credential: FrameCredential, storageKey: FrameStorageKey, nativeWalletKey: FrameNativeWalletKey }
+type FrameNativeMessagesReviewKey = NativeMessagesReviewKey({ key: SecretNativeMessagesReviewKey, ownerGeneration: int }) | NoNativeMessagesReviewKey
+type FrameNativeScheduledMessages = NativeScheduledMessages({ port: int, secret: SecretNativeScheduledMessages }) | NoNativeScheduledMessages
+type LaunchFrame = { version: int, token: SecretLaunchToken, epoch: int, credential: FrameCredential, storageKey: FrameStorageKey, nativeWalletKey: FrameNativeWalletKey, nativeMessagesReviewKey: FrameNativeMessagesReviewKey, nativeScheduledMessages: FrameNativeScheduledMessages }
 pure def hasCredential(c: FrameCredential): bool = match c { | Keyed(_) => true | NoCredential => false }
 pure def credentialVersion(f: LaunchFrame): int = {
   val credential = f.credential
   match credential { | Keyed(k) => k.version | NoCredential => 0 }
 }
-pure def frameAdmitted(f: LaunchFrame): bool = f.version == 1 and f.epoch >= 1 and (not(hasCredential(f.credential)) or credentialVersion(f) >= 1)
+pure def frameAdmitted(f: LaunchFrame): bool = {
+  val reviewKey = f.nativeMessagesReviewKey
+  val messages = f.nativeScheduledMessages
+  f.version == 1 and f.epoch >= 1 and (not(hasCredential(f.credential)) or credentialVersion(f) >= 1)
+    and match reviewKey { | NativeMessagesReviewKey(r) => r.ownerGeneration >= 1 | NoNativeMessagesReviewKey => true }
+    and match messages {
+      | NativeScheduledMessages(m) => m.port >= 1 and m.port <= 65535 and reviewKey != NoNativeMessagesReviewKey and f.storageKey != NoStorageKey
+      | NoNativeScheduledMessages => true }
+}
 ```
 
 ### Only the epoch and the credential version of a frame may be shown, never the token, the credential or the storage key
@@ -293,19 +318,43 @@ pure def frameAdmitted(f: LaunchFrame): bool = f.version == 1 and f.epoch >= 1 a
 A health answer echoes the epoch, so a host can tell a stale child of an
 earlier launch from the current one, and a credential push must name a
 higher version than the one held. Nothing else of the frame leaves the
-process. The secret types keep the token and all three keys out of public
+process. The secret types keep the token and the keys out of public
 values.
 
 ```quint
 type FrameView = { epoch: int, credentialVersion: int }
 pure def frameView(f: LaunchFrame): FrameView = { epoch: f.epoch, credentialVersion: credentialVersion(f) }
 pure def lawFrameViewIsTheSameForAnyTokenAndKey(f: LaunchFrame, token: SecretLaunchToken): bool =
-  frameView({ ...f, token: token, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey }) == frameView(f)
+  frameView({ ...f, token: token, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey, nativeScheduledMessages: NoNativeScheduledMessages }) == frameView(f)
 pure def lawFrameViewDependsOnlyOnThePublicVersions(first: LaunchFrame, second: LaunchFrame): bool =
   (first.epoch == second.epoch and credentialVersion(first) == credentialVersion(second)) implies frameView(first) == frameView(second)
 pure val firstValues = fValues
 pure val secondValues = fValues
 pure val tokenValues = Set("t", "u")
+```
+
+### A scheduled Messages read uses a private launch exchange and rechecks its live grant
+
+The native host exposes a finite loopback exchange for one interval at a
+time. The resident process receives a credential unique to that launch and
+this exchange type through its private launch frame. Each side proves
+knowledge of the credential using a different keyed signature over both
+fresh nonces and the exact requested interval. The credential
+itself never crosses the exchange. Before the reader starts, at each
+reader custody check, and before returning any rows, the
+native host requires the same launch to remain current and the resident
+process to confirm the `spec/agent/schedule/triggers.md` grant on that
+connection. Losing the grant, canceling, or retiring the launch closes the
+read against later permission checks and prevents the exchange from
+returning any message rows. The reply includes only message kind,
+direction, timestamp and bounded text within the requested interval.
+
+```quint
+pure def scheduledMessagesExchangeAdmitted(provesLaunchSecret: bool, launchLive: bool, grantLive: bool, ended: bool): bool =
+  provesLaunchSecret and launchLive and grantLive and not(ended)
+pure def lawScheduledMessagesNeedLiveAuthority(provesLaunchSecret: bool, launchLive: bool, grantLive: bool, ended: bool): bool =
+  scheduledMessagesExchangeAdmitted(provesLaunchSecret, launchLive, grantLive, ended) implies
+    provesLaunchSecret and launchLive and grantLive and not(ended)
 ```
 
 ## Story: Tell the supervisor why the process ended

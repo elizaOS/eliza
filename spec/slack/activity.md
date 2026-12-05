@@ -8,8 +8,13 @@ conversation lists, so the agent counts them itself.
 The agent reads the owner's place in a conversation, `last_read`, with
 `conversations.info`, and the newest messages after it with one bounded
 `conversations.history` call (`oldest` set to `last_read`, at most 100
-messages). A count that the page did not hold whole, including a page
+messages). A conversation the owner never read has a `last_read` of zero,
+which Slack refuses as `oldest`, so its count asks for the newest messages
+with no `oldest`. A count that the page did not hold whole, including a page
 Slack shortened under its rate limits, is shown as "at least" that many.
+A conversation Slack refuses to count or to read stays uncounted and is
+asked again in a later round; it never keeps the others from being counted
+or read.
 A conversation is counted again when the agent sees activity there, and
 otherwise once its count is five minutes old, a bounded number of
 conversations at a time: those never counted or with new activity first,

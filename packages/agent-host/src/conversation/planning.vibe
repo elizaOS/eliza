@@ -1,7 +1,7 @@
 // spec/agent/conversation/turns.md, "A re-send the binding refuses for the limit its turn met keeps who set that limit"
 // spec/agent/conversation/planning.md, "A planner can restore the turn's deferred history once and runs no sibling action from that response"; spec/agent/conversation/planning.md, "A tool call the model wrote as text never reaches the owner, and its step is asked again once"; spec/agent/conversation/planning.md, "When nothing ran in a turn, the answer it asks for is told so"; spec/agent/conversation/planning.md, "Every planner call asks the model at temperature zero, unless the model takes only its default"
 // spec/agent/conversation/planning.md, "An identical call runs at most once per model response, and a settled effect is never repeated in the turn"; spec/agent/conversation/planning.md, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order"
-// spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/planning.md, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/planning.md, "A turn acknowledges at most once, with a cue that comes with its first tool calls"; spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A model call is sent again at most once, after a temporary rate limit or a tool call the provider could not parse"; spec/agent/conversation/planning.md, "A call that stopped at the model's own output limit ends planning"; spec/agent/conversation/planning.md, "A coaching response stays in the planner transcript"
+// spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/planning.md, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/planning.md, "A turn acknowledges at most once, with a cue that comes with its first tool calls"; spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; spec/agent/conversation/planning.md, "The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A model call is sent again at most once, after a temporary rate limit or a tool call the provider could not parse"; spec/agent/conversation/planning.md, "A call that stopped at the model's own output limit ends planning"; spec/agent/conversation/planning.md, "A coaching response stays in the planner transcript"
 // spec/agent/conversation/planning.md, "A response with competing terminal decisions runs no sibling action and can be repaired once"
 // spec/agent/conversation/planning.md, "A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence"
 // spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
@@ -9,11 +9,11 @@
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
   type AgentContext, type HistorySource, type Memory, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
-  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
+  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity,
-  admitsPlannerWork, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
+  admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
 } from "../../gen/agent__conversation__planning.ts"
 import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
@@ -283,6 +283,7 @@ export interface PlanInput {
   readonly onPlanningAcknowledgment?: (text: string) => boolean | void | Promise<boolean | void>
   readonly onActivityStatus?: (activity: { actionName: string; label: string }) => void | Promise<void>
   readonly onStepResult?: (result: ActionResult) => void | Promise<void>
+  readonly onSteps?: (steps: readonly ShownStep[]) => void | Promise<void>
 }
 
 export interface TurnToolForm {
@@ -328,7 +329,9 @@ function elsewhereOf(runtime: IAgentRuntime, message: Memory, action: Action | u
   }
 }
 
-function forTurn(runtime: AgentRuntime, message: Memory, action: Action): Action {
+type ToolForm = Parameters<typeof buildPlannerToolsFromActions>[0][number]
+
+function forTurn(runtime: AgentRuntime, message: Memory, action: Action): ToolForm {
   const form = turnToolForms.get(action)?.(runtime, message)
   if (form === undefined) return action
   const registered = action.parameters ?? []
@@ -606,7 +609,9 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   const failed = failedOpen(plan)
   const delivered = steps.filter(({ outcomes }) => outcomes.some(({ outcome }) => outcome === "Applied" || outcome === "Proposed" || outcome === "NoEffect"))
   const toolText = [...new Set(delivered.flatMap(({ shown }) => shown))].join("\n\n")
-  const ownCopy = open.some(({ outcome }) => outcome === "Proposed")
+  const interactions = new Set(delivered.filter(({ shown }) => parseInteractionBlocks(shown.join("\n\n")).blocks.length > 0))
+  const ownCopy = interactions.size > 0 || open.some(({ outcome }) => outcome === "Proposed")
+  const besides = steps.some((step) => !interactions.has(step) && !step.outcomes.some(({ outcome }) => outcome === "Proposed"))
   const alone = delivered.some(({ result }) => safetyCopyOf(result))
   const failedKeys = new Set(failed.map(entryKey))
   const notices = new Map<string, FailureNotice>()
@@ -626,7 +631,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   }
   return {
     notices: [...notices.values()],
-    compose: (prose) => composeReply(toolText || undefined, prose, ownCopy, alone),
+    compose: (prose) => composeReply(toolText || undefined, prose, { ownCopy, alone, besides }),
   }
 }
 
@@ -647,10 +652,10 @@ const readOnlyActionNames = new Set([
 
 const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; readonly values: ReadonlySet<string | undefined> }>> = {
   BRIEF: { field: "action", values: new Set([undefined, "compose_morning", "compose_evening", "compose_weekly"]) },
-  CLOCK_ALARM: { field: "action", values: new Set(["list"]) },
-  CLOCK_TIMER: { field: "action", values: new Set(["list"]) },
-  CLOCK_WORLD: { field: "action", values: new Set(["list", "time_in"]) },
-  REMINDERS_MANAGE: { field: "op", values: new Set(["list", "query"]) },
+  CLOCK_ALARM: { field: "action", values: new Set(["list_alarms"]) },
+  CLOCK_TIMER: { field: "action", values: new Set(["list_timers"]) },
+  CLOCK_WORLD: { field: "action", values: new Set(["list_cities", "time_in"]) },
+  REMINDERS_MANAGE: { field: "action", values: new Set(["list_reminders", "query"]) },
   CALENDAR: { field: "action", values: new Set(["list", "get", "free_time", "list_calendars"]) },
   OWNER_REMINDERS: { field: "action", values: new Set(["list"]) },
   OWNER_GOALS: { field: "action", values: new Set(["list"]) },
@@ -676,7 +681,7 @@ function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<str
 
 type AdmittedCall =
   | { readonly kind: "done"; readonly call: ToolCall; readonly result: ActionResult }
-  | { readonly kind: "run"; readonly call: ToolCall; readonly params: Record<string, unknown>; readonly identity: string }
+  | { readonly kind: "run"; readonly call: ToolCall; readonly params: Record<string, unknown>; readonly identity: string; readonly shownAt: number }
 
 interface CallRun {
   readonly result: ActionResult
@@ -687,6 +692,36 @@ function isReadOnlyForUnauthoredTurn(callName: string, action: Action | undefine
   return isDiscoveryActionName(callName) || isSafeParallelReadCall(action, params)
 }
 
+function expectsObjectSchema(schema: ActionParameterSchema | undefined): boolean {
+  if (schema === undefined) return false
+  if (schema.type === "object") return true
+  if (schema.type !== undefined) return false
+  const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
+  return branches.length > 0 && branches.every((branch) => branch.type === "object")
+}
+
+function recordedParams(action: Action | undefined, params: Record<string, unknown>): Record<string, unknown> {
+  const parameters = action?.parameters
+  if (parameters === undefined || parameters.length === 0) return params
+  const objectNames = new Set(parameters.filter(({ schema }) => expectsObjectSchema(schema)).map(({ name }) => name))
+  if (objectNames.size === 0) return params
+  let changed = false
+  const entries = Object.entries(params).map(([key, value]): [string, unknown] => {
+    if (!objectNames.has(key) || typeof value !== "string") return [key, value]
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        changed = true
+        return [key, parsed]
+      }
+    } catch {
+      return [key, value]
+    }
+    return [key, value]
+  })
+  return changed ? Object.fromEntries(entries) : params
+}
+
 function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: ReadonlyMap<string, string>) {
   const { runtime, message, state, roles, signal } = input
   const turnContext = readTurnContext(message)
@@ -695,6 +730,7 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
   const hasContextSubject = turnContext.reviewedEmail !== undefined || turnContext.useSelectedVoiceNoteTranscript === true
   const seen = new Set<string>()
   const settlements = new Map<string, ToolSettlement>()
+  let shown: ShownStep[] = []
   const admit = async (call: ToolCall): Promise<AdmittedCall> => {
     signal.throwIfAborted()
     const params = paramsOf(call)
@@ -720,8 +756,12 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
         },
       }
     }
-    await input.onActivityStatus?.({ actionName: call.name, label: activityLabel(runtime, named.get(call.name), params) })
-    return { kind: "run", call, params, identity }
+    const label = activityLabel(runtime, named.get(call.name), params)
+    await input.onActivityStatus?.({ actionName: call.name, label })
+    shown = startShown(shown, call.name, label)
+    const shownAt = shown[shown.length - 1].at
+    await input.onSteps?.(shown)
+    return { kind: "run", call, params, identity, shownAt }
   }
   const perform = async (item: AdmittedCall, previousResults: ActionResult[]): Promise<CallRun> => {
     if (item.kind === "done") return { result: item.result, captured: [] }
@@ -739,10 +779,13 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
     let failedStep: number | undefined
     if (item.kind === "run") {
       settlements.set(item.identity, toolSettlement(result, named.get(item.call.name)))
-      if (!plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)) {
+      const outcomes = planStepsOf(item.call.name, item.params, result)
+      const coaching = plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)
+      shown = coaching ? withdrawShown(shown, item.shownAt) : settleShown(shown, item.shownAt, shownOutcome(result.success, outcomes.map(({ outcome }) => outcome)))
+      await input.onSteps?.(shown)
+      if (!coaching) {
         await input.onStepResult?.(result)
-        const outcomes = planStepsOf(item.call.name, item.params, result)
-        steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: item.params, result, shown: shownBy(result, captured), outcomes, response })
+        steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
         if (outcomes.some(({ outcome }) => outcome === "Failed" || outcome === "Rejected")) failedStep = steps.length
       }
     }
@@ -867,6 +910,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
             ...attachedTexts(input.messages.at(-1)?.content),
             ...(turnContext.browserPage === undefined ? [] : [JSON.stringify(turnContext.browserPage)]),
             ...(turnContext.reviewedEmail === undefined ? [] : [JSON.stringify(turnContext.reviewedEmail)]),
+            ...(turnContext.screen === undefined ? [] : [JSON.stringify(turnContext.screen)]),
           ],
           host: hostObjects(input.hostNotes, results),
         }

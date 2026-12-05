@@ -7,7 +7,7 @@ import { deviceOperationTypes, mayRunDirectly, notDispatchedCode, readOperation,
 import * as renderer from "../src/device-actions/operations.vibe"
 
 const everyOperation = {
-  CalendarCreateLocal: true, CalendarReadNext: true, CalendarCreate: true, CalendarReadSelected: true, CalendarUpdate: true, CalendarDelete: true,
+  CalendarCreateLocal: true, CalendarEditLocal: true, CalendarReadDay: true, CalendarReadNext: true, CalendarCreate: true, CalendarReadSelected: true, CalendarUpdate: true, CalendarDelete: true,
   ReminderReadSelected: true, ReminderUpdate: true, ReminderComplete: true, ReminderSnooze: true, ReminderCancel: true, ReminderCreate: true,
   CameraCapturePhoto: true, FilesFilter: true, FilesOpen: true, FilesShare: true, FilesMove: true, FilesTrash: true, FilesFolderCreate: true,
   CalendarAvailability: true, NotesSearch: true, NotesNamed: true, CalendarNamedRead: true, CalendarNamedEdit: true, ReminderNamed: true,
@@ -17,10 +17,12 @@ const everyOperation = {
   PhotosFilter: true, PhotosOpen: true, PhotosAlbumCreate: true, PhotosShare: true,
   SmsSend: true, MmsSend: true, PhoneDial: true, PhoneCall: true, ContactCreate: true, ContactUpdate: true, ContactDelete: true, SmsCompose: true, SmsReplySelected: true,
   MessagesReadSelected: true, VoicemailReadSelected: true, VoicemailDeleteSelected: true, SmsLatestSender: true, ClockHandoff: true,
-  SmsDraft: true, PhoneKeypad: true, ContactShow: true, ContactReadSelected: true,
+  SmsDraft: true, PhoneKeypad: true, ContactShow: true, ContactReadSelected: true, MessagesReadRecent: true, CallsReadRecent: true,
   ReadSelectedNotes: true, ReadCalendarRange: true, ReadSelectedReminders: true, PostNotification: true, SpeakText: true,
   CreateNote: true, CreateReminder: true, OpenView: true, BrowserNavigate: true,
   BrowserSearch: true, BrowserTabNew: true, BrowserTabSwitch: true, BrowserTabClose: true, BrowserTabsShow: true, BrowserFind: true, BrowserHistory: true,
+  ScreenPress: true, ScreenFill: true,
+  SystemVolume: true, SystemAppearance: true, SystemTextSize: true,
 } as const satisfies Record<OperationType, true>
 
 const alarm = { type: "clock_handoff", action: "set", hour: 7, minute: 30, label: "Wake up", timeZone: "Europe/Berlin" } as const

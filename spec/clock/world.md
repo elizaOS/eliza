@@ -89,3 +89,25 @@ pure def sometimesMultipleCities(s: WorldClock): bool = s.cities.length() >= 2
 
 pure def sometimesReordered(s: WorldClock): bool = s.cities.length() >= 2 and s.cities.nthOr(0, 0) > s.cities.nthOr(1, 0)
 ```
+
+### CLOCK_WORLD tells me the time in a city and pins, unpins and lists my world cities for me
+
+The owner's agent offers `CLOCK_WORLD` to the owner alone, in the general
+context. Telling the time in a city or a time zone, and listing the pinned
+cities, read and change nothing. Adding and removing a city name it by its
+catalogue id, its name or its time zone, and each files the receipt of its
+effect on the world clock, as a debt until the keeper returns the proof of
+the event it sends to this machine.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type ClockWorldInput = TimeIn({ city: AI::MaybeText, timeZone: AI::MaybeText })
+  | AddCity({ id: AI::MaybeInt, city: AI::MaybeText, timeZone: AI::MaybeText })
+  | RemoveCity({ id: AI::MaybeInt, city: AI::MaybeText, timeZone: AI::MaybeText })
+  | ListCities
+pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
+pure val clockWorld: Action = { name: "CLOCK_WORLD", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "world.add_city", on: "AddCity", resource: "clock.world", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "world.remove_city", on: "RemoveCity", resource: "clock.world", binding: Unmodeled(keeperKeepsNoProof), commit: Durable } ] }
+```
