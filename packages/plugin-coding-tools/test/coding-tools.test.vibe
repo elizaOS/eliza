@@ -507,6 +507,19 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         stdout_offset: Number(floodFirstData.stdout_offset),
       }))
 
+      const bgSecret = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "start_background",
+        command: "node -e \"process.stdout.write('x'.repeat(178) + 'sk-' + 'A'.repeat(30))\"",
+      }))
+      const secretHandle = String((bgSecret.data as Record<string, unknown>).handle)
+      let secretPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: secretHandle, stdout_offset: 0 }))
+      let secretData = secretPoll.data as Record<string, unknown>
+      for (let attempt = 0; attempt < 40 && secretData.status === "running"; attempt++) {
+        try tryPromise(() => waitBriefly(150))
+        secretPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: secretHandle, stdout_offset: 0 }))
+        secretData = secretPoll.data as Record<string, unknown>
+      }
+
       const historyView = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "view_history" }))
       const historyProviderRes = try tryPromise(() => shellHistoryProvider.get(env.runtime, msg, emptyState))
       const historyClear = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "clear_history" }))
@@ -548,7 +561,13 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal(historyView.success, true)
         assert.match(historyView.text ?? "", /head -n 1/)
         assert.match(historyView.text ?? "", /console\.log\('bg-line-' \+ i\)/)
-        assert.equal((historyView.data as Record<string, unknown>).count, 5)
+        assert.equal((historyView.data as Record<string, unknown>).count, 6)
+        assert.equal(bgSecret.success, true)
+        const historyEntries = (historyView.data as Record<string, unknown>).entries as Array<Record<string, unknown>>
+        const secretEntry = historyEntries.find((entry) => String(entry.command).includes("repeat(178)"))
+        assert.equal(secretEntry?.exitCode, 0)
+        assert.match(String(secretEntry?.stdoutPreview ?? ""), /\[REDACTED:openai_key\]/)
+        assert.equal(String(secretEntry?.stdoutPreview ?? "").includes("sk-AAAA"), false)
         assert.equal(historyProviderRes.referenceBodyDeferred, true)
         assert.match(historyProviderRes.discoveryText ?? "", /Shell history:/)
         assert.match(historyProviderRes.text ?? "", /head -n 1/)
