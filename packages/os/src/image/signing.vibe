@@ -335,7 +335,7 @@ export effect function signRelease(options: SignReleaseOptions) {
     throw new SigningRefused({ reason: "Target files do not name exactly one reviewed launcher APK" })
   }
   const misc = try properties(options.targetFiles, "META/misc_info.txt")
-  if (!bootChainAdmitted(channel.device, misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
+  if (!bootChainAdmitted(channel.device, misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc, channel.device))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
   const requiredApk = packages.flatMap((pkg) => pkg.kind === "Apk" ? [pkg.certificate] : [])
   const mappedApk = Object.entries(options.keyMap).filter(([source, name]) => safeSource.test(source) && keys.get(name)?.kind === "x509-pk8").map(([source]) => source)
   if (!signingPlanAdmitted(requiredApk, mappedApk)) throw new SigningRefused({ reason: `Unmapped APK keys: ${unmappedKeys(requiredApk, mappedApk).join(", ")}` })

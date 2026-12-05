@@ -289,9 +289,10 @@ export effect function packageRows(zip: string, name: string) {
   return rows
 }
 
-export function chainedPartitions(metadata: Readonly<Record<string, string>>): string[] {
+export function chainedPartitions(metadata: Readonly<Record<string, string>>, device: string): string[] {
+  const partitionKey = device === "stallion" ? /^avb_([a-z][a-z0-9_]*)_key_path$/ : /^avb_(vbmeta_[a-z0-9_]+)_key_path$/
   return Object.keys(metadata).flatMap((name) => {
-    const chain = /^avb_([a-z][a-z0-9_]*)_key_path$/.exec(name)?.[1]
+    const chain = partitionKey.exec(name)?.[1]
     return chain !== undefined && chain !== "vbmeta" && metadata[name] !== "" ? [chain] : []
   })
 }
