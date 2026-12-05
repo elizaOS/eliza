@@ -547,7 +547,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal(bgKill.success, true)
         assert.equal(historyView.success, true)
         assert.match(historyView.text ?? "", /head -n 1/)
-        assert.match(historyView.text ?? "", /bg-line-/)
+        assert.match(historyView.text ?? "", /bg-line-1\n/)
         assert.equal((historyView.data as Record<string, unknown>).count, 5)
         assert.equal(historyProviderRes.referenceBodyDeferred, true)
         assert.match(historyProviderRes.discoveryText ?? "", /Shell history:/)
