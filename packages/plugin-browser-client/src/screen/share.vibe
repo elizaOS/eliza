@@ -7,9 +7,9 @@ import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
 import { browserInFront, leaving, pageOf, presentForAction } from "./jobs.vibe"
 import { hostedTabId, type BrowserJob, answer, contained, secure } from "./job.vibe"
 import { type BrowserPages } from "./pages.vibe"
+import { type Dest } from "../../gen/browser__screen__share.effect.vibe"
 
 type ViewedPage = BrowserPageBinding | FrameRequest
-export type ShareDestination = "System" | "Copy" | "Email"
 
 export service SharePages {
   readonly pages: Map<number, ViewedPage>
@@ -41,7 +41,7 @@ effect function currentPage(binding: ViewedPage): boolean!!(BrowserScreenHost | 
   return host.session.current(binding, id)
 }
 
-export effect function offerShare(dest: ShareDestination, link: ViewedPage | undefined): void!!ShareNeeds {
+export effect function offerShare(dest: Dest, link: ViewedPage | undefined): void!!ShareNeeds {
   const tabs = try Tabs.Machine
   const screen = try BrowserScreenHost
   if ((try tabs.get()).layer !== "Menu" || !(try browserInFront()) || !(try foreground())) return
@@ -73,7 +73,7 @@ effect function launched(): Share.Event!!(BrowserTabHost | Tabs.Machine | Share.
   return event
 }
 
-effect function delivered(panel: number, dest: ShareDestination): Share.Event!!ShareNeeds {
+effect function delivered(panel: number, dest: Dest): Share.Event!!ShareNeeds {
   const pages = (try SharePages).pages
   const link = pages.get(panel)
   pages.delete(panel)

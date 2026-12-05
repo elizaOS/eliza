@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { dirname, join, matchesGlob, posix, resolve, sep } from "node:path"
 import { designSystem } from "./design/eslint.ts"
 import { parseTokens } from "./design/tokens.ts"
-import { TOOL_IGNORE_DIRS } from "./skill-links.ts"
+import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts"
 
 interface SourcePos {
   readonly line: number
@@ -1194,6 +1194,7 @@ const DEFAULT_IGNORES = [
   "**/storybook-static/",
   "**/test/fixtures/",
   ".claude/",
+  `${IN_REPO_WORKTREES.muse}/`,
   ".lemmascript/",
   "_apalache-out/",
 ]
@@ -1321,7 +1322,27 @@ function createCodePlugin(root: string) {
 /** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
 const isRuntime = (source: unknown): source is string => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
 const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
-const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
+const SECRETS_REF = 'SPEC.md, "Secrets"'
+const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender", "Secret"])
+/** A type the spec names secret, as its generated module exports it (SPEC.md, "Secrets"). */
+const SECRET_TYPE = /^Secret[A-Z0-9_]/
+const CHECKS_REF = 'SPEC.md, "Checked values"'
+/** The type of the values a spec predicate `valid<Name>` held of, as its generated module exports it. */
+const CHECKED_TYPE = /^Valid[A-Z0-9_]/
+/** Whether an import is of a generated module, whose `Valid…` types are checks. */
+const isGenerated = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)gen\/[^/]+$/.test(source)
+/** Where a value goes out as text: a log, or a string made of it. */
+const SPOKEN = /^(?:console|Console)\.\w+$|^Effect\.log\w*$|^String$/
+/** What makes text of a list or a record by its elements: a secret among them goes out with it. */
+const TEXT_OF = new Set(["join", "toString", "toLocaleString"])
+/** A declassify function that hands what a secret holds to one sink, which its name says: `declassifyToAuthorization`. */
+const RELEASE = /^declassifyTo[A-Z0-9_]/
+/** The modules that may call one, as `*.auth.*` alone makes a sender. */
+const EGRESS = /\.egress\.(?:[cm]?[jt]sx?|vibex?)$/
+/** Where released text never goes: a log or a string, a JSON body, an error. */
+const UNSAID = /^(?:console|Console)\.\w+$|^Effect\.(?:log|fail|die|annotate)\w*$|^(?:String|JSON\.stringify)$|(?:^|\.)\w*Error$/
+/** What passes a value on whole or as part of a larger one, rather than handing it to a function. */
+const CARRIES = new Set(["TemplateLiteral", "BinaryExpression", "LogicalExpression", "ConditionalExpression", "ArrayExpression", "ObjectExpression", "Property", "SpreadElement", "MemberExpression", "ChainExpression", "SequenceExpression", "AwaitExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
 const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
 const REQUEST_READS = new Set(["json", "formData", "text"])
@@ -1335,8 +1356,9 @@ const packageOf = (file: string): string => {
  * What only the types cannot hold the machine runtime to, which each package imports from its own gen/_machine.ts
  * (units.ts). A proof is made by generated code alone, and a sender by a module named `*.auth.*` alone; neither a
  * proof, a receipt nor a sender is asserted with `as`; `parseSender`, which reads the sender a stored log recorded,
- * is never given what a request carried; and a package imports no other package's copy, whose proofs and senders
- * its own would not accept.
+ * is never given what a request carried; what a `declassifyTo<Sink>` function releases is named in a module named
+ * `*.egress.*` alone, and goes there into its sink alone; and a package imports no other package's copy, whose proofs
+ * and senders its own would not accept.
  */
 function createMachinePlugin(root?: string) {
   const canonicalRoot = root ? canonicalPath(root) : undefined
@@ -1396,17 +1418,72 @@ function createMachinePlugin(root?: string) {
       const branded = (type: any) => within(type, (inner) =>
         (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && brands.has(inner.typeName.name))
         || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && spaces.has(inner.left.name) && BRANDS.has(inner.right?.name)))
+      const secretNames = new Set<string>()
+      const secretType = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && (SECRET_TYPE.test(inner.typeName.name) || secretNames.has(inner.typeName.name)))
+        || (inner.type === "TSQualifiedName" && SECRET_TYPE.test(inner.right?.name ?? "")))
+      // Where the file has the program's types, what a value holds is known: a secret in a field or an element of it, to a depth of three.
+      const services = context.sourceCode.parserServices
+      const checker = services?.program?.getTypeChecker()
+      const secretIn = (type: any, depth: number): boolean => type.isUnion?.() ? type.types.some((member: any) => secretIn(member, depth))
+        : type.getSymbol()?.getName() === "Secret" && (type.getSymbol()?.declarations ?? []).some((d: any) => isRuntime(d.getSourceFile().fileName))
+          || (depth > 0 && [...checker.getPropertiesOfType(type).map((property: any) => checker.getTypeOfSymbol(property)), type.getNumberIndexType?.(), type.getStringIndexType?.()]
+            .some((inner: any) => inner && secretIn(inner, depth - 1)))
+      const typed = (node: any) => Boolean(checker && services.esTreeNodeToTSNodeMap?.has(node))
+      const holds = (node: any) => typed(node) && secretIn(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node)), 3)
+      const holdsType = (type: any) => typed(type) && secretIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3)
+      // A check, by the names a generated module or the runtime gives it, by another the file gives it, or, where the file
+      // has the program's types, by its brand wherever it is in the type.
+      const checkNames = new Set<string>()
+      const checkSpaces = new Set<string>()
+      const checkType = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && checkNames.has(inner.typeName.name))
+        || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && ((checkSpaces.has(inner.left.name) && CHECKED_TYPE.test(inner.right?.name ?? "")) || (spaces.has(inner.left.name) && inner.right?.name === "Checked"))))
+      const checkedIn = (type: any, depth: number): boolean => type.isUnion?.() || type.isIntersection?.() ? type.types.some((member: any) => checkedIn(member, depth))
+        : type.getSymbol()?.getName() === "Holds" && (type.getSymbol()?.declarations ?? []).some((d: any) => isRuntime(d.getSourceFile().fileName))
+          || (depth > 0 && checker.getPropertiesOfType(type).some((property: any) => checkedIn(checker.getTypeOfSymbol(property), depth - 1)))
+      const checkedTo = (type: any) => checkType(type) || (typed(type) && checkedIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3))
+      const checkMessage = `A checked value is never asserted with \`as\` or a type guard of the program's own: the spec's \`valid…\` predicate, which narrows to it, or its Schema gives it (${CHECKS_REF}).`
+      const secretMessage = `A secret is never asserted with \`as\`, nor spoken in a log or a string: it comes from a decode or a parse, and goes out only through the spec's declassify functions (${SECRETS_REF}).`
       const refuse = (node: any) => {
         if (branded(node.typeAnnotation)) context.report({ node, message: `A proof, a receipt or a sender is never asserted with \`as\`: each comes from the one function that makes it (${MACHINE_REF}).` })
+        else if (node.typeAnnotation?.type === "TSTypeReference" && node.typeAnnotation.typeName?.name === "const") return
+        else if (checkedTo(node.typeAnnotation)) context.report({ node, message: checkMessage })
+        else if (secretType(node.typeAnnotation) || holds(node.expression) || holdsType(node.typeAnnotation)) context.report({ node, message: secretMessage })
       }
+      const spoken = (node: any) => context.report({ node, message: secretMessage })
       return {
         ImportDeclaration(node: any) {
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && SECRET_TYPE.test(specifier.imported?.name ?? specifier.imported?.value ?? "")) secretNames.add(specifier.local.name)
+          if (isGenerated(node.source?.value)) for (const specifier of node.specifiers ?? []) {
+            if (specifier.type === "ImportSpecifier" && CHECKED_TYPE.test(specifier.imported?.name ?? specifier.imported?.value ?? "")) checkNames.add(specifier.local.name)
+            if (specifier.type === "ImportNamespaceSpecifier") checkSpaces.add(specifier.local.name)
+          }
           if (!isRuntime(node.source?.value)) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && (specifier.imported?.name ?? specifier.imported?.value) === "Checked") checkNames.add(specifier.local.name)
           for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name ?? specifier.imported?.value)) brands.add(specifier.local.name)
           for (const name of namespaces(node)) spaces.add(name)
         },
+        TSTypeAliasDeclaration(node: any) {
+          if (secretType(node.typeAnnotation)) secretNames.add(node.id.name)
+          if (checkType(node.typeAnnotation)) checkNames.add(node.id.name)
+        },
         TSAsExpression: refuse,
         TSTypeAssertion: refuse,
+        TSTypePredicate(node: any) {
+          if (secretType(node.typeAnnotation)) spoken(node)
+          else if (node.typeAnnotation && checkedTo(node.typeAnnotation.typeAnnotation ?? node.typeAnnotation)) context.report({ node, message: checkMessage })
+        },
+        CallExpression(node: any) {
+          if (checker && SPOKEN.test(context.sourceCode.getText(node.callee))) for (const argument of node.arguments) if (holds(argument)) spoken(argument)
+          if (node.callee?.type === "MemberExpression" && TEXT_OF.has(memberPropName(node.callee) ?? "") && holds(node.callee.object)) spoken(node.callee)
+        },
+        TemplateLiteral(node: any) {
+          for (const expression of node.expressions) if (holds(expression)) spoken(expression)
+        },
+        BinaryExpression(node: any) {
+          if (node.operator === "+") for (const side of [node.left, node.right]) if (holds(side)) spoken(side)
+        },
       }
     },
   }
@@ -1436,6 +1513,90 @@ function createMachinePlugin(root?: string) {
       }
     },
   }
+  const egressRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const file = relativePosixPath(canonicalRoot ?? canonicalPath(context.cwd), context.cwd, context.filename) ?? toPosix(context.filename).split("/").pop()!
+      if (/(?:^|\/)gen\//.test(file)) return {}
+      const reported = new Set<number>()
+      const report = (node: any, message: string) => {
+        if (!reported.has(node.range[0])) context.report({ node, message })
+        reported.add(node.range[0])
+      }
+      const outside = (node: any, name: string) => report(node, `${name} hands what a secret holds to its sink: only a module named *.egress.ts or *.egress.vibe, which review reads, calls it (${SECRETS_REF}).`)
+      const refuse = (node: any, name: string) => report(node, `What ${name} releases goes straight into the call that sends it to its sink: never kept, returned or exported, nor given to a log, String, JSON.stringify or an error (${SECRETS_REF}).`)
+      const definition = (name: any) => {
+        let scope = context.sourceCode.getScope(name)
+        while (scope && !scope.set.has(name.name)) scope = scope.upper
+        const def = scope?.set.get(name.name).defs[0]
+        return def?.type === "FunctionName" ? def.node : def?.node.parent?.kind === "const" && def.node.id.type === "Identifier" ? def.node.init : undefined
+      }
+      const dotted = (node: any, seen = new Set<unknown>()): string | undefined => {
+        const at = node?.type === "ChainExpression" ? node.expression : node
+        const alias = at?.type === "Identifier" ? definition(at) : undefined
+        if (at?.type === "Identifier") return /^(?:Identifier|MemberExpression|ChainExpression)$/.test(alias?.type) && !seen.has(alias) ? dotted(alias, seen.add(alias)) : at.name
+        const object = at?.type === "MemberExpression" ? dotted(at.object, seen) : undefined
+        const property = object && memberPropName(at)
+        return property && (/^(?:globalThis|window|self)$/.test(object) ? property : `${object}.${property}`)
+      }
+      const says = (node: any): boolean => UNSAID.test(dotted(node) ?? "") || (node?.type === "CallExpression" && unsaid(node))
+      const unsaid = (call: any) => (call.type === "CallExpression" || call.type === "NewExpression") && (says(call.callee) || call.arguments.some((argument: any) => says(argument) && !/Error$/.test(dotted(argument) ?? "")))
+      const helper = (call: any, at: any) => {
+        const fn = call.type === "CallExpression" && call.callee.type === "Identifier" ? definition(call.callee) : undefined
+        if (!/Function/.test(fn?.type)) return undefined
+        const param = fn.params[call.arguments.indexOf(at)]
+        const own = param?.type === "AssignmentPattern" ? param.left : param
+        return { fn, variable: context.sourceCode.getDeclaredVariables(fn).find((variable: any) => variable.identifiers.includes(own)) }
+      }
+      const inside = (call: any, at: any, name: string, seen: Set<unknown>, back: any, each: (reference: any, seen: Set<unknown>, back: any) => void) => {
+        const local = helper(call, at)
+        if (!local || seen.has(call)) return local
+        if (!local.variable) {
+          refuse(at, name)
+          return local
+        }
+        const within = new Set(seen).add(call)
+        for (const reference of local.variable.references) if (reference.isRead()) each(reference.identifier, within, { fn: local.fn, call, back })
+        return local
+      }
+      const follow = (node: any, name: string, seen: Set<unknown>, back?: any) => {
+        for (let at = node; at.parent && !/Function/.test(at.type); at = at.parent)
+          if (at.parent.type === "ThrowStatement" || (at.parent.type === "YieldExpression" && at.parent.delegate && at.type === "NewExpression") || (unsaid(at.parent) && at.parent.arguments.includes(at))) return refuse(node, name)
+        let at = node
+        while (CARRIES.has(at.parent?.type) || (["CallExpression", "NewExpression"].includes(at.parent?.type) && at.parent.callee === at)) at = at.parent
+        const into = at.parent
+        if ((into?.type === "CallExpression" || into?.type === "NewExpression") && into.arguments.includes(at) && !/^Effect\.succeed\w*$/.test(dotted(into.callee) ?? "")) return void inside(into, at, name, seen, back, (reference, within, next) => follow(reference, name, within, next))
+        const fn = into?.type === "ReturnStatement" ? context.sourceCode.getAncestors(into).findLast((node: any) => /Function/.test(node.type)) : into?.body === at && into
+        if (back && fn === back.fn) return follow(back.call, name, seen, back.back)
+        if (into?.type !== "VariableDeclarator" || into.init !== at || into.id.type !== "Identifier" || into.parent?.parent?.type === "ExportNamedDeclaration") return refuse(node, name)
+        for (const variable of context.sourceCode.getDeclaredVariables(into)) {
+          if (seen.has(variable)) continue
+          seen.add(variable)
+          for (const reference of variable.references) if (reference.isRead()) follow(reference.identifier, name, seen, back)
+        }
+      }
+      const released = (node: any, name: string, seen = new Set<unknown>(), back?: any): unknown => {
+        if (node.parent?.type === "ImportSpecifier") return node.parent.local.name === name || refuse(node.parent, name)
+        const named = node.parent?.type === "MemberExpression" && node.parent.property === node ? node.parent : node
+        const call = named.parent
+        if (call?.type === "CallExpression" && call.callee === named) return follow(call, name, seen, back)
+        if (!["CallExpression", "NewExpression"].includes(call?.type) || !call.arguments.includes(named) || unsaid(call)) return refuse(named, name)
+        if (!inside(call, named, name, seen, back, (reference, within, next) => released(reference, name, within, next))) follow(call, name, seen, back)
+      }
+      const visit = (node: any, name: unknown) => {
+        if (typeof name === "string" && RELEASE.test(name)) (EGRESS.test(file) ? released : outside)(node, name)
+      }
+      return {
+        Identifier: (node: any) => visit(node, node.name),
+        Literal(node: any) {
+          if ([node.parent?.key, node.parent?.property, node.parent?.imported, node.parent?.local].includes(node)) visit(node, node.value)
+        },
+        TemplateLiteral(node: any) {
+          if ([node.parent?.key, node.parent?.property].includes(node)) visit(node, extractStaticString(node))
+        },
+      }
+    },
+  }
   const ownRule = {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
@@ -1447,7 +1608,7 @@ function createMachinePlugin(root?: string) {
       return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse, ImportExpression: refuse }
     },
   }
-  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
+  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, egress: egressRule, own: ownRule } }
 }
 
 /** The machine rules on `files`: what `vibestackConfig` applies to every script, for a project that writes its own config. */
@@ -1455,7 +1616,7 @@ export function machineRules(files: string[], root?: string): FlatConfig {
   return {
     files,
     plugins: { machine: createMachinePlugin(root) },
-    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/egress": "error", "machine/own": "error" },
   }
 }
 

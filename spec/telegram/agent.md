@@ -8,12 +8,12 @@ What the agent may do with the owner's Telegram account. Its Telegram actions ar
 
 ### The agent holds whether the account is signed in, the review of its proposed send, the proposal pending and the one being sent, the send attempt, its read-back and what the owner was told
 
-A chat is named by its peer key, such as `user:42`; the empty key is no chat. Proposal 0 is none.
+A chat is named by its peer key, such as `user:42`; the empty key is no chat. Proposal 0 is none. Anyone but the owner, the agent and Telegram is an outsider, whom no step admits.
 
 ```quint
 import outside as O from "./outside"
 
-type Actor = Owner | Agent | Network
+type Actor = Owner | Agent | Network | Outsider
 type ReadTool = ListChats | ReadMessages | SearchMessages
 type Told = Untold | Delivered | NotDelivered | Unsure | Stale
 type Proposal = { id: int, chat: str, text: str, revision: int }
@@ -52,15 +52,15 @@ pure val weight_approve = 3
 pure def busy(s: AgentTelegram): bool = s.attempt.outcome == O::Sent or s.readback.status == O::Loading
 ```
 
-### The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown
+### Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown
 
-While the account is signed out the actions read and propose nothing. One
+The owner can ask for Telegram even while signed out. The actions then read and propose nothing. One
 asked for then tells the owner that Telegram is not signed in on the
 phone, or that Telegram is not set up on it, so the owner hears why and
 what to do instead of only that it could not be done.
 
 ```quint
-pure def offered(s: AgentTelegram): bool = s.signedIn
+pure def accountAvailable(s: AgentTelegram): bool = s.signedIn
 
 pure def canSessionChanged(s: AgentTelegram, signedIn: bool, by: Actor): bool = by == Agent and signedIn != s.signedIn
 
@@ -81,7 +81,7 @@ owner is told to say a username with `@`.
 
 ```quint
 pure def canRunRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): bool =
-  by == Agent and offered(s) and 1 <= limit and limit <= maxReadLimit
+  by == Agent and accountAvailable(s) and 1 <= limit and limit <= maxReadLimit
     and (tool == ReadMessages implies chat != "") and (tool == SearchMessages implies query != "")
 
 pure def runRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): Acted =
@@ -113,7 +113,7 @@ pure val dayReadTextLimit = 640
 pure val dayReadOutputLimit = 3000
 
 pure def dayReadAdmitted(s: AgentTelegram, first: int, until: int, now: int, by: Actor): bool =
-  by == Agent and offered(s) and 0 <= first and first < until and until <= now and until - first <= dayReadSpanMs
+  by == Agent and accountAvailable(s) and 0 <= first and first < until and until <= now and until - first <= dayReadSpanMs
 
 pure def inDayRead(at: int, first: int, until: int): bool = first <= at and at < until
 
@@ -127,7 +127,7 @@ pure def lawDayReadOmitsTheEnd(first: int, until: int): bool = not(inDayRead(unt
 
 ```quint
 pure def canPropose(s: AgentTelegram, id: int, chat: str, text: str, postable: bool, by: Actor): bool =
-  by == Agent and offered(s) and not(busy(s)) and id > 0 and id > s.pending.id and id > s.carrying.id
+  by == Agent and accountAvailable(s) and not(busy(s)) and id > 0 and id > s.pending.id and id > s.carrying.id
     and chat != "" and text != "" and postable
 
 pure def propose(s: AgentTelegram, id: int, chat: str, text: str, postable: bool, by: Actor): Acted =
@@ -159,9 +159,16 @@ pure def lawANewProposalIsNoticed(s: AgentTelegram, id: int, chat: str, text: st
 
 ### Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing
 
+An approval must come from the owner for the visible proposal while the
+account is available and no send is busy. An approval that fails this gate
+leaves the proposal in place. An admitted approval with a different
+revision or a stale review drops the proposal and tells the owner it was
+stale. The owner may instead decline the proposal under review, which drops
+it and tells the owner it was not sent.
+
 ```quint
 pure def canApprove(s: AgentTelegram, id: int, revision: int, by: Actor): bool =
-  by == Owner and offered(s) and not(busy(s)) and s.review.showing and id == s.pending.id and id > 0
+  by == Owner and accountAvailable(s) and not(busy(s)) and s.review.showing and id == s.pending.id and id > 0
 
 pure def approve(s: AgentTelegram, id: int, revision: int, by: Actor): Acted =
   val p = s.pending
@@ -197,7 +204,7 @@ pure def answered(s: AgentTelegram, id: int, ok: bool, known: bool, by: Actor): 
   { state: { ...s, attempt: ended, told: told }, out: List(Report({ id: id, told: told })) }
 
 pure def canReadBackSend(s: AgentTelegram, by: Actor): bool =
-  by == Agent and offered(s) and s.attempt.outcome == O::Unknown and s.carrying.id > 0 and s.readbacks == 0 and s.readback.status != O::Loading
+  by == Agent and accountAvailable(s) and s.attempt.outcome == O::Unknown and s.carrying.id > 0 and s.readbacks == 0 and s.readback.status != O::Loading
 
 pure def readBackSend(s: AgentTelegram, by: Actor): Acted =
   val rb = O::ask(s.readback)
@@ -246,4 +253,49 @@ pure def sometimesDelivered(s: AgentTelegram): bool = s.told == Delivered and s.
 pure def sometimesUnknownReadBackDelivered(s: AgentTelegram): bool = s.told == Delivered and s.attempt.outcome == O::Unknown and s.readbacks == 1
 pure def sometimesStaleApprovalSendsNothing(s: AgentTelegram): bool = s.told == Stale and s.attempt.outcome == O::Planned
 pure def sometimesAwaitingApproval(s: AgentTelegram): bool = s.review.showing and s.pending.id > 0
+```
+
+### The Telegram actions read for the owner and propose a send as the agent
+
+Five actions are offered in the plugin's own `telegram` context and the
+general one, to the owner alone. `TELEGRAM_LIST_CHATS` lists chats, by a
+filter where the owner names one; `TELEGRAM_READ_MESSAGES` reads one chat;
+`TELEGRAM_SEARCH_MESSAGES` searches every chat, or one; `TELEGRAM_READ_DAY`
+reads a day's history for a recap. Each reads as the agent and changes
+nothing. `TELEGRAM_SEND_MESSAGE` trims the text's surrounding whitespace
+and proposes the result to the named chat as the agent. The proposal waits
+for the owner's review. A caller below the owner acts as an outsider, whom
+proposing refuses.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as I from "../core/actionInput"
+type ChatFilter = All | Unread | Personal | Groups | Channels | Archived
+type MaybeChatFilter = NoChatFilter | SomeChatFilter({ given: ChatFilter })
+type TelegramListChatsInput = ListTelegramChats({ limit: int, filter: MaybeChatFilter })
+type TelegramReadMessagesInput = ReadTelegramChat({ chat: str, limit: int })
+type TelegramSearchMessagesInput = SearchTelegram({ query: str, limit: int, chat: I::MaybeText })
+type TelegramReadDayInput = ReadTelegramDay({ startAt: str, endAt: str })
+type TelegramSendMessageInput = ProposeTelegramSend({ chat: str, text: str })
+pure val telegramListChats: Action = { name: "TELEGRAM_LIST_CHATS", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => senderName(Agent)), machine: reflected, effects: [] }
+pure val telegramReadMessages: Action = { name: "TELEGRAM_READ_MESSAGES", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => senderName(Agent)), machine: reflected, effects: [] }
+pure val telegramSearchMessages: Action = { name: "TELEGRAM_SEARCH_MESSAGES", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => senderName(Agent)), machine: reflected, effects: [] }
+pure val telegramReadDay: Action = { name: "TELEGRAM_READ_DAY", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => senderName(Agent)), machine: reflected, effects: [] }
+pure val telegramSendMessage: Action = { name: "TELEGRAM_SEND_MESSAGE", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(Agent) else senderName(Outsider)), machine: reflected, effects: [
+    { name: "telegram.propose", on: "ProposeTelegramSend", resource: "telegram.proposal", binding: Step("propose"), commit: Durable } ] }
+```
+
+### Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Telegram account is signed in, with its unread and
+mention counts, is offered to the owner in the `telegram` context, and
+reaches a turn only where the owner alone will hear the reply.
+
+```quint
+pure val telegramAccountProvider: Provider = { name: "TELEGRAM_ACCOUNT", contexts: Set(), ownContexts: Set("telegram"), role: Z::Owner, ownerOnly: true }
 ```

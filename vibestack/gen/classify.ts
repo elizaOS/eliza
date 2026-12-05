@@ -1,5 +1,5 @@
 // What each definition of a spec is, read off its name and its signature.
-import type { Admission, Subset } from "./admits.ts";
+import type { Admission, Check, Subset } from "./admits.ts";
 import { fail, type Json, type Types } from "./types.ts";
 
 export interface Param { name: string; type: Json }
@@ -31,6 +31,8 @@ export interface Roles {
   admits: Admission | undefined;
   /** The types its predicates on a plain sum narrow to (gen/admits.ts). */
   subsets: Subset[];
+  /** The types its predicates `valid<Name>` check (gen/admits.ts). */
+  checks: Check[];
 }
 
 /**
@@ -122,7 +124,7 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
     if (!transitions.some((t) => t.guard === g.name)) fail(`${g.name}: no transition named ${g.name[3].toLowerCase()}${g.name.slice(4)}`);
   const senders = transitions.flatMap((t) => t.params.filter((p) => p.name === SENDER));
   if (senders.some((p) => shape(p.type) !== shape(senders[0].type))) fail(`\`${SENDER}\` names who sent an event, so every transition that takes it takes the same type`);
-  return { stateType, transitions, always, sometimes, steps, leadsTo, laws, opaques: [], sender: senders[0]?.type, output, refines: refinement(), admits: undefined, subsets: [] };
+  return { stateType, transitions, always, sometimes, steps, leadsTo, laws, opaques: [], sender: senders[0]?.type, output, refines: refinement(), admits: undefined, subsets: [], checks: [] };
 
   function refinement(): Refinement | undefined {
     const [d, twice] = named("refines");

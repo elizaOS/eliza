@@ -257,10 +257,20 @@ function realBinary(tool: string): string | null {
   return null;
 }
 
+/** A directory that does not exist, first on PATH where remote runs are off: task runners that drop other variables pass PATH on. */
+export const REMOTE_OFF_PATH = "/vibestack-remote-off";
+
+/** Whether this process runs its commands here: `VIBESTACK_REMOTE=off`, on the box, or below a command that ran here and a task runner that dropped the variable. */
+export const remoteOff = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  Boolean(env.VIBESTACK_REMOTE_SIDE) || (env.VIBESTACK_REMOTE === undefined
+    ? (env.PATH ?? "").split(path.delimiter).includes(REMOTE_OFF_PATH)
+    : /^(?:off|0|false|no)$/.test(env.VIBESTACK_REMOTE));
+
 export function runLocal(argv: readonly string[], cwd: string): Promise<number> {
   const binary = realBinary(argv[0]!) ?? argv[0]!;
+  const PATH = (process.env.PATH ?? "").split(path.delimiter).includes(REMOTE_OFF_PATH) ? process.env.PATH : [REMOTE_OFF_PATH, process.env.PATH].filter(Boolean).join(path.delimiter);
   return new Promise((resolve) => {
-    const child = spawn(binary, argv.slice(1), { cwd, stdio: "inherit", env: { ...process.env, VIBESTACK_REMOTE: "off" } });
+    const child = spawn(binary, argv.slice(1), { cwd, stdio: "inherit", env: { ...process.env, VIBESTACK_REMOTE: "off", PATH } });
     const relay = (signal: NodeJS.Signals) => () => child.kill(signal);
     const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => [signal, relay(signal)] as const);
     for (const [signal, handler] of handlers) process.on(signal, handler);

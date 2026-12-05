@@ -4,11 +4,11 @@ import type { IDatabaseAdapter } from "@elizaos/core"
 import type { NativeMessagesReviews, VerifiedMessagesReview } from "../access/auth.vibe"
 import type { ConversationStore } from "../conversation/conversations.vibe"
 import {
-  admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence,
+  admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesOccurrence,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
 import { getTrigger } from "./store.vibe"
 import type { ReviewedPhoneMessages, ScheduledMessagesReader } from "./scheduled-messages-reader.vibe"
-export type { ReviewedPhoneMessages, ReviewedPhoneText, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
+export type { ReviewedPhoneMessages, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
 
 module node {
   import { createHash } from "node:crypto"

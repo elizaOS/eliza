@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { Button, EmptyState, Input, Label, cn, focusRing } from "@repo/ui";
 import type { GraphEdge, GraphNode, SimResult, SpecModelGraph } from "../graph.ts";
 import { itemsOf, ruleKey } from "../markdown.ts";
-import { S, addRuleFromGraph, postSim, reveal, type Working } from "./studio.ts";
+import { S, addRuleFromGraph, clip, postSim, reveal, type Working } from "./studio.ts";
 import { CollapsibleSection, Icon, IconButton, InspectorToggle, Markdown, Quint, Tooltip } from "./text.tsx";
 
 interface GraphOverlays {
@@ -107,7 +107,7 @@ function cleanExpr(expr: string): string {
 function shortGuardSnippet(edge: GraphEdge, statusField?: string): string {
   if (edge.condition) {
     const cond = cleanExpr(edge.condition);
-    return cond.length > 14 ? `${cond.slice(0, 13)}…` : cond;
+    return clip(cond, 14);
   }
   if (!edge.guardExpr) return "";
   const clauses = edge.guardExpr.split(/\s+and\s+/).map((c) => c.trim()).filter((c) => {
@@ -118,7 +118,7 @@ function shortGuardSnippet(edge: GraphEdge, statusField?: string): string {
     return true;
   });
   const first = clauses[0] ? cleanExpr(clauses[0]) : "";
-  return first.length > 14 ? `${first.slice(0, 13)}…` : first;
+  return clip(first, 14);
 }
 
 function formatEdgeLabel(edge: GraphEdge, showGuards: boolean, statusField?: string, compactLabel = false): string {
@@ -573,10 +573,6 @@ function layoutGraph(
   return { width: Math.round(maxX), height: Math.round(maxY), nodes: shiftedNodes, edges: shiftedEdges, initialMarker };
 }
 
-function truncateText(text: string, maxChars: number): string {
-  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
-}
-
 /** Deterministic interactive SVG state machine diagram reusable in StateGraph and SplitView. */
 export function StateGraphCanvas({
   graph,
@@ -725,7 +721,7 @@ export function StateGraphCanvas({
             <rect x={x} y={y} width={w} height={h} rx={10} strokeWidth={isActive || isSelected ? 2 : 1.25} className={boxClass} />
             <g clipPath={`url(#${uid}-clip-${node.id.replace(/[^A-Za-z0-9_-]/g, "_")})`}>
               <text x={x + 12} y={y + 24} fontSize={compact ? 12 : 13} className="fill-foreground font-sans font-semibold">
-                {truncateText(node.label, Math.max(8, Math.floor((w - 64) / 7.6)))}
+                {clip(node.label, Math.max(8, Math.floor((w - 64) / 7.6)))}
               </text>
               {isActive ? (
                 <text x={x + w - 12} y={y + 23} textAnchor="end" fontSize={10} className="fill-primary font-mono font-medium">● live</text>
@@ -736,7 +732,7 @@ export function StateGraphCanvas({
               ) : null}
               {subLines.map((line, idx) => (
                 <text key={`${node.id}-${line}`} x={x + 12} y={y + 44 + idx * 16} fontSize={10} className="fill-muted-foreground font-mono">
-                  {truncateText(line, Math.max(10, Math.floor((w - 28) / 6.3)))}
+                  {clip(line, Math.max(10, Math.floor((w - 28) / 6.3)))}
                 </text>
               ))}
             </g>
@@ -1361,7 +1357,7 @@ function TransitionComposer({
           <div className="flex flex-wrap gap-1">
             {storyTitles.slice(0, 4).map((t) => (
               <Button key={t} variant={story === t ? "secondary" : "ghost"} size="sm" className="h-5 px-1.5 text-xs" onClick={() => setStory(t)}>
-                {truncateText(t.replace(/^Story:\s*/, ""), 18)}
+                {clip(t.replace(/^Story:\s*/, ""), 18)}
               </Button>
             ))}
           </div>

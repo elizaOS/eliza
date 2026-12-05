@@ -1,0 +1,39 @@
+// spec/console/index.md, "Story: Reach my running agent only from my own console"
+module node {
+  import { connect } from "node:net"
+
+  export interface Answer {
+    readonly status: number
+    readonly headers: Record<string, string>
+    readonly body: string
+  }
+
+  export function socketRequest(socket: string, line: object): Promise<Answer> {
+    return new Promise((done, fail) => {
+      const connection = connect(socket)
+      let pending = ""
+      connection.setEncoding("utf8")
+      connection.once("connect", () => connection.write(`${JSON.stringify(line)}\n`))
+      connection.on("data", (data: string) => {
+        pending += data
+        const end = pending.indexOf("\n")
+        if (end < 0) return
+        connection.end()
+        let frame: { ok?: unknown; result?: { status?: unknown; headers?: Record<string, unknown>; body?: unknown; bodyBase64?: unknown } }
+        try {
+          frame = JSON.parse(pending.slice(0, end))
+        } catch {
+          return done({ status: 502, headers: {}, body: "" })
+        }
+        const result = frame.ok === true ? frame.result : undefined
+        if (result === undefined) return done({ status: 502, headers: {}, body: "" })
+        const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64").toString("utf8") : typeof result.body === "string" ? result.body : ""
+        const headers = Object.fromEntries(Object.entries(result.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type").map(([name, value]) => [name, String(value)]))
+        done({ status: Number(result.status), headers, body })
+      })
+      connection.once("error", fail)
+    })
+  }
+}
+
+export { socketRequest, type Answer } from node

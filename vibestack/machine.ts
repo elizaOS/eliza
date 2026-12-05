@@ -1,14 +1,42 @@
 // What the generated machines of a package share when its program runs: proof that an event was accepted, the
-// receipts filed from one, and who sent an event. Generation copies it into each package's gen/ as _machine.ts
-// (units.ts), which the package's adapters and its own code import from that gen/ alone, so a proof or a sender belongs
-// to the package that made it. Each is a type with a member, private or protected, of a class this module declares and
+// receipts filed from one, who sent an event, the brand of a secret the program holds but cannot read, and that of a
+// value a spec predicate held of. Generation
+// copies it into each package's gen/ as _machine.ts (units.ts), which the package's adapters and its own code import
+// from that gen/ alone, so a proof or a sender belongs to the package that made it. Each is a type with a member, private or protected, of a class this module declares and
 // exports as a type at most, so no other module can write one down, and a copy by a spread does not have it (a proof's
-// is protected, since a declaration file keeps the type of none that is private): a proof comes from `prove`, which
+// and a secret's are protected, since a declaration file keeps the type of none that is private): a proof comes from `prove`, which
 // generated code alone imports; a receipt from `fileReceipt` or `fileDebt`; a sender from `authenticated`, which the
 // host's sign-in alone imports (eslint.ts holds the imports to that). The classes exist only as types, so nothing here
 // adds a field to a state.
 declare class Filed { private readonly filed: true }
 declare class SignedIn { private readonly signedIn: true }
+
+/**
+ * A value of the spec's secret type `Name` (a type named `Secret…`), held as a `Plain` the program cannot read: it is
+ * neither that `Plain` nor compared with one, and no value becomes one but through generated code, which makes it
+ * from what `parseEvent`, `parseState` or a Schema decoded. The spec's `declassify…` functions are the one way out:
+ * what every value has for turning itself into text or a primitive is private here, so `card.toString()` is refused too.
+ */
+declare class Secret<Name extends string, Plain> {
+  protected readonly secret: { readonly name: Name; readonly plain: Plain };
+  private toString(): string;
+  private toLocaleString(): string;
+  private valueOf(): object;
+}
+export type { Secret };
+
+/** What generated code reads a secret as: what it holds. Any other type is itself. */
+export type Plain<T> = T extends Secret<string, infer P> ? P : T;
+
+/** That the spec's predicate `Predicate` (`<module>.valid<Name>`) held of a value. */
+declare class Holds<Predicate extends string> { protected readonly holds: Predicate }
+
+/**
+ * A value of `T` that the spec's predicate `valid<Name>` held of, as `Valid<Name>` of the generated module declares
+ * it: still a `T` to code that wants one, and read-only, a list apart, so that what was checked stays as it was. No
+ * value becomes one but where the generated predicate, a type guard, says yes, or its Schema decoded it.
+ */
+export type Checked<Predicate extends string, T> = (T extends readonly unknown[] ? T : Readonly<T>) & Holds<Predicate>;
 
 /** An event of a machine: a transition's name and what it carries. */
 interface Sent { readonly type: string }
@@ -50,9 +78,16 @@ export type Bare<E extends Sent> = E extends unknown ? ({ readonly type: E["type
 /**
  * An instance of a kind as its spec's Effect adapter exports it, for the kind's lowering in the program to take: the
  * instance; the Schema of the input its spec declares for it (`<Name>Input`), or undefined where it declares none;
- * and, as a type alone, the events of the machine it binds.
+ * as a type alone, the events of the machine it binds; and `fileReceipt` and `fileDebt` of the package that owns the
+ * machine `Spec`, so that a lowering in another package files that package's receipts without its runtime.
  */
-export interface Bound<Instance, Input, Event extends Sent> { readonly instance: Instance; readonly input: Input; readonly event?: Event }
+export interface Bound<Instance, Input, Event extends Sent, Spec extends string = string> {
+  readonly instance: Instance;
+  readonly input: Input;
+  readonly event?: Event;
+  receipt<Effect extends string, E extends Event>(effect: Effect, proof: Accepted<Spec, E>): Receipt<Spec, Effect, E["type"]>;
+  debt<Effect extends string>(effect: Effect): Receipt<Spec, Effect, null>;
+}
 
 const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent }>();
 

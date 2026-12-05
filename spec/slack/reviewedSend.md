@@ -62,3 +62,20 @@ pure def sometimesSlackSent(s: SlackReviewedSend): bool = s.phase == SlackSent
 pure def sometimesSlackUnconfirmed(s: SlackReviewedSend): bool = s.phase == SlackUnconfirmed
 pure def sometimesSlackNotSent(s: SlackReviewedSend): bool = s.phase == SlackNotSent
 ```
+
+### SLACK_SEND_MESSAGE writes a draft and posts nothing
+
+`SLACK_SEND_MESSAGE` is offered in the plugin's own `slack` context and the
+general one, to the owner alone. It trims the text's surrounding whitespace
+and drafts the result as the owner for a channel, a person or a thread of a
+connected workspace. The draft waits for the owner's approval before posting.
+A new draft starts open at its first revision, which this spec does not model
+as a step.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type SlackSendInput = WriteSlackDraft({ text: str, channel: O::MaybeText, person: O::MaybeText, thread: O::MaybeText, workspace: O::MaybeText })
+pure val slackSend: Action = { name: "SLACK_SEND_MESSAGE", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "slack.draft", on: "WriteSlackDraft", resource: "slack.draft", binding: Unmodeled("a draft starts open at its first revision, which the review models from there"), commit: Durable } ] }
+```

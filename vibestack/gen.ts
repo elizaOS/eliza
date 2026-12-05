@@ -9,13 +9,13 @@
 // name is spelled. The rest is in gen/: types.ts (everything decided by a type),
 // print.ts (expressions), classify.ts (which definition is a transition, a guard
 // or a rule), secrecy.ts (where a secret may go), typescript.ts and harness.ts (the two outputs).
-import { admission, subsets } from "./gen/admits.ts";
+import { admission, checks, subsets } from "./gen/admits.ts";
 import { classify, ROLES, SENDER, type ImportedMachine, type Opaque, type Param, type Roles } from "./gen/classify.ts";
 import { harness, HARNESS, type Eval, type Fairness, type WitnessStep } from "./gen/harness.ts";
 import { REFLECTED, type Kind } from "./gen/kinds.ts";
 import { ADAPTER } from "./gen/vibe.ts";
 import { BUILTIN, printer } from "./gen/print.ts";
-import { checkSecrets } from "./gen/secrecy.ts";
+import { checkSecrets, sealing } from "./gen/secrecy.ts";
 import { EMITTED, HELPERS, typescript } from "./gen/typescript.ts";
 import { fail, typeOfIn, typeWalks, type Json } from "./gen/types.ts";
 import path from "node:path";
@@ -68,7 +68,7 @@ export interface Model extends Roles {
  */
 export const kindModel = (name: string, source: string, imports: string[], kind: Kind): Model => ({
   name, source, imports, kind, stateType: undefined, transitions: [], always: [], sometimes: [], steps: [], leadsTo: [], laws: [], opaques: [], sender: undefined, output: undefined,
-  refines: undefined, admits: undefined, subsets: [], fair: new Map(), within: new Map(), evals: [], uncompared: [], render: () => "", proofTypeOfConstant: () => undefined,
+  refines: undefined, admits: undefined, subsets: [], checks: [], fair: new Map(), within: new Map(), evals: [], uncompared: [], render: () => "", proofTypeOfConstant: () => undefined,
   decode: (_type, value) => value, canon: (_type, value) => value, holdsSet: () => false, shape: undefined, outputShape: undefined,
   exports: { types: [], values: [], variants: [], visible: [], samples: [] }, ts: "", harness: "", guardHarness: "", guideNames: [],
 });
@@ -258,7 +258,10 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     if (!known) {
       const t = typeOf(d.id);
       const params: Param[] = d.expr.params.map((p: Json, i: number) => ({ name: bind(p.name), type: t.args[i] }));
-      sigCache.set(d, known = { params, result: t.res });
+      // Quint infers the type of what the body returns, which for `pure def declassifyToX(k: SecretKey): str = k` is the
+      // secret itself: where that and the declared result differ in being secret, the declared one is what it gives.
+      const said: Json | undefined = d.typeAnnotation?.res;
+      sigCache.set(d, known = { params, result: said && types.isSecret(said) !== types.isSecret(t.res) ? said : t.res });
     }
     return known;
   };
@@ -284,12 +287,16 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     if (!params.every((p) => types.isScalar(p.type))) fail(`${at(d.name)}: an opaque function takes only simple values (int, bool, str or a plain variant), which the simulator can tabulate`);
     return { name: d.name, params, result: d.typeAnnotation.res, laws: declared.laws.filter((l) => origin(l.name)?.rule === origin(d.name)?.rule) };
   });
-  // A subset's type takes a name only where the spec and the generated code have left it free.
+  // A subset's type takes a name only where the spec and the generated code have left it free; a check's type is
+  // named by its predicate, so there a name already taken is the spec's to change.
   const free = (n: string) => !TAKEN.has(n) && !GENERATED.test(n) && !localNames.has(n) && !variants.has(n) && !typedefs.some((d) => d.name === n || d.base === n);
+  const found = subsets(funs, vals, variants, sig, free, types).filter((one, at, all) => all.findIndex((other) => other.name === one.name) === at);
   const roles: Roles = {
     ...declared, laws: declared.laws.filter((l) => !opaques.some((o) => o.laws.includes(l))), opaques,
     admits: admission(declared.transitions, declared.sender, funs, vals, variants, types),
-    subsets: subsets(funs, vals, variants, sig, free, types).filter((found, at, all) => all.findIndex((other) => other.name === found.name) === at),
+    subsets: found,
+    checks: checks(funs, sig, types).map((c) => (free(c.name) && !found.some((s) => s.name === c.name) ? c
+      : fail(`${at(c.predicate)}: ${c.predicate} names ${c.name}, the type of the values it holds of, which the spec or the generated code already uses; rename one (SPEC.md, "Checked values")`))),
   };
   checkSecrets({ funs, vals, sig, inferred, where: at, variants }, roles, types);
   const events = roles.transitions.map((t) => t.name);
@@ -333,9 +340,10 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     const helper = (which: string) => local(`${which}_${name}`);
     // A definition from another module is spelled <module>_<name>, however it was imported.
     const ref = (n: string) => (localNames.has(n) ? local(n) : cameFrom.has(n) ? `${cameFrom.get(n)}_${n.split("::").pop()}` : n);
-    const scoped = prefix === "" ? types : prefix === `${name}_` ? proofTypes : typeWalks(typedefs, name, prefix);
-    const print = printer({ types: scoped, inferred, importedConstantType, ref, helper, bind, variants, definitions: new Set([...localNames, ...cameFrom.keys()]), simulatorOnly, proof });
-    return typescript({ header: proof ? bundleHeader : header, typedefs: localTypedefs, vals, funs, sig, typeOf, doc: docs ? doc : () => "", local, source }, roles, scoped, print, helper);
+    const scoped = !proof ? typeWalks(typedefs, name, prefix, true) : prefix === "" ? types : prefix === `${name}_` ? proofTypes : typeWalks(typedefs, name, prefix);
+    const print = printer({ types: scoped, inferred, importedConstantType, ref, helper, bind, variants, definitions: new Set([...localNames, ...cameFrom.keys()]), simulatorOnly, proof,
+      sealing: proof ? undefined : sealing({ funs, vals, sig, inferred, variants }, scoped) });
+    return typescript({ header: proof ? bundleHeader : header, typedefs: localTypedefs, vals, funs, sig, typeOf, doc: docs ? doc : () => "", local, source, module: name }, roles, scoped, print, helper);
   };
   const ts = render("", true, false);
 

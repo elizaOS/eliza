@@ -25,7 +25,7 @@ place of the `.ts` module: `"../gen/index.effect.vibe"`.
 | It exports | Which is |
 |---|---|
 | every type of `gen/<name>.ts` | the same types |
-| `Schemas` | an Effect Schema for each of those types and for `Event`, by the type's name (`Schemas.Order`), typed by it: what the generated parsers accept of such a value, for decoding, encoding and generating one |
+| `Schemas` | an Effect Schema for each of those types and for `Event`, by the type's name (`Schemas.Order`), typed by it: what the generated parsers accept of such a value, for decoding, encoding and generating one. A secret's decodes into its brand and encodes into it, never into what it holds: the way a secret the person typed enters the shell (SPEC.md, "Secrets"). A check's (`Schemas.ValidGeometry`) decodes only what its predicate holds of (SPEC.md, "Checked values") |
 | its constants and functions, under their own names: `initial`, `step`, `enabled`, `parseEvent`, your guards, helpers and rules | the same, declared to throw nothing, so effect code calls them bare: `canPay(order, 5)`. The compiler refuses that call (EK0403) when the function is imported from `gen/<name>.ts` |
 
 and for a state machine, with `[, by]`, `NotASender` and `decodeSender` only
@@ -57,10 +57,18 @@ returns no `Sender`: it reads the one a stored log recorded. Import `Sender`,
 `authenticated`, `fileReceipt` and `fileDebt` from the package's own
 `gen/_machine.ts` by relative path (`../gen/_machine.ts`), never from another
 package's. `vibestack/examples/order/src/sign-in.auth.vibe` is the smallest
-such module. What `send` returns files a receipt:
+such module. A secret the outside world takes
+whole, a key for a header or a signer, leaves the same way through a
+`declassifyTo<Sink>` function of the spec, called only in a module named
+`*.egress.vibe` that hands what it returns straight to that sink
+(SPEC.md, "Secrets"). What `send` returns files a receipt:
 `fileReceipt("<name>", "notice", sent)`, or `fileDebt("<name>", "email")` for
 an effect the spec does not model
 ([SPEC.md, "Proofs, receipts and senders"](../../../SPEC.md#proofs-receipts-and-senders)).
+A driver whose `observeReceipts` returns what the shell filed has `traces`
+compare them with the events the spec accepted, and its `options.receipts`
+names the effects each accepted event of a transition must file
+([SPEC.md, "Receipts in traces"](../../../SPEC.md#receipts-in-traces)).
 
 A shell, `src/app.vibe`, and its test, `test/app.test.vibe`, on the order
 example's spec. `answer` needs a `Machine`, which the caller provides;
@@ -144,6 +152,17 @@ export function route<I extends Endpoint, In, Ev extends { readonly type: string
 ): Route<I, Proof, Undecoded | Refused, Needs>
 ```
 
+A lowering in another package than the instance's, as a framework's that
+plugins use, cannot import the instance's `gen/_machine.ts` (`machine/own`).
+It takes the bound by its shape and the receipts its handlers return as
+what the bound's `receipt` and `debt` return, and files with them, never
+with `fileReceipt` or `fileDebt` of its own package:
+
+```vibe
+type Filed<B> = B extends { receipt(...args: never[]): infer R; debt(...args: never[]): infer D } ? R | D : never
+export function lower<B extends { readonly instance: Action }>(bound: B, handle: (bound: B) => readonly Filed<B>[]): Lowered
+```
+
 Code that serves every instance at once reads `instances` of
 `gen/<name>.ts`, `instances.Endpoint` for the routes, never a list of its own:
 a route the spec gains is then served, and one it loses is not.
@@ -160,7 +179,8 @@ In a package that depends on `react`, `gen/<name>.react.ts` exports, for each
 state machine, `useMachine(runtime)` and `useMachine(runtime, select, equals?)`
 (plus `useMachineSelector(runtime, select, equals?)`) over a `ManagedRuntime`
 that provides `Machine`. `useMachine` returns `{ state, cause, can(event[, by]), send(event[, by]) }`:
-`state` is undefined until the machine has published one (or the selected slice
+`state` is undefined until the machine has published one, and a runtime already
+built gives its Machine's current state on the first render (or the selected slice
 when `select` is given, re-rendering only when `equals` says it changed),
 `cause` is what stopped it (such as a `stored` layer that could not read its
 key), `can` and `send` are cached per runtime (`can` checks `enabled`, and
@@ -204,7 +224,10 @@ instead. `useMachine` never shows a runtime's state before that runtime has
 one: a component handed a runtime nothing readied reads `undefined` until its
 machine gives a state. Readied, nothing under a loading gate unmounts and `can`
 answers from the new state at once, so the app keeps what its components hold
-and focus stays where it was. Send what the page was opened with once, from
+and focus stays where it was. The machine's own state is the new layer's: it
+carries over only as far as that layer keeps it, as `stored` does in the
+browser's storage, and a layer that keeps nothing starts again from `initial`
+on each save. Send what the page was opened with once, from
 the entry on its first runtime, never from an effect that a new runtime runs
 again. A module that failed to evaluate reaches the callback as `undefined`:
 keep the page, since Vite has said why; one that loaded without the layer

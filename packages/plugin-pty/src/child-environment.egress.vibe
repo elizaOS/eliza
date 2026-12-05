@@ -1,0 +1,16 @@
+// spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
+import { declassifyToPtyChildEnvironment } from "../gen/pty__policy.effect.vibe"
+import type { PtyHandle, PtySessionCredentials, PtySpawn } from "./types.vibe"
+
+export function spawnWithCredentials(spawn: PtySpawn, file: string, args: string[], options: Parameters<PtySpawn>[2], credentials: PtySessionCredentials | undefined): PtyHandle {
+  const openai = credentials?.OPENAI_API_KEY
+  const claude = credentials?.CLAUDE_CODE_OAUTH_TOKEN
+  return spawn(file, args, {
+    ...options,
+    env: {
+      ...options.env,
+      ...(openai === undefined ? {} : { OPENAI_API_KEY: declassifyToPtyChildEnvironment(Redacted.value(openai)) }),
+      ...(claude === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: declassifyToPtyChildEnvironment(Redacted.value(claude)) }),
+    },
+  })
+}

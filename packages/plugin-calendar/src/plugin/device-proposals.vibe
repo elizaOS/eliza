@@ -11,7 +11,7 @@ import {
   calendarDayAnswer, calendarProposalAdmitted, changeReadAdmitted, editAsked, formStartAdmitted, namedGrounded, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
   type CalendarView, type EditPrepared, type EditRead, type ProposalReach,
 } from "../../gen/calendar__reviewedReads.effect.vibe"
-import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
+import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, clocksInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
 import { calendarContext } from "./actions.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
@@ -154,7 +154,7 @@ function form(key: FormKey, schema: ActionParameterSchema, type: DeviceOperation
 
 const forms: readonly ProposalForm[] = [
   form("next", object({ type: typed("calendar_read_next") }), "calendar_read_next",
-    "calendar_read_next: next event in 30 local days via phone review; never infer from screen."),
+    "calendar_read_next: shares the next event in 30 local days, only after the owner approves a card; for what is next or coming up use calendar_read_day instead. Never infer from screen."),
   form("createLocal", object({ type: typed("calendar_create_local"), fields: draftSchema }), "calendar_create_local",
     "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. Send end only for a stated end clock, or durationMinutes for an elapsed length. Omit both for the default hour. Any or none may be given: propose at once with no invented details. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
   form("readDay", object({
@@ -162,7 +162,7 @@ const forms: readonly ProposalForm[] = [
     date: daySchema("First phone-local day asked about, YYYY-MM-DD (today if no day was said; a day said without a year is its next occurrence)."),
     days: { type: "integer", minimum: 1, maximum: 31, description: "How many days from date; omit for one day." },
   }, ["type", "date"]), "calendar_read_day",
-    "calendar_read_day (what's on my calendar, agenda or schedule today, tomorrow, on a date or this week; do I have anything on a day): the phone reads its own Calendar for those days at once, with no card, and its answer follows your reply. Say only that you are checking: never say what is or is not on the calendar before the phone answers."),
+    "calendar_read_day (what's on my calendar, agenda or schedule today, tomorrow, on a date or this week; do I have anything on a day; what is next or coming up, from today with days 7): the phone reads its own Calendar for those days at once, with no card, and its answer follows your reply. Say only that you are checking: never say what is or is not on the calendar before the phone answers."),
   form("editLocal", object({ type: typed("calendar_edit_local"), event: askedEventSchema, change: eventChangeSchema }), "calendar_edit_local",
     "calendar_edit_local (move, reschedule, rename or change an event the owner points at by its title and/or its day and time; nothing needs to be selected): the phone finds it on its own Calendar and opens its edit form filled with the change, with no card ({type,event:{title?,date?,time?},change:{time?,date?,durationMinutes?,title?,location?,description?}}, wall clock HH:MM and days YYYY-MM-DD on the phone clock, never UTC instants). 'the 5pm event today' is event {date: today, time: 17:00}; 'the \"test event\"' is event {title}; 'to 6pm' is change {time: 18:00}. The event keeps its day and length unless changed. The owner checks and saves it there: never say it was changed, moved, rescheduled or saved, and never say which event was found before the phone answers."),
   form("create", object({ type: typed("calendar_create"), source: sourceSchema, fields: fieldsSchema }), "calendar_create",
@@ -242,10 +242,19 @@ function groundedFields<Fields extends DraftFields>(fields: Fields, turn: Device
 
 const isRefusal = (value: DraftFields | Refusal): value is Refusal => "kind" in value
 
-function clockHeld(time: string | undefined, text: string): boolean {
-  if (time === undefined) return true
+function clockOf(time: string): { hour: number, minute: number } {
   const [hour = 0, minute = 0] = time.split(":").map(Number)
-  return statedClockCheck(true, true, clockSpelledInWords({ hour, minute }, text), wordsGiveAClock(text)) === "ClockAsSent"
+  return { hour, minute }
+}
+
+function clockHeld(time: string | undefined, text: string): boolean {
+  return time === undefined || statedClockCheck(true, true, clockSpelledInWords(clockOf(time), text), wordsGiveAClock(text)) === "ClockAsSent"
+}
+
+function onlyClockSaid(time: string | undefined, text: string): boolean {
+  if (time === undefined || !clockHeld(time, text)) return false
+  const { hour, minute } = clockOf(time)
+  return clocksInWords(text).every((said) => said.hour === hour && said.minute === minute)
 }
 
 function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Grounding {
@@ -253,7 +262,9 @@ function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Gro
   const { event, change } = operation
   const titled = event.title === undefined || eventNamedInWords(event.title, text) || wordsInWords(event.title, text)
   const byClock: Op<"calendar_edit_local">["event"] = { ...(event.date === undefined ? {} : { date: event.date }), ...(event.time === undefined ? {} : { time: event.time }) }
-  const asked = titled || Object.keys(byClock).length === 0 ? event : byClock
+  const byTitle: Op<"calendar_edit_local">["event"] = { ...(event.title === undefined ? {} : { title: event.title }), ...(event.date === undefined ? {} : { date: event.date }) }
+  const clockUnsaidUnderTitle = event.title !== undefined && titled && !clockHeld(event.time, text) && onlyClockSaid(change.time, text)
+  const asked = clockUnsaidUnderTitle ? byTitle : titled || Object.keys(byClock).length === 0 ? event : byClock
   const named = asked.title === undefined || titled
   const pointed = asked.title !== undefined || asked.date !== undefined || asked.time !== undefined
   const changes = Object.keys(change).length > 0

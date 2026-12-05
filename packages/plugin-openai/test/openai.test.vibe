@@ -6,10 +6,13 @@ import {
   EventType,
   ModelType,
   MODEL_USAGE_RESULT,
+  readSecretSetting,
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
   type JSONSchema,
+  type SecretSettingInput,
+  type SettingInstance,
   type TextStreamResult,
 } from "@elizaos/core"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -127,6 +130,7 @@ function makeRuntime(
 ): IAgentRuntime {
   return {
     getSetting: (key: string) => (key in settings ? settings[key] : MEDIA_REGISTRATION_DEFAULTS[key]),
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     emitEvent: async (event: string, payload: Record<string, unknown>) => {
       events.push({ event, payload })
     },
@@ -155,6 +159,7 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
       "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
     ])
     assert.strictEqual(countedRequest?.max_completion_tokens ?? countedRequest?.max_tokens, 37)
+    assert.deepStrictEqual(server.requests.map((request) => request.headers.authorization), ["Bearer k", "Bearer k"])
     assert.isFalse("includeUsage" in (countedRequest ?? {}))
   } finally {
     await server.stop()
@@ -431,18 +436,18 @@ it('Streaming tool call deltas, tool-message pairing repair, lone surrogate sani
   }
 })
 
-it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema compat, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints")', async () => {
+it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema compat, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for")', async () => {
   assert.strictEqual(shouldEnable({}), false)
   assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "  " }), false)
   assert.strictEqual(shouldEnable({ CEREBRAS_API_KEY: "csk-1" }), true)
   assert.strictEqual(shouldEnable({ EVOLINK_API_KEY: "ev-1" }), true)
 
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k]), () => false),
     "https://api.cerebras.ai/v1",
   )
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
 
@@ -544,6 +549,28 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
       },
     }) as GenerateTextResult
     assert.deepStrictEqual(JSON.parse(unionRes.text), { kind: "ok", n: 7 })
+    assert.strictEqual(srv.requests[0]?.headers.authorization, "Bearer csk-test")
+
+    const vision = await startOpenAiTestServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ choices: [{ message: { content: "Title: Harbor\nDescription: Boats in the harbor." } }] }))
+    })
+    try {
+      const settings = {
+        ELIZA_PROVIDER: "cerebras",
+        CEREBRAS_API_KEY: "csk-test",
+        OPENAI_BASE_URL: srv.endpoint,
+        OPENAI_IMAGE_DESCRIPTION_BASE_URL: vision.endpoint,
+      }
+      const image = "https://example.com/harbor.jpg"
+      await handleImageDescription(makeRuntime(settings), image)
+      const described = await handleImageDescription(makeRuntime({ ...settings, OPENAI_IMAGE_DESCRIPTION_API_KEY: "vision-test" }), image)
+      assert.deepStrictEqual([described, vision.requests.map((request) => request.headers.authorization)], [
+        { title: "Harbor", description: "Boats in the harbor." }, [undefined, "Bearer vision-test"],
+      ])
+    } finally {
+      await vision.stop()
+    }
 
     const metadata: JSONSchema = { type: ["object", "null"], properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false }
     const emptyMeta: JSONSchema = { type: ["object", "null"], additionalProperties: false }
@@ -990,10 +1017,11 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     const customVisionRt = makeRuntime({
       OPENAI_API_KEY: "test-key",
       OPENAI_BASE_URL: srv.endpoint,
+      OPENAI_IMAGE_DESCRIPTION_BASE_URL: `${srv.endpoint}/`,
       OPENAI_IMAGE_DESCRIPTION_MODEL: "custom-vision",
     })
     await handleImageDescription(customVisionRt, "https://example.com/harbor.jpg")
-    assert.strictEqual(srv.requests.at(-1)?.json?.model, "custom-vision")
+    assert.deepStrictEqual([srv.requests.at(-1)?.json?.model, srv.requests.at(-1)?.headers.authorization], ["custom-vision", "Bearer test-key"])
     assert.deepStrictEqual(parseImageDescriptionResponse("A book with title: Dune on its cover."), {
       title: "Image Analysis",
       description: "A book with title: Dune on its cover.",

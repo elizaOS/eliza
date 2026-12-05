@@ -131,9 +131,9 @@ pure def credentialEnded(s: SlackAccounts, team: int, credential: int): SlackAcc
 pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() == 0 and s.credentials > 0
 ```
 
-### Slack's agent actions are offered exactly while a workspace is connected
+### Slack requests explain a missing connection and act only while a workspace is connected
 
-The agent's actions that list, read, search and send Slack messages act,
+The owner can ask for Slack even before connecting it. The actions that list, read, search and send Slack messages act,
 and its note of the connected workspaces exists, only while at least one
 workspace is connected. Signing out of the last workspace, or the end of
 its token, takes that away: an action asked for with no workspace
@@ -142,9 +142,9 @@ to sign in to Slack on the device first, so the owner hears why instead of
 only that it could not be done.
 
 ```quint
-pure def slackActionsOffered(s: SlackAccounts): bool = s.teams.size() > 0
-pure def stepSlackActionsLeaveWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsOffered(after))
-pure def sometimesSlackActionsOffered(s: SlackAccounts): bool = slackActionsOffered(s)
+pure def slackActionsCanAct(s: SlackAccounts): bool = s.teams.size() > 0
+pure def stepSlackActionsStopWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsCanAct(after))
+pure def sometimesSlackActionsCanAct(s: SlackAccounts): bool = slackActionsCanAct(s)
 ```
 
 ### Slack search reports partial coverage when matching rows or message text are missing
@@ -193,4 +193,37 @@ pure def slackSearchWindow(first: int, until: int, now: int): bool =
   first >= 0 and until > first and until <= now and until - first <= 93600000
 pure def slackSearchInWindow(messageMicros: int, first: int, until: int): bool =
   messageMicros >= first * 1000 and messageMicros < until * 1000
+```
+
+### The Slack actions read a connected workspace for the owner
+
+Three actions are offered in the plugin's own `slack` context and the general
+one, to the owner alone, and each changes nothing.
+`SLACK_LIST_CONVERSATIONS` lists the conversations of a workspace, by a
+section where the owner names one; `SLACK_READ_MESSAGES` reads a channel, a
+direct message with a person, or a thread; `SLACK_SEARCH_MESSAGES` searches a
+workspace, within an exact UTC window where both ends are given. Each takes
+how many to read, and the workspace where several are connected.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type SlackSection = All | Unread | Mentions | Channels | Direct
+type MaybeSlackSection = NoSlackSection | SomeSlackSection({ given: SlackSection })
+type SlackListInput = ListSlackConversations({ limit: int, section: MaybeSlackSection, workspace: O::MaybeText })
+type SlackReadInput = ReadSlackMessages({ limit: int, channel: O::MaybeText, person: O::MaybeText, thread: O::MaybeText, workspace: O::MaybeText })
+type SlackSearchInput = SearchSlackMessages({ query: O::MaybeText, startAt: O::MaybeText, endAt: O::MaybeText, limit: int, workspace: O::MaybeText })
+pure val slackList: Action = { name: "SLACK_LIST_CONVERSATIONS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackRead: Action = { name: "SLACK_READ_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackSearch: Action = { name: "SLACK_SEARCH_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them
+
+Which Slack workspaces the owner has connected, with their unread and mention
+counts, are offered to the owner, in the general context and the `slack`
+context, and reach a turn only where the owner alone will hear the reply.
+
+```quint
+pure val slackAccessProvider: Provider = { name: "SLACK_ACCESS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, ownerOnly: true }
 ```

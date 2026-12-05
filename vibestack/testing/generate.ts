@@ -146,7 +146,11 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
     const text = fs.readFileSync(path.join(root, file), "utf8");
     const listed = text.match(/^export const Schemas = \{ (.+) \}$/m);
     const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
-    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))) }] : [];
+    // A check's Schema is that of the type it checks, tested under its own name, and its predicate on decoding, which
+    // values drawn at random seldom pass: none is drawn for it (SPEC.md, "Checked values").
+    const typed = path.join(root, file.replace(/\.effect\.vibe$/, ".ts"));
+    const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => found[1]) : []);
+    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))).filter((name) => !checks.has(name)) }] : [];
   });
   if (!sources.length && !adapters.length) {
     const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };

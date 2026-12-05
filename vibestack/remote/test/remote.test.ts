@@ -140,6 +140,17 @@ describe("snapshot", () => {
     const snap = await snapshot({ worktree: dir, indexFile: path.join(dir, ".git", "vsr.index") }, opts);
     expect(git(dir, "ls-tree", "-r", "--name-only", snap.commit)).toBe("a.txt");
   });
+
+  it("leaves out untracked nested repositories, with commits or none yet, and keeps the files beside them", async () => {
+    const dir = repo({ "a.txt": "a\n" });
+    write(dir, "artifacts/empty/.keep", "");
+    execFileSync("git", ["init", "-q"], { cwd: path.join(dir, "artifacts/empty") });
+    const full = repo({ "inner.txt": "inner\n" });
+    fs.renameSync(full, path.join(dir, "artifacts/full"));
+    write(dir, "artifacts/notes.txt", "notes\n");
+    const snap = await snapshot({ worktree: dir, indexFile: path.join(dir, ".git", "vsr.index") }, opts);
+    expect(git(dir, "ls-tree", "-r", "--name-only", snap.commit).split("\n")).toEqual(["a.txt", "artifacts/notes.txt"]);
+  });
 });
 
 describe("planDelta", () => {
@@ -257,6 +268,8 @@ describe("project", () => {
     expect(requirementsFor(layers, "check").memoryBytes).toBe(24 * 1024 ** 3);
     expect(requirementsFor(layers, "check").lifetime).toMatchObject({ kind: "result", ceilingMs: 180 * 60_000 });
     expect(requirementsFor(layers, "test").memoryBytes).toBe(8 * 1024 ** 3);
+    // Setup serves every command, so it runs under the largest command's limit; a local command's does not count.
+    expect([requirementsFor(layers, "test").setupMemoryBytes, requirementsFor([{ memoryGb: 2, commands: { deploy: { local: true, memoryGb: 64 } } }], null).setupMemoryBytes]).toEqual([24 * 1024 ** 3, 2 * 1024 ** 3]);
     expect(requirementsFor(layers, "test").lifetime).toMatchObject({ kind: "result", ceilingMs: 90 * 60_000 });
     expect(requirementsFor(layers, null).lifetime).toMatchObject({ kind: "result", ceilingMs: 90 * 60_000 });
     expect(requirementsFor([{ timeoutMinutes: 60 }], null).lifetime).toMatchObject({ kind: "result", ceilingMs: 60 * 60_000 });
@@ -304,8 +317,12 @@ describe("project", () => {
     expect(route("pnpm", ["cli", "status"], needs)).toEqual({ where: "remote", argv: ["pnpm", "cli", "status"], script: "cli" });
   });
 
-  it("has vsr answer runs, attach and cancel about this worktree's runs itself, and run anything else on the box", () => {
+  it("has vsr answer status, help, runs, attach and cancel about this worktree's box and runs itself, and run anything else on the box", () => {
     const needs = (script: string | null): Requirements => requirementsFor([], script);
+    expect([[], ["--help"], ["-h"], ["help"], ["status"]].map((args) => route("vsr", args, needs))).toEqual([
+      { where: "runner", command: "help", args: [] }, { where: "runner", command: "help", args: [] }, { where: "runner", command: "help", args: [] },
+      { where: "runner", command: "help", args: [] }, { where: "runner", command: "status", args: [] },
+    ]);
     expect(route("vsr", ["runs"], needs)).toEqual({ where: "runner", command: "runs", args: [] });
     expect(route("vsr", ["attach", "r8k2f1", "--tail", "200"], needs)).toEqual({ where: "runner", command: "attach", args: ["r8k2f1", "--tail", "200"] });
     expect(route("vsr", ["cancel"], needs)).toEqual({ where: "runner", command: "cancel", args: [] });
@@ -722,6 +739,7 @@ describe("run links", () => {
     fs.rmSync(failing);
     await until(() => (told().length === 2 ? true : undefined), "the box to say it keeps itself on again");
     expect(told()).toEqual(["laptop", "self"]);
+    await until(() => run.find("synced"), "the worktree");
     fs.writeFileSync(path.join(worktree, "go"), "");
     await until(() => run.find("exit"), "the exit frame");
     run.send({ t: "bye" }, 2);
@@ -801,7 +819,9 @@ describe("run links", () => {
     const refs = () => git(bare, "for-each-ref", "--format=%(refname)", "refs/vs/").split("\n").map((ref) => ref.split("/")[2]);
     expect(onBox(home, "adopt", "bx-a", "k")).toEqual({ from: null, removed: [] });
 
-    const first = await startRun(home, "img-1", request);
+    const first = await startRun(home, "img-1", request, false);
+    await until(() => first.lines.find(isAck), "the box's ack");
+    first.send({ t: "ack", n: 0 });
     await until(() => (fs.existsSync(path.join(worktree, ".spec-cache", entry)) ? true : undefined), "the check to write its result");
     expect(seal("k")).toEqual({ facts: null, busy: 1 });
     fs.writeFileSync(path.join(worktree, "go"), "");
@@ -1061,7 +1081,7 @@ describe("run links", () => {
     state = advance({ "pnpm-lock.yaml": "bad\n" });
     const failed = await next("setup-10", [install, says("B")], "P2", ["A bad"]);
     expect(failed.record).toMatchObject({ outcome: "failed", exitCode: 1 });
-    expect(failed.err).toContain("[remote] setup failed with exit 1");
+    expect(failed.err).toContain(`[remote] setup failed with exit 1: \`${install}\``);
     state = advance({ "pnpm-lock.yaml": "v2\n" });
     await next("setup-11", [install, says("B")], "P2", ["A v2", "B", "S"]);
 
@@ -1073,15 +1093,31 @@ describe("run links", () => {
     expect((await next("setup-13", [install, says("B"), tools], doctor, ["T", "D"])).record).toMatchObject({ outcome: "exited", exitCode: 0 });
     expect(fs.existsSync(path.join(worktree, "tools-installed"))).toBe(true);
     const unprovisioned = await next("setup-14", [install, says("B"), tools], "exit 7", []);
-    expect([unprovisioned.record?.exitCode, unprovisioned.err]).toEqual([7, expect.stringContaining("[remote] provision failed with exit 7")]);
+    expect([unprovisioned.record?.exitCode, unprovisioned.err]).toEqual([7, expect.stringContaining("[remote] provision failed with exit 7: `exit 7`")]);
     const unstarted = await next("setup-15", [install, says("B"), tools], doctor, [], ["exit 9"]);
-    expect([unstarted.record?.exitCode, unstarted.err]).toEqual([9, expect.stringContaining("[remote] start failed with exit 9")]);
+    expect([unstarted.record?.exitCode, unstarted.err]).toEqual([9, expect.stringContaining("[remote] start failed with exit 9: `exit 9`")]);
 
     const dafny = `mkdir -p "\${XDG_CACHE_HOME:-$HOME/.cache}/vibestack/dafny/4.11" && ${says("D")}`;
     await next("setup-16", [install, says("B"), tools], dafny, ["D"]);
     fs.rmSync(path.join(home, ".cache"), { recursive: true, force: true });
     anotherBoot();
     expect((await next("setup-17", [install, says("B"), tools], dafny, ["S"])).phases).toEqual(["provision: up to date", `start: ${says("S")}`]);
+
+    // A step that only installs packages runs again when what it installs changes, not on every edit of a setup input.
+    const nodeBin = path.join(home, ".vibestack", `node-${process.versions.node}`, "bin");
+    write(nodeBin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
+    fs.chmodSync(path.join(nodeBin, "pnpm"), 0o755);
+    fs.symlinkSync(process.execPath, path.join(nodeBin, "node"));
+    const pnpmInstall = "pnpm --dir . install --frozen-lockfile";
+    await next("setup-18", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B"]);
+    state = advance({ "src/a.ts": "3\n" });
+    await next("setup-19", [pnpmInstall, says("B")], dafny, ["B"]);
+    state = advance({ "pnpm-lock.yaml": "v3\n" });
+    await next("setup-20", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B", "D"]);
+    // With no step after it to answer for the other inputs, the install itself does.
+    await next("setup-21", [pnpmInstall], dafny, ["I --dir . install --frozen-lockfile"]);
+    state = advance({ "src/a.ts": "4\n" });
+    await next("setup-22", [pnpmInstall], dafny, ["I --dir . install --frozen-lockfile"]);
   }, 900_000);
 
   it("waits for boat to finish restoring a resumed box's disk before it touches the repository or the worktree, and asks on every run, as a resume can keep the boot, once with whether the box is shutting down", async () => {
@@ -1089,7 +1125,7 @@ describe("run links", () => {
     const tools = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-boat-"));
     dirs.push(tools);
     const restoring = '{"sandbox":{"hydrated":false,"hydration":{"percent":43.5,"phase":"hydrating"}}}';
-    write(tools, "boat", `#!/bin/sh\necho "$*" >> "$HOME/boat-calls"\n[ "$1" = info ] || exit 0\nif [ -f "$HOME/restored" ]; then echo '{"sandbox":{"hydrated":true,"hydration":null}}'; else echo '${restoring}'; fi\n`);
+    write(tools, "boat", `#!/bin/sh\necho "$*" >> "$HOME/boat-calls"\n[ "$1" = info ] || exit 0\nn=$(cat "$HOME/unanswered" 2>/dev/null || echo 0); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$HOME/unanswered"; exit 1; fi\nif [ -f "$HOME/restored" ]; then echo '{"sandbox":{"hydrated":true,"hydration":null}}'; else echo '${restoring}'; fi\n`);
     fs.chmodSync(path.join(tools, "boat"), 0o755);
     const env = { PATH: `${tools}:${process.env.PATH}` };
     const stayOn = { argv: ["boat", "extend", "self"], everyMs: 60_000, idleMs: 60_000 };
@@ -1104,11 +1140,12 @@ describe("run links", () => {
     await run.closed;
     expect(text(run.frames())).toBe("ran\n");
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the owner to exit");
-    // A resume can keep the boot while boat copies the disk in again: the next run asks too, and waits again.
+    // A resume can keep the boot while boat copies the disk in again: the next run asks too, and waits again, even when boat, asked by several runs at once, leaves its first questions unanswered.
     fs.rmSync(path.join(home, "restored"));
+    fs.writeFileSync(path.join(home, "unanswered"), "2");
     const again = await startRun(home, "restore-2", { ...request, stayOn, argv: ["sh", "-c", "echo again"], job: jobKey("b") }, true, env);
     await until(() => (text(again.frames(), "err").includes("[remote] the box's disk is still restoring (43%); waiting for it") ? true : undefined), "the box to say its disk is restoring again");
-    expect(again.find("synced")).toBeUndefined();
+    expect([again.find("synced"), fs.readFileSync(path.join(home, "unanswered"), "utf8").trim()]).toEqual([undefined, "0"]);
     fs.writeFileSync(path.join(home, "restored"), "");
     await until(() => again.find("exit"), "the second exit frame");
     again.send({ t: "bye" }, 2);
@@ -1127,14 +1164,14 @@ describe("run links", () => {
 
   it.skipIf(!hasXz)("installs the Node a project pins beside the box's, hands commands the depot's stores, and leaves an install command to install", async () => {
     const turbo = JSON.stringify({ remoteCache: { apiUrl: "https://cache.example" } });
-    const { home, request, advance } = boxFor("true", [], { "a.txt": "a\n", "package.json": "{}\n", "pnpm-lock.yaml": "v1\n", "tools/vibestack/turbo.json": turbo });
+    const { home, request, advance } = boxFor("true", [], { "a.txt": "a\n", ".gitignore": ".turbo/\n", "package.json": "{}\n", "pnpm-lock.yaml": "v1\n", "tools/vibestack/turbo.json": turbo });
     write(home, ".config/vibestack/turbo-cache.json", JSON.stringify({ apiUrl: "https://cache.example", writeToken: "write", boxToken: "box" }));
     const env = { PATH: `${fakeToolchain()}:${process.env.PATH}` };
     const log = path.join(home, "log");
     const says = (word: string) => `echo ${word} >> ${log}`;
     const needs: Requirements = { ...request.needs, node: FAKE_NODE, setup: [says("A")], provision: [says("P")], start: [says("S")] };
     const install = { ...request, needs, argv: ["pnpm", "install"] };
-    const shows = "node -v; echo $npm_config_store_dir; echo $TURBO_CACHE_DIR; echo $XDG_CACHE_HOME; echo $TURBO_API $TURBO_TOKEN";
+    const shows = "node -v; echo $npm_config_store_dir; echo ${TURBO_CACHE_DIR:-unset} $(readlink .turbo/cache); echo $XDG_CACHE_HOME; echo $TURBO_API $TURBO_TOKEN";
 
     expect((await finish(home, "node-1", install, env)).record).toMatchObject({ exitCode: 0 });
     expect([lines(log), lines(path.join(home, "pnpm-calls")), lines(path.join(home, "curl-calls"))]).toEqual([[], ["-v", "install"], ["none"]]);
@@ -1142,7 +1179,7 @@ describe("run links", () => {
     expect(lines(log)).toEqual(["A"]);
     const shown = await finish(home, "node-3", { ...request, needs, argv: ["sh", "-c", shows] }, env);
     const depot = path.join(home, ".vibestack-depot");
-    expect(shown.out.split("\n")).toEqual([`v${FAKE_NODE}`, path.join(depot, "pnpm-store"), path.join(depot, "turbo", "r"), path.join(depot, "cache"), "https://cache.example box", ""]);
+    expect(shown.out.split("\n")).toEqual([`v${FAKE_NODE}`, path.join(depot, "pnpm-store"), `unset ${path.join(depot, "turbo", "r")}`, path.join(depot, "cache"), "https://cache.example box", ""]);
     expect(lines(log)).toEqual(["A", "P", "S"]);
     const state = advance({ "pnpm-lock.yaml": "v2\n" });
     await finish(home, "node-4", { ...install, state }, env);
@@ -1263,7 +1300,7 @@ describe("run links", () => {
     const startCli = (args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = dir) => {
       const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "cli.ts"), ...args], {
         cwd, stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", PATH: `${path.join(laptop, "bin")}:${process.env.PATH}`, ...env },
+        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", VIBESTACK_REMOTE_SIDE: undefined, PATH: `${path.join(laptop, "bin")}:${process.env.PATH}`, ...env },
       });
       const said = { out: "", err: "" };
       child.stdout.on("data", (chunk: Buffer) => { said.out += chunk.toString(); });
@@ -1282,6 +1319,7 @@ describe("run links", () => {
   function laptopFor(files: Record<string, string>, { remote = {}, prepared = true, control = "", before = "", boxEnv = "" }: { remote?: Record<string, unknown>; prepared?: boolean; control?: string; before?: string; boxEnv?: string } = {}) {
     const { laptop, home, dir, startCli } = laptopFixture({ files, remote, prepared });
     write(laptop, "bin/ssh", `#!/bin/sh
+unset BOAT_ID
 BOX="${home}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -1531,6 +1569,8 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     const unpushed = { state: git(dir, "rev-parse", "HEAD"), tree: git(dir, "rev-parse", "HEAD^{tree}") };
     const first = await startRun(home, "need-1", { ...request, ...unpushed, job: jobKey("d1") });
     await until(() => first.find("need"), "the box to ask for the files");
+    // The box answers each ack the client sends: a second ack from it means it has heard the client confirm the run.
+    await until(() => (first.lines.filter(isAck).length >= 2 ? true : undefined), "the box to hear the client confirm the run");
     first.child.kill("SIGKILL");
     await first.closed;
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the box to drop the job", 60_000);
@@ -1671,6 +1711,13 @@ cd "${home}" && HOME="${home}" exec sh -c "$*"
 
     const none = await vsr(["pull", "coverage/**"]);
     expect({ code: none.code, err: none.err }).toEqual({ code: 1, err: expect.stringContaining("nothing on the box matches coverage/** among the files it keeps for this worktree") });
+
+    // Other worktrees of the repository hold hundreds of commits the box never saw: a fetch still agrees with it at once
+    // on what it holds, instead of offering every one of them first.
+    execFileSync("sh", ["-c", "git checkout -q -b elsewhere && for i in $(seq 300); do git commit -q --allow-empty -m \"elsewhere $i\"; done && git checkout -q -"], { cwd: dir });
+    await vsr(["sh", "-c", "echo latest > gen/traces/v.json"]);
+    expect((await vsr(["pull", "gen/traces/v.json"], { GIT_TRACE_PACKET: path.join(laptop, "packets") })).code).toBe(0);
+    expect(read(laptop, "packets").split("\n").filter((line) => / have [0-9a-f]{40}/.test(line)).length).toBeLessThan(40);
   }, 300_000);
 
   it("answers runs and cancel from what this machine knows when the worktree has no sandbox or a stopped one, resumes one only to attach, and never creates one", async () => {
@@ -1718,7 +1765,7 @@ esac
 
     const refused = await vsr(["sh", "-c", "echo ran"]);
     expect({ code: refused.code, out: refused.out }).toEqual({ code: EXIT_UNAVAILABLE, out: "" });
-    expect(refused.err).toMatch(/not uploading 5\d MB of this repository's history that the box lacks, and nothing has run\. This repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
+    expect(refused.err).toMatch(/not uploading 5\d MB to the box, and nothing has run: 5\d MB of history the box lacks, and this repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the refused job to be dropped");
     expect(fs.existsSync(path.join(home, "vs"))).toBe(false);
 
@@ -1729,6 +1776,13 @@ esac
     const again = await vsr(["sh", "-c", "echo ran"]);
     expect({ code: again.code, out: again.out, refused: /not uploading 5\d MB/.test(again.err) }).toEqual({ code: EXIT_UNAVAILABLE, out: "", refused: true });
     expect(await vsr(["sh", "-c", "echo ran"], { VSR_UPLOAD_HISTORY: "1" })).toMatchObject({ code: 0, out: "ran\n" });
+
+    // Untracked build output is not history: the refusal says where it is and that .gitignore is the remedy.
+    fs.mkdirSync(path.join(dir, "artifacts"));
+    for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, "artifacts", name), randomBytes(26 * 1024 * 1024));
+    const untracked = await vsr(["sh", "-c", "echo ran"]);
+    expect({ code: untracked.code, out: untracked.out }).toEqual({ code: EXIT_UNAVAILABLE, out: "" });
+    expect(untracked.err).toMatch(/not uploading \d+ MB to the box, and nothing has run: \d+ MB of this worktree's untracked files, most under artifacts\/: ignore build outputs in \.gitignore\./);
   }, 300_000);
 
   it("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched, and has the box fetch what origin gained since", async () => {
@@ -2303,7 +2357,10 @@ describe("images", () => {
     const laptop = fs.mkdtempSync("/tmp/vsl-");
     const home = fs.mkdtempSync("/tmp/vsb-");
     dirs.push(laptop, home);
-    const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], provision: [], node: process.versions.node } }) });
+    const made = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], provision: [], node: process.versions.node } }) });
+    const dir = `${made}.My_App.JS`;
+    fs.renameSync(made, dir);
+    dirs.push(dir);
     write(dir, ".git/vibestack-remote.json", "{}");
     const config = path.join(laptop, ".config", "vibestack", "remote.json");
     write(laptop, ".config/vibestack/remote.json", JSON.stringify({ defaultProvider: "boat", providers: { boat: { kind: "boat" } }, homeFiles: [] }));
@@ -2350,6 +2407,7 @@ case "$1" in
     echo "{\\"sandbox\\":{\\"id\\":\\"$2\\",\\"state\\":\\"running\\",\\"type\\":\\"large\\",\\"ip\\":\\"127.0.0.1\\"}}" ;;
   snapshot)
     if [ "$2" = rm ]; then rm -f "$state/snaps/$3.tar" "$state/snaps/$3.depot"
+    elif ! printf '%s' "$3" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then echo '{"error":"Snapshot names are 1-63 lowercase letters, digits, or dashes, starting with a letter or digit."}'; exit 1
     else tar -cf "$state/snaps/$3.depot" -C "${depot}" . && { tar -cf "$state/snaps/$3.tar" -C "${home}" . 2>/dev/null || true; } && touch "$state/snaps/$3.pending"
     fi ;;
   snapshots)
@@ -2367,7 +2425,7 @@ esac
     const client = async (cwd: string, command: string) => {
       const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "cli.ts"), "exec", "vsr", "sh", "-c", command], {
         cwd, stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", PATH: `${path.join(laptop, "bin")}:${process.env.PATH}` },
+        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", VIBESTACK_REMOTE_SIDE: undefined, PATH: `${path.join(laptop, "bin")}:${process.env.PATH}` },
       });
       let out = "", err = "";
       child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });

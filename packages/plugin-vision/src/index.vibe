@@ -1,6 +1,7 @@
-// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"
-import { ModelType, resolveCanonicalOwnerId, validateUuid, type Action, type IAgentRuntime, type Memory, type Plugin, type Service } from "@elizaos/core"
-import { Machine, machine, releaseVisionImage, sourceAllowed, type CapturePurpose, type CaptureSource, type VisionMode } from "../gen/vision.effect.vibe"
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+import { defineAction, ModelType, resolveCanonicalOwnerId, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused, type Service } from "@elizaos/core"
+import type { MaybeFlag, MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { Machine, machine, Rejected, releaseVisionImage, sourceAllowed, visionAction as visionInstance, type CapturePurpose, type CaptureSource, type VisionMode } from "../gen/vision.effect.vibe"
 
 module node {
   import { execFile } from "node:child_process"
@@ -128,39 +129,41 @@ export effect function observeVision(runtime: IAgentRuntime, source: CaptureSour
   }
 }
 
-function parameter(options: unknown, key: string): unknown {
-  if (typeof options !== "object" || options === null) return undefined
-  const params = "parameters" in options ? options.parameters : options
-  return typeof params === "object" && params !== null ? Object.getOwnPropertyDescriptor(params, key)?.value : undefined
-}
-
 function owner(runtime: IAgentRuntime, message: Memory): boolean {
   const configured = validateUuid(resolveCanonicalOwnerId(runtime))
   return configured !== null && configured === message.entityId
 }
 
-export const visionAction: Action = {
-  name: "VISION",
+type Observed = Handled<readonly []> | Refused
+
+effect function observed(runtime: IAgentRuntime, message: Memory, source: CaptureSource, purpose: CapturePurpose, includeImage: MaybeFlag, prompt: MaybeText): Observed!! {
+  if (!owner(runtime, message)) return { refused: "Only the device owner may request visual capture." }
+  const seen = observeVision(runtime, source, purpose, includeImage.tag === "SomeFlag" && includeImage.given, prompt.tag === "SomeText" ? prompt.given : "")
+  return map(seen, (result): Observed => ({ text: result.text || (purpose === "CameraStill" ? "Camera capture completed." : "The source showed no readable text."), data: result, filed: [] })) catch (error) => match (error) {
+    when VisionRefused: ({ refused: error.reason } as Observed);
+    when Rejected: ({ refused: "The device's vision state refused this capture." } as Observed);
+  }
+}
+
+const noFlag: MaybeFlag = { tag: "NoFlag" }
+const noText: MaybeText = { tag: "NoText" }
+
+export const visionAction = defineAction(visionInstance, {
   similes: ["GET_SCREEN", "DESCRIBE_SCENE"],
   description: "Capture an authorized device camera still, describe a scene, or read a screen as OCR text and coordinates.",
-  parameters: [
-    { name: "subaction", description: "Vision operation.", required: true, schema: { type: "string", enum: ["capture", "get_screen", "describe"] } },
-    { name: "source", description: "The source to describe.", schema: { type: "string", enum: ["camera", "screen"] } },
-    { name: "includeImage", description: "Include a screen image in the result.", schema: { type: "boolean" } },
-    { name: "prompt", description: "What to describe about the scene.", schema: { type: "string" } },
-  ],
+  describe: {
+    action: "Vision operation.",
+    source: "The source to describe.",
+    includeImage: "Include a screen image in the result.",
+    prompt: "What to describe about the scene.",
+  },
   validate: (runtime, message) => Promise.resolve(owner(runtime, message)),
-  handler: (runtime, message, _state, options) => runPromise(effect {
-    if (!owner(runtime, message)) throw new VisionRefused({ reason: "Only the device owner may request visual capture." })
-    const requested = parameter(options, "subaction")
-    if (requested !== "capture" && requested !== "get_screen" && requested !== "describe") throw new VisionRefused({ reason: "Select camera capture, screen read, or scene description." })
-    const purpose = requested === "capture" ? "CameraStill" : requested === "get_screen" ? "ReadControls" : "DescribeScene"
-    const source = requested === "get_screen" || (requested === "describe" && parameter(options, "source") === "screen") ? "ScreenSource" : "CameraSource"
-    const prompt = parameter(options, "prompt")
-    const result = try observeVision(runtime, source, purpose, parameter(options, "includeImage") === true, typeof prompt === "string" ? prompt : "")
-    return { success: true, text: result.text || (purpose === "CameraStill" ? "Camera capture completed." : "The source showed no readable text."), data: result }
-  }),
-}
+  handle: {
+    Capture: (_, { runtime, message }) => runPromise(observed(runtime, message, "CameraSource", "CameraStill", noFlag, noText)),
+    GetScreen: (read, { runtime, message }) => runPromise(observed(runtime, message, "ScreenSource", "ReadControls", read.includeImage, noText)),
+    Describe: (scene, { runtime, message }) => runPromise(observed(runtime, message, scene.source.tag === "SomeView" && scene.source.given === "Screen" ? "ScreenSource" : "CameraSource", "DescribeScene", scene.includeImage, scene.prompt)),
+  },
+})
 
 export const plugin: Plugin = {
   name: "@elizaos/plugin-vision",

@@ -6,7 +6,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 import { withTracesTools } from "./cache.ts";
-import { canonical, compareObservation, departure, planModel, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
+import { canonical, compareObservation, departure, planModel, receiptProblem, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
 import type { Model } from "./gen.ts";
 import { heading, type Spec } from "./parse.ts";
 import { exec, startGroup } from "./run.ts";
@@ -82,7 +82,7 @@ export function writeConformance(model: Model, write: (name: string, text: strin
     `type State = typeof oracle.initial;`,
     `type Event = Parameters<typeof oracle.step>[1];`,
     `export type Driver<V = State> = Reaching<Event, V>;`,
-    `export type Options<V = State> = Choosing<State, V>;`,
+    `export type Options<V = State> = Choosing<State, V, Event>;`,
     "",
   ].join("\n"));
 }
@@ -99,7 +99,7 @@ function driver(root: string, command: string) {
   child.stdin.on("error", () => {});
   const lines = readline.createInterface({ input: child.stdout });
   const answers = lines[Symbol.asyncIterator]();
-  const ask = async (request: Line): Promise<Pick<Line, "state" | "out">> => {
+  const ask = async (request: Line): Promise<Pick<Line, "state" | "out" | "receipts">> => {
     if (launchError) throw launchError;
     child.stdin.write(`${JSON.stringify(request)}\n`);
     let timer: NodeJS.Timeout | undefined;
@@ -109,8 +109,8 @@ function driver(root: string, command: string) {
     if (!answer || answer.done) return fail((launchError as Error | undefined)?.message ?? (answer ? "the driver ended without an answer" : `the driver did not answer within ${ANSWER_WITHIN / 1000} seconds`));
     let value: any;
     try { value = JSON.parse(answer.value); } catch { return fail("the driver did not answer with JSON"); }
-    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "state") || Object.keys(value).some((key) => key !== "state" && key !== "out"))
-      return fail("the driver must answer with {state: ..., out?: ...}");
+    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "state") || Object.keys(value).some((key) => !["state", "out", "receipts"].includes(key)))
+      return fail("the driver must answer with {state: ..., out?: ..., receipts?: ...}");
     return value;
   };
   return { ask, end: async () => { lines.close(); await stop(); } };
@@ -178,6 +178,8 @@ async function drive(root: string, machine: Machine, command: string): Promise<s
             return `trace ${n + 1}, line ${lines.length}: emitted effects differ from the spec\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
           }
         }
+        const filed = Object.hasOwn(line, "receipts") && receiptProblem(domain, found, applied.event, applied.allowed, line.receipts);
+        if (filed) return `trace ${n + 1}, line ${lines.length}: ${filed}\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
         const problem = compareObservation(domain, found, current, line.state);
         if (problem) return `trace ${n + 1}, line ${lines.length}: ${problem}\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
       };

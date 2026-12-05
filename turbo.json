@@ -8,18 +8,6 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
-    "vibestack/*.ts",
-    "vibestack/gen/**",
-    "vibestack/proof/**",
-    "vibestack/std/**",
-    "vibestack/testing/**",
-    "vibestack/stories/**",
-    "vibestack/design/**",
-    "!vibestack/**/{node_modules,.cache}/**",
-    "!vibestack/selftest.ts",
-    "!vibestack/remote-cache.ts",
-    "!vibestack/proof/lib.dfy",
-    "!vibestack/{testing,stories,design}/test/**",
     ".cache/toolchain.json"
   ],
   "tasks": {
@@ -32,6 +20,11 @@
     "@repo/ui#gen": {
       "dependsOn": [
         "//#gen"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/stories/**",
+        "!$TURBO_ROOT$/vibestack/stories/test/**"
       ],
       "outputs": [
         "generated/**"
@@ -81,6 +74,11 @@
         "//#gen",
         "^build"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**"
+      ],
       "outputs": [
         ".cache/test-result-*.json"
       ],
@@ -94,8 +92,17 @@
         "//#gen",
         "^build"
       ],
-      "cache": false,
-      "passThroughEnv": [
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**",
+        "!.cache/jvm/**",
+        "!android/**/build/**"
+      ],
+      "outputs": [
+        ".cache/test-result-*.json"
+      ],
+      "env": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
         "CI",
@@ -108,6 +115,11 @@
         "gen",
         "//#gen",
         "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**"
       ],
       "outputs": [],
       "env": [
@@ -170,7 +182,14 @@
         "apps/*/spec/**",
         "packages/*/package.json",
         "packages/*/spec/**",
-        "package.json"
+        "package.json",
+        "vibestack/gen/**",
+        "vibestack/std/**",
+        "vibestack/parse.ts",
+        "vibestack/scan.ts",
+        "vibestack/units.ts",
+        "vibestack/kinds.ts",
+        "vibestack/config.ts"
       ],
       "outputs": [
         "gen/**",
@@ -264,6 +283,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "LICENSE",
@@ -296,6 +317,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "LICENSE",
@@ -329,6 +352,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "LICENSE",
@@ -365,6 +390,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "README.md",
@@ -385,6 +412,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "!.claude/worktrees/**",
+        "!.muse/worktrees/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**"
       ],
@@ -746,7 +774,8 @@
         "@elizaos/plugin-wallet#typecheck",
         "@elizaos/plugin-wallet-client#typecheck",
         "@elizaos/plugin-web-search#typecheck",
-        "@elizaos/plugin-x#typecheck"
+        "@elizaos/plugin-x#typecheck",
+        "@repo/console#typecheck"
       ],
       "inputs": [
         "apps/**",
@@ -769,6 +798,7 @@
       "inputs": [
         "**/*.css",
         "!.claude/**",
+        "!.muse/worktrees/**",
         "!packages/os/android/**/build/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
@@ -806,7 +836,76 @@
       ],
       "outputs": []
     },
+    "//#analyze:knip": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "apps/**",
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{apps,packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "tsconfig.json",
+        "alchemy.run.ts",
+        "knip.config.js",
+        "*.config.ts"
+      ],
+      "outputs": []
+    },
+    "//#analyze:madge": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        "tsconfig.json",
+        ".madgerc"
+      ],
+      "outputs": []
+    },
+    "//#analyze:jscpd": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "apps/**",
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{apps,packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        ".jscpd.json"
+      ],
+      "outputs": []
+    },
     "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "@repo/console#dev": {
+      "dependsOn": ["//#gen"],
       "cache": false,
       "persistent": true
     },
@@ -902,6 +1001,11 @@
     "@repo/design-system#build": {
       "dependsOn": [
         "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/design/**",
+        "!$TURBO_ROOT$/vibestack/design/test/**"
       ],
       "outputs": [
         "generated/**",

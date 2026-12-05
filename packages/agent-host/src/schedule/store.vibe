@@ -19,6 +19,7 @@ module node {
   import { withinTransaction, type Sql } from "../storage/transaction.vibe"
   import { maxRunHistory, parseState as parseTrigger, type RunSource, type RunStatus, type Trigger } from "../../gen/agent__schedule__triggers.ts"
   import { parseState as parseTask, type ScheduledTask } from "../../gen/agent__schedule__scheduledTasks.ts"
+  import { Schemas } from "../../gen/agent__schedule__triggers.effect.vibe"
 
   export interface TriggerDetails {
     readonly displayName: string
@@ -90,8 +91,8 @@ module node {
   })
   const Run = Schema.Struct({
     startedAt: Schema.Number, finishedAt: Schema.Number,
-    status: Schema.Literals(["RunSuccess", "RunError", "RunSkipped"]),
-    source: Schema.Literals(["RunNow", "Scheduled", "FromEvent"]),
+    status: Schemas.RunStatus,
+    source: Schemas.RunSource,
     error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
   })
   const TaskDetails = Schema.Struct({

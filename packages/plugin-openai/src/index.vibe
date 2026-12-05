@@ -23,19 +23,18 @@ import {
 } from "./audio.vibe"
 import {
   buildPluginConfig,
+  openAiSettings,
   DEFAULT_CEREBRAS_TEXT_MODEL,
   DEFAULT_EVOLINK_TEXT_MODEL,
   DEFAULT_OPENAI_LARGE_MODEL,
   DEFAULT_OPENAI_SMALL_MODEL,
   getActionPlannerModel,
   getApiKey,
-  getAuthHeader,
   getBaseURL,
   getEmbeddingApiKey,
   getEmbeddingBaseURL,
   getEmbeddingModel,
   getImageDescriptionApiKey,
-  getImageDescriptionAuthHeader,
   getImageDescriptionBaseURL,
   getImageDescriptionModel,
   getImageModel,
@@ -56,6 +55,7 @@ import {
   getTTSModel,
   getTTSVoice,
   getUsageProvider,
+  hasCerebrasKey,
   hasNonEmptySetting,
   isCerebrasMode,
   isEvoLinkMode,
@@ -135,7 +135,7 @@ import {
   type BpeEncoder,
   type SupportedTiktokenEncoding,
 } from "./tokenizer.vibe"
-import { preconnectProvider } from "./transport.vibe"
+import { cerebrasChatCompletion, preconnectProvider } from "./transport.vibe"
 
 const PLUGIN_NAME = "@elizaos/plugin-openai"
 
@@ -303,6 +303,7 @@ export const plugin: Plugin = {
     shouldEnable: (env) => shouldEnable(env),
   },
   config: buildPluginConfig(),
+  settings: openAiSettings,
   events: {
     [EventType.MESSAGE_RECEIVED]: [async ({ runtime }) => { preconnectProvider(runtime) }],
     [EventType.VOICE_MESSAGE_RECEIVED]: [async ({ runtime }) => { preconnectProvider(runtime) }],
@@ -334,6 +335,7 @@ export default plugin
 
 export {
   CEREBRAS_SCHEMA_UNBOUNDED,
+  cerebrasChatCompletion,
   cerebrasReasoningContent,
   createStructuredOutputProgressTracker,
   DEFAULT_CEREBRAS_TEXT_MODEL,
@@ -346,7 +348,6 @@ export {
   factorResponseSchema,
   getActionPlannerModel,
   getApiKey,
-  getAuthHeader,
   getBaseURL,
   getEmbeddingApiKey,
   getEmbeddingBaseURL,
@@ -354,7 +355,6 @@ export {
   getExtensionForMimeType,
   getFilenameForMimeType,
   getImageDescriptionApiKey,
-  getImageDescriptionAuthHeader,
   getImageDescriptionBaseURL,
   getImageDescriptionModel,
   getImageModel,
@@ -392,6 +392,7 @@ export {
   handleTokenizerDecode,
   handleTokenizerEncode,
   handleTranscription,
+  hasCerebrasKey,
   isCerebrasMode,
   isCerebrasReasoningPart,
   isCerebrasSchemaUnbounded,

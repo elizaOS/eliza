@@ -2,14 +2,13 @@
 import type { AgentModule, AgentPlugin, ModuleFactory } from "@elizaos/agent-host"
 import { walletPaths, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import type { IAgentRuntime } from "@elizaos/core"
-import { walletAction, walletProvider } from "./agent.vibe"
+import { walletAgentAction, walletProvider } from "./agent.vibe"
 import { storageKeyBytes } from "./keystore.vibe"
 import { walletRoutes } from "./routes.vibe"
 import { openWallet, type Wallet, type WalletHost } from "./wallet.vibe"
 
 export const walletModuleName = "@elizaos/plugin-wallet"
 
-export { walletActionName } from "./agent.vibe"
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
 export { WalletRefused, WalletUnreachable, openWallet, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput } from "./wallet.vibe"
 
@@ -29,7 +28,7 @@ export function walletPlugin(wallet: Wallet, ownerId: string): AgentPlugin {
     name: walletModuleName,
     description,
     contexts: ["wallet"],
-    actions: [walletAction(wallet, ownerId)],
+    actions: [walletAgentAction(wallet, ownerId)],
     providers: [walletProvider(wallet, ownerId)],
     routes: walletRoutes(wallet),
   }

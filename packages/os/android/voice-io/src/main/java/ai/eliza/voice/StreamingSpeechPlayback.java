@@ -120,13 +120,10 @@ public final class StreamingSpeechPlayback {
     }
   }
 
-  public boolean audible() {
-    long frame = audibleFrame;
-    if (frame < 0 || stopped) return false;
+  public boolean replying() {
+    if (audibleFrame < 0 || stopped) return false;
     synchronized (lock) {
-      if (output == null || terminal) return false;
-      long played = output.playedFrames();
-      return played > frame && played < produced;
+      return output != null && !terminal && !finished;
     }
   }
 

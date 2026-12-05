@@ -364,6 +364,14 @@ decided by it, can reach what is said, or any other place that is not secret.
 type SecretCard = str
 ```
 
+### Only whether a card is saved is shown
+
+The person's page may show whether a card is saved, and nothing else of it.
+
+```quint
+pure def declassifyCardSaved(card: SecretCard): bool = card != ""
+```
+
 ### The model sees nothing secret
 
 What the model is shown to choose its next action: the turn and its budget,
