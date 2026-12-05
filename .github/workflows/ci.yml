@@ -235,7 +235,9 @@ jobs:
           SHARDS: ${{ matrix.shards }}
           VITEST_MAX_WORKERS: "2"
         run: |
-          if [[ $PKG != "//" ]]; then
+          if [[ $PKG == "@elizaos/agent-host" ]]; then
+            node vibestack/spec.ts tasks build --log-order=stream --concurrency=4
+          elif [[ $PKG != "//" ]]; then
             node vibestack/spec.ts tasks build --filter="${PKG}..." --log-order=stream --concurrency=4
           fi
           pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
@@ -276,7 +278,13 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
-          verification: "false"
+          verification: "true"
+          install-dafny: "true"
+          install-quint: "true"
+          install-chromium: "true"
+          install-redis: "false"
+          install-android: "false"
+          install-os-json-java: "false"
       - name: Run plugin unit test suites
         env:
           VITEST_MAX_WORKERS: "2"
