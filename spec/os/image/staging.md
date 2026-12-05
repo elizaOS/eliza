@@ -32,7 +32,7 @@ staging only: never of a boot, a signature or a device qualification.
 The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`,
 `android.permission.INSTALL_SELF_UPDATES` and `android.permission.WRITE_SECURE_SETTINGS`.
 A descriptor's privileged list names
-only these, its first-boot grants name neither, and neither list names a permission
+only these, its first-boot grants name none of them, and neither list names a permission
 twice. Companions
 have distinct module and package names, none of them the launcher's, and each pins
 a valid digest. An absent list is empty and the shell refuses an explicit empty list.
@@ -240,7 +240,12 @@ pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool 
 The call renders its private overlay (`P::create`, `P::write`) only after
 admission and publishes it by `P::rename`. While waiting to publish, the
 overlay is complete and the publication receipt is pending. An existing
-output makes the rename fail and stays untouched. A failed write
+output makes the call refuse publication and stays untouched. Calls through
+the rule-backed stager reserve the destination exclusively across the last
+existence check and the rename. The model's publication guarantee assumes
+all writers to that destination honor the reservation. An independent
+filesystem writer can still create an empty directory between the check
+and the rename. A failed write
 (`WriteFailed`) or rename (`OutputNotPublished`) ends the call like a
 refusal. After a write attempt, cleanup tries to remove the private
 overlay and the caller gets the publication receipt.
@@ -313,7 +318,8 @@ pure def sometimesTamperedOverlayNotConverted(s: LauncherStaging): bool = s.conv
 ### The staging evidence names the staged APK and mode and nothing beyond staging
 
 A published overlay's evidence names its APK digest, staging mode and Soong
-conversion, and the shell records it beside the overlay (`launcher.json`). An
+conversion. The shell puts `launcher.json` in the private overlay before
+publishing the directory, so the evidence appears with the overlay. An
 admission-only call that was admitted is evidence that the call was checked;
 every other call that was not published is evidence that nothing was staged. It has no boot, signing or qualification variant: those are
 other specs' evidence.

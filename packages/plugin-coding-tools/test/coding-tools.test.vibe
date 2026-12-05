@@ -26,7 +26,6 @@ import {
   createCodingAgentContext,
   createWebFetchAction,
   createWebFetchEdgeAction,
-  createWebSearchAction,
   detectSecrets,
   detectTerminalSupported,
   editAction,
@@ -48,6 +47,7 @@ import {
   worktreeAction,
   writeAction,
 } from "../src/index.vibe"
+import { searchWebWithSearcher } from "../src/actions/web-ops.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
@@ -609,7 +609,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -688,10 +688,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       }
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
-      const mockSearchAction = createWebSearchAction(async (query) => query === "long" ? { text: Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n"), provider: "fixture" } : query === "short" ? { text: "one result", provider: "fixture" } : undefined)
-      const longSearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "long" }))
-      const shortSearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "short" }))
-      const emptySearch = try tryPromise(() => mockSearchAction.handler(env.runtime, msg, emptyState, { query: "empty" }))
+      const fixtureSearcher = async (query: string) => query === "long" ? { text: Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n"), provider: "fixture" } : query === "short" ? { text: "one result", provider: "fixture" } : undefined
+      const longSearch = try tryPromise(() => searchWebWithSearcher("long", fixtureSearcher))
+      const shortSearch = try tryPromise(() => searchWebWithSearcher("short", fixtureSearcher))
+      const emptySearch = try tryPromise(() => searchWebWithSearcher("empty", fixtureSearcher))
 
       const p1 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
       const p2 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
@@ -882,9 +882,14 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(missingQuery.success, false)
         assert.equal(longSearch.success, true)
         assert.equal((longSearch.data as Record<string, unknown>).truncated, true)
-        assert.match(longSearch.text ?? "", /\[Truncated: showing \d+\/400 lines/)
-        assert.equal((longSearch.text ?? "").split("\n").length <= 300, true)
-        assert.equal((longSearch.text ?? "").length <= 16384, true)
+        const longSearchLines = (longSearch.text ?? "").split("\n")
+        const longSearchFooter = /^\[Truncated: showing (\d+)\/400 lines \((\d+)\/(\d+) bytes\)\]$/.exec(longSearchLines[longSearchLines.length - 1] ?? "")
+        assert.notEqual(longSearchFooter, null)
+        assert.equal(longSearchLines.length <= 300, true)
+        assert.equal(new TextEncoder().encode(longSearch.text ?? "").byteLength <= 16384, true)
+        assert.equal(Number(longSearchFooter?.[1]), longSearchLines.length - 1)
+        assert.equal(Number(longSearchFooter?.[2]), new TextEncoder().encode(longSearchLines.slice(0, -1).join("\n")).byteLength)
+        assert.equal(Number(longSearchFooter?.[3]), new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n")).byteLength)
         assert.equal(shortSearch.success, true)
         assert.equal(shortSearch.text, "one result")
         assert.equal((shortSearch.data as Record<string, unknown>).truncated, false)
@@ -914,7 +919,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -932,7 +937,7 @@ it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGua
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
         const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "" }))
         assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }

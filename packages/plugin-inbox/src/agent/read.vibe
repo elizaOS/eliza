@@ -1,5 +1,5 @@
 // spec/inbox/managedRead.md, "Only a bounded read is dispatched; any other request fails without a call"; spec/inbox/managedRead.md, "A read returns mail only for the current owner while permission holds"; spec/inbox/grants.md, "An approved change is prepared only under the capability it needs, and otherwise offers the upgrade"; spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"; spec/inbox/managedRead.md, "INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing"
-// spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions"
+// spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"
 import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type ActionResult, type ContextDefinition, type Handled, type Refused } from "@elizaos/core"
 import { chooseManagedReadGrant, enabled, inboxRead, inRecapWindow, initial, machineOver, recapEvidenceLimit, recapPageComplete, recapSnippetLimit, recapSubjectLimit, recapWindowAdmitted, type Event, type ManagedInboxRead, type ManagedReadKind } from "../../gen/inbox__managedRead.effect.vibe"
 import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, type GmailSearchPage, type MailFailure, type GmailMessage } from "@elizaos/plugin-inbox-client"
@@ -286,9 +286,11 @@ export const inboxReadAction = defineAction(inboxRead, {
     limit: "Max messages (1-50); 25 when owner names no number.",
     query: "Gmail search (e.g. in:inbox newer_than:1d for today, is:unread, is:important is:unread for mail that may need a reply, in:sent, from:a@b.com); default in:inbox.",
     account: "Optional connected Gmail address or connection id to read only that mailbox. Omit to read across all connected Gmail accounts.",
+    missedOnly: "Missed-only Gmail reads are unsupported; leave this flag out.",
     startAt: "Gmail recap start inclusive, an exact UTC ISO timestamp, used together with endAt and without query.",
     endAt: "Gmail recap end exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours.",
   },
+  preserveTextPresence: ["startAt", "endAt"],
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validate: async (runtime) => (await runPromise(agentGmailClient(runtime))) !== undefined,
   handle: {
@@ -300,7 +302,7 @@ export const inboxReadAction = defineAction(inboxRead, {
       const startAt = givenText(asked.startAt)
       const endAt = givenText(asked.endAt)
       return resultOf(await runPromise(managedInboxRead(client, {
-        limit: asked.limit,
+        limit: asked.limit, missedOnly: asked.missedOnly.tag === "SomeFlag" && asked.missedOnly.given,
         ...(query === undefined ? {} : { query }),
         ...(account === undefined ? {} : { account }),
         ...(startAt === undefined ? {} : { startAt }),

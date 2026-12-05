@@ -452,3 +452,13 @@ pure val noLiveTrafficWarning = "No live traffic."
 pure def warnsNoLiveTraffic(traffic: RouteTraffic): bool = traffic == NoTraffic
 pure def lawARouteWithTrafficIsNotWarned(traffic: RouteTraffic): bool = traffic != NoTraffic implies not(warnsNoLiveTraffic(traffic))
 ```
+
+### Whether the phone reported a recent position is offered to the owner in the Maps context
+
+Whether the phone reported its position with the message, and how recent and
+accurate it is, is offered to the owner in the Maps context alone.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val phonePositionProvider: Provider = { name: "MAPS_PHONE_POSITION", contexts: Set(), ownContexts: Set(mapsContext), role: Z::Owner, ownerOnly: false }
+```

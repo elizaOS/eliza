@@ -1,11 +1,11 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"; spec/reminders/lists.md, "The owner's reminders are offered to the owner in the general and Reminders contexts"
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
 import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin, type ModuleFactory, type ScheduledTasksApi } from "@elizaos/agent-host"
-import { defineAction, NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
+import { defineAction, defineProvider, NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
 import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
 import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
-import { remindersManage } from "../gen/reminders__lists.effect.vibe"
+import { remindersManage, remindersSummaryProvider } from "../gen/reminders__lists.effect.vibe"
 import {
   changeReminder, count, createReminder, createReminderList, decodeReminderItem, deleteListFollowing, deleteReminderList, dueDateOf, dueMinuteOf, dueSummary, findReminders, flag, overdue,
   paramsOf, rawText, renameReminderList, serially, subtasksOf, text, type Params,
@@ -72,12 +72,9 @@ export function remindersAction(book: Book): Action {
 }
 
 export function remindersProvider(book: Book): Provider {
-  return {
-    name: "REMINDERS_SUMMARY",
+  return defineProvider(remindersSummaryProvider, {
     description: "Overdue and due-today reminders, flagged items, reminder lists, and the reminder selected on the owner's screen.",
     dynamic: true,
-    contexts: ["reminders", "general"],
-    roleGate: { minRole: "OWNER" },
     get: (_runtime, message) => runPromise(Effect.catch(book.serially(effect {
       const zone = book.timeZone
       try reconcile(book)
@@ -104,7 +101,7 @@ export function remindersProvider(book: Book): Provider {
         data: { version: snapshot.version, overdueIds: late.slice(0, 8).map((item) => item.id), dueTodayIds: dueToday.slice(0, 8).map((item) => item.id), selectedId: selected?.id ?? null },
       }
     }), (error) => Effect.succeed({ text: `REMINDERS: unavailable. ${error.reason} Do not infer that there are none.`, values: { remindersAvailable: false }, data: {} }))),
-  }
+  })
 }
 
 type Answer = { readonly status: number; readonly body: object }

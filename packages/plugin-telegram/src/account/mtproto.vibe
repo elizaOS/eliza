@@ -21,7 +21,7 @@ module mtproto {
   import type { SecretTelegramApiHash } from "../../gen/telegram__account.effect.vibe"
   import { exportLoginToken, mtprotoClient } from "./mtproto.egress.vibe"
   import {
-    decodeValidatedMedia, decodeValidatedProfilePhoto, defaultUploadFileName, isAllowedMediaMime, isJpegBytes, isMimeAllowedForKind, sanitizeUploadFileName, validMediaPayloadBytes,
+    decodeValidatedMedia, decodeValidatedProfilePhoto, defaultUploadFileName, detectImageMediaMime, isAllowedMediaMime, isJpegBytes, isMimeAllowedForKind, sanitizeUploadFileName, validMediaPayloadBytes,
   } from "./media-validation.vibe"
   import {
     troubleOf, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
@@ -237,13 +237,18 @@ module mtproto {
 
   function choosePhotoSize(sizes: readonly tl.TypePhotoSize[]): { readonly type: string; readonly w: number; readonly h: number; readonly size: number } | undefined {
     const candidates = sizes.flatMap((entry) => {
-      if (entry._ === "photoSize") return [{ type: entry.type, w: entry.w, h: entry.h, size: entry.size }]
-      if (entry._ === "photoSizeProgressive" && entry.sizes.length > 0) return [{ type: entry.type, w: entry.w, h: entry.h, size: Math.max(...entry.sizes) }]
+      if (entry._ === "photoSize") return [{ type: entry.type, w: entry.w, h: entry.h, size: Math.max(0, entry.size) }]
+      if (entry._ === "photoSizeProgressive") {
+        const size = entry.sizes.reduce((max, value) => value > max ? value : max, 0)
+        return [{ type: entry.type, w: entry.w, h: entry.h, size }]
+      }
+      if (entry._ === "photoCachedSize") return [{ type: entry.type, w: entry.w, h: entry.h, size: entry.bytes.length }]
       return []
     })
     if (candidates.length === 0) return undefined
     const bounded = candidates.filter((entry) => entry.size > 0 && entry.size <= telegramMediaMaxBytes)
-    const pool = bounded.length > 0 ? bounded : candidates
+    const unknown = candidates.filter((entry) => entry.size === 0)
+    const pool = bounded.length > 0 ? bounded : unknown.length > 0 ? unknown : candidates
     return pool.reduce((best, current) => current.size > best.size || (current.size === best.size && current.w * current.h > best.w * best.h) ? current : best)
   }
 
@@ -272,9 +277,9 @@ module mtproto {
       const chosen = choosePhotoSize(photo.sizes)
       if (chosen === undefined) return undefined
       const id = photo.id.toString()
-      if (chosen.size > 0 && chosen.size <= telegramMediaMaxBytes) {
+      if (chosen.size <= telegramMediaMaxBytes) {
         rememberMedia(kept, chat, raw.id, {
-          id, mime: "image/jpeg", size: chosen.size, dcId: photo.dcId,
+          id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), dcId: photo.dcId,
           location: { _: "inputPhotoFileLocation", id: photo.id, accessHash: photo.accessHash, fileReference: photo.fileReference, thumbSize: chosen.type },
         })
       }
@@ -820,8 +825,12 @@ module mtproto {
           if (entry === undefined || entry.id !== id) return undefined
           bytes = await downloadBounded(client, entry, signal)
         }
-        if (bytes === undefined || kept.media.get(key)?.id !== id || !validMediaBytes(entry.mime, bytes)) return undefined
-        return { mime: entry.mime, base64: Buffer.from(bytes).toString("base64"), ...(entry.name === undefined ? {} : { name: entry.name }) }
+        if (bytes === undefined || kept.media.get(key)?.id !== id) return undefined
+        const mime = entry.location._ === "inputPhotoFileLocation"
+          ? detectImageMediaMime(bytes)
+          : validMediaBytes(entry.mime, bytes) ? entry.mime : undefined
+        if (mime === undefined) return undefined
+        return { mime, base64: Buffer.from(bytes).toString("base64"), ...(entry.name === undefined ? {} : { name: entry.name }) }
       },
       async history(chat, cursorText, limit): Promise<MessagePage> {
         const c = signed()

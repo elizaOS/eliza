@@ -1,14 +1,14 @@
-// spec/slack/accounts.md, "Slack requests explain a missing connection and act only while a workspace is connected"; spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/accounts.md, "The Slack actions read a connected workspace for the owner"; spec/slack/reviewedSend.md, "SLACK_SEND_MESSAGE writes a draft and posts nothing"; spec/slack/activity.md, "Each section lists the conversations it names"
-import { defineAction, MESSAGE_SOURCE_TRIGGER_PROMPT, OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type IAgentRuntime, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+// spec/slack/accounts.md, "Slack requests explain a missing connection and act only while a workspace is connected"; spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/accounts.md, "The Slack actions read a connected workspace for the owner"; spec/slack/reviewedSend.md, "SLACK_SEND_MESSAGE writes a draft and posts nothing"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/accounts.md, "The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them"
+import { defineAction, defineProvider, MESSAGE_SOURCE_TRIGGER_PROMPT, OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type IAgentRuntime, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import type { SlackMessageView, SlackSearchPage, SlackSectionName as Section } from "@elizaos/plugin-slack-client"
-import { slackList, slackRead, slackRecapComplete, slackRecapEvidencePerWorkspace, slackRecapReadAllowed, slackRecapWorkspaceLimit, slackSearch, slackSearchComplete, slackSearchInWindow, slackSearchOmitted, slackSearchWindow } from "../../gen/slack__accounts.effect.vibe"
+import { slackAccessProvider as slackAccessInstance, slackList, slackRead, slackRecapComplete, slackRecapEvidencePerWorkspace, slackRecapReadAllowed, slackRecapWorkspaceLimit, slackSearch, slackSearchComplete, slackSearchInWindow, slackSearchOmitted, slackSearchWindow } from "../../gen/slack__accounts.effect.vibe"
 import { slackSend } from "../../gen/slack__reviewedSend.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import { slackTsMicros, type SlackFailure } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
-export const slackAccessProviderName = "SLACK_ACCESS"
+export const slackAccessProviderName = slackAccessInstance.instance.name
 
 export const slackContext: ContextDefinition = {
   id: "slack", label: "Slack", description: "The owner's own Slack workspaces: conversations, messages and sends reviewed by the owner.",
@@ -248,8 +248,6 @@ function settle<A, R>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), show
   }), { signal })
 }
 
-const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE, contexts: [slackContext.id, "general"] }
-
 const workspaceDescription = "Workspace name when several are connected."
 const channelDescription = "Channel name or id."
 const personDescription = "Person's name, for a direct message."
@@ -361,8 +359,8 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
 }
 
 export function slackAccessProvider(ports: SlackAgentPorts): Provider {
-  return {
-    name: slackAccessProviderName, ...owned, dynamic: true, cacheStable: false,
+  return defineProvider(slackAccessInstance, {
+    dynamic: true, cacheStable: false,
     description: "Which Slack workspaces the owner has connected, with unread and mention counts",
     get: (_runtime: IAgentRuntime): Promise<ProviderResult> => runPromise(effect {
       const all = try ports.accounts.list()
@@ -377,5 +375,5 @@ export function slackAccessProvider(ports: SlackAgentPorts): Provider {
       }
       return { text: `Slack, signed in as the owner. Sends are reviewed by the owner before posting.\n${lines.join("\n")}`, values: { slackWorkspaces: all.length } }
     }),
-  }
+  })
 }

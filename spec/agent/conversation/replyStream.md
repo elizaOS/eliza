@@ -12,7 +12,7 @@ framing and its heartbeats. The frames are:
 | `acknowledgment` | `{text}`: the turn's brief cue that it heard the request ([planning](./planning.md)), at most once, never part of the text; shown and spoken |
 | `status` | `{activity}`: what the turn is doing, display only |
 | `tool` | `{name, label}`: a tool the turn runs and its label for the owner, `Using <app>` or `Working` ([planning](./planning.md)), display only |
-| `steps` | `{steps}`: every call the turn ran so far, in the order they started, each `{name, label, status}` with `status` one of `running`, `done`, `proposed` or `not_done` ([planning](./planning.md)), display only |
+| `steps` | `{steps}`: the planner's current list of calls in start order, each `{name, label, status}` with `status` one of `running`, `done`, `proposed` or `not_done` ([planning](./planning.md)), display only |
 | `reply_ready` | `{fullText, actionResults}`: the stored reply ahead of the terminal frame |
 | `done` | `{fullText, messageId, userMessageId, agentName, actionResults, taskChoices?, failureKind?, cloudCode?, planAction?, retryAfterMs?, cutOffEffect?, action?}`, with Cloud's own funding code, the fix, live wait and negotiated effect marker of [turns](./turns.md) |
 | `error` | `{code, message}`: the turn left no reply; text it already settled stays as written |
@@ -95,8 +95,9 @@ pure def sometimesRefusedOpensNothing(s: ReplyStream): bool = s.role == Refused
 The turn's acknowledgment, text, progress and early reply collect while a
 frame is in flight; when it leaves, the next frame carries the
 acknowledgment, then all text written since, then the early reply, then
-the newest progress, which replaces an older one nobody saw. Text is never
-dropped.
+the newest progress, then the newest list of steps. Either display update
+can replace an older one of its own kind that nobody saw. The text waits
+until it can be written or the terminal frame takes over.
 
 ```quint
 pure def textPending(s: ReplyStream): bool = s.text != s.shown or s.held != s.shownHeld
@@ -233,10 +234,9 @@ pure def sometimesTextAfterACadenceSnapshot(s: ReplyStream): bool = s.lastSnapsh
 
 A turn's steps wait in a slot of their own, written after the progress
 waiting with them, so a steps frame never replaces a status or tool frame.
-Each steps frame carries the whole list of the turn's calls so far, so a
-newer one that replaces an older one nobody saw loses no step: the client
-always holds every call that started and how each ended, as the planner
-last told it.
+Each steps frame carries the planner's current list. A newer frame can
+replace an unsent one and still report each call the planner kept, with its
+latest status. The client holds the list from the last steps frame it read.
 
 ```quint
 pure def canShowProgress(s: ReplyStream, progress: Progress): bool = s.role == Streams and isOpen(s.phase) and progress != NoProgress
@@ -306,9 +306,9 @@ pure def sometimesReadyThenDone(s: ReplyStream): bool = s.ready != NotReady and 
 A stored reply ends with `done`, its failure kind included (account
 failure, `timeout` or `aborted`); a turn that left no reply ends with
 `error` (`ASSISTANT_RESPONSE_UNAVAILABLE`, or a server failure). The
-terminal replaces whatever text was still waiting, and the response ends
-once it has left. The client returns the failure as soon as it reads a
-complete `error` event, even if the transport has yet to close. After
+terminal takes precedence over any text and display updates still waiting,
+and the response ends once it has left. The client returns the failure as
+soon as it reads a complete `error` event, even if the transport has yet to close. After
 `done` it still checks that no further events arrive before EOF.
 
 ```quint
