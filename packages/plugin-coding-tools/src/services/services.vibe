@@ -867,7 +867,14 @@ export class RipgrepService extends Service {
       return { ok: true, exitCode: admitted.length > 0 ? 0 : 1, stdout: admitted, engine: "rg" }
     }
     if (rgOut.outcome === "timed_out") return { ok: false, reason: "timeout", message: "ripgrep timed out after 20000ms; narrow path or glob" }
-    if (rgOut.outcome === "output_overflow") return { ok: false, reason: "io_error", message: "ripgrep output exceeded the 8 MiB buffer; narrow path, glob or pattern" }
+    if (rgOut.outcome === "output_overflow") {
+      const separator = mode === "files_with_matches" ? "\0" : "\n"
+      const completeEnd = rgOut.stdout.lastIndexOf(separator)
+      const complete = completeEnd === -1 ? "" : rgOut.stdout.slice(0, completeEnd + 1)
+      const admitted = complete === "" ? "" : await admitRipgrepOutput(complete, mode, options.showLineNumbers !== false, sandbox.admit)
+      if (admitted.length > 0) return { ok: true, exitCode: 0, stdout: admitted, engine: "rg" }
+      return { ok: false, reason: "io_error", message: "ripgrep output exceeded the 8 MiB buffer; narrow path, glob or pattern" }
+    }
     if (rgOut.outcome !== "spawn_failed" || rgOut.errorCode !== "ENOENT") {
       return { ok: false, reason: "invalid_param", message: `ripgrep failed (${rgOut.errorCode ?? `exit ${rgOut.exitCode}`}): ${rgOut.stderr.trim()}` }
     }

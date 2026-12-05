@@ -1179,6 +1179,35 @@ it.effect('FILE grep reports no protected or blocked file whatever glob the sear
   )
 })
 
+it.effect('FILE grep shows the first matches with a truncation notice when the full result exceeds the search buffer (spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-grep-many-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const msg = makeMessage("room-grep-many")
+  try Effect.ensuring(
+    effect {
+      const filler = "x".repeat(1000)
+      const body = Array.from({ length: 500 }, (_unused, i) => `needle line ${i} ${filler}`).join("\n")
+      try tryPromise(() => Promise.all(Array.from({ length: 20 }, (_unused, f) => writeDiskFile(joinFs(root, `many-${f}.txt`), `${body}\n`))))
+      const searched = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: root,
+        output_mode: "content",
+      }))
+      try check(() => {
+        assert.equal(searched.success, true, searched.text ?? "")
+        assert.match(searched.text ?? "", /needle line 0 /)
+        assert.match(searched.text ?? "", /\[Truncated: \d+\/\d+ lines shown/)
+        assert.equal(searched.data?.truncated, true)
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(root))
+    }),
+  )
+})
+
 it.effect('A batch READ records as read only the files whose content it showed and says where each file stopped (spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference")', effect () => {
   const root = try tryPromise(() => makeTempWorkspace("ct-batch-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
