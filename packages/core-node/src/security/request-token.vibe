@@ -29,6 +29,15 @@ export function firstHeaderValue(
   return null
 }
 
+function isSafeTokenValue(value: string): boolean {
+  if (value.length === 0) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x20 || code === 0x7f) return false
+  }
+  return !/\s/.test(value)
+}
+
 function firstNonEmptyHeaderValue(
   value: string | string[] | undefined,
 ): string | null {
@@ -46,6 +55,13 @@ function firstNonEmptyHeaderValue(
   return null
 }
 
+function firstSafeTokenHeaderValue(
+  value: string | string[] | undefined,
+): string | null {
+  const raw = firstNonEmptyHeaderValue(value)
+  return raw && isSafeTokenValue(raw) ? raw : null
+}
+
 export function getProvidedApiToken(
   req: Pick<http.IncomingMessage, "headers">,
 ): string | null {
@@ -53,13 +69,13 @@ export function getProvidedApiToken(
   if (authHeader) {
     const match = /^Bearer[ \t]+([^\r\n]+)$/i.exec(authHeader)
     const token = match?.[1]?.trim()
-    if (token) return token
+    if (token && isSafeTokenValue(token)) return token
   }
   return (
-    firstNonEmptyHeaderValue(req.headers["x-eliza-token"])
-    ?? firstNonEmptyHeaderValue(req.headers["x-elizaos-token"])
-    ?? firstNonEmptyHeaderValue(req.headers["x-api-key"])
-    ?? firstNonEmptyHeaderValue(req.headers["x-api-token"])
+    firstSafeTokenHeaderValue(req.headers["x-eliza-token"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-elizaos-token"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-api-key"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-api-token"])
     ?? null
   )
 }
