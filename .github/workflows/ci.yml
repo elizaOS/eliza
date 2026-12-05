@@ -836,7 +836,6 @@ jobs:
           options=()
           extra=()
           if [[ $JOB == check ]]; then
-            export VITEST_MAX_WORKERS=2
             options+=(--only --log-order=stream --concurrency=4)
             extra=(-- --frozen)
           elif [[ $JOB == selftest-* ]]; then
