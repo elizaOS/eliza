@@ -643,6 +643,59 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     ],
     names: ["Backup workflow", "Fresh one", "Garden digest", "Mom’s birthday", "Morning brief", "Parents' Day", "Reading list", "Twin", "Twin"],
   }))
+  const cafeCreated = try say("create a workflow called Café brief", { action: "create", name: "Café brief" })
+  const apostropheSearch = try say("find mom's", { action: "search", query: "mom's" })
+  const cafeSearch = try say("find cafe", { action: "search", query: "cafe" })
+  const longerCafeCreated = try say("create a workflow called Cafe brief archive", { action: "create", name: "Cafe brief archive" })
+  const cafeLookup = try say("show me the Cafe brief workflow", { action: "get", workflowName: "Cafe brief" })
+  const asciiCafeCreated = try say("create a workflow called Cafe brief", { action: "create", name: "Cafe brief" })
+  const exactAccentLookup = try say("show me Café brief", { action: "get", workflowName: "Café brief" })
+  const exactAsciiLookup = try say("show me Cafe brief", { action: "get", workflowName: "Cafe brief" })
+  const accentedId = (exactAccentLookup.data?.workflow as { readonly id?: string } | undefined)?.id
+  if (accentedId === undefined) return try die(new Error("The workflow lookup did not return its identity."))
+  const conflictingTitle = try say("rename Cafe brief to Another brief", { action: "rename", workflowId: accentedId, workflowName: "Cafe brief", name: "Another brief" })
+  const foldedAmbiguity = try say("show me Cafè brief", { action: "get", workflowName: "Cafè brief" })
+  const afterConflict = (try rig.service.detail(accentedId)).name
+  try saved(rig, manual("Check tomorrow", greeting.steps))
+  const hyphenatedSearch = try say("find check-in", { action: "search", query: "check-in" })
+  const cyrillicCreated = try say("create a workflow called Мой отчёт", { action: "create", name: "Мой отчёт" })
+  const cyrillicMiss = try say("show me Мои отчет", { action: "get", workflowName: "Мои отчет" })
+  const kanaCreated = try say("create a workflow called ガス点検", { action: "create", name: "ガス点検" })
+  const kanaMiss = try say("show me カス点検", { action: "get", workflowName: "カス点検" })
+  const wfName = (res: ActionResult) => (res.data as { readonly workflow?: { readonly name: string } } | undefined)?.workflow?.name
+  try check(() => assert.deepStrictEqual({
+    cafeCreated: code(cafeCreated),
+    apostropheSearch: namesOf(apostropheSearch.data)[0],
+    cafeSearch: namesOf(cafeSearch.data)[0],
+    longerCafeCreated: code(longerCafeCreated),
+    cafeLookup: [cafeLookup.success, wfName(cafeLookup)],
+    asciiCafeCreated: code(asciiCafeCreated),
+    exactAccentLookup: [exactAccentLookup.success, wfName(exactAccentLookup)],
+    exactAsciiLookup: [exactAsciiLookup.success, wfName(exactAsciiLookup)],
+    conflictingTitle: [code(conflictingTitle), afterConflict],
+    foldedAmbiguity: code(foldedAmbiguity),
+    hyphenatedSearch: namesOf(hyphenatedSearch.data).includes("Check tomorrow"),
+    cyrillicCreated: code(cyrillicCreated),
+    cyrillicMiss: code(cyrillicMiss),
+    kanaCreated: code(kanaCreated),
+    kanaMiss: code(kanaMiss),
+  }, {
+    cafeCreated: "applied",
+    apostropheSearch: "Mom’s birthday",
+    cafeSearch: "Café brief",
+    longerCafeCreated: "applied",
+    cafeLookup: [true, "Café brief"],
+    asciiCafeCreated: "applied",
+    exactAccentLookup: [true, "Café brief"],
+    exactAsciiLookup: [true, "Cafe brief"],
+    conflictingTitle: ["WORKFLOW_REF_MISMATCH", "Café brief"],
+    foldedAmbiguity: "WORKFLOW_AMBIGUOUS",
+    hyphenatedSearch: false,
+    cyrillicCreated: "applied",
+    cyrillicMiss: "WORKFLOW_NOT_FOUND",
+    kanaCreated: "applied",
+    kanaMiss: "WORKFLOW_NOT_FOUND",
+  }))
   const shown = (result: ActionResult) => [result.userFacingText, result.verifiedUserFacing]
   const askedToBeReminded = try say("create a workflow called Plant check that reminds me to water the plants", { action: "create", name: "Plant check" })
   const noteOf = (result: ActionResult) => [result.text?.slice(result.text.indexOf(" It cannot notify")), result.userFacingText]
