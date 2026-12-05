@@ -190,17 +190,20 @@ module walk {
         reserveVisits(ctx, length)
 
         let body = ""
+        let emitted = 0
         for (let index = 0; index < length; index += 1) {
-          if (index > 0) body += emit(ctx, ",")
           const descriptor = inspect(
             ctx,
             "getOwnPropertyDescriptor",
             () => Object.getOwnPropertyDescriptor(value, String(index)),
           )
+          if (!descriptor && ctx.options.sparseArrayHoles === "omit") {
+            continue
+          }
+          if (emitted > 0) body += emit(ctx, ",")
+          emitted += 1
           if (!descriptor) {
-            if (ctx.options.sparseArrayHoles === "null") {
-              body += emit(ctx, "null")
-            }
+            body += emit(ctx, "null")
             continue
           }
           if (!("value" in descriptor)) {
