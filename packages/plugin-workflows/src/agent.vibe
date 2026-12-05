@@ -259,7 +259,7 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
 }
 
 effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
-  if (ownerConfirmed(true, matches === undefined && ask.answer === "none" && namedInWords(target.name, ask.words), false)) return undefined
+  if (ownerConfirmed(true, matches === undefined && (ask.answer === "none" || ask.answer === "yes") && namedInWords(target.name, ask.words), false)) return undefined
   const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
   const answersQuestion = ask.answer === "yes" || (ask.answer === "none" && (replyName === "exact" || replyName === "bare"))
   const pending = ask.pending

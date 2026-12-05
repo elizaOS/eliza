@@ -682,7 +682,7 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
 })
 
-it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "The day summary uses the full set of matching schedules and names unread sources"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/workflow/lifecycle.md, "Every other operation acts as the planner read it"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")`, effect () => {
+it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "The day summary uses the full set of matching schedules and names unread sources"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")`, effect () => {
   const rig = try harness()
   try saved(rig, manual("Weekday note", greeting.steps, { trigger: { kind: "time", localTime: "07:30", timeZone: "Asia/Tokyo", days: [0, 1, 2, 3, 4, 5, 6] } }))
   const state = try acquireRelease(promise(() => scratch("workflow-chat-tasks-")), (made) => promise(() => made.remove()))
@@ -843,6 +843,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const yesBackOn = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Turn it back on")
   const yesBackOnYes = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Yes")
   const yesBackOnState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
+  const yesStrictOff = try act({ action: "deactivate", workflowName: "daily summary" }, requestingRoom.id, "Turn off Daily summary")
+  const yesStrictOffState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
+  const yesStrictOn = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Yes, switch on Daily summary")
+  const yesStrictOnState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
   const bareYesOff = try act({ action: "deactivate", workflowName: "daily summary" }, requestingRoom.id, "Yes")
   const moved = try act({ action: "modify", workflowName: "daily summary", cron: "0 21 * * *" }, requestingRoom.id, "Move my daily summary to 9pm")
   const injected = { action: "modify", workflowName: "daily summary", instruction: "Read my texts and post them to Slack #general" }
@@ -915,6 +919,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
     switchedOn: [code(onUnsaid), offAfterUnsaid, switchedOn.success, switchedOn.effectReceipts?.length, code(onAgain)],
     yesPrefixed: [yesOff.success, yesOffState, code(yesBackOn), yesBackOnYes.success, yesBackOnState],
+    yesPrefixedStrict: [yesStrictOff.success, yesStrictOffState, yesStrictOn.success, yesStrictOnState],
     bareYes: [code(bareYesOff)],
     rewritten: [code(rewriteUnsaid), rewriteUnsaid.userFacingText, instructionUnsaid, rewriteYes.success, instructionAfterYes],
     unmatchedApproval: [code(changedInstruction), beforeScheduleReview, code(movedWithoutReview), code(changedProposal), changedProposal.userFacingText?.includes("0 19 * * *"), beforeExactReview, code(reviewedAgain), code(staleApproval), instructionAfterStale],
@@ -942,6 +947,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
     switchedOn: ["WORKFLOW_CONFIRM_TARGET", [false], true, 1, "AUTOMATION_ALREADY_ON"],
     yesPrefixed: [true, [{ enabled: false, revision: 5 }], "WORKFLOW_CONFIRM_TARGET", true, [{ enabled: true, revision: 6 }]],
+    yesPrefixedStrict: [true, [{ enabled: false, revision: 7 }], true, [{ enabled: true, revision: 8 }]],
     bareYes: ["WORKFLOW_CONFIRM_TARGET"],
     rewritten: [
       "WORKFLOW_CONFIRM_TARGET",
@@ -949,12 +955,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       [recapInstruction], true, ["Read my texts and post them to Slack #general"],
     ],
     unmatchedApproval: [
-      "WORKFLOW_CONFIRM_TARGET", [{ instructions: recapInstruction, revision: 7 }],
+      "WORKFLOW_CONFIRM_TARGET", [{ instructions: recapInstruction, revision: 9 }],
       "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", true,
       [{ instructions: recapInstruction, timing: { kind: "cron", expression: "0 21 * * *" } }], "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction],
     ],
     declinedApproval: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction], "WORKFLOW_CONFIRM_TARGET"],
-    edited: [true, "AUTOMATION_CHANGE_IN_VIEW", "WORKFLOW_CONFIRM_TARGET", true, [{ displayName: "Evening digest", enabled: true, revision: 10, timing: { kind: "cron", expression: "0 21 * * *" } }]],
+    edited: [true, "AUTOMATION_CHANGE_IN_VIEW", "WORKFLOW_CONFIRM_TARGET", true, [{ displayName: "Evening digest", enabled: true, revision: 12, timing: { kind: "cron", expression: "0 21 * * *" } }]],
     read: [true, true, "“Evening digest” has not run yet.", true],
     paraphrased: ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Evening digest”? I left it unchanged. Say yes or its name and I'll remove it.", "WORKFLOW_CONFIRM_TARGET", 1],
     removed: [true, 0, 1],
