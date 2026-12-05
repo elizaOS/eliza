@@ -41,7 +41,10 @@ function namedTexts(list: Todos, words: string, requestKey: string): readonly st
   if (list.mutations.some(({ key }) => key === requestKey)) return [words]
   const asked = plain(words)
   const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === asked).map((todo) => todo.content))]
-  return loose.length === 0 ? [words] : loose
+  if (loose.length > 0) return loose
+  const prefix = words === "" ? "" : requestKey.slice(0, requestKey.length - words.length)
+  const recorded = prefix === "" ? undefined : list.mutations.map(({ key }) => key).find((key) => key.startsWith(prefix) && plain(key.slice(prefix.length)) === asked)
+  return recorded === undefined ? [words] : [recorded.slice(prefix.length)]
 }
 
 const decodeRequest = Schema.decodeUnknownOption(TodoRequest, { onExcessProperty: "error" })

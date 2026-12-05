@@ -742,6 +742,22 @@ it.effect('A request recorded as a no-op still refuses a different change under 
       otherName: [false, "failed", "TODO_IDEMPOTENCY_CONFLICT", "That request was already used for a different change, so nothing was changed."],
       kept: ["Buy oat milk", "Buy oat milk."],
     })
+    try changeTodos({ op: "create", content: "Water the plants" }, heard("k4", "add water the plants"))
+    const looseRename = { op: "rename", target: "water the plants!", content: "Water the ferns" }
+    const looseRenamed = try changeTodos(looseRename, heard("k5", "call it water the ferns"))
+    const looseRetried = try changeTodos(looseRename, heard("k5", "call it water the ferns"))
+    try equal({ renamed: receiptOf(looseRenamed), retried: receiptOf(looseRetried), text: looseRetried.text, kept: (try currentTodos()).todos.map(({ content }) => content) }, {
+      renamed: [true, "applied", null],
+      retried: [true, "noop", "replayed"],
+      text: "That request was already recorded. Nothing changed.",
+      kept: ["Buy oat milk", "Buy oat milk.", "Water the ferns"],
+    })
+    try changeTodos({ op: "create", content: "Water the plants!" }, heard("k5", "add water the plants too"))
+    const distinctRename = try changeTodos({ op: "rename", target: "water the plants", content: "Water the roses" }, heard("k5", "call the other one water the roses"))
+    try equal({ distinct: receiptOf(distinctRename), kept: (try currentTodos()).todos.map(({ content }) => content) }, {
+      distinct: [true, "applied", null],
+      kept: ["Buy oat milk", "Buy oat milk.", "Water the ferns", "Water the roses"],
+    })
     try changeTodos({ op: "create", content: "Ship the feature" }, heard("s0", "add ship the feature"))
     const started = try changeTodos({ op: "start", target: "Ship the feature" }, heard("s1", "start it"))
     const restarted = try changeTodos({ op: "start", target: "Ship the feature" }, heard("s2", "start it again"))
