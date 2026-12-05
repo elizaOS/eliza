@@ -33,6 +33,23 @@ export function createTaskBindings({
       return false;
     }
   };
+  const originOf = (value) => {
+    if (typeof value !== "string") return null;
+    try {
+      return new URL(value).origin;
+    } catch {
+      return null;
+    }
+  };
+  const sameTargets = (a, b) =>
+    Array.isArray(a) &&
+    Array.isArray(b) &&
+    a.length === b.length &&
+    a.every(
+      (target, index) =>
+        target.selector === b[index].selector &&
+        target.action === b[index].action,
+    );
   // A task the host extended to more websites binds all of them at once; each
   // command is still scoped to the origin of the page it reads or acts on.
   const originsOf = (binding) => binding.origins ?? [binding.origin];
@@ -125,6 +142,7 @@ export function createTaskBindings({
       !validId(id) ||
       !binding ||
       typeof binding !== "object" ||
+      Array.isArray(binding) ||
       Object.keys(message).some(
         (key) => !["type", "id", "binding"].includes(key),
       ) ||
@@ -168,6 +186,8 @@ export function createTaskBindings({
       binding.targets.some(
         (target) =>
           !target ||
+          typeof target !== "object" ||
+          Array.isArray(target) ||
           Object.keys(target).some(
             (key) => !["selector", "action"].includes(key),
           ) ||
@@ -213,7 +233,7 @@ export function createTaskBindings({
       JSON.stringify(binding.origins) === JSON.stringify(previous.origins) &&
       binding.assistantName === previous.assistantName &&
       binding.commitPattern === previous.commitPattern &&
-      JSON.stringify(binding.targets) === JSON.stringify(previous.targets);
+      sameTargets(binding.targets, previous.targets);
     if (
       !current() ||
       rebinding.has(binding.tabId) ||
@@ -312,6 +332,8 @@ export function createTaskBindings({
     if (
       !current() ||
       !command.taskContext ||
+      typeof command.taskContext !== "object" ||
+      Array.isArray(command.taskContext) ||
       Object.keys(command.taskContext).length !== contextKeys.length ||
       contextKeys.some((key) => command.taskContext[key] !== binding[key])
     )
@@ -332,14 +354,15 @@ export function createTaskBindings({
     // this in-memory binding, but may clean up after expiry or navigation.
     let origin = binding.origin;
     if (!cleanup) {
-      origin = new URL(await getUrl(command.id)).origin;
-      if (!current() || !originsOf(binding).includes(origin)) throw blocked();
+      origin = originOf(await getUrl(command.id));
+      if (!current() || !origin || !originsOf(binding).includes(origin))
+        throw blocked();
     }
-    if (
-      command.subaction === "navigate" &&
-      !originsOf(binding).includes(new URL(command.url).origin)
-    )
-      throw blocked();
+    if (command.subaction === "navigate") {
+      const targetOrigin = originOf(command.url);
+      if (!targetOrigin || !originsOf(binding).includes(targetOrigin))
+        throw blocked();
+    }
     if (command.selector && !/^[0-9a-f-]{36}:0:\d+$/.test(command.selector))
       throw blocked();
     // The one reviewed control this action is for. It must be one of this
