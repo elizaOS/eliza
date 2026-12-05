@@ -240,13 +240,13 @@ pure def lawNetworkUpdatesStayWithMember(memberId: str, updates: List[NetworkUpd
 
 The three actions are offered in the plugin's own `network` context to every
 caller, and each serves only the member's current message. Whoever sends that
-message acts as the host's authenticated turn. `SET_STATE` takes the state the
-member asked for, with the exact words, dates and reason where the member gave
-them, and requests the availability write; the service commits it. `RELAY`
-takes an active item where the member named one and requests the relay; the
-service accepts it for delivery. `GET_UPDATES` takes nothing; the service
-returns the member's unseen updates and marks them seen in the same read,
-which this spec does not model as a step.
+message acts as the host's authenticated turn. `SET_STATE` checks the state,
+the date window and a quote against the member's message before requesting
+the availability write. It can attach a note of up to 280 characters. `RELAY`
+takes an active item where the member named one and requests the relay. It
+files a receipt when the service confirms delivery. `GET_UPDATES` takes
+nothing. The service returns the member's unseen updates and marks them seen
+in the same read, which this spec does not model as a step.
 
 ```quint
 import agent.* from "../kinds/agent"
