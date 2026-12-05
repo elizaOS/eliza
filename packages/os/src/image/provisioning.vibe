@@ -5,10 +5,12 @@ import {
   imageFeatureVersion,
   launcherAccess,
   listenerActivation,
+  ownerCapabilityOverlay,
   provisioningDefaults,
   secureCameraStaging,
   type AccessProblem,
   type ActivationProblem,
+  type CapabilityOverlay,
   type CameraSource,
   type ClockRequirement,
   type ComponentKind,
@@ -22,6 +24,7 @@ import {
   type ManifestComponent,
   type OverlayPolicy,
   type OverlayProblem,
+  type OwnerOverlayApk,
   type ProvisioningDefaults,
   type ProvisioningProblem,
   type ProvisioningRequest,
@@ -30,7 +33,7 @@ import {
 import type { StagingMode } from "../../gen/os__image__apk.effect.vibe"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
-import { parseXmlTree, type ManifestNode } from "./apk.vibe"
+import { aaptResourceTable, parseXmlTree, type Environment, type ManifestNode } from "./apk.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -58,6 +61,12 @@ export interface ImageProvisioningOverlayOptions {
   readonly resource?: string
 }
 
+export interface ImageCapabilityOverlay {
+  readonly module: string
+  readonly overlayable: string
+  readonly resource: string
+}
+
 error InvalidPackage { packageName: string }
 error LauncherManifestUnread { packageName: string; message: string }
 error ProvisioningNotAdmitted { packageName: string; problem: ProvisioningProblem; message: string }
@@ -73,12 +82,17 @@ error SecureCameraContractInvalid { file: string; message: string }
 error SecureCameraSourceRefused { module: string; message: string }
 
 export type {
+  ImageOverlayRefused,
   InvalidPackage,
   LauncherAccessNotAdmitted,
   LauncherManifestUnread,
   ListenerActivationRefused,
-  UnknownSystemuiPatch,
   ProductMakefileMissing,
+  ProvisioningNotAdmitted,
+  SecureCameraContractInvalid,
+  SecureCameraSourceRefused,
+  SecureCameraUnverified,
+  UnknownSystemuiPatch,
 }
 
 const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
@@ -109,6 +123,17 @@ const CLOCK_MODULE = "DeskClock"
 const PACKAGE_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
 const OVERLAYABLE_NAME = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESOURCE_NAME = /^[a-z][a-z0-9_]*$/
+const ImageCapabilityOverlaySchema = Schema.Struct({
+  module: Schema.String.check(Schema.isPattern(OVERLAYABLE_NAME)),
+  overlayable: Schema.String.check(Schema.isPattern(OVERLAYABLE_NAME)),
+  resource: Schema.String.check(Schema.isPattern(RESOURCE_NAME)),
+})
+const OwnerImageProvisioningSchema = Schema.Struct({
+  overlay: ImageCapabilityOverlaySchema,
+  telephony: Schema.optional(Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/)))),
+})
+export type OwnerImageProvisioning = typeof OwnerImageProvisioningSchema.Type
+export const isOwnerImageProvisioning = Schema.is(OwnerImageProvisioningSchema)
 const DEFAULT = "android.intent.category.DEFAULT"
 const SYSTEMUI_PATCHES: Readonly<Record<string, SystemuiPatch>> = { chip: "ChipPatch", ops: "OpsPatch", assist: "AssistPatch", power: "PowerPatch" }
 const COMPONENT_KINDS: Readonly<Record<string, ComponentKind>> = {
@@ -178,6 +203,7 @@ const ACTIVATION_TEXT: Readonly<Record<ActivationProblem, string>> = {
 
 const OVERLAY_TEXT: Readonly<Record<OverlayProblem, string>> = {
   OverlayInDevelopment: "the image provisioning overlay is written only for a production image",
+  OwnerApkNotAdmitted: "owner development needs the reviewed signed release APK with packaged mocks off",
   ResourceDefaultsTrue: "the host's provisioning resource must be declared only with a false default",
   ResourceNotOverlayable: "the host does not expose the provisioning resource in the named overlayable",
   ResourceOverlayableByOthers: "the host's overlayable must allow only system|product overlays for the provisioning resource",
@@ -396,14 +422,18 @@ export effect function writeLauncherAccess(output: string, packageName: string, 
   }
 }
 
+function imageCapabilityFiles(packageName: string) {
+  const feature = imageFeatureName(packageName, "AospImageFeature")
+  return {
+    files: { [`image-capability/${feature}.xml`]: `<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <feature name="${feature}" version="${IMAGE_FEATURE_VERSION}" />\n</permissions>\n` },
+    product: `\n${directoryLine("image_capability_dir", "image-capability")}\nPRODUCT_COPY_FILES += $(image_capability_dir)/${feature}.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/${feature}.xml\n`,
+  }
+}
+
 export effect function writeImageCapability(output: string, packageName: string) {
   try validPackage(packageName)
-  const feature = imageFeatureName(packageName, "AospImageFeature")
-  return try stage(
-    output,
-    { [`image-capability/${feature}.xml`]: `<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <feature name="${feature}" version="${IMAGE_FEATURE_VERSION}" />\n</permissions>\n` },
-    `\n${directoryLine("image_capability_dir", "image-capability")}\nPRODUCT_COPY_FILES += $(image_capability_dir)/${feature}.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/${feature}.xml\n`,
-  )
+  const { files, product } = imageCapabilityFiles(packageName)
+  return try stage(output, files, product)
 }
 
 function hostResource(valuesXml: string, overlayable: string, resource: string): HostResource {
@@ -421,26 +451,83 @@ effect function overlayName(name: string, value: string, pattern: RegExp) {
   return value
 }
 
+export const isImageCapabilityOverlay = Schema.is(ImageCapabilityOverlaySchema)
+
+function imageProvisioningOverlayFiles(packageName: string, overlay: ImageCapabilityOverlay) {
+  const { module, overlayable, resource } = overlay
+  return {
+    files: {
+      "image-capabilities/Android.bp": `runtime_resource_overlay {\n    name: "${module}",\n    product_specific: true,\n    sdk_version: "current",\n}\n`,
+      "image-capabilities/AndroidManifest.xml": `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${packageName}.imagecapabilities">\n    <overlay android:targetPackage="${packageName}" android:targetName="${overlayable}" android:isStatic="true" android:priority="10" />\n    <application android:hasCode="false" />\n</manifest>\n`,
+      "image-capabilities/res/values/capabilities.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources><bool name="${resource}">true</bool></resources>\n`,
+    },
+    product: `\nPRODUCT_PACKAGES += ${module}\n`,
+  }
+}
+
+export function ownerImageCapabilityFiles(packageName: string, provisioning: OwnerImageProvisioning) {
+  const feature = imageCapabilityFiles(packageName)
+  const capability = imageProvisioningOverlayFiles(packageName, provisioning.overlay)
+  const files: Record<string, string> = { ...feature.files, ...capability.files }
+  const product = feature.product + capability.product
+  if (provisioning.telephony === undefined) return { files, product }
+  const roles = roleOverrideFiles(packageName, provisioning.telephony)
+  const defaultRoles = "telephony-defaults/overlay/frameworks/base/core/res/res/values/config.xml"
+  return {
+    files: {
+      ...files,
+      ...roles.files,
+      [defaultRoles]: `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="config_defaultDialer" translatable="false">${packageName}</string>\n    <string name="config_defaultSms" translatable="false">${packageName}</string>\n</resources>\n`,
+    },
+    product: product + roles.product + `\n${directoryLine("telephony_defaults_dir", "telephony-defaults")}\nPRODUCT_PACKAGE_OVERLAYS += $(telephony_defaults_dir)/overlay\n`,
+  }
+}
+
+effect function requireCapabilityOverlay(packageName: string, verdict: CapabilityOverlay) {
+  if (verdict.tag === "CapabilityOverlayRefused")
+    throw new ImageOverlayRefused({ packageName, problem: verdict.problem, message: `Refusing the ${packageName} image provisioning overlay: ${OVERLAY_TEXT[verdict.problem]}` })
+}
+
+// spec/os/image/provisioning.md, "Owner development stages the capability overlay only from the admitted release APK with packaged mocks off"
+export effect function admitOwnerImageCapability(
+  packageName: string,
+  apkFile: string,
+  apk: OwnerOverlayApk,
+  overlay: ImageCapabilityOverlay,
+  aapt2: string,
+  env: Environment | undefined,
+) {
+  const { resources, overlayables } = try aaptResourceTable(apkFile, aapt2, env)
+  const id = `bool/${overlay.resource}`
+  const name = new RegExp(`^resource 0x[0-9a-f]+ ${id} OVERLAYABLE$`)
+  const packagePrefix = `name=${packageName} id=`
+  const tables = resources.split(/^Package /m).filter((table) => table.startsWith(packagePrefix))
+  const candidates = (tables[0] ?? "").split(/^ +(?=resource 0x|type )/m).map((entry) => entry.split(/\r?\n/))
+    .filter(([entry]) => name.test(entry ?? ""))
+  const values = (candidates[0] ?? []).slice(1).map((line) => line.trim()).filter(Boolean)
+  const defaultFalse = tables.length === 1 && candidates.length === 1 && values.includes("() false") && values.every((line) => /^\([^)]*\) false$/.test(line))
+  const allowedName = `name="${overlay.overlayable}" actor=""`
+  const groups = overlayables.trimEnd().split(/(?=^name=")/m)
+  const policies = groups.flatMap((group): OverlayPolicy[] => {
+    const [header, ...rest] = group.split(/\r?\n/)
+    return rest.join("\n").split(/^  (?=policies=)/m).flatMap((section): OverlayPolicy[] => {
+      const [policy, ...items] = section.split(/\r?\n/)
+      return items.some((item) => item.trim() === id)
+        ? [header === allowedName && policy === 'policies="product|system"' ? "SystemOrProductPolicy" : "OtherPolicy"]
+        : []
+    })
+  })
+  try requireCapabilityOverlay(packageName, ownerCapabilityOverlay(apk, { defaultsFalse: defaultFalse, policies }))
+}
+
 export effect function writeImageProvisioningOverlay(output: string, packageName: string, options: ImageProvisioningOverlayOptions) {
   try validPackage(packageName)
   const module = try overlayName("module", options.module ?? "ImageProvisioningOverlay", OVERLAYABLE_NAME)
   const overlayable = try overlayName("overlayable", options.overlayable ?? "ImageProvisioning", OVERLAYABLE_NAME)
   const resource = try overlayName("resource", options.resource ?? "aosp_image_capability", RESOURCE_NAME)
-  const verdict = capabilityOverlay(options.mode, hostResource(options.hostValues, overlayable, resource))
-  switch (verdict.tag) {
-    case "CapabilityOverlayRefused":
-      throw new ImageOverlayRefused({ packageName, problem: verdict.problem, message: `Refusing the ${packageName} image provisioning overlay: ${OVERLAY_TEXT[verdict.problem]}` })
-    case "CapabilityOverlayWritten":
-      return try stage(
-        output,
-        {
-          "image-capabilities/Android.bp": `runtime_resource_overlay {\n    name: "${module}",\n    product_specific: true,\n    sdk_version: "current",\n}\n`,
-          "image-capabilities/AndroidManifest.xml": `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${packageName}.imagecapabilities">\n    <overlay android:targetPackage="${packageName}" android:targetName="${overlayable}" android:isStatic="true" android:priority="10" />\n    <application android:hasCode="false" />\n</manifest>\n`,
-          "image-capabilities/res/values/capabilities.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources><bool name="${resource}">true</bool></resources>\n`,
-        },
-        `\nPRODUCT_PACKAGES += ${module}\n`,
-      )
-  }
+  try requireCapabilityOverlay(packageName, capabilityOverlay(options.mode, hostResource(options.hostValues, overlayable, resource)))
+  const { files, product } = imageProvisioningOverlayFiles(packageName, { module, overlayable, resource })
+  return try stage(output, files, product)
 }
 
 export effect function listenerStagingOf(patches: readonly string[], overlayConfig: string) {
@@ -496,24 +583,30 @@ export effect function requireClockProduct(output: string) {
   }
 }
 
-export effect function writeSecureCameraOverlay(output: string, source: CameraSource) {
+export const SECURE_CAMERA_DIRECTORY = "secure-camera"
+
+effect function secureCameraOverlayFiles(source: CameraSource) {
   const staged = secureCameraStaging(source)
   switch (staged.tag) {
     case "CameraRefused":
       throw new SecureCameraUnverified({ message: "The secure camera overlay is staged only from Camera2 source verified against its reviewed contract" })
     case "CameraStaged": {
       const contract = staged.contract.tag === "Sha256" ? staged.contract.hex : ""
-      return try stage(
-        output,
-        {
-          "secure-camera/overlay/frameworks/base/core/res/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources><bool name="config_cameraDoubleTapPowerGestureEnabled">true</bool></resources>\n`,
-          "secure-camera/overlay/frameworks/base/packages/SystemUI/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="config_cameraGesturePackage" translatable="false">${staged.gesturePackage}</string></resources>\n`,
-          "secure-camera/source-evidence.json": `${JSON.stringify({ gesturePackage: staged.gesturePackage, contractSha256: contract, sourceVerified: true, imageVerified: false, lockedCaptureVerified: false }, null, 2)}\n`,
-        },
-        `\n${directoryLine("secure_camera_dir", "secure-camera")}\nPRODUCT_PACKAGES += Camera2\nPRODUCT_PACKAGE_OVERLAYS += $(secure_camera_dir)/overlay\n`,
-      )
+      return {
+        [`${SECURE_CAMERA_DIRECTORY}/overlay/frameworks/base/core/res/res/values/config.xml`]: `<?xml version="1.0" encoding="utf-8"?>\n<resources><bool name="config_cameraDoubleTapPowerGestureEnabled">true</bool></resources>\n`,
+        [`${SECURE_CAMERA_DIRECTORY}/overlay/frameworks/base/packages/SystemUI/res/values/config.xml`]: `<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="config_cameraGesturePackage" translatable="false">${staged.gesturePackage}</string></resources>\n`,
+        [`${SECURE_CAMERA_DIRECTORY}/source-evidence.json`]: `${JSON.stringify({ gesturePackage: staged.gesturePackage, contractSha256: contract, sourceVerified: true, imageVerified: false, lockedCaptureVerified: false }, null, 2)}\n`,
+      }
     }
   }
+}
+
+export function secureCameraProduct(directory: string): string {
+  return `PRODUCT_PACKAGES += Camera2\nPRODUCT_PACKAGE_OVERLAYS += ${directory}/overlay\n`
+}
+
+export effect function writeSecureCameraOverlay(output: string, source: CameraSource) {
+  return try stage(output, try secureCameraOverlayFiles(source), `\n${directoryLine("secure_camera_dir", SECURE_CAMERA_DIRECTORY)}\n${secureCameraProduct("$(secure_camera_dir)")}`)
 }
 
 effect function secureCameraContractFile() {
@@ -615,4 +708,9 @@ export effect function verifySecureCameraSource(root: string, options: { readonl
     reviewedOverrides: overrides,
   }
   return evidence
+}
+
+export effect function prepareSecureCameraOverlay(checkout: string) {
+  const { source } = try verifySecureCameraSource(checkout)
+  return try secureCameraOverlayFiles(source)
 }

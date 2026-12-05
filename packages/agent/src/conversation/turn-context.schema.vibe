@@ -2,7 +2,7 @@
 import type { Content } from "@elizaos/core"
 import { parseViewInteractionClientId } from "@elizaos/core"
 import {
-  browserPageAccepted, comparePeer, emptyTextTurnAccepted, learnPeer, maxSafeInteger, observationOutcome, reviewedEmailAccepted, screenAccepted, screenControlsMost, sendsOptionalFields, unauthoredTurnAllowsCall, voiceNoteTranscriptAccepted, voiceUiOutcome,
+  browserPageAccepted, comparePeer, emptyTextTurnAccepted, learnPeer, maxSafeInteger, observationOutcome, reviewedEmailAccepted, screenAccepted, screenControlsMost, sendsOptionalFields, sendsScreenChoiceFields, unauthoredTurnAllowsCall, voiceNoteTranscriptAccepted, voiceUiOutcome,
   type BrowserPageFacts, type NoteBinding, type ObservationFacts, type PageBinding, type PageContent, type PeerSupport, type ReviewedEmailFacts, type ScreenBinding, type ScreenFacts, type Sensitivity, type StatusRead, type TextField, type VoiceNoteTranscriptFacts, type VoiceUiFacts,
 } from "../../gen/agent__conversation__turnContext.effect.vibe"
 
@@ -89,13 +89,16 @@ export const ReviewedEmail = Schema.Struct({
 })
 export type ReviewedEmail = typeof ReviewedEmail.Type
 
-const ScreenControl = Schema.Struct({
-  role: Schema.Literals(["button", "field", "toggle", "tab", "link", "option"]),
+const screenControlFields = {
   label: line(120).check(Schema.makeFilter((value: string) => value.trim() !== "")),
   value: Schema.optionalKey(line(200)),
   disabled: Schema.optionalKey(Schema.Literal(true)),
   consequence: Schema.optionalKey(Schema.Literals(["outward", "destructive"])),
-})
+}
+const ScreenControl = Schema.Union([
+  Schema.Struct({ role: Schema.Literal("field"), ...screenControlFields, opensOptions: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ role: Schema.Literals(["button", "toggle", "tab", "link", "option"]), ...screenControlFields, opensOptions: Schema.optionalKey(Schema.Never) }),
+])
 export const ScreenDescription = Schema.Struct({
   view: Name,
   revision: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxSafeInteger })),
@@ -322,18 +325,21 @@ function decideReviewedEmail(input: unknown): Decided<ReviewedEmail, ReviewedEma
   return email !== undefined && reviewedEmailAccepted(facts) ? { kind: "carried", value: email } : { kind: "refused", facts }
 }
 
-function canonicalScreen(screen: ScreenDescription): ScreenDescription {
+function canonicalScreen(screen: ScreenDescription, screenChoiceFields: boolean): ScreenDescription {
   return {
     view: screen.view,
     revision: screen.revision,
     ...(screen.tab === undefined ? {} : { tab: screen.tab }),
     ...(screen.layer === undefined ? {} : { layer: screen.layer }),
-    controls: screen.controls.map(({ role, label, value, disabled, consequence }) => ({
-      role, label,
-      ...(value === undefined ? {} : { value }),
-      ...(disabled === undefined ? {} : { disabled }),
-      ...(consequence === undefined ? {} : { consequence }),
-    })),
+    controls: screen.controls.map(({ role, label, value, disabled, consequence, opensOptions }): ScreenControl => {
+      const fields = {
+        label,
+        ...(value === undefined ? {} : { value }),
+        ...(disabled === undefined ? {} : { disabled }),
+        ...(consequence === undefined ? {} : { consequence }),
+      }
+      return screenChoiceFields && role === "field" && opensOptions === true ? { role, ...fields, opensOptions } : { role, ...fields }
+    }),
     text: screen.text,
     truncated: screen.truncated,
   }
@@ -349,7 +355,7 @@ function decideScreen(input: unknown, observation: Observation | undefined): Dec
   const fields = table(input)
   if (fields === undefined) return { kind: "refused", facts: undefined }
   const decoded = Option.getOrUndefined(screenOf(fields))
-  const screen = decoded === undefined ? undefined : canonicalScreen(decoded)
+  const screen = decoded === undefined ? undefined : canonicalScreen(decoded, true)
   const facts: ScreenFacts = {
     unknownField: Object.keys(fields).some((key) => !screenKeys.has(key)),
     fieldsValid: screen !== undefined,
@@ -491,15 +497,16 @@ export function readTurnContext(message: { readonly content: Content | { readonl
   }
 }
 
-export function encodeTurnContext(context: TurnContext, peer: { readonly optionalFields: boolean }): TurnContext {
+export function encodeTurnContext(context: TurnContext, peer: { readonly optionalFields: boolean; readonly screenChoiceFields?: boolean }): TurnContext {
   const { observation, voiceUi, browserPage, reviewedEmail, useSelectedVoiceNoteTranscript, screen } = context
+  const choiceFields = sendsScreenChoiceFields(peer.optionalFields, peer.screenChoiceFields === true)
   return {
     ...(observation === undefined ? {} : { observation: canonical(peer.optionalFields ? observation : withoutOptionalFields(observation)) }),
     ...(voiceUi === undefined ? {} : { voiceUi }),
     ...(browserPage === undefined || observation === undefined || !peer.optionalFields ? {} : { browserPage: canonicalPage(browserPage) }),
     ...(reviewedEmail === undefined || !peer.optionalFields ? {} : { reviewedEmail: canonicalEmail(reviewedEmail) }),
     ...(useSelectedVoiceNoteTranscript !== true || observation === undefined || !peer.optionalFields ? {} : { useSelectedVoiceNoteTranscript: true }),
-    ...(screen === undefined || observation === undefined || observation.sensitive || !peer.optionalFields ? {} : { screen: canonicalScreen(screen) }),
+    ...(screen === undefined || observation === undefined || observation.sensitive || !peer.optionalFields ? {} : { screen: canonicalScreen(screen, choiceFields) }),
   }
 }
 
@@ -509,4 +516,8 @@ export const statusReadFailed: StatusRead = { tag: "ReadFailed" }
 export function statusRead(status: unknown): StatusRead {
   const instance = table(status)?.serverInstanceId
   return typeof instance === "string" && instance !== "" ? { tag: "Read", instance } : { tag: "NoInstance" }
+}
+
+export function supportsScreenChoiceFields(status: unknown): boolean {
+  return statusRead(status).tag === "Read" && table(status)?.screenChoiceFields === true
 }

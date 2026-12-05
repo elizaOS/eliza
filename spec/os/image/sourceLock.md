@@ -153,6 +153,8 @@ its path, size and content digest; special entries are refused. A partial
 profile without complete reviewed manifest and project pins cannot establish
 full platform source integrity. Matching source is separate from building,
 signing, runtime execution or device qualification.
+Configured Repo-level inputs include the link or regular file kind. A
+regular file whose bytes equal a pinned link's target differs from that input.
 
 ```quint
 pure def lawUnboundManifestNeverMatches(lock: SourceLock, facts: SourceFacts, patches: List[PatchEnvelope]): bool =

@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NATIVE_INSTALLS, NATIVE_TARGETS, createDevelopmentLauncherDescriptor, finalizeNative, inspectPublishedLauncher, readNativeLibraries, renderOverlay, stageLauncher, validateDescriptor, type LauncherDescriptor } from "../src/image/stage-launcher.vibe"
-import { androidTools, buildApk, testSigner, type NativeAbi } from "./support/android-tools.ts"
+import { androidTools, buildApk, testSigner, type FixtureApk, type NativeAbi } from "./support/android-tools.ts"
 import { commitTree, git, pinnedCheckout, readTree, scratch, writeTree } from "./support/scratch.vibe"
 import { composeProduct } from "../src/image/compose-product.vibe"
 import { reviewedPrivilegedPermissions } from "../gen/os__image__staging.effect.vibe"
@@ -116,7 +116,7 @@ module node {
     readonly apkSha256?: string
     readonly installRule?: string
     readonly deferred?: boolean
-    readonly soongPatch?: { readonly name: string; readonly patchSha256: string }
+    readonly soongPatch?: { readonly name: string; readonly patchSha256: string; readonly manifestSha256: string }
     readonly libraries?: readonly { readonly installPath: string; readonly mode: string }[]
     readonly descriptor?: unknown
     readonly evidence?: { readonly tag?: string; readonly conversion?: string }
@@ -294,9 +294,9 @@ effect function kit(prefix: string) {
   const signer = try Effect.try(() => testSigner(tools, work, "launcher"))
   const otherSigner = () => Effect.try(() => testSigner(tools, work, "other"))
   const out = path.join(work, "apks")
-  const build = (name: string, manifest: string, natives: Readonly<Partial<Record<NativeAbi, Readonly<Record<string, Uint8Array>>>>> = {}, key = signer) =>
-    Effect.try(() => buildApk(tools, { directory: out, manifest, signer: key, name, natives }))
-  return { work, signer, otherSigner, build, aapt: tools.aapt, apksigner: tools.apksigner, checkout: path.join(work, "aosp", "device", "google", "cuttlefish", "vendor") }
+  const build = (name: string, manifest: string, natives: NonNullable<FixtureApk["natives"]> = {}, key = signer, contents?: Pick<FixtureApk, "assets" | "values">) =>
+    Effect.try(() => buildApk(tools, { directory: out, manifest, signer: key, name, natives, ...contents }))
+  return { work, signer, otherSigner, build, aapt: tools.aapt, aapt2: tools.aapt2, apksigner: tools.apksigner, checkout: path.join(work, "aosp", "device", "google", "cuttlefish", "vendor") }
 }
 
 effect function writeDescriptor(file: string, descriptor: unknown) {
@@ -435,6 +435,66 @@ it.effect.skipIf(skipped !== null)(`Stage a development launcher and a signer-pi
     assert.deepStrictEqual(record.descriptor, pinned)
     assert.strictEqual(record.state?.phase.tag, "Published")
     assert.deepStrictEqual(try leftovers(k.checkout), [])
+  }
+}, 240_000)
+
+it.effect.skipIf(skipped !== null)(`Stage and recheck an owner image capability using the compiled, signed launcher${suffix} (spec/os/image/provisioning.md, "Owner development stages the capability overlay only from the admitted release APK with packaged mocks off")`, effect () => {
+  provide NodeServices.layer {
+    const k = try kit("image-owner-capability")
+    if (k === undefined) return
+    const path = try Path.Path
+    const files = try FileSystem.FileSystem
+    const overlay = { aapt2: k.aapt2, module: "ExampleImageCapabilities", overlayable: "OwnerImage", resource: "image_capability" }
+    const flags = { "public/build-flags.json": '{"testMocks":false}' }
+    const specimens = [
+      { name: "release", debuggable: false, policy: "system|product", assets: flags, refusal: undefined },
+      { name: "debug", debuggable: true, policy: "system|product", assets: flags, refusal: "OwnerApkNotAdmitted" },
+      { name: "missing-flags", debuggable: false, policy: "system|product", assets: {}, refusal: "OwnerApkNotAdmitted" },
+      { name: "public-overlay", debuggable: false, policy: "public", assets: flags, refusal: "ResourceOverlayableByOthers" },
+    ] as const
+    for (const { name, debuggable, policy, assets, refusal } of specimens) {
+      const values = `<resources>
+  <bool name="${overlay.resource}">false</bool>
+  <overlayable name="${overlay.overlayable}"><policy type="${policy}"><item type="bool" name="${overlay.resource}" /></policy></overlayable>
+  <string name="fixture_name">Fixture</string>
+</resources>`
+      const launcher = try k.build(name, launcherManifest(LAUNCHER, debuggable), { x86_64: runtimeNatives("x86_64") }, k.signer, { values, assets })
+      const descriptor = try writeDescriptor(path.join(k.work, `${name}.json`), { schemaVersion: 1, ...IDENTITY, apkSha256: launcher.sha256, certificateSha256: k.signer.certificateSha256 })
+      const output = path.join(k.checkout, name)
+      const options = {
+        aapt: k.aapt, apksigner: k.apksigner, descriptor, apk: launcher.apk, development: true, output, ownerDevelopmentOverlay: overlay,
+        nativeAbi: "x86_64", nativeInstall: "soong", deferSoong: true, soongPatchSource: "Cuttlefish",
+      } as const
+      if (refusal !== undefined) {
+        const denied = (stageLauncher(options) |> map(%, () => "published")) catch (error) => error._tag === "ImageOverlayRefused" ? error.problem : error._tag
+        assert.deepStrictEqual([denied, try files.exists(output)], [refusal, false], name)
+        continue
+      }
+
+      const staged = try stageLauncher(options)
+      try finalizeNative(staged.output)
+      const inspected = try inspectPublishedLauncher(staged.output)
+      const tree = try readTree(staged.output)
+      assert.deepStrictEqual([staged.provisioning, inspected.call.stagingMode, inspected.call.apk.sha256], [null, "StageDevelopment", { tag: "Sha256", hex: launcher.sha256 }])
+      assert.deepStrictEqual(inspected.ownerCapability, { overlay: { module: overlay.module, overlayable: overlay.overlayable, resource: overlay.resource } })
+      assert.include(tree["product.mk"] ?? "", `PRODUCT_PACKAGES += ${overlay.module}\n`)
+      assert.include(tree["image-capabilities/AndroidManifest.xml"] ?? "", `android:targetPackage="${LAUNCHER}" android:targetName="${overlay.overlayable}"`)
+      assert.include(tree[`image-capability/${LAUNCHER}.aosp_image.xml`] ?? "", `name="${LAUNCHER}.aosp_image" version="1"`)
+      const receipt = try files.readFile(try path.fromFileUrl(new URL("../aosp/patches/soong-app-native/cuttlefish-manifest.json", import.meta.url)))
+      assert.strictEqual(parsed(tree["native-libraries.json"]).soongPatch?.manifestSha256, digestOf(receipt))
+      assert.isFalse(try files.exists(path.join(output, "provisioning")))
+
+      const payload = path.join(output, "image-capabilities/res/values/capabilities.xml")
+      try files.remove(payload)
+      assert.strictEqual((inspectPublishedLauncher(output) |> map(%, () => "inspected")) catch (error) => error._tag, "NativeFinalizeRefused")
+      try files.writeFileString(payload, tree["image-capabilities/res/values/capabilities.xml"] ?? "")
+      const unreviewed = path.join(output, "image-capabilities/res/values/unreviewed.xml")
+      try files.writeFileString(unreviewed, "<resources/>")
+      assert.strictEqual((inspectPublishedLauncher(output) |> map(%, () => "inspected")) catch (error) => error._tag, "NativeFinalizeRefused")
+      try files.remove(unreviewed)
+      try files.writeFileString(path.join(output, "product.mk"), (tree["product.mk"] ?? "").replace(`PRODUCT_PACKAGES += ${overlay.module}\n`, ""))
+      assert.strictEqual((inspectPublishedLauncher(output) |> map(%, () => "inspected")) catch (error) => error._tag, "NativeFinalizeRefused")
+    }
   }
 }, 240_000)
 

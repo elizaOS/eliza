@@ -5,6 +5,7 @@ import type { HoldingPolicy, LauncherHeld, ProvisioningRequest } from "../gen/os
 import { aaptManifestTree } from "../src/image/apk.vibe"
 import { requireClockProduct, verifySecureCameraSource, writeSecureCameraOverlay } from "../src/image/index.vibe"
 import { builtLauncher, launcherHoldings } from "../src/image/holdings.vibe"
+import { inspectPublishedLauncher, stageLauncher } from "../src/image/stage-launcher.vibe"
 import {
   IMAGE_FEATURE_VERSION,
   imageFeatureName,
@@ -175,7 +176,7 @@ effect function kit(prefix: string) {
     try writeTree(output, { "product.mk": makefile })
     return output
   }
-  return { work, tree, product }
+  return { work, signer, tools, tree, product }
 }
 
 effect function refusal(tree: string, provisioning: ProvisioningRequest) {
@@ -239,7 +240,7 @@ it.effect.skipIf(skipped !== null)(`Admit a built launcher for first boot, write
   }
 }, 240_000)
 
-it.effect.skipIf(skipped !== null)(`Enable the launcher's disabled phone and messages handlers by component override without naming a role holder, and refuse an enabled, car-mode or missing handler${suffix} (spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Role overrides enable each required handler, found once and disabled in the APK with its exact protection, and assign no role"; spec/os/image/provisioning.md, "An image declares Home, the assistant when the product takes it, and the dialer and SMS app when it declares telephony roles, each backed by an admitted component")`, effect () => {
+it.effect.skipIf(skipped !== null)(`Write role eligibility, stage Dialer and SMS defaults for an owner image and refuse an invalid handler${suffix} (spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Role overrides enable each required handler, found once and disabled in the APK with its exact protection, and assign no role"; spec/os/image/provisioning.md, "An image declares Home, the assistant when the product takes it, and the dialer and SMS app when it declares telephony roles, each backed by an admitted component"; spec/os/image/provisioning.md, "Owner development stages the capability overlay only from the admitted release APK with packaged mocks off")`, effect () => {
   provide NodeServices.layer {
     const k = try kit("image-provisioning-roles")
     if (k === undefined) return
@@ -263,6 +264,31 @@ it.effect.skipIf(skipped !== null)(`Enable the launcher's disabled phone and mes
     const withoutProvider = try k.tree("no-provider", launcher([home(), ...telephony(false, false).slice(0, -1)]))
     const unfit = (provisioningComponents(withoutProvider, PACKAGE, roles) |> map(%, () => "admitted")) catch (error) => error._tag === "ProvisioningNotAdmitted" && error.problem.tag === "RoleHandlerUnfit" ? error.problem.handles : error._tag
     assert.strictEqual(unfit, "MmsAuthority")
+
+    const path = try Path.Path
+    const owner = try Effect.try(() => buildApk(k.tools, {
+      directory: path.join(k.work, "apks"),
+      manifest: launcher([home(), ...telephony(false, false)]),
+      signer: k.signer,
+      name: "owner",
+      values: hostValues("false", "system|product"),
+      assets: { "public/build-flags.json": '{"testMocks":false}' },
+    }))
+    const descriptor = { schemaVersion: 1, packageName: PACKAGE, brand: "example", moduleName: "ExampleHome", apkSha256: owner.sha256, certificateSha256: k.signer.certificateSha256 }
+    try writeTree(k.work, { "descriptor.json": JSON.stringify(descriptor) })
+    const staged = try stageLauncher({
+      descriptor: path.join(k.work, "descriptor.json"), apk: owner.apk, output: path.join(k.work, "owner"),
+      aapt: k.tools.aapt, apksigner: k.tools.apksigner, development: true,
+      ownerDevelopmentOverlay: { module: "ExampleCapabilities", overlayable: "ImageProvisioning", resource: "aosp_image_capability", aapt2: k.tools.aapt2, telephonyRequires: roles.requires },
+    })
+    try inspectPublishedLauncher(staged.output)
+    const ownerTree = try readTree(staged.output)
+    const defaults = "telephony-defaults/overlay/frameworks/base/core/res/res/values/config.xml"
+    assert.strictEqual(ownerTree[`provisioning/sysconfig/${PACKAGE}-telephony-components.xml`], sysconfig)
+    assert.deepStrictEqual([...(ownerTree[defaults] ?? "").matchAll(/name="(config_default\w+)" translatable="false">([^<]+)/g)].map((entry) => entry.slice(1)), [
+      ["config_defaultDialer", PACKAGE], ["config_defaultSms", PACKAGE],
+    ])
+    assert.isUndefined(ownerTree["provisioning/preferred-apps/launcher-home.xml"])
   }
 }, 240_000)
 

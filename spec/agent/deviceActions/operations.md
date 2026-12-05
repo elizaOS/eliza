@@ -492,6 +492,11 @@ since a press does only what that control does on the phone, such as
 opening an editor or going back; whether the press waits for review is
 decided below.
 
+Only fields can be filled. A press can name a field only when the phone
+marks it as opening choices. That press opens the field's own list without
+choosing an option. A later turn may press a choice under its own label
+once the phone describes it in the list in front.
+
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
@@ -531,6 +536,7 @@ press of its own.
 
 ```quint
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
+type ScreenControlKind = FillOnlyControl | PressOnlyControl | ChoiceControl
 type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
 type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
 type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
@@ -539,6 +545,8 @@ pure val screenValueUnits = 4000
 pure val exactValues = Set(0, 1, 2)
 pure val sameLettersValues = Set(0, 1, 2)
 pure val beginningsValues = Set(0, 1, 2)
+pure def screenControlSupportsAction(kind: ScreenControlKind, press: bool): bool =
+  if (press) kind != FillOnlyControl else kind != PressOnlyControl
 pure def labelMatch(exact: int, sameLetters: int, beginnings: int): LabelMatch =
   if (exact == 1) OneControlMatches else if (exact > 1) SeveralControlsMatch
   else if (sameLetters == 1) OneControlMatches else if (sameLetters > 1) SeveralControlsMatch

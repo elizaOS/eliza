@@ -29,7 +29,7 @@ it.effect('A running cloud agent reports it can respond, lists itself and shares
     refused: [...anonymous, ...stale].map(answered), status: answered(status), agents: answered(agents), auth: answered(auth),
   }, {
     refused: [0, 1, 2, 3].map(() => [401, { error: "unauthorized" }]),
-    status: [200, { state: "running", canRespond: true, blocked: false, serverInstanceId, backend: "cloud", embeddings: "none", requestBodyLimit: messageBodyLimitBytes }],
+    status: [200, { state: "running", canRespond: true, blocked: false, serverInstanceId, backend: "cloud", embeddings: "none", requestBodyLimit: messageBodyLimitBytes, screenChoiceFields: true }],
     agents: [200, { agents: [{ id: running.status.agentId, name: "Ada", status: "running" }] }],
     auth: [200, { authenticated: true, serverInstanceId }],
   }))

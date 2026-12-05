@@ -47,7 +47,7 @@ export function statusRoutes(view: StatusView): LocalRoute[] {
         return { status: 200, body: {
           state, canRespond: mayRespond(state === "running", view.backend, accountState, now), blocked: blocked(accountState, now),
           ...lastFailure(lastCloudFailure), serverInstanceId: view.serverInstanceId, backend: backendName[view.backend.tag],
-          embeddings: view.embeddings, requestBodyLimit: messageBodyLimitBytes,
+          embeddings: view.embeddings, requestBodyLimit: messageBodyLimitBytes, screenChoiceFields: true,
         } }
       },
     },

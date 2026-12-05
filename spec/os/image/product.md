@@ -20,8 +20,10 @@ animation archive. It verifies the checkout the request names against the
 profile it names, reads whether the output lies inside that checkout, and
 builds on that fresh verdict once it admitted this product, a launcher staged by
 [launcher staging](./staging.md), and the clock requirement of
-[image provisioning](./provisioning.md). Composition is
-staging output: only a boot of the built image shows what the device does.
+[image provisioning](./provisioning.md). A request for the system secure
+camera uses the same resolved checkout and the reviewed Camera2 contract.
+Composition is staging output: only a boot of the built image shows what
+the device does.
 
 ## Story: Compose my product from a pinned device profile
 
@@ -61,6 +63,7 @@ type ProductDescriptor = { schemaVersion: int, syntaxValid: bool, placeholderFie
   systemUpdater: bool, firstRun: bool, bootAnimation: BootAnimation }
 type CompositionProblem = DescriptorInvalid | SourceProfileNotPinned | SourceNotAdmitted | LauncherDiffers | LauncherOnSystemPartition | PixelConfigCollides
   | OutputExists | BuildSettingsChanged | BootAnimationDiffers | ClockNamedTwice | UpdaterNotReviewed | PlaceholderInProduction | CuttlefishHostUnpinned
+  | OwnerFirstRunDisallowed
 pure def isPixel(d: ProductDescriptor): bool = { val device = d.device
   match device { | PixelProfile(p) => true | CuttlefishProfile(c) => false } }
 pure def pinnedSourceProfile(d: ProductDescriptor): str = if (isPixel(d)) "pixel10a" else "cuttlefish"
@@ -111,21 +114,33 @@ pure def lawPixelLauncherIsTheStagedOneOffSystem(c: CompositionCall): bool = (co
   (c.launcher.partition == St::ProductPartition and c.launcher.packageName == c.descriptor.launcherPackage and St::descriptorValid(c.launcher))
 ```
 
+### Owner development composition leaves first-run role assignment to the owner
+
+A launcher staged with owner-development provisioning cannot be composed
+with the first-run service that requests the Home role for the launcher.
+
+```quint
+pure def ownerFirstRunAdmitted(c: CompositionCall): bool = not(c.ownerDevelopment and c.descriptor.firstRun)
+```
+
 ### Composition never overwrites the product list, the product makefile, the device templates, the brand assets, the record, the updater or first-run sources
 
 The outputs are `AndroidProducts.mk`, `<product>.mk`, `stallion/` (Pixel
 only; Cuttlefish inherits the stock device tree), `brand/`,
-`physical-product.json`, and `system-updater/` and `first-run/` when the
-descriptor includes them. If an output exists at preflight, the shell
-refuses the composition before writing. Each publication also requires a
-vacant destination so it cannot replace an output created during the run.
+`physical-product.json`, `system-updater/` and `first-run/` when the
+descriptor includes them, and `secure-camera/` when requested. If an output
+exists at preflight, the shell refuses the composition before writing. Each
+publication also requires a vacant destination so it cannot replace an
+output created during the run.
 
 ```quint
-type CompositionOutput = ProductList | ProductMakefile | DeviceTemplates | BrandAssets | CompositionRecord | SystemUpdaterSources | FirstRunSources
-pure def outputsOf(d: ProductDescriptor): List[CompositionOutput] =
+type CompositionOutput = ProductList | ProductMakefile | DeviceTemplates | BrandAssets | CompositionRecord | SystemUpdaterSources | FirstRunSources | SecureCameraSources
+pure def outputsOf(d: ProductDescriptor, secureCamera: bool): List[CompositionOutput] =
   List(ProductList, ProductMakefile, BrandAssets, CompositionRecord).concat(if (isPixel(d)) List(DeviceTemplates) else List())
     .concat(if (d.systemUpdater) List(SystemUpdaterSources) else List()).concat(if (d.firstRun) List(FirstRunSources) else List())
-pure def lawNothingIsOverwritten(c: CompositionCall): bool = compositionAdmitted(c) implies outputsOf(c.descriptor).every(o => not(c.existing.includes(o)))
+    .concat(if (secureCamera) List(SecureCameraSources) else List())
+pure def lawNothingIsOverwritten(c: CompositionCall): bool =
+  compositionAdmitted(c) implies outputsOf(c.descriptor, c.secureCamera).every(o => not(c.existing.includes(o)))
 ```
 
 ### The lunch choices are the product with its release configuration as userdebug and user, and production builds user
@@ -206,12 +221,14 @@ point the shell finds it.
 
 ```quint
 type CompositionCall = { descriptor: ProductDescriptor, purpose: V::BuildPurpose, brandToken: str, source: V::SourceVerdict, launcher: St::LauncherDescriptor,
-  existing: List[CompositionOutput], settings: BuildSettings, bootArchive: BootArchive, clockLines: int, updater: UpdaterSource, outputInCheckout: bool }
+  existing: List[CompositionOutput], settings: BuildSettings, bootArchive: BootArchive, clockLines: int, updater: UpdaterSource,
+  secureCamera: bool, ownerDevelopment: bool, outputInCheckout: bool }
 pure def compositionProblems(c: CompositionCall): Set[CompositionProblem] =
   sourceProblems(c).union(launcherProblems(c)).union(settingsProblems(c)).union(productionProblems(c))
-    .union(refuseWhen(outputsOf(c.descriptor).some(o => c.existing.includes(o)), OutputExists))
+    .union(refuseWhen(outputsOf(c.descriptor, c.secureCamera).some(o => c.existing.includes(o)), OutputExists))
     .union(refuseWhen(not(bootAnimationAdmitted(c.descriptor.bootAnimation, c.bootArchive)), BootAnimationDiffers))
     .union(refuseWhen(c.descriptor.systemUpdater and c.updater != ReviewedDisabledUpdater, UpdaterNotReviewed))
+    .union(refuseWhen(not(ownerFirstRunAdmitted(c)), OwnerFirstRunDisallowed))
 pure def compositionAdmitted(c: CompositionCall): bool = compositionProblems(c).size() == 0
 pure val acmePixel: ProductDescriptor = { schemaVersion: 1, syntaxValid: true, placeholderFields: 0,
   device: PixelProfile({ pixelConfig: { moduleName: "AcmeConfig", packageName: "com.acme.config", mimeType: "vnd.android.cursor.dir/vnd.acme.flags" } }),
@@ -227,7 +244,8 @@ pure val acmeCuttlefishSource: V::SourceVerdict = { ...acmeSource, lock: { ...V:
 pure val acmeLauncher: St::LauncherDescriptor = { ...St::noCall.descriptor, schemaVersion: 1, brandValid: true, moduleNameValid: true, moduleName: "AcmeHome",
   packageName: "com.acme.home", apkSha256: Sha256({ hex: "a1" }), certificate: Sha256({ hex: "c1" }) }
 pure val pixelCall: CompositionCall = { descriptor: acmePixel, purpose: V::Production, brandToken: "acme", source: acmeSource, launcher: acmeLauncher,
-  existing: List(), settings: requiredSettings, bootArchive: NoBootArchive, clockLines: 1, updater: ReviewedDisabledUpdater, outputInCheckout: true }
+  existing: List(), settings: requiredSettings, bootArchive: NoBootArchive, clockLines: 1, updater: ReviewedDisabledUpdater,
+  secureCamera: false, ownerDevelopment: false, outputInCheckout: true }
 pure val cuttlefishCall: CompositionCall = { ...pixelCall, descriptor: acmeCuttlefish, source: acmeCuttlefishSource }
 pure val cValues = Set(pixelCall, cuttlefishCall, { ...pixelCall, purpose: V::Development },
   { ...pixelCall, outputInCheckout: false }, { ...pixelCall, source: acmeCuttlefishSource }, { ...cuttlefishCall, source: acmeSource },
@@ -235,6 +253,8 @@ pure val cValues = Set(pixelCall, cuttlefishCall, { ...pixelCall, purpose: V::De
   { ...pixelCall, descriptor: { ...acmePixel, placeholderFields: 1 } }, { ...pixelCall, descriptor: { ...acmeCuttlefish, sourceProfile: "pixel10a" } },
   { ...pixelCall, brandToken: "other" }, { ...pixelCall, source: { ...acmeSource, verdict: V::Mismatch } }, { ...pixelCall, launcher: { ...acmeLauncher, partition: St::SystemPartition } },
   { ...pixelCall, existing: List(ProductMakefile) }, { ...cuttlefishCall, existing: List(DeviceTemplates) },
+  { ...cuttlefishCall, secureCamera: true }, { ...cuttlefishCall, secureCamera: true, existing: List(SecureCameraSources) },
+  { ...pixelCall, purpose: V::Development, ownerDevelopment: true }, { ...cuttlefishCall, purpose: V::Development, ownerDevelopment: true },
   { ...pixelCall, settings: { ...requiredSettings, selinux: SelinuxPermissive } }, { ...pixelCall, clockLines: 2 }, { ...pixelCall, updater: EnabledUpdater },
   { ...pixelCall, descriptor: { ...acmePixel, bootAnimation: PinnedBootAnimation({ sha256: Sha256({ hex: "b1" }) }) },
     bootArchive: BootArchiveRead({ sha256: Sha256({ hex: "b1" }), storedOnly: true, descAtRoot: true, framesInEveryPart: true }) },

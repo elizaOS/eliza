@@ -12,7 +12,7 @@ import type { Memory, UUID } from "@elizaos/core"
 module node {
   import { Effect, Result } from "effect"
   import { validateSchema, type ActionParameterSchema, type AgentRuntime, type JsonSchema } from "@elizaos/core"
-  import { negotiation, validate } from "@elizaos/agent"
+  import { encodeTurnContext, negotiation, validate, type DeviceOperation, type ScreenControl } from "@elizaos/agent"
   import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding, type ProposalForm } from "../src/device-actions/proposal/registry.vibe"
   import { surfacesFamily } from "../src/device-actions/proposal/families/surfaces.vibe"
   import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
@@ -73,6 +73,48 @@ module node {
 
   async function proposals(client: DeviceClient): Promise<readonly Proposal[]> {
     return ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+  }
+
+  /** @throws {never} */
+  export async function proposeScreenChoices(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const capability = "screen.control.v1"
+    const client = deviceClient(socket, token, runtime.agentId, capability)
+    await client.call("POST", "/api/client-devices/register", { capabilities: [capability], workflowProtocol: 1 })
+    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+    const path = `/api/conversations/${conversation.id}/messages`
+    const closed: readonly ScreenControl[] = [
+      { role: "field", label: "Alarm name", value: "Weekdays" },
+      { role: "field", label: "Snooze duration", value: "5m", opensOptions: true },
+    ]
+    const opened: readonly ScreenControl[] = [
+      { role: "option", label: "5m", value: "selected" },
+      { role: "option", label: "15m" },
+    ]
+    const requests = [
+      { words: "Press Snooze duration", operation: { type: "screen_press", label: 'field "Snooze duration"' }, controls: closed, reply: "I'll open the choices." },
+      { words: "Press Alarm name", operation: { type: "screen_press", label: 'field "Alarm name"' }, controls: closed, reply: "Alarm name is a text field." },
+      { words: "Press 15m", operation: { type: "screen_press", label: "15m" }, controls: closed, reply: "I can't see that choice yet." },
+      { words: "Press 15m", operation: { type: "screen_press", label: "15m" }, controls: opened, reply: "I'll select 15m." },
+      { words: "Fill Snooze duration with 15m", operation: { type: "screen_fill", label: "Snooze duration", value: "15m" }, controls: closed, reply: "I'll set it to 15m." },
+    ] satisfies readonly { readonly words: string; readonly operation: DeviceOperation; readonly controls: readonly ScreenControl[]; readonly reply: string }[]
+    const observed = []
+    for (const [index, { words, operation, controls, reply }] of requests.entries()) {
+      const read = completions(cloud).length
+      const already = new Set((await proposals(client)).map(({ id }) => id))
+      const observation = { view: "clock", revision: index + 1, sensitive: false }
+      const screen = { view: observation.view, revision: observation.revision, controls, text: "Alarm editor", truncated: false }
+      const metadata = encodeTurnContext({ observation, screen }, { optionalFields: true, screenChoiceFields: true })
+      cloud.script(toolCalls("", { name: proposeTool, arguments: { operation } }), text(reply))
+      const turn = await client.call("POST", path, { text: words, metadata })
+      const prompt = JSON.stringify(completions(cloud)[read]?.messages?.filter(({ role }) => role === "user").at(-1)?.content ?? "")
+      const offered = (await proposals(client)).filter(({ id }) => !already.has(id))
+      observed.push({
+        status: turn.status,
+        opensChoices: prompt.includes("press opens choices"),
+        proposed: offered.map(({ payload }) => payload.operation),
+      })
+    }
+    return observed
   }
 
   async function review(client: DeviceClient, proposal: Proposal, receipt: unknown) {
@@ -364,7 +406,18 @@ module node {
   }
 }
 
-import { fullPhoneTool, enrolledFullPhone, firstTurn, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
+import { fullPhoneTool, enrolledFullPhone, firstTurn, proposeFromChat, proposeScreenChoices, proposeTool, sentModelCalls, sharedRules } from node
+
+it.live(`A screen command opens a named choice field and can select an option after a fresh observation (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes")`, effect () => {
+  const seen = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "propose choice actions from the foreground screen", proposeScreenChoices)
+  try Effect.try(() => assert.deepStrictEqual(seen, [
+    { status: 200, opensChoices: true, proposed: [{ type: "screen_press", label: "Snooze duration" }] },
+    { status: 200, opensChoices: true, proposed: [] },
+    { status: 200, opensChoices: true, proposed: [] },
+    { status: 200, opensChoices: false, proposed: [{ type: "screen_press", label: "15m" }] },
+    { status: 200, opensChoices: true, proposed: [{ type: "screen_fill", label: "Snooze duration", value: "15m" }] },
+  ]))
+}, 120_000)
 
 it.live(`An owner's chat request becomes one reviewed device proposal in its own words, a refusal offers nothing, and later turns learn what applied and what never ran (spec/agent/conversation/planning.md, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "propose from chat", proposeFromChat)

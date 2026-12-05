@@ -283,7 +283,7 @@ to fit: the client drops what is least useful first and says so in
 | `view`, `revision` | as the observation's |
 | `tab` | optional, the selected tab of the view, text of at most 120 characters, no control character |
 | `layer` | optional, the title of the dialog, sheet or menu in front of the view, as `tab`; the controls and text are then that layer's |
-| `controls` | at most 80 `{role, label, value?, disabled?, consequence?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes |
+| `controls` | at most 80 `{role, label, value?, disabled?, consequence?, opensOptions?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes; `opensOptions` only `true` and only for a field the phone can press to open its choices |
 | `text` | the visible text beside the controls, at most 2,000 characters; line breaks and tabs are its only control characters |
 | `truncated` | a boolean: whether the client left out controls or text to fit |
 
@@ -553,6 +553,13 @@ fails or is cancelled ends optional fields for that connection: nothing is
 learned under it again. Ending the connection discards what it learned; a
 new verified connection starts unlearned.
 
+The screen's `opensOptions` control marker goes only to a compared process
+whose authenticated status for the turn advertises `screenChoiceFields`
+as `true`. A process that accepts the ordinary screen format without
+advertising the marker receives the entire ordinary screen with only
+`opensOptions` omitted. A client can use that advertisement only while
+the turn is routed to the process that supplied it.
+
 ```quint
 type PeerSupport = NotLearned | SamePeer({ instance: str }) | OrdinaryOnly
 type StatusRead = Read({ instance: str }) | NoInstance | ReadFailed
@@ -566,6 +573,8 @@ pure def sendsOptionalFields(support: PeerSupport, read: StatusRead): bool = {
   val compared = comparePeer(support, read)
   match compared { | SamePeer(_) => true | _ => false }
 }
+pure def sendsScreenChoiceFields(optionalFields: bool, advertised: bool): bool =
+  optionalFields and advertised
 pure val readValues = Set(Read({ instance: "instance1" }), Read({ instance: "instance2" }), NoInstance, ReadFailed)
 pure val supportValues = Set(NotLearned, SamePeer({ instance: "instance1" }), OrdinaryOnly)
 pure val firstValues = readValues
