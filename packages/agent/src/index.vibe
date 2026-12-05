@@ -11,7 +11,7 @@ export {
   createSurfaceClient, SurfaceProtocol, SurfaceTransport,
   type SurfaceClient, type SurfaceClientOptions, type SurfaceCommandContext, type SurfaceFailure, type SurfaceRequest,
   TASK_ID_PATTERN,
-  TurnController, ConversationRecord, InvalidConversation, findStoppedUserTurn,
+  TurnController, ConversationRecord, InvalidConversation, findStoppedUserTurn, stepNarration,
   type ClientMessageId, type HistoryMessage, type StopResult, type StoppedConversationTurn, type TurnMessage, type TurnOptions, type TurnRefusal, type TurnReply, type TurnResult, type TurnTransport,
 } from "./client/index.vibe"
 export type { TaskPresentation } from "./client/turn-controller.vibe"

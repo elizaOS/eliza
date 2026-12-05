@@ -173,14 +173,15 @@ function settle(session: Session, step: Stepped | undefined): Promise<StopResult
   return waiting && session.stopping !== undefined ? session.stopping : Promise.resolve(idle)
 }
 
-function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean): string | undefined {
+/** Describes a newly admitted next step from a quiet-aware sequence of streamed steps. */
+export function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean, intent?: string): string | undefined {
   const next = steps.at(-1)
   const previous = steps.at(-2)
   if (next === undefined || previous === undefined || !mayNarrateHandoff(quiet, previousCount, steps.map((step) => step.status === "running"))) return undefined
   const outcome = previous.status === "not_done" ? "That step didn’t finish."
     : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
     : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
-  return `${outcome} Next I’ll ${actionIntent(next.name, next.label)}.`
+  return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
 }
 
 function guarded(hooks: TurnStreamHooks, signal: AbortSignal, quiet: boolean): ReplyStreamHooks {
