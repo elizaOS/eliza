@@ -174,7 +174,7 @@ export function parseThreatDomains(text, minimum = 1000) {
   return domains;
 }
 export async function readFeedBody(response, maximum = 24 * 1024 * 1024) {
-  if (!response.ok) throw Error("Feed unavailable");
+  if (!response.ok || !response.body) throw Error("Feed unavailable");
   const reader = response.body.getReader(),
     decoder = new TextDecoder();
   let size = 0,
@@ -252,6 +252,7 @@ export async function downloadThreatFeed(
         { signal: AbortSignal.timeout(15000), redirect: "error" },
       ),
     );
+    parseThreatDomains(body, minEntries);
   }
   return { body, publishedAt, downloadedAt: now() };
 }
