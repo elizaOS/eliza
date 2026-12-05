@@ -705,8 +705,10 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     const symbolExact = try changeTodos({ op: "complete", target: "learn c" }, heard("s3", "finished learn c"))
     try equal([learnC.success, learnCpp.success, symbolExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"]]])
     const learnCSharp = try changeTodos({ op: "create", content: "Learn C#" }, heard("s4", "add learn c sharp"))
-    const sharpExact = try changeTodos({ op: "complete", target: "learn c#" }, heard("s5", "finished learn c sharp"))
-    try equal([learnCSharp.success, sharpExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"], ["Learn C#", "TodoCompleted"]]])
+    const privateUseTitle = "Learn C\uE001"
+    const learnWithSymbol = try changeTodos({ op: "create", content: privateUseTitle }, heard("s5", "add " + privateUseTitle))
+    const sharpExact = try changeTodos({ op: "complete", target: "learn c#" }, heard("s6", "finished learn c sharp"))
+    try equal([learnCSharp.success, learnWithSymbol.success, sharpExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"], ["Learn C#", "TodoCompleted"], [privateUseTitle, "TodoPending"]]])
     const preview = try changeTodos({ op: "clear" }, heard("t8", "clear my list"))
     try changeTodos({ op: "create", content: "water plants" }, heard("t9", "add water plants"))
     const cleared = try changeTodos({ op: "clear" }, heard("t10", "yes"))
