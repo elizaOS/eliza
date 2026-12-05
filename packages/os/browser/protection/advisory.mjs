@@ -232,7 +232,7 @@ export function createProtectionAdvisory(
     // Bind the injection to the current URL before it starts. The page receipt is
     // checked again below; an origin change never inherits an acknowledgement.
     const tab = await api.tabs.get(tabId);
-    if (tab.url !== address || replaced()) return;
+    if (!tab || tab.url !== address || replaced()) return;
     if (revision !== epoch) return again();
     const frame = await api.webNavigation.getFrame({ tabId, frameId: 0 });
     if (!frame?.documentId || frame.url !== address) return;
@@ -252,7 +252,9 @@ export function createProtectionAdvisory(
     if (renders.get(tabId) === work) renders.delete(tabId);
     if (replaced()) return;
     if (revision !== epoch) return again();
-    const result = results.find((value) => value.frameId === 0);
+    const result = Array.isArray(results)
+      ? results.find((value) => value?.frameId === 0)
+      : undefined;
     if (typeof result?.documentId !== "string") return;
     if (!state) return true;
     displays.set(tabId, {
@@ -321,13 +323,29 @@ export function createProtectionAdvisory(
       return;
     }
     if (origin !== shown.origin) return;
+    const revision = epoch;
+    const hadPrevious = acknowledgements.has(origin);
+    const previousEvidence = acknowledgements.get(origin);
+    const rollback = () => {
+      if (epoch !== revision) return;
+      if (hadPrevious) acknowledgements.set(origin, previousEvidence);
+      else acknowledgements.delete(origin);
+    };
     if (message.marked) acknowledgements.set(origin, shown.evidence);
     else acknowledgements.delete(origin);
     const tabId = sender.tab.id;
-    void refreshAll(tabId).catch(() => {});
     void show(tabId, sender.url).then(
-      (drawn) => respond({ accepted: drawn === true }),
+      (drawn) => {
+        if (drawn === true && epoch === revision) {
+          void refreshAll(tabId).catch(() => {});
+          respond({ accepted: true });
+          return;
+        }
+        rollback();
+        respond({ accepted: false });
+      },
       () => {
+        rollback();
         displays.delete(tabId);
         respond({ accepted: false });
       },
