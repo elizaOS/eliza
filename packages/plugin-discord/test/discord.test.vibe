@@ -67,12 +67,12 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     }, 20_000)
   }
 
-  it('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', () => {
-    const runtime = new AgentRuntime({ character: {
+  it.effect('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "Discord policy test",
       bio: [],
       secrets: { DISCORD_API_TOKEN: "  bot-test-token\n" },
-    } })
+    } }))
     const defaults = readDiscordConnection(runtime)
     runtime.setSetting("DISCORD_DM_POLICY", "  DISABLED ")
     runtime.setSetting("DISCORD_GROUP_POLICY", " OPEN\t")
