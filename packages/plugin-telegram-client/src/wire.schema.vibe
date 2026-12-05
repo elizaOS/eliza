@@ -124,8 +124,37 @@ export const ReplyMarkupWire = Schema.Union([
   }),
 ])
 
+module urlHost {
+  /** @throws {never} */
+  export function parseUrl(raw: string): URL | undefined {
+    try {
+      return new URL(raw)
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseUrl } from urlHost
+
+export const telegramMaxUrlLength = 2048
+
+export function parseTelegramUrl(raw: string): URL | undefined {
+  return parseUrl(raw)
+}
+
+export function isHttpsUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+}
+
 export const HttpsUrlWire = Schema.String.check(
-  Schema.isPattern(/^https:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]{1,2040}$/),
+  Schema.makeFilter(isHttpsUrl, {
+    expected: "an https URL with a hostname",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
 )
 
 export const BotCallbackDataWire = Schema.String.check(

@@ -4,7 +4,7 @@ import { Long, type tl } from "@mtcute/core"
 import { readSecretSetting, type IAgentRuntime } from "@elizaos/core"
 import { admitRoute, type LocalRoute, type ModuleContext } from "@elizaos/agent-host"
 import {
-  telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
+  HttpsUrlWire, MessageEntityTypeWire, telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
   type AccountEvent, type TelegramAccountClient, type TelegramAccountFailure,
 } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
@@ -571,11 +571,7 @@ it.live(`Message entities preserve raw UTF-16 spans for all 18 kinds, strip unsa
   const found = page.messages.find((m) => m.id === richMsg)
   assert.isDefined(found?.entities)
   assert.strictEqual(found?.entities?.length, 18)
-  assert.deepStrictEqual(found?.entities?.map((e) => e.type), [
-    "bold", "italic", "underline", "strike", "code", "pre", "spoiler",
-    "textUrl", "url", "email", "phone", "mention", "mentionName",
-    "hashtag", "cashtag", "botCommand", "blockquote", "customEmoji",
-  ])
+  assert.deepStrictEqual(found?.entities?.map((e) => e.type), [...MessageEntityTypeWire.literals])
   assert.deepStrictEqual(found?.entities?.[0], { type: "bold", ...spanOf("bold") })
   assert.deepStrictEqual(found?.entities?.[5], { type: "pre", ...spanOf("const x = 1"), language: "ts" })
   assert.deepStrictEqual(found?.entities?.[7], { type: "textUrl", ...spanOf("docs"), url: "https://docs.example.test/guide" })
@@ -779,9 +775,28 @@ it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, 
     simple: true, bot: "user:2001", url: "https://mini.example.test/simple", platform: "android",
   })
 
+  const unicodeReqUrl = "https://mini.example.test/caf\u00e9?q=a|b{c}^d"
+  const unicodeReplyUrl = "https://mini.example.test/caf\u00e9/launch?x=a|b{c}^d#tgWebAppData=ok"
+  const isWireHttps = Schema.is(HttpsUrlWire)
+  assert.isTrue(isWireHttps(unicodeReqUrl))
+  assert.isTrue(isWireHttps(unicodeReplyUrl))
+  for (const invalidUrl of ["https://?x", "https://#x", "https://", "http://mini.example.test/app", " https://mini.example.test/app "]) {
+    assert.isFalse(isWireHttps(invalidUrl), invalidUrl)
+  }
+  fake.setWebViewUrl(unicodeReplyUrl)
+  const unicodeWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: unicodeReqUrl }))
+  assert.deepStrictEqual(unicodeWebApp, { url: unicodeReplyUrl })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", url: unicodeReqUrl, platform: "android",
+  })
+
   const webAppCallsBeforeBad = (fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0)
   for (const badWebApp of [
     { chat: "user:2001", url: "http://mini.example.test/app" },
+    { chat: "user:2001", url: "https://?x" },
+    { chat: "user:2001", url: "https://#x" },
+    { chat: "user:2001", url: "https://" },
+    { chat: "user:2001", url: " https://mini.example.test/app " },
     { chat: "user:2001", url: "javascript:alert(1)" },
     { chat: "user:2001", url: "data:text/html,<script>alert(1)</script>" },
     { chat: "user:2001", url: "file:///etc/passwd" },
@@ -795,6 +810,8 @@ it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, 
   assert.strictEqual((fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0), webAppCallsBeforeBad)
 
   fake.setWebViewUrl("http://insecure.example.test/mini")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
+  fake.setWebViewUrl("https://?x")
   assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
   fake.setWebViewUrl("javascript:alert(1)")
   assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app", simple: true })), { status: 400, code: "WEB_APP_URL_INVALID" })

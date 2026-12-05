@@ -1,25 +1,12 @@
 // spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import type { tl } from "@mtcute/core"
-import type {
-  TelegramBotCommand, TelegramInlineButton, TelegramMessageEntity, TelegramMessageMedia, TelegramReplyMarkup, TelegramWebPage,
+import {
+  isHttpsUrl, parseTelegramUrl, telegramMaxUrlLength,
+  type TelegramBotCommand, type TelegramInlineButton, type TelegramMessageEntity, type TelegramMessageMedia, type TelegramReplyMarkup, type TelegramWebPage,
 } from "@elizaos/plugin-telegram-client"
-
-module urlHost {
-  /** @throws {never} */
-  export function parseUrl(raw: string): URL | undefined {
-    try {
-      return new URL(raw)
-    } catch {
-      return undefined
-    }
-  }
-}
-import { parseUrl } from urlHost
 
 const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
 const httpProtocols: ReadonlySet<string> = new Set(["https:", "http:"])
-const httpsProtocols: ReadonlySet<string> = new Set(["https:"])
-const maxUrlLength = 2048
 const maxCallbackBytes = 64
 
 function validEntitySpan(textLength: number, offset: number, spanLength: number): boolean {
@@ -29,15 +16,17 @@ function validEntitySpan(textLength: number, offset: number, spanLength: number)
 function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>): string | undefined {
   if (raw === undefined) return undefined
   const trimmed = raw.trim()
-  if (trimmed === "" || trimmed.length > maxUrlLength || /\s/.test(trimmed)) return undefined
-  const parsed = parseUrl(trimmed)
+  if (trimmed === "" || trimmed.length > telegramMaxUrlLength || /\s/.test(trimmed)) return undefined
+  const parsed = parseTelegramUrl(trimmed)
   if (parsed === undefined || !protocols.has(parsed.protocol)) return undefined
   if (httpProtocols.has(parsed.protocol) && parsed.hostname === "") return undefined
   return trimmed
 }
 
 export function validateHttpsUrl(raw: string | undefined): string | undefined {
-  return validateUrlWith(raw, httpsProtocols)
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  return isHttpsUrl(trimmed) ? trimmed : undefined
 }
 
 function validateHttpUrl(raw: string | undefined): string | undefined {
