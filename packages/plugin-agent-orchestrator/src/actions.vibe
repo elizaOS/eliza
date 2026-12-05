@@ -771,18 +771,25 @@ async function handleControl(
   const instruction = strParam(bag, "instruction")
   if ((controlAction === "resume" || controlAction === "continue") && instruction) {
     const live = updated.sessions.find((s) => !isSessionTerminal(s.status))
-    if (live) {
-      const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
-      if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
+    if (!live) return failResult(op, "RESUME_NO_LIVE_SESSION", `Task ${updated.task.id} resumed, but no session received the instruction because no live session can take it.`)
+    const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
+    if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
+  }
+  let resultDoc = updated
+  if (controlAction === "reopen") {
+    for (const entry of updated.sessions) {
+      const live = acp.getSession(entry.sessionId)
+      if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
     }
+    resultDoc = tasks.getTask(taskId) ?? updated
   }
   return {
     success: true,
-    text: `Task ${updated.task.id} is now ${updated.task.status}.`,
-    effectReceipts: [buildReceipt(op, updated.task.id, "applied")],
-    promptData: { op, controlAction, taskId: updated.task.id, status: updated.task.status },
+    text: `Task ${resultDoc.task.id} is now ${resultDoc.task.status}.`,
+    effectReceipts: [buildReceipt(op, resultDoc.task.id, "applied")],
+    promptData: { op, controlAction, taskId: resultDoc.task.id, status: resultDoc.task.status },
     promptDataMode: "replace-data",
-    data: { task: toTaskThread(updated) },
+    data: { task: toTaskThread(resultDoc) },
   }
 }
 
