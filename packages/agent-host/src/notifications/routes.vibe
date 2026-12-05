@@ -27,7 +27,7 @@ effect function durableInbox(service: NotificationService) {
   return { status: "InboxReady" as const, service, notices } satisfies Inbox
 }
 
-function availabilityOf(runtime: AgentRuntime): Availability {
+export function notificationAvailability(runtime: AgentRuntime): Availability {
   const found = runtime.getService(NotificationService.serviceType)
   const service = found instanceof NotificationService ? found : undefined
   switch (NotificationService.getAvailability(runtime)) {
@@ -40,7 +40,7 @@ function availabilityOf(runtime: AgentRuntime): Availability {
 }
 
 effect function inboxOf(runtime: AgentRuntime) {
-  const available = availabilityOf(runtime)
+  const available = notificationAvailability(runtime)
   if (available.service === undefined) return { ...available, notices: [] } satisfies Inbox
   return durableInbox(available.service) catch effect (failure) => {
     if (!notDurable(failure.cause)) throw failure
@@ -133,7 +133,7 @@ effect function nativePage(service: NotificationService, query: NativeNotificati
 
 effect function listAnswered(runtime: AgentRuntime, query: ReadonlyMap<string, string>) {
   const request = listRequest(listParams(query))
-  const inbox = request === "BadQuery" ? absent("InboxStarting") : availabilityOf(runtime)
+  const inbox = request === "BadQuery" ? absent("InboxStarting") : notificationAvailability(runtime)
   const answer = listAnswer(request, inbox.status)
   switch (answer.tag) {
     case "Refused": return reply(400, { error: "invalid_notification_query" })
