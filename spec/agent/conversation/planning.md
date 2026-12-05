@@ -1219,14 +1219,14 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
 The stream takes one acknowledgment per turn. After the direct app receipt
 below, the planner receives a note that the owner already heard it. Otherwise
 the first admitted tool batch can announce its intent just before dispatch.
-An explicit empty cue asks for silence. A missing field in a response with
-no accompanying prose falls back to an intent naming only a registered app
-label, a tool discovery, or work in general. An explicit request for quiet
-also suppresses this fallback. The model supplies its own cue through
-the first admitted call’s own `cue`. A cue attached to a refused sibling
-never announces different work. If the admitted call omitted its field, the
-host can supply its own intent when no sibling asked for silence or supplied
-invalid prose. The rule asks the model to
+An empty or missing cue field in a response with no accompanying prose falls
+back to an intent naming only a registered app label, a tool discovery, or
+work in general. An explicit request for quiet from the owner suppresses
+the acknowledgment. The model supplies its own cue through the first
+admitted call’s `cue`. A cue attached to a refused sibling never announces
+different work. The host supplies the fallback only when the admitted
+call supplied no cue text and no sibling supplied an invalid cue. The rule
+asks the model to
 tag it `[promise]` there too, and the tag is the model's own word that the
 text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken

@@ -1,5 +1,6 @@
 // spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Story: Get the reply to my message even when the stream drops"
 import { assert, it } from "@effect/vitest"
+import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { cloudFake, deviceKey, host, startInProcess, type InProcess } from "./support/kernel.vibe"
 
 module node {
@@ -110,6 +111,36 @@ module node {
     return { seen, result: shown(result), modelCalls: originalCalls, checks }
   }
 
+  export async function narrationJourney(net: Network, cloud: CloudFake) {
+    const controller = controllerOver(net)
+    const run = async (request: string) => {
+      const narration: string[] = []
+      let sawSettled = false
+      cloud.script(
+        toolCalls("", { name: "CALCULATE", arguments: { expression: "2 +", cue: "" } }),
+        toolCalls("", { name: "VIEWS", arguments: { view: "notes", cue: "" } }),
+        text('[answer] The Notes view is ready. 2 + is not a complete calculation.\n[reported 1: "2 + is not a complete calculation."]'),
+      )
+      const answer = await controller.send({
+        text: request, metadata: { viewDelivery: "completed-action", viewClientId: "screen-1" },
+      }, {
+        headers: { "x-elizaos-client-id": "screen-1" },
+        stream: {
+          onSteps: (steps) => { sawSettled ||= steps.some(({ name, status }) => name === "VIEWS" && status !== "running") },
+          onNarration: (words) => { narration.push(words) },
+        },
+      })
+      return {
+        narratedFailure: narration.map((words) => words.startsWith("That step didn’t finish. Next I’ll ")),
+        sawSettled, replied: answer.kind === "Replied" && narration.every((words) => !answer.reply.text.includes(words)),
+      }
+    }
+    return [
+      await run("Calculate 2 + and then open Notes."),
+      await run("Calculate 2 + and then open Notes without commentary."),
+    ]
+  }
+
   export async function stopJourney(net: Network, cloud: CloudFake) {
     const controller = controllerOver(net)
     const previews: string[] = []
@@ -194,13 +225,13 @@ module node {
     return { inBody: shown(inBody), atHead: shown(atHead), resent: posts() - before }
   }
 }
-import { dropJourney, network, openingJourney, refusedStreams, stopJourney } from node
+import { dropJourney, narrationJourney, network, openingJourney, refusedStreams, stopJourney } from node
 
 effect function connected(views = false) {
   const cloud = try cloudFake(deviceKey)
   const agent: InProcess = try startInProcess({ http: true, launch: {
     backend: { kind: "cloud", origin: cloud.origin },
-    ...(views ? { callerRole: "owner" as const, load: ["@elizaos/agent/views"], allowed: ["REPLY", "VIEWS"], views: [{ id: "notes", path: "/notes", label: "Notes", aliases: ["jottings"] }] } : {}),
+    ...(views ? { callerRole: "owner" as const, load: ["@elizaos/agent/views", basicActionsModuleName], allowed: ["REPLY", "VIEWS", "CALCULATE"], views: [{ id: "notes", path: "/notes", label: "Notes", aliases: ["jottings"] }] } : {}),
   }, frame: { credential: { version: 1, value: deviceKey } } })
   const port = agent.transport.kind === "http" ? agent.transport.port : 0
   return { cloud, net: network(port, agent.frame.token) }
@@ -212,6 +243,15 @@ it.live('Hear the receipt for a named app while the planner is still waiting, th
   try Effect.try(() => assert.deepStrictEqual(observed, {
     seen: ["Sure.", "VIEWS"], result: { kind: "Replied", text: "The Notes view is ready." }, modelCalls: 2, checks: [["Sure."], [], [], [], []],
   }))
+}, 120_000)
+
+it.live('Hear a handoff after a failed step, with the same visible steps when the owner asks for silence (spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written")', effect () => {
+  const { cloud, net } = try connected(true)
+  const observed = try host("narrate received steps", () => narrationJourney(net, cloud))
+  try Effect.try(() => assert.deepStrictEqual(observed, [
+    { narratedFailure: [true], sawSettled: true, replied: true },
+    { narratedFailure: [], sawSettled: true, replied: true },
+  ]))
 }, 120_000)
 
 it.live('Stop a reply, wait for its receipt, refuse once after an uncertain Stop and send the next message to a new conversation (spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it"; spec/agent/client/turns.md, "An uncertain Stop refuses the next send once and unbinds only the stopped conversation")', effect () => {

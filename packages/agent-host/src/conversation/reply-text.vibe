@@ -27,7 +27,7 @@ export function cueOf(calls: readonly ToolCall[]): { readonly calls: ToolCall[];
       return call
     }
     const { [cueField]: written, ...rest } = args
-    cues.push(typeof written === "string" ? written.trim() : "")
+    cues.push(typeof written === "string" ? written.trim() || undefined : "")
     return { ...call, arguments: rest as Exclude<ToolCall["arguments"], string> }
   })
   return { calls: bare, cues }

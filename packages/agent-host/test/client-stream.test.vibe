@@ -161,7 +161,6 @@ module node {
     const outcome = await readReplyStream(pieces(bytes, Math.max(1, size === 0 ? bytes.length : size), broken), {
       onPreview: (shown, provisional) => { previews.push({ text: shown, provisional }); seen.push(`text:${shown}`) },
       onAcknowledgment: (cue) => { seen.push(`acknowledgment:${cue}`) },
-      onNarration: (words) => { seen.push(`narration:${words}`) },
       onStatus: (activity) => { statuses.push(activity) },
       onTool: (name, label) => { seen.push(`tool:${name}:${label}`) },
       onSteps: (steps) => { seen.push(`steps:${steps.map(({ name, status }) => `${name}=${status}`).join(",")}`) },
@@ -441,7 +440,6 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const severalChunks = try streamed(agent, id, { text: "Read my agenda, work out 2 +, and show my planner" })
   const severalEvents = (try read(severalChunks, 0)).seen
   const several = severalEvents.filter((entry) => entry.startsWith("steps:"))
-  try Effect.try(() => assert.ok(severalEvents.some((entry) => entry.startsWith("narration:That step didn’t finish."))))
   const severalSplit = (try read(severalChunks, 7)).seen.filter((entry) => entry.startsWith("steps:"))
 
   const phoneAsk = { name: "AGENDA_ASK_PHONE", arguments: {} }

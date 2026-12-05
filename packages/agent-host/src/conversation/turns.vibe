@@ -21,7 +21,7 @@ module node {
   import { warmUpDeadlineMs, warmUpStarts } from "../../gen/agent__conversation__planning.ts"
   import { plannerWarmUps } from "./message-service.vibe"
   import { abortCauseOf, admitsReplyTarget, cloudCodeOn, decide, planActionOf, providerWaitMs, publishesCutOffEffect, receiptRetentionMs, stopConfirmMs, stopWindowOpen, turnDeadlineMs, type Admission, type KeyView, type ReplyKind, type TurnEnder } from "../../gen/agent__conversation__turns.ts"
-  import { type LocalRoute, appOpenAcknowledgment, asksForQuietActions, decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, emptyTextTurnAccepted } from "@elizaos/agent"
+  import { type LocalRoute, appOpenAcknowledgment, decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, emptyTextTurnAccepted } from "@elizaos/agent"
   import type { ShownStep, VoiceAction } from "../../gen/agent__conversation__planning.ts"
   import { viewHostServiceType, type DeclaredViewService } from "../views/module.vibe"
   import { voiceActionLabel } from "./reply-text.vibe"
@@ -600,7 +600,7 @@ module node {
         }, opening.reject)
         const verdict = await opening.promise
         if ("kind" in verdict) return verdict
-        return { kind: "admitted", verdict, quiet: asksForQuietActions(payload.body.text ?? ""), run: async (writer, left): Promise<TurnEnd> => {
+        return { kind: "admitted", verdict, run: async (writer, left): Promise<TurnEnd> => {
           attached.resolve({ writer, signal: left })
           const body = replyForRequest((await result).body, headers)
           if ("error" in body) return { type: "error", code: body.error, message: "The turn did not complete" }
