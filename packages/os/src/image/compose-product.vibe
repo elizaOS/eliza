@@ -666,7 +666,9 @@ effect function consumerMakefiles(output: string, checkout: string, d: ProductDe
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const vendor = `vendor/${d.vendorDirectory}/`
+  const preparedProduct = `${FEATURE_DIRECTORY}/product.mk`
   const prepared = new Map(features.map((file) => [`${FEATURE_DIRECTORY}/${file.path}`, file.bytes]))
+  const preparedMakefiles = new Set([...prepared.keys()].filter((relative) => relative.endsWith(".mk")))
   const inherited = new Set<string>()
   const visiting = new Set<string>()
   const makefiles: string[] = []
@@ -691,6 +693,7 @@ effect function consumerMakefiles(output: string, checkout: string, d: ProductDe
     const relative = name.slice(vendor.length)
     const place = path.join(output, relative)
     let bytes = prepared.get(relative)
+    if (bytes !== undefined) preparedMakefiles.add(relative)
     if (bytes === undefined && !relative.startsWith(`${FEATURE_DIRECTORY}/`)) {
       if (try mapError(files.exists(place), unreadable(place))) {
         const resolved = try mapError(files.realPath(place), unreadable(place))
@@ -738,6 +741,9 @@ effect function consumerMakefiles(output: string, checkout: string, d: ProductDe
   }
   for (const target of consumerProductPaths(prepared.size > 0))
     try visit({ kind: "Inherit", target: vendor + target }, vendor + target)
+  for (const [relative, bytes] of prepared)
+    if (relative !== preparedProduct && preparedMakefiles.has(relative) && clockLines(textOf(bytes)) > 0)
+      throw new ProductInputUnreadable({ place: path.join(output, relative), message: "Declare DeskClock in the product contribution's inherited product.mk" })
   return makefiles
 }
 
@@ -822,9 +828,6 @@ export effect function composeProduct(request: ComposeRequest) {
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
   const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
-  for (const file of features)
-    if (file.path !== "product.mk" && file.path.endsWith(".mk") && clockLines(textOf(file.bytes)) > 0)
-      throw new ProductInputUnreadable({ place: file.path, message: "Declare DeskClock in the product contribution's inherited product.mk" })
   const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), 0)
   const planned = new Map<string, StagedFile>()
   const add = (relative: string, bytes: Uint8Array, mode = 0o644) => planned.set(relative, { bytes, mode })

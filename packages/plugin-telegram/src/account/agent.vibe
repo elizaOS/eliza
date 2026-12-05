@@ -49,7 +49,7 @@ const withheld = "[Telegram service message withheld]"
 
 export function scrubbed(message: TelegramMessage): TelegramMessage {
   if (message.chat !== serviceAccount && message.from !== serviceAccount) return message
-  const { media: _withheld, ...rest } = message
+  const { media: _media, entities: _entities, webPage: _webPage, replyMarkup: _replyMarkup, ...rest } = message
   return { ...rest, text: withheld }
 }
 
@@ -122,6 +122,14 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     return last
   }
 
+  effect function decide(event: { readonly type: "approve"; readonly id: number; readonly revision: number } | { readonly type: "decline"; readonly id: number }): Decision!ProposalRefused {
+    const acted = (agent.send(event, From.owner) catch effect () => {
+      throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
+    })
+    try shade()
+    return { id: event.id, told: try carry(acted) }
+  }
+
   return {
     effect pending() {
       const shown = try proposal()
@@ -144,20 +152,8 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
       try shade()
       return { proposal: shown, proposed: acted }
     },
-    effect approve(id, revision) {
-      const acted = (agent.send({ type: "approve", id, revision }, From.owner) catch effect () => {
-        throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
-      })
-      try shade()
-      return { id, told: try carry(acted) }
-    },
-    effect decline(id) {
-      const acted = (agent.send({ type: "decline", id }, From.owner) catch effect () => {
-        throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
-      })
-      try shade()
-      return { id, told: try carry(acted) }
-    },
+    approve: (id, revision) => decide({ type: "approve", id, revision }),
+    decline: (id) => decide({ type: "decline", id }),
     effect read(tool, chat, limit, query) {
       return canRunRead(try agent.get(), tool, chat, limit, query, "Agent")
     },

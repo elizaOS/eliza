@@ -243,10 +243,11 @@ replace an unsent one and still report each call the planner kept, with its
 latest status. The client holds the list from the last steps frame it read.
 The turn client may narrate the handoff when the list grows, its last step
 is running and all preceding steps have settled. It describes the preceding
-step as completed, proposed for review or unfinished. The next step names
-the app only when the registered context supplies it. A quiet request,
-overlapping reads and a repeated snapshot stay silent. This display
-narration never enters the final answer or history.
+step as completed, proposed for review or unfinished. The next step uses
+the action's wording and may name an app from that wording or from the
+registered context label. A quiet request, overlapping steps and a
+repeated snapshot stay silent. This display narration never enters the
+final answer or history.
 
 ```quint
 pure def mayNarrateHandoff(quiet: bool, previousCount: int, running: List[bool]): bool =
@@ -278,9 +279,9 @@ it never changes the text, and a tool or status that follows it fills the
 progress slot, never the acknowledgment's, so the client sees both. An
 accepted acknowledgment still waiting when a successful reply finishes goes
 out on the next free frame. Its final frame follows on the next flush, so
-a client applying the reply hears or sees the receipt first. A failed
-reply, an error and a dropped connection retain their immediate terminal
-behavior.
+a client applying the reply receives the receipt first. A failed `done`
+or an `error` takes the next free frame. A dropped connection writes
+nothing further.
 
 ```quint
 pure def canAcknowledge(s: ReplyStream, units: List[int]): bool = s.role == Streams and isOpen(s.phase) and s.ack == Unacknowledged and units.length() > 0

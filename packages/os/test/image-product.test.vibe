@@ -287,8 +287,8 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual([...(try problemsOf({ ...base, purpose: "Production", descriptor: try at("certificate", pinned) }))].sort(), ["CuttlefishHostUnpinned", "PlaceholderInProduction"])
     const development: ComposeRequest = { ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }
     const fromClock = try prepareProductContribution((output) => writeTree(output, {
-      "product.mk": "include vendor/acme/brand/image-features/extra.mk\n",
-      "extra.mk": "$(call inherit-product, \\\n    vendor/acme/clock.mk)\n",
+      "product.mk": "include vendor/acme/brand/image-features/extra.inc\n",
+      "extra.inc": "$(call inherit-product, \\\n    vendor/acme/clock.mk)\n",
     }))
     const fromRelativeClock = try prepareProductContribution((output) => writeTree(output, {
       "product.mk": "include $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/../../clock.mk\n",
@@ -309,6 +309,11 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
     try writeTree(staged.output, { "clock.mk": "flavor := sample\nvendor_$(flavor)_label := Demo\n" })
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
+    const clockInFragment = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "include vendor/acme/brand/image-features/clock.inc\n",
+      "clock.inc": "PRODUCT_PACKAGES += DeskClock\n",
+    }))
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: clockInFragment }), ["ProductInputUnreadable"])
     const qualifiedPackages = ["libbinder:32", "libbase:64", "android.hardware.graphics.allocator@4.0-service"]
     try writeTree(staged.output, { "clock.mk": `PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 ${qualifiedPackages.join(" ")} # DeskClock is already listed above\n` })
 
