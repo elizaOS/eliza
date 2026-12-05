@@ -347,7 +347,7 @@ describe("plugin-computeruse journeys", () => {
       })
 
       const approved = try promise(() =>
-        useComputerAction.handler(runtime, makeMessage(`cua:${pendingId}:approve:uowner-A`, { telegramUserId: "owner-A" }), {} as State),
+        useComputerAction.handler(runtime, makeMessage(`cua:${pendingId}:approve:uowner-A`, { telegramUserId: "owner-A" }), {} as State, { parameters: { action: "approve" } }),
       )
       const clickDone = join pendingClick
       try Effect.try(() => {

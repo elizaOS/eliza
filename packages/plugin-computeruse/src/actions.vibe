@@ -342,6 +342,13 @@ function stepParams(step: BatchStep): DesktopBatchStep {
   }
 }
 
+async function answerApproval(tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const decision = parseApprovalDecision(tools.message)
+  return decision ? resolveApproval(service, decision, tools.callback) : { refused: "No approve or deny reply from the owner in this message." }
+}
+
 function verb(step: BatchStep, tools: ActionTools<undefined>): Promise<Answer> {
   return desktop(stepParams(step), tools)
 }
@@ -377,6 +384,7 @@ export const useComputerAction: Action = defineAction(computerUse, {
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
   assumed: "Screenshot",
+  aliases: { approve: "ResolveApproval", deny: "ResolveApproval" },
   describe: {
     action: "Desktop operation verb (use batch for multi-step sequences).",
     app: "Application name or executable for launch/kill_app.",
@@ -420,6 +428,7 @@ export const useComputerAction: Action = defineAction(computerUse, {
     MouseUp: verb,
     Ocr: verb,
     Open: verb,
+    ResolveApproval: (_, tools) => answerApproval(tools),
     RightClick: verb,
     Screenshot: verb,
     Scroll: verb,
