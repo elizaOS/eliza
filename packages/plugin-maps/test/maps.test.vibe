@@ -718,6 +718,15 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const negativeRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: -1 })
   const nanRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: NaN })
   const stringRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: "2" })
+  const emptyRoutes = linkFake()
+  const noRoutesLink: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/routes") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google Maps Platform via Eliza Cloud", routes: [] } }
+      return emptyRoutes.link.request(request)
+    },
+  }
+  const noRoute = try actOn(pluginOver(noRoutesLink), "MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
+  const noRouteIndexed = try actOn(pluginOver(noRoutesLink), "MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 1 })
   const fromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true })
   const fromHereWithStart = try act("MAPS_ROUTE", recent, { origin: "my current location", destination: "Coit Tower", useCurrentLocation: true })
   const park = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Golden Gate Park", travelMode: "walk" })
@@ -766,6 +775,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     negativeRoute: [negativeRoute.success, negativeRoute.text, (negativeRoute.data as { readonly code?: string }).code],
     nanRoute: [nanRoute.success, nanRoute.text, (nanRoute.data as { readonly code?: string }).code],
     stringRoute: [stringRoute.success, stringRoute.text, (stringRoute.data as { readonly code?: string }).code],
+    noRoute: [noRoute.success, noRoute.text, (noRoute.data as { readonly code?: string }).code],
+    noRouteIndexed: [noRouteIndexed.success, noRouteIndexed.text, (noRouteIndexed.data as { readonly code?: string }).code],
     plain: withoutMapsCards(routeText).includes("MAPSCARD"),
     fromHere: [fromHere.success, locateCard(fromHere)],
     fromHereWithStart: [fromHereWithStart.success, locateCard(fromHereWithStart), searchedFor("my current location")],
@@ -806,6 +817,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     negativeRoute: [false, "Route -1 is not available; this trip has only 2 routes.", "unsupported"],
     nanRoute: [false, "Route NaN is not available; this trip has only 2 routes.", "unsupported"],
     stringRoute: [false, "Route \"2\" is not available; this trip has only 2 routes.", "unsupported"],
+    noRoute: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
+    noRouteIndexed: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
     plain: false,
     fromHere: [false, ["route-origin", undefined, "Coit Tower", undefined]],
     fromHereWithStart: [false, ["route-origin", undefined, "Coit Tower", undefined], 0],
