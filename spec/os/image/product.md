@@ -145,10 +145,17 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
-The shell reads these settings from the composed makefiles, the consumer's
-included. An override of any refuses composition. If DeskClock is absent
-from `PRODUCT_PACKAGES`, composition adds it once. Composition refuses
-duplicate DeskClock entries, including entries on the same line.
+The shell checks the composed makefiles and the consumer makefiles reached
+from the inherited launcher and prepared contribution. Consumer makefiles
+refer to the staged vendor overlay relative to the AOSP root. The staged
+listener also uses a file-relative `include`. A missing optional include
+contributes nothing. Consumer inheritance and literal
+`PRODUCT_PACKAGES += DeskClock` declarations are unconditional. An override
+of the required build settings refuses composition. If the contributing
+consumer makefiles do not declare DeskClock, composition adds it once.
+Composition refuses duplicate active
+DeskClock entries, including entries on the same line. A prepared
+contribution declares DeskClock in its inherited `product.mk`.
 
 ```quint
 type KernelChoice = StockKernel | CustomKernel

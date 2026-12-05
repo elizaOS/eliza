@@ -283,7 +283,13 @@ interface SourceFile extends StagedFile {
   readonly path: string
 }
 
+type MakefileEdge =
+  | { readonly kind: "Include" | "OptionalInclude"; readonly target: string }
+  | { readonly kind: "Inherit" | "OptionalInherit"; readonly target: string }
+
 const FEATURE_DIRECTORY = "brand/image-features"
+const MAKEFILE_DIRECTORY = "$(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))"
+const INCLUDE_TARGETS = new RegExp(`${RegExp.escape(MAKEFILE_DIRECTORY)}\\S*|\\S+`, "g")
 const preparedContributions = new WeakMap<ProductContribution, readonly SourceFile[]>()
 
 interface ReadDescriptor {
@@ -475,13 +481,16 @@ function firstRunOverlay(roles: readonly string[]): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="first_run_enabled">true</bool>\n    <string-array name="first_run_roles" translatable="false">\n${roles.map((role) => `        <item>${escapeXml(role)}</item>\n`).join("")}    </string-array>\n</resources>\n`
 }
 
+function consumerProductPaths(features: boolean): readonly string[] {
+  return features ? ["product.mk", `${FEATURE_DIRECTORY}/product.mk`] : ["product.mk"]
+}
+
 function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean; readonly features: boolean }): string {
   const vendor = `vendor/${d.vendorDirectory}`
   const head = isPixel(d) ? `USE_STOCK_KERNEL := true\n$(call inherit-product, ${PIXEL_PRODUCT})\n` : `$(call inherit-product, ${CUTTLEFISH_PRODUCT})\n`
   return [
     head,
-    `$(call inherit-product, ${vendor}/product.mk)\n\n`,
-    parts.features ? `$(call inherit-product, ${vendor}/${FEATURE_DIRECTORY}/product.mk)\n\n` : "",
+    ...consumerProductPaths(parts.features).map((file) => `$(call inherit-product, ${vendor}/${file})\n\n`),
     `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${deviceName(d)}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
     isPixel(d) ? "" : "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n",
     parts.bootAnimation ? `PRODUCT_COPY_FILES += ${vendor}/brand/bootanimation.zip:${BOOT_ANIMATION_DESTINATION}\n` : "",
@@ -644,16 +653,83 @@ effect function readBootAnimation(input: BootAnimationInput) {
   return read
 }
 
-effect function consumerMakefiles(output: string, d: ProductDescriptor) {
+function makefileEdges(line: string): MakefileEdge[] {
+  const inherit = /^\$\(\s*call\s+inherit-product(-if-exists)?\s*,\s*(.+)\)$/.exec(line)
+  if (inherit !== null) return [{ kind: inherit[1] === undefined ? "Inherit" : "OptionalInherit", target: inherit[2] ?? "" }]
+  const include = /^(include|-include|sinclude)\s+(.+)$/.exec(line)
+  if (include === null) return []
+  return ((include[2] ?? "").match(INCLUDE_TARGETS) ?? [])
+    .map((target) => ({ kind: include[1] === "include" ? "Include" : "OptionalInclude", target }))
+}
+
+effect function consumerMakefiles(output: string, checkout: string, d: ProductDescriptor, features: readonly SourceFile[]) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const ours = new Set(ALL_OUTPUTS.map((name) => outputName(d, name)))
+  const vendor = `vendor/${d.vendorDirectory}/`
+  const prepared = new Map(features.map((file) => [`${FEATURE_DIRECTORY}/${file.path}`, file.bytes]))
+  const inherited = new Set<string>()
+  const visiting = new Set<string>()
   const makefiles: string[] = []
-  for (const name of (try mapError(files.readDirectory(output), (cause) => new ProductInputUnreadable({ place: output, message: cause.message }))).sort()) {
-    if (!name.endsWith(".mk") || ours.has(name)) continue
-    makefiles.push(textOf(try readBytes(path.join(output, name))))
+  const unreadable = (place: string) => (cause: { readonly message: string }) => new ProductInputUnreadable({ place, message: cause.message })
+
+  const visit = effect function visit(edge: MakefileEdge, last: string, includeFrom = last): string!ProductInputUnreadable!FileSystem.FileSystem {
+    const isInherit = edge.kind === "Inherit" || edge.kind === "OptionalInherit"
+    const fileRelative = !isInherit && edge.target.startsWith(`${MAKEFILE_DIRECTORY}/`)
+    const target = fileRelative ? edge.target.slice(MAKEFILE_DIRECTORY.length + 1) : edge.target.trim()
+    const suffix = fileRelative ? target.replace(/^(?:\.\.\/)+/, "") : target
+    if (!/^[A-Za-z0-9_./-]+$/.test(target) || path.isAbsolute(target) || suffix.split("/").includes(".."))
+      throw new ProductInputUnreadable({ place: last, message: "Use a literal AOSP-relative product makefile path" })
+    const name = fileRelative ? path.join(path.dirname(includeFrom), target) : path.normalize(target)
+    const optional = edge.kind === "OptionalInherit" || edge.kind === "OptionalInclude"
+    if (!name.startsWith(vendor)) {
+      const place = path.resolve(checkout, name)
+      if (optional && place.startsWith(checkout + path.sep) && !(try mapError(files.exists(place), unreadable(place)))) return last
+      throw new ProductInputUnreadable({ place: last, message: "Consumer makefiles must inherit or include files in the staged vendor overlay" })
+    }
+    if (visiting.has(name)) throw new ProductInputUnreadable({ place: name, message: "Product makefile includes form a cycle" })
+    if (isInherit && inherited.has(target)) return last
+    const relative = name.slice(vendor.length)
+    const place = path.join(output, relative)
+    let bytes = prepared.get(relative)
+    if (bytes === undefined && !relative.startsWith(`${FEATURE_DIRECTORY}/`)) {
+      if (try mapError(files.exists(place), unreadable(place))) {
+        const resolved = try mapError(files.realPath(place), unreadable(place))
+        const stat = try mapError(files.lstat(place), unreadable(place))
+        if (resolved !== place || stat.type !== "File")
+          throw new ProductInputUnreadable({ place, message: "Only regular overlay makefiles can contribute to the product" })
+        bytes = try readBytes(place)
+      }
+    }
+    if (bytes === undefined) {
+      if (optional) return last
+      throw new ProductInputUnreadable({ place, message: "The inherited product makefile is missing" })
+    }
+    if (isInherit) inherited.add(target)
+    visiting.add(name)
+    const text = textOf(bytes)
+    makefiles.push(text)
+    let current = name
+    let conditional = 0
+    for (const raw of text.replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+      const line = raw.replace(/(^|[^\\])((?:\\\\)*)#.*$/, "$1$2").trim()
+      if (raw.startsWith("\t") && line !== "")
+        throw new ProductInputUnreadable({ place, message: "Consumer product makefiles must not contain recipes" })
+      if (/^(ifeq|ifneq|ifdef|ifndef)\b/.test(line)) conditional += 1
+      if (/^endif\b/.test(line)) conditional -= 1
+      const edges = makefileEdges(line)
+      if (conditional > 0 && edges.length > 0 || /^\$[({]/.test(line) && edges.length === 0 || /\$[({]\s*eval\b/.test(line) || /^(?:override\s+)?define\b/.test(line))
+        throw new ProductInputUnreadable({ place, message: "Product makefile inheritance must be explicit and unconditional" })
+      if (/^(?:(?:override|export|undefine)\s+)*PRODUCT_PACKAGES\b/.test(line) &&
+          (!/^PRODUCT_PACKAGES[ \t]*\+=[\w. \t-]*$/.test(line) || conditional > 0 && clockLines(line) > 0))
+        throw new ProductInputUnreadable({ place, message: "Use unconditional PRODUCT_PACKAGES += with literal module names" })
+      const includeFrom = current
+      for (const child of edges) current = try visit(child, current, includeFrom)
+    }
+    visiting.delete(name)
+    return isInherit ? last : current
   }
-  if (makefiles.length === 0) throw new ProductInputUnreadable({ place: output, message: "No staged launcher makefile; stage the launcher into this overlay first" })
+  for (const target of consumerProductPaths(prepared.size > 0))
+    try visit({ kind: "Inherit", target: vendor + target }, vendor + target)
   return makefiles
 }
 
@@ -731,18 +807,17 @@ export effect function composeProduct(request: ComposeRequest) {
   if (request.purpose === "Production" && staged.call.stagingMode !== "StageProduction")
     throw new ProductRefused({ product: d.productName, problems: ["LauncherDiffers"], message: `${d.productName} needs a production launcher staging record` })
   const launcher = staged.call.descriptor
-  const consumer = try consumerMakefiles(request.output, d)
+  const consumer = try consumerMakefiles(output, checkout, d, features)
   const boot = try readBootAnimation(request.bootAnimation ?? { kind: "stock" })
   const updater = d.systemUpdater ? try readSourceTree(path.join(aosp, "system-updater")) : []
   const firstRun = d.firstRun ? try readSourceTree(path.join(aosp, "first-run")) : []
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
   const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
-  const featureProduct = features.find((file) => file.path === "product.mk")
   for (const file of features)
     if (file.path !== "product.mk" && file.path.endsWith(".mk") && clockLines(textOf(file.bytes)) > 0)
       throw new ProductInputUnreadable({ place: file.path, message: "Declare DeskClock in the product contribution's inherited product.mk" })
-  const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), featureProduct === undefined ? 0 : clockLines(textOf(featureProduct.bytes)))
+  const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), 0)
   const planned = new Map<string, StagedFile>()
   const add = (relative: string, bytes: Uint8Array, mode = 0o644) => planned.set(relative, { bytes, mode })
   add("AndroidProducts.mk", utf8(productList(d)))
