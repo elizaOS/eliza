@@ -15,6 +15,7 @@ import {
   ACP_SUBPROCESS_SERVICE_TYPE,
   AcpService,
   acpChildAgentSessions,
+  isSessionPromptable,
   isSessionTerminal,
   sendChildDirective,
 } from "./acp.vibe"
@@ -758,6 +759,24 @@ async function handleControl(
   if (!controlAction) return failResult(op, "CONTROL_ACTION_REQUIRED", "Specify controlAction: pause|resume|continue|stop|archive|reopen.")
   if (controlAction === "stop") return handleStopOrCancel(runtime, acp, tasks, "stop_agent", bag, message, requestText)
   if (!tasks || !taskId) return failResult(op, "TASK_ID_REQUIRED", "Provide taskId or threadId for lifecycle control.")
+  const instruction = strParam(bag, "instruction")
+  let resumeSessionId: string | undefined
+  if (controlAction === "resume" || controlAction === "continue") {
+    const doc = tasks.getTask(taskId)
+    if (doc) {
+      for (const entry of doc.sessions) {
+        const live = acp.getSession(entry.sessionId)
+        if (live && !resumeSessionId && isSessionPromptable(live.status)) resumeSessionId = live.id
+      }
+      if (instruction && !resumeSessionId && tasks.canResumeTask(taskId)) {
+        for (const entry of doc.sessions) {
+          const live = acp.getSession(entry.sessionId)
+          if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+        }
+        return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
+      }
+    }
+  }
   const updated = await runPromise(effect {
     return (controlAction === "pause"
       ? tasks.pauseTaskEffect(taskId)
@@ -768,13 +787,17 @@ async function handleControl(
           : tasks.resumeTaskEffect(taskId)) catch (failure) => ({ failure })
   })
   if ("failure" in updated) return failWith(runtime, op, "CONTROL_REJECTED", updated.failure, `Unable to apply ${controlAction} to task ${taskId}`)
-  const instruction = strParam(bag, "instruction")
-  if ((controlAction === "resume" || controlAction === "continue") && instruction) {
-    const live = updated.sessions.find((s) => !isSessionTerminal(s.status))
-    if (live) {
-      const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
-      if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
+  if (controlAction === "resume" || controlAction === "continue") {
+    for (const entry of updated.sessions) {
+      const live = acp.getSession(entry.sessionId)
+      if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
     }
+  }
+  if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
+    const resumed = await runPromise(effect { return acp.sendPromptEffect(resumeSessionId, instruction) catch (failure) => ({ failure }) })
+    const live = acp.getSession(resumeSessionId)
+    if (live) tasks.syncSessionStatus(resumeSessionId, live.status)
+    if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
   }
   return {
     success: true,
