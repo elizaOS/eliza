@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - pr: '41490'
-            source: '97d3e5bbd691d01bf5a49ea9cc81d89a32038ec5'
+            source: 'f691bd9b393a172d06321e6627fe3e57744737c4'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -36,6 +36,8 @@ jobs:
         run: |
           pnpm test
           pnpm --filter @elizaos/agent-host test
+      - name: Run the full OS suite and capture Gradle diagnostics
+        run: pnpm --filter @elizaos/os test
       - name: Accept the reviewed rules and verify the resulting ledger
         run: |
           set -euo pipefail
