@@ -480,6 +480,7 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
     assert.isTrue(shown.success)
     assert.include(action?.description ?? "", "The owner's views are Notes (jottings), Chat.")
     assert.include(action?.description ?? "", "Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS")
+    assert.include(action?.description ?? "", "Tapping, pressing or clicking a control the screen description lists is PROPOSE_DEVICE_ACTION screen_press, not VIEWS.")
     assert.include(onChat ?? "", "The owner's screen showed Chat as they sent this message")
     assert.notInclude(onChat ?? "", "Notes")
     assert.isUndefined(unbound)

@@ -3,6 +3,13 @@ import { TestClock } from "effect/testing"
 import { Machine, debounce, machine } from "../gen/tracker.effect.vibe"
 import { Chat, Undelivered, pass } from "../src/notify.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
+import {
+  armChatFault,
+  listChatControlRequests,
+  listPostedChatMessages,
+  postChatWebhook,
+  startChatEmulator,
+} from "./emulator.ts"
 
 const handles = { ana: "@ana", ben: "@ben", cal: "@cal" }
 
@@ -90,3 +97,78 @@ it.effect("be told what changed and what is due, once, on the chat app", () => e
     try Effect.try(() => assert.deepStrictEqual(renamedPosts, [["@ana", "✎ #1 changed"], ["@sheet", "✎ #1 changed"]]))
   }
 })
+
+// spec/tracker.md, "Story: Be told what changed and what is due"; spec/tracker.md, "One pass of the notifier sends everything that is due and records that it was sent"; spec/tracker.md, "Nothing is sent twice"
+it.effect("delivers notifications over loopback HTTP chat emulator with fault injection and request log assertions", () => scoped(effect {
+  const namespace = "dashboard-notify"
+  const emulator = try acquireRelease(
+    tryPromise(() => startChatEmulator()),
+    (server) => promise(() => server.stop())
+  )
+  const failedTries = try Queue.unbounded<void>()
+  const chat = {
+    effect post(handle: string, text: string) {
+      const res = try mapError(
+        tryPromise(() => postChatWebhook(emulator.origin, handle, text, namespace)),
+        (cause) => new Undelivered({ handle, cause })
+      )
+      if (res.status < 200 || res.status >= 300) {
+        try Queue.offer(failedTries, undefined)
+        throw new Undelivered({ handle, cause: res.status })
+      }
+    },
+  }
+  effect function advanceRetries(count: number) {
+    for (let i = 0; i < count; i++) {
+      try Queue.take(failedTries)
+      try TestClock.adjust("1 second")
+    }
+  }
+  provide machine(), Chat = chat {
+    const tracker = try Machine
+    effect function quiet() { for (let i = 0; i < debounce; i++) try tracker.send({ type: "tick" }, signedIn("clock")) }
+
+    try tracker.send({ type: "create" }, signedIn("ben"))
+    try tracker.send({ type: "handAddOwner", id: 1, name: "ana" }, signedIn("sheet"))
+    try tracker.send({ type: "handAddOwner", id: 1, name: "cal" }, signedIn("sheet"))
+    try quiet()
+
+    try tryPromise(() => armChatFault(emulator.origin, { method: "POST", path: "/v1/chat/messages", namespace, status: 503, remaining: 2 }))
+    const first = fork pass(handles)
+    try advanceRetries(2)
+    const firstLost = try join first
+
+    try tracker.send({ type: "create" }, signedIn("ana"))
+    try tracker.send({ type: "addOwner", id: 2, owner: "ben" }, signedIn("ana"))
+    try quiet()
+
+    try tryPromise(() => armChatFault(emulator.origin, { method: "POST", path: "/v1/chat/messages", namespace, status: 429, retryAfter: 1, remaining: 3 }))
+    const second = fork pass(handles)
+    try advanceRetries(2)
+    const secondLost = try join second
+
+    const wireRequests = try tryPromise(() => listChatControlRequests(emulator.origin, `namespace=${namespace}`))
+    const postRequests = wireRequests.filter((r) => r.method === "POST" && r.path === "/v1/chat/messages")
+    const storedMessages = try tryPromise(() => listPostedChatMessages(emulator.origin, namespace))
+
+    try Effect.try(() => assert.deepStrictEqual(
+      {
+        firstLost,
+        secondLost,
+        wireCount: postRequests.length,
+        wireHandles: postRequests.map((r) => (r.body as { handle?: string }).handle),
+        stored: storedMessages.map((m) => [m.id, m.handle, m.text]),
+      },
+      {
+        firstLost: [],
+        secondLost: [{ to: "ben", handle: "@ben", text: "✎ #2 changed" }],
+        wireCount: 7,
+        wireHandles: ["@ana", "@ana", "@ana", "@cal", "@ben", "@ben", "@ben"],
+        stored: [
+          ["msg_1", "@ana", "✎ #1 changed"],
+          ["msg_2", "@cal", "✎ #1 changed"],
+        ],
+      }
+    ))
+  }
+}))

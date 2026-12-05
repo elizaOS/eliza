@@ -423,7 +423,9 @@ one of the offered forms exactly, not only by its type, and be available
 on this message. One that matches no offered form is refused before the
 family grounds it as coaching for the planner
 ([planning](../conversation/planning.md)): the model reads that nothing
-was created, so it may correct it or answer without it, and it is no step
+was created, so it may correct it or answer without it, and the family of
+its wire type may say how to correct it, as Photos does for an item named
+by its label on screen ([surfaces](./surfaces.md)). It is no step
 of the turn, so a corrected proposal is reported alone and the owner hears
 no failure for the attempt the model corrected. One whose form this
 message does not allow is a call the message serves in
@@ -733,7 +735,10 @@ only, that an applied screen press or fill acted once on the screen then in
 front and says nothing of a control with that label described now, that a
 completed request is never replayed, and that earlier pending
 dialogue proves nothing is still pending; a turn with no outcome to report
-then sends no such note. A device turn whose negotiation was refused or
+then sends no such note. A note that lists a screen press or fill still
+follows its lines with that reading of it, as one listing an SMS follows
+them with how to read its transport status, so the model meets it beside
+the line that names the same label as a control on screen now. A device turn whose negotiation was refused or
 offers no form has no device tool to describe this, so its note says it:
 after the outcomes it names, how to read them, and with none, that earlier
 pending dialogue proves nothing is still pending. It looks at the fifty

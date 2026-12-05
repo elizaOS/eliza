@@ -231,7 +231,10 @@ and `remote` need (`VIBESTACK_REMOTE=off pnpm install`).
   worktree is gone, and lists as unrecorded the `vs …` sandboxes this machine
   has no record of. Those may be live sandboxes of the user's other machine,
   with a run in progress, so `gc --yes`, which deletes them, is the user's
-  call.
+  call. A `vs …` sandbox stopped longer than `deleteStoppedAfterHours` (the
+  boat provider's setting in `remote.json`, default 168: a week, as long as a result waits for `vsr attach`) is deleted by `gc`,
+  which also runs by itself every 6 hours after a command: a stopped sandbox
+  keeps its disk, and the worktree's next command makes a new one from the image.
 
 ## Where state lives
 

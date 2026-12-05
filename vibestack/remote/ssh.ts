@@ -24,7 +24,8 @@ export interface BoxWant {
   readonly pinned: string | null;
 }
 
-export interface BoxStatus { readonly name: string; readonly state: string; readonly detail: string }
+/** `stoppedAt`: when the provider stopped it, for a stopped sandbox it can say so of. */
+export interface BoxStatus { readonly name: string; readonly state: string; readonly detail: string; readonly stoppedAt?: number }
 
 /** The box a worktree already has: reachable, stopped by its provider (`name`), or none yet. */
 export type Existing = { readonly kind: "box"; readonly box: Box } | { readonly kind: "stopped"; readonly name: string } | { readonly kind: "none" };
@@ -44,6 +45,8 @@ export interface Provider {
   list(): Promise<BoxStatus[]>;
   stop(name: string): Promise<void>;
   destroy(name: string): Promise<void>;
+  /** Deletes the box only if its provider still reports it stopped; says whether it did. */
+  destroyIfStopped?(name: string): Promise<boolean>;
   /** Null: this provider's boxes are always on and keep their own state, so none starts as a copy of another. */
   readonly images: ImageStore | null;
 }
