@@ -173,7 +173,6 @@ function settle(session: Session, step: Stepped | undefined): Promise<StopResult
   return waiting && session.stopping !== undefined ? session.stopping : Promise.resolve(idle)
 }
 
-/** Describes a newly admitted next step from a quiet-aware sequence of streamed steps. */
 export function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean, intent?: string): string | undefined {
   const next = steps.at(-1)
   const previous = steps.at(-2)
