@@ -608,7 +608,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -764,10 +764,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         ...byteEnv.runtime,
         getService: (type: string) => type === "device_filesystem"
           ? {
-              read: async (filePath: string) => {
+              read: async (filePath: string, encoding?: string) => {
                 const found = deviceFiles.get(filePath)
                 if (deviceFailing || found === undefined) throw new Error(`ENOENT: ${filePath}`)
-                return found
+                return encoding === "base64" && filePath !== "big.b64" ? btoa(String.fromCharCode(...new TextEncoder().encode(found))) : found
               },
               write: async (filePath: string, content: string) => {
                 deviceFiles.set(filePath, content)
@@ -899,7 +899,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -917,7 +917,7 @@ it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGua
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
         const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "" }))
         assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }

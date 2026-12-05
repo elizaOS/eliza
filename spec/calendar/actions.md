@@ -177,6 +177,17 @@ pure def lawOnlyTheResidentCalendarIsNotConnected(otherListed: int, unlisted: in
   calendarConnection(otherListed, unlisted) == NoAccountConnected iff (otherListed == 0 and unlisted == 0)
 ```
 
+### The next day of the owner's events is offered to the owner alone, and only where the owner alone hears it
+
+The owner's events over the next 24 hours from the active account's calendars
+are offered in the general context, to the owner, and reach a turn only where
+the owner alone will hear the reply.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```
+
 ## Story: Ask when I am free and get openings from my real calendar
 
 > As the owner, I want the agent to tell me whether a whole period is

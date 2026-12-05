@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
 import type {
-  ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramChatPhoto, TelegramMediaData, TelegramMeProfile, TelegramMessage, TelegramPeerProfile, TelegramProfilePhotoUpload, TelegramSendMediaKind, TelegramSendMediaMime,
+  ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramChatPhoto, TelegramMediaData, TelegramMeProfile, TelegramMessage, TelegramPeerProfile, TelegramProfilePhotoUpload, TelegramSendMediaKind, TelegramSendMediaMime, TelegramWebApp,
 } from "@elizaos/plugin-telegram-client"
 
 export type SignInAnswer =
@@ -82,6 +82,19 @@ export interface SendMediaRequest {
   readonly key: string
 }
 
+export interface BotCallbackRequest {
+  readonly chat: string
+  readonly message: number
+  readonly data: Uint8Array
+}
+
+export interface RequestWebAppRequest {
+  readonly chat: string
+  readonly bot: string
+  readonly url?: string
+  readonly simple: boolean
+}
+
 export interface TelegramUserApi {
   sendCode(phone: string, signal: AbortSignal): Promise<SentCode>
   resendCode(signal: AbortSignal): Promise<SentCode>
@@ -107,6 +120,9 @@ export interface TelegramUserApi {
   react(chat: string, message: number, emoji: string, signal: AbortSignal): Promise<TelegramMessage>
   forward(request: ForwardRequest, signal: AbortSignal): Promise<readonly TelegramMessage[]>
   pin(request: PinRequest, signal: AbortSignal): Promise<void>
+  botCallback(request: BotCallbackRequest, signal: AbortSignal): Promise<TelegramBotCallbackAnswer>
+  botCommands(chat: string, signal: AbortSignal): Promise<TelegramBotCommands>
+  requestWebApp(request: RequestWebAppRequest, signal: AbortSignal): Promise<TelegramWebApp>
   markRead(chat: string, upTo: number, signal: AbortSignal): Promise<{ readonly unread: number; readonly readUpTo: number }>
   mute(chat: string, muteUntil: number, signal: AbortSignal): Promise<number>
   profile(chat: string, offset: number, limit: number, signal: AbortSignal): Promise<TelegramPeerProfile>
