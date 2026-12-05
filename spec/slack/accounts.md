@@ -194,3 +194,36 @@ pure def slackSearchWindow(first: int, until: int, now: int): bool =
 pure def slackSearchInWindow(messageMicros: int, first: int, until: int): bool =
   messageMicros >= first * 1000 and messageMicros < until * 1000
 ```
+
+### The Slack actions read a connected workspace for the owner
+
+Three actions are offered in the plugin's own `slack` context and the general
+one, to the owner alone, and each changes nothing.
+`SLACK_LIST_CONVERSATIONS` lists the conversations of a workspace, by a
+section where the owner names one; `SLACK_READ_MESSAGES` reads a channel, a
+direct message with a person, or a thread; `SLACK_SEARCH_MESSAGES` searches a
+workspace, within an exact UTC window where both ends are given. Each takes
+how many to read, and the workspace where several are connected.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type SlackSection = All | Unread | Mentions | Channels | Direct
+type MaybeSlackSection = NoSlackSection | SomeSlackSection({ given: SlackSection })
+type SlackListInput = ListSlackConversations({ limit: int, section: MaybeSlackSection, workspace: O::MaybeText })
+type SlackReadInput = ReadSlackMessages({ limit: int, channel: O::MaybeText, person: O::MaybeText, thread: O::MaybeText, workspace: O::MaybeText })
+type SlackSearchInput = SearchSlackMessages({ query: O::MaybeText, startAt: O::MaybeText, endAt: O::MaybeText, limit: int, workspace: O::MaybeText })
+pure val slackList: Action = { name: "SLACK_LIST_CONVERSATIONS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackRead: Action = { name: "SLACK_READ_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackSearch: Action = { name: "SLACK_SEARCH_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them
+
+Which Slack workspaces the owner has connected, with their unread and mention
+counts, are offered to the owner, in the general context and the `slack`
+context, and reach a turn only where the owner alone will hear the reply.
+
+```quint
+pure val slackAccessProvider: Provider = { name: "SLACK_ACCESS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, ownerOnly: true }
+```

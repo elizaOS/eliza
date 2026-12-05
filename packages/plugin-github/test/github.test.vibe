@@ -1,57 +1,94 @@
 // spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
 import { assert, describe, it } from "@effect/vitest"
-import { readSecretSetting, type ActionResult, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type UUID } from "@elizaos/core"
+import { readSecretSetting, type ActionResult, type HandlerOptions, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
-import { githubActionRun } from "../src/index.vibe"
+import { githubActionOver } from "../src/index.vibe"
 
 module node {
   import { Effect, Layer } from "effect"
   import { HttpClient, HttpClientResponse } from "effect/http"
 
-  export interface Sent { readonly method: string; readonly url: string; readonly body: string }
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
 
   export function githubApi(answers: Readonly<Record<string, unknown>>, successStatus = 200) {
     const sent: Sent[] = []
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
-      sent.push({ method: request.method, url: url.href, body })
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
       const answer = answers[`${request.method} ${url.pathname}`]
-      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), { status: answer === undefined ? 404 : successStatus })))
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
+        status: answer === undefined ? 404 : successStatus,
+        headers: { "x-github-request-id": "fixture-github-request" },
+      })))
     })
     return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
   }
 }
 import { githubApi } from node
 
-function ownerRuntime(): IAgentRuntime {
+function ownerRuntime(secretReads: string[] = []): IAgentRuntime {
   const rows = new Map<string, unknown>()
-  const settings: Record<string, string> = { GITHUB_AGENT_PAT: "github-local-agent-token" }
+  const settings: Record<string, string> = {
+    ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-0000000000aa",
+    GITHUB_AGENT_PAT: "github-local-agent-token",
+    GITHUB_USER_PAT: "github-local-personal-token",
+  }
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: (key: string) => settings[key] ?? null,
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
+    getRoom: async () => ({ worldId: "00000000-0000-4000-8000-0000000000ff" }),
+    getWorld: async () => ({ metadata: { roles: { "00000000-0000-4000-8000-0000000000ab": "MEMBER" } } }),
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => {
+      secretReads.push(setting.key)
+      return readSecretSetting(input, settings[setting.key])
+    },
     getCache: async (key: string) => rows.get(key),
     setCache: async (key: string, value: unknown) => { rows.set(key, value); return true },
     deleteCache: async (key: string) => rows.delete(key),
+    compareAndSetCache: async (key: string, expected: unknown, replacement: unknown) => {
+      if (rows.get(key) !== expected) return false
+      rows.set(key, replacement)
+      return true
+    },
   }
   return runtime as unknown as IAgentRuntime
 }
 
 const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-0000000000aa" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
 
-effect function run(runtime: IAgentRuntime, message: Memory, options: unknown, layer: Layer.Layer<HttpClient.HttpClient>) {
-  return try Effect.provide(githubActionRun(runtime, message, options, undefined), layer)
+effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
+  return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
 }
 
 const outcome = (result: ActionResult) => ({ success: result.success, text: result.text })
 
 describe("List pull requests and triage notifications under the selected account (spec/github/index.md, \"Story: List pull requests and triage notifications under the selected account\")", () => {
-  it.effect("An operation and state written with space or capitals still list the closed pull requests (spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
-    const api = try Effect.try(() => githubApi({ "GET /user": { login: "octo" }, "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }] }))
-    const result = try run(ownerRuntime(), turn("00000000-0000-4000-8000-000000000010", "list closed PRs"), { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), sent: api.sent.map(entry => entry.url) }, {
-      result: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
-      sent: ["https://api.github.com/user", "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1"],
+  it.effect("Only the owner reads personal notifications, and a member can list the agent account's closed pull requests (spec/github/index.md, \"Only the configured owner may read from their personal GitHub account\"; spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+      "GET /notifications": [{ id: "mine", reason: "mention", subject: { title: "Private review", type: "PullRequest" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" }],
+    }))
+    const secretReads: string[] = []
+    const runtime = ownerRuntime(secretReads)
+    const owner = turn("00000000-0000-4000-8000-000000000010", "triage my notifications")
+    const member = { ...owner, entityId: "00000000-0000-4000-8000-0000000000ab" as UUID }
+    const notifications = { parameters: { action: "notification_triage" } }
+    const refused = try run(runtime, member, notifications, api.layer)
+    const pulls = { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }
+    const guest = { ...owner, entityId: "00000000-0000-4000-8000-0000000000ac" as UUID }
+    const guestRead = try run(runtime, guest, pulls, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([refused.success, guestRead.success, secretReads, api.sent], [false, false, [], []]))
+    const personal = try run(runtime, owner, notifications, api.layer)
+    const shared = try run(runtime, member, pulls, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ personal: outcome(personal), shared: outcome(shared), sent: api.sent.map(({ url, authorization }) => ({ url, authorization })) }, {
+      personal: { success: true, text: "- octo/private: Private review (mention)" },
+      shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      sent: [
+        { url: "https://api.github.com/notifications?per_page=50", authorization: "Bearer github-local-personal-token" },
+        { url: "https://api.github.com/user", authorization: "Bearer github-local-agent-token" },
+        { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
+      ],
     }))
   })
 })
@@ -60,13 +97,22 @@ describe("Review the exact GitHub operation before it changes a repository (spec
   it.effect("A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, \"Each GitHub mutation requires the fields appropriate to its operation\")", () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
     const runtime = ownerRuntime()
-    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, review_action: " Request_Changes ", body: "Please add tests." } }
+    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: " Request_Changes ", body: "Please add tests." } }
+    const member = { ...turn("00000000-0000-4000-8000-000000000019", "request changes on PR 42"), entityId: "00000000-0000-4000-8000-0000000000ab" as UUID }
+    const refused = try run(runtime, member, review, api.layer)
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000020", "request changes on PR 42"), review, api.layer)
-    const applied = try run(runtime, turn("00000000-0000-4000-8000-000000000021", "yes"), review, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: outcome(applied), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    const replies = try Effect.all([
+      run(runtime, turn("00000000-0000-4000-8000-000000000021", "yes"), review, api.layer),
+      run(runtime, turn("00000000-0000-4000-8000-000000000022", "yes"), review, api.layer),
+    ], { concurrency: "unbounded" })
+    const applied = replies.filter(reply => reply.data?.receiptId === 9001)
+    const filed = replies.flatMap(reply => reply.effectReceipts ?? []).map(({ operation, resource }) => [operation, resource.id])
+    try Effect.try(() => assert.deepStrictEqual({ refused: refused.success, preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: applied.map(outcome), filed, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+      refused: false,
       preview: { status: "pending" },
       previewed: true,
-      applied: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" },
+      applied: [{ success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" }],
+      filed: [["github.pr_review", "octo/projects/9001"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/pulls/42/reviews", body: { event: "REQUEST_CHANGES", body: "Please add tests." } }],
     }))
   })
@@ -84,6 +130,16 @@ describe("Review the exact GitHub operation before it changes a repository (spec
       preview: { status: "pending" },
       result: { success: false, text: "GitHub did not assign Bob to #42.", data: { receiptId: 9002, notApplied: { assignees: ["Bob"] } } },
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/assignees", body: { assignees } }],
+    }))
+    const rejectedApi = try Effect.try(() => githubApi({ "POST /repos/octo/projects/issues/42/assignees": { message: "Unprocessable Entity" } }, 422))
+    const next = turn("00000000-0000-4000-8000-000000000032", "assign Alice and Bob again")
+    try run(runtime, next, assignment, rejectedApi.layer)
+    const rejected = try run(runtime, turn("00000000-0000-4000-8000-000000000033", "yes"), assignment, rejectedApi.layer)
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(rejected), receipt: rejected.data?.receiptId, applied: rejected.effectReceipts, sends: rejectedApi.sent.length }, {
+      result: { success: false, text: "GitHub rejected the operation." },
+      receipt: "fixture-github-request",
+      applied: undefined,
+      sends: 1,
     }))
   })
 

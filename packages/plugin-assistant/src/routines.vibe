@@ -1,7 +1,7 @@
-// spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"
-import { createReminderPresentation, stringToUuid, type Action, type ActionResult, type IAgentRuntime, type Provider } from "@elizaos/core"
+// spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"
+import { defineProvider, createReminderPresentation, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type Routines } from "../gen/assistant__routines.effect.vibe"
+import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type Routines, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
 import { Facts, Scheduler, onAgent, parametersOf, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt } from "./replies.vibe"
@@ -456,8 +456,7 @@ export const ownerRoutinesAction: Action = {
   },
 }
 
-export const ownerRoutinesProvider: Provider = {
-  name: "PERSONAL_ASSISTANT_ROUTINES",
+export const ownerRoutinesProvider = defineProvider(ownerRoutinesProviderInstance, {
   description: "The owner's routines, with their status, times and ids.",
   dynamic: true,
   private: true,
@@ -466,4 +465,4 @@ export const ownerRoutinesProvider: Provider = {
     const lines = routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)}) id ${routine.id}`)
     return { text: lines.length === 0 ? "" : ["# Owner routines", ...lines].join("\n"), data: { routines } }
   },
-}
+})

@@ -85,9 +85,9 @@ import agent.* from "../../kinds/agent"
 type ReplyActionInput = | SendReply({ text: str })
 type IgnoreActionInput = | CloseTurn
 type NoneActionInput = | RequestNothing
-pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Every offered action's parameters name the fields the action reads
@@ -1636,8 +1636,8 @@ never starts and is never shown, and a call whose result is coaching for
 the model alone is taken off the list, since the reply never tells it and
 the model's next try shows as a step of its own. Each step keeps the
 number it started under, one past the highest on the list, so a result
-changes only the step it belongs to however many calls run beside it. A list is at most the turn's calls, never their arguments or
-results, so it says what ran and how it ended, and the reply says what it
+changes only the step it belongs to however many calls run beside it. The
+list reports each call's name, label and status. The reply says what they
 found.
 
 ```quint
@@ -1687,26 +1687,33 @@ reply, and prose it already holds adds nothing. A result that marks no words
 for the owner tells the model, in its tool message, that the owner sees
 none of that tool text, so the reply says what the call did or found. What
 the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
-or reasoning marker is never shown. An open confirmation proposal or an
-interaction block (`[CHOICE]`, `[FORM]`) is the action's own copy. It and
-the emergency keypad's safety copy are delivered without model prose.
+or reasoning marker is never shown. An open confirmation proposal, a phone
+read the phone has yet to answer, or a recognized interaction block such as
+`[CHOICE]` or `[FORM]` is the action's own copy, kept whole and never fenced.
+When only steps with a proposal or an interaction supplied the reply, that
+copy is the whole reply. When another step finished or failed, the model's
+grounded prose comes first and the copy follows, unless either already
+holds the other. The emergency keypad's safety copy is always delivered
+without model prose.
 
 ```quint
-type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse
-type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool }
+type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse | ProseThenTool
+type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool, besides: bool }
 pure def compose(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): Composition =
   if (not(tool.present)) (if (prose) ProseOnly else NoText)
-  else if (not(prose) or tool.ownCopy or tool.alone or toolHoldsProse) ToolOnly
+  else if (not(prose) or tool.alone or toolHoldsProse or (tool.ownCopy and not(tool.besides))) ToolOnly
   else if (proseHoldsTool) ProseOnly
+  else if (tool.ownCopy) ProseThenTool
   else if (tool.multiline and not(tool.card) and not(tool.fenced)) FencedToolThenProse
   else ToolThenProse
 pure val toolValues = Set(
-  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true },
-  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false })
+  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true, besides: true },
+  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false, besides: false })
 pure def lawACardIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
   tool.card implies compose(tool, prose, proseHoldsTool, toolHoldsProse) != FencedToolThenProse
 pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
@@ -1714,7 +1721,10 @@ pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsToo
 pure def lawGroundedProseIsKept(tool: ToolTextShape, proseHoldsTool: bool): bool =
   (tool.present and not(tool.ownCopy) and not(tool.alone)) implies compose(tool, true, proseHoldsTool, false) != ToolOnly
 pure def lawProposalAndSafetyCopyStandAlone(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
-  (tool.present and (tool.ownCopy or tool.alone)) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+  (tool.present and (tool.alone or (tool.ownCopy and not(tool.besides)))) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+pure def lawOwnCopyFollowsTheReportOfTheOtherSteps(tool: ToolTextShape, proseHoldsTool: bool): bool =
+  (tool.present and tool.ownCopy and tool.besides and not(tool.alone))
+    implies compose(tool, true, proseHoldsTool, false) == (if (proseHoldsTool) ProseOnly else ProseThenTool)
 pure def lawToolTextIsNeverDropped(tool: ToolTextShape, prose: bool, toolHoldsProse: bool): bool =
   tool.present implies compose(tool, prose, false, toolHoldsProse) != ProseOnly and compose(tool, prose, false, toolHoldsProse) != NoText
 ```

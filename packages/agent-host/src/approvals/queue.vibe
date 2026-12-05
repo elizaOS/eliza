@@ -1,14 +1,13 @@
 // spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Only the resolve route moves a request out of an open phase"; spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it"; spec/agent/approvals.md, "The list shows at most 500 requests of the asked phase, newest first, and changes nothing"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
 import { runSquashed } from "../models/run-squashed.vibe"
 import {
-  canLapse, decodeState, initial, machineOver, rowAt, verdict,
+  canLapse, decodeState, initial, machineOver, ownerApprovalQueue, rowAt, verdict,
   type ApprovalKind, type Decision, type Event, type PageQuery, type Phase, type Queue, type Refusal, type ResolveKind, type RouteStep,
   Schemas,
 } from "../../gen/agent__approvals.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 
-export const ownerApprovalsServiceType = "owner_approvals"
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
 
 export type ApprovalState = "pending" | "approved" | "retryable" | "reconciliation_required" | "done" | "rejected" | "expired"
@@ -320,7 +319,8 @@ function runtimeApprovalsHost(runtime: IAgentRuntime): ApprovalsHost {
 }
 
 export class OwnerApprovalsService extends Service implements OwnerApprovals {
-  static override serviceType = ownerApprovalsServiceType
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+  static override readonly allowsMultiple = ownerApprovalQueue.instance.allowsMultiple
   override capabilityDescription = "The owner's approval queue, decided only by the owner's resolve route"
   readonly queue: ApprovalQueue = approvalQueue(runtimeApprovalsHost(this.runtime))
 
@@ -348,3 +348,5 @@ export class OwnerApprovalsService extends Service implements OwnerApprovals {
     return Promise.resolve()
   }
 }
+
+export const ownerApprovals = serviceKey(ownerApprovalQueue.instance, OwnerApprovalsService)

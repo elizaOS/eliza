@@ -1,5 +1,5 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
-import type { ActionResult, AppliedEffectReceipt, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
+import type { ActionResult, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
 import { ElizaError } from "@elizaos/core"
 import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession, type StdinTarget } from "../../gen/codingTools__shellSession.effect.vibe"
 import { finalLineEnding, successActionResult } from "./format.vibe"
@@ -1239,15 +1239,13 @@ export function verifyAndConsumeDestructiveChallenge(args: {
   return { ok: true }
 }
 
-export async function fileEffectReceipt(params: {
+export async function verifiedFileVersion(params: {
   readonly path: string
   readonly content: string
-  readonly operation: "write" | "edit"
   readonly acceptedBytes?: number
-}): Promise<AppliedEffectReceipt> {
+}): Promise<string> {
   const expected = new TextEncoder().encode(params.content)
-  const providerAccepted = params.acceptedBytes !== undefined
-  if (providerAccepted) {
+  if (params.acceptedBytes !== undefined) {
     if (params.acceptedBytes !== expected.byteLength) {
       throw new ElizaError("Filesystem provider reported an unexpected written byte count.", {
         code: "FILE_WRITE_UNVERIFIED",
@@ -1261,50 +1259,43 @@ export async function fileEffectReceipt(params: {
       })
     }
   }
-  const version = `sha256:${sha256Hex(expected)}`
-  const observedAt = new Date().toISOString()
-  return {
-    receiptId: `file:${newUuid()}`,
-    operation: `filesystem.${params.operation}`,
-    resource: { kind: "filesystem.file", id: params.path, version },
-    artifacts: [],
-    idempotency: { key: null, replayed: false },
-    observedAt,
-    outcome: "applied",
-    commit: {
-      kind: providerAccepted ? "provider_accepted" : "durable",
-      id: `${params.path}#${version}`,
-      committedAt: observedAt,
-    },
+  return `sha256:${sha256Hex(expected)}`
+}
+
+export interface FileMutation extends Pick<ActionResult, "text" | "data" | "promptData" | "promptDataMode"> {
+  readonly resourceId: string
+  readonly resourceVersion: string
+  readonly reported: boolean
+}
+
+async function delivered(callback: HandlerCallback, text: string): Promise<boolean> {
+  try {
+    await callback({ text, source: "coding-tools" })
+    return true
+  } catch {
+    return false
   }
 }
 
 export async function fileMutationResult(params: {
-  readonly receipt: AppliedEffectReceipt
+  readonly path: string
+  readonly version: string
   readonly text: string
   readonly content: string
   readonly data: ProviderDataRecord
   readonly promptData?: ProviderDataRecord
   readonly callback?: HandlerCallback
-}): Promise<ActionResult> {
+}): Promise<FileMutation> {
   const data: ProviderDataRecord = {
     ...params.data,
     finalLineEnding: finalLineEnding(params.content),
   }
-  if (params.callback) {
-    try {
-      await params.callback({ text: params.text, source: "coding-tools" })
-    } catch {
-      return {
-        ...successActionResult(params.text, data, params.promptData),
-        effectReceipts: [params.receipt],
-      }
-    }
-  }
+  const reported = params.callback !== undefined && await delivered(params.callback, params.text)
   return {
     ...successActionResult(params.text, data, params.promptData),
-    effectReceipts: [params.receipt],
-    userFacingEffectReceiptIds: [params.receipt.receiptId],
+    resourceId: params.path,
+    resourceVersion: params.version,
+    reported,
   }
 }
 
