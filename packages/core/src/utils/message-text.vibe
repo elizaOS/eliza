@@ -3,14 +3,25 @@ import type { Memory } from "../types/memory.vibe"
 
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
-const USER_REQUEST_WRAPPER = /<user_request>([\s\S]*?)<\/user_request>/i
+const USER_REQUEST_OPEN_TAG = "<user_request>"
+const USER_REQUEST_CLOSE_TAG = "</user_request>"
 const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
+
+function extractLastUserRequestBlock(text: string): string | null {
+  const lower = text.toLowerCase()
+  const closeStart = lower.lastIndexOf(USER_REQUEST_CLOSE_TAG)
+  if (closeStart < 0) return null
+  const openStart = lower.lastIndexOf(USER_REQUEST_OPEN_TAG, closeStart)
+  if (openStart < 0) return null
+  const captured = text.slice(openStart + USER_REQUEST_OPEN_TAG.length, closeStart).trim()
+  return captured.length > 0 ? captured : null
+}
 
 export function extractUserText(raw: string): string {
   let text = raw
   if (hasDocumentAugmentationEnvelope(text)) {
-    const match = text.match(USER_REQUEST_WRAPPER)
-    const captured = match?.[1]?.trim()
+    const withoutLanguageSuffix = text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
+    const captured = extractLastUserRequestBlock(withoutLanguageSuffix)
     if (captured) {
       text = captured
     }
@@ -85,9 +96,11 @@ export function stripAugmentationForPersistence<
   } as T
 }
 
-const USER_REQUEST_BLOCK = /<user_request>\n?([\s\S]*?)\n?<\/user_request>\s*$/
-
 export function userRequestFromAugmentedText(text: string): string {
-  const match = USER_REQUEST_BLOCK.exec(text)
-  return match ? match[1].trim() : text
+  const trimmedEnd = text.trimEnd()
+  if (!trimmedEnd.endsWith(USER_REQUEST_CLOSE_TAG)) return text
+  const closeStart = trimmedEnd.length - USER_REQUEST_CLOSE_TAG.length
+  const openStart = trimmedEnd.lastIndexOf(USER_REQUEST_OPEN_TAG, closeStart)
+  if (openStart < 0) return text
+  return trimmedEnd.slice(openStart + USER_REQUEST_OPEN_TAG.length, closeStart).trim()
 }
