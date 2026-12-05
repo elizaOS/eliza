@@ -27,13 +27,17 @@ message. It carries it only when the owner's message states the
 direct-request preference (`agentActionMode` `direct-request-v1` in its
 [voice view context](../conversation/turnContext.md)) and the family
 grounded the operation as the owner asked; anything else is
-[grounded for review](./index.md), so the phone shows its card.
+[grounded for review](./index.md), so the phone shows its card. A grid
+filter or an opened item in Photos grounded as asked carries the message
+on any live turn, whatever the mode, as a screen the owner finishes does
+([proposal path](./index.md)): it changes only what Photos shows.
 
 A capture that carries the message is answered as the handoff it is: the
 owner hears "Opening Camera to take the photo." and the model learns that
 the phone takes it right after the reply, with no review, and that no photo
 has been taken yet. Every other pending request of this family asks the
-owner to review it on the phone. A request that already settled is answered
+owner to review it on the phone: a new album by its name, and a share
+saying the owner then chooses where it goes. A request that already settled is answered
 by the model from its stored result, which is historical and never a current
 read; the family adds no sentence of its own.
 
@@ -236,8 +240,9 @@ returned in this conversation, an applied library search or inspection or
 a saved photo's library ID, or the library ID of the item the turn's
 observation selects in the Photos view on a screen that is not sensitive,
 however an album or share would name that item. A review names each item's
-revision as that search or inspection returned it. A search or a grid
-filter names no photo. Anything else is refused, so a guessed ID never
+revision as that search or inspection returned it. A search, a grid
+filter and an opening of the newest item Photos lists name no photo.
+Anything else is refused, so a guessed ID never
 reaches the phone. A library ID or revision the phone did not return is
 handed back to the model as coaching; the owner hears no family sentence.
 An item to open named instead by the label of a control the owner's Photos

@@ -98,7 +98,9 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
     })
     const agent = try openTelegramAgent(account, publish, proposalNoticePort(runtime))
     const registered = try Ref.make<string | undefined>(undefined)
+    const session = { signedIn: false }
     try account.onSession(effect (signedIn) => {
+      session.signedIn = signedIn
       const prior = try Ref.getAndSet(registered, undefined)
       if (prior !== undefined) Effect.try(() => unregisterTelegramAccountConnector(runtime, prior)) catch () => undefined
       if (!signedIn) return
@@ -108,7 +110,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
       Effect.try(() => registerTelegramAccountConnector(runtime, account, accountId)) catch () => undefined
       try Ref.set(registered, accountId)
     })
-    const actions = telegramActions(account, agent)
+    const actions = telegramActions(account, agent, () => session.signedIn, context.timeZone)
     for (const action of actions) showsApp(action, telegramContext.id)
     return {
       name: telegramAccountModuleName,

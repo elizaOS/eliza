@@ -744,7 +744,7 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const errand = (id: string, text: string, startAt: string) => said(id, text, { subaction: "create_event", title: "Errand", startAt, statedClock: "start" })
   const addressed = [try errand("slot-4zl", "Lunch tomorrow at 1230 Broadway", "2030-03-21T12:30"), try errand("slot-4zm", "Meet Sam tomorrow at 1430 Main St", "2030-03-21T14:30"),
     try errand("slot-4zn", "Coffee tomorrow at 0930 Elm Ave", "2030-03-21T09:30"), try errand("slot-4zo", "Dinner tomorrow at 1600 Pennsylvania Ave at 7pm", "2030-03-21T16:00"),
-    try errand("slot-4zp", "Pick up the kids tomorrow from 1745 Oak Street at 3", "2030-03-21T17:45"), try errand("slot-4zq", "Meet tomorrow at 1430 on 3rd Ave", "2030-03-21T14:30")]
+    try errand("slot-4zp", "Pick up the kids tomorrow from 1745 Oak Street at 3", "2030-03-21T17:45"), try errand("slot-4zq", "Meet tomorrow at 1430 on 3rd Ave at 3", "2030-03-21T14:30")]
   assert.deepStrictEqual(addressed.map(clockRefused), [false, false, false, true, true, true])
   const clauseEnd = try said("slot-4zr", "Lunch tomorrow at 1230.", { subaction: "create_event", title: "Lunch out", startAt: "2030-03-21T12:30", statedClock: "start" })
   const dayAfter = try said("slot-4zs", "Team sync at 0930 on Tuesday", { subaction: "create_event", title: "Team sync", startAt: "2030-03-19T09:30", statedClock: "start" })
@@ -1098,7 +1098,7 @@ it.effect(`A create or change keeps a clock time the owner's words spell in any 
   assert.deepStrictEqual(span(answered), ["2030-04-09T23:00:00.000Z", "2030-04-10T00:00:00.000Z"])
 })
 
-it.effect(`Put an event on my phone's own calendar through the phone's review (spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone")`, effect () => {
+it.effect(`Put an event on my phone's own calendar through the phone's review (spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone"; spec/calendar/actions.md, "The next event and free time are read on the phone where the phone offers those reads")`, effect () => {
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
   const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
   const text = "put lunch with Ana on my phone calendar Friday at noon"
@@ -1113,6 +1113,12 @@ it.effect(`Put an event on my phone's own calendar through the phone's review (s
   assert.deepStrictEqual([noPhone.success, at(noPhone.data, "event", "startAt"), unasked.success, try lunches()], [true, "2030-03-08T20:00:00.000Z", true, 2])
   const formed = try runCalendarAction(host, { ...ask, id: "phone-4", text: "Add lunch with Ana Sunday at noon", calendarDraft: true }, { ...lunch, startAt: "2030-03-10T12:00" })
   assert.deepStrictEqual([formed.success, at(formed.data, "code"), formed.effectReceipts?.length ?? 0, try lunches()], [false, "CALENDAR_PHONE_FORM", 0, 2])
+  // spec/calendar/actions.md, "The next event and free time are read on the phone where the phone offers those reads"
+  const window = { timeMin: "2030-03-02T17:00:00-08:00", timeMax: "2030-03-02T18:00:00-08:00" }
+  const next = try runCalendarAction(host, { ...ask, id: "phone-5", text: "What's my next event?", phoneNext: true }, { subaction: "next_event" })
+  const free = try runCalendarAction(host, { ...ask, id: "phone-6", text: "Am I free at 5pm tomorrow?", phoneAvailability: true }, { subaction: "check_availability", ...window, statedClock: "start" })
+  const here = try runCalendarAction(host, { ...ask, id: "phone-7", text: "What's my next event?" }, { subaction: "next_event" })
+  assert.deepStrictEqual([next.success, at(next.data, "code"), free.success, at(free.data, "code"), at(here.data, "code")], [false, "CALENDAR_PHONE_NEXT", false, "CALENDAR_PHONE_AVAILABILITY", undefined])
 })
 
 it.effect(`Attendees hear of a change only when the owner asked and the calendar can tell them (spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {

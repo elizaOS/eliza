@@ -11,8 +11,8 @@ returns the row already made. The module serves `GET /api/scheduled-tasks`
 `dismiss`, `escalate`, `acknowledge`, `edit` and `reopen`, each with an
 optional idempotency key. `POST /api/scheduled-tasks/:id/{verb}/receipt` reads
 whether the exact keyed verb was recorded without submitting it again.
-`POST /api/scheduled-tasks/:id/fire` has
-no key: a repeated fire is refused by the revision and the due check. A plugin
+`POST /api/scheduled-tasks/:id/fire` is the owner's run: it has no key, and
+each one delivers once more, beside the schedule, which it never moves. A plugin
 calls the same verbs and fire through the module with the revision it read,
 so its write is conditional on the row it saw. The scheduler tick is a core
 exclusive scheduled task: core scheduling (`spec/core/scheduling.md`) and its
@@ -73,13 +73,13 @@ pure def stepEveryChangeMovesTheRevision(before: ScheduledTask, after: Scheduled
 
 ### An occurrence is delivered at most once
 
-The scheduler fires the waiting occurrence once it is due. The owner's fire
-fires a scheduled row at once, a manual row included, but a row that was
-fired, acknowledged or settled only when its next occurrence is due, so a
-retried fire never delivers twice. A fire never applies to a dismissed row or
-to a row with no next occurrence. A delivered fire moves the row to the first
-occurrence after both now and the delivered occurrence's instant; nothing else
-delivers, and occurrences only move forward.
+Only the scheduler delivers an occurrence: it fires the waiting occurrence
+once it is due, and never a dismissed row, a manual row or a row with no next
+occurrence, so a retried fire never delivers twice. A delivered fire moves
+the row to the first occurrence after both now and the delivered
+occurrence's instant; occurrences only move forward. The owner's run is not
+an occurrence (see "The owner's run delivers once more and leaves the
+schedule as it was").
 
 ```quint
 type Delivery = Delivered | RetryAt({ retryAt: int }) | Undeliverable
@@ -87,25 +87,25 @@ type FireOutcome = FireDelivered | FireDeferred | FireFailed | FireSkipped | Fir
 pure val maxDispatchRetries = 3
 pure val deliveryValues = Set(Delivered, RetryAt({ retryAt: 7 }), RetryAt({ retryAt: 95000000 }), Undeliverable)
 pure val processStartValues = Set(0, 50000000)
-pure def missedWhileStopped(t: ScheduledTask, manual: bool, now: int, processStart: int, following: Due): bool =
-  not(manual) and hasNext(following) and dueInstant(t.due) < processStart and missedOccurrence(dueInstant(t.due), now)
-pure def claimOutcome(t: ScheduledTask, manual: bool, now: int, processStart: int, following: Due, delivery: Delivery): FireOutcome =
-  if (missedWhileStopped(t, manual, now, processStart, following)) FireSkipped
+pure def missedWhileStopped(t: ScheduledTask, now: int, processStart: int, following: Due): bool =
+  hasNext(following) and dueInstant(t.due) < processStart and missedOccurrence(dueInstant(t.due), now)
+pure def claimOutcome(t: ScheduledTask, now: int, processStart: int, following: Due, delivery: Delivery): FireOutcome =
+  if (missedWhileStopped(t, now, processStart, following)) FireSkipped
   else match delivery { | Delivered => FireDelivered | RetryAt(r) => if (t.retries < maxDispatchRetries) FireDeferred else FireFailed | Undeliverable => FireFailed }
 pure def retryInstant(delivery: Delivery): int = match delivery { | RetryAt(r) => r.retryAt | _ => 0 }
 pure def fireable(t: ScheduledTask, manual: bool, now: int): bool = {
   val targetDue = t.due
-  t.status != Dismissed and (match targetDue { | DueAt(x) => now >= x.at or (manual and t.status == Scheduled) | Manual => manual and t.status == Scheduled | NoMoreOccurrences => false })
+  t.status != Dismissed and (manual or (match targetDue { | DueAt(x) => now >= x.at | Manual => false | NoMoreOccurrences => false }))
 }
-pure def canFire(t: ScheduledTask, seenRevision: int, manual: bool, now: int, processStart: int, following: Due, delivery: Delivery): bool = {
-  val result = claimOutcome(t, manual, now, processStart, following, delivery)
+pure def canFire(t: ScheduledTask, seenRevision: int, now: int, processStart: int, following: Due, delivery: Delivery): bool = {
+  val result = claimOutcome(t, now, processStart, following, delivery)
   val dueAt = dueInstant(t.due)
-  seenRevision == t.revision and fireable(t, manual, now)
+  seenRevision == t.revision and fireable(t, false, now)
     and (if (result == FireDeferred) retryInstant(delivery) > now
          else comesAfter(following, if (result == FireSkipped) processStart - 1 else if (now > dueAt) now else dueAt))
 }
-pure def fire(t: ScheduledTask, seenRevision: int, manual: bool, now: int, processStart: int, following: Due, delivery: Delivery): ScheduledTask = {
-  val result = claimOutcome(t, manual, now, processStart, following, delivery)
+pure def fire(t: ScheduledTask, seenRevision: int, now: int, processStart: int, following: Due, delivery: Delivery): ScheduledTask = {
+  val result = claimOutcome(t, now, processStart, following, delivery)
   val advanced = { ...t, revision: t.revision + 1, pending: t.pending + 1, due: following, retries: 0 }
   if (result == FireDelivered) { ...advanced, status: Fired, lastFired: t.pending, followups: 0, reopenFrom: Since({ at: now }) }
   else if (result == FireDeferred) { ...t, revision: t.revision + 1, status: Scheduled, due: DueAt({ at: retryInstant(delivery) }), retries: t.retries + 1 }
@@ -117,7 +117,29 @@ pure def stepOccurrencesOnlyMoveForward(before: ScheduledTask, after: ScheduledT
 pure def stepOnlyAFireDeliversTheWaitingOccurrence(before: ScheduledTask, via: str, after: ScheduledTask): bool = after.lastFired != before.lastFired implies (via == "fire" and after.lastFired == before.pending and after.pending == before.pending + 1)
 pure def stepAFiredRowWasDelivered(before: ScheduledTask, via: str, after: ScheduledTask): bool = via == "fire" implies (after.status == Fired iff after.lastFired != before.lastFired)
 pure def sometimesSecondOccurrenceDelivered(t: ScheduledTask): bool = t.lastFired >= 2
-pure def sometimesManualRowRunByOwner(t: ScheduledTask): bool = t.due == Manual and t.status == Fired
+```
+
+### The owner's run delivers once more and leaves the schedule as it was
+
+The owner's fire, from Workflows' Run now or from chat, runs any row that is
+not dismissed: a scheduled, fired, settled or manual row, and one that has
+no next occurrence. It delivers once now, as an extra delivery beside the
+schedule: it takes no occurrence, so the waiting occurrence still fires at
+its time, and it leaves the status, the waiting instant and any retry as
+they were. Each owner's fire delivers again, so a run asked for twice runs
+twice. A delivery that cannot happen now is reported as failed with why,
+and is never parked for a later retry, which only the scheduler's fire
+does. The run commits against the revision it read, which is all it moves.
+
+```quint
+pure def canRunNow(t: ScheduledTask, seenRevision: int): bool = seenRevision == t.revision and fireable(t, true, 0)
+pure def runNow(t: ScheduledTask, seenRevision: int): ScheduledTask = { ...t, revision: t.revision + 1 }
+pure def ownerRunOutcome(delivery: Delivery): FireOutcome = if (delivery == Delivered) FireDelivered else FireFailed
+pure def stepAnOwnerRunLeavesTheScheduleAsItWas(before: ScheduledTask, via: str, after: ScheduledTask): bool =
+  via == "runNow" implies { ...after, revision: before.revision } == before
+pure def lawAnOwnerRunTakesNoOccurrence(t: ScheduledTask, seenRevision: int): bool =
+  canRunNow(t, seenRevision) implies (runNow(t, seenRevision).due == t.due and runNow(t, seenRevision).pending == t.pending and runNow(t, seenRevision).status == t.status)
+pure def lawAnOwnerRunIsNeverParked(delivery: Delivery): bool = ownerRunOutcome(delivery) != FireDeferred
 ```
 
 ### A delivery that cannot happen now is retried at most three times, then the occurrence fails
@@ -137,7 +159,8 @@ pure def sometimesDeliveryFailed(t: ScheduledTask): bool = t.status == Failed an
 When the scheduler finds a recurring row's waiting occurrence due before the
 process started and late by more than the workflow miss window, it records
 that occurrence as missed, skips the row and moves it to the first occurrence
-at or after the start. A one-time task and the owner's fire still run it.
+at or after the start. A one-time task still runs it, and the owner's run is
+never held to it.
 
 ```quint
 pure def stepAMissedOccurrenceIsRecordedOnceAndNotDelivered(before: ScheduledTask, via: str, after: ScheduledTask): bool =
@@ -284,27 +307,22 @@ pure def lawAReplayChangesNothing(t: ScheduledTask, seenRevision: int, key: Requ
   isReplay(t, key, verb) implies not(canApplyVerb(t, seenRevision, key, verb, now, following))
 ```
 
-### Fire now reports fired, skipped, deferred, failed or raced
+### Fire now reports fired, skipped, failed or raced
 
-The owner's fire answers `raced`, with no row, when the row moved since it was
-read or its occurrence is not yet due because another fire took it. It answers
-`skipped` for a dismissed row, a row with no next occurrence and a manual row
-that is not waiting, else the result of its delivery: `fired`,
-`dispatch_deferred` with the retry instant, or `dispatch_failed`. Every reply
-but `raced` carries the row as it now is. Only `fired` means the occurrence
-was delivered.
+The owner's fire answers `raced`, with no row, only when the row moved since
+it was read. It answers `skipped` for a dismissed row, else the result of its
+delivery: `fired`, or `dispatch_failed` with why. It never answers
+`dispatch_deferred`, since an owner's run is never parked. Every reply but
+`raced` carries the row as it now is, its schedule unchanged. Only `fired`
+means the run was delivered.
 
 ```quint
-pure def ownerFireEnded(t: ScheduledTask): bool = {
-  val targetDue = t.due
-  t.status == Dismissed or (match targetDue { | DueAt(x) => false | Manual => t.status != Scheduled | NoMoreOccurrences => true })
-}
-pure def fireReply(t: ScheduledTask, seenRevision: int, now: int, processStart: int, following: Due, delivery: Delivery): FireOutcome =
+pure def ownerFireEnded(t: ScheduledTask): bool = t.status == Dismissed
+pure def fireReply(t: ScheduledTask, seenRevision: int, delivery: Delivery): FireOutcome =
   if (seenRevision != t.revision) FireRaced
   else if (ownerFireEnded(t)) FireSkipped
-  else if (not(canFire(t, seenRevision, true, now, processStart, following, delivery))) FireRaced
-  else claimOutcome(t, true, now, processStart, following, delivery)
+  else ownerRunOutcome(delivery)
 pure def fireReplyCarriesTheRow(fireOutcome: FireOutcome): bool = fireOutcome != FireRaced
-pure def lawOnlyAFreshDueDeliveryIsFired(t: ScheduledTask, seenRevision: int, now: int, processStart: int, following: Due, delivery: Delivery): bool =
-  fireReply(t, seenRevision, now, processStart, following, delivery) == FireDelivered implies (canFire(t, seenRevision, true, now, processStart, following, delivery) and fire(t, seenRevision, true, now, processStart, following, delivery).lastFired == t.pending)
+pure def lawOnlyADeliveredOwnerRunIsFired(t: ScheduledTask, seenRevision: int, delivery: Delivery): bool =
+  fireReply(t, seenRevision, delivery) == FireDelivered iff (canRunNow(t, seenRevision) and delivery == Delivered)
 ```

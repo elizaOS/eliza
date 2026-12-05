@@ -13,11 +13,13 @@ import {
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity, useHostIntent,
-  admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
+  admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, heldAnswer, heldMove, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
 } from "../../gen/agent__conversation__planning.ts"
 import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
 import { ModelRefusal } from "../models/chat.vibe"
+import { asksWhatIs, claimsWork } from "./claims.vibe"
+import type { Ungrounded } from "./clock.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 
 module node {
@@ -39,6 +41,8 @@ const answerOrSayNot = "Note from the agent host, not the person: your last resp
 const actOrAnswer = "Note from the agent host, not the person: your last response called no tool and none of it was sent yet. If you meant to act on the person's latest message, call the tool now. Otherwise give your answer to it, in your own words."
 const answerFromWork = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. The tool results above are what this turn did. Answer the person's latest message now from them, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what a step they prepared does next."
 const answerFromNothing = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. No action ran in this turn: nothing was saved, sent or changed, so do not say that anything was. Answer the person's latest message now with what this turn holds, in your own words."
+const workUndoneNote = "Note from the agent host, not the person: your last response says something was opened, started or created, but no tool ran in this turn, so nothing was, and none of that response was sent. If the person asked for it, call the tool that does it now. Otherwise answer without saying it was done."
+const workUndone = "I haven't done that yet: nothing was opened, started or created in this turn."
 const answerAgain = "Note from the agent host, not the person: your reply is not final yet. Write your whole reply to the person's latest message again, in your own words, so that it is true to what follows. Call no tools."
 const misfitNote = (name: string, why: string) =>
   `Note from the agent host, not the person: your last response was a ${name} tool call written as text, and its arguments do not fit that tool (${why}), so nothing ran and the person saw none of it. Call the tool with arguments that fit, or answer the person in words.`
@@ -311,6 +315,23 @@ export function showsApp(action: Action, app: AgentContext): void {
 }
 
 export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => string | undefined>()
+
+export interface ReadFirst {
+  readonly note: string
+  readonly notRead: string
+  readonly reads: (params: Record<string, unknown>) => boolean
+}
+
+export const turnReadsFirst = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => readonly ReadFirst[]>()
+
+export type ReplyCheck = (reply: string, steps: readonly PlannedStep[]) => Ungrounded | undefined
+
+export const turnReplyChecks = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => Promise<ReplyCheck | undefined>>()
+
+export async function replyChecks(runtime: IAgentRuntime, message: Memory, actions: readonly Action[]): Promise<ReplyCheck[]> {
+  const checks = await Promise.all(actions.map((action) => turnReplyChecks.get(action)?.(runtime, message)))
+  return checks.filter((check): check is ReplyCheck => check !== undefined)
+}
 
 export function actionNotes(runtime: IAgentRuntime, message: Memory, actions: readonly Action[]): string[] {
   const names = new Set(actions.map(({ name }) => name))
@@ -880,6 +901,14 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const cueByCall = new WeakMap<ToolCall, string>()
   const runTools = plannedToolRunner(input, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
+  const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const called: ToolCall[] = []
+  let heldAsked = false
+  const held = (words: string, toolsLeft: boolean) => {
+    const owed = owedReads.find(({ action, reads }) => !called.some((call) => call.name === action && reads(recordedParams(named.get(call.name), paramsOf(call)))))
+    const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
+    return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
+  }
   plan: while (true) {
     signal.throwIfAborted()
     const restartFirst = displayed
@@ -1012,6 +1041,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       }
       const batch: ChatMessage = { role: "assistant", content: null, toolCalls: work }
       conversation.push(batch)
+      called.push(...work)
       const earlierSteps = steps.length
       const ran = await runTools(work, taken, (call, label) => {
         if (!canAcknowledge || earlierSteps > 0) return
@@ -1041,15 +1071,28 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const toldText = told === undefined ? undefined : declaredOf(told).text
     if (reply !== undefined && !holdsHostText(toldText ?? "", input.hostNotes)) {
       const replied = toldText ?? (draft === "Answer" ? words : undefined)
-      prose = replied === undefined ? undefined : withoutOfferedCalls(replied, offeredNames)
+      const check = replied === undefined ? undefined : held(replied, toolsNext)
+      if (check?.move === "AskToAct") {
+        heldAsked = true
+        conversation.push({ role: "assistant", content: replied ?? "" }, { role: "user", content: check.note })
+        continue plan
+      }
+      prose = replied === undefined ? undefined : check?.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(replied, offeredNames)
       break plan
     }
     if (plansOn(cutOff, taken, work.length, false)) continue plan
     if (work.length > 0) break plan
     switch (nextMove(draft, 0, maxPlanSteps - taken, askedAgainAt(steps.length > 0, askedBeforeWork, askedAfterWork))) {
-      case "Deliver":
-        prose = withoutOfferedCalls(words, offeredNames)
+      case "Deliver": {
+        const check = held(words, toolsNext)
+        if (check.move === "AskToAct") {
+          heldAsked = true
+          conversation.push({ role: "assistant", content: words }, { role: "user", content: check.note })
+          continue plan
+        }
+        prose = check.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(words, offeredNames)
         break plan
+      }
       case "AskAgain": {
         if (steps.length > 0) askedAfterWork = true
         else askedBeforeWork = true

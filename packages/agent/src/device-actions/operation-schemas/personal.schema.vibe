@@ -431,7 +431,8 @@ export const NotesNamed = Schema.Union([
 ])
 export const CalendarNamed = Schema.Union([
   Schema.Struct({ type: Schema.Literal("calendar_named"), action: Schema.Literal("update"), name: RecordName, fields: CalendarFields }),
-  Schema.Struct({ type: Schema.Literal("calendar_named"), action: Schema.Literals(["delete", "read"]), name: RecordName }),
+  Schema.Struct({ type: Schema.Literal("calendar_named"), action: Schema.Literal("delete"), name: RecordName, date: Schema.optionalKey(CivilDate), time: Schema.optionalKey(ClockTime) }),
+  Schema.Struct({ type: Schema.Literal("calendar_named"), action: Schema.Literal("read"), name: RecordName }),
 ])
 export const ReminderNamed = Schema.Union([
   Schema.Struct({ type: Schema.Literal("reminder_named"), action: Schema.Literal("update"), name: RecordName, fields: ReminderFields }),

@@ -115,7 +115,11 @@ one path for each position, in order. When Files shows no filter results,
 a position shows nothing, or fewer paths come back than positions were
 named, there is no card: the owner is told the files are not in Files. The
 reviewed operation names the resolved paths, never positions, so approval
-executes exactly what the card showed.
+executes exactly what the card showed. Positions name what Files shows as the
+message arrives, before a filter proposed in the same message has run, so a
+file the owner names without its folder is first found by a filter for its
+name, and the change by its position is proposed on a later message, once
+the owner asks for it on what the filter shows.
 
 ```quint
 type ShownResolution = { positions: int, resolvedPaths: int, resultsShown: bool }

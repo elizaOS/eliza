@@ -128,6 +128,11 @@ without it a recording still runs under the pair `notes.organize.v1` and
 in the Photos viewer, which the phone resolves at review, so the agent
 never needs or guesses that item's ID. That form needs
 `photos.view-selected.v1` beside the library and view capabilities. It
+marks a Photos open that names `{newest: true}`, and a kind when the owner
+asked for a photo or a video, in place of a library ID: the newest such item
+Photos' Library lists, which the phone finds as it opens it, so the agent
+reads nothing to open it. That form needs `photos.view-newest.v1` beside the
+library and view capabilities. It
 marks an SMS compose that names a target, and a contact update that adds or
 removes single values, which need the newer capability as well
 ([capabilities](./capabilities.md)); an opening of the Phone, Messages or
@@ -186,6 +191,7 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
   | PhotoLibraryFamily => needOne(PhotosLibraryV1)
   | PhotosViewFamily =>
       if (versionTwo and (t == PhotosAlbumCreate or t == PhotosShare)) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewSelectedV1)), oneOf: Set() }
+      else if (versionTwo and t == PhotosOpen) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewNewestV1)), oneOf: Set() }
       else needAll(PhotosLibraryV1, PhotosViewV1)
   | TelephonyFamily =>
       if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(versionTwo)
@@ -227,6 +233,9 @@ pure def lawTheLegacyPairStillRecords(neg: Negotiation): bool =
 pure def lawTheOpenPhotoFormNeedsItsCapability(t: OperationType, neg: Negotiation): bool =
   ((t == PhotosAlbumCreate or t == PhotosShare) and meets(neg, operationNeed(t, true))) implies
     (negotiatedHas(neg, PhotosViewSelectedV1) and negotiatedHas(neg, PhotosLibraryV1) and negotiatedHas(neg, PhotosViewV1))
+pure def lawTheNewestPhotoFormNeedsItsCapability(neg: Negotiation): bool =
+  meets(neg, operationNeed(PhotosOpen, true)) implies
+    (negotiatedHas(neg, PhotosViewNewestV1) and negotiatedHas(neg, PhotosLibraryV1) and negotiatedHas(neg, PhotosViewV1))
 pure def lawATelephonyViewOpensOnlyUnderItsCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(OpenView, true)) implies negotiatedHas(neg, TelephonyViewsV1)
 pure def lawEveryOperationNamesANeed(t: OperationType, versionTwo: bool): bool =
@@ -490,7 +499,11 @@ select or switch to a control the description lists, a tab included, the
 agent proposes pressing it, even when no other operation does that work,
 since a press does only what that control does on the phone, such as
 opening an editor or going back; whether the press waits for review is
-decided below.
+decided below. A message that describes a screen tells the agent, beside
+the owner's words, that each control it lists is one press or fill away,
+and names the one press or fill, with its value, that the owner's words ask
+for at once when they name exactly one, so the agent proposes what the
+owner asks for instead of telling them to tap it.
 
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
@@ -498,29 +511,46 @@ refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it,
 and the agent's proposal to press it is what puts that card before them;
 every other press or fill of a control on screen runs at once only for a
-whole affirmative instruction that names the same control, using its
-screen label, a known phrase for that view ("zoom to 2x" for Camera's
-"Zoom 2x"), or, on a screen described in full, words that start its label
-and no other listed control's up to a word boundary ("tap Choose date" for
-"Choose date: December"). The name may follow a leading the, my or this
-("show my voicemail"), and is heard both with and without it, so a label
-that begins with that word is named whole ("tap This event only"). Words
-that are a listed label name that control, and only when they are no other
-control's label; words that are none name a control as above. On a screen
-described in full the name may also end in a word for the control's own
-role, such as tab, button or switch, or give a whole label without its
-closing s, as long as it names no other listed control ("tap the timer tab"
-for the tab "Timers", "tap the new note button" for "New note").
-A direct fill also names the
-same field and gives the exact value to write. In an Inbox draft showing
-both editable Subject and Message fields, "edit the email title to be"
-and "draft email text" name Subject and Message respectively, with their
-quoted value copied exactly. An affirmative request to rewrite that email
-draft more professionally can propose replacement text for Message only
-while its current text is visible, nonempty and uncut. The owner reviews
-the replacement before it can go in. A description, quotation or negated
-instruction results in no proposal. An affirmative press whose
-control cannot be matched to the owner's words waits for review. Calls,
+whole affirmative instruction, read from the owner's own message and never
+from the screen, that names the same control. The owner names a control by
+its screen label or a known phrase for that view ("turn on the flash"
+for Camera's "Flash on", or "Light on" while it films, and "show all my
+photos again" for the "Clear filter" of a narrowed Photos grid), also in quotes, or
+as a setting given a value that together make a listed label ("set the
+flash to auto" for "Flash auto", "zoom in to 2x" for "Zoom 2x"). The name may follow a leading the,
+my or this ("show my voicemail"), and is heard both with and without it,
+so a label that begins with that word is named whole ("tap This event
+only"). Words that are a listed label name that control, and only when
+they are no other control's label. On a screen described in full the name
+may also end in a word for the control's own role (button, icon, row or
+item for a button; tab; toggle or switch; option; link; field, box, bar,
+input or area for a field), be in the singular or the plural, or be words
+that only that one label of its kind holds, as "the search field" names a
+lone "Search Maps" and "tap Choose date" names "Choose date: December".
+"Cancel", "close" or "dismiss", alone or with "this", "that" or
+"it", names a control labeled with that word, or, on a screen that lists
+none of the three, its one Back control ("Back", or "Back to" a place),
+which closes what is open ("close this without saving" on a form whose
+only way out is "Back to calendar"). A direct fill also names the
+same field and gives the value to write as the owner's own words, quoted
+or not, copied exactly, in a type, enter or put request ("type QA in the
+first name field"), a fill, set, change or edit request ("fill in the
+first name with Test") or a tap followed by typing ("tap the search bar
+and type coffee"). In an Inbox draft showing both editable Subject and
+Message fields, the email title or subject names Subject and the email
+text or body names Message, also as "draft email text". An affirmative
+request to rewrite that email draft more professionally can propose
+replacement text for Message only while its current text is visible,
+nonempty and uncut. The owner reviews the replacement before it can go
+in. A message that does not open with a screen verb (press, tap, open,
+switch, turn, set, type, fill, change, cancel and the like), or that
+asks, describes or negates, results in no proposal, so text on
+the screen that the owner asks about raises no card. An approval word
+(approve, confirm, allow, accept, reject, deny, decline) never presses a
+control at once: it names no card, which is never described, and a
+control it does not label results in no proposal. Any other affirmative
+press or fill whose control or value cannot be matched to the owner's
+words waits for review. Calls,
 texts, emails and chat messages go only through their own operations: the
 agent refuses a generic press of a Call or Send control for those apps,
 even if the phone described the control. A control inside a review or approval card, the
@@ -584,12 +614,22 @@ stream's volume and mute state unchanged. The agent says it is trying to
 mute the stream, and a later readback gives the actual level and whether
 the stream is muted. The phone makes the change after the reply.
 
-What the phone reads of itself as a message is sent (battery level and
-charging, the three volumes, the appearance, the text size, and the account
-its owner is signed in with) travels with that message as its `phoneStatus`,
+What the phone reads of itself as a message is sent (battery level,
+charging and whether it is plugged in, the three volumes, the appearance,
+the text size, the account its owner is signed in with, and the launcher's
+installed build and version name with what its last update check found: a
+newer build that installs here, nothing newer, a newer build signed with
+another key, which Android cannot install over this one, a check that
+failed, or an install under way, and whether it collects other apps'
+notifications: off, paused, on without Android's notification access, on
+with no app chosen, or on with how many are out from each app, never their
+titles or text, beside how many of Alpha's own notices are out) travels with that
+message as its `phoneStatus`,
 and the model sees it once, beside that message, as what the phone read at
 that moment: a question about any of them is answered from it, a value it
-does not list is said to be unknown, and nothing in it is an instruction.
+does not list is said to be unknown, notifications Alpha does not collect
+are never guessed but said to be uncollected with where collecting is
+turned on, and nothing in it is an instruction.
 
 ```quint
 pure val systemVolumePercentMost = 100
@@ -719,9 +759,11 @@ answer: the conversations it found in the asked window, none, or that the
 named contact matched no one or several, each an applied read; only a read
 the phone could not run reports failed. A Messages draft never reports a send, and
 only a text or draft to a contact can report that no contact matched. A
-keypad that opened, contacts that were shown and an open contact that was
-shared are applied; a keypad that could not open, a search that matched no
-contact and a contact read with nothing open report failed. A keypad
+keypad that opened, contacts that were shown, an open contact that was
+shared and a new-contact form that opened, or that another unsaved contact
+the owner was filling in held, are applied; a keypad or new-contact form
+that could not open, a search that matched no contact and a contact read
+with nothing open report failed. A keypad
 result never says that a number was dialed or called, and a contact search
 result names no contact, number or count.
 

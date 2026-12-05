@@ -132,6 +132,7 @@ interface Counted {
   readonly mentions: number
   readonly latestTs: string
   readonly dirty: boolean
+  readonly refused: boolean
   readonly at: number
 }
 
@@ -641,7 +642,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const seen = page.messages.map((message) => seenOf(message, account.userId))
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
-        latestTs: newerTs(newerTs(observed?.latestTs ?? "", lastRead), page.messages[0]?.ts ?? ""), dirty: false, at: try Clock.currentTimeMillis,
+        latestTs: newerTs(newerTs(observed?.latestTs ?? "", lastRead), page.messages[0]?.ts ?? ""), dirty: false, refused: false, at: try Clock.currentTimeMillis,
       } satisfies Counted
     })
     if (cache.counts.get(conversation.id) === observed) cache.counts.set(conversation.id, counted)
@@ -661,9 +662,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const waiting = [...unsettled, ...stale].slice(0, limit)
     let counted = 0
     for (const conversation of waiting) {
+      const kept = cache.counts.get(conversation.id)
       const refused = Effect.as(count(accountId, conversation), false) catch effect (failure) => {
         if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
         try logWarning("Slack refused to count a conversation, which stays uncounted", failure.code)
+        if (cache.counts.get(conversation.id) === kept) cache.counts.set(conversation.id, { lastRead: kept?.lastRead ?? "", unread: 0, unreadAtLeast: false, mentions: 0, latestTs: kept?.latestTs ?? "", dirty: false, refused: true, at })
         return true
       }
       if (!refused) counted += 1
@@ -683,7 +686,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const peerImage = conversation.peer === undefined ? undefined : people.byId.get(conversation.peer)?.view.image
     return {
       id: conversation.id, kind: conversation.kind, name: conversation.name, title: resolveConversationTitle(conversation, owner, people), latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
-      counted: counted !== undefined && !counted.dirty, unread: counted?.unread ?? 0, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: counted?.mentions ?? 0,
+      counted: counted !== undefined && !counted.dirty && !counted.refused, unread: counted?.unread ?? 0, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: counted?.mentions ?? 0,
       threadReplies: cache.threadReplies.get(conversation.id) ?? 0, muted: try accounts.muted(accountId, conversation.id),
       ...(conversation.peer === undefined ? {} : { peer: conversation.peer }),
       ...(peerImage === undefined ? {} : { peerImage }),
@@ -752,7 +755,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
       const cache = cacheOf(accountId)
       const counted = cache.counts.get(channel)
-      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, at: 0 }), latestTs: newerTs(counted?.latestTs ?? ts, ts), dirty: true })
+      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, refused: false, at: 0 }), latestTs: newerTs(counted?.latestTs ?? ts, ts), dirty: true })
       if (ownerThreadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
     },
     history: (accountId, channel, cursor, limit) => page(accountId, channel, "conversations.history", { channel, cursor, limit: limit ?? pageSize }),
@@ -773,7 +776,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const latestTs = newerTs(counted?.latestTs ?? ts, ts)
       const dirty = counted === undefined || counted !== observed || counted.dirty || counted.unreadAtLeast
         || now - counted.at >= countLife || slackTsMicros(latestTs) > slackTsMicros(ts)
-      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty, at: counted?.at ?? 0 })
+      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty: dirty || counted?.refused === true, refused: false, at: counted?.at ?? 0 })
       cache.threadReplies.delete(channel)
     },
     lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),

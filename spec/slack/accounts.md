@@ -154,6 +154,8 @@ are shown. Coverage is complete when every reported match is present and
 its text fits in the result. A provider page, a requested maximum, text
 that is unavailable or redacted, or the model's result size can make
 coverage partial. This describes the matches Slack reported for the query.
+Each match names its conversation: a channel by its `#` name, and a direct
+message as a DM with the person, never as a channel named after them.
 Slack search may group nearby
 matches and apply the account's search filters.
 

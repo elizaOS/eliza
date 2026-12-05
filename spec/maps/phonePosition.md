@@ -4,8 +4,9 @@ A phone that holds the location permission, with the owner's agent location
 setting on, reports its last known position with every message it sends.
 The agent reads that position for the message it came with only and stores
 none of it. [Maps navigation](./navigation.md) owns the precise fix a route
-from here is planned from, which the phone takes itself. The same position
-answers where the owner is.
+the phone guides is planned from, which the phone takes itself. The same
+position answers where the owner is, and how long or how far a place is
+from there.
 
 ## Story: Search near me with where my phone is now
 
@@ -87,23 +88,43 @@ pure def lawOnlyAPointSearchOnACloudThatRanksAsksForTheClosest(aroundPoint: bool
   asksForClosest(aroundPoint, cloudRanksByDistance) implies (aroundPoint and cloudRanksByDistance)
 ```
 
-### A reported position never becomes a route origin
+### A reported position never becomes the start of a route the phone guides
 
 The reported position carries no precision, so it is never the precise fix
-a route from here is planned from: the phone plans that route from its own
-fresh fix, and the agent only names the destination. The planner says a
-route starts where the owner is ("from here", "from my location") by
-marking it so or by leaving the start out, never by passing the owner's
-position as a start. Such a route answers with a card that asks the phone
-for its location and carries the destination found, even when a start was
-also passed. A start passed without that mark is a place the planner
-named, and is looked up as one. A destination the planner names as the
-nearest or a nearby kind of place, or one with several matches, goes to
-the phone as the words asked, for the phone to search around itself.
+a route the phone guides is planned from: the phone plans that route from
+its own fresh fix, and the agent only names the destination. The planner
+says a route starts where the owner is ("from here", "from my location")
+by marking it so or by leaving the start out, never by passing the owner's
+position as a start. A start passed without that mark is a place the
+planner named, and is looked up as one.
 
 ```quint
 pure def asRouteFix(p: PhonePosition): N::Fix = { present: p.present, precise: false, age: p.age, accuracy: p.accuracy }
 pure def lawReportedPositionIsNeverARouteOrigin(p: PhonePosition): bool = not(N::usableFix(asRouteFix(p)))
+```
+
+### How long or how far from where I am is answered from a recent position reported within 100 m
+
+Asked how long or how far a place is from where the owner is, Maps plans
+the time and distance from the position the phone reported with the
+message while it is recent, as for a nearby search, and reports an
+accuracy of at most 100 m: "how long would it take to walk there?" is
+answered with the time and distance, and starts no guidance. The answer
+names the start as where the owner is, and neither its words nor what the
+action keeps carry the reported coordinates. A position that is old,
+reports no accuracy or is wider than 100 m starts no estimate: the route
+answers with a card that asks the phone for its location and carries the
+destination found, even when a start was also passed. A destination the
+planner names as the nearest or a nearby kind of place goes to the phone as
+the words asked, for the phone to search around itself, and so does one
+with several matches when no position starts the estimate.
+
+```quint
+pure val estimateMaxAccuracy = 100
+pure def estimateFrom(p: PhonePosition): bool = nearbyPositionUsable(p) and p.hasAccuracy and p.accuracy <= estimateMaxAccuracy
+pure def lawAnEstimateNeedsARecentPosition(p: PhonePosition): bool = estimateFrom(p) implies nearbyPositionUsable(p)
+pure def lawAWideOrUnmeasuredPositionStartsNoEstimate(p: PhonePosition): bool =
+  (not(p.hasAccuracy) or p.accuracy > estimateMaxAccuracy) implies not(estimateFrom(p))
 ```
 
 ## Story: Ask where I am

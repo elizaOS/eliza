@@ -354,6 +354,7 @@ public abstract class PhotosPlugin extends PermittedPhotosPlugin {
                 ? permitted.read(id, null, true, false, 240).getString("image")
                 : owned.preview(id, 240));
           } catch (Exception unavailable) {
+            android.util.Log.w("PhotosPlugin", "stage=thumbnail,kind=" + (OwnedMediaLibrary.video(id) ? "owned-video" : "item") + ",class=" + OwnedMediaLibrary.failureClass(unavailable));
             item.put("image", "");
           }
           items.put(item);

@@ -194,6 +194,24 @@ pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", context
 > free, or to find openings of the length I asked for inside it, from a
 > complete read of my calendars and only within the period I named.
 
+### The next event and free time are read on the phone where the phone offers those reads
+
+"What's my next event?" and "am I free at 5pm today?" are about the
+calendars the owner keeps on the phone, which a phone that negotiated its
+next-event read (`calendar.next-read.v1`) or its availability check
+(`calendar.availability-read.v1`) for the turn reads itself, as a review on
+the phone. On that turn the Calendar action reads nothing for the matching
+question (`next_event`, or `check_availability`), and the result tells the
+model to propose the phone's read instead, so the owner never hears an
+answer from calendars the phone did not read. Openings of a length
+(`propose_times`) and a turn whose phone offers neither read go on as before.
+
+```quint
+type FreeRead = ReadHere | ReadOnPhone
+pure def freeRead(phoneOffersIt: bool): FreeRead = if (phoneOffersIt) ReadOnPhone else ReadHere
+pure def lawAQuestionThePhoneReadsIsNeverReadHere(phoneOffersIt: bool): bool = (freeRead(phoneOffersIt) == ReadHere) iff not(phoneOffersIt)
+```
+
 ### A free-time question reads exactly the asked window and answers only from a complete read
 
 Checking a period (`check_availability`) and finding openings
