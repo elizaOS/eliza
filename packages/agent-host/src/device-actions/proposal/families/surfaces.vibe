@@ -6,7 +6,7 @@ import { captureLensVerdict, mapsVerdict, noteAvailable, noteVerdict, openViewAv
 import {
   type Observation, openViewAllowed, supportedViews, viewProfileWire, CalendarSource, type MapsReadSelected, readOperation, type CheckedOperation, type DeviceOperation, type DeviceOperationType,
 } from "@elizaos/agent"
-import { photosDecision, photosViewGuidance, returnedIdsGuidance } from "../../photos-view.vibe"
+import { listedLabelOpened, photosDecision, photosViewGuidance, returnedIdsGuidance } from "../../photos-view.vibe"
 import { viewProfile, type DeviceStoreUnavailable } from "../../store.vibe"
 import { directRequests, type DeviceProposalFamily, type DeviceTurn, type Grounding, type MessageAvailability, type NegotiatedDevice, type ProposalForm } from "../family.vibe"
 import { cameraWords } from "../surfaces/camera-request.ts"
@@ -144,7 +144,7 @@ const forms: readonly ProposalForm[] = [
       favorite: { type: "boolean" }, album: text("favorites|videos|camera|screenshots|custom:<id>"), text: text("<=80 chars"),
     }),
   },
-  { types: ["photos_open"], offered: needed("PhotosOpen"), schema: branch("photos_open", ["id"], { id: text("Library id") }) },
+  { types: ["photos_open"], offered: needed("PhotosOpen"), schema: branch("photos_open", ["id"], { id: text("Library id the phone returned, never a file name; to open a photo the screen lists, screen_press its label") }) },
   {
     types: ["photos_album_create"], offered: needed("PhotosAlbumCreate"),
     schema: branch("photos_album_create", ["name", "ids"], { name: text("Album name (1-80 chars)"), ids: libraryIds(200) }),
@@ -233,6 +233,7 @@ export const surfacesFamily: DeviceProposalFamily = {
     ...profileGuidance(device),
   ],
   now: (turn) => viewsShowsOnDevice(turn.completedActionNavigation) ? viewsLead : viewsUnavailable,
+  unformed: listedLabelOpened,
   effect ground(proposed: CheckedOperation, turn: DeviceTurn) {
     const operation = proposed.operation
     switch (operation.type) {

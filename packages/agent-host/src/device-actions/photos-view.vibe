@@ -1,9 +1,10 @@
 // spec/agent/deviceActions/operations.md, "A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"; spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"; spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"
-import { negotiatedHas, type Negotiation } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
-import { shownPhotoTarget } from "../../gen/agent__deviceActions__operations.effect.vibe"
+import { meets, negotiatedHas, type Negotiation } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
+import { operationNeed, shownPhotoTarget } from "../../gen/agent__deviceActions__operations.effect.vibe"
 import { photosVerdict, type PhotoNaming, type SurfaceVerdict } from "../../gen/agent__deviceActions__surfaces.effect.vibe"
-import { type Observation, readOperation, readResult, type CheckedOperation, type DeviceOperation } from "@elizaos/agent"
-import type { DeviceTurn, EarlierRequest, Grounding } from "./proposal/family.vibe"
+import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
+import { chooseScreenControl, type Observation, readOperation, readResult, readTurnContext, type CheckedOperation, type DeviceOperation } from "@elizaos/agent"
+import type { Coaching, DeviceTurn, EarlierRequest, Grounding } from "./proposal/family.vibe"
 import type { DeviceStoreUnavailable } from "./store.vibe"
 
 const photosView = "photos"
@@ -99,6 +100,17 @@ const openItemUnshown: Refusal = {
 const idsUnreturned: Refusal = {
   kind: "Coached", code: "PHOTOS_ID_NOT_RETURNED",
   forModel: "A library id or revision in this operation is not one the phone returned in this conversation or shows open now; a name the screen lists, such as a file name, is not a library id. No device proposal was created. To open an item the screen description lists, press its listed control with screen_press; otherwise find it with photo_library_search first.",
+}
+
+export function listedLabelOpened(operation: unknown, turn: DeviceTurn): Coaching | undefined {
+  const id = typeof operation === "object" && operation !== null && "type" in operation && operation.type === "photos_open" && "id" in operation && typeof operation.id === "string" ? operation.id : undefined
+  const screen = turn.observation?.view === photosView && meets(turn.negotiation, operationNeed("ScreenPress", false)) ? readTurnContext(turn.message).screen : undefined
+  const choice = id === undefined || screen === undefined ? undefined : chooseScreenControl(screen.controls, id, false)
+  const label = choice?.kind === "one" ? choice.control.label : undefined
+  return label === undefined ? undefined : {
+    kind: "Coached", code: "PHOTOS_ID_NOT_RETURNED",
+    forModel: `${JSON.stringify(label)} is a control on the owner's screen, not a library id. No device proposal was created. Call ${proposeDeviceAction.name} now with {"type":"screen_press","label":${JSON.stringify(label)}}; do not ask the owner to tap it.`,
+  }
 }
 
 function openLibraryId(observation: Observation | undefined): readonly NamedItem[] {
