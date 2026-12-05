@@ -783,6 +783,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
   }
 
   const showDiff = detectSecrets(working).length === 0
+  const editDiffMaxLines = 16
   let totalReplacements = 0
   let firstLine = 1
   const diffs: string[] = []
@@ -825,7 +826,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
       ? working.split(hunk.old_string).join(hunk.new_string)
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
-    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, editDiffMaxLines))
   }
 
   const refusal = fileContentRefusal(working, resolved)
@@ -834,7 +835,15 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
   const committed = await commitAtomicFile(resolved, working)
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
-  const diffPreview = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096).text
+  const boundedDiff = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096)
+  const diffLinesPerSide = Math.floor(editDiffMaxLines / 2)
+  const diffLineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+  const diffOmittedLines = hunks.some((hunk) => diffLineCount(hunk.old_string) > diffLinesPerSide || diffLineCount(hunk.new_string) > diffLinesPerSide)
+  const diffTruncated = showDiff && (boundedDiff.truncated || diffOmittedLines)
+  const diffNotice = boundedDiff.truncated
+    ? `\n[Diff truncated: showing ${boundedDiff.shownLines}/${boundedDiff.totalLines} diff lines. Read the file to verify the full edit.]`
+    : ""
+  const diffPreview = boundedDiff.text.length > 0 ? `${boundedDiff.text}${diffNotice}` : ""
   const summaryText = `Edited ${resolved} (${totalReplacements} replacement${totalReplacements === 1 ? "" : "s"}, line ${firstLine}, rev=${meta.revision})`
   const text = diffPreview.length > 0 ? `${summaryText}\n${diffPreview}` : summaryText
   const summary: ProviderDataRecord = {
@@ -843,6 +852,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
     hunks: hunks.length,
     firstLine,
     revision: meta.revision,
+    diffTruncated,
   }
   return fileMutationResult({ path: resolved, version: committed.version, text, content: working, data: summary, promptData: summary, callback })
 }

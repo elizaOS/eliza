@@ -272,7 +272,23 @@ export function formatCompactEditDiff(
   newText: string,
   maxLines = 24,
 ): string {
-  const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
-  const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
-  return [`@@ ${basename(filePath)}:${firstLine} @@`, ...removed, ...added].join("\n")
+  const perSide = Math.floor(maxLines / 2)
+  const splitLines = (text: string) => {
+    const lines = text.split("\n")
+    if (lines[lines.length - 1] === "") lines.pop()
+    return lines
+  }
+  const oldLines = splitLines(oldText)
+  const newLines = splitLines(newText)
+  const removed = oldLines.slice(0, perSide).map((l) => `-${l}`)
+  const added = newLines.slice(0, perSide).map((l) => `+${l}`)
+  const removedOmitted = oldLines.length - removed.length
+  const addedOmitted = newLines.length - added.length
+  return [
+    `@@ ${basename(filePath)}:${firstLine} @@`,
+    ...removed,
+    ...(removedOmitted > 0 ? [`… ${removedOmitted} more removed line${removedOmitted === 1 ? "" : "s"}`] : []),
+    ...added,
+    ...(addedOmitted > 0 ? [`… ${addedOmitted} more added line${addedOmitted === 1 ? "" : "s"}`] : []),
+  ].join("\n")
 }
