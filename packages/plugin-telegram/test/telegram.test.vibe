@@ -706,13 +706,17 @@ it.live(`The owner's self-chat is titled Saved Messages in chat lists, lookups, 
   }), sync(() => forget(dir)))
 })
 
+const samplePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+const sampleGifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
+const sampleWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
+
 it.live(`Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (${stories.conversation}; ${stories.agent}; ${stories.notices}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withAgent(async (agent, fake) => {
   const { phone } = agent
   const jpegBytes = decodeFixtureJpeg()
   const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
-  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
-  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
-  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
+  const pngBytes = samplePngBytes
+  const gifBytes = sampleGifBytes
+  const webpBytes = sampleWebpBytes
   const textBytes = new TextEncoder().encode("meeting notes")
   const csvBytes = new TextEncoder().encode("a,b\n1,2\n")
   const jsonBytes = new TextEncoder().encode('{"ok":true}')
@@ -816,4 +820,65 @@ it.live(`Message photos and allowed documents surface metadata, download within 
   const channelLookupsBefore = fake.asked.get("channels.getMessages") ?? 0
   assert.deepStrictEqual(await run(phone.messageMedia("channel:4001", channelDocMsg, "5020")), { mime: "application/pdf", base64: Base64.encode(pdfBytes), name: "spec.pdf" })
   assert.isAbove(fake.asked.get("channels.getMessages") ?? 0, channelLookupsBefore)
+}))
+
+it.live(`Photo downloads accept trailing JPEG bytes, sniff non-JPEG photo payloads, handle progressive and zero-sized photo metadata, and queue overlapping media reads (${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  const jpegBytes = decodeFixtureJpeg()
+  const trailingJpegBytes = new Uint8Array([...jpegBytes, 0x00, 0x45, 0x78, 0x69, 0x66, 0x00])
+  const truncatedJpegBytes = jpegBytes.slice(0, -2)
+  const oversizedUnknownBytes = new Uint8Array(telegramMediaMaxBytes + 64)
+  oversizedUnknownBytes.set(jpegBytes)
+
+  fake.setPhoto("user:2001", 921, trailingJpegBytes)
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+
+  const chatPage = await run(phone.chats({ limit: 10 }))
+  assert.strictEqual(chatPage.chats.find((chat) => chat.chat === "user:2001")?.photoVersion, "921")
+  assert.deepStrictEqual(await run(phone.chatPhoto("user:2001", "921")), { mime: "image/jpeg", base64: Base64.encode(trailingJpegBytes) })
+
+  const trailingPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6001, bytes: trailingJpegBytes, width: 640, height: 480 } })
+  const truncatedPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6002, bytes: truncatedJpegBytes, width: 640, height: 480 } })
+  const pngPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6003, bytes: samplePngBytes, width: 320, height: 240 } })
+  const webpPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6004, bytes: sampleWebpBytes, width: 320, height: 240 } })
+  const gifPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6005, bytes: sampleGifBytes, width: 320, height: 240 } })
+  const progressivePhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6006, bytes: jpegBytes, width: 1280, height: 960, progressiveSizes: [32, jpegBytes.length] } })
+  const progressiveEmptyPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6007, bytes: jpegBytes, width: 1280, height: 960, progressiveSizes: [] } })
+  const zeroSizePhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6008, bytes: jpegBytes, width: 800, height: 600, declaredSize: 0 } })
+  const zeroSizeOvershootMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 6009, bytes: oversizedUnknownBytes, width: 4000, height: 3000, declaredSize: 0 } })
+
+  const page = await run(phone.history("user:2001", undefined, 20))
+  const byId = new Map(page.messages.map((m) => [m.id, m]))
+  assert.deepStrictEqual(byId.get(progressivePhotoMsg)?.media, { kind: "photo", id: "6006", mime: "image/jpeg", size: jpegBytes.length, width: 1280, height: 960 })
+  assert.deepStrictEqual(byId.get(progressiveEmptyPhotoMsg)?.media, { kind: "photo", id: "6007", mime: "image/jpeg", width: 1280, height: 960 })
+  assert.deepStrictEqual(byId.get(zeroSizePhotoMsg)?.media, { kind: "photo", id: "6008", mime: "image/jpeg", width: 800, height: 600 })
+
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", trailingPhotoMsg, "6001")), { mime: "image/jpeg", base64: Base64.encode(trailingJpegBytes) })
+  assert.isUndefined(await run(phone.messageMedia("user:2001", truncatedPhotoMsg, "6002")))
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", pngPhotoMsg, "6003")), { mime: "image/png", base64: Base64.encode(samplePngBytes) })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", webpPhotoMsg, "6004")), { mime: "image/webp", base64: Base64.encode(sampleWebpBytes) })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", gifPhotoMsg, "6005")), { mime: "image/gif", base64: Base64.encode(sampleGifBytes) })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", progressivePhotoMsg, "6006")), { mime: "image/jpeg", base64: fixtureJpeg })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", progressiveEmptyPhotoMsg, "6007")), { mime: "image/jpeg", base64: fixtureJpeg })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", zeroSizePhotoMsg, "6008")), { mime: "image/jpeg", base64: fixtureJpeg })
+  assert.isUndefined(await run(phone.messageMedia("user:2001", zeroSizeOvershootMsg, "6009")))
+
+  const uploadsBeforeQueue = fake.asked.get("upload.getFile") ?? 0
+  const holds = Array.from({ length: 4 }, () => fake.holdNextMedia())
+  const queued = Array.from({ length: 6 }, () => run(phone.messageMedia("user:2001", progressivePhotoMsg, "6006")))
+  const extraQueued: typeof queued = []
+  try {
+    await Promise.all(holds.map((hold) => hold.started))
+    assert.strictEqual((fake.asked.get("upload.getFile") ?? 0) - uploadsBeforeQueue, 4)
+
+    extraQueued.push(...Array.from({ length: 26 }, () => run(phone.messageMedia("user:2001", progressivePhotoMsg, "6006"))))
+    await runPromise(sleep("10 millis"))
+    const overflowStatus = await refusal(phone.messageMedia("user:2001", progressivePhotoMsg, "6006"))
+    assert.strictEqual(overflowStatus, 429)
+  } finally {
+    for (const hold of holds) hold.finish()
+  }
+  const completed = await Promise.all([...queued, ...extraQueued])
+  assert.strictEqual(completed.length, 32)
+  assert.isTrue(completed.every((item) => item?.mime === "image/jpeg" && item.base64 === fixtureJpeg))
 }))

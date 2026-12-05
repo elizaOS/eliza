@@ -610,6 +610,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   const delivered = steps.filter(({ outcomes }) => outcomes.some(({ outcome }) => outcome === "Applied" || outcome === "Proposed" || outcome === "NoEffect"))
   const toolText = [...new Set(delivered.flatMap(({ shown }) => shown))].join("\n\n")
   const ownCopy = open.some(({ outcome }) => outcome === "Proposed")
+  const besides = steps.some(({ outcomes }) => !outcomes.some(({ outcome }) => outcome === "Proposed"))
   const alone = delivered.some(({ result }) => safetyCopyOf(result))
   const failedKeys = new Set(failed.map(entryKey))
   const notices = new Map<string, FailureNotice>()
@@ -629,7 +630,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   }
   return {
     notices: [...notices.values()],
-    compose: (prose) => composeReply(toolText || undefined, prose, ownCopy, alone),
+    compose: (prose) => composeReply(toolText || undefined, prose, { ownCopy, alone, besides }),
   }
 }
 

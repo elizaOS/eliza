@@ -180,8 +180,9 @@ pure val limitValues = Set(50, 1000)
 SHELL runs a command in the conversation's working directory (`run`, the one
 assumed when none is named), pages an output artifact, starts, polls, writes
 to, kills and lists background jobs, and views or clears the command history.
-Running a command, starting or killing a job, writing to a job's input and
-clearing the history each file their effect once the shell reports it done; a
+Running a command, killing a job and clearing the history each file their
+effect once the shell reports it done; starting a job and writing to a job's
+input each file theirs once the shell accepts the job or the input. A
 command that fails, times out or is refused files nothing. The shell session's
 steps are checked as functions, not driven as a machine that returns a proof,
 so each effect says so.

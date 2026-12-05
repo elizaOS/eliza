@@ -71,11 +71,12 @@ the recap. Only records at or after the first cutoff and before the
 last appear, even when Gmail searches in whole seconds.
 
 The recap combines message headers and snippets from one managed search page
-per selected grant. Gmail identifies sent mail by its Sent label. The
-requested message count and the response-size limit apply to the combined
-result. The recap says it is partial when any grant has a next page, a
-result has no valid timestamp, or a count, size, subject or snippet limit
-omits or shortens evidence.
+per selected grant, with a subject of at most 250 characters, a snippet of at
+most 500, and at most 3000 characters of evidence in all. Gmail identifies
+sent mail by its Sent label. The requested message count and the response-size
+limit apply to the combined result. The recap says it is partial when any
+grant has a next page, a result has no valid timestamp, or a count, size,
+subject or snippet limit omits or shortens evidence.
 
 ```quint
 pure val maxRecapSpanMs = 93600000
