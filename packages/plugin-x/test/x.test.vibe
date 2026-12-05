@@ -48,12 +48,13 @@ describe("Send one X direct message without replaying text the provider may have
     assert.deepStrictEqual([xDmRefusal(new Error("socket hang up")), xDmRefusal(refusal(500)), xDmRefusal(undefined)], ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"])
   })
 
-  it('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', () => {
-    const runtime = new AgentRuntime({ character: {
+  it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",
+      bio: [],
       secrets: { TWITTER_ACCESS_TOKEN: " tok\n", TWITTER_API_KEY: " key ", TWITTER_API_SECRET_KEY: "\tsecret ", TWITTER_ACCESS_TOKEN_SECRET: " tsec\n" },
       settings: { TWITTER_DM_POLICY: " DISABLED ", TWITTER_DRY_RUN: "true", TWITTER_ENABLE_POST: " true ", TWITTER_ENABLE_REPLIES: " FALSE ", TWITTER_ENABLE_DMS: "false", TWITTER_ENABLE_ACTIONS: " TRUE " },
-    } })
+    } }))
     const config = readXAccountConfig(runtime)
     assert.ok(config !== undefined)
     assert.deepStrictEqual(
