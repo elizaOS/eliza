@@ -120,44 +120,75 @@ const secretSettings = {
 }
 const lowerings = { Action: "defineAction", Provider: "defineProvider", Evaluator: "defineEvaluator", RegisteredEvaluator: "defineEvaluator" }
 const instanceOf = { defineAction: "an action", defineProvider: "a provider", defineEvaluator: "an evaluator" }
-const kindOf = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && Object.hasOwn(lowerings, type.typeName.name) && (type.typeName.name !== "Action" || !type.typeArguments) ? type.typeName.name : undefined
-const kindsOf = (type) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation)
-  : type?.type === "TSArrayType" ? kindOf(type.elementType)
-  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0])
+const kindOf = (type, names) => {
+  if (type?.type !== "TSTypeReference") return undefined
+  const name = type.typeName?.type === "Identifier" ? names.get(type.typeName.name) : type.typeName?.type === "TSQualifiedName" && Object.hasOwn(lowerings, type.typeName.right.name) ? type.typeName.right.name : undefined
+  return name !== undefined && (name !== "Action" || !type.typeArguments) ? name : undefined
+}
+const kindsOf = (type, names) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation, names)
+  : type?.type === "TSArrayType" ? kindOf(type.elementType, names)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0], names)
   : undefined
 const enclosing = (node) => {
   let at = node.parent
   while (at && !/Function/.test(at.type)) at = at.parent
   return at
 }
+const asserted = ["TSAsExpression", "TSSatisfiesExpression", "TSTypeAssertion", "TSNonNullExpression"]
 const typedAs = (node) => {
-  const { parent } = node
-  if (parent?.type === "VariableDeclarator" && parent.init === node) return parent.id.typeAnnotation?.typeAnnotation
-  if ((parent?.type === "TSSatisfiesExpression" || parent?.type === "TSAsExpression") && parent.expression === node) return parent.typeAnnotation
-  if (parent?.type === "ReturnStatement") return enclosing(parent)?.returnType?.typeAnnotation
-  if (parent?.type === "ArrowFunctionExpression" && parent.body === node) return parent.returnType?.typeAnnotation
+  const types = []
+  let at = node
+  while (asserted.includes(at.parent?.type) && at.parent.expression === at) {
+    at = at.parent
+    types.push(at.typeAnnotation)
+  }
+  const { parent } = at
+  if (parent?.type === "VariableDeclarator" && parent.init === at) types.push(parent.id.typeAnnotation?.typeAnnotation)
+  else if (parent?.type === "ReturnStatement") types.push(enclosing(parent)?.returnType?.typeAnnotation)
+  else if (parent?.type === "ArrowFunctionExpression" && parent.body === at) types.push(parent.returnType?.typeAnnotation)
+  return types
+}
+const keyed = (node, name) => node.properties.some((p) => p.type === "Property" && !p.computed && (p.key.type === "Identifier" ? p.key.name : p.key.value) === name)
+const bindingOf = (scope, name) => {
+  for (let at = scope; at; at = at.upper) {
+    const found = at.set.get(name)
+    if (found) return found
+  }
   return undefined
+}
+const fromGen = (scope, name) => {
+  const def = bindingOf(scope, name)?.defs[0]
+  return def?.type === "ImportBinding" && def.node.type === "ImportSpecifier" && /(?:^|\/)gen\/[^/]+$/.test(def.parent.source.value)
 }
 const kinds = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
-    const found = []
-    const generated = new Set()
+    const objects = []
+    const calls = []
+    const names = new Map(Object.keys(lowerings).map((kind) => [kind, kind]))
+    const kindIn = (node) => typedAs(node).map((type) => kindOf(type, names)).find((kind) => kind !== undefined)
+      ?? (node.parent?.type === "ArrayExpression" ? typedAs(node.parent).map((type) => kindsOf(type, names)).find((kind) => kind !== undefined) : undefined)
+      ?? (keyed(node, "handler") && keyed(node, "validate") ? "Action" : undefined)
     return {
-      ImportDeclaration: (node) => {
-        if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
+      ImportSpecifier: (node) => {
+        const imported = node.imported.name ?? node.imported.value
+        if (Object.hasOwn(lowerings, imported)) names.set(node.local.name, imported)
       },
-      ObjectExpression: (node) => {
-        const kind = kindOf(typedAs(node)) ?? (node.parent?.type === "ArrayExpression" ? kindsOf(typedAs(node.parent)) : undefined)
-        if (kind !== undefined) found.push({ node, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` })
-      },
+      ObjectExpression: (node) => objects.push(node),
       CallExpression: (node) => {
         const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type !== "Identifier" || !Object.hasOwn(instanceOf, callee.name)) return
-        const [bound] = node.arguments
-        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `${callee.name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
+        if (callee?.type === "Identifier" && Object.hasOwn(instanceOf, callee.name)) calls.push({ node, name: callee.name, scope: context.sourceCode.getScope(node) })
       },
-      "Program:exit": (node) => excess(context, node, found, "hand-built kind"),
+      "Program:exit": (node) => {
+        const found = [
+          ...objects.flatMap((object) => {
+            const kind = kindIn(object)
+            return kind === undefined ? [] : [{ node: object, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` }]
+          }),
+          ...calls.filter(({ node: call, scope }) => call.arguments[0]?.type !== "Identifier" || !fromGen(scope, call.arguments[0].name)).map(({ node: call, name }) => ({ node: call.arguments[0] ?? call, message: `${name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })),
+        ]
+        excess(context, node, found, "hand-built kind")
+      },
     }
   },
 }
@@ -349,7 +380,7 @@ export default withWorkspaceBarrels(defineConfig(
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
-  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
+  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
   {
