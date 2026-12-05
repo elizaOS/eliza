@@ -259,6 +259,25 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         offset: 1,
         limit: 1,
       }))
+      const tailRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 2,
+        limit: 1,
+      }))
+      const lastLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 3,
+        limit: 1,
+      }))
+      const lastLineNumbered = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 3,
+        limit: 1,
+        line_numbers: true,
+      }))
 
       const batchRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [aPath, bPath], line_numbers: true }))
 
@@ -354,6 +373,14 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         assert.match(firstRead.text ?? "", /1\|const a = 1/)
         assert.equal(refContinue.success, true)
         assert.match(refContinue.text ?? "", /^const b = 2\n\[Showing lines 2-2 of 4\./)
+        assert.equal(tailRead.success, true)
+        assert.match(tailRead.text ?? "", /^const c = 3\n\[Showing lines 3-3 of 4\./)
+        assert.equal(lastLineRead.success, true)
+        assert.equal((lastLineRead.data as Record<string, unknown>).end, 4)
+        assert.equal((lastLineRead.data as Record<string, unknown>).hasMore, false)
+        assert.equal((lastLineRead.text ?? "").includes("Showing lines"), false)
+        assert.equal(lastLineNumbered.success, true)
+        assert.equal(lastLineNumbered.text ?? "", "4|")
         assert.equal(batchRead.success, true)
         assert.match(batchRead.text ?? "", /alpha\.ts/)
         assert.match(batchRead.text ?? "", /beta\.ts/)

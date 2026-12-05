@@ -402,7 +402,8 @@ async function performSingleRead(params: {
   const allLines = decoded.text.length === 0 ? [] : decoded.text.split("\n")
   const offset = Math.max(0, Math.floor(params.offset ?? 0))
   const requestedLimit = params.limit !== undefined ? Math.max(1, Math.floor(params.limit)) : allLines.length
-  const selected = allLines.slice(offset, offset + requestedLimit).join("\n")
+  const selectedLines = allLines.slice(offset, offset + requestedLimit)
+  const selected = selectedLines.join("\n")
   if (maxSizeSetting !== undefined && new TextEncoder().encode(selected).byteLength > maxSizeSetting) {
     return {
       ok: false,
@@ -411,9 +412,10 @@ async function performSingleRead(params: {
   }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const endLine = offset + bounded.shownLines
+  const shownLines = bounded.truncated ? bounded.shownLines : selectedLines.length
+  const endLine = offset + shownLines
   const hasMore = endLine < allLines.length
-  const body = params.lineNumbers ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
+  const body = params.lineNumbers && shownLines > 0 ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
   const notice = hasMore
     ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
     : ""
