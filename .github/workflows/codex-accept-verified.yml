@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - pr: '41490'
-            source: '49b7e57c68e8b850067cc4555cdeeb41ca053795'
+            source: '97d3e5bbd691d01bf5a49ea9cc81d89a32038ec5'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
