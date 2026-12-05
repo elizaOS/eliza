@@ -738,6 +738,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const namesakeFromHere = try act("MAPS_ROUTE", old, { destination: "Union Square", useCurrentLocation: true })
   const whichAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", near: "Union Square" })
   const second = try act("MAPS_PLACE", messageWith(undefined, "the second one"), { placeId: "union-sf" })
+  const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
   const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const ranksOf = (sent: typeof bodies, query: string) => [...new Set(sent.filter((made) => made.path === "/api/v1/maps/places/search" && (made.body as { readonly query: string }).query === query)
     .map((made) => (made.body as { readonly rank?: string }).rank))]
@@ -781,6 +782,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     fromHereCards: [locateCard(nearestFromHere), locateCard(namesakeFromHere)],
     whichAnchor: [whichAnchor.success, (whichAnchor.data as { readonly choice?: string }).choice],
     second: [second.success, (second.text ?? "").startsWith("Near Union Square:"), searchedNear("pharmacy")[4]],
+    freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
     ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
   }, {
     nearby: [true, ["near", "far"]],
@@ -811,6 +813,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     fromHereCards: [["route-origin", "pharmacy", undefined, "walk"], ["route-origin", "Union Square", undefined, undefined]],
     whichAnchor: [false, "place to search near"],
     second: [true, true, { latitude: 37.788, longitude: -122.4075 }],
+    freshAnchor: [false, "place to search near"],
     ranks: [["distance"], [undefined], [undefined], true, [undefined]],
   }))
 })
