@@ -2044,7 +2044,10 @@ optional `please` or `can`, `could` or `would` `you`, starts with `press`,
 the message's screen description lists that is not a field (the same
 naming by which the device action's note already asks for that press; a
 `Send` or `Call` control served by its own operation, or a word of
-approval, names none). An answer that comes with no call proposing
+approval, names none); or when, whatever their first word, the owner's
+words choose exactly one answer of the question in front
+([screen press](../deviceActions/operations.md): `yes, discard it` under
+`Discard this draft?`). An answer that comes with no call proposing
 `screen_press` of that control is held back exactly as a missing read is
 (above): asked once more, while a tool can be called, with a host note
 that the owner asked to press it, that no press of it was proposed in this
