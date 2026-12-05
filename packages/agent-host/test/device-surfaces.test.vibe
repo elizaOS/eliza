@@ -501,10 +501,17 @@ module node {
       toolCalls("", propose({ type: "maps_read_selected", target: place })), answer("Okay."))
     const guessedId = await send("Open my latest photo", undefined, toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1" })), answer("Okay."))
     const library = { observation: { view: "photos", revision: 8, sensitive: false }, screen: { view: "photos", revision: 8, controls: [{ role: "button", label: "Park.jpg" }, { role: "button", label: "Camera.jpg" }], text: "Photos", truncated: false } }
-    const listedLabel = await send("Open the first photo in my library", library, toolCalls("", propose({ type: "photos_open", id: "park.jpg" })), answer("Okay."))
+    const listedLabel = await send("Open the first photo in my library", library,
+      toolCalls("", propose({ type: "photos_open", id: "park.jpg" })),
+      toolCalls("", propose({ type: "screen_press", label: "Park.jpg" })), answer("Okay."))
+    const [tilePress] = listedLabel.fresh
+    const beforeApproval = tilePress === undefined ? undefined
+      : (await client.call("POST", `/api/client-devices/proposals/${tilePress.id}/claim`, { digest: tilePress.digest })).status
+    const afterApproval = await settle(client, tilePress, { outcome: "applied", operationId: "opened-park-photo" })
+    const afterPress = await send("What did you press?", library, answer("I pressed Park.jpg."))
     const taken = await settle(client, selfie.fresh[0], { outcome: "applied", operationId: savedPhoto.operationId, result: savedPhoto })
     const cards = (seen: { readonly fresh: readonly Proposal[] }) => seen.fresh.map(({ payload, state }) => ({ operation: payload.operation, bound: payload.requestMessageId !== undefined, state }))
-    const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId, listedLabel]
+    const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId, listedLabel, afterPress]
     const everyTurn = ["Device approval outcomes can change after an earlier reply", "ordinary navigation does not need a phone approval"]
     return {
       sameTools: new Set(turns.map(({ tools }) => tools)).size,
@@ -541,11 +548,16 @@ module node {
         wrongLens: { ranFirst: wrongLens.ranFirst, refused: wrongLens.toolText.includes("DEVICE_OPERATION_NOT_AVAILABLE_NOW"), offers: cards(wrongLens) },
       },
       plain: { noteNotHere: plain.note.includes("create_note is not available on this message"), lead: plain.note.includes("asks for a photo now") },
+      listedLabel: {
+        coached: ["PHOTOS_ID_NOT_RETURNED", "is a control on the owner's screen, not a library id", "Call PROPOSE_DEVICE_ACTION now with", "screen_press", "Park.jpg", "do not ask the owner to tap it."]
+          .every((words) => listedLabel.toolText.includes(words)),
+        offers: cards(listedLabel), beforeApproval, afterApproval,
+        learned: tilePress !== undefined && sent(cloud, `"proposalId":${JSON.stringify(tilePress.id)},"operation":"screen_press","label":"Park.jpg","outcome":"applied"`),
+      },
       refused: {
         noteElsewhere: { code: noteElsewhere.toolText.includes("DEVICE_OPERATION_NOT_AVAILABLE_NOW"), sent: noteElsewhere.fresh.length, reply: noteElsewhere.reply },
         noSelection: { code: noSelection.toolText.includes("MAPS_SELECTION_UNAVAILABLE"), sent: noSelection.fresh.length },
         guessedId: { sent: guessedId.fresh.length, reply: [guessedId.toolText.includes("PHOTOS_ID_NOT_RETURNED"), guessedId.told === "" && !guessedId.reply.includes("couldn't tell which photos you meant"), guessedId.toolText.includes("To open an item the screen description lists, press its listed control with screen_press"), !guessedId.toolText.includes("The owner sees none of this tool text")] },
-        listedLabel: { sent: listedLabel.fresh.length, pressNow: ["is a control on the owner's screen, not a library id", "Call PROPOSE_DEVICE_ACTION now with", "screen_press", "Park.jpg", "do not ask the owner to tap it."].every((said) => listedLabel.toolText.includes(said)) },
       },
     }
   }
@@ -636,11 +648,11 @@ it.live(`A device message opens a view in one place under the same tools: VIEWS 
   try Effect.try(() => assert.deepStrictEqual(withoutViews, { viewsHere: false, viewsNotHere: true, proposed: 1, refused: [], reply: reviewText }))
 }, 120_000)
 
-it.live(`One device conversation sends the same tools on every message, whatever its screen or words, names what applies to each message after it, and refuses before dispatch what a message does not allow (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/deviceActions/surfaces.md, "A new note is proposed only while the owner's Notes screen selects the phone's own Notes"; spec/agent/deviceActions/surfaces.md, "A Maps read names exactly the place or route selected on the owner's Maps screen"; spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"; spec/agent/conversation/planning.md, "A coaching response stays in the planner transcript")`, effect () => {
+it.live(`One device conversation sends the same tools on every message, whatever its screen or words, names what applies to each message after it, and refuses before dispatch what a message does not allow (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/deviceActions/surfaces.md, "A new note is proposed only while the owner's Notes screen selects the phone's own Notes"; spec/agent/deviceActions/surfaces.md, "A Maps read names exactly the place or route selected on the owner's Maps screen"; spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"; spec/agent/conversation/planning.md, "A coaching response stays in the planner transcript"; spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running")`, effect () => {
   const observed = try deviceJourney({ load: [deviceActionsModuleName, viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool, "VIEWS"] }, "one device conversation", oneConversation)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     sameTools: 1,
-    tail: { hostLabels: [1], outcomesNote: false, guidanceInTool: true, guidanceInNote: false },
+    tail: { hostLabels: [1], outcomesNote: true, guidanceInTool: true, guidanceInNote: false },
     offersBoth: true,
     notes: { noteHere: true, viewsNotHere: true },
     maps: { noteNotHere: true },
@@ -659,11 +671,15 @@ it.live(`One device conversation sends the same tools on every message, whatever
       wrongLens: { ranFirst: false, refused: false, offers: [{ operation: { type: "camera_capture_photo", lens: "back" }, bound: false, state: "pending" }] },
     },
     plain: { noteNotHere: true, lead: false },
+    listedLabel: {
+      coached: true,
+      offers: [{ operation: { type: "screen_press", label: "Park.jpg" }, bound: false, state: "pending" }],
+      beforeApproval: 409, afterApproval: "done", learned: true,
+    },
     refused: {
       noteElsewhere: { code: true, sent: 0, reply: "Okay." },
       noSelection: { code: true, sent: 0 },
       guessedId: { sent: 0, reply: [true, true, true, true] },
-      listedLabel: { sent: 0, pressNow: true },
     },
   }))
 }, 120_000)
