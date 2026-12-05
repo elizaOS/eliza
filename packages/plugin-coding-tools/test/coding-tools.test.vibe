@@ -1192,6 +1192,15 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const netZeroEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: files[0],
+        edits: [
+          { old_string: "row one\n", new_string: "row uno\n" },
+          { old_string: "row uno\n", new_string: "row one\n" },
+        ],
+      }))
+      const netZeroDisk = try tryPromise(() => readDiskFile(files[0]))
+      const netZeroRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: files[0] }))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1207,6 +1216,11 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(editShown.success, true)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(netZeroEdit.success, false)
+        assert.match(netZeroEdit.text ?? "", /unchanged/)
+        assert.equal(netZeroDisk, body.replace("row 1\n", "row one\n"))
+        assert.equal(netZeroRead.success, true)
+        assert.equal((netZeroRead.data as Record<string, unknown>).revision, (editShown.data as Record<string, unknown>).revision)
       })
     },
     Effect.ignore(effect {
