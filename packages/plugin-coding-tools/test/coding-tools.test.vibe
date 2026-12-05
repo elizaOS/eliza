@@ -1167,6 +1167,13 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const longLinePath = joinFs(root, "long-line.txt")
+      try tryPromise(() => writeDiskFile(longLinePath, `${"x".repeat(20_000)}TAIL\nsecond\n`))
+      const longLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: longLinePath }))
+      const longLineResume = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: longLinePath, unit: "byte", offset: 16_384 }))
+      const onlyLinePath = joinFs(root, "only-line.txt")
+      try tryPromise(() => writeDiskFile(onlyLinePath, "y".repeat(20_000)))
+      const onlyLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: onlyLinePath }))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1182,6 +1189,16 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(editShown.success, true)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(longLineRead.success, true)
+        assert.match(longLineRead.text ?? "", /Line 1 was cut at byte 16384 of 20004/)
+        assert.match(longLineRead.text ?? "", /Continue with unit=byte offset=16384/)
+        assert.equal((longLineRead.text ?? "").includes("TAIL"), false)
+        assert.equal((longLineRead.data as Record<string, unknown>).hasMore, true)
+        assert.equal(longLineResume.success, true)
+        assert.match(longLineResume.text ?? "", /TAIL\nsecond/)
+        assert.equal(onlyLineRead.success, true)
+        assert.match(onlyLineRead.text ?? "", /Line 1 was cut at byte 16384 of 20000/)
+        assert.equal((onlyLineRead.data as Record<string, unknown>).hasMore, true)
       })
     },
     Effect.ignore(effect {

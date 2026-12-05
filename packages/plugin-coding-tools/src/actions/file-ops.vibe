@@ -411,12 +411,17 @@ async function performSingleRead(params: {
   }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const endLine = offset + bounded.shownLines
-  const hasMore = endLine < allLines.length
+  const firstLineBytes = utf8Length(allLines[offset] ?? "")
+  const partialLine = bounded.truncated && bounded.shownLines === 1 && bounded.shownBytes < firstLineBytes
+  const endLine = offset + bounded.shownLines - (partialLine ? 1 : 0)
+  const hasMore = partialLine || endLine < allLines.length
   const body = params.lineNumbers ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
-  const notice = hasMore
-    ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
-    : ""
+  const lineByteStart = utf8Length(allLines.slice(0, offset).join("\n")) + (offset > 0 ? 1 : 0)
+  const notice = partialLine
+    ? `\n[Line ${offset + 1} was cut at byte ${bounded.shownBytes} of ${firstLineBytes} by the output limit. Ref: ${reference} rev=${meta.revision} Continue with unit=byte offset=${lineByteStart + bounded.shownBytes}]`
+    : hasMore
+      ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
+      : ""
 
   return {
     ok: true,
