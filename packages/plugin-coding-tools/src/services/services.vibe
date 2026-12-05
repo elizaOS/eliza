@@ -953,6 +953,8 @@ function appendBounded(current: string, chunk: string): { readonly buf: string; 
   return { buf: current + chunk.slice(0, room), dropped: Math.max(0, chunk.length - room) }
 }
 
+const shellServiceByRuntime = new WeakMap<IAgentRuntime, ShellService>()
+
 export class BackgroundShellService extends Service {
   static override serviceType = BACKGROUND_SHELL_SERVICE
   override capabilityDescription = "Manages bounded per-conversation background shell sessions with incremental output polling."
@@ -1037,7 +1039,7 @@ export class BackgroundShellService extends Service {
           session.signal = sig
           if (!session.historyRecorded) {
             session.historyRecorded = true
-            const shellSvc = this.runtime.getService(SHELL_SERVICE) as ShellService | null
+            const shellSvc = shellServiceByRuntime.get(this.runtime) ?? null
             shellSvc?.recordHistory(session.conversationId, {
               command: session.command,
               cwd: session.cwd,
@@ -1268,10 +1270,13 @@ export class ShellService extends Service {
   private history = new Map<string, CommandHistoryEntry[]>()
 
   static override async start(runtime: IAgentRuntime): Promise<ShellService> {
-    return new ShellService(runtime)
+    const service = new ShellService(runtime)
+    shellServiceByRuntime.set(runtime, service)
+    return service
   }
 
   override async stop(): Promise<void> {
+    shellServiceByRuntime.delete(this.runtime)
     this.history.clear()
   }
 
