@@ -327,7 +327,7 @@ effect function changeBeside(
   if (found.kind === "answered") return found.result
   const { row } = found
   const strict: StrictVerb | undefined = row.kind !== "prompt" ? undefined : op === "remove" ? "remove" : op === "activate" && !row.on ? "switchOn" : undefined
-  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined)) return unconfirmedChange()
+  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined || !namedInWords(row.name, ask.words))) return unconfirmedChange()
   if (strict !== undefined) {
     const confirmation = try confirmChange(ask, promptTarget(row), { verb: strict })
     if (confirmation !== undefined) return confirmation
@@ -356,7 +356,7 @@ effect function editBeside(
   const strict: StrictChange | undefined = row.kind !== "prompt" ? undefined
     : op === "rename" && name !== undefined ? { verb: "rename", name }
     : instruction === undefined ? undefined : { verb: "rewrite", instruction, cron, zone: row.timeZone }
-  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined)) return unconfirmedChange()
+  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined || !namedInWords(row.name, ask.words))) return unconfirmedChange()
   if (strict !== undefined) {
     const confirmation = try confirmChange(ask, promptTarget(row), strict)
     if (confirmation !== undefined) return confirmation
@@ -596,8 +596,8 @@ effect function perform(
     case "modify": {
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) return try editBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
-      if (ask.answer === "declined" || (ask.pending !== undefined && ask.answer !== "none")) return unconfirmedChange()
       const current = resolved.success
+      if (ask.answer === "declined" || (ask.pending !== undefined && ask.answer !== "none") || (ask.answer === "yes" && !namedInWords(current.name, ask.words))) return unconfirmedChange()
       if (current.origin !== "generated") return notApplied("WORKFLOW_EDIT_IN_VIEW", `${current.name} was built in the Workflows view. Open it there to change its steps or schedule. From chat you can rename, pause, run or remove it.`)
       const instruction = text(params.instruction) ?? request
       const drafted = try instance.generated.draft({ prompt: instruction, workflowId: current.id })
