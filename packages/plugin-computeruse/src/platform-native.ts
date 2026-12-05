@@ -240,16 +240,17 @@ export async function readFileBytesAndRemove(filePath: string): Promise<Uint8Arr
 
 export async function resolveCanonicalPath(targetPath: string): Promise<string> {
   const resolved = path.resolve(targetPath)
-  try {
-    return await fsp.realpath(resolved)
-  } catch {
-    const parent = path.dirname(resolved)
-    const base = path.basename(resolved)
+  let current = resolved
+  const missing: string[] = []
+  for (;;) {
     try {
-      const canonicalParent = await fsp.realpath(parent)
-      return path.join(canonicalParent, base)
+      const canonical = await fsp.realpath(current)
+      return missing.length === 0 ? canonical : path.join(canonical, ...missing.reverse())
     } catch {
-      return resolved
+      const parent = path.dirname(current)
+      if (parent === current) return resolved
+      missing.push(path.basename(current))
+      current = parent
     }
   }
 }
@@ -307,11 +308,16 @@ export async function listNativeDirectory(dirPath: string): Promise<FileEntry[]>
   const out: FileEntry[] = []
   for (const entry of entries) {
     const fullPath = path.join(dirPath, entry.name)
+    let isDirectory = entry.isDirectory()
     let size = 0
-    if (!entry.isDirectory()) {
+    if (!isDirectory) {
       try {
         const st = await fsp.stat(fullPath)
-        size = st.size
+        if (st.isDirectory()) {
+          isDirectory = true
+        } else {
+          size = st.size
+        }
       } catch {
         size = 0
       }
@@ -319,7 +325,7 @@ export async function listNativeDirectory(dirPath: string): Promise<FileEntry[]>
     out.push({
       name: entry.name,
       path: fullPath,
-      isDirectory: entry.isDirectory(),
+      isDirectory,
       size,
     })
   }
@@ -394,7 +400,11 @@ export async function sendCdpCommand(
       fn()
     }
     ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ id, method, params }))
+      try {
+        ws.send(JSON.stringify({ id, method, params }))
+      } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))))
+      }
     })
     ws.addEventListener("message", (event) => {
       try {
@@ -411,6 +421,9 @@ export async function sendCdpCommand(
     })
     ws.addEventListener("error", () => {
       finish(() => reject(new Error(`CDP WebSocket error for ${method}`)))
+    })
+    ws.addEventListener("close", () => {
+      finish(() => reject(new Error(`CDP WebSocket closed before response for ${method}`)))
     })
   })
 }
