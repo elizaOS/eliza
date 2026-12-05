@@ -23,6 +23,12 @@ owner (one grant directly, or each readable grant in turn when several are
 connected) and attribute every message to its connected account. If no
 connected grant has Gmail read access, refuse without searching.
 
+The model below governs one search. With several matching grants and no
+account named, the shell takes each connection ID in turn and starts a
+separate modeled search with that ID. It returns the combined result only
+after each modeled search still recognizes its own grant. The shell labels
+messages when the request names an account or several accounts are connected.
+
 ```quint
 type ManagedReadKind = BoundedRead | MissingLimitRead | MissedOnlyRead | InvalidDayRead
 type ManagedReadPhase = ReadIdle | ReadPending | ReadDone | ReadFailed
@@ -56,7 +62,7 @@ pure def alwaysSearchNamesAReadableGrant(s: ManagedInboxRead): bool =
 pure def sometimesUnsupportedRefused(s: ManagedInboxRead): bool = s.phase == ReadFailed and s.kind != BoundedRead
 ```
 
-### A day recap reads one bounded Gmail page for sent and received mail and reports omissions
+### A day recap reads a bounded Gmail page per selected account and reports omissions
 
 The owner can give both UTC cutoffs for a recap of up to 26 hours, ending
 by now, in place of a free-form query. Missing, invalid, reversed or
@@ -65,9 +71,11 @@ sent, incoming and archived mail. Drafts, spam and trash stay outside
 the recap. Only records at or after the first cutoff and before the
 last appear, even when Gmail searches in whole seconds.
 
-The recap carries message headers and snippets from the one managed
-search page. Gmail identifies sent mail by its Sent label. The recap
-says it is partial when the provider gives a next page, a result cannot
+The recap carries message headers and snippets from one managed search page
+for each grant the request selected, with a subject of at most 250
+characters, a snippet of at most 500, and at most 3000 characters of
+evidence in all. Gmail identifies sent mail by its Sent
+label. The recap says it is partial when any grant has a next page, a result cannot
 be placed in the window, or the requested count or response size omits
 a record or shortens its subject or snippet.
 
@@ -164,10 +172,10 @@ pure def lawWithoutABrokerTheCloudLinkReads(brokerNamed: bool, brokerPrivate: bo
 `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` is a secret setting the plugin owns,
 which the process environment, where the host names the broker, may supply.
 The runtime never reads it as text. The agent takes it in as a
-`SecretBrokerBearer` and lets it out only twice: to the check that it is 64
-URL-safe characters, through `declassifyToBrokerBearerShape`, and as the
-`Bearer` of the `authorization` header of a read sent to the broker, through
-`declassifyToBrokerAuthorization`.
+`SecretBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToBrokerBearerShape` it checks for 64 URL-safe characters. Through
+`declassifyToBrokerAuthorization` it sets the `Bearer` in the `authorization`
+header of a read sent to the broker.
 
 ```quint
 import setting.* from "../kinds/setting"
@@ -219,4 +227,29 @@ pure def lawARequestTheBrokerWouldNotTakeIsRejected(reason: BrokerRefusalReason)
   (brokerRefusalKind(reason) == RejectedFailure) iff Set(NotPrivateRefusal, RequestTooLargeRefusal, NotBrokeredRefusal).contains(reason)
 pure def lawOnlyAnUnreachableCloudIsOffline(reason: BrokerRefusalReason): bool =
   (brokerRefusalKind(reason) == OfflineFailure) iff (reason == CloudUnreachableRefusal)
+```
+
+### INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing
+
+The owner's agent offers `INBOX_READ` to the owner alone, in the general
+context. It is told how many messages to read, and may be given a Gmail
+search, a connected Gmail account to read, or, for a day recap, the two UTC
+times the recap spans. It reads through this machine and changes nothing in
+the mailbox, so it files no receipt.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
+pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Gmail is connected for reading, and that sends and
+changes happen only in Inbox, is offered in the general context, to the
+owner, and reaches a turn only where the owner alone will hear the reply.
+
+```quint
+pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

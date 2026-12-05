@@ -566,7 +566,7 @@ function shownProse(text: string): string | undefined {
   return output.kind === "text" ? output.text.trim() || undefined : undefined
 }
 
-export function composeReply(toolText: string | undefined, prose: string | undefined, ownCopy: boolean, alone: boolean): string {
+export function composeReply(toolText: string | undefined, prose: string | undefined, { ownCopy, alone, besides }: { readonly ownCopy: boolean; readonly alone: boolean; readonly besides: boolean }): string {
   const verified = toolText?.trim() ?? ""
   const said = prose === undefined ? undefined : shownProse(prose)
   const shape = {
@@ -576,6 +576,7 @@ export function composeReply(toolText: string | undefined, prose: string | undef
     fenced: verified.includes("```"),
     ownCopy: ownCopy || parseInteractionBlocks(verified).blocks.length > 0,
     alone,
+    besides,
   }
   const composition: Composition = compose(shape, said !== undefined, said?.includes(verified) ?? false, said !== undefined && verified.includes(said))
   switch (composition) {
@@ -584,6 +585,7 @@ export function composeReply(toolText: string | undefined, prose: string | undef
     case "ProseOnly": return said ?? ""
     case "ToolThenProse": return `${verified}\n\n${said ?? ""}`
     case "FencedToolThenProse": return `\`\`\`\n${verified}\n\`\`\`\n\n${said ?? ""}`
+    case "ProseThenTool": return `${said ?? ""}\n\n${verified}`
   }
 }
 

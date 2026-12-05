@@ -13,10 +13,13 @@ action's input (`<Name>Input`) beside an instance of the
 ### An optional field of an action's input is absent or holds a value
 
 A field the model may omit is a `Maybe…`, never required of it. A default the
-spec states for one is a `pure val` of the spec that reads it.
+spec states for one is a `pure val` of the spec that reads it. A list the
+model may leave out is a `MaybeTexts`, so that leaving it out and giving an
+empty list stay two answers.
 
 ```quint
 type MaybeInt = NoInt | SomeInt({ given: int })
 type MaybeText = NoText | SomeText({ given: str })
 type MaybeFlag = NoFlag | SomeFlag({ given: bool })
+type MaybeTexts = NoTexts | SomeTexts({ given: List[str] })
 ```

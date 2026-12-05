@@ -55,6 +55,7 @@ import {
   getTTSModel,
   getTTSVoice,
   getUsageProvider,
+  hasCerebrasKey,
   hasNonEmptySetting,
   isCerebrasMode,
   isEvoLinkMode,
@@ -134,7 +135,7 @@ import {
   type BpeEncoder,
   type SupportedTiktokenEncoding,
 } from "./tokenizer.vibe"
-import { cerebrasChatCompletion, hasCerebrasKey, preconnectProvider } from "./transport.vibe"
+import { cerebrasChatCompletion, preconnectProvider } from "./transport.vibe"
 
 const PLUGIN_NAME = "@elizaos/plugin-openai"
 

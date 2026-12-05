@@ -21,7 +21,18 @@ pure def effectiveGitHubAuthor(author: str, accountLogin: str): str = if (author
 pure def lawMeIsSelectedGitHubAccount(accountLogin: str): bool = effectiveGitHubAuthor("@me", accountLogin) == accountLogin
 ```
 
-### A personal access token leaves only as the bearer of its account's GitHub API request
+### Only the configured owner may read from their personal GitHub account
+
+Notification triage uses the personal account unless the caller selects the
+agent account. The adapter checks the configured owner before it reads the
+personal token or calls GitHub. Members can still read from the agent account.
+
+```quint
+pure def githubReadAccountAdmitted(personalAccount: bool, configuredOwner: bool): bool =
+  not(personalAccount) or configuredOwner
+```
+
+### A personal access token leaves only to its GitHub API authorization and credential fingerprint
 
 `GITHUB_USER_PAT` and `GITHUB_AGENT_PAT` are secret settings the plugin owns.
 The runtime never reads either as text; the action takes the selected
@@ -46,7 +57,15 @@ pure def declassifyToGitHubCredentialFingerprint(t: SecretGitHubToken): str = t
 
 ### Each GitHub mutation requires the fields appropriate to its operation
 
-A new issue needs a title. Existing issue operations need a positive issue number. Assign and label need names, and commenting needs a body. A pull request review binds its approval, change request or comment event; the boundary parser reads the operation and review action without surrounding space or letter case, and `request_changes` names the change request as `request-changes` does. The selected account, credential epoch, repository and request identifier travel with the complete operation.
+A new issue needs a title, and any labels or assignees it names must be
+non-empty. Existing issue operations need a positive issue number, and a
+pull request review needs a positive pull request number. Assign and label
+need at least one name, each non-empty, and commenting needs a body. A
+pull request review binds its approval, change request or comment event;
+the boundary parser reads the operation and review action without
+surrounding space or letter case, and `request_changes` names the change
+request as `request-changes` does. The selected account, credential epoch,
+repository and request identifier travel with the complete operation.
 
 ```quint
 type GitHubReviewKind = ApproveReview | RequestChanges | ReviewComment
@@ -67,7 +86,14 @@ pure def validGitHubRequest(proposal: GitHubRequest): bool = proposal.requestId 
 
 ### Only the owner may approve the exact preview while the captured account is current
 
-An owner decline or changed credential epoch ends the preview. The account and epoch are obtained from the trusted account manager. The approved operation is reserved durably before sending, and the same review cannot dispatch twice. An operation whose provider outcome is ambiguous remains eligible for a receipt observation, with no second dispatch authorization.
+The configured owner's reply must match the preview's account, credential,
+repository and operation. A decline or changed credential ends that
+approval. The adapter resolves the account's configured credential and
+checks its fingerprint wherever the model checks the credential epoch. It
+atomically reserves the original preview's request identifier in durable
+storage before sending, so multiple replies to that preview cannot dispatch
+twice. An ambiguous outcome keeps its reservation. The model allows a
+matching provider receipt to settle it without authorizing a resend.
 
 ```quint
 type GitHubCaller = GitHubOwner | GitHubAdapter | GitHubExternal
@@ -95,7 +121,15 @@ pure def alwaysGitHubHasAtMostOneDispatch(s: GitHubOperation): bool = s.dispatch
 
 ### A GitHub completion applies only to the dispatched request and uses the provider's receipt
 
-Only the adapter reports completion. It must carry the same request, account, credential epoch, target and operation. A confirmed provider rejection is recorded as such. A successful provider reply need not have applied every requested label or assignee. The reported omissions are the difference between the requested and provider-observed names.
+Only the adapter reports completion. It must carry the same request,
+account, credential epoch, target and operation. The adapter observes a
+provider rejection when a client-error response carries GitHub's request ID.
+That response confirms the request was sent, and the adapter files its send
+receipt. A transport failure gives no such confirmation.
+A successful provider reply need not have applied every requested label or
+assignee. The reported omissions are the difference between the requested
+and provider-observed names; the adapter compares those names without letter
+case.
 
 ```quint
 type GitHubObservation = GitHubSuccess({ providerReceipt: str }) | GitHubRejection({ providerReceipt: str })
@@ -115,4 +149,50 @@ pure def alwaysGitHubSuccessHasReceipt(s: GitHubOperation): bool = s.phase == Gi
 pure def alwaysGitHubUnknownHasDispatch(s: GitHubOperation): bool = s.phase == GitHubUnknown implies s.dispatchCount == 1
 pure def sometimesGitHubDelivered(s: GitHubOperation): bool = s.phase == GitHubApplied
 pure val eval_witness_sometimesGitHubDelivered = (("previewGitHub", GitHubAdapter, sampleRequest), ("decideGitHub", GitHubOwner, sampleRequest, true, 1), ("reserveGitHub", GitHubAdapter, 1), ("dispatchGitHub", GitHubAdapter, 1), ("observeGitHub", GitHubAdapter, sampleRequest, GitHubSuccess({ providerReceipt: "provider-123" })))
+```
+
+## Story: Ask the agent to work on GitHub
+
+> As the owner, I want one GitHub tool the agent calls for me, so that it lists
+> and triages under the account I choose and changes a repository only after
+> I approve the exact change.
+
+### GITHUB reads under the chosen account and changes a repository only once the owner approves
+
+`GITHUB` is offered in the general context to the owner, who approves as
+`GitHubOwner`; a caller of any lower role acts as `GitHubExternal`, whom no
+approval admits. It lists pull requests of a repository or author, triages
+notifications, or asks to review a pull request or to create, assign, close,
+reopen, comment on or label an issue, under the user's or the agent's account
+(the agent's by default, the user's for notifications). A change is first
+put to the owner as its exact preview, which performs nothing; the owner's
+approval drives the decision, and the change is filed once GitHub accepts it.
+A list or a triage changes nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type GitHubListedState = Open | Closed | All
+type MaybeListedState = NoListedState | SomeListedState({ given: GitHubListedState })
+type GitHubAccountKind = UserAccount | AgentAccount
+type MaybeAccountKind = NoAccountKind | SomeAccountKind({ given: GitHubAccountKind })
+type MaybeNames = NoNames | SomeNames({ given: List[str] })
+type GithubActionInput = PrList({ repo: O::MaybeText, author: O::MaybeText, state: MaybeListedState, account: MaybeAccountKind })
+  | PrReview({ repo: str, number: int, reviewAction: GitHubReviewKind, body: O::MaybeText, account: MaybeAccountKind })
+  | IssueCreate({ repo: str, title: str, body: O::MaybeText, labels: MaybeNames, assignees: MaybeNames, account: MaybeAccountKind })
+  | IssueAssign({ repo: str, number: int, assignees: List[str], account: MaybeAccountKind })
+  | IssueClose({ repo: str, number: int, account: MaybeAccountKind })
+  | IssueReopen({ repo: str, number: int, account: MaybeAccountKind })
+  | IssueComment({ repo: str, number: int, body: str, account: MaybeAccountKind })
+  | IssueLabel({ repo: str, number: int, labels: List[str], account: MaybeAccountKind })
+  | NotificationTriage({ account: MaybeAccountKind })
+pure val githubAction: Action = { name: "GITHUB", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(GitHubOwner) else senderName(GitHubExternal)), machine: reflected, effects: [
+    { name: "github.pr_review", on: "PrReview", resource: "github.pull_request", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_create", on: "IssueCreate", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_assign", on: "IssueAssign", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_close", on: "IssueClose", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_reopen", on: "IssueReopen", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_comment", on: "IssueComment", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_label", on: "IssueLabel", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted } ] }
 ```
