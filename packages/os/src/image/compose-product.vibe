@@ -1,6 +1,6 @@
 // spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/firstRun.md, "First run requires Home, the assistant the image declares, and the dialer and SMS app only where the image declares them and the device has telephony"
 import { parseDigest } from "./apk.vibe"
-import { clockLines } from "./provisioning.vibe"
+import { clockLines, escapeRegExp } from "./provisioning.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 import { finalizeNative, inspectPublishedLauncher } from "./stage-launcher.vibe"
 import { hexOf, type Digest } from "../../gen/os__image__apk.effect.vibe"
@@ -289,7 +289,7 @@ type MakefileEdge =
 
 const FEATURE_DIRECTORY = "brand/image-features"
 const MAKEFILE_DIRECTORY = "$(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))"
-const INCLUDE_TARGETS = new RegExp(`${RegExp.escape(MAKEFILE_DIRECTORY)}\\S*|\\S+`, "g")
+const INCLUDE_TARGETS = new RegExp(`${escapeRegExp(MAKEFILE_DIRECTORY)}\\S*|\\S+`, "g")
 const preparedContributions = new WeakMap<ProductContribution, readonly SourceFile[]>()
 
 interface ReadDescriptor {
