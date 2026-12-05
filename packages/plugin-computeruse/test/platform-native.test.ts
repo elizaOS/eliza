@@ -55,6 +55,27 @@ describe('platform-native path canonicalization, directory listing, and CDP tran
     }
   });
 
+  it("rejects canonicalization errors (ELOOP, ENOTDIR) and dangling symlinks instead of returning unchecked paths", async () => {
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), "computeruse-canon-err-"));
+    try {
+      const loopA = path.join(root, "loop-a");
+      const loopB = path.join(root, "loop-b");
+      const plainFile = path.join(root, "plain.txt");
+      const dangling = path.join(root, "dangling");
+      await fsp.symlink(loopB, loopA);
+      await fsp.symlink(loopA, loopB);
+      await fsp.writeFile(plainFile, "data", "utf8");
+      await fsp.symlink(path.join(root, "missing-dir", "target.txt"), dangling);
+
+      await expect(resolveCanonicalPath(path.join(loopA, "note.txt"))).rejects.toMatchObject({ code: "ELOOP" });
+      await expect(resolveCanonicalPath(path.join(plainFile, "child.txt"))).rejects.toMatchObject({ code: "ENOTDIR" });
+      await expect(resolveCanonicalPath(dangling)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(resolveCanonicalPath(path.join(dangling, "child.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("reports symlinks to directories as directories with zero file size in listNativeDirectory", async () => {
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), "computeruse-list-"));
     try {

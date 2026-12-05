@@ -238,6 +238,12 @@ export async function readFileBytesAndRemove(filePath: string): Promise<Uint8Arr
   }
 }
 
+function errorCodeOf(err: unknown): string | undefined {
+  return typeof err === "object" && err !== null && "code" in err && typeof (err as { readonly code?: unknown }).code === "string"
+    ? (err as { readonly code: string }).code
+    : undefined
+}
+
 export async function resolveCanonicalPath(targetPath: string): Promise<string> {
   const resolved = path.resolve(targetPath)
   let current = resolved
@@ -246,11 +252,25 @@ export async function resolveCanonicalPath(targetPath: string): Promise<string> 
     try {
       const canonical = await fsp.realpath(current)
       return missing.length === 0 ? canonical : path.join(canonical, ...missing.reverse())
-    } catch {
-      const parent = path.dirname(current)
-      if (parent === current) return resolved
-      missing.push(path.basename(current))
-      current = parent
+    } catch (err) {
+      if (errorCodeOf(err) !== "ENOENT") {
+        throw err
+      }
+      try {
+        await fsp.lstat(current)
+      } catch (lstatErr) {
+        if (errorCodeOf(lstatErr) !== "ENOENT") {
+          throw lstatErr
+        }
+        const parent = path.dirname(current)
+        if (parent === current) {
+          throw err
+        }
+        missing.push(path.basename(current))
+        current = parent
+        continue
+      }
+      throw err
     }
   }
 }
