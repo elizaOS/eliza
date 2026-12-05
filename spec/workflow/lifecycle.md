@@ -162,16 +162,21 @@ automation(s) are set aside and compared as names are above, is a whole
 word of what the owner said, or the owner answers yes to the agent's own
 question about exactly that one. When what the planner found is not named
 so, nothing changes: the agent asks whether the owner means it, by its
-name and, for a new instruction, with that instruction, says that a yes or
-its name does it, and keeps that question for the conversation it was
-asked in. A yes counts only for that one and that change, in that
-conversation, within ten minutes of the question, and only as the owner's
+name and with the proposed new name or instruction and schedule, if any.
+It says that a yes or its name does it, and keeps that question for the
+conversation it was asked in. A yes counts only for that exact change and
+the same kind, ID, name and revision, in that conversation, within ten
+minutes of the question, and only as the owner's
 whole answer: a yes that also says no, not, don't, cancel, stop, wait or
 never, or that runs past eight words, is not one. A done change forgets
 the question. Every other operation acts as the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
+pure def currentWorkflowConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held == proposed and askedAt <= now and now - askedAt <= 600000
+pure def lawAChangedWorkflowProposalNeedsItsOwnConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held != proposed implies not(currentWorkflowConfirmation(held, proposed, askedAt, now))
 pure def lawARemoveOrRenameActsOnlyOnWhatTheOwnerNamedOrConfirmed(ownerNamed: bool, answeredYes: bool): bool =
   ownerConfirmed(true, ownerNamed, answeredYes) iff (ownerNamed or answeredYes)
 pure def lawOtherOperationsActAsThePlannerRead(ownerNamed: bool, answeredYes: bool): bool = ownerConfirmed(false, ownerNamed, answeredYes)
