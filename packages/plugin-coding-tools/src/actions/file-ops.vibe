@@ -919,14 +919,18 @@ async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequ
   if (!walked.ok) return walked.result
 
   const matcher = globToRegExp(pattern)
+  const candidates = walked.value.files.filter((candidate) =>
+    matcher.test(pathRelative(root.resolved, candidate).replace(/\\/g, "/")))
   const matched: { readonly path: string; readonly mtimeMs: number }[] = []
-  for (const candidate of walked.value.files) {
-    const rel = pathRelative(root.resolved, candidate).replace(/\\/g, "/")
-    if (!matcher.test(rel)) continue
-    const check = await root.sandbox.validatePath(root.conversationId, candidate)
-    if (!check.ok) continue
-    const st = await statPathNode(candidate)
-    if (st.isFile) matched.push({ path: candidate, mtimeMs: st.mtimeMs })
+  const validationBatchSize = 8
+  for (let start = 0; start < candidates.length; start += validationBatchSize) {
+    const batch = await Promise.all(candidates.slice(start, start + validationBatchSize).map(async (candidate) => {
+      const check = await root.sandbox.validatePath(root.conversationId, candidate)
+      if (!check.ok) return undefined
+      const st = await statPathNode(candidate)
+      return st.isFile ? { path: candidate, mtimeMs: st.mtimeMs } : undefined
+    }))
+    matched.push(...batch.filter((entry) => entry !== undefined))
   }
   matched.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path))
   const files = matched.map((m) => m.path)

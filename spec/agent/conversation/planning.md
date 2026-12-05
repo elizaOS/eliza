@@ -1324,9 +1324,10 @@ pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: 
 ### A direct request to open an app gets one receipt before planning
 
 On a new, admitted streaming turn, a complete English opening command naming
-one declared view by its ID, label or alias, or explicitly asking to open
-or launch a named app, gets a short receipt before
-history, context and inference. It acknowledges the request. Only the
+a declared view by its ID, label or alias gets a short receipt. An undeclared
+app gets the same receipt when the owner asks to open, open up or launch it
+and puts the word `app` after its name. The receipt acknowledges the request
+before history, context and inference. Only the
 planner selects the actual action, and the renderer reports the outcome.
 The screen receives no receipt on duplicate, refused, quiet or buffered
 sends. The stream's single acknowledgment slot covers both this receipt and

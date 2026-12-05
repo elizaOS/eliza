@@ -113,6 +113,19 @@ export async function expandIncludeAsync(worktree: string, include: readonly str
 
 const lastSnapshots = new Map<string, { head: Sha | null; tree: Sha; commit: Sha }>();
 
+/**
+ * Drops from the snapshot's index the files an earlier snapshot added while they were untracked and git now ignores
+ * (build output someone has since put in .gitignore or .git/info/exclude): `git add -A` keeps what an index holds. A
+ * file HEAD tracks stays, ignored or not, and an ignored file `include` names is added back after.
+ */
+async function forgetIgnored(worktree: string, head: Sha | null, env: NodeJS.ProcessEnv): Promise<void> {
+  const ignored = (await git(worktree, ["ls-files", "-z", "-c", "-i", "--exclude-standard"], { env })).toString().split(NUL).filter(Boolean);
+  if (!ignored.length) return;
+  const added = head ? new Set((await git(worktree, ["diff-index", "--cached", "-z", "--name-only", "--diff-filter=A", head], { env })).toString().split(NUL)) : null;
+  const stale = ignored.filter((file) => !added || added.has(file));
+  if (stale.length) await git(worktree, ["update-index", "-z", "--force-remove", "--stdin"], { env, input: stale.join(NUL) + NUL });
+}
+
 function cloneIndex(src: string, dest: string) {
   const st = fs.statSync(src);
   fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE);
@@ -136,6 +149,7 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
       if (fs.existsSync(own)) cloneIndex(own, scratch);
       else if (head) await git(worktree, ["read-tree", head], { env });
     }
+    await forgetIgnored(worktree, head, env);
     const [untrackedBuf, includedAll] = await Promise.all([
       git(worktree, ["ls-files", "-z", "-o", "--exclude-standard"], { env }),
       expandIncludeAsync(worktree, options.include),

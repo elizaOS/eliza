@@ -1,4 +1,5 @@
-// spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+// spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
+import { offeredOnlyWhere } from "@elizaos/agent-host"
 import type { IAgentRuntime, Plugin } from "@elizaos/core"
 import type { WorkspaceAccess } from "../gen/codingTools.effect.vibe"
 import {
@@ -12,6 +13,7 @@ import {
   worktreeAction,
 } from "./actions/shell-worktree.vibe"
 import {
+  codingWebSearchAvailable,
   createWebFetchAction,
   createWebFetchEdgeAction,
   guardedHttpsFetch,
@@ -314,6 +316,8 @@ function isFeatureFlagEnabled(feature: unknown): boolean {
   if (feature === true) return true
   return typeof feature === "object" && feature !== null && (feature as { enabled?: unknown }).enabled !== false
 }
+
+offeredOnlyWhere(webSearchAction, codingWebSearchAvailable)
 
 export const codingToolsPlugin: Plugin = {
   name: "@elizaos/plugin-coding-tools",

@@ -51,6 +51,24 @@ if (command === "stories" || command === "tokens") {
   }
 } else if (command === "remote") {
   process.exitCode = await (await import("./remote/cli.ts")).main(rest, process.cwd());
+} else if (command === "emulate") {
+  if (!needsNode26()) {
+    try {
+      process.exitCode = await (await import("./emulate/cli.ts")).runEmulateCommand(rest, process.cwd());
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "qa") {
+  if (!needsNode26()) {
+    try {
+      process.exitCode = await (await import("./qa/cli.ts")).runQaCommand(rest, process.cwd());
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
 } else if (command === "worktrees" || command === "clean") {
   if (!needsNode26()) {
     try {

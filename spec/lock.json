@@ -1889,7 +1889,7 @@
         "e4c3997ab1d2"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes": [
-        "b6d8b1db44d2",
+        "cb6a577f27cb",
         "d3ad47e36e90"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A reviewed email is kept only when every field is valid and it fits 48,000 bytes": [
@@ -2107,7 +2107,7 @@
         "befc226ded2e"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation": [
-        "ea55289a9d0b",
+        "6ab4ce0c645c",
         "c96148917569"
       ],
       "Story: Propose what I asked for on my phone, in my own words / The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls": [
@@ -2137,7 +2137,7 @@
         "1131532fa886"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running": [
-        "03cfa2bdc6f2",
+        "f8750b837ed7",
         "f88831898203",
         "5b37af88290c"
       ]
@@ -2365,8 +2365,8 @@
         "c62412ad768d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A Photos proposal names only the item open in the viewer or library IDs the phone returned": [
-        "84bc43fe9651",
-        "a6b83b0ab01e",
+        "825dbc15da93",
+        "86f5c74296f6",
         "c62412ad768d"
       ]
     },
@@ -3392,7 +3392,7 @@
         "caffe35bcb4e"
       ],
       "Story: Switch to the view the agent named / The model is told every declared view by its names, and on a bound turn the view the owner's screen showed": [
-        "96ddc0143747",
+        "b089b255876e",
         "fe76c3f51a6d",
         "fee4e25bc5e8"
       ],
@@ -23856,9 +23856,9 @@
         "1efd02890375",
         "5c8d37f6ea2e"
       ],
-      "Story: Sign a release only with keys I enrolled / Verified boot signs the enrolled device's complete chain with SHA256_RSA4096": [
-        "f716854ee3de",
-        "054fba8dc0bb"
+      "Story: Sign a release only with keys I enrolled / Verified boot is signed with SHA256_RSA4096 and chains exactly vbmeta_system and vbmeta_vendor": [
+        "afffa78e8e62",
+        "cc5cdbb3e34d"
       ],
       "Story: Sign a release only with keys I enrolled / The update package is built only after every re-signed APK and APEX verifies with a release certificate": [
         "581cbd50169c",
@@ -25807,6 +25807,22 @@
         "82c179e30b3d",
         "6baad00d5581",
         "caffe35bcb4e"
+      ]
+    },
+    "spec/slack/rich.md": {
+      "@document": [
+        "867bd07606ed"
+      ],
+      "## Story: Show rich Slack messages and run built-in workspace commands": [
+        "95de6f499ec2"
+      ],
+      "Story: Show rich Slack messages and run built-in workspace commands / Only verified HTTPS links and images appear in rich Slack blocks, attachments, and files": [
+        "651de609e1b4",
+        "8fdd48c4bc9d"
+      ],
+      "Story: Show rich Slack messages and run built-in workspace commands / Only built-in user-scope slash commands execute, and commands that take text require non-empty input": [
+        "e74858fb61c3",
+        "03e3b7aa8dfe"
       ]
     },
     "spec/slack/screen.md": {

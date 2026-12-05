@@ -7,8 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BoatPlan } from "./boat.ts";
 import type { NoBox } from "./client.ts";
+import type { BoxStatus } from "./ssh.ts";
 import {
-  BOAT_TYPES, cacheDir, EXIT_UNAVAILABLE, findWorktree, loadMachine, readMarker, readProject, readState, remoteOff, runLocal, saveMachine, withLocalLock, writeMarker,
+  BOAT_TYPES, cacheDir, EXIT_UNAVAILABLE, findWorktree, loadMachine, readMarker, readProject, readState, remoteOff, runLocal, saveMachine, withLocalLock, writeMarker, writeState,
   type BoatType, type MachineConfig, type ProviderConfig, type RepoMarker, type Worktree,
 } from "./machine.ts";
 import { boxRequirements, parseRemoteProject, requirementsFor, route, SHIMMED, type RemoteProject, type Tool } from "./project.ts";
@@ -60,8 +61,9 @@ its box; files the command writes come back; ports are forwarded to localhost.
   template --refresh        boat: save this worktree's sandbox as the repository's image now. New sandboxes
                             start from the image; it is saved by itself after a green run when it is behind
   stop | destroy            boat: stop or delete this worktree's sandbox
-  gc [--yes]                boat: delete sandboxes whose local worktree is gone; --yes also
-                            deletes "vs ..." sandboxes this machine has no record of
+  gc [--yes] [--stopped]    boat: delete sandboxes whose local worktree is gone and "vs ..." sandboxes
+                            stopped over deleteStoppedAfterHours (168; also every 6 hours after a command);
+                            --stopped only those; --yes also "vs ..." sandboxes this machine has no record of
   run -- <command...>       run any command on the box (same as \`vsr <command...>\`)
 
 Set VIBESTACK_REMOTE=off to run one command locally.`;
@@ -600,6 +602,22 @@ async function boatAction(action: "stop" | "destroy" | "template", cwd: string, 
   return 0;
 }
 
+/** As long as a finished run's result waits on its box for `vsr attach`: a stopped sandbox holds it, and lazy outputs, until then. */
+const DELETE_STOPPED_AFTER_HOURS = 7 * 24;
+
+/**
+ * Pure. The stopped sandboxes vibestack made that gc deletes: one whose worktree this machine no longer has, and any
+ * stopped longer than `afterMs`, another machine's too, when nothing can still collect a result or output from it. A
+ * running or idle sandbox is never one: it may hold a run, or a worktree's next command.
+ */
+export function stoppedToDelete(boxes: readonly BoxStatus[], worktreeOf: (id: string) => string | undefined, exists: (worktree: string) => boolean, now: number, afterMs: number): BoxStatus[] {
+  return boxes.filter((box) => {
+    if (!box.detail.startsWith("vs ") || !/^stopped$/i.test(box.state)) return false;
+    const worktree = worktreeOf(box.name);
+    return (worktree !== undefined && !exists(worktree)) || (box.stoppedAt !== undefined && now - box.stoppedAt >= afterMs);
+  });
+}
+
 /** Local state is removed only once its sandbox is deleted, so a failed delete is retried by the next gc. */
 async function gc(args: string[]): Promise<number> {
   const { providerFor } = await import("./provider.ts");
@@ -617,13 +635,48 @@ async function gc(args: string[]): Promise<number> {
     note(`could not delete ${id}: ${(error as Error).message}`);
     return false;
   });
-  for (const state of states) {
+  const listed = await provider.list();
+  const config = boat[1].kind === "boat" ? boat[1] : null;
+  const afterMs = (config?.deleteStoppedAfterHours ?? DELETE_STOPPED_AFTER_HOURS) * 3_600_000;
+  const recorded = new Map(states.map((state) => [state.id, state]));
+  const deleted = new Set<string>();
+  // Under the worktree's lock and asked again: a command may have resumed the sandbox since the list.
+  const deleteStopped = async (box: BoxStatus): Promise<boolean> => {
+    const state = recorded.get(box.name);
+    const check = async () => {
+      try {
+        const done = await (provider.destroyIfStopped ?? (async (id: string) => { await provider.destroy(id); return true; }))(box.name);
+        if (done) console.log(`deleted ${box.name} (${box.detail}, stopped)`);
+        return done;
+      } catch (error) {
+        failed++;
+        note(`could not delete ${box.name}: ${(error as Error).message}`);
+        return false;
+      }
+    };
+    if (!state) return check();
+    return withLocalLock(`boat-${path.basename(state.file, ".json")}`, async () => {
+      if (!(await check())) return false;
+      const now = (() => { try { return (JSON.parse(fs.readFileSync(state.file, "utf8")) as { id?: string }).id; } catch { return undefined; } })();
+      if (now === box.name) fs.rmSync(state.file, { force: true });
+      return true;
+    });
+  };
+  for (const box of stoppedToDelete(listed, (id) => recorded.get(id)?.worktree, (worktree) => fs.existsSync(worktree), Date.now(), afterMs)) {
+    if (await deleteStopped(box)) {
+      deleted.add(box.name);
+      recorded.delete(box.name);
+    }
+  }
+  writeState("sweep", "boat", { at: Date.now() });
+  if (args.includes("--stopped")) return failed ? 1 : 0;
+  for (const state of states.filter((known) => recorded.has(known.id))) {
     if (state.worktree && fs.existsSync(state.worktree)) continue;
     if (await destroy(state.id, state.worktree ?? "unknown worktree")) fs.rmSync(state.file, { force: true });
   }
   // Sandboxes vibestack named but this machine has no record of: a lost cache, or another machine's.
   const known = new Set(states.map((state) => state.id));
-  const orphans = (await provider.list()).filter((box) => box.detail.startsWith("vs ") && !known.has(box.name));
+  const orphans = listed.filter((box) => box.detail.startsWith("vs ") && !known.has(box.name) && !deleted.has(box.name));
   for (const box of orphans) {
     if (args.includes("--yes")) await destroy(box.name, `${box.detail}, ${box.state}`);
     else console.log(`unrecorded ${box.name} (${box.detail}, ${box.state})`);

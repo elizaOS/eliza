@@ -213,16 +213,20 @@ pure val fileTool: Action = { name: "FILE", contexts: Set(C::Code, C::Terminal, 
 
 WEB_FETCH reads one public HTTPS page, and CODING_WEB_SEARCH searches the
 public web. Both are offered to admins in the code, terminal, automation
-and web contexts. An edge host offers PUBLIC_WEB_FETCH to guests and above
-in the web and general contexts to read one public HTTPS page. WEB_SEARCH
-belongs to the web search plugin. Each read here uses the
-[public web guard](./webGuard.md) and files no effect. The guard declares
-no machine, so the actions are declared here.
+and web contexts. CODING_WEB_SEARCH is offered only when coding search is
+enabled and the runtime has no WEB_SEARCH action. An edge host offers
+PUBLIC_WEB_FETCH to guests and above in the web and general contexts to read
+one public HTTPS page. Each
+read here uses the [public web guard](./webGuard.md) and files no effect.
+The guard declares no machine, so the actions are declared here.
 
 ```quint
 type WebFetchInput = FetchPage({ extract: O::MaybeText, url: str })
 type PublicWebFetchInput = FetchPublicPage({ extract: O::MaybeText, url: str })
 type CodingWebSearchInput = SearchWeb({ query: str })
+type CodingWebSearchAvailability = { searchEnabled: bool, webSearchRegistered: bool }
+pure def codingWebSearchOffered(availability: CodingWebSearchAvailability): bool =
+  availability.searchEnabled and not(availability.webSearchRegistered)
 pure val webFetch: Action = { name: "WEB_FETCH", contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
 pure val publicWebFetch: Action = { name: "PUBLIC_WEB_FETCH", contexts: Set(C::Web, C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
 pure val codingWebSearch: Action = { name: "CODING_WEB_SEARCH", contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
