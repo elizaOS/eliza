@@ -45,6 +45,7 @@ import {
   isAbsolutePath,
   isUncPath,
   pathRelative,
+  pathResolve,
   redactShellText,
   sha256Hex,
   verifiedFileVersion,
@@ -108,6 +109,7 @@ module node {
     readonly name: string
     readonly type: "file" | "dir" | "symlink"
     readonly size?: number
+    readonly targetIsDir?: boolean
   }
 
   export async function readDirEntriesNode(dir: string): Promise<DirEntryNode[]> {
@@ -117,7 +119,8 @@ module node {
       if (entry.isDirectory()) {
         result.push({ name: entry.name, type: "dir" })
       } else if (entry.isSymbolicLink()) {
-        result.push({ name: entry.name, type: "symlink" })
+        const target = await fs.stat(path.join(dir, entry.name)).catch(() => undefined)
+        result.push({ name: entry.name, type: "symlink", ...(target?.isDirectory() ? { targetIsDir: true } : {}) })
       } else {
         const st = await fs.stat(path.join(dir, entry.name)).catch(() => undefined)
         result.push({ name: entry.name, type: "file", ...(st ? { size: st.size } : {}) })
@@ -958,10 +961,20 @@ async function listFiles(runtime: IAgentRuntime, message: Memory, ls: FileReques
   if (!listed.ok) return listed.result
   const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
   const filtered = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
-  const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
-  const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
+  const checked: typeof filtered = []
+  for (const entry of filtered) {
+    if (entry.targetIsDir === true) {
+      const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
+      checked.push(check.ok ? entry : { name: entry.name, type: entry.type })
+    } else {
+      checked.push(entry)
+    }
+  }
+  const isFolder = (e: (typeof checked)[number]) => e.type === "dir" || e.targetIsDir === true
+  const dirs = checked.filter(isFolder).sort((a, b) => a.name.localeCompare(b.name))
+  const files = checked.filter((e) => !isFolder(e)).sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
-  const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
+  const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (isFolder(e) ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   return successActionResult(
     bounded.text,
