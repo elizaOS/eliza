@@ -116,8 +116,9 @@ pure def lawPixelLauncherIsTheStagedOneOffSystem(c: CompositionCall): bool = (co
 The outputs are `AndroidProducts.mk`, `<product>.mk`, `stallion/` (Pixel
 only; Cuttlefish inherits the stock device tree), `brand/`,
 `physical-product.json`, and `system-updater/` and `first-run/` when the
-descriptor includes them. Each is written once; one that exists refuses the
-whole composition before anything is written.
+descriptor includes them. If an output exists at preflight, the shell
+refuses the composition before writing. Each publication also requires a
+vacant destination so it cannot replace an output created during the run.
 
 ```quint
 type CompositionOutput = ProductList | ProductMakefile | DeviceTemplates | BrandAssets | CompositionRecord | SystemUpdaterSources | FirstRunSources
@@ -144,10 +145,21 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
-The shell reads these settings from the composed makefiles, the consumer's
-included. An override of any refuses composition. If DeskClock is absent
-from `PRODUCT_PACKAGES`, composition adds it once. Composition refuses
-duplicate DeskClock entries, including entries on the same line.
+The shell reads literal platform-setting assignments and the
+`androidboot.selinux` flag in the staged `.mk` files and the consumer
+makefiles reached from the inherited launcher and contribution. This scan
+also reads declarations inside conditionals. Composition refuses a build
+when the settings read by this check differ from the required values.
+
+Only reachable consumer makefiles count toward the DeskClock requirement.
+Consumer paths refer to the staged vendor overlay relative to the AOSP root.
+The staged listener also uses a file-relative `include`. A missing optional
+include contributes nothing. Inheritance is unconditional and assignment names
+are literal. Reachable `PRODUCT_PACKAGES +=` declarations append literal module
+names. DeskClock is
+declared unconditionally and without a bitness suffix. A prepared contribution
+declares it in its inherited `product.mk`. Composition adds DeskClock if it is
+absent and refuses duplicate active entries, including entries on the same line.
 
 ```quint
 type KernelChoice = StockKernel | CustomKernel
@@ -197,6 +209,11 @@ pure def lawPlaceholderNeverReachesProduction(c: CompositionCall): bool = (c.pur
 ```
 
 ### A composition is admitted only when no check above refuses it, and a refusal names every problem
+
+When the inputs can be read and the staged launcher is eligible for the
+requested build purpose, the refusal lists every failed composition check.
+An unreadable input or an ineligible staging record is reported at the
+point the shell finds it.
 
 ```quint
 type CompositionCall = { descriptor: ProductDescriptor, purpose: V::BuildPurpose, brandToken: str, source: V::SourceVerdict, launcher: St::LauncherDescriptor,
@@ -267,9 +284,10 @@ pure def lawRecordIsNeverBootEvidence(descriptorDigest: Digest, artifacts: List[
 
 ### The shared updater is staged only from its reviewed sources, with updates disabled
 
-The shell hashes each updater source against the reviewed inventory and
-reads `os_update_enabled` from its configuration: `ChangedUpdater` when a
-hash differs, `EnabledUpdater` when the source enables updates.
+The shell reads `os_update_enabled` from the source configuration and
+hashes the sorted inventory of source paths and file digests against the
+package's reviewed digest. A configuration that enables updates is
+`EnabledUpdater`. A different inventory is `ChangedUpdater`.
 
 ```quint
 type UpdaterSource = ReviewedDisabledUpdater | ChangedUpdater | EnabledUpdater

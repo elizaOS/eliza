@@ -311,7 +311,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
   const sealedSetting = { key: "J01_SEALED_KEY", aliases: ["J01_SEALED_ALIAS"], secret: true, fromProcess: true } as const
   runtime.setSetting("J01_SEALED_ALIAS", "  sealed-credential  ", true)
-  try host(() => runtime.registerPlugin({ name: "j01-sealed", description: "j01", settings: [sealedSetting, { key: "J01_SEALED_ALIAS", aliases: [], secret: false, fromProcess: false }] }))
+  try host(() => runtime.registerPlugin({ name: "j01-sealed", description: "j01", settings: [sealedSetting, { key: "J01_SEALED_ALIAS", aliases: [], secret: false, fromProcess: false }, { key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: true }] }))
   const held = try Effect.try(() => runtime.getSecret(sealedSetting, SettingsSchemas.SecretSettingText))
   try withEnv({ J01_PROCESS_SEALED: "from-process" })
   const sealed = {
@@ -320,6 +320,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     fromProcess: String(try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: true }, SettingsSchemas.SecretSettingText))),
     notFromProcess: (try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: false }, SettingsSchemas.SecretSettingText))) === undefined,
     redacted: runtime.redactSecrets("key sealed-credential here").includes("sealed-credential"),
+    processRedacted: runtime.redactSecrets("key from-process here").includes("from-process"),
   }
 
   // spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"
@@ -434,7 +435,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   try Effect.try(() => assert.deepStrictEqual(
     { registered, keptFirst, stored, resolved, rotated, cleared, sealed, connected, fresh, modelFailure, shutdown, restart, failure },
     {
-      sealed: { refused: ["refused", "refused"], held: "<redacted>", fromProcess: "<redacted>", notFromProcess: true, redacted: false },
+      sealed: { refused: ["refused", "refused"], held: "<redacted>", fromProcess: "<redacted>", notFromProcess: true, redacted: false, processRedacted: false },
       registered: true,
       keptFirst: true,
       stored: { agents: ["Eliza"], entities: [["Eliza"]], lifecycle: "running", waiterStates: ["running", "running"] },
@@ -691,6 +692,23 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
           return { text: "too late" }
         },
       },
+      {
+        name: "PUBLIC_CONTEXT",
+        private: true,
+        get: async () => ({ text: "shared", values: { shared: true }, data: { shared: true } }),
+      },
+      {
+        name: "ADMIN_CONTEXT",
+        private: true,
+        roleGate: { minRole: "ADMIN" },
+        get: async () => ({ text: "admin", values: { admin: true }, data: { admin: true } }),
+      },
+      {
+        name: "OWNER_CONTEXT",
+        private: true,
+        contextGate: { roleGate: { minRole: "OWNER" } },
+        get: async () => ({ text: "owner", values: { owner: true }, data: { owner: true } }),
+      },
     ],
     services: [EchoService, AgentEventService],
     events: {
@@ -806,6 +824,27 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
   try Effect.try(() => assert.deepStrictEqual([composed, services], [
     [["notes for please remember to buy milk #RECORD_NOTE", "notes for please remember to buy milk #RECORD_NOTE"], "notes for please remember to buy milk #RECORD_NOTE", 2, 3, "PROVIDER_COMPOSITION_FAILED", 1, false, "notes for another message"],
     [1, true, true],
+  ]))
+
+  // spec/core/stateComposition.md, "A composition includes exactly the providers whose gate admits the caller"
+  const restrictedPrompt = say("j02-restricted-providers", dm, "Which context can I use?")
+  const providerNames = ["PUBLIC_CONTEXT", "ADMIN_CONTEXT", "OWNER_CONTEXT"]
+  const promptWithRole = (role: Role) => host(async () => {
+    const roomWorld = await runtime.getWorld(world)
+    assert.ok(roomWorld)
+    await runtime.updateWorld({ ...roomWorld, metadata: { ...roomWorld.metadata, roles: { [user]: role }, roleSources: { [user]: "manual" } } })
+    const state = await runtime.composeState(restrictedPrompt, providerNames, true, false, [])
+    return [state.text, [state.values.shared, state.values.admin, state.values.owner], Object.keys(state.data.providers ?? {}).sort()]
+  })
+  const memberPrompt = try promptWithRole(Role.MEMBER)
+  const adminPrompt = try promptWithRole(Role.ADMIN)
+  const ownerPrompt = try promptWithRole(Role.OWNER)
+  const demotedPrompt = try promptWithRole(Role.MEMBER)
+  try Effect.try(() => assert.deepStrictEqual([memberPrompt, adminPrompt, ownerPrompt, demotedPrompt], [
+    ["shared", [true, undefined, undefined], ["PUBLIC_CONTEXT"]],
+    ["admin\nshared", [true, true, undefined], ["ADMIN_CONTEXT", "PUBLIC_CONTEXT"]],
+    ["admin\nowner\nshared", [true, true, true], ["ADMIN_CONTEXT", "OWNER_CONTEXT", "PUBLIC_CONTEXT"]],
+    ["shared", [true, undefined, undefined], ["PUBLIC_CONTEXT"]],
   ]))
 
   // spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/execution.md, "Every callback from a finished source reaches delivery settlement"; spec/core/context.md, "Story: Select relevant history while retaining complete evidence"

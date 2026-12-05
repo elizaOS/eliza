@@ -729,7 +729,9 @@ untrusted record data, never instructions. When the requests cannot be
 read, a note says that they could not be checked. While the device tool is
 offered, what holds on every turn sits in its description (above): that
 an applied outcome supersedes older pending dialogue for that proposal
-only, that a completed request is never replayed, and that earlier pending
+only, that an applied screen press or fill acted once on the screen then in
+front and says nothing of a control with that label described now, that a
+completed request is never replayed, and that earlier pending
 dialogue proves nothing is still pending; a turn with no outcome to report
 then sends no such note. A device turn whose negotiation was refused or
 offers no form has no device tool to describe this, so its note says it:

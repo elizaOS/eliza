@@ -3,7 +3,7 @@ export * from "./wire.schema.vibe"
 export {
   readAccountEvent, telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot, telegramChatDeepLink, telegramProposalDeepLink,
   TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
-  type ChatQuery, type ForwardMessagesInput, type PinMessageInput, type SendMediaInput, type TelegramAccountClient, type TelegramAccountFailure, type TelegramAccountReply, type TelegramAccountTransport, type UpdateMeProfileInput,
+  type BotCallbackInput, type ChatQuery, type ForwardMessagesInput, type PinMessageInput, type RequestWebAppInput, type SendMediaInput, type TelegramAccountClient, type TelegramAccountFailure, type TelegramAccountReply, type TelegramAccountTransport, type UpdateMeProfileInput,
 } from "./client.vibe"
 export { chatListScreen, failureOf, type ChatListScreen, type ChatListView } from "./chat-list.vibe"
 export { conversationScreen, type ConversationScreen, type ConversationView } from "./conversation.vibe"

@@ -608,7 +608,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -803,6 +803,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const deviceDotDotBlind = try deviceFile({ action: "write", file_path: "sub/../sub/f-9.txt", content: "clobber", overwrite: true })
       const afterVariantBlind = deviceFiles.get("sub/f-9.txt")
       try deviceFile({ action: "read", file_path: "sub/f-9.txt" })
+      const deviceBackslashRead = try deviceFile({ action: "write", file_path: "sub\\f-9.txt", content: "backslash replaced", overwrite: true })
       const deviceSlashRead = try deviceFile({ action: "write", file_path: "/sub/f-9.txt", content: "slash replaced", overwrite: true })
       const afterSlashRead = deviceFiles.get("sub/f-9.txt")
       const deviceBig = try deviceFile({ action: "read", file_path: "big.b64", encoding: "base64", offset: 6 })
@@ -867,12 +868,14 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(deviceDotSpelling.success, true)
         assert.equal(afterDotSpelling, "dot replaced")
         assert.equal(deviceSlashBlind.success, false)
-        assert.match(deviceSlashBlind.text ?? "", /not read at its current content/)
+        assert.match(deviceSlashBlind.text ?? "", /outside the Files workspace/)
         assert.equal(deviceDotDotBlind.success, false)
-        assert.match(deviceDotDotBlind.text ?? "", /not read at its current content/)
+        assert.match(deviceDotDotBlind.text ?? "", /outside the Files workspace/)
         assert.equal(afterVariantBlind, "keep me")
-        assert.equal(deviceSlashRead.success, true)
-        assert.equal(afterSlashRead, "slash replaced")
+        assert.equal(deviceBackslashRead.success, true)
+        assert.equal(deviceSlashRead.success, false)
+        assert.match(deviceSlashRead.text ?? "", /outside the Files workspace/)
+        assert.equal(afterSlashRead, "backslash replaced")
         const bigData = deviceBig.data as Record<string, unknown>
         assert.equal(bigData.truncated, true)
         assert.equal(bigData.start, 4)
@@ -929,7 +932,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -947,7 +950,7 @@ it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGua
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
         const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "" }))
         assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }

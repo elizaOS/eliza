@@ -819,7 +819,9 @@ describe("run links", () => {
     const refs = () => git(bare, "for-each-ref", "--format=%(refname)", "refs/vs/").split("\n").map((ref) => ref.split("/")[2]);
     expect(onBox(home, "adopt", "bx-a", "k")).toEqual({ from: null, removed: [] });
 
-    const first = await startRun(home, "img-1", request);
+    const first = await startRun(home, "img-1", request, false);
+    await until(() => first.lines.find(isAck), "the box's ack");
+    first.send({ t: "ack", n: 0 });
     await until(() => (fs.existsSync(path.join(worktree, ".spec-cache", entry)) ? true : undefined), "the check to write its result");
     expect(seal("k")).toEqual({ facts: null, busy: 1 });
     fs.writeFileSync(path.join(worktree, "go"), "");
@@ -1054,9 +1056,8 @@ describe("run links", () => {
     const needs = (setup: string[], provision: string[], start = [says("S")]): Requirements => ({ ...request.needs, setupInputs: ["pnpm-lock.yaml", "src/**"], setup, provision, start });
     const ran: string[] = [];
     let state = request.state;
-    let env: NodeJS.ProcessEnv = {};
     const next = async (id: string, setup: string[], provision: string, expected: string[], start?: string[]) => {
-      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) }, env);
+      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) });
       ran.push(...expected);
       expect({ id, log: lines(log) }).toEqual({ id, log: ran });
       return done;
@@ -1103,11 +1104,10 @@ describe("run links", () => {
     expect((await next("setup-17", [install, says("B"), tools], dafny, ["S"])).phases).toEqual(["provision: up to date", `start: ${says("S")}`]);
 
     // A step that only installs packages runs again when what it installs changes, not on every edit of a setup input.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-pnpm-"));
-    dirs.push(bin);
-    write(bin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
-    fs.chmodSync(path.join(bin, "pnpm"), 0o755);
-    env = { PATH: `${bin}:${process.env.PATH}` };
+    const nodeBin = path.join(home, ".vibestack", `node-${process.versions.node}`, "bin");
+    write(nodeBin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
+    fs.chmodSync(path.join(nodeBin, "pnpm"), 0o755);
+    fs.symlinkSync(process.execPath, path.join(nodeBin, "node"));
     const pnpmInstall = "pnpm --dir . install --frozen-lockfile";
     await next("setup-18", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B"]);
     state = advance({ "src/a.ts": "3\n" });
@@ -1300,7 +1300,7 @@ describe("run links", () => {
     const startCli = (args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = dir) => {
       const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "cli.ts"), ...args], {
         cwd, stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", PATH: `${path.join(laptop, "bin")}:${process.env.PATH}`, ...env },
+        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", VIBESTACK_REMOTE_SIDE: undefined, PATH: `${path.join(laptop, "bin")}:${process.env.PATH}`, ...env },
       });
       const said = { out: "", err: "" };
       child.stdout.on("data", (chunk: Buffer) => { said.out += chunk.toString(); });
@@ -1319,6 +1319,7 @@ describe("run links", () => {
   function laptopFor(files: Record<string, string>, { remote = {}, prepared = true, control = "", before = "", boxEnv = "" }: { remote?: Record<string, unknown>; prepared?: boolean; control?: string; before?: string; boxEnv?: string } = {}) {
     const { laptop, home, dir, startCli } = laptopFixture({ files, remote, prepared });
     write(laptop, "bin/ssh", `#!/bin/sh
+unset BOAT_ID
 BOX="${home}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -2424,7 +2425,7 @@ esac
     const client = async (cwd: string, command: string) => {
       const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "cli.ts"), "exec", "vsr", "sh", "-c", command], {
         cwd, stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", PATH: `${path.join(laptop, "bin")}:${process.env.PATH}` },
+        env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", VIBESTACK_REMOTE_SIDE: undefined, PATH: `${path.join(laptop, "bin")}:${process.env.PATH}` },
       });
       let out = "", err = "";
       child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
