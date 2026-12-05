@@ -1,0 +1,76 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
+import { assert, describe, it } from "@effect/vitest"
+import type { IncomingMessage } from "node:http"
+import {
+  isLoopbackRemoteAddress,
+  isTrustedLocalRequest,
+  proxyClientHeaderBlocksLocalTrust,
+} from "../src/security/loopback-trust.vibe"
+
+function fakeReq(
+  remoteAddress: string,
+  headers: Record<string, string | string[] | undefined>,
+): Pick<IncomingMessage, "headers"> & { socket: { remoteAddress: string } } {
+  return { socket: { remoteAddress }, headers }
+}
+
+describe("loopback-trust proxy quote, empty for=, zone-id, and null-origin referer checks", () => {
+  it("refuses bare single/double quote proxy headers and empty for= parameters", () => {
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "'" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "\"" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ forwarded: "for=" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "for=" }))
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ forwarded: "for=127.0.0.1" }))
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1, unknown" }))
+  })
+
+  it("recognizes IPv6 loopback remote addresses carrying a zone identifier", () => {
+    assert.isTrue(isLoopbackRemoteAddress("::1%lo0"))
+    assert.isTrue(isLoopbackRemoteAddress("::1%eth0"))
+    assert.isFalse(isLoopbackRemoteAddress("2001:db8::1%eth0"))
+    assert.isFalse(isLoopbackRemoteAddress("::ffff:0:7f00:1"))
+  })
+
+  it("validates Referer when Origin is null so cross-origin null-origin requests are refused", () => {
+    const policy = { localAuthRequired: false, cloudProvisioned: false }
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: "https://evil.example/csrf",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: "http://127.0.0.1:3000/app",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: "file:///app/index.html",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+        }),
+        policy,
+      ),
+    )
+  })
+})
