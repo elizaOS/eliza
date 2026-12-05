@@ -2,12 +2,12 @@
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type {
-  AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult,
+  AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult, TelegramWebApp,
 } from "@elizaos/plugin-telegram-client"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, Schemas as AccountSchemas, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
-import { revokedCodes, type AccountUpdate, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { revokedCodes, type AccountUpdate, type BotCallbackRequest, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type RequestWebAppRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
 import { checkCloudPassword, signInWithCode } from "./sign-in.egress.vibe"
 
@@ -248,6 +248,9 @@ export interface TelegramAccount {
   react(chat: string, message: number, emoji: string): Change!TelegramAccountRefused
   forward(request: ForwardRequest): TelegramForwardResult!TelegramAccountRefused
   pin(request: PinRequest): TelegramPinResult!TelegramAccountRefused
+  botCallback(request: BotCallbackRequest): TelegramBotCallbackAnswer!TelegramAccountRefused
+  botCommands(chat: string): TelegramBotCommands!TelegramAccountRefused
+  requestWebApp(request: RequestWebAppRequest): TelegramWebApp!TelegramAccountRefused
   markRead(chat: string, upTo: number): Marked!TelegramAccountRefused
   mute(chat: string, muted: boolean): Muted!TelegramAccountRefused
   profile(chat: string, offset: number, limit: number): TelegramPeerProfile!TelegramAccountRefused
@@ -639,6 +642,9 @@ function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configu
       }
       return { outcome: "delivered", chat: request.chat, message: request.message, pinned: !request.unpin } satisfies TelegramPinResult
     },
+    botCallback: (request) => guarded((api, signal) => api.botCallback(request, signal)),
+    botCommands: (chat) => guarded((api, signal) => api.botCommands(chat, signal)),
+    requestWebApp: (request) => guarded((api, signal) => api.requestWebApp(request, signal)),
     effect markRead(chat, upTo) {
       const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
       try updates.read(chat)
