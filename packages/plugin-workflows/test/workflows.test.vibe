@@ -846,9 +846,9 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const changedInstruction = try act(newInstruction, requestingRoom.id, "Yes")
   const beforeScheduleReview = prompts.map(({ instructions, revision }) => ({ instructions, revision }))
   const movedWithoutReview = try act({ action: "modify", workflowName: injected.workflowName, cron: "0 19 * * *" }, requestingRoom.id, "Yes")
-  const changedProposal = try act({ ...newInstruction, cron: "0 19 * * *" }, requestingRoom.id, "Yes")
+  const changedProposal = try act({ ...newInstruction, cron: "0 19 * * *" }, requestingRoom.id, "Change what my wrap-up does and move it")
   const beforeExactReview = prompts.map(({ instructions, timing }) => ({ instructions, timing }))
-  const reviewedAgain = try act(injected, requestingRoom.id, "Yes")
+  const reviewedAgain = try act(injected, requestingRoom.id, "Change what my wrap-up does")
   try sync(() => switchTo("prompt-1", true))
   const staleApproval = try act(injected, requestingRoom.id, "Yes")
   const instructionAfterStale = prompts.map(({ instructions }) => instructions)
@@ -956,26 +956,28 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const changedRename = { ...partialRename, name: "Spare journal" }
   const changedQuestion = try act(changedRename, requestingRoom.id, "Yes")
   const beforeRename = (try rig.client.detail(garden.workflowId)).name
-  const renamedGarden = try act(changedRename, requestingRoom.id, "Garden journal")
+  const renamedGarden = try act(partialRename, requestingRoom.id, "Garden journal")
   const afterRename = try rig.client.detail(garden.workflowId)
-  const repeatedRename = try act(changedRename, requestingRoom.id, "Yes")
-  const partialRemove = { action: "remove", workflowName: "Spare" }
-  const removeQuestion = try act(partialRemove, requestingRoom.id, "Remove my Spare workflow")
-  const declinedRemove = try act(partialRemove, requestingRoom.id, "No, don't remove Spare journal")
+  const repeatedRename = try act(partialRename, requestingRoom.id, "Yes")
+  const partialRemove = { action: "remove", workflowName: "journal" }
+  const removeQuestion = try act(partialRemove, requestingRoom.id, "Remove my journal workflow")
+  const declinedRemove = try act(partialRemove, requestingRoom.id, "No, don't remove Daily journal")
   const delayedRemove = try act(partialRemove, requestingRoom.id, "Yes")
   const beforeRemove = try rig.client.detail(garden.workflowId)
-  try act(partialRemove, requestingRoom.id, "Remove my Spare workflow")
+  try act(partialRemove, requestingRoom.id, "Remove my journal workflow")
   const removedGarden = try act(partialRemove, requestingRoom.id, "Yes")
   const afterRemove = try rig.client.detail(garden.workflowId)
   try check(() => assert.deepStrictEqual({
     questions: [renameQuestion, changedQuestion, removeQuestion].map((answer) => [code(answer), answer.data?.matches]),
-    namedReply: changedQuestion.userFacingText?.includes("Say yes or its full name"),
+    namedReply: renameQuestion.userFacingText?.includes("Say yes or its full name"),
+    mismatchedReply: changedQuestion.userFacingText,
     rename: [beforeRename, renamedGarden.success, afterRename.name, repeatedRename.success],
     remove: [code(declinedRemove), code(delayedRemove), beforeRemove.versionId, beforeRemove.removed, removedGarden.success, afterRemove.removed],
   }, {
-    questions: ["Garden journal", "Garden journal", "Spare journal"].map((name) => ["WORKFLOW_CONFIRM_TARGET", [{ id: garden.workflowId, name, active: false }]]),
+    questions: ["Garden journal", "Garden journal", "Daily journal"].map((name) => ["WORKFLOW_CONFIRM_TARGET", [{ id: garden.workflowId, name, active: false }]]),
     namedReply: true,
-    rename: ["Garden journal", true, "Spare journal", false],
+    mismatchedReply: "I left Workflows unchanged. Please name the workflow and the change you want.",
+    rename: ["Garden journal", true, "Daily journal", false],
     remove: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", afterRename.versionId, false, true, true],
   }))
   const answers: ActionResult[] = []

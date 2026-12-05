@@ -263,9 +263,10 @@ effect function confirmChange(ask: Asking, target: ConfirmTarget, change: Strict
   const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
   const answersQuestion = ask.answer === "yes" || (ask.answer === "none" && (replyName === "exact" || replyName === "bare"))
   const pending = ask.pending
-  if (ask.answer === "declined" || (ask.answer === "yes" && pending === undefined)) return unconfirmedChange(matches)
+  if (ask.answer === "declined") return unconfirmedChange(matches)
   const fingerprint = try workflowSha({ target, change })
-  if (answersQuestion && pending !== undefined && currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) {
+  if (answersQuestion) {
+    if (pending === undefined || !currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) return unconfirmedChange(matches)
     return (try consumeConfirmation(ask)) ? undefined : unconfirmedChange(matches)
   }
   const { key } = ask

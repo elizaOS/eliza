@@ -172,8 +172,9 @@ within ten minutes of the question. A yes that also says no, not, don't,
 cancel, stop, wait or never, or that runs past eight words, is not one.
 When the Workflow action receives a refusal, it forgets the question even
 if the reply names the workflow. A yes without a question changes nothing.
-An accepted answer uses the question once. Every other operation acts as
-the planner read it.
+A confirmation answer that fails to match leaves the question as it was.
+Only a new request offers a different change. An accepted answer uses the
+question once. Every other operation acts as the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
