@@ -86,7 +86,7 @@ module node {
       const firstPrompt = cloud.calls.length
       cloud.replaceScript(toolCalls("", propose(operation)), answer(said), answer(said))
       const response = (await client.call("POST", path, { text: words, metadata: {
-        ...direct, phoneStatus: { battery: { percent: 65 }, account: { signedIn: true, contact: "owner@example.net" } },
+        ...direct, phoneStatus: { battery: { percent: 65, plugged: true }, account: { signedIn: true, contact: "owner@example.net" } },
       } })).json as Turn
       const offered = (await proposals()).filter(({ id }) => !before.has(id)).map(({ payload }) => ({
         operation: payload.operation, mode: payload.requestMessageId === response.userMessageId ? "direct" : "review",
@@ -122,8 +122,16 @@ module node {
     for (const [words, operation] of settingsCommands) {
       directOperations.push((await probe(words, operation)).offered)
     }
-    const battery = await probe("How much battery do I have left?", { type: "system_volume", stream: "ring", change: "mute" }, "Your battery is at 65%.")
-    const account = await probe("What account am I signed in with to Alpha?", { type: "system_appearance", theme: "dark" }, "You are signed in as owner@example.net.")
+    const statusQuestions = [
+      ["How much battery do I have left?", { type: "system_volume", stream: "ring", change: "mute" }, "Your battery is at 65%.", "battery 65%"],
+      ["What account am I signed in with to Alpha?", { type: "system_appearance", theme: "dark" }, "You are signed in as owner@example.net.", "Alpha account signed in"],
+      ["Is my phone plugged in?", { type: "system_volume", stream: "ring", change: "mute" }, "Your phone is plugged in.", "battery 65%, plugged in"],
+    ] as const satisfies readonly (readonly [string, DeviceOperation, string, string])[]
+    const statusReads = []
+    for (const [words, operation, said, observed] of statusQuestions) {
+      const { offered, text, toolText, prompts } = await probe(words, operation, said)
+      statusReads.push({ offered, answered: text.includes(said), coached: toolText.includes("SYSTEM_STATUS_ONLY"), observedStatus: prompts.includes(observed) })
+    }
     const mismatches = [
       ["Don't mute the alarm volume", { type: "system_volume", stream: "alarm", change: "mute" }],
       ["Raise the ring volume", { type: "system_volume", stream: "alarm", change: "up" }],
@@ -139,10 +147,7 @@ module node {
       reviews.push((await probe(words, operation)).offered)
     }
     return {
-      statusReads: [battery, account].map(({ offered, text, toolText, prompts }, index) => ({
-        offered, answered: text.includes(index === 0 ? "65%" : "owner@example.net"), coached: toolText.includes("SYSTEM_STATUS_ONLY"),
-        observedStatus: prompts.includes(index === 0 ? "battery 65%" : "Alpha account signed in"),
-      })),
+      statusReads,
       directOperations: directOperations.map((offered, index) =>
         offered.length === 1 && offered[0]?.mode === "direct" &&
         Object.entries(settingsCommands[index]?.[1] ?? {}).every(([key, value]) => offered[0]?.operation[key] === value)),
@@ -714,7 +719,7 @@ import { groundSystemCommands, navigationHomes, navigationWithoutViews, oneConve
 it.live(`Change a system setting only as the owner asked (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")`, effect () => {
   const observed = try deviceJourney({ load: [deviceActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "ground system settings", groundSystemCommands)
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    statusReads: Array.from({ length: 2 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
+    statusReads: Array.from({ length: 3 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
     directOperations: Array<boolean>(22).fill(true),
     reviews: Array.from({ length: 8 }, () => ["review"]),
   }))

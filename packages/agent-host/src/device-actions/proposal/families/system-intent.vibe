@@ -17,7 +17,7 @@ const volumeSteps: Readonly<Record<string, Volume["change"]>> = {
 }
 
 const politeStart = /^(?:(?:please|(?:can|could|would|will) you|(?:hey|ok|okay) (?:alpha|eliza))[ ,]+)+/u
-const batteryStatus = /^(?:how much (?:battery|charge)(?: do i have)? left|what(?:'s| is) (?:my |the )?(?:battery (?:level|percentage|status)|battery at)|how (?:full|charged) is (?:my |the )?battery|is (?:my |the )?(?:phone|battery) charging)$/u
+const batteryStatus = /^(?:how much (?:battery|charge)(?: do i have)? left|what(?:'s| is) (?:my |the )?(?:battery (?:level|percentage|status)|battery at)|how (?:full|charged) is (?:my |the )?battery|is (?:my |the )?(?:phone (?:charging|plugged in)|battery charging))$/u
 const accountStatus = /^(?:(?:what|which) (?:alpha )?account am i signed (?:in|into)(?: with)?(?: (?:to|on|in) alpha)?|what(?:'s| is) my alpha account|am i signed in(?: (?:to|on) alpha)?)$/u
 const otherStatus = /^(?:what(?:'s| is) (?:my |the )?(?:volume|(?:media|sound|alarm|ring) volume|text size|display mode)|is (?:my |the )?(?:phone|ringer) (?:muted|silent)|is (?:my |the )?display in (?:light|dark|system) mode)$/u
 
