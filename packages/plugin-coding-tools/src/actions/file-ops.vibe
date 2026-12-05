@@ -984,6 +984,36 @@ function deviceRevision(content: string): string {
   return `sha256:${sha256Hex(content)}`
 }
 
+async function deviceReadContent(
+  bridge: DeviceFilesystemBridgeLike,
+  targetPath: string,
+  encoding: "utf8" | "base64",
+  purpose: "read" | "write" = "read",
+): Promise<{ readonly ok: true; readonly content: string } | { readonly ok: false; readonly result: ActionResult }> {
+  const snapshot = await deviceCall("read", () => bridge.read(targetPath, "base64"))
+  if (!snapshot.ok) return snapshot
+  if (encoding === "base64") return { ok: true, content: snapshot.value }
+  let bytes: Uint8Array
+  try {
+    bytes = Uint8Array.from(atob(snapshot.value), (ch) => ch.charCodeAt(0))
+  } catch {
+    return { ok: false, result: failureToActionResult({ reason: "io_error", message: `device read failed: bridge returned invalid base64 for ${targetPath}` }, { path: targetPath, target: "device" }) }
+  }
+  const binary = {
+    ok: false,
+    result: failureToActionResult(
+      { reason: "io_error", message: purpose === "write" ? `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it and write it with encoding=base64` : `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it with encoding=base64` },
+      { path: targetPath, target: "device" },
+    ),
+  } as const
+  if (bytes.includes(0)) return binary
+  try {
+    return { ok: true, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) }
+  } catch {
+    return binary
+  }
+}
+
 function devicePathParts(targetPath: string): { readonly dir: string; readonly name: string } {
   const trimmed = targetPath.replace(/\/+$/u, "")
   const at = trimmed.lastIndexOf("/")
@@ -1015,9 +1045,9 @@ async function readDeviceFile(runtime: IAgentRuntime, message: Memory, read: Fil
   const targetPath = given(read.file_path) ?? ""
   if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
   const encoding = deviceEncoding(read.encoding)
-  const fetched = await deviceCall("read", () => bridge.read(targetPath, encoding))
+  const fetched = await deviceReadContent(bridge, targetPath, encoding)
   if (!fetched.ok) return fetched.result
-  const content = fetched.value
+  const content = fetched.content
   const revision = deviceRevision(content)
   fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)
   const quantum = encoding === "base64" ? 4 : 1
@@ -1053,9 +1083,9 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
   const overwrite = given(write.overwrite) ?? false
   let readMatchesCurrent = false
   if (exists) {
-    const current = await deviceCall("read", () => bridge.read(targetPath, encoding))
+    const current = await deviceReadContent(bridge, targetPath, encoding, "write")
     if (!current.ok) return current.result
-    readMatchesCurrent = fileState.deviceReadMatches(conversationId, targetPath, deviceRevision(current.value))
+    readMatchesCurrent = fileState.deviceReadMatches(conversationId, targetPath, deviceRevision(current.content))
   }
   if (!deviceWriteAllowed(exists, overwrite, readMatchesCurrent, false)) {
     return failureToActionResult({
@@ -1067,9 +1097,9 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
   }
   const written = await deviceCall("write", () => bridge.write(targetPath, content, encoding))
   if (!written.ok) return written.result
-  const readBack = await deviceCall("read", () => bridge.read(targetPath, encoding))
+  const readBack = await deviceReadContent(bridge, targetPath, encoding, "write")
   if (!readBack.ok) return readBack.result
-  if (readBack.value !== content) {
+  if (readBack.content !== content) {
     return failureToActionResult({ reason: "io_error", message: `device file ${targetPath} does not hold the written content after the write` }, { path: targetPath, target: "device" })
   }
   const revision = deviceRevision(content)
