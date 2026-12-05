@@ -51,7 +51,7 @@ const pressRequest = /^(?:press|tap|click|toggle|select|choose|open|show|switch 
 const roleWords: Readonly<Partial<Record<ScreenControl["role"], readonly string[]>>> = {
   button: ["button", "icon"], tab: ["tab"], toggle: ["toggle", "switch"], option: ["option"], link: ["link"],
 }
-const notAnInstruction = /^(?:(?:what|why|how|when|where|which|who|whose|is|are|was|were|does|did|should|has|have)|(?:i|i['’]m|it|it['’]s|its|this|that|the|there|my|he|she|they|we))\b/u
+const notAnInstruction = /^(?:not|(?:what|why|how|when|where|which|who|whose|is|are|was|were|does|did|should|has|have)|(?:i|i['’]m|it|it['’]s|its|this|that|the|there|my|he|she|they|we))\b/u
 const blockedClause = /(?:\b(?:don['’]t|do not|never|without|instead|unless|but|then|whether|what)\b|["“”`])/u
 const inboxFieldCommands = new Map([
   ["subject", /^(?:edit|change) (?:the )?email (?:title|subject) to (?:be )?(.+)$/iu],
@@ -63,7 +63,9 @@ const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/gu, 
 
 function commandOf(text: string): string {
   if (text.length > 4500 || /[\r\n\u2028\u2029]/u.test(text)) return ""
-  return text.trim().replace(/^(?:please[ ,]+|(?:can|could|would) you (?:please )?)/iu, "")
+  return text.trim().replace(
+    /^(?:please[ ,]+|(?:can|could|would) you (?:please )?|i(?: (?:want|need|would like)|['’]d like) you to\s+(?:please[\s,]+)*)/iu, "",
+  )
 }
 
 function quotedValue(words: string): string | undefined {
