@@ -1,0 +1,78 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceGate.md, "Queued timeout and signal callbacks release only their own attachment"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  InferenceBackgroundWaitTimeoutError,
+  InferencePriorityGate,
+} from "../src/utils/inference-priority-gate.vibe"
+import { sleepWithAbortPromise } from "../src/utils/retry.vibe"
+
+module node {
+  /** @throws {never} */
+  export function deferredSignal(): { promise: Promise<void>; release: () => void } {
+    let release!: () => void
+    const promise = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { promise, release }
+  }
+}
+import { deferredSignal } from node
+
+describe("InferencePriorityGate non-finite and large background waitMs handling", () => {
+  it("does not prematurely time out background waiters when waitMs is Infinity, NaN, or exceeds 32-bit timer range", async () => {
+    const gate = new InferencePriorityGate()
+    const hold = deferredSignal()
+
+    const holder = gate.runExclusive({ priority: "interactive", label: "holder" }, async () => {
+      await hold.promise
+      return "holder-done"
+    })
+
+    const infiniteWaiter = gate.runExclusive(
+      { priority: "background", waitMs: Number.POSITIVE_INFINITY, label: "inf-bg" },
+      async () => "inf-done",
+    )
+    const largeWaiter = gate.runExclusive(
+      { priority: "background", waitMs: 3_000_000_000, label: "large-bg" },
+      async () => "large-done",
+    )
+    const nanWaiter = gate.runExclusive(
+      { priority: "background", waitMs: Number.NaN, label: "nan-bg" },
+      async () => "nan-done",
+    )
+
+    await sleepWithAbortPromise(25)
+    hold.release()
+
+    const results = await Promise.all([holder, infiniteWaiter, largeWaiter, nanWaiter])
+    assert.deepStrictEqual(results, ["holder-done", "inf-done", "large-done", "nan-done"])
+  })
+
+  it("still enforces finite background waitMs timeouts and skips expired waiters cleanly", async () => {
+    const gate = new InferencePriorityGate()
+    const hold = deferredSignal()
+
+    const holder = gate.runExclusive({ priority: "interactive", label: "holder" }, async () => {
+      await hold.promise
+      return "holder-done"
+    })
+
+    let timedOut: unknown
+    const boundedWaiter = gate
+      .runExclusive(
+        { priority: "background", waitMs: 15, label: "bounded-bg" },
+        async () => "should-not-run",
+      )
+      .catch((error: unknown) => {
+        timedOut = error
+        return "timed-out"
+      })
+
+    await sleepWithAbortPromise(40)
+    hold.release()
+
+    assert.strictEqual(await holder, "holder-done")
+    assert.strictEqual(await boundedWaiter, "timed-out")
+    assert.strictEqual(timedOut instanceof InferenceBackgroundWaitTimeoutError, true)
+  })
+})
