@@ -217,7 +217,7 @@ export async function downloadThreatFeed(
     userAgent = undefined,
   } = {},
 ) {
-  let body, publishedAt;
+  let body, publishedAt, domains;
   try {
     const response = await fetchImpl(feed.url, {
       signal: AbortSignal.timeout(15000),
@@ -230,7 +230,7 @@ export async function downloadThreatFeed(
         : response.headers.get("last-modified"),
     );
     // publishedAt is provenance only. It may be NaN when the source gives no date.
-    parseThreatDomains(body, minEntries);
+    domains = parseThreatDomains(body, minEntries);
   } catch (error) {
     if (!feed.mirror) throw error;
     // The public commit feed names the latest commit without the
@@ -252,7 +252,7 @@ export async function downloadThreatFeed(
         { signal: AbortSignal.timeout(15000), redirect: "error" },
       ),
     );
-    parseThreatDomains(body, minEntries);
+    domains = parseThreatDomains(body, minEntries);
   }
-  return { body, publishedAt, downloadedAt: now() };
+  return { body, domains, publishedAt, downloadedAt: now() };
 }

@@ -14,4 +14,4 @@ export function downloadThreatFeed(
     minEntries?: number;
     userAgent?: string;
   },
-): Promise<{ body: string; publishedAt: number; downloadedAt: number }>;
+): Promise<{ body: string; domains: Set<string>; publishedAt: number; downloadedAt: number }>;
