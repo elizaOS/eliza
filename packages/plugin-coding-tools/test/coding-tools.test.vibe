@@ -1,6 +1,7 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
+import { offeredActions } from "@elizaos/agent-host"
+import { actionToTool, AgentRuntime, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -876,7 +877,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
-        assert.equal(availableToolsProvider.cacheStable, true)
+        assert.equal(availableToolsProvider.cacheScope, "turn")
         assert.equal(p1.text, p2.text)
         assert.equal(schemaOk, true)
         assert.equal(analysis.allowlisted, true)
@@ -904,8 +905,19 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside f
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
-  const env = try tryPromise(() => createTestRuntime({}))
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Coding search", bio: [] } }))
   const msg = makeMessage("room-web-kill-switch")
+  runtime.registerAction(webSearchAction)
+  const observeSearch = async () => {
+    const catalog = await availableToolsProvider.get(runtime, msg, emptyState)
+    const codingTools = catalog.data?.codingTools
+    return {
+      offered: offeredActions(runtime, msg, () => undefined).map(({ name }) => name),
+      validated: await webSearchAction.validate(runtime, msg, emptyState),
+      mentioned: catalog.text?.includes(webSearchAction.name) === true,
+      listed: Array.isArray(codingTools) && codingTools.includes(webSearchAction.name),
+    }
+  }
   try Effect.ensuring(
     effect {
       const settings = [
@@ -914,26 +926,33 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside f
         ["false", "off", "ELIZA_WEB_SEARCH"],
         ["on", "on", undefined],
       ] as const
+      const observed = []
       for (const [master, inline, disabledBy] of settings) {
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
-        const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "" }))
-        assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
+        observed.push(try tryPromise(observeSearch))
+        const answer = try tryPromise(() => webSearchAction.handler(runtime, msg, emptyState, { query: "" }))
+        assert.deepEqual([isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }
-      const besideWebSearch = { ...env.runtime, actions: [{ ...webSearchAction, name: "WEB_SEARCH" }] } as IAgentRuntime
-      assert.deepEqual(
-        [try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState)), try tryPromise(() => webSearchAction.validate(besideWebSearch, msg, emptyState))],
-        [true, false],
-      )
+      runtime.registerAction({ ...webSearchAction, name: "WEB_SEARCH" })
+      const withCanonical = try tryPromise(observeSearch)
+      runtime.unregisterAction("WEB_SEARCH")
+      const afterRemovingCanonical = try tryPromise(observeSearch)
+      const hidden = { offered: [], validated: false, mentioned: false, listed: false }
+      const fallback = { offered: ["CODING_WEB_SEARCH"], validated: true, mentioned: true, listed: true }
+      assert.deepStrictEqual({ observed, withCanonical, afterRemovingCanonical }, {
+        observed: [hidden, hidden, hidden, fallback],
+        withCanonical: { ...hidden, offered: ["WEB_SEARCH"] },
+        afterRemovingCanonical: fallback,
+      })
     },
     Effect.ignore(effect {
       if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
       else liveEnv.ELIZA_WEB_SEARCH = savedSearch
       if (savedInline === undefined) delete liveEnv.ELIZA_INLINE_WEB_SEARCH
       else liveEnv.ELIZA_INLINE_WEB_SEARCH = savedInline
-      try tryPromise(() => env.stopAll())
+      try tryPromise(() => runtime.stop())
     }),
   )
 })
