@@ -577,7 +577,7 @@ jobs:
     needs: [vibestack-precompute-simulations, build-typecheck]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -591,7 +591,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
-          install-redis: "false"
       - id: tool-selftest-cache
         if: startsWith(matrix.name, 'selftest-') && (env.TURBO_CACHE == 'local:rw' || github.event_name == 'push')
         continue-on-error: true

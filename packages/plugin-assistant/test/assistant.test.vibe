@@ -925,7 +925,7 @@ function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number
 
 const isoDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/New_York" })
 
-it.effect('The model reads a trip, a return and the owner\'s own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "After each owner message, the model reads whether it states the owner\'s zone or trip, and an answer of any other shape is refused"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")', effect () => {
+it.effect(`The model reads a trip, a return and the owner's own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")`, effect () => {
   const owner = ownerTurnRuntime()
   const seen = ports()
   const evaluators = personalAssistantPlugin.evaluators
