@@ -1547,7 +1547,7 @@ it.live(`A second answer that repeats the agent host's notes, its label in any c
   }))
 }, 120_000)
 
-it.live(`A recognized card a tool verified reaches the owner unfenced with the grounded prose after it, while other multi-line tool output is fenced (${planning}, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other")`, effect () => {
+it.live(`A recognized card a tool verified reaches the owner unfenced with the grounded prose after it, while other multi-line tool output is fenced (${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
     launch: {
@@ -1570,7 +1570,7 @@ it.live(`A recognized card a tool verified reaches the owner unfenced with the g
   }))
 }, 120_000)
 
-it.effect(`Only a card block with its own markers around one JSON object is a card (${planning}, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other")`, effect () => {
+it.effect(`Only a card block with its own markers around one JSON object is a card (${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
   const prose = "Here it is."
   const cards = ['[CHECKLIST]\n{"items":[]}\n[/CHECKLIST]', '[WORKFLOW]\n{"steps":[]}\n[/WORKFLOW]', 'Your list:\n[MAPSCARD]\n{"kind":"place"}\n[/MAPSCARD]']
   const notCards = ['[MAPSCARD]\n{"kind":"place"}', '[MAPSCARD]\n{"kind":"place"}\n[/CHECKLIST]', "[MAPSCARD]\n{not json}\n[/MAPSCARD]", "[NOTE]\n[1,2]\n[/NOTE]"]
