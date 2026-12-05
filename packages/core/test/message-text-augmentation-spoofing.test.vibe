@@ -44,4 +44,16 @@ describe("message-text trailing user_request extraction", () => {
       "<user_request>a</user_request> trailing",
     )
   })
+
+  it("preserves exact tag offsets when preceding text contains length-changing Unicode characters like U+0130", () => {
+    const augmented = [
+      "Answer the user request using the contextual documents below:",
+      "<document>İstanbul report</document>",
+      "<USER_REQUEST>Summarize this</USER_REQUEST>",
+    ].join("\n")
+
+    assert.strictEqual(extractUserText(augmented), "Summarize this")
+    const persisted = stripAugmentationForPersistence({ content: { text: augmented } })
+    assert.strictEqual(persisted.content.text, "Summarize this")
+  })
 })
