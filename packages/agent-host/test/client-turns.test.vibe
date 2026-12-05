@@ -144,7 +144,7 @@ module node {
   export async function receiptsForAliases(net: Network, cloud: CloudFake) {
     const controller = controllerOver(net)
     const heard: string[][] = []
-    for (const request of ["Open Jottings.", "Open Sketches."]) {
+    for (const request of ["Open Jottings.", "Switch to My Sketches app."]) {
       const receipts: string[] = []
       cloud.script(text("[answer] I heard you."))
       await controller.send({ text: request }, { stream: { onAcknowledgment: (cue) => { receipts.push(cue) } } })
@@ -253,7 +253,7 @@ it.live('Hear one receipt for a declared name before planning, and use the repla
   const { agent, cloud, net } = try connected(true)
   const observed = try host("open a declared view", () => openingJourney(net, cloud))
   const stopped = try host("stop the first agent", () => agent.agent.stop())
-  const replacement = try connected(true, "sketches")
+  const replacement = try connected(true, "my sketches app")
   const aliases = try host("open views on the replacement agent", () => receiptsForAliases(replacement.net, replacement.cloud))
   try Effect.try(() => assert.deepStrictEqual({ ...observed, stopped, aliases }, {
     seen: ["Sure.", "VIEWS"], result: { kind: "Replied", text: "The Notes view is ready." }, modelCalls: 2, checks: [["Sure."], [], [], [], []],
