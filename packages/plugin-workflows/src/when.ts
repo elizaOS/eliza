@@ -1,4 +1,5 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { isPhoneWorkflowLocalDay, isPhoneWorkflowTimeZone, phoneWorkflowLocalDay } from "@elizaos/plugin-workflow-client";
 
 export type Schedule =
   | { readonly kind: "cron"; readonly expression: string; readonly timeZone: string }
@@ -13,10 +14,20 @@ export interface DayOccurrences {
   readonly more: boolean;
 }
 
+interface CronWindow {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface OwnerScheduleDay {
+  readonly date: string;
+  readonly timeZone: string;
+  readonly cronWindows: readonly CronWindow[];
+}
+
 const dayMs = 86_400_000;
-const hourMs = 3_600_000;
+const minuteMs = 60_000;
 const keptOccurrences = 12;
-const scannedOccurrences = 400;
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
   try {
@@ -38,22 +49,28 @@ export function localDay(at: number, timeZone: string): string | undefined {
   }
 }
 
+function isoFallback(at: number): string {
+  try {
+    return new Date(at).toISOString();
+  } catch {
+    return "";
+  }
+}
+
 /** @throws {never} */
 export function askedDay(named: string | undefined, now: number, timeZone: string): string {
-  const today = localDay(now, timeZone) ?? new Date(now).toISOString().slice(0, 10);
-  if (named === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(named)) return today;
-  const at = Date.parse(`${named}T00:00:00Z`);
-  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === named ? named : today;
+  const today = localDay(now, timeZone) ?? isoFallback(now).slice(0, 10);
+  return isPhoneWorkflowLocalDay(named) ? named : today;
 }
 
 /** @throws {never} */
 export function clockWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString();
+  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? isoFallback(at);
 }
 
 /** @throws {never} */
 export function instantWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString();
+  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? isoFallback(at);
 }
 
 /** @throws {never} */
@@ -81,24 +98,49 @@ export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCr
   }
 }
 
-/** @throws {never} */
-export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string, nextCron: NextCron): DayOccurrences {
-  if (schedule.kind === "once") return { times: localDay(schedule.at, ownerZone) === day ? [schedule.at] : [], more: false };
-  if (schedule.kind !== "cron") return { times: [], more: false };
-  const anchor = Date.parse(`${day}T00:00:00Z`);
-  if (!Number.isFinite(anchor)) return { times: [], more: false };
-  const end = anchor + dayMs + 15 * hourMs;
-  const times: number[] = [];
-  let cursor = anchor - 15 * hourMs;
-  for (let scanned = 0; scanned < scannedOccurrences; scanned++) {
-    const next = following(nextCron, schedule.expression, cursor, schedule.timeZone);
-    if (next === undefined || next > end) return { times, more: false };
-    cursor = next;
-    if (localDay(next, ownerZone) !== day) continue;
-    if (times.length === keptOccurrences) return { times, more: true };
-    times.push(next);
+function cronWindowsFor(date: string, timeZone: string): readonly CronWindow[] {
+  if (!isPhoneWorkflowLocalDay(date) || !isPhoneWorkflowTimeZone(timeZone)) return [];
+  const midnight = Date.parse(`${date}T00:00:00Z`);
+  if (timeZone === "UTC") return [{ start: midnight, end: midnight + dayMs }];
+  const previousUtcDay = midnight - dayMs;
+  const afterNextUtcDay = midnight + 2 * dayMs;
+  const windows: CronWindow[] = [];
+  let start: number | undefined;
+  for (let at = previousUtcDay; at < afterNextUtcDay; at += minuteMs) {
+    if (phoneWorkflowLocalDay(at, timeZone) === date) {
+      start ??= at;
+    } else if (start !== undefined) {
+      windows.push({ start, end: at });
+      start = undefined;
+    }
   }
-  return { times, more: true };
+  if (start !== undefined) windows.push({ start, end: afterNextUtcDay });
+  return windows;
+}
+
+/** @throws {never} */
+export function ownerScheduleDay(date: string, timeZone: string): OwnerScheduleDay {
+  let windows: readonly CronWindow[] | undefined;
+  return { date, timeZone, get cronWindows() { return windows ??= cronWindowsFor(date, timeZone); } };
+}
+
+/** @throws {never} */
+export function occurrencesOn(schedule: Schedule, day: OwnerScheduleDay, nextCron: NextCron): DayOccurrences {
+  if (schedule.kind === "once") return { times: localDay(schedule.at, day.timeZone) === day.date ? [schedule.at] : [], more: false };
+  if (schedule.kind !== "cron") return { times: [], more: false };
+  const times: number[] = [];
+  for (const { start, end } of day.cronWindows) {
+    let cursor = start - 1;
+    for (;;) {
+      const next = following(nextCron, schedule.expression, cursor, schedule.timeZone);
+      if (next === undefined) return { times, more: false };
+      if (next >= end) break;
+      if (times.length === keptOccurrences) return { times, more: true };
+      times.push(next);
+      cursor = next;
+    }
+  }
+  return { times, more: false };
 }
 
 /** @throws {never} */

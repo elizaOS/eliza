@@ -5,7 +5,7 @@ import { activeWorkflowsProvider as activeWorkflowsProviderInstance, createdName
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
 import { digestSourceState, phoneTimeTriggerCron, typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
 import { changeAutomation, namedAutomations, otherAutomations, runAutomation, schedulePrompt, type AutomationRow, type OtherAutomations } from "./automations.vibe"
-import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
+import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, ownerScheduleDay, type NextCron, type OwnerScheduleDay, type Schedule } from "./when.ts"
 import {
   normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
@@ -126,15 +126,16 @@ interface ListedRow {
   readonly detail: string
 }
 
-function scheduleWords(row: ListedRow, day: string, now: number, zone: string, nextCron: NextCron): { readonly words: string; readonly times: readonly string[] } {
+function scheduleWords(row: ListedRow, day: OwnerScheduleDay, now: number, nextCron: NextCron): { readonly words: string; readonly times: readonly string[] } {
   const { schedule } = row
   if (schedule.kind === "manual") return { words: "runs only when started", times: [] }
   if (schedule.kind === "event") return { words: `runs on each ${schedule.name} event`, times: [] }
-  const on = occurrencesOn(schedule, day, zone, nextCron)
-  const times = row.on ? on.times.map((at) => clockWords(at, zone)) : []
+  const { date, timeZone: zone } = day
+  const on = row.on ? occurrencesOn(schedule, day, nextCron) : undefined
+  const times = on?.times.map((at) => clockWords(at, zone)) ?? []
   const next = row.on ? nextOccurrence(schedule, now, nextCron) : undefined
   const rule = schedule.kind === "cron" ? `cron "${schedule.expression}" on ${schedule.timeZone} time` : `once at ${instantWords(schedule.at, zone)}`
-  const that = !row.on ? "" : times.length === 0 ? `; not on ${dayWords(day)}` : `; on ${dayWords(day)} at ${times.join(", ")}${on.more ? " and more" : ""}`
+  const that = on === undefined ? "" : times.length === 0 ? `; not on ${dayWords(date)}` : `; on ${dayWords(date)} at ${times.join(", ")}${on.more ? " and more" : ""}`
   return { words: `${rule}${that}${next === undefined ? "" : `; next ${instantWords(next, zone)}`}`, times }
 }
 
@@ -224,7 +225,8 @@ effect function listWorkflows(
   const beside = (op === "search" ? others.rows.filter((row) => matchesWords(row.name, query)) : others.rows).slice(0, Math.max(0, limit - shown.length))
   listed.push(...beside.map((row) => automationListed(row, zone)))
   const total = found.length + (op === "search" ? beside.length : others.rows.length)
-  const told = listed.map((row) => ({ row, when: scheduleWords(row, day, nowMs, zone, nextCron) }))
+  const scheduleDay = ownerScheduleDay(day, zone)
+  const told = listed.map((row) => ({ row, when: scheduleWords(row, scheduleDay, nowMs, nextCron) }))
   const lines = told.map(({ row, when }) => `- ${row.name} (${row.label}, ${row.detail}${row.on ? "on" : "off"}; ${when.words})`)
   const scheduled = told.filter(({ when }) => when.times.length > 0).map(({ row, when }) => ({ name: row.name, kind: row.label, times: when.times }))
   const dayLabel = day === localDay(nowMs, zone) ? `today (${dayWords(day)})` : dayWords(day)
