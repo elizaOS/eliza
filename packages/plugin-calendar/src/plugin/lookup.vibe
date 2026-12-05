@@ -52,8 +52,10 @@ function matchWith(events: readonly CalendarEvent[], query: string, norm: (s: st
 }
 
 export function lookupMatches(events: readonly CalendarEvent[], query: string): CalendarEvent[] {
-  const exact = matchWith(events, query, folded)
-  return exact.length > 0 ? exact : matchWith(events, query, latinFolded)
+  const matches = matchWith(events, query, latinFolded)
+  if (matches.length < 2) return matches
+  const exact = matchWith(matches, query, folded)
+  return exact.length > 0 ? exact : matches
 }
 
 function tripMarksWith(events: readonly CalendarEvent[], place: string, norm: (s: string) => string): CalendarEvent[] {

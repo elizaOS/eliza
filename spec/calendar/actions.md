@@ -80,11 +80,13 @@ A word is found in an event when its title, notes, place, or a guest's name
 or address holds it as written or as its singular or plural
 ("appointments" finds "appointment"); a word in Han, Hiragana, Katakana or
 Hangul script is also found inside a longer word. The whole query found in
-one of them finds every asked word. The answer is the events that hold the
-most asked words, and among them those whose titles hold the most; an event
-that holds none is never part of it. So "my meeting with Sam" finds the
-meeting Sam is invited to and not every meeting, and "the Ferry Building"
-finds the event held there.
+one of the fields finds every asked word. Both comparisons fold Latin
+accents. The answer is the events that hold the most asked words, and among
+them those whose titles hold the most. An event that holds none is never
+part of it. Events still tied are ranked again with accents preserved. If
+none match with accents preserved, all remain tied. So "my meeting with Sam"
+finds only the meeting Sam is invited to, and "the Ferry Building" finds
+the event held there.
 
 ```quint
 pure def lookupKeeps(found: int, titleFound: int, bestFound: int, bestTitle: int): bool =
@@ -105,10 +107,12 @@ pure val bestTitleValues = Set(0, 1, 2)
 
 A trip question (`trip_window`) names the place in its query and reads the
 asked range, the next sixty days by default, on the calendar named or on
-every listed calendar. The events that hold a word of the place, as a
-lookup finds a word, mark the trip; the answer is every event from the
-start of the first of them to the end of the last. With none, the answer
-says that no trip there was found. A read that was not complete says so.
+every listed calendar. The events that hold a word of the place with
+accents preserved mark the trip. If no event matches, the comparison folds
+Latin accents and looks again. The answer is every event from the start of
+the first matching event to the end of the last. If no events match, the
+answer says that no trip there was found. A read that was not complete says
+so.
 
 ```quint
 pure def tripHolds(eventBegin: int, eventFinish: int, tripStart: int, tripEnd: int): bool = eventFinish >= tripStart and eventBegin <= tripEnd

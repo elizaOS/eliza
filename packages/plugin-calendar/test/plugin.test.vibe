@@ -305,6 +305,7 @@ it.effect(`Find my events by their words, and what is on while I am away (spec/c
       location: "Zürich",
       attendees: [{ email: "jose@example.com", displayName: "José Müller", responseStatus: "accepted", self: false, organizer: false, optional: false }],
     }),
+    row("cafe-equipment", "Cafe equipment", "2030-03-09T17:30:00.000Z", "2030-03-09T18:30:00.000Z"),
     row("resume-accent", "Résumé review", "2030-03-09T20:05:00.000Z", "2030-03-09T20:30:00.000Z"),
     row("resume-ascii", "Resume review", "2030-03-09T20:30:00.000Z", "2030-03-09T21:00:00.000Z"),
     row("cyrillic", "Мой отчёт", "2030-03-09T21:00:00.000Z", "2030-03-09T21:30:00.000Z"),
@@ -326,6 +327,8 @@ it.effect(`Find my events by their words, and what is on while I am away (spec/c
   assert.deepStrictEqual([nowhere.success, nowhere.text, at(nowhere.data, "location")], [true, "I couldn't find a trip to Lisbon in your calendar in that range.", "Lisbon"])
   const moved = try runCalendarAction(host, { ...ask, id: "message-2" }, { subaction: "update_event", query: "dentist appointments", ...march, title: "Dentist" })
   assert.deepStrictEqual([moved.success, at(moved.data, "change", "target", "eventId")], [true, "dentist"])
+  const cafe = try runCalendarAction(host, { ...ask, id: "message-3" }, { subaction: "update_event", query: "Cafe Rene", ...march, title: "Lunch with René" })
+  assert.deepStrictEqual([cafe.success, at(cafe.data, "change", "target", "eventId")], [true, "cafe"])
 })
 
 it.effect(`Ask when I am free and get openings from my real calendar (spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"; spec/calendar/actions.md, "A free-time question reads exactly the asked window and answers only from a complete read"; spec/calendar/actions.md, "A morning-only question reads only that morning, from midnight to noon"; spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"; spec/calendar/actions.md, "Openings are at most two quarter-hour starts of the asked length inside the window"; spec/calendar/actions.md, "A free-time question refuses only as before the window notes, and a note never changes the window read")`, effect () => {
