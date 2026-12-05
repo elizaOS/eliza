@@ -1107,6 +1107,12 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const possessiveStored = try runCheckin("morning")
     const possessiveKept = try checkinReport("2026-11-22", "morning")
     try equal([wrongSlashYear.stored, wrongSlashYear.result, dayFirstStored.stored, possessiveStored.stored, possessiveKept?.summary], [false, "WrongDaySummary", true, true, "Good morning. 2 of June's reminders are waiting."])
+    seen.now = Date.UTC(2026, 2, 4, 15, 0)
+    seen.answers.push("Summary for 04/03/2026: nothing new.", "Summary for 2026/03/04: nothing new.")
+    const ambiguousSlash = try runCheckin("morning")
+    const yearFirstStored = try runCheckin("morning")
+    const marchKept = try checkinReport("2026-03-04", "morning")
+    try equal([ambiguousSlash.stored, ambiguousSlash.result, yearFirstStored.stored, marchKept?.summary], [false, "WrongDaySummary", true, "Summary for 2026/03/04: nothing new."])
 
     seen.now = Date.UTC(2026, 10, 23, 5, 30)
     try stateOwnerZone("America/Los_Angeles")

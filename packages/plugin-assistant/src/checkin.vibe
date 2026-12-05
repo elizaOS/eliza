@@ -50,6 +50,7 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
     const second = Number(slash[2])
     const monthFirst = first >= 1 && first <= 12 && second >= 1 && second <= 31
     const dayFirst = second >= 1 && second <= 12 && first >= 1 && first <= 31
+    if (monthFirst && dayFirst && first !== second) return "WrongDaySummary"
     const namesReportDay = Number(slash[3]) === year && ((monthFirst && first === month && second === day) || (dayFirst && first === day && second === month))
     if (!namesReportDay) return "WrongDaySummary"
   }
