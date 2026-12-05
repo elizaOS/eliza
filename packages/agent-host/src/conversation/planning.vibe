@@ -744,9 +744,14 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
       return { kind: "done", call, result: { success: false, text, data: { executionStatus: "not_started", code: dispatch } } }
     }
     seen.add(identity)
-    const elsewhere = elsewhereOf(runtime, message, named.get(call.name), params)
+    const action = named.get(call.name)
+    if (action === undefined) {
+      const result = await executePlannedToolCall(runtime, { message }, { id: call.id, name: call.name, params }, { actions: [], abortSignal: signal })
+      return { kind: "done", call, result }
+    }
+    const elsewhere = elsewhereOf(runtime, message, action, params)
     if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
-    if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(call.name, named.get(call.name), params))) {
+    if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(call.name, action, params))) {
       return {
         kind: "done",
         call,
@@ -757,8 +762,8 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
         },
       }
     }
-    const label = activityLabel(runtime, named.get(call.name), params)
-    if (named.has(call.name) || isDiscoveryActionName(call.name)) await beforeWork(call, label)
+    const label = activityLabel(runtime, action, params)
+    await beforeWork(call, label)
     await input.onActivityStatus?.({ actionName: call.name, label })
     shown = startShown(shown, call.name, label)
     const shownAt = shown[shown.length - 1].at

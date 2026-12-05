@@ -1224,7 +1224,8 @@ supplies its own words in the first admitted call’s `cue`. When that field
 is empty or missing, the host supplies an intent when the response has no
 accompanying text and no sibling has an invalid cue. This fallback names
 only a registered app label, a tool discovery or work in general. A refused sibling’s words
-never describe the admitted call. The model tags its cue `[promise]`. The tag
+never describe the admitted call. An unavailable tool returns its lookup failure
+to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
 is the model's own word that the text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`

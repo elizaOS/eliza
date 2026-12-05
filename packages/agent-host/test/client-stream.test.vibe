@@ -359,7 +359,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   })
   const { id, roomId } = try conversation(agent)
   const agenda = { name: "AGENDA_READ", arguments: { cue: "" } }
-  const show = { name: "PLANNER_SHOW", arguments: { cue: "" } }
+  const show = { name: "PLANNER_SHOW", arguments: {} }
   const modelCalls = () => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
   const turn = (request: string) => effect {
     const before = modelCalls()
@@ -406,6 +406,12 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const reviewedOnly = try read(try streamed(agent, id, { metadata: { reviewedEmail: { from: "owner@example.com", to: [], subject: "Agenda", bodyText: "Trip details." } } }), 0)
   try Effect.try(() => assert.deepStrictEqual(reviewedOnly.seen.filter((frame) => frame.startsWith("tool:") || frame.startsWith("acknowledgment:")), ["acknowledgment:I'll check the agenda.", "tool:AGENDA_READ:Using Agenda"]))
 
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Checking Agenda.", agenda)), toolCalls("", { name: "UNAVAILABLE_ACTION", arguments: {} }), text("Nothing booked.")))
+  const unavailable = try read(try streamed(agent, id, { text: "Check my agenda and look for another option" }), 0)
+  try Effect.try(() => assert.deepStrictEqual({
+    tools: unavailable.seen.filter((frame) => frame.startsWith("tool:")),
+    steps: unavailable.seen.filter((frame) => frame.startsWith("steps:")).at(-1),
+  }, { tools: ["tool:AGENDA_READ:Using Agenda"], steps: "steps:AGENDA_READ=done" }))
   try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Maps is open.")))
   const navigationOnly = try turn("Open Maps.")
   try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Opened your calendar.")))
