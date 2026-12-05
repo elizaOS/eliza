@@ -73,6 +73,14 @@ module node {
     return fs.readFile(filePath, "utf8")
   }
 
+  export async function rewritePreservingTimes(filePath: string, content: string): Promise<void> {
+    const timesPath = `${filePath}.times`
+    execFileSync("cp", ["-p", filePath, timesPath])
+    await fs.writeFile(filePath, content, "utf8")
+    execFileSync("touch", ["-r", timesPath, filePath])
+    await fs.rm(timesPath, { force: true })
+  }
+
   export async function createSymlink(target: string, linkPath: string): Promise<void> {
     await fs.symlink(target, linkPath)
   }
@@ -119,7 +127,7 @@ module node {
   }
 }
 
-import { createSymlink, fileMode, initGitRepoSync, joinFs, makeTempWorkspace, pathExists, readDiskFile, removeDir, ripgrepIsMissing, setFileMode, waitBriefly, writeDiskFile } from node
+import { createSymlink, fileMode, initGitRepoSync, joinFs, makeTempWorkspace, pathExists, readDiskFile, removeDir, rewritePreservingTimes, ripgrepIsMissing, setFileMode, waitBriefly, writeDiskFile } from node
 
 const check = (fn: () => void) => Effect.try(fn)
 
@@ -202,6 +210,10 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
       const modeAfterEdit = try tryPromise(() => fileMode(app))
       try tryPromise(() => writeDiskFile(app, "#!/bin/sh\necho three\n"))
       const stale = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: app, old_string: "echo three", new_string: "echo four" }))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: app }))
+      try tryPromise(() => rewritePreservingTimes(app, "#!/bin/sh\necho THREE\n"))
+      const preservedStale = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: app, old_string: "echo three", new_string: "echo four" }))
+      const appDisk = try tryPromise(() => readDiskFile(app))
       const envRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: joinFs(root, ".env") }))
       const envWrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: joinFs(root, ".env.local"), content: "X=1\n" }))
       const gitGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { action: "grep", pattern: "core", path: joinFs(root, ".git") }))
@@ -215,6 +227,9 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
         assert.equal(modeAfterEdit, 0o755)
         assert.equal(stale.success, false)
         assert.match(stale.text ?? "", /stale_read/)
+        assert.equal(preservedStale.success, false)
+        assert.match(preservedStale.text ?? "", /stale_read/)
+        assert.equal(appDisk, "#!/bin/sh\necho THREE\n")
         assert.equal(envRead.success, false)
         assert.match(envRead.text ?? "", /protected/)
         assert.equal(envWrite.success, false)

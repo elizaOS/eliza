@@ -87,6 +87,7 @@ module node {
     readonly ino: number
     readonly size: number
     readonly mtimeMs: number
+    readonly ctimeMs: number
   }
 
   export async function statPathNode(target: string): Promise<FileStatInfo> {
@@ -99,9 +100,10 @@ module node {
         ino: info.ino,
         size: info.size,
         mtimeMs: info.mtimeMs,
+        ctimeMs: info.ctimeMs,
       }
     } catch {
-      return { exists: false, isFile: false, isDirectory: false, ino: 0, size: 0, mtimeMs: 0 }
+      return { exists: false, isFile: false, isDirectory: false, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0 }
     }
   }
 
@@ -479,7 +481,7 @@ export class SandboxService extends Service {
 }
 
 export function fileRevision(stat: FileStatInfo): string {
-  return `${stat.ino}:${stat.size}:${Math.trunc(stat.mtimeMs)}`
+  return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
 }
 
 interface TrackedFileEntry {
@@ -612,7 +614,7 @@ export class FileStateService extends Service {
     if (canReadFile(nextSession)) {
       nextSession = stepReadFile(nextSession)
     }
-    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
+    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 }, revision, nextSession)
   }
 
   deviceReadMatches(conversationId: string, devicePath: string, currentRevision: string): boolean {
@@ -632,7 +634,7 @@ export class FileStateService extends Service {
     } else {
       nextSession = stepReadFile(initialFileSession)
     }
-    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
+    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 }, revision, nextSession)
   }
 
   invalidate(conversationId: string, absPath: string): void {
