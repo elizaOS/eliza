@@ -145,17 +145,21 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
-The shell checks the composed makefiles and the consumer makefiles reached
-from the inherited launcher and prepared contribution. Consumer makefiles
-refer to the staged vendor overlay relative to the AOSP root. The staged
-listener also uses a file-relative `include`. A missing optional include
-contributes nothing. Consumer inheritance and literal
-`PRODUCT_PACKAGES += DeskClock` declarations are unconditional. An override
-of the required build settings refuses composition. If the contributing
-consumer makefiles do not declare DeskClock, composition adds it once.
-Composition refuses duplicate active
-DeskClock entries, including entries on the same line. A prepared
-contribution declares DeskClock in its inherited `product.mk`.
+The shell reads build-setting declarations in the makefiles it will stage,
+including every prepared contribution fragment, and in the consumer makefiles
+reached from the inherited launcher and contribution. The inspection includes
+conditional declarations. Composition refuses settings that differ from the
+required values.
+
+Only reachable consumer makefiles count toward the DeskClock requirement.
+Consumer paths refer to the staged vendor overlay relative to the AOSP root.
+The staged listener also uses a file-relative `include`. A missing optional
+include contributes nothing. Inheritance is unconditional and assignment names
+are literal. Reachable `PRODUCT_PACKAGES +=` declarations append literal module
+names. DeskClock is
+declared unconditionally and without a bitness suffix. A prepared contribution
+declares it in its inherited `product.mk`. Composition adds DeskClock if it is
+absent and refuses duplicate active entries, including entries on the same line.
 
 ```quint
 type KernelChoice = StockKernel | CustomKernel

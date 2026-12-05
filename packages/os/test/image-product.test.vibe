@@ -307,6 +307,8 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock:64\n" })
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
+    try writeTree(staged.output, { "clock.mk": "flavor := sample\nvendor_$(flavor)_label := Demo\n" })
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
     const qualifiedPackages = ["libbinder:32", "libbase:64", "android.hardware.graphics.allocator@4.0-service"]
     try writeTree(staged.output, { "clock.mk": `PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 ${qualifiedPackages.join(" ")} # DeskClock is already listed above\n` })
 
