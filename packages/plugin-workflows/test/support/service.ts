@@ -25,7 +25,7 @@ async function openDriverService(owner = workflowOwner("owner")): Promise<Opened
       clear: (key) => Effect.sync(() => { wakeups.delete(key); }),
       keys: Effect.sync(() => [...wakeups.keys()]),
     },
-    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    nextCron: (expression, after, timeZone, before) => computeNextCronRunAtMs(expression, after, timeZone, before) ?? undefined,
     processStartedAt: 0,
   };
   const service = await Effect.runPromise(openWorkflows(host));

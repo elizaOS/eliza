@@ -1,5 +1,6 @@
 // spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/conversation/planning.md, "A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort"
 import type { ActionParameterSchema } from "@elizaos/core"
+import { namedPressMatches } from "../../../../gen/agent__conversation__planning.ts"
 import { meets } from "../../../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { operationNeed, screenRequestRun, type ScreenRequest } from "../../../../gen/agent__deviceActions__operations.effect.vibe"
 import { chooseScreenControl, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl, type ScreenDescription } from "@elizaos/agent"
@@ -388,7 +389,8 @@ export function pressOwed(turn: DeviceTurn, tool: string): readonly ReadFirst[] 
     notRead: `I haven't pressed ${named}. Ask me again and I'll press it.`,
     reads: (params) => {
       const operation = params.operation
-      return typeof operation === "object" && operation !== null && "type" in operation && operation.type === "screen_press" && "label" in operation && operation.label === named
+      return typeof operation === "object" && operation !== null && "type" in operation && typeof operation.type === "string" &&
+        "label" in operation && typeof operation.label === "string" && namedPressMatches(named, operation.type, operation.label)
     },
   }]
 }

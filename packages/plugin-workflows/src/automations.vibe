@@ -13,6 +13,7 @@ export interface AutomationRow {
   readonly name: string
   readonly on: boolean
   readonly schedule: Schedule
+  readonly timeZone: string
   readonly revision: number
   readonly lastRan: number | "never" | "unknown"
 }
@@ -65,7 +66,7 @@ function promptRow(saved: SavedTrigger): AutomationRow {
   const schedule: Schedule = timing.kind === "cron" ? { kind: "cron", expression: timing.expression, timeZone: saved.timezone }
     : timing.kind === "once" ? { kind: "once", at: timing.at }
     : { kind: "event", name: timing.eventKind }
-  return { kind: "prompt", label: "scheduled prompt", id: saved.id, name: saved.displayName.trim() || "Prompt", on: saved.enabled, schedule, revision: saved.revision, lastRan: "unknown" }
+  return { kind: "prompt", label: "scheduled prompt", id: saved.id, name: saved.displayName.trim() || "Prompt", on: saved.enabled, schedule, timeZone: saved.timezone, revision: saved.revision, lastRan: "unknown" }
 }
 
 const waiting: readonly string[] = ["Scheduled", "Fired", "Acknowledged"]
@@ -77,7 +78,7 @@ function taskRow(task: ScheduledTaskView, ownerZone: string): AutomationRow {
     : { kind: "manual" }
   return {
     kind: "task", label: task.kind.endsWith(".reminder") ? "reminder" : "scheduled task", id: task.taskId,
-    name: task.promptInstructions.trim() || "Scheduled task", on: trigger.kind !== "manual" && waiting.includes(task.status), schedule, revision: task.revision,
+    name: task.promptInstructions.trim() || "Scheduled task", on: trigger.kind !== "manual" && waiting.includes(task.status), schedule, timeZone: ownerZone, revision: task.revision,
     lastRan: task.firedAt ?? "never",
   }
 }
@@ -185,12 +186,16 @@ export interface PromptEdit {
   readonly instructions?: string
 }
 
+export function normalizePromptCron(cron: string | undefined): string | undefined {
+  return cron?.trim().replace(/\s+/g, " ")
+}
+
 export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, change: PromptEdit): AutomationChange!! {
   const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was changed.`, version: "" })
   if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot change here; change it in Workflows.`)
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return refused("AUTOMATION_UNAVAILABLE", "Scheduled prompts are unavailable on this agent.")
-  const expression = change.cron?.trim().replace(/\s+/g, " ")
+  const expression = normalizePromptCron(change.cron)
   if (expression !== undefined && parseCronExpression(expression) === null) {
     return refused("AUTOMATION_SCHEDULE_INVALID", `“${change.cron ?? ""}” is not a five-field cron expression (minute hour day-of-month month day-of-week).`)
   }

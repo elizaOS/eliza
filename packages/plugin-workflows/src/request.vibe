@@ -25,10 +25,12 @@ module edge {
   }
 
   /** @throws {never} */
-  export function affirms(words: string): boolean {
+  export function confirmationAnswer(words: string): "none" | "yes" | "declined" {
     const said = spokenName(words).split(" ").filter((word) => word !== "")
-    return said.length > 0 && said.length <= 8 && /^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(said[0] ?? "")
-      && !said.some((word) => /^(?:no|not|dont|don|cancel|stop|wait|never)$/u.test(word))
+    const first = said[0] ?? ""
+    if (/^(?:no|not|dont|don|never)$/u.test(first) || (first === "do" && said[1] === "not")) return "declined"
+    if (!/^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(first)) return "none"
+    return said.length <= 8 && !said.some((word) => /^(?:no|not|dont|don|cancel|stop|wait|never)$/u.test(word)) ? "yes" : "declined"
   }
 
   /** @throws {never} */
@@ -81,9 +83,9 @@ module edge {
     return validZone(observed) ?? validZone(shown) ?? validZone(setting) ?? validZone(system) ?? "UTC"
   }
 }
-import { affirms, createdOn, firstValidZone, nameMatchTier, namedInWords, normalizeWorkflowName } from edge
+import { confirmationAnswer, createdOn, firstValidZone, nameMatchTier, namedInWords, normalizeWorkflowName } from edge
 
-export { affirms, namedInWords, normalizeWorkflowName }
+export { confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName }
 
 export type WorkflowView = {
   readonly id: string; readonly name: string; readonly description: string; readonly active: boolean; readonly versionId: string; readonly createdAt: string; readonly updatedAt: string
@@ -108,7 +110,7 @@ export effect function ownerWords(message: Memory): string!! {
   return bound === null ? "" : unwrapUserMessageText(bound ?? message)
 }
 
-export function searchWorkflows(workflows: readonly WorkflowView[], query: string): WorkflowView[] {
+export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
   const terms = query
     .toLowerCase()
     .split(/\s+/)

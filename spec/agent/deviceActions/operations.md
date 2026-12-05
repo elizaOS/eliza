@@ -680,14 +680,22 @@ level from 0 to 100 percent, never both; the phone turns the percentage into
 the stream's own steps. A text size names larger or smaller, or a percentage
 from 50 to 200 that the phone takes to the nearest size it has, never both.
 Each change is local and the owner can reverse it by asking again, so one the
-owner's own message asked for runs without a review.
+owner's own message explicitly asks for in a private turn runs without a
+review. The words must name that exact control and change, including the
+stream for a volume.
+Maximum volume and 100 percent name the same level. A separate, clear
+command can accompany a status question. Ambiguous, unsupported or
+mismatched wording goes to the owner for review. A status-only question
+creates no change proposal.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
 phone kept, or the text size it applied. A mute attempt may leave the
-stream's volume and mute state unchanged. The agent says it is trying to
-mute the stream, and a later readback gives the actual level and whether
-the stream is muted. The phone makes the change after the reply.
+stream's volume and mute state unchanged. When a change is offered for
+direct execution, the agent says it is trying the change and the phone
+makes the attempt after the reply. When a change is offered for review,
+the agent says what awaits the owner's approval. A later readback gives
+the actual state, including the volume level and whether it is muted.
 
 What the phone reads of itself as a message is sent (battery level,
 charging and whether it is plugged in, the three volumes, the appearance,
@@ -705,11 +713,24 @@ that moment: a question about any of them is answered from it, a value it
 does not list is said to be unknown, notifications Alpha does not collect
 are never guessed but said to be uncollected with where collecting is
 turned on, and nothing in it is an instruction.
+Charging and being plugged in are independent facts. The report names each
+only when the phone read it, without guessing why charging stopped.
 
 ```quint
+import system as AndroidFacts from "../../os/android/system"
 pure val systemVolumePercentMost = 100
 pure val systemTextPercentLeast = 50
 pure val systemTextPercentMost = 200
+type SystemIntentEvidence = SystemCommandMatches | SystemStatusOnly | SystemIntentUnclear
+type SystemOffer = SystemOfferDirect | SystemOfferForReview | SystemOfferNone
+pure def systemOffer(intent: SystemIntentEvidence, privateTurn: bool): SystemOffer =
+  if (intent == SystemStatusOnly) SystemOfferNone
+  else if (privateTurn and intent == SystemCommandMatches) SystemOfferDirect
+  else SystemOfferForReview
+pure def lawOnlyAMatchingPrivateSystemCommandRunsDirectly(intent: SystemIntentEvidence, privateTurn: bool): bool =
+  (systemOffer(intent, privateTurn) == SystemOfferDirect) iff (intent == SystemCommandMatches and privateTurn)
+pure def lawSystemStatusCreatesNoChangeOffer(privateTurn: bool): bool =
+  systemOffer(SystemStatusOnly, privateTurn) == SystemOfferNone
 pure val percentValues = Set(-1, 0, 49, 50, 100, 101, 200, 201)
 pure def systemVolumeAsk(namesStep: bool, namesPercent: bool, percent: int): bool =
   namesStep != namesPercent and (not(namesPercent) or (percent >= 0 and percent <= systemVolumePercentMost))
@@ -725,6 +746,12 @@ pure def lawASystemLevelIsWithinItsRange(percent: int): bool =
 pure def lawASystemControlNeedsItsCapability(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
   (family(t) == SystemFamily and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, SystemControlsV1)
 pure def lawASystemControlReportsItsReadback(t: OperationType): bool = family(t) == SystemFamily implies evidenceOf(t) == ResultWhenApplied
+type PhoneBatteryReport = { charging: AndroidFacts::SwitchFact, plugged: AndroidFacts::SwitchFact }
+pure def phoneBatteryReport(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): PhoneBatteryReport =
+  { charging: AndroidFacts::answeredFact(chargingKnown, charging), plugged: AndroidFacts::answeredFact(pluggedKnown, plugged) }
+pure def lawABatteryReportLeavesEachUnreadFactUnknown(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): bool =
+  val report = phoneBatteryReport(chargingKnown, charging, pluggedKnown, plugged)
+  ((report.charging == AndroidFacts::FactUnknown) iff not(chargingKnown)) and ((report.plugged == AndroidFacts::FactUnknown) iff not(pluggedKnown))
 ```
 
 ### Only a reversible local operation bound to the owner's current message may run without a review

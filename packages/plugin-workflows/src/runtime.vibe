@@ -252,7 +252,7 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
       },
       keys: map(scheduled(), (found) => found.flatMap((task) => taskKey(task) ?? [])),
     },
-    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    nextCron: (expression, after, timeZone, before) => computeNextCronRunAtMs(expression, after, timeZone, before) ?? undefined,
     processStartedAt: agentProcessStartedAtMs(),
   }
 }

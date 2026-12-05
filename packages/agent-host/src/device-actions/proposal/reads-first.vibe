@@ -1,4 +1,5 @@
 // spec/agent/conversation/planning.md, "A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort"
+import { phoneReadMatches } from "../../../gen/agent__conversation__planning.ts"
 import type { DeviceOperationType } from "@elizaos/agent"
 import type { ReadFirst } from "../../conversation/planning.vibe"
 import type { DeviceTurn } from "./family.vibe"
@@ -6,7 +7,6 @@ import { availableNow, offeredForms } from "./registry.vibe"
 
 interface PhoneRecord {
   readonly operation: DeviceOperationType
-  readonly alsoReads?: readonly DeviceOperationType[]
   readonly verbs: RegExp
   readonly nouns: RegExp
   readonly unless?: RegExp
@@ -20,7 +20,7 @@ const sendStatus = /(?:^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:did
 const toTheAgent = /\b(?:did|have|has|had)\s+you\b/i
 
 const records: readonly PhoneRecord[] = [
-  { operation: "messages_read_recent", alsoReads: ["sms_latest_sender"], verbs: /\b(?:texted|messaged)\b/i, nouns: /\b(?:texts?|sms|messages?)\b/i, what: "texts" },
+  { operation: "messages_read_recent", verbs: /\b(?:texted|messaged)\b/i, nouns: /\b(?:texts?|sms|messages?)\b/i, what: "texts" },
   { operation: "calls_read_recent", verbs: /\b(?:called|rang)\b/i, nouns: /\b(?:calls?)\b/i, unless: /\b(?:next|upcoming|scheduled|meetings?|zoom|calendar)\b/i, what: "calls" },
 ]
 
@@ -28,17 +28,17 @@ function asksAbout(request: string, { verbs, nouns, unless }: PhoneRecord): bool
   return asking.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
 }
 
-function operationType(params: Record<string, unknown>): unknown {
+function operationType(params: Record<string, unknown>): string {
   const operation = params.operation
-  return typeof operation === "object" && operation !== null && "type" in operation ? operation.type : undefined
+  return typeof operation === "object" && operation !== null && "type" in operation && typeof operation.type === "string" ? operation.type : ""
 }
 
 export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[] {
   const request = turn.ownerText.trim()
   const offered = offeredForms(turn.runtime, turn).filter((form) => availableNow(form, turn)).flatMap(({ types }) => types)
-  return records.filter((record) => offered.includes(record.operation) && asksAbout(request, record)).map(({ operation, alsoReads, what }) => ({
+  return records.filter((record) => offered.includes(record.operation) && asksAbout(request, record)).map(({ operation, what }) => ({
     note: `Note from the agent host, not the person: the person's latest message asks about the ${what} on their phone, and no read of them ran in this turn, so none of your last response was sent. An earlier answer or result may cover other ${what} or no longer hold: never answer this from it. Call ${tool} with ${operation} now, set for what this message asks, and reply only that you are checking.`,
     notRead: `I haven't read your ${what} for this yet. Ask me again and I'll check them.`,
-    reads: (params) => [operation, ...(alsoReads ?? [])].some((read) => read === operationType(params)),
+    reads: (params) => phoneReadMatches(operation, operationType(params)),
   }))
 }

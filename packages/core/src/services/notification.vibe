@@ -185,8 +185,7 @@ function recordAvailability(
 }
 
 function availabilityOf(runtime: NotificationServiceLifecycleRuntime): NotificationServiceAvailability {
-  const service = runtime.getService(ServiceType.NOTIFICATION)
-  if (service instanceof NotificationService) {
+  if (NotificationService.registered(runtime) !== null) {
     recoveryByRuntime.delete(runtime)
     return recordAvailability(runtime, "registered")
   }
@@ -847,6 +846,11 @@ export class NotificationService extends Service {
   capabilityDescription = "Creates, persists, and fans out user-facing notifications across every client surface"
 
   private readonly inbox: Inbox = newInbox(() => this.runtime)
+
+  static registered(runtime: Pick<NotificationServiceLifecycleRuntime, "getService">): NotificationService | null {
+    const service = runtime.getService(ServiceType.NOTIFICATION)
+    return service instanceof NotificationService ? service : null
+  }
 
   static observeCommitted(runtime: IAgentRuntime, observer: NotificationObserver): () => void {
     const observers = committedObservers.get(runtime) ?? new Set<NotificationObserver>()
