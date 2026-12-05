@@ -418,6 +418,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   }
   const planned = try service.routes(origin.place.coordinate, destination.place.coordinate, travelMode, offer.alternatives)
   const choice = typeof params.routeIndex === "number" && Number.isInteger(params.routeIndex) ? params.routeIndex : 1
+  if (choice < 1 || choice > planned.routes.length) return reply(false, `Route ${choice} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
   const chosen = planned.routes[choice - 1] ?? planned.routes[0]
   if (chosen === undefined) return reply(false, "No route is available between these places.", { code: "unsupported" })
   const alternatives: MapsCardRouteOption[] = planned.routes.map((option, index) => ({ distanceMeters: option.distanceMeters, durationSeconds: option.durationSeconds, recommended: index === 0 }))
