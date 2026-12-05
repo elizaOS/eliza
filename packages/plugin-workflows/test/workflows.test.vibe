@@ -638,7 +638,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
     ownerZone: true,
-    confirm: "Do you mean “Garden digest”? I left it unchanged. Say its name and I'll remove it.",
+    confirm: "Do you mean “Garden digest”? I left it unchanged. Please ask again with the workflow's full name and the change you want.",
     unsaid: [
       ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say its name and I'll remove it."],
       ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Twin”, to rename it to “Dawn”? I left it unchanged. Say its name and I'll rename it."],
