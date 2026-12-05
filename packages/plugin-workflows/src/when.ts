@@ -6,17 +6,14 @@ export type Schedule =
   | { readonly kind: "event"; readonly name: string }
   | { readonly kind: "manual" };
 
-export type NextCron = (expression: string, after: number, timeZone: string) => number | undefined;
+export type NextCron = (expression: string, after: number, timeZone: string, before?: number) => number | undefined;
 
 export interface DayOccurrences {
   readonly times: readonly number[];
   readonly more: boolean;
 }
 
-const dayMs = 86_400_000;
-const hourMs = 3_600_000;
 const keptOccurrences = 12;
-const scannedOccurrences = 400;
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
   try {
@@ -62,10 +59,10 @@ export function dayWords(day: string): string {
   return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day : day;
 }
 
-function following(nextCron: NextCron, expression: string, after: number, timeZone: string): number | undefined {
+function following(nextCron: NextCron, expression: string, after: number, timeZone: string, before = Number.POSITIVE_INFINITY): number | undefined {
   try {
-    const next = nextCron(expression, after, timeZone);
-    return next !== undefined && Number.isFinite(next) && next > after ? next : undefined;
+    const next = nextCron(expression, after, timeZone, before);
+    return next !== undefined && Number.isFinite(next) && next > after && next < before ? next : undefined;
   } catch {
     return undefined;
   }
@@ -81,24 +78,33 @@ export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCr
   }
 }
 
+function civilDayBounds(day: string, timeZone: string): { readonly start: number; readonly end: number } | undefined {
+  try {
+    const date = Temporal.PlainDate.from(day);
+    const start = date.toZonedDateTime(timeZone).epochMilliseconds;
+    const end = date.add({ days: 1 }).toZonedDateTime(timeZone).epochMilliseconds;
+    return start < end ? { start, end } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** @throws {never} */
 export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string, nextCron: NextCron): DayOccurrences {
   if (schedule.kind === "once") return { times: localDay(schedule.at, ownerZone) === day ? [schedule.at] : [], more: false };
   if (schedule.kind !== "cron") return { times: [], more: false };
-  const anchor = Date.parse(`${day}T00:00:00Z`);
-  if (!Number.isFinite(anchor)) return { times: [], more: false };
-  const end = anchor + dayMs + 15 * hourMs;
+  const bounds = civilDayBounds(day, ownerZone);
+  if (bounds === undefined) return { times: [], more: false };
+  const { start, end } = bounds;
   const times: number[] = [];
-  let cursor = anchor - 15 * hourMs;
-  for (let scanned = 0; scanned < scannedOccurrences; scanned++) {
-    const next = following(nextCron, schedule.expression, cursor, schedule.timeZone);
-    if (next === undefined || next > end) return { times, more: false };
-    cursor = next;
-    if (localDay(next, ownerZone) !== day) continue;
-    if (times.length === keptOccurrences) return { times, more: true };
+  let cursor = start - 1;
+  while (times.length < keptOccurrences) {
+    const next = following(nextCron, schedule.expression, cursor, schedule.timeZone, end);
+    if (next === undefined) return { times, more: false };
     times.push(next);
+    cursor = next;
   }
-  return { times, more: true };
+  return { times, more: following(nextCron, schedule.expression, cursor, schedule.timeZone, end) !== undefined };
 }
 
 /** @throws {never} */

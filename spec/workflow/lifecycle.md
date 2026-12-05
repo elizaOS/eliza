@@ -162,16 +162,23 @@ automation(s) are set aside and compared as names are above, is a whole
 word of what the owner said, or the owner answers yes to the agent's own
 question about exactly that one. When what the planner found is not named
 so, nothing changes: the agent asks whether the owner means it, by its
-name and, for a new instruction, with that instruction, says that a yes or
-its name does it, and keeps that question for the conversation it was
-asked in. A yes counts only for that one and that change, in that
-conversation, within ten minutes of the question, and only as the owner's
-whole answer: a yes that also says no, not, don't, cancel, stop, wait or
-never, or that runs past eight words, is not one. A done change forgets
-the question. Every other operation acts as the planner read it.
+name and with the proposed new name or instruction and schedule, if any.
+It says that a yes or its name does it, and keeps that question for the
+conversation it was asked in. A yes counts only for that exact change and
+the same kind, ID, name and revision, in that conversation, within ten
+minutes of the question, and only as the owner's whole answer: a yes that
+also says no, not, don't, cancel, stop, wait or never, or that runs past
+eight words, is not one. When the Workflow action receives a refusal, it
+forgets the question even if the reply names the workflow. A yes without
+a question changes nothing. An accepted yes is used once. Every other
+operation acts as the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
+pure def currentWorkflowConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held == proposed and askedAt <= now and now - askedAt <= 600000
+pure def lawAChangedWorkflowProposalNeedsItsOwnConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held != proposed implies not(currentWorkflowConfirmation(held, proposed, askedAt, now))
 pure def lawARemoveOrRenameActsOnlyOnWhatTheOwnerNamedOrConfirmed(ownerNamed: bool, answeredYes: bool): bool =
   ownerConfirmed(true, ownerNamed, answeredYes) iff (ownerNamed or answeredYes)
 pure def lawOtherOperationsActAsThePlannerRead(ownerNamed: bool, answeredYes: bool): bool = ownerConfirmed(false, ownerNamed, answeredYes)
@@ -240,18 +247,21 @@ triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
 The workflow action reads the other two through those modules' services
 and never restates their rules.
 
-A list names every current workflow, every prompt trigger, and each
-owner-visible scheduled task that still waits or repeats, each with its
-kind, whether it is on, and its schedule: its cron and zone or its one
-time, the times it runs on the day asked about, and its next run, and a
+A list reads current workflows, prompt triggers and owner-visible tasks
+that still wait or repeat. It shows up to the requested row limit, each
+with its kind, whether it is on, and its schedule: its cron and zone or its
+one time, the times it runs on the day asked about, and its next run, and a
 task also when it last ran or that it has not run yet; a time on the day
 is when a row is scheduled, never a claim that it ran. The day
 is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
 today. A row that is off has no times, a cron's times are found with the
-agent's own scheduler, at most twelve for a day, and the result ends by
-naming what is scheduled to run that day or saying that nothing is. A
-source that could not be read is named as unread, never as empty. The
-workflows context and the workflow status the agent reads on a turn name
+agent's own scheduler, at most twelve for a day. The day summary checks
+all matching rows even when the general list shows only a page. It shows
+up to the same limit of scheduled rows, reports how many scheduled rows
+it left out, and says when a row has more than twelve times. When no
+row is due, it says so only for the sources it read. An unread source is
+named as unread. The workflows context and the workflow status the agent
+reads on a turn name
 the prompts and tasks beside the workflows, at most twenty and without the
 reminders, which the reminders context holds, so the model never concludes
 from them that the list is empty while a prompt or a task is in it.
@@ -300,6 +310,23 @@ and delivery conversation, with the refusal reason when known and still
 off. An absent trigger is reported as gone. An unreadable or changed
 trigger leaves activation unconfirmed. A cron that is not five valid fields
 creates nothing. A create without a cron drafts a code workflow as before.
+
+### The day summary uses the full set of matching schedules and names unread sources
+
+The general list's page cannot decide whether there is work scheduled on a
+day. A due row from any readable source is included in the total even if
+it was outside that page. If there is no due row and a source was unread,
+the summary can only report on the sources it read.
+
+```quint
+type DaySummary = DueRows | NoDueRows | SomeSourcesUnread
+pure def daySummary(due: int, allSourcesRead: bool): DaySummary =
+  if (due > 0) DueRows else if (allSourcesRead) NoDueRows else SomeSourcesUnread
+pure def lawNoDueRowsRequiresAllSources(due: int, allSourcesRead: bool): bool =
+  daySummary(due, allSourcesRead) == NoDueRows implies allSourcesRead
+pure def lawAnyDueRowCounts(due: int, allSourcesRead: bool): bool =
+  (due > 0) implies daySummary(due, allSourcesRead) == DueRows
+```
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
