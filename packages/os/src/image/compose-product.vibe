@@ -719,9 +719,12 @@ effect function consumerMakefiles(output: string, checkout: string, d: ProductDe
       const edges = makefileEdges(line)
       if (conditional > 0 && edges.length > 0 || /^\$[({]/.test(line) && edges.length === 0 || /\$[({]\s*eval\b/.test(line) || /^(?:override\s+)?define\b/.test(line))
         throw new ProductInputUnreadable({ place, message: "Product makefile inheritance must be explicit and unconditional" })
-      if (/^(?:(?:override|export|undefine)\s+)*PRODUCT_PACKAGES\b/.test(line) &&
-          (!/^PRODUCT_PACKAGES[ \t]*\+=[\w. \t-]*$/.test(line) || conditional > 0 && clockLines(line) > 0))
-        throw new ProductInputUnreadable({ place, message: "Use unconditional PRODUCT_PACKAGES += with literal module names" })
+      if (/^(?:(?:override|export|undefine)\s+)*PRODUCT_PACKAGES\b/.test(line)) {
+        const modules = /^PRODUCT_PACKAGES[ \t]*\+=(.*)$/.exec(line)?.[1]?.split(/[ \t]+/).filter(Boolean)
+        if (modules === undefined || modules.some((module) => !/^[\w.@-]+(?::(?:32|64))?$/.test(module) || module.startsWith("DeskClock:")) ||
+            conditional > 0 && modules.includes("DeskClock"))
+          throw new ProductInputUnreadable({ place, message: "Use unconditional PRODUCT_PACKAGES += with literal module names and name DeskClock without a suffix" })
+      }
       const includeFrom = current
       for (const child of edges) current = try visit(child, current, includeFrom)
     }

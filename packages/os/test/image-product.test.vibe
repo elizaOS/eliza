@@ -305,7 +305,10 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromRelativeClock }), ["ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
     assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ClockNamedTwice"])
-    try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 # DeskClock is already listed above\n" })
+    try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock:64\n" })
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
+    const qualifiedPackages = ["libbinder:32", "libbase:64", "android.hardware.graphics.allocator@4.0-service"]
+    try writeTree(staged.output, { "clock.mk": `PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 ${qualifiedPackages.join(" ")} # DeskClock is already listed above\n` })
 
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("foreign-phone", { ...CUTTLEFISH, productName: "acme_stallion_phone" }) }), ["SourceNotAdmitted"])
     const stock = { "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk": "" }
@@ -335,7 +338,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: aliasedClock }), ["ClockNamedTwice"])
     assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: conditionalClock }), ["ProductInputUnreadable"])
     try composeProduct({ ...inheritedRequest, contribution: fromClock })
-    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(inherited.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock", "Camera2"])
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(inherited.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock", "Camera2", ...qualifiedPackages])
 
     const system = try stagedOverlay("image-product-system", "system")
     if (system === undefined) return
