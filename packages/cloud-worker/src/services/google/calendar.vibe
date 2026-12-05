@@ -14,6 +14,7 @@ import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vi
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
 import { knownScopes, useGrant } from "./grant-access.vibe"
+import { parseCalendarWindowBound } from "./calendar-time.vibe"
 
 type WriteKind = "create" | "change" | "delete"
 type WritePhase = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
@@ -487,7 +488,9 @@ effect function feedRoute(context: RouteContext) {
   const timeMin = context.query.get("timeMin") ?? ""
   const timeMax = context.query.get("timeMax") ?? ""
   const timeZone = context.query.get("timeZone") ?? "UTC"
-  if (!isoDateTime.test(timeMin) || !isoDateTime.test(timeMax) || !(Date.parse(timeMin) < Date.parse(timeMax)) || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
+  const earliest = parseCalendarWindowBound(timeMin, 9)
+  const latest = parseCalendarWindowBound(timeMax, 9)
+  if (earliest === undefined || latest === undefined || earliest >= latest || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
   const events: Array<Card> = []
