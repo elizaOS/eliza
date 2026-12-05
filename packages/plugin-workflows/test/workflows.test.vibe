@@ -792,7 +792,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       },
     },
   }
-  const owner = stringToUuid("workflow-chat-owner")
+  const owner = try Effect.try(() => stringToUuid("workflow-chat-owner"))
   const runtime = {
     getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
     getCache: agent.runtime.getCache.bind(agent.runtime),
