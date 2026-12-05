@@ -891,7 +891,7 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
     getCache: async (key: string) => cache.get(key),
     setCache: async (key: string, value: unknown) => { cache.set(key, value); return true },
     deleteCache: async (key: string) => cache.delete(key),
-    getSetting: (name: string) => name === "TIMEZONE" ? "America/New_York" : undefined,
+    getSetting: (name: string) => name === "ELIZA_ADMIN_ENTITY_ID" ? "owner-1" : name === "TIMEZONE" ? "America/New_York" : undefined,
     getService: () => null,
     useModel: async (_model: unknown, params: { readonly prompt: string }) => { prompts.push(params.prompt); return JSON.stringify(answers.shift() ?? {}) },
   } as unknown as IAgentRuntime
@@ -932,7 +932,7 @@ function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number
 
 const isoDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/New_York" })
 
-it.effect('The model reads a trip, a return and the owner\'s own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")', effect () => {
+it.effect(`The model reads a trip, a return and the owner's own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")`, effect () => {
   const owner = ownerTurnRuntime()
   const seen = ports()
   const evaluators = personalAssistantPlugin.evaluators
@@ -941,7 +941,8 @@ it.effect('The model reads a trip, a return and the owner\'s own zone from the m
     owner.answers.push({ PERSONAL_ASSISTANT_OWNER_TRAVEL: travel, PERSONAL_ASSISTANT_OWNER_TIMEZONE: zone })
     const run = try runEvaluators({ runtime: owner.runtime, message: heard(id, text), state, options: {}, evaluators, postTurn: false })
     const facts = try tryPromise(() => onAgent(owner.runtime, ownerFacts()))
-    return { invalid: run.errors.filter(({ error }) => error.includes("missing or invalid")).map(({ evaluatorName }) => evaluatorName), facts }
+    const receipts = run.results.flatMap((result) => result.effectReceipts ?? []).length
+    return { invalid: run.errors.filter(({ error }) => error.includes("missing or invalid")).map(({ evaluatorName }) => evaluatorName), facts, receipts }
   }
   const today = isoDay(Date.now())
   const inThreeDays = isoDay(Date.now() + 3 * 86_400_000)
@@ -952,16 +953,24 @@ it.effect('The model reads a trip, a return and the owner\'s own zone from the m
     const unread = try said("t3", "I'm out for a while", { signal: "maybe", until: "" }, { zone: 5 })
     const zone = try said("t4", "my timezone is pacific time", { signal: "none", until: "" }, { zone: "America/Los_Angeles" })
     const unknownZone = try said("t5", "my time zone is whatever the laptop says", { signal: "none", until: "" }, { zone: "whatever the laptop says" })
+    const wrongShape = try said("t7", "I'm away and using Central time", { signal: " AWAY ", until: inThreeDays }, { zone: "America/Chicago", extra: "unexpected" })
+    const beforeGuest = owner.prompts.length
+    const guest = try runEvaluators({ runtime: owner.runtime, message: { ...heard("guest-turn", "I moved to Central time"), entityId: "guest-1" as UUID }, state, options: {}, evaluators, postTurn: false })
+    const guestPrompted = owner.prompts.length !== beforeGuest
     const back = try said("t6", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
     const tripDay = (facts: typeof away.facts) => facts.travel === undefined || facts.travel.endAt === 0 ? undefined : isoDay(facts.travel.endAt)
     try equal({
       prompt: [asked.includes(JSON.stringify("I'm traveling until Friday")), asked.includes(`${today} (today)`), asked.includes(`is ${inThreeDays};`), asked.includes("someone else's trip")],
       away: tripDay(away.facts), someoneElse: tripDay(someoneElse.facts), unread: [unread.invalid, tripDay(unread.facts), unread.facts.zone],
-      zone: zone.facts.zone, unknownZone: unknownZone.facts.zone, back: [tripDay(back.facts), back.facts.travel?.endAt],
+      zone: [zone.facts.zone, zone.receipts], unknownZone: [unknownZone.facts.zone, unknownZone.receipts],
+      wrongShape: [wrongShape.invalid, tripDay(wrongShape.facts), wrongShape.facts.zone, wrongShape.receipts],
+      guest: [guest.activeEvaluators, guest.results, guestPrompted], back: [tripDay(back.facts), back.facts.travel?.endAt],
     }, {
       prompt: [true, true, true, true],
       away: inThreeDays, someoneElse: inThreeDays, unread: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, ""],
-      zone: "America/Los_Angeles", unknownZone: "America/Los_Angeles", back: [undefined, 0],
+      zone: ["America/Los_Angeles", 1], unknownZone: ["America/Los_Angeles", 0],
+      wrongShape: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, "America/Los_Angeles", 0],
+      guest: [[], [], false], back: [undefined, 0],
     })
   }
 })

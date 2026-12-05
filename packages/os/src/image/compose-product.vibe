@@ -306,7 +306,7 @@ const MIME = /^vnd\.android\.cursor\.dir\/vnd\.[a-z0-9][a-z0-9_.-]*$/
 const HEX64 = /^[0-9a-f]{64}$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
-const REVIEWED_UPDATER_SHA256 = "eb9cf0e4b78373a57c9171bbf3c1085f7ebbab32e017c51062d6c1554717cf72"
+const REVIEWED_UPDATER_SHA256 = "366cdbfc8e15f684aed60aec23cccbf67e4bd6f73c28306b66e7ef5a1a2bce1d"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
 const CUTTLEFISH_PRODUCT = "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk"
