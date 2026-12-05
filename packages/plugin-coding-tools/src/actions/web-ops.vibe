@@ -305,7 +305,7 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   } else if (mime.includes("html")) {
     rendered = htmlToReadableText(fetched.text)
   }
-  const bounded = truncateHeadWithFooter(rendered, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const bounded = truncateHeadWithFooter(rendered)
   const data: ProviderDataRecord = {
     url: fetched.url,
     status: fetched.status,

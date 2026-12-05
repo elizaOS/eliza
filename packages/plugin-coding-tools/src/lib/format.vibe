@@ -124,15 +124,11 @@ export function truncateHead(
   return truncateWindow(input, "head", maxLines, maxBytes)
 }
 
-export function truncateHeadWithFooter(
-  input: string,
-  maxLines = DEFAULT_OUTPUT_MAX_LINES,
-  maxBytes = DEFAULT_OUTPUT_MAX_BYTES,
-): TruncationResult {
-  const bounded = truncateHead(input, maxLines, maxBytes)
+export function truncateHeadWithFooter(input: string): TruncationResult {
+  const bounded = truncateHead(input)
   if (!bounded.truncated) return bounded
   const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
-  const reserved = truncateHead(input, Math.max(1, maxLines - 1), Math.max(64, maxBytes - footerReserve))
+  const reserved = truncateHead(input, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footerReserve)
   const text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
   return { ...reserved, text }
 }
