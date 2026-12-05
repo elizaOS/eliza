@@ -2075,14 +2075,17 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
 })
 
 // spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
-it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsis outside an email span (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
+it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsis outside an email span and non-ASCII address letters inside it (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
   const emailsIn = (text: string) => detectPii(text).filter((m) => m.kind === "email").map((m) => m.value)
   const urlText = "Visit https://alice@example.com/profile for details"
   const mailbox = "/billing//west@example.test"
   const message = `Please email ${mailbox}.`
   const ellipsisText = "Reach out...alice@example.com"
+  const idnText = "Write to user@münchen.de, josé@example.com, ivan@почта.рф or user@उदाहरण.भारत; メールはuser@example.comです"
+  const idnMessage = "Please email josé@münchen.de."
   const session = new SecretSwapSession()
   const swapped = try Effect.try(() => session.substituteText(message))
+  const idnSwapped = try Effect.try(() => session.substituteText(idnMessage))
   assert.deepStrictEqual({
     url: emailsIn(urlText),
     urlRedacted: redactBasicEmails(urlText),
@@ -2090,6 +2093,10 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
     substituted: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
     restored: try Effect.try(() => session.restoreText(swapped)),
     ellipsis: emailsIn(ellipsisText),
+    idn: emailsIn(idnText),
+    idnRedacted: redactBasicEmails(idnText),
+    idnSubstituted: idnSwapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
+    idnRestored: try Effect.try(() => session.restoreText(idnSwapped)),
   }, {
     url: ["alice@example.com"],
     urlRedacted: "Visit https://[EMAIL]/profile for details",
@@ -2097,28 +2104,10 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
     substituted: "Please email [reference].",
     restored: message,
     ellipsis: ["alice@example.com"],
-  })
-})
-
-// spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
-it.effect('detectPii and SecretSwapSession cover an email address with non-ASCII letters (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
-  const emailsIn = (text: string) => detectPii(text).filter((m) => m.kind === "email").map((m) => m.value)
-  const text = "Write to user@münchen.de, josé@example.com, ivan@почта.рф or user@उदाहरण.भारत; ASCII mail@example.com stays the same."
-  const message = "Please email josé@münchen.de."
-  const session = new SecretSwapSession()
-  const swapped = try Effect.try(() => session.substituteText(message))
-  assert.deepStrictEqual({
-    found: emailsIn(text),
-    redacted: redactBasicEmails(text),
-    substituted: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
-    restored: try Effect.try(() => session.restoreText(swapped)),
-    gluedToUnspacedScript: redactBasicEmails("メールはuser@example.comです"),
-  }, {
-    found: ["user@münchen.de", "josé@example.com", "ivan@почта.рф", "user@उदाहरण.भारत", "mail@example.com"],
-    redacted: "Write to [EMAIL], [EMAIL], [EMAIL] or [EMAIL]; ASCII [EMAIL] stays the same.",
-    substituted: "Please email [reference].",
-    restored: message,
-    gluedToUnspacedScript: "メールは[EMAIL]です",
+    idn: ["user@münchen.de", "josé@example.com", "ivan@почта.рф", "user@उदाहरण.भारत", "user@example.com"],
+    idnRedacted: "Write to [EMAIL], [EMAIL], [EMAIL] or [EMAIL]; メールは[EMAIL]です",
+    idnSubstituted: "Please email [reference].",
+    idnRestored: idnMessage,
   })
 })
 
