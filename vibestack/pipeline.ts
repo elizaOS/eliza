@@ -980,8 +980,8 @@ async function checkLocked(root: string, accept: false | "frozen" | "reviews" | 
             }, mode, root)))
             .finally(() => explored?.());
         if (explorePromise) running.push(explorePromise.catch(() => {}));
-        if (config.stages.tests === "skip" || process.env.VIBESTACK_CI_SKIP_TESTS === "1") {
-          skip("tests", config.stages.tests === "skip" ? "disabled by vibestack config" : "verified in dedicated CI test jobs");
+        if (config.stages.tests === "skip") {
+          skip("tests", "disabled by vibestack config");
         } else {
           const tested = observe?.("tests");
           const testsRemembered = new Set<string>();
