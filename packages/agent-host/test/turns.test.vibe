@@ -1101,7 +1101,7 @@ it.live(`An allowed action runs as a tool whatever the message, its result groun
     repeatedRecord: ['Here is {"name":"Ada"}. Let me check.{"name":"Ada"}', 1],
     cuedAfterWork: [
       "It is 25.", 3, "auto",
-      "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. The tool results above are what this turn did. Answer the person's latest message now from them, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what happens next.",
+      "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. The tool results above are what this turn did. Answer the person's latest message now from them, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what a step they prepared does next.",
     ],
     labels: { text: undefined, voice: { kind: "CALCULATE", validatedCard: false } },
   }))
@@ -1148,8 +1148,8 @@ it.live(`A tool call the model wrote as text is read as the call on Qwen, and is
 
   const callNote = "Note from the agent host, not the person: your last response wrote a tool call as text. Text never runs as a tool, so nothing ran, and the person did not see it. Make the call with one of the offered tools, or answer the person in words."
   const noTool = "Note from the agent host, not the person: your last response called no tool and gave the person no answer, so none of it was sent. If the person's latest message is a question you can answer from what you already know, answer it now, in your own words. Otherwise do the work now by calling an offered tool, or, if no offered tool can do it, tell the person plainly, in your own words, that you can't."
-  const fromWork = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. The tool results above are what this turn did. Answer the person's latest message now from them, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what happens next."
-  const nothingRan = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. No action ran in this turn: nothing was saved, sent or changed, so do not say that anything was. Answer the person's latest message now with what this turn holds, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what happens next."
+  const fromWork = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. The tool results above are what this turn did. Answer the person's latest message now from them, in your own words. Begin it with [answer]: text after the tool results is your reply, even when it tells what a step they prepared does next."
+  const nothingRan = "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. No action ran in this turn: nothing was saved, sent or changed, so do not say that anything was. Answer the person's latest message now with what this turn holds, in your own words."
   try Effect.try(() => assert.deepStrictEqual({ read, unoffered, reasked, twice, nothing, ranFirst, refused: [refused.text.startsWith("I couldn't work that out."), refusedAsked] }, {
     read: { text: "It is 4.", actions: ["CALCULATE"], calls: 2, asked: read.asked },
     unoffered: { text: "I can't open Maps from here.", actions: [], calls: 2, asked: callNote },
