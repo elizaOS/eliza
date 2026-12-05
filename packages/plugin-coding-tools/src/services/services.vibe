@@ -1045,7 +1045,7 @@ export class BackgroundShellService extends Service {
               cwd: session.cwd,
               exitCode: code ?? -1,
               timestamp: session.endedAt,
-              stdoutPreview: session.stdoutBuf.slice(0, 200),
+              stdoutPreview: redactShellText(this.runtime, session.stdoutBuf).slice(0, 200),
             })
           }
         },
