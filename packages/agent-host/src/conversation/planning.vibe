@@ -722,7 +722,7 @@ function recordedParams(action: Action | undefined, params: Record<string, unkno
   return changed ? Object.fromEntries(entries) : params
 }
 
-function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: ReadonlyMap<string, string>) {
+function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>) {
   const { runtime, message, state, roles, signal } = input
   const turnContext = readTurnContext(message)
   const hasOwnerWords = Boolean(message.content.text?.trim())
@@ -787,7 +787,7 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
       await input.onSteps?.(shown)
       if (!coaching) {
         await input.onStepResult?.(result)
-        steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
+        steps.push({ action: item.call.name, cue: cues.get(item.call) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
         if (outcomes.some(({ outcome }) => outcome === "Failed" || outcome === "Rejected")) failedStep = steps.length
       }
     }
@@ -834,7 +834,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let askedBeforeWork = false
   let askedAfterWork = false
   let askingPromise: string | undefined
-  const cueByCall = new Map<string, string>()
+  const cueByCall = new WeakMap<ToolCall, string>()
   const runTools = plannedToolRunner(input, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   plan: while (true) {
@@ -945,8 +945,11 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       continue plan
     }
     const reply = dispositions.find(({ name }) => name === "REPLY")
-    const { cue: writtenCue, calls: work, cues: writtenCues } = cueOf(answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name)))
-    work.forEach(({ id }, index) => cueByCall.set(id, writtenCues[index] ?? ""))
+    const { calls: work, cues: writtenCues } = cueOf(answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name)))
+    work.forEach((call, index) => {
+      const cue = writtenCues[index]
+      if (cue !== undefined) cueByCall.set(call, cue)
+    })
     const unwritten = writtenCallFree(answered.text)
     if (writtenMarkupOf(unwritten.markup, answered.toolCalls.length, markupAsked, maxPlanSteps - taken) === "AskForTheCall") {
       markupAsked = true
@@ -969,14 +972,16 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       cutOff = await runTools(work, taken, async (call, label) => {
         if (!canAcknowledge || steps.length > 0) return
         canAcknowledge = false
-        const designated = writtenCue === undefined && !answered.text.trim()
-          ? `[promise] I'll ${actionIntent(isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name, label)}.`
-          : writtenCue ?? ""
-        const { declared, text } = declaredOf(designated)
-        const draft = draftOf(text, work.length, offeredNames, false, declared, input.hostNotes)
-        if (!spokenFrom("CueField", draft, work.length, steps.length, declared)) return
-        const cue = withoutWrittenCalls(text.trim())
-        if (cueDelivered(draft, work.length, steps.length, (await input.onPlanningAcknowledgment?.(cue)) === true)) batch.content = cue
+        const spokenCue = (written: string) => {
+          const { declared, text } = declaredOf(written)
+          const draft = draftOf(text, work.length, offeredNames, false, declared, input.hostNotes)
+          return spokenFrom("CueField", draft, work.length, steps.length, declared) ? withoutWrittenCalls(text.trim()) : undefined
+        }
+        const own = cueByCall.get(call)
+        const cue = own !== undefined ? spokenCue(own)
+          : !answered.text.trim() && writtenCues.every((written) => written === undefined || spokenCue(written) !== undefined)
+            ? `I'll ${actionIntent(isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name, label)}.` : undefined
+        if (cue !== undefined && cueDelivered("Cue", work.length, steps.length, (await input.onPlanningAcknowledgment?.(cue)) === true)) batch.content = cue
       })
       if (typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content) })
     }

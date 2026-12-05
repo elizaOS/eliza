@@ -1223,8 +1223,10 @@ An explicit empty cue asks for silence. A missing field in a response with
 no accompanying prose falls back to an intent naming only a registered app
 label, a tool discovery, or work in general. An explicit request for quiet
 also suppresses this fallback. The model supplies its own cue through
-the first non-empty `cue` among the first response's tool calls, in call
-order (the rule asks for it on the first call). The rule asks the model to
+the first admitted call’s own `cue`. A cue attached to a refused sibling
+never announces different work. If the admitted call omitted its field, the
+host can supply its own intent when no sibling asked for silence or supplied
+invalid prose. The rule asks the model to
 tag it `[promise]` there too, and the tag is the model's own word that the
 text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken

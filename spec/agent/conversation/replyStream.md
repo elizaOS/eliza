@@ -142,10 +142,8 @@ pure def writeNext(left: bool, s: ReplyStream): StreamStep = {
 }
 pure def written(out: List[Effect]): List[Frame] = out.foldl(List(), (acc, e) => match e { | Write(w) => acc.append(w.frame) | AbortTurn => acc })
 pure def canFrameFlushed(s: ReplyStream): bool = s.inFlight
-pure def successfulFinish(p: Phase): bool = match p {
-  | Finishing(x) => match x.end { | Done(d) => d.failure == "" | Errored(_) => false }
-  | _ => false
-}
+pure def successfulEnd(e: Ending): bool = match e { | Done(d) => d.failure == "" | Errored(_) => false }
+pure def successfulFinish(p: Phase): bool = match p { | Finishing(x) => successfulEnd(x.end) | _ => false }
 pure def frameFlushed(s: ReplyStream): StreamStep =
   if (successfulFinish(s.phase) and ackWaiting(s.ack))
     { state: { ...s, ack: AckSent, inFlight: true }, out: List(Write({ frame: ackFrame(s.ack) })) }

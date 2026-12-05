@@ -15,15 +15,31 @@ export interface ReplyStreamHooks {
   readonly onReady?: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
 }
 
-/** A short intent based only on a registered action and its public activity label. */
+/** A short intent from the registered action and its public activity label, without reading its arguments. */
 export function actionIntent(name: string, label: string): string {
+  const app = label.startsWith("Using ") ? label.slice(6) : undefined
   switch (name) {
-    case "VIEWS": return "check the view"
+    case "VIEWS": return app === undefined ? "check the view" : `open ${app}`
     case "PROPOSE_DEVICE_ACTION": return "prepare the phone action"
     case "DECIDE_PENDING_REVIEW": return "check the pending review"
     case "DISCOVER_ACTIONS": return "check which actions I can use"
-    default: return label.startsWith("Using ") ? `work in ${label.slice(6)}` : "work on that"
+    case "INBOX_COMPOSE_EMAIL": return "prepare the email draft"
+    case "SLACK_SEND_MESSAGE":
+    case "TELEGRAM_SEND_MESSAGE": return app === undefined ? "prepare the message" : `prepare the message in ${app}`
+    case "NOTES_CREATE": return "create the note"
+    case "NOTES_UPDATE": return "update the note"
+    case "NOTES_DELETE": return "work on that deletion"
+    case "NOTES_MOVE": return "move the note"
+    case "NOTES_RESTORE": return "restore the note"
+    case "MAPS_ROUTE": return "look up the route"
+    case "MAPS_PLACE": return "look up the place"
+    case "WEB_SEARCH": return "search the web"
   }
+  if (app === undefined) return "work on that"
+  const words = name.split("_")
+  if (words.includes("SEARCH")) return `search ${app}`
+  if (words.some((word) => word === "LIST" || word === "GET" || word === "READ")) return `check ${app}`
+  return `work in ${app}`
 }
 
 /** Spoken handoff when settled work is followed by an admitted step. An action may supply its own registered intent. */
@@ -33,7 +49,7 @@ export function stepNarration(steps: readonly ShownStep[], intent?: string): str
   if (next?.status !== "running" || previous === undefined || steps.slice(0, -1).some((step) => step.status === "running")) return undefined
   const outcome = previous.status === "not_done" ? "That step didn’t finish."
     : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
-    : "I’ve finished that step."
+    : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
   return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
 }
 

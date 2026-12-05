@@ -18,21 +18,19 @@ export function withCue(tool: ToolDefinition): ToolDefinition {
   return { ...tool, parameters: { ...parameters, properties: { [cueField]: cueSchema, ...parameters.properties }, required: [cueField, ...parameters.required ?? []] } }
 }
 
-export function cueOf(calls: readonly ToolCall[]): { readonly cue: string | undefined; readonly calls: ToolCall[]; readonly cues: string[] } {
-  const cues: string[] = []
-  let supplied = false
+export function cueOf(calls: readonly ToolCall[]): { readonly calls: ToolCall[]; readonly cues: (string | undefined)[] } {
+  const cues: (string | undefined)[] = []
   const bare = calls.map((call) => {
     const args = fieldsOf(call.arguments)
     if (args === undefined || !Object.hasOwn(args, cueField)) {
-      cues.push("")
+      cues.push(undefined)
       return call
     }
-    supplied = true
     const { [cueField]: written, ...rest } = args
     cues.push(typeof written === "string" ? written.trim() : "")
     return { ...call, arguments: rest as Exclude<ToolCall["arguments"], string> }
   })
-  return { cue: supplied ? cues.find((written) => written !== "") ?? "" : undefined, calls: bare, cues }
+  return { calls: bare, cues }
 }
 
 const callKeys = new Set(["action", "tool", "type", "name"])

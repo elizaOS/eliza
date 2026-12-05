@@ -403,6 +403,10 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const cutBeforeTheEnd = try turn("What is on my agenda today?")
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me look.", agenda), { name: "REPLY", arguments: { text: "Nothing booked." } }, { name: "IGNORE", arguments: {} }), toolCalls("", cued("One sec.", agenda)), text("Nothing booked.")))
   const twoDecisions = try turn("What is on my agenda tomorrow?")
+  try Effect.sync(() => cloud.script(toolCalls("", cued("I'll prepare the share.", { name: "AGENDA_SHARE", arguments: {} }), cued("I'll check the agenda.", agenda)), text("Nothing booked.")))
+  const reviewedOnly = try read(try streamed(agent, id, { metadata: { reviewedEmail: { from: "owner@example.com", to: [], subject: "Agenda", bodyText: "Trip details." } } }), 0)
+  try Effect.try(() => assert.deepStrictEqual(reviewedOnly.seen.filter((frame) => frame.startsWith("tool:") || frame.startsWith("acknowledgment:")), ["acknowledgment:I'll check the agenda.", "tool:AGENDA_READ:Using Agenda"]))
+
   try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Maps is open.")))
   const navigationOnly = try turn("Open Maps.")
   try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Opened your calendar.")))
@@ -452,9 +456,9 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const besideChoice = summary((try read(try streamed(agent, id, { text: "Read and share my agenda" }), 0)).outcome)
 
   const done = (reply: string) => ({ kind: "Done", text: reply, failureKind: undefined, keyed: true })
-  const shared = (label: string) => ({ done: done("Shown."), asked: 2, acknowledgments: [], tools: [`tool:PLANNER_SHOW:${label}`], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true })
+  const shared = (label: string) => ({ done: done("Shown."), asked: 2, acknowledgments: ["acknowledgment:I'll work on that."], tools: [`tool:PLANNER_SHOW:${label}`], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true })
   const direct = {
-    done: done("Nothing booked."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"],
+    done: done("Nothing booked."), asked: 2, acknowledgments: ["acknowledgment:I'll check Agenda."], tools: ["tool:AGENDA_READ:Using Agenda"],
     acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
   }
   try Effect.try(() => assert.deepStrictEqual({
@@ -496,10 +500,10 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     sharedBothNamedInWords: shared("Working"),
     sharedUnnamed: shared("Working"),
     coached: {
-      done: done("Your dentist visit is Thursday."), asked: 3, acknowledgments: [], tools: ["tool:AGENDA_FIND:Using Agenda", "tool:AGENDA_FIND:Using Agenda"],
+      done: done("Your dentist visit is Thursday."), asked: 3, acknowledgments: ["acknowledgment:I'll work in Agenda."], tools: ["tool:AGENDA_FIND:Using Agenda", "tool:AGENDA_FIND:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
     },
-    directStopped: { acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"] },
+    directStopped: { acknowledgments: ["acknowledgment:I'll check Agenda."], tools: ["tool:AGENDA_READ:Using Agenda"] },
     openAsPart: {
       done: done("The nearest coffee is on Main Street."), asked: 2, acknowledgments: ["acknowledgment:Let me open Maps."], tools: ["tool:AGENDA_READ:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
@@ -516,7 +520,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     calendarOnly: { done: done("Opened your calendar."), asked: 2, acknowledgments: ["acknowledgment:Sure."], tools: ["tool:AGENDA_READ:Using Agenda"], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true },
     directFast: direct,
     directSlow: direct,
-    directQuiet: direct,
+    directQuiet: { ...direct, acknowledgments: [] },
     modelQuiet: {
       done: done("Friday is open."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
@@ -668,7 +672,7 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const quiet = try turn("Check my availability without a cue", true)
   try Effect.sync(() => cloud.script(toolCalls("Your agenda is open.", agenda), text("Your agenda is open.")))
   const notACue = try turn("Open my agenda", true)
-  try Effect.sync(() => cloud.script(toolCalls("", agenda), toolCalls("", cued("Let me check.", agenda)), text("Nothing booked.")))
+  try Effect.sync(() => cloud.script(toolCalls("", { ...agenda, arguments: { cue: "" } }), toolCalls("", cued("Let me check.", agenda)), text("Nothing booked.")))
   const laterStep = try turn("What is on my agenda this week?", true)
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked on Sunday.")))
   const refusedFrom = cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
