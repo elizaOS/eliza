@@ -18,7 +18,7 @@ export function findBasicEmailSpans(
     if (at === -1) break
 
     let start = at
-    while (start > 0 && isEmailAtomChar(text.charCodeAt(start - 1))) {
+    while (start > 0 && isAddressChar(text.charCodeAt(start - 1), isEmailAtomChar)) {
       if (start >= 3 && text.startsWith("...", start - 3)) break
       start -= 1
     }
@@ -26,7 +26,7 @@ export function findBasicEmailSpans(
     while (start < at && text.charCodeAt(start) === 46) start += 1
 
     let end = at + 1
-    while (end < text.length && isDomainChar(text.charCodeAt(end))) end += 1
+    while (end < text.length && isAddressChar(text.charCodeAt(end), isDomainChar)) end += 1
     while (end > at + 1) {
       const last = text.charCodeAt(end - 1)
       if (last !== 45 && last !== 46) break
@@ -91,6 +91,20 @@ function containsAsciiWhitespace(value: string): boolean {
     }
   }
   return false
+}
+
+// A letter, mark or digit outside ASCII belongs to an internationalized
+// address (RFC 6531 local part, IDN domain label). Scripts whose words or
+// particles join an address without a space are left out: there the address
+// cannot be told apart from the prose around it, and a span that takes in
+// that prose would restore as an invalid send target.
+const UNSPACED_SCRIPT = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u
+const NON_ASCII_ADDRESS_CHAR = /[\p{L}\p{M}\p{Nd}]/u
+
+function isAddressChar(code: number, isAsciiChar: (code: number) => boolean): boolean {
+  if (code < 128) return isAsciiChar(code)
+  const char = String.fromCharCode(code)
+  return NON_ASCII_ADDRESS_CHAR.test(char) && !UNSPACED_SCRIPT.test(char)
 }
 
 function isEmailAtomChar(code: number): boolean {
