@@ -290,6 +290,7 @@ function afterEnv(args: readonly string[]): readonly string[] {
 function programScript(argv: readonly string[]): string | null {
   const name = argv[0]?.split("/").at(-1);
   if (name === "env") return programScript(afterEnv(argv.slice(1)));
+  if (name === "npm") return pnpmScript(argv.slice(1)).name;
   return SHIMMED.some((tool) => tool === name) ? scriptOf(name as Tool, argv.slice(1)) : name ?? null;
 }
 

@@ -38,6 +38,8 @@ export type ProviderConfig =
   | {
     kind: "boat";
     idleMinutes?: number;
+    /** Hours a vibestack sandbox may stay stopped before gc deletes it; the next command makes a new one from the image. */
+    deleteStoppedAfterHours?: number;
     maxType?: BoatType;
     templates?: Record<string, string | ImageFacts>;
     templateFacts?: Record<string, ImageFacts>;

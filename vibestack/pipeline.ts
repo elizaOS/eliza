@@ -1315,6 +1315,8 @@ const COMMANDS = [
   ["tests", "[<directory>]", "generate tests from a package's declared contracts"],
   ["stories", "gen [--watch] [--check]", "generate component stories"],
   ["tokens", "build|check|apply", "build, check or change design tokens"],
+  ["emulate", "audit|status|capture|verify [options]", "audit external services, inspect emulator verification status, capture real API shapes, or verify emulator parity"],
+  ["qa", "plan|run|record|status|clean [options]", "plan and run cached, change-scoped story-driven QA over spec/**/*.md stories"],
   ["tasks", "[<task>…]", "run the workspace's tasks through Turborepo and its cache"],
   ["worktrees", "[--json] | add <name> --purpose <text> [--base <ref>] | note <path> <purpose> | hook uninstall", "list this repository's worktrees with their class, size and purpose, add one, record why it exists, or remove the hooks that register them"],
   ["clean", "[--json] [--apply] [--idle] [--orphans] [--machine] [--days <n>]", "show what stale worktrees and agent leftovers take; --apply removes them"],
@@ -1674,7 +1676,7 @@ function parseUpgradeArgs(args: string[]): { version?: string; dryRun: boolean; 
 export async function main(argv = process.argv.slice(2)) {
   let root = process.cwd();
   let [command, ...args] = argv;
-  if (command && !["tasks", "create", "stories", "tokens"].includes(command)) {
+  if (command && !["tasks", "create", "stories", "tokens", "emulate", "qa"].includes(command)) {
     const sep = args.indexOf("--");
     if (sep >= 0) args.splice(sep, 1);
   }
@@ -1804,6 +1806,10 @@ export async function main(argv = process.argv.slice(2)) {
       // Each is a command line of its own, reading its arguments after its name (stories/cli.ts, design/cli.ts).
       process.argv.splice(2, 1);
       await (command === "stories" ? import("./stories/cli.ts") : import("./design/cli.ts"));
+    } else if (command === "emulate") {
+      process.exitCode = await (await import("./emulate/cli.ts")).runEmulateCommand(args, root);
+    } else if (command === "qa") {
+      process.exitCode = await (await import("./qa/cli.ts")).runQaCommand(args, root);
     } else if (command === "tests" && takes([], ["*"])) {
       await (await import("./testing/generate.ts")).main(args[0]);
     } else if (command === "new" && takes([], ["*"])) {
