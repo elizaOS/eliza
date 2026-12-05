@@ -105,4 +105,59 @@ describe('task binding origin classification and lease renewal (spec/os/browser/
       epoch: 1,
     });
   });
+
+  it("allows renewing an expired lease when origins contain the same set in a different order", async () => {
+    const urlRef: { current: string | undefined } = { current: "https://example.com/start" };
+    const clock = { now: 1000 };
+    const { bind } = makeBindings(urlRef, clock);
+    const origin = "https://example.com";
+    const other = "https://auth.example.com";
+    await bind(
+      {
+        type: "task-bind",
+        id: "bind-1",
+        binding: baseBinding({ origin, origins: [origin, other] }),
+      },
+      () => true,
+    );
+
+    clock.now = 2500;
+    const renewed = await bind(
+      {
+        type: "task-bind",
+        id: "bind-2",
+        binding: baseBinding({
+          bindingRevision: 2,
+          expiresAt: 5000,
+          origin,
+          origins: [other, origin],
+        }),
+      },
+      () => true,
+    );
+    expect(renewed).toEqual({
+      bound: true,
+      bindingRevision: 2,
+      tabId: "7",
+      taskId: "task-1",
+      epoch: 1,
+    });
+
+    clock.now = 5500;
+    await expectPolicyBlocked(
+      bind(
+        {
+          type: "task-bind",
+          id: "bind-3",
+          binding: baseBinding({
+            bindingRevision: 3,
+            expiresAt: 8000,
+            origin,
+            origins: [origin, "https://different.example.com"],
+          }),
+        },
+        () => true,
+      ),
+    );
+  });
 });

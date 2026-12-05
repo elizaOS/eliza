@@ -50,6 +50,13 @@ export function createTaskBindings({
         target.selector === b[index].selector &&
         target.action === b[index].action,
     );
+  const sameOrigins = (a, b) => {
+    if (a === undefined || b === undefined) return a === b;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
+    const set = new Set(b);
+    return set.size === a.length && a.every((origin) => set.has(origin));
+  };
   // A task the host extended to more websites binds all of them at once; each
   // command is still scoped to the origin of the page it reads or acts on.
   const originsOf = (binding) => binding.origins ?? [binding.origin];
@@ -230,7 +237,7 @@ export function createTaskBindings({
       previous.expiresAt <= now() &&
       contextKeys.every((key) => binding[key] === previous[key]) &&
       binding.origin === previous.origin &&
-      JSON.stringify(binding.origins) === JSON.stringify(previous.origins) &&
+      sameOrigins(binding.origins, previous.origins) &&
       binding.assistantName === previous.assistantName &&
       binding.commitPattern === previous.commitPattern &&
       sameTargets(binding.targets, previous.targets);
