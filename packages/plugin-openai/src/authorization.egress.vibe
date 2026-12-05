@@ -2,8 +2,8 @@
 module node {
   import { Redacted } from "effect"
   import { fetchWithConfidentialInference } from "@elizaos/core"
-  import { declassifyToOpenAiAuthorization } from "../gen/openai.effect.vibe"
-  import type { OpenAiCredential } from "./config.vibe"
+  import { credentialMayAuthorizeOrigin, declassifyToOpenAiAuthorization } from "../gen/openai.effect.vibe"
+  import { credentialOrigin, type OpenAiCredential } from "./config.vibe"
 
   export function postConfidential(
     url: string,
@@ -13,6 +13,9 @@ module node {
     signal: AbortSignal,
     timeoutMs?: number,
   ): Promise<Response> {
+    if (credential !== undefined && !credentialMayAuthorizeOrigin(credential.origin, credentialOrigin(url))) {
+      throw new Error("The OpenAI API key is not configured for the selected endpoint.")
+    }
     const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     return fetchWithConfidentialInference(
       url,

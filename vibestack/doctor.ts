@@ -58,7 +58,7 @@ function dafnyReleaseAsset(): DafnyAsset {
     },
   };
   const entry = assets[key];
-  if (!entry) throw new Error(`no official Dafny ${DAFNY_VERSION} release asset for ${key}`);
+  if (!entry) throw new Error(`no official Dafny ${DAFNY_VERSION} release asset for ${key}: run on an x64 machine or container (\`docker run --platform linux/amd64\`), or put Dafny ${DAFNY_VERSION} and its Z3 on PATH`);
   return entry;
 }
 

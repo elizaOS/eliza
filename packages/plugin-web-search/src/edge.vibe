@@ -1,4 +1,4 @@
-// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"; spec/webSearch/edge.md, "Fallback search requires explicit host opt-in"; spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"; spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"; spec/webSearch/edge.md, "Fallback search requires explicit host opt-in"; spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"; spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"; spec/webSearch/index.md, "WEB_SEARCH searches the public web for any caller"
 import type { ActionResult } from "@elizaos/core"
 
 export const WEB_SEARCH_EDGE_COMPATIBILITY = {
@@ -20,17 +20,9 @@ export type WebSearchEdgeRunner = (
 ) => Promise<ActionResult>
 
 module node {
-  import type {
-    Action,
-    ActionResult,
-    HandlerCallback,
-    IAgentRuntime,
-    Memory,
-    Plugin,
-    State,
-  } from "@elizaos/core"
-  import { isBlockedHostname, isPrivateIpAddress } from "@elizaos/core"
+  import { defineAction, isBlockedHostname, isPrivateIpAddress, type Action, type ActionResult, type Handled, type IAgentRuntime, type Plugin, type Refused } from "@elizaos/core"
   import { usableCitation } from "../gen/webSearch.ts"
+  import { webSearch } from "../gen/webSearch.effect.vibe"
   import { admitEdgeProvider, compactSnippetLimit, type EdgeProviderChoice } from "../gen/webSearch__edge.ts"
   import type { WebSearchEdgeRunner, WebSearchSourceEvidence } from "./edge.vibe"
   import {
@@ -53,22 +45,6 @@ module node {
 
   function isGoogleSearchControl(parsed: URL): boolean {
     return (parsed.hostname === "www.google.com" || parsed.hostname === "google.com") && SEARCH_CONTROL_PATHS.has(parsed.pathname)
-  }
-
-  function readParameters(options: unknown): Record<string, unknown> {
-    if (!options || typeof options !== "object") return {}
-    const record = options as Record<string, unknown>
-    return record.parameters && typeof record.parameters === "object"
-      ? (record.parameters as Record<string, unknown>)
-      : record
-  }
-
-  function readQuery(parameters: Record<string, unknown>): string | undefined {
-    for (const key of ["query", "q", "objective"]) {
-      const value = parameters[key]
-      if (typeof value === "string" && value.trim()) return value.trim()
-    }
-    return undefined
   }
 
   function stripTrailingProsePunctuation(value: string): string {
@@ -289,8 +265,7 @@ module node {
     return fetchKeylessWebTransport(urls, options)
   }
 
-  async function fail(text: string, callback?: HandlerCallback, query?: string): Promise<ActionResult> {
-    await callback?.({ text, transcriptVisibility: "internal" })
+  function fail(text: string, query?: string): ActionResult {
     return {
       success: false,
       text,
@@ -313,13 +288,9 @@ module node {
     options: { signal?: AbortSignal } = {},
   ): Promise<ActionResult> {
     const normalizedQuery = query.trim()
-    if (!normalizedQuery) return await fail("A web search query is required.")
+    if (!normalizedQuery) return fail("A web search query is required.")
     if ([...normalizedQuery].length > MAX_WEB_SEARCH_QUERY_CODE_POINTS) {
-      return await fail(
-        `Web search queries cannot exceed ${MAX_WEB_SEARCH_QUERY_CODE_POINTS} characters.`,
-        undefined,
-        normalizedQuery,
-      )
+      return fail(`Web search queries cannot exceed ${MAX_WEB_SEARCH_QUERY_CODE_POINTS} characters.`, normalizedQuery)
     }
     const observedAt = Date.now()
     options.signal?.throwIfAborted()
@@ -403,91 +374,70 @@ module node {
   ): Promise<ActionResult> {
     options.signal?.throwIfAborted()
     if (admitEdgeProvider(toProviderChoice(options.provider), false) !== "AdmitDefault") {
-      return await fail("The alternate search provider requires a host-authorized runner.")
+      return fail("The alternate search provider requires a host-authorized runner.")
     }
     return runWebSearchWith(query, (value) => searchKeylessWeb(value, { signal: options.signal }), options)
   }
 
-  function createWebSearchEdgeAction(runner: WebSearchEdgeRunner, fallbackEnabled = false): Action {
-    return {
-      name: "WEB_SEARCH",
+  export interface WebSearchActionTold {
+    readonly fallbackEnabled?: boolean
+    readonly override?: boolean
+    readonly description?: string
+    readonly descriptionCompressed?: string
+  }
+
+  function settled(result: ActionResult): Handled<readonly []> | Refused {
+    if (result.success === true) {
+      return { text: result.text, data: result.data, promptData: result.promptData, promptDataMode: result.promptDataMode, filed: [] }
+    }
+    return { refused: result.text ?? (result.error instanceof Error ? result.error.message : result.error) ?? "Web search failed.", data: result.data }
+  }
+
+  export function createWebSearchAction(runnerFor: (runtime: IAgentRuntime) => WebSearchEdgeRunner, told: WebSearchActionTold = {}): Action {
+    const fallbackEnabled = told.fallbackEnabled === true
+    const action = defineAction(webSearch, {
       similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE", "SEARCH_INTERNET"],
       tags: ["resource:web", "capability:read"],
-      contexts: ["general", "research", "web", "code"],
-      contextGate: { anyOf: ["general", "research", "web", "code"] },
-      roleGate: { minRole: "GUEST" },
       toolSchemaStrict: true,
       cacheStable: true,
       cacheScope: "agent",
       modelClass: "TEXT_SMALL",
+      ...(told.override === undefined ? {} : { override: told.override }),
       description:
+        told.description ??
         "Search the current public web for facts, news, recommendations, products, places, or other information that may have changed. Returns bounded source results for Eliza to answer from. This does not control a browser or access private accounts.",
-      descriptionCompressed: "Search the public web and return compact cited results.",
-      parameters: [
-        ...(fallbackEnabled
-          ? [
-              {
-                name: "provider",
-                description:
-                  "Use default free search first. Choose fallback only for the host-authorized alternate search. The host owns query scope and spending limits; do not repeat a denied fallback.",
-                descriptionCompressed: "Provider: default or host fallback.",
-                required: false,
-                schema: { type: "string", enum: ["default", "fallback"] },
-              },
-            ]
-          : []),
-        {
-          name: "query",
-          description: "Specific public-web search query.",
-          descriptionCompressed: "Search query.",
-          required: true,
-          schema: { type: "string" },
-        },
-      ],
+      descriptionCompressed: told.descriptionCompressed ?? "Search the public web and return compact cited results.",
+      describe: {
+        provider:
+          "Use default free search first. Choose fallback only for the host-authorized alternate search. The host owns query scope and spending limits; do not repeat a denied fallback.",
+        query: "Specific public-web search query.",
+      },
       summarize: (result, params) => {
         const q = typeof params.query === "string" ? params.query.slice(0, 60) : ""
         const urls = Array.isArray(result?.data?.sourceUrls) ? result.data.sourceUrls.length : 0
         return result?.success ? `WEB_SEARCH "${q}" (${urls} sources)` : `WEB_SEARCH "${q}" [failed]`
       },
-      validate: async () => true,
-      handler: async (
-        _runtime: IAgentRuntime,
-        _message: Memory,
-        _state?: State,
-        options?: unknown,
-        callback?: HandlerCallback,
-      ): Promise<ActionResult> => {
-        const parameters = readParameters(options)
-        const query = readQuery(parameters)
-        if (!query) return await fail("A web search query is required.", callback)
-        const candidateSignal =
-          options && typeof options === "object" ? (options as { abortSignal?: unknown }).abortSignal : undefined
-        const signal = candidateSignal instanceof AbortSignal ? candidateSignal : undefined
-        signal?.throwIfAborted()
-        const verdict = admitEdgeProvider(toProviderChoice(parameters.provider), fallbackEnabled)
-        if (verdict === "RefuseUnsupportedProvider") {
-          return await fail("The requested search provider is not supported.", callback)
-        }
-        if (verdict === "RefuseFallbackUnavailable") {
-          return await fail("The alternate search provider is not available for this turn.", callback)
-        }
-        const result = await runner(query, {
-          signal,
-          ...(verdict === "AdmitFallback" ? { provider: "fallback" as const } : {}),
-        })
-        signal?.throwIfAborted()
-        if (result.success !== true && result.text) {
-          await callback?.({
-            text: result.text,
-            transcriptVisibility: "internal",
-          })
-        }
-        return result
+      handle: {
+        SearchQuery: async (search, { runtime, callback, signal }) => {
+          signal?.throwIfAborted()
+          const choice: EdgeProviderChoice = search.provider.tag === "SomeSearchProvider" && search.provider.given === "Fallback" ? "FallbackChoice" : "DefaultChoice"
+          const verdict = admitEdgeProvider(choice, fallbackEnabled)
+          if (verdict === "RefuseUnsupportedProvider" || verdict === "RefuseFallbackUnavailable") {
+            const refused = verdict === "RefuseUnsupportedProvider" ? "The requested search provider is not supported." : "The alternate search provider is not available for this turn."
+            await callback?.({ text: refused, transcriptVisibility: "internal" })
+            return { refused, data: { actionName: "WEB_SEARCH" } }
+          }
+          const result = await runnerFor(runtime)(search.query, { signal, ...(verdict === "AdmitFallback" ? { provider: "fallback" as const } : {}) })
+          signal?.throwIfAborted()
+          if (result.success !== true && result.text) await callback?.({ text: result.text, transcriptVisibility: "internal" })
+          return settled(result)
+        },
       },
-    }
+    })
+    return fallbackEnabled ? action : { ...action, parameters: action.parameters?.filter((p) => p.name !== "provider") }
   }
 
-  export const webSearchEdgeAction: Action = createWebSearchEdgeAction(runWebSearchEdge)
+  export const webSearchEdgeAction: Action = createWebSearchAction(() => runWebSearchEdge)
 
   /** @throws {Error} */
   export function createWebSearchEdgePlugin(
@@ -501,7 +451,7 @@ module node {
     return {
       name: "web-search-edge",
       description: "Credential-free, public, read-only web search for edge runtimes.",
-      actions: [createWebSearchEdgeAction(runner, fallbackEnabled)],
+      actions: [createWebSearchAction(() => runner, { fallbackEnabled })],
     }
   }
 
@@ -514,6 +464,7 @@ module node {
 
 import {
   compactWebSearchDigest,
+  createWebSearchAction,
   createWebSearchEdgePlugin,
   fetchKeylessWeb,
   runWebSearchEdge,
@@ -526,6 +477,7 @@ import {
 
 export {
   compactWebSearchDigest,
+  createWebSearchAction,
   createWebSearchEdgePlugin,
   fetchKeylessWeb,
   runWebSearchEdge,
