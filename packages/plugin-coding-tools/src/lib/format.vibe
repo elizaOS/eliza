@@ -93,20 +93,21 @@ function truncateWindow(
     }
   }
   const floor = Math.max(0, lineCount - effectiveMaxLines)
-  for (let i = lines.length - 1; i >= floor; i -= 1) {
+  const lineBudget = effectiveMaxBytes - terminalNewline
+  for (let i = lineCount - 1; i >= floor; i -= 1) {
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)
-    if (bytesUsed + pieceBytes > effectiveMaxBytes) {
-      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], effectiveMaxBytes))
+    if (bytesUsed + pieceBytes > lineBudget) {
+      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], lineBudget))
       break
     }
     kept.push(lines[i])
     bytesUsed += pieceBytes
   }
   kept.reverse()
-  const text = kept.join("\n")
+  const text = kept.join("\n") + (terminalNewline === 1 && kept.length > 0 ? "\n" : "")
   const endLine = lineCount
-  const shownLines = kept.length - terminalNewline
+  const shownLines = kept.length
   return {
     text,
     truncated: true,

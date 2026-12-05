@@ -837,6 +837,8 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const overTail = truncateTail(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
       const overHead = truncateHead(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
       const emptyRowHead = truncateHead("a\n", 2, 16_384)
+      const longTail = truncateTail("a".repeat(200) + "\n", 10, 64)
+      const longLastLine = truncateTail("ok\n" + "x".repeat(200) + "\n", 10, 64)
 
       try check(() => {
         assert.deepEqual(Object.keys(editItems?.properties ?? {}).sort(), ["new_string", "old_string", "replace_all"])
@@ -915,6 +917,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.deepEqual([overTail.truncated, overTail.totalLines, overTail.shownLines, overTail.startLine, overTail.endLine], [true, 301, 300, 2, 301])
         assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 302, 300, 1, 300])
         assert.deepEqual([emptyRowHead.truncated, emptyRowHead.totalLines, emptyRowHead.shownLines, emptyRowHead.startLine, emptyRowHead.endLine], [false, 2, 2, 1, 2])
+        assert.equal(longTail.text, "a".repeat(63) + "\n")
+        assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
+        assert.equal(longLastLine.text, "x".repeat(63) + "\n")
+        assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)
