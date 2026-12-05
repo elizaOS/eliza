@@ -8,6 +8,7 @@ import {
   knownGoodRetained,
   recordBindsOutputs,
   recordFieldsAdmitted,
+  recordedChainAdmitted,
   stallionRollbackLocation,
   releaseDescriptorProblems as descriptorProblems,
   type DrillResult,
@@ -244,7 +245,7 @@ export effect function qualificationGateProblems(review: GateReview) {
   return { problems, gates: gateOrder.map((name) => gateNames[name]) }
 }
 
-function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel): string[] {
+function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {
   const problems = [...observed.problems]
   if (observed.product !== channel.product || observed.device !== channel.device || observed.channel !== channel.name) problems.push("The release belongs to another channel, product, or device")
   const otaCertificate = channel.otaCertificate
@@ -254,10 +255,10 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel): strin
   const boot = observed.verifiedBoot
   const chains = [...(boot.chainedPartitions ?? [])]
   const algorithm = boot.algorithm ?? ""
-  if (boot.algorithm !== undefined || boot.chainedPartitions !== undefined) {
+  const needsCurrent = channel.device === "stallion" && use === "release"
+  if (needsCurrent || boot.algorithm !== undefined || boot.chainedPartitions !== undefined) {
     const current = bootChainAdmitted(channel.device, algorithm, chains)
-    const historical = channel.device === "stallion" && bootChainAdmitted("historical", algorithm, chains)
-    if ((!current && !historical) || new Set(chains).size !== chains.length) problems.push("The release has a different verified-boot algorithm or chain")
+    if (!recordedChainAdmitted(channel.device, algorithm, chains, use === "history") || new Set(chains).size !== chains.length) problems.push("The release has a different verified-boot algorithm or chain")
     if (current && channel.device === "stallion") {
       const partitions = new Set(["vbmeta", ...chains])
       const hashes = Object.keys(boot.images ?? {})
@@ -279,13 +280,13 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel): strin
 
 export effect function releaseRecordProblems(value: unknown, channel: ReleaseChannel) {
   const decoded = try Effect.result(decodeRecord(value))
-  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel)
+  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel, "history")
 }
 
-export effect function loadReleaseRecord(file: string, channel: ReleaseChannel) {
+export effect function loadReleaseRecord(file: string, channel: ReleaseChannel, use: "history" | "release") {
   const envelope = try readSigningJson(file)
   const checked = try decodeRecord(envelope.value)
-  const problems = recordProblems(checked, channel)
+  const problems = recordProblems(checked, channel, use)
   if (problems.length !== 0) throw new SigningRefused({ reason: problems.join("\n") })
   return { record: checked, sha256: envelope.sha256 }
 }
@@ -398,7 +399,7 @@ export effect function compatibilityRecord(options: CompatibilityOptions, author
     releaseQualified: false,
     deviceAcceptanceVerified: false,
   })
-  const problems = recordProblems(checked, options.channel)
+  const problems = recordProblems(checked, options.channel, "release")
   const currentUnsigned = try releaseArtifact(options.unsignedTargetFiles)
   const currentSigned = try releaseArtifact(options.signedTargetFiles)
   const currentOta = try releaseArtifact(options.ota)

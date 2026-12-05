@@ -176,7 +176,9 @@ meets the factory rollback index at every location. Its ten boot-firmware
 images match the factory root's signed hash descriptors. The descriptor-only
 carrier includes exactly those ten hashes. The presigned product launcher's
 bytes and enrolled application certificate survive system signing. Existing
-two-child records remain readable for release history. Other devices continue
+two-child records remain readable as installed release history. Selecting an
+update or retaining a recovery release on stallion requires a current record
+binding all five signed images and rollback locations. Other devices continue
 to use the vbmeta_system and vbmeta_vendor chain.
 
 ```quint
@@ -190,6 +192,11 @@ pure def bootChainAdmitted(device: str, algorithm: str, chained: Set[str]): bool
   val expected = if (device == "stallion") stallionBootPartitions else chainedBootPartitions
   algorithm == avbAlgorithm and chained.subseteq(expected) and expected.subseteq(chained)
 }
+pure def recordedChainAdmitted(device: str, algorithm: str, chained: Set[str], installed: bool): bool =
+  bootChainAdmitted(device, algorithm, chained) or
+    (installed and device == "stallion" and bootChainAdmitted("historical", algorithm, chained))
+pure def lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain(installed: bool): bool =
+  recordedChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions, installed) iff installed
 pure val deviceValues = Set("stallion", "cuttlefish")
 pure val algorithmValues = Set("SHA256_RSA4096", "SHA256_RSA8192", "")
 pure val chainedValues = Set(Set(), chainedBootPartitions, stallionBootPartitions, Set("vbmeta_system"), Set("vbmeta_system", "vbmeta_vendor", "boot"))
