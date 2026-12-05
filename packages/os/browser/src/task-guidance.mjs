@@ -5,6 +5,14 @@ import { guideFonts } from "./guide-font.mjs";
 import { pageGuidance } from "./page-guidance.mjs";
 import { BridgeError } from "./protocol.mjs";
 
+const originOf = (value) => {
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+};
 const optionalText = (value, max) =>
   value === undefined ||
   (typeof value === "string" && value.trim() !== "" && value.length <= max);
@@ -290,7 +298,7 @@ export function createTaskGuidance(
         sender.frameId !== 0 ||
         typeof shown.documentId !== "string" ||
         sender.documentId !== shown.documentId ||
-        new URL(sender.url).origin !== shown.origin ||
+        originOf(sender.url) !== shown.origin ||
         !shown.current()
       )
         throw stale();
@@ -317,7 +325,7 @@ export function createTaskGuidance(
         sender.frameId !== 0 ||
         typeof offer.documentId !== "string" ||
         sender.documentId !== offer.documentId ||
-        new URL(sender.url).origin !== offer.origin ||
+        originOf(sender.url) !== offer.origin ||
         offer.expiresAt <= Date.now() ||
         !offer.current()
       )
@@ -470,7 +478,7 @@ export function createTaskGuidance(
                   fonts: guideFonts,
                 }
               : { kind: g.kind };
-          const [result] =
+          const rawResults =
             g.kind === "hide"
               ? [{ result: await hide(g.tabId) }]
               : await api.scripting.executeScript({
@@ -479,6 +487,7 @@ export function createTaskGuidance(
                   args: [request],
                   world: "ISOLATED",
                 });
+          const result = Array.isArray(rawResults) ? rawResults[0] : undefined;
           if (!isCurrent()) {
             await hide(g.tabId);
             throw stale();
