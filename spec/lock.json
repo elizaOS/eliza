@@ -25800,6 +25800,22 @@
         "caffe35bcb4e"
       ]
     },
+    "spec/slack/rich.md": {
+      "@document": [
+        "867bd07606ed"
+      ],
+      "## Story: Show rich Slack messages and run built-in workspace commands": [
+        "95de6f499ec2"
+      ],
+      "Story: Show rich Slack messages and run built-in workspace commands / Only verified HTTPS links and images appear in rich Slack blocks, attachments, and files": [
+        "651de609e1b4",
+        "8fdd48c4bc9d"
+      ],
+      "Story: Show rich Slack messages and run built-in workspace commands / Only built-in user-scope slash commands execute, and commands that take text require non-empty input": [
+        "e74858fb61c3",
+        "03e3b7aa8dfe"
+      ]
+    },
     "spec/slack/screen.md": {
       "@document": [
         "e4b7ee61d70d"
