@@ -776,8 +776,9 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       },
     },
   }
+  let ownerZone = "Asia/Tokyo"
   const runtime = {
-    getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
+    getSetting: (key: string) => key === "TIMEZONE" ? ownerZone : null,
     getService: (name: string) => schedulers[name] ?? null,
     getRoom: (id: UUID) => Promise.resolve([requestingRoom, newerRoom].find((room) => room.id === id) ?? null),
   } as unknown as IAgentRuntime
@@ -886,6 +887,30 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
   try check(() => assert.deepStrictEqual([directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
     [true, "communications-recap-v1", requestingConversation]))
+  const addCron = (name: string, expression: string) => promise(() => tasks.create({
+    kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: name,
+    trigger: { kind: "cron", expression, tz: "UTC" },
+    delivery: () => Promise.resolve({ kind: "delivered" }),
+  }))
+  try addCron("Minute schedule", "* * * * *")
+  try addCron("Midnight fold", "0,30 2,3 * * *")
+  ownerZone = "America/Los_Angeles"
+  const everyMinute = try act({ action: "search", query: "Minute schedule", date: "2026-06-15" })
+  ownerZone = "America/Goose_Bay"
+  const prior = try act({ action: "search", query: "Midnight fold", date: "2009-10-31" })
+  const repeated = try act({ action: "search", query: "Midnight fold", date: "2009-11-01" })
+  ownerZone = "Pacific/Apia"
+  const skipped = try act({ action: "search", query: "Minute schedule", date: "2011-12-30" })
+  ownerZone = "America/Metlakatla"
+  const oldOffset = try act({ action: "search", query: "Minute schedule", date: "1867-10-14" })
+  const firstTwelve = [{ name: "Minute schedule", times: Array.from({ length: 12 }, (_, minute) => `12:${String(minute).padStart(2, "0")} AM`) }]
+  try check(() => assert.deepStrictEqual([scheduledOf(everyMinute), scheduledOf(prior), scheduledOf(repeated), scheduledOf(skipped), scheduledOf(oldOffset)], [
+    firstTwelve,
+    [{ name: "Midnight fold", times: ["12:00 AM", "12:30 AM", "11:00 PM", "11:30 PM", "11:30 PM"] }],
+    [{ name: "Midnight fold", times: ["12:00 AM", "10:00 PM", "10:30 PM", "11:00 PM", "11:30 PM"] }],
+    [],
+    firstTwelve,
+  ]))
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {

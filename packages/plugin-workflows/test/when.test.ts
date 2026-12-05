@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
 import { describe, expect, it } from "vitest";
-import { askedDay, clockWords, instantWords, localDay, occurrencesOn } from "../src/when.ts";
+import { askedDay, clockWords, instantWords, localDay, occurrencesOn, ownerScheduleDay } from "../src/when.ts";
 
 const everyStep = (stepMs: number) => (_expression: string, after: number) => Math.floor(after / stepMs) * stepMs + stepMs;
 
@@ -8,8 +8,7 @@ describe('workflow schedule day occurrences (spec/workflow/lifecycle.md, "Story:
   it("lists the first twelve occurrences of an every-minute cron in UTC instead of exhausting the scan on the prior day", () => {
     const result = occurrencesOn(
       { kind: "cron", expression: "* * * * *", timeZone: "UTC" },
-      "2026-06-15",
-      "UTC",
+      ownerScheduleDay("2026-06-15", "UTC"),
       everyStep(60_000),
     );
     expect(result.more).toBe(true);
@@ -21,8 +20,7 @@ describe('workflow schedule day occurrences (spec/workflow/lifecycle.md, "Story:
   it("lists occurrences of a high-frequency cron in a western timezone starting at local midnight", () => {
     const result = occurrencesOn(
       { kind: "cron", expression: "*/2 * * * *", timeZone: "America/Los_Angeles" },
-      "2026-06-15",
-      "America/Los_Angeles",
+      ownerScheduleDay("2026-06-15", "America/Los_Angeles"),
       everyStep(120_000),
     );
     expect(result.more).toBe(true);
@@ -34,18 +32,17 @@ describe('workflow schedule day occurrences (spec/workflow/lifecycle.md, "Story:
   it("handles positive-offset UTC+14 days and rejects rolled-over calendar dates or invalid zones", () => {
     const kiritimati = occurrencesOn(
       { kind: "cron", expression: "0 * * * *", timeZone: "Pacific/Kiritimati" },
-      "2026-06-15",
-      "Pacific/Kiritimati",
+      ownerScheduleDay("2026-06-15", "Pacific/Kiritimati"),
       everyStep(3_600_000),
     );
     expect(kiritimati.more).toBe(true);
     expect(kiritimati.times).toHaveLength(12);
     expect(kiritimati.times[0]).toBe(Date.parse("2026-06-14T10:00:00Z"));
     expect(
-      occurrencesOn({ kind: "cron", expression: "* * * * *", timeZone: "UTC" }, "2026-02-30", "UTC", everyStep(60_000)),
+      occurrencesOn({ kind: "cron", expression: "* * * * *", timeZone: "UTC" }, ownerScheduleDay("2026-02-30", "UTC"), everyStep(60_000)),
     ).toEqual({ times: [], more: false });
     expect(
-      occurrencesOn({ kind: "cron", expression: "* * * * *", timeZone: "UTC" }, "2026-06-15", "Invalid/Zone", everyStep(60_000)),
+      occurrencesOn({ kind: "cron", expression: "* * * * *", timeZone: "UTC" }, ownerScheduleDay("2026-06-15", "Invalid/Zone"), everyStep(60_000)),
     ).toEqual({ times: [], more: false });
   });
 
