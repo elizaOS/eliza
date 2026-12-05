@@ -69,22 +69,23 @@ pure def alwaysAdmissionMatchesItsControl(s: DossierControl): bool =
 
 ### A move of the owner's clock renumbers the stored times onto the new clock
 
-When the owner's clock moves west, every stored time shifts by the
-change in the clock's offset, an admission not yet fired keeps the day
-of its activity under the new numbering, and the consumed day becomes
-the day of the last fire under the new numbering. A move that would
-put the admission on or before the consumed day is not taken. An
-eastward move needs no renumbering: time only advances, and the day
-of the last fire under the new numbering is never later than the day
-already consumed. A daylight-saving change in the same zone is not a
-move: the offset changes but the zone does not, and no renumbering
-happens, so a day already consumed stays consumed.
+When the owner's clock moves to another zone, every stored time shifts
+by the change in the clock's offset, an admission not yet fired keeps
+the day of its activity under the new numbering, and the consumed day
+becomes the day of the last fire under the new numbering. Eastward,
+that projection can move the consumed day later: a fire late in the
+old zone's day can already fall on the following owner day on the new
+clock, and that following day is then already consumed, so activity
+on it does not fire again. A move that would put the admission on or
+before the consumed day is not taken. A daylight-saving change in the
+same zone is not a move: the offset changes but the zone does not, and
+no renumbering happens, so a day already consumed stays consumed.
 
 ```quint
-pure val deltaValues = Set(-60)
-pure val firedAtValues = Set(600)
+pure val deltaValues = Set(-60, 60)
+pure val firedAtValues = Set(600, 1460)
 pure def canClockMoved(s: DossierControl, delta: int, firedAt: int): bool =
-  delta < 0 and firedAt >= 0 and s.now + delta >= 0 and s.enabledAt + delta >= 0 and
+  delta != 0 and firedAt >= 0 and s.now + delta >= 0 and s.enabledAt + delta >= 0 and
   (s.admittedAt == 0 or s.admittedAt + delta >= 0) and
   (s.consumedDay == 0 or (firedAt >= s.consumedDay * dayMinutes + s.boundary - dayMinutes + delta and firedAt < s.consumedDay * dayMinutes + s.boundary + delta)) and
   (s.admittedDay == 0 or ownerDay(s.admittedAt + delta, s.boundary) > (if (s.consumedDay == 0) 0 else ownerDay(firedAt, s.boundary)))

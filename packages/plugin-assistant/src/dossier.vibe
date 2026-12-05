@@ -29,9 +29,7 @@ effect function caughtUp(dossier: Dossier) {
   } else if (clock.zone !== zone && clock.offset !== offset) {
     const delta = offset - clock.offset
     const firedAt = clock.firedAt < 0 ? 0 : clock.firedAt + offset
-    if (delta > 0) {
-      try writeRecord(clockKey, { zone, offset, firedAt: clock.firedAt })
-    } else if (canClockMoved(state, delta, firedAt)) {
+    if (canClockMoved(state, delta, firedAt)) {
       state = try orDie(dossier.send({ type: "clockMoved", delta, firedAt }))
       try writeRecord(clockKey, { zone, offset, firedAt: clock.firedAt })
     }
