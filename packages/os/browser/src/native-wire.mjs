@@ -10,13 +10,25 @@ export class BridgeError extends Error {
     this.reason = reason;
   }
 }
-export function serializeCompleteMessage(value) {
-  const json = JSON.stringify(value);
+function stringifyNativeMessage(value) {
+  let json;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    throw new BridgeError(
+      "INVALID_REQUEST",
+      "Native message must be JSON-serializable.",
+    );
+  }
   if (typeof json !== "string")
     throw new BridgeError(
       "INVALID_REQUEST",
       "Native message must be JSON-serializable.",
     );
+  return json;
+}
+export function serializeCompleteMessage(value) {
+  const json = stringifyNativeMessage(value);
   if (new TextEncoder().encode(json).byteLength > MAX_NATIVE_BYTES)
     throw new BridgeError(
       "PAYLOAD_TOO_LARGE",
@@ -115,12 +127,7 @@ export function parseCommand(value) {
 }
 
 export function encodeNativeMessage(message) {
-  const json = JSON.stringify(message);
-  if (typeof json !== "string")
-    throw new BridgeError(
-      "INVALID_REQUEST",
-      "Native message must be JSON-serializable.",
-    );
+  const json = stringifyNativeMessage(message);
   const bytes = new TextEncoder().encode(json);
   if (bytes.byteLength <= MAX_NATIVE_BYTES) return [message];
   const id = crypto.randomUUID();

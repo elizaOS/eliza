@@ -22,6 +22,12 @@ describe('native browser wire framing and chunk assembly (spec/os/browser/chromi
   it("rejects non-JSON-serializable values in serializeCompleteMessage and encodeNativeMessage", () => {
     expectInvalidRequest(() => serializeCompleteMessage(undefined));
     expectInvalidRequest(() => encodeNativeMessage(undefined));
+    expectInvalidRequest(() => serializeCompleteMessage({ x: 10n }));
+    expectInvalidRequest(() => encodeNativeMessage({ x: 10n }));
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expectInvalidRequest(() => serializeCompleteMessage(circular));
+    expectInvalidRequest(() => encodeNativeMessage(circular));
   });
 
   it("rejects malformed base64 chunks with BridgeError INVALID_REQUEST and evicts the pending transfer", () => {
