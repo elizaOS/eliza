@@ -714,6 +714,10 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const secondRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2 })
   const thirdRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 3 })
   const fractionalRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2.5 })
+  const zeroRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 0 })
+  const negativeRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: -1 })
+  const nanRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: NaN })
+  const stringRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: "2" })
   const fromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true })
   const fromHereWithStart = try act("MAPS_ROUTE", recent, { origin: "my current location", destination: "Coit Tower", useCurrentLocation: true })
   const park = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Golden Gate Park", travelMode: "walk" })
@@ -758,6 +762,10 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     secondRoute: [secondRoute.success, (secondRoute.data as { readonly routeIndex?: number }).routeIndex, (secondRoute.text ?? "").includes("24 min"), (secondRoute.text ?? "").includes("(recommended)")],
     thirdRoute: [thirdRoute.success, thirdRoute.text, (thirdRoute.data as { readonly code?: string }).code],
     fractionalRoute: [fractionalRoute.success, fractionalRoute.text, (fractionalRoute.data as { readonly code?: string }).code],
+    zeroRoute: [zeroRoute.success, zeroRoute.text, (zeroRoute.data as { readonly code?: string }).code],
+    negativeRoute: [negativeRoute.success, negativeRoute.text, (negativeRoute.data as { readonly code?: string }).code],
+    nanRoute: [nanRoute.success, nanRoute.text, (nanRoute.data as { readonly code?: string }).code],
+    stringRoute: [stringRoute.success, stringRoute.text, (stringRoute.data as { readonly code?: string }).code],
     plain: withoutMapsCards(routeText).includes("MAPSCARD"),
     fromHere: [fromHere.success, locateCard(fromHere)],
     fromHereWithStart: [fromHereWithStart.success, locateCard(fromHereWithStart), searchedFor("my current location")],
@@ -794,6 +802,10 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     secondRoute: [true, 2, true, false],
     thirdRoute: [false, "Route 3 is not available; this trip has only 2 routes.", "unsupported"],
     fractionalRoute: [false, "Route 2.5 is not available; this trip has only 2 routes.", "unsupported"],
+    zeroRoute: [false, "Route 0 is not available; this trip has only 2 routes.", "unsupported"],
+    negativeRoute: [false, "Route -1 is not available; this trip has only 2 routes.", "unsupported"],
+    nanRoute: [false, "Route NaN is not available; this trip has only 2 routes.", "unsupported"],
+    stringRoute: [false, "Route \"2\" is not available; this trip has only 2 routes.", "unsupported"],
     plain: false,
     fromHere: [false, ["route-origin", undefined, "Coit Tower", undefined]],
     fromHereWithStart: [false, ["route-origin", undefined, "Coit Tower", undefined], 0],
