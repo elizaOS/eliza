@@ -166,20 +166,25 @@ export function createCommandHandler(browser, { effects } = {}) {
             manualActivity.events.map((event) => event.eventId),
           );
           const gapEvents = new Set();
-          for (const frame of installed) {
+          const frames = Array.isArray(installed) ? installed : [];
+          const listenerInstalled = frames.some(
+            (frame) => frame?.result?.installed === true,
+          );
+          for (const frame of frames) {
             const ids = (list) =>
               (Array.isArray(list) ? list : []).filter(
                 (id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id),
               );
-            for (const id of ids(frame.result?.refused)) gapEvents.add(id);
-            for (const id of ids(frame.result?.unconfirmed))
+            for (const id of ids(frame?.result?.refused)) gapEvents.add(id);
+            for (const id of ids(frame?.result?.unconfirmed))
               if (!recorded.has(id)) gapEvents.add(id);
           }
           // The newest gaps are kept when a document has more than 256.
           manualActivity.captureGapEvents = [...gapEvents].slice(-256);
           manualActivity.captureGap =
+            !listenerInstalled ||
             gapEvents.size > 0 ||
-            installed.some((frame) => frame.result?.captureGap === true);
+            frames.some((frame) => frame?.result?.captureGap === true);
           if (!isCurrent()) throw blocked();
           for (const frame of result.frames || [])
             if (frame.frameId === 0) frame.manualActivity = manualActivity;
@@ -273,7 +278,10 @@ export function createCommandHandler(browser, { effects } = {}) {
           (error) =>
             sender.send({
               type: "result",
-              id: message.id || "invalid",
+              id:
+                typeof message.id === "string" && message.id
+                  ? message.id
+                  : "invalid",
               ok: false,
               error: {
                 kind:
@@ -294,7 +302,10 @@ export function createCommandHandler(browser, { effects } = {}) {
       return bound.catch((error) =>
         sender.send({
           type: "result",
-          id: message.id || "invalid",
+          id:
+            typeof message.id === "string" && message.id
+              ? message.id
+              : "invalid",
           ok: false,
           error: {
             kind: error instanceof BridgeError ? error.kind : "POLICY_BLOCKED",
