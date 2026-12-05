@@ -638,10 +638,10 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
     ownerZone: true,
-    confirm: "Do you mean “Garden digest”? I left it unchanged.",
+    confirm: "Do you mean “Garden digest”? I left it unchanged. Say its name and I'll remove it.",
     unsaid: [
-      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say yes or its name and I'll remove it."],
-      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Twin”? I left it unchanged. Say yes or its name and I'll rename it."],
+      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say its name and I'll remove it."],
+      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Twin”, to rename it to “Dawn”? I left it unchanged. Say its name and I'll rename it."],
     ],
     refusals: [
       ["WORKFLOW_EDIT_IN_VIEW", { kind: "handler_error", boundary: "handler", code: "WORKFLOW_EDIT_IN_VIEW", retryable: true }],
@@ -792,17 +792,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       },
     },
   }
-  const cache = new Map<string, unknown>()
   const owner = stringToUuid("workflow-chat-owner")
   const runtime = {
     getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
-    getCache: (key: string) => Promise.resolve(cache.get(key)),
-    setCache: (key: string, value: unknown) => Promise.resolve(cache.set(key, value).size > 0),
-    compareAndSetCache: (key: string, expected: unknown, next: unknown) => {
-      if (cache.get(key) !== expected) return Promise.resolve(false)
-      cache.set(key, next)
-      return Promise.resolve(true)
-    },
+    getCache: agent.runtime.getCache.bind(agent.runtime),
+    setCache: agent.runtime.setCache.bind(agent.runtime),
+    compareAndSetCache: agent.runtime.compareAndSetCache.bind(agent.runtime),
     getService: (name: string) => schedulers[name] ?? null,
     getRoom: (id: UUID) => Promise.resolve([requestingRoom, newerRoom].find((room) => room.id === id) ?? null),
   } as unknown as IAgentRuntime

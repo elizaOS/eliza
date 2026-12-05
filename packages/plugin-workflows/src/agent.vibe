@@ -190,12 +190,11 @@ effect function besideWorkflows(
   return { kind: "row", row: only }
 }
 
-type StrictVerb = "remove" | "rename" | "rewrite" | "switchOn"
-
 type StrictChange =
   | { readonly verb: "remove" | "switchOn" }
   | { readonly verb: "rename"; readonly name: string }
   | { readonly verb: "rewrite"; readonly instruction: string; readonly cron: string | undefined; readonly zone: string }
+type StrictVerb = StrictChange["verb"]
 
 interface ConfirmTarget {
   readonly kind: "workflow" | "prompt"
@@ -265,15 +264,17 @@ effect function confirmChange(ask: Asking, target: ConfirmTarget, change: Strict
     && (try consumeConfirmation(ask))) return undefined
   const { key } = ask
   const cache = cacheOf(ask.runtime)
-  if (key !== undefined && cache !== undefined) (tryPromise(() => cache.setCache(key, { fingerprint, at: ask.nowMs })) catch () => false)
+  const kept = key !== undefined && cache !== undefined
+    && (tryPromise(() => cache.setCache(key, { fingerprint, at: ask.nowMs })) catch () => false)
   const { name } = target
   const { done, does } = strictWords[change.verb]
   const details = change.verb === "rename" ? `, to rename it to “${change.name}”`
     : change.verb === "rewrite" ? `, to run “${change.instruction}”${change.cron === undefined ? "" : ` on “${change.cron}” in ${change.zone}`} from now on` : ""
   const asked = `Do you mean “${name}”${details}?`
+  const reply = kept ? "yes or its name" : "its name"
   return notApplied("WORKFLOW_CONFIRM_TARGET",
-    `The owner's words do not name “${name}”. Nothing was changed. Ask whether they mean “${name}”; it is ${done} only once they say yes or its name. Do not retry in this turn.`,
-    `${asked} I left it unchanged. Say yes or its name and I'll ${does}.`, { retryable: false, target: { id: target.id, name } })
+    `This change to “${name}” needs the owner's confirmation. Nothing was changed. It is ${done} only once they say ${reply}. Do not retry in this turn.`,
+    `${asked} I left it unchanged. Say ${reply} and I'll ${does}.`, { retryable: false, target: { id: target.id, name } })
 }
 
 effect function askedOnPart(ask: Asking, service: WorkflowService, refused: WorkflowRefused | WorkflowReferenceRefused, change: StrictChange): (ActionResult | undefined)!! {
