@@ -1,0 +1,82 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getMacPermissionDeepLink, openPermissionSettingsPromise } from "../src/utils/permission-deep-links.vibe"
+import type { PermissionId } from "../src/types/permissions.vibe"
+
+const ROOT_PRIVACY = "x-apple.systempreferences:com.apple.preference.security?Privacy"
+
+module node {
+  /** @throws {never} */
+  export async function withPlatformAndUserAgent<T>(
+    platform: unknown,
+    userAgent: string | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const proc = globalThis.process
+    const origPlatform = Object.getOwnPropertyDescriptor(proc, "platform")
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    Object.defineProperty(proc, "platform", { configurable: true, value: platform })
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: userAgent === undefined ? undefined : { userAgent },
+    })
+    try {
+      return await run()
+    } finally {
+      if (origPlatform) Object.defineProperty(proc, "platform", origPlatform)
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator)
+      else delete (globalThis as { navigator?: unknown }).navigator
+    }
+  }
+}
+import { withPlatformAndUserAgent } from node
+
+it('getMacPermissionDeepLink falls back to ROOT_PRIVACY for prototype keys (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.deepStrictEqual(
+    [
+      getMacPermissionDeepLink("accessibility"),
+      getMacPermissionDeepLink("toString" as PermissionId),
+      getMacPermissionDeepLink("constructor" as PermissionId),
+      getMacPermissionDeepLink("valueOf" as PermissionId),
+      getMacPermissionDeepLink("unknown-id" as PermissionId),
+    ],
+    [
+      `${ROOT_PRIVACY}_Accessibility`,
+      ROOT_PRIVACY,
+      ROOT_PRIVACY,
+      ROOT_PRIVACY,
+      ROOT_PRIVACY,
+    ],
+  )
+})
+
+it('openPermissionSettings does not misclassify iOS user agents or non-desktop process.platform as darwin (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', async () => {
+  const opened: string[] = []
+  const open = (url: string) => {
+    opened.push(url)
+  }
+
+  await withPlatformAndUserAgent(
+    undefined,
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+    () => openPermissionSettingsPromise("camera", { open }),
+  )
+  await withPlatformAndUserAgent(
+    undefined,
+    "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+    () => openPermissionSettingsPromise("microphone", { open }),
+  )
+  await withPlatformAndUserAgent(
+    "freebsd",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+    () => openPermissionSettingsPromise("photos", { open }),
+  )
+  assert.deepStrictEqual(opened, [])
+
+  await withPlatformAndUserAgent(
+    undefined,
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    () => openPermissionSettingsPromise("camera", { open }),
+  )
+  assert.deepStrictEqual(opened, [`${ROOT_PRIVACY}_Camera`])
+})
