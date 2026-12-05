@@ -15,6 +15,21 @@ const FilledValue = Schema.String.check(Schema.isMaxLength(screenValueUnits), Sc
 
 const ScreenPress = Schema.Struct({ type: Schema.Literal("screen_press"), label: ControlLabel })
 const ScreenFill = Schema.Struct({ type: Schema.Literal("screen_fill"), label: ControlLabel, value: FilledValue })
+const fillValue = Schema.decodeUnknownOption(FilledValue)
+
+export function literalScreenFill(
+  controls: readonly { readonly role: string; readonly label: string }[],
+  ownerText: string,
+): { readonly label: string; readonly value: string } | undefined {
+  const connector = " with "
+  if (ownerText.length > 5 + screenLabelUnits + connector.length + screenValueUnits || !/^fill /iu.test(ownerText)) return undefined
+  const words = ownerText.slice(5)
+  const [field, ...others] = controls.filter(({ role, label }) => role === "field" && words.startsWith(label)
+    && words.slice(label.length, label.length + connector.length).toLowerCase() === connector)
+  if (field === undefined || others.length > 0) return undefined
+  const value = words.slice(field.label.length + connector.length)
+  return value.trim() !== "" && Option.isSome(fillValue(value)) ? { label: field.label, value } : undefined
+}
 
 export const screenOperations = {
   screen_press: withoutResult(ScreenPress, "ScreenPress"),
