@@ -472,6 +472,10 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         artifact_limit: 500,
       }))
 
+      const longLine = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"console.log('x'.repeat(20000) + String.fromCharCode(84, 65, 73, 76, 45, 69, 78, 68))\"",
+      }))
+
       const bgStart = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
         command: "head -n 1",
@@ -536,6 +540,9 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.ok(artifactHandle.startsWith("shell_"))
         assert.equal(page1.success, true)
         assert.match(page1.text ?? "", /line-1-/)
+        assert.equal(longLine.success, true)
+        assert.match(longLine.text ?? "", /x{1000}TAIL-END/)
+        assert.ok(String((longLine.data as Record<string, unknown>).output_artifact_handle).startsWith("shell_"))
         assert.equal(bgStart.success, true)
         assert.equal(bgWrite.success, true)
         assert.equal(bgPoll.success, true)
@@ -892,6 +899,8 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
+        assert.equal(truncateTail(`${"x".repeat(100)}${"\n".repeat(100)}`, 300, 64).shownBytes <= 64, true)
+        assert.equal(truncateTail(`${"x".repeat(100)}${"\n".repeat(100)}`, 300, 64).text.includes("x"), true)
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)
