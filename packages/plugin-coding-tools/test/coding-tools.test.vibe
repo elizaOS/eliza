@@ -631,6 +631,15 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const queryRequests: string[] = []
       const mockFetchAction = createWebFetchAction(async (url) => {
         if (new URL(url).pathname === "/api") queryRequests.push(url)
+        if (url.endsWith("/missing")) {
+          return {
+            ok: false,
+            status: 404,
+            url,
+            contentType: "text/html; charset=utf-8",
+            text: "<html><head><title>Not Found</title></head><body><h1>Not Found</h1><p>missing page body</p></body></html>",
+          }
+        }
         if (url.includes("json")) {
           return {
             ok: true,
@@ -687,6 +696,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         const result = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://docs.example.com${page.path}` }))
         rawTextResults.push({ success: result.success, text: result.text })
       }
+      const missingRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/missing",
+      }))
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
 
@@ -875,6 +887,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.match(htmlRead.text ?? "", /Doc & Guide/)
         assert.equal((htmlRead.text ?? "").includes("evil()"), false)
         assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
+        assert.equal(missingRead.success, false)
+        assert.match(missingRead.text ?? "", /HTTP 404/)
+        assert.equal((missingRead.text ?? "").includes("missing page body"), false)
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
         assert.equal(availableToolsProvider.cacheScope, "turn")

@@ -272,6 +272,13 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   } catch (err) {
     return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
   }
+  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (!fetched.ok) {
+    return failureToActionResult(
+      { reason: "io_error", message: `WEB_FETCH returned HTTP ${fetched.status}` },
+      { url: fetched.url, status: fetched.status, contentType: mime },
+    )
+  }
   const sizeCheck = mayFetchPublicWeb({
     killSwitchOff: false,
     isHttps: true,
@@ -286,7 +293,6 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   if (!sizeCheck) {
     return failureToActionResult({ reason: "invalid_param", message: "response exceeds safety byte ceiling" })
   }
-  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
   const extractPath = given(page.extract)
   let rendered = fetched.text
   if (mime === "application/json" || mime.endsWith("+json")) {
