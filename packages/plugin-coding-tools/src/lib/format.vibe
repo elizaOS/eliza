@@ -134,7 +134,7 @@ export function truncateHeadWithFooter(
   const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
   const reserved = truncateHead(input, Math.max(1, maxLines - 1), Math.max(64, maxBytes - footerReserve))
   const text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
-  return { ...reserved, text, shownLines: reserved.shownLines + 1, shownBytes: utf8ByteLength(text) }
+  return { ...reserved, text }
 }
 
 export function truncateTail(
