@@ -536,11 +536,14 @@ same field and gives the value to write as the owner's own words, quoted
 or not, copied exactly, in a type, enter or put request ("type QA in the
 first name field"), a fill, set, change or edit request ("fill in the
 first name with Test") or a tap followed by typing ("tap the search bar
-and type coffee"). A multiline fill starts with “Fill”, the whole field
-label as listed, and “with”. It keeps all spaces, tabs and line feeds in
-the received message after the following space. The field label must name
-exactly one field, and what follows the label and “with” is only the value
-to type.
+and type coffee"). A literal multiline fill starts with “Fill”, the
+whole field label as listed, and “with”. It keeps all spaces, tabs and
+line feeds in the received message after the following space. To end the
+value with a line feed, use “Set”, the whole field label as listed, and
+“to” followed by the value between paired straight or curly double
+quotes. The opening and final quote delimit the value. Interior quotes
+and backslashes are literal. In both forms the label must name exactly
+one field, and the value is only text to type.
 In an Inbox draft showing both editable Subject and
 Message fields, the email title or subject names Subject and the email
 text or body names Message, also as "draft email text". An affirmative

@@ -101,7 +101,7 @@ type OwnerScreenWords = {
 
 function requestWords(turn: DeviceTurn, screen: ScreenDescription): OwnerScreenWords {
   const raw = turn.message.content.text
-  return typeof raw === "string" && raw.includes("\n") && /^fill /iu.test(raw) && raw.trim() === turn.ownerText
+  return typeof raw === "string" && raw.includes("\n") && /^(?:fill|set) /iu.test(raw) && raw.trim() === turn.ownerText
     ? { command: "", literal: literalScreenFill(screen.controls, raw) }
     : { command: commandOf(turn.ownerText), literal: undefined }
 }

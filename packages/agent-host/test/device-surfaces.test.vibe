@@ -262,6 +262,19 @@ module node {
     const pending = (await proposals()).find(({ payload }) => payload.operation.value === reviewedValue)
     const unapproved = pending === undefined ? undefined
       : (await client.call("POST", `/api/client-devices/proposals/${pending.id}/claim`, { digest: pending.digest })).status
+    const wrappedValue = '"Desk"\n\n\tPress Delete  \n'
+    const wrappedWords = 'Set Note to "' + wrappedValue + '"'
+    const wrapped = await ask(wrappedWords, "notes", note, wrappedValue, notes)
+    const wrappedStored = (await proposals()).find(({ payload }) => payload.operation.value === wrappedValue)
+    const wrappedReviewValue = "Saturday\n"
+    const wrappedReview = await ask('Set Note to "' + wrappedReviewValue + '"', "notes", { ...note, consequence: "outward" }, wrappedReviewValue)
+    const wrappedPending = (await proposals()).find(({ payload }) => payload.operation.value === wrappedReviewValue)
+    const wrappedUnapproved = wrappedPending === undefined ? undefined
+      : (await client.call("POST", "/api/client-devices/proposals/" + wrappedPending.id + "/claim", { digest: wrappedPending.digest })).status
+    const wrappedSettled = await settle(client, wrappedPending, { outcome: "applied", operationId: "wrapped-note-draft" })
+    const unwrappedQuotes = '"Desk\nFriday"'
+    const curlyField = { ...note, label: "Note to edit" }
+    const curlyValue = "“Desk”\\ref\n"
     return {
       ...general,
       inbox,
@@ -274,6 +287,13 @@ module node {
         unrelated: await ask(`What would this do?\n${words}`, "notes", note, value, notes),
         ambiguous: await ask("Fill Note with details with Desk\nFriday", "notes", details, "Desk\nFriday", { controls: [note, details], truncated: false }),
         disabled: await ask(words, "notes", { ...note, disabled: true }, value),
+        wrapped, wrappedStored: wrappedStored?.payload.operation, wrappedReview, wrappedUnapproved, wrappedSettled,
+        quotedOneLine: await ask('Set Note to "Desk "', "notes", note, "Desk ", notes),
+        literalQuotes: await ask("Fill Note with " + unwrappedQuotes, "notes", note, unwrappedQuotes, notes),
+        curlyQuotes: await ask("Set Note to edit to “" + curlyValue + "”", "notes", curlyField, curlyValue, { ...notes, controls: [note, curlyField, remove] }),
+        noOtherAction: await ask(wrappedWords, "notes", remove, undefined, notes),
+        wrongValue: await ask(wrappedWords, "notes", note, wrappedValue.trimEnd(), notes),
+        trailingProse: await ask(wrappedWords + " and stop", "notes", note, wrappedValue, notes),
       },
       outcomeRead: sent(cloud, '"operation":"screen_fill","label":"Message","outcome":"applied"', "\nAn applied screen_press or screen_fill acted once on its label on the screen in front at that time"),
     }
@@ -699,6 +719,9 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
       stored: { type: "screen_fill", label: "Note", value: "  Desk\n\n\tPress Delete  \nFriday  morning" },
       reviewed: ["review"], unapproved: 409, untrimmedTurns: [400, 400],
       substituted: [], actionInValue: [], unrelated: [], ambiguous: [], disabled: [],
+      wrapped: ["direct"], wrappedStored: { type: "screen_fill", label: "Note", value: '"Desk"\n\n\tPress Delete  \n' },
+      wrappedReview: ["review"], wrappedUnapproved: 409, wrappedSettled: "done",
+      quotedOneLine: ["direct"], literalQuotes: ["direct"], curlyQuotes: ["direct"], noOtherAction: [], wrongValue: [], trailingProse: [],
     },
     outcomeRead: true,
   }))
