@@ -419,7 +419,6 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/agent-host/src/conversation/message-service.vibe": 1,
           "packages/agent-host/src/host/process.vibe": 1,
           "packages/agent-host/src/notifications/routes.vibe": 1,
-          "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
           "packages/agent-host/src/views/show-action.vibe": 2,
           "packages/agent-host/src/voice/live-asr.vibe": 1,
           "packages/core/src/capabilities/router.vibe": 1,

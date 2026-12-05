@@ -1032,7 +1032,15 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
   const savedAgain = try act("MAPS_SAVE", turn, { query: "Coit Tower", label: "Work" })
   const removedById = try act("MAPS_SAVED_REMOVE", turn, { savedPlaceId: office })
   const removedTwice = try act("MAPS_SAVED_REMOVE", turn, { savedPlaceId: office })
+  const committedRemovals = [removedByName, removedById].map((result) => {
+    const applied = result.effectReceipts?.[0]
+    return applied?.outcome === "applied"
+      ? [applied.operation, applied.resource.kind, applied.resource.id, applied.commit.kind, applied.receiptId === `maps:remove:${applied.commit.id}`, applied.observedAt === applied.commit.committedAt]
+      : undefined
+  })
+
   try Effect.try(() => assert.deepStrictEqual({
+    committedRemovals,
     removals: [[unheld.success, (unheld.data as { readonly code?: string }).code], [removedByName.success, receipt(removedByName), removedByName.text],
       (afterRemoval.data as { readonly count: number }).count, [savedAgain.success, receipt(savedAgain)], [removedById.success, receipt(removedById)], removedTwice.success],
     saves: [[work.success, receipt(work)], [again.success, receipt(again), again.text], [home.success, receipt(home)], [back.success, receipt(back)], [keyed.success, receipt(keyed)], reused.success],
@@ -1057,6 +1065,7 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
     elsewhere: elsewhere.success,
     nearSaved: [nearOffice.success, nearPlace(nearOffice), nearUnsaved.success, (nearUnsaved.data as { readonly missing?: string }).missing],
   }, {
+    committedRemovals: Array.from({ length: 2 }, () => ["maps.saved-place.remove", "maps.saved-place", office, "durable", true, true]),
     removals: [[false, "MAPS_SAVED_PLACE_MISSING"], [true, "applied", "Removed Office from the places saved with your assistant."], 0, [true, "applied"], [true, "applied"], false],
     saves: [[true, "applied"], [true, "noop", "Work was already saved."], [true, "applied"], [true, "applied"], [true, "applied"], false],
     reusedCanRetry: false,
