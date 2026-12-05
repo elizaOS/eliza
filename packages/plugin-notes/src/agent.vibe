@@ -410,7 +410,7 @@ function writeActions(notes: NotesCollection): Action[] {
     notesAction(notes, {
       name: "NOTES_DELETE",
       writes: true,
-      description: "Delete a whole note, moving it to Recently deleted, only when the owner asks to delete the note itself; taking an item or line off a note is NOTES_UPDATE, never this (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask (guessed IDs for shared titles fail). content deletes only exact title matches; else returns candidates.",
+      description: "Delete a whole note, moving it to Recently deleted where the owner can restore it, only when the owner asks to delete the note itself; taking an item or line off a note is NOTES_UPDATE, never this (noteId or content, not both). Several or all notes can be deleted, never say they cannot: for 'delete all my notes' name the notes back and ask the owner once to confirm, deleting nothing yet; after the owner confirms, call this once per note by its exact noteId. Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask (guessed IDs for shared titles fail). content deletes only exact title matches; else returns candidates.",
       parameters: [idParameter(), contentParameter("Exact title or text.")],
       run: effect (params, _message, pick) => {
         const target = targetOf(params, "noteId", "content")

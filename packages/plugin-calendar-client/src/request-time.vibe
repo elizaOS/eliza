@@ -484,7 +484,7 @@ function spelledAsAClock({ words, list, clauseEnds }: ClockWords): (spelled: str
 }
 
 function spelledIn(text: string): (clock: StatedClockTime) => boolean {
-  const plain = plainWords(text)
+  const plain = plainWords(text.normalize("NFKC").replace(writtenDate, " date "))
   const read = clockWords(text)
   const further = spelledAsAClock(read)
   return (clock) => noteClockHeld(heldIn(clock, plain, plainSpellings(clock), () => true), heldIn(clock, read.words, clockSpellings(clock), further))

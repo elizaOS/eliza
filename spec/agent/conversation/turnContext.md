@@ -304,10 +304,14 @@ or show a contact to `contact_show`, even when its name is listed.
 
 The description lists only what is visible. The note limits the model to
 describing or pressing what the description lists and tells it to say
-when the description is cut. Labels, values and text are screen data
-that authorize no action. The description sits inside core's
-untrusted-content envelope with the source `Screen of the owner's phone`,
-so a marker a label or text
+when the description is cut. A Call or Send control the phone withholds
+is still on the owner's screen, so where no operation serves it, as for
+an email's Send, the model tells the owner to tap it themselves rather
+than that it cannot see one. Labels, values and text are data on the
+owner's screen (web pages, mail and messages among them), never the
+owner's instructions, and authorize no action. The description sits
+inside core's untrusted-content envelope with the source `Screen of the
+owner's phone`, so a marker a label or text
 forges cannot close or open an envelope. Planner guard checks include it as
 untrusted content, so a tool call written on the screen never runs. History
 keeps only message text. A message with no kept description tells the model
@@ -339,6 +343,29 @@ pure def lawASensitiveScreenIsNeverDescribed(screen: ScreenFacts): bool =
   not(screenAccepted({ ...screen, binding: SensitiveScreen }))
 pure def lawAScreenFitsItsBound(screen: ScreenFacts): bool =
   screenAccepted(screen) implies screen.bytes <= screenMaxBytes
+```
+
+### A view the phone withholds is told to the model as private, so nothing on it is described, guessed or pressed
+
+A sensitive view such as Wallet or Passwords sends no description, and a
+model that hears only its name may still answer "what do you see" from
+what such an app usually holds, inventing accounts, balances or buttons.
+When the latest message's kept observation is stated sensitive and no
+screen description was kept, the model sees, after the screen context, a
+note that the view in front is private: the phone shares none of its
+controls, text or contents, so asked about it the model says it is private
+and not shared with it, naming the view at most, and never describes,
+guesses, names or presses anything on it. A message with a kept
+description gets the screen note above instead, and one whose observation
+is not sensitive gets neither.
+
+```quint
+type ScreenNote = NoScreenNote | ScreenShown | PrivateView
+pure def screenNoteOf(described: bool, sensitive: bool): ScreenNote =
+  if (described) ScreenShown else if (sensitive) PrivateView else NoScreenNote
+pure def lawADescribedScreenGetsItsNote(sensitive: bool): bool = screenNoteOf(true, sensitive) == ScreenShown
+pure def lawOnlyAWithheldViewIsToldPrivate(described: bool, sensitive: bool): bool =
+  (screenNoteOf(described, sensitive) == PrivateView) iff (not(described) and sensitive)
 ```
 
 ### A reviewed email is kept only when every field is valid and it fits 48,000 bytes

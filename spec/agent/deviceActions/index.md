@@ -556,7 +556,10 @@ person's Messages conversation, and opening Contacts' new-contact form or
 Calendar's new-event form filled in, are screens the owner finishes
 themselves: the keypad never dials, the conversation sends only on the
 owner's own Send, and a form saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
-whatever its mode, and the phone opens it at once with no card. A read of
+whatever its mode, and the phone opens it at once with no card. So does
+narrowing Photos' grid or opening one item in Photos' viewer: each changes
+only what Photos shows, and the owner undoes it with Back or by asking
+again. A read of
 the owner's recent Messages conversations or of the phone's recent calls
 ([telephony](./telephony.md))
 grounded as asked carries the message on any live turn too: it changes
@@ -584,8 +587,8 @@ The reply follows the choice. A pending request that carries the message
 tells the model that it is a handoff that has not run yet, so the model
 never claims what it found or shows, nor repeats what an earlier message
 said of it, which may be out of date. Where the family gives the owner a
-sentence for it ("Opening example.com.", "Switching to the “reddit”
-tab."), that sentence, which says what the phone is about to do and never
+sentence for it ("Opening example.com.", "Looking for the “reddit”
+tab; if no open tab matches, the tab in front stays."), that sentence, which says what the phone is about to do and never
 what it did, is the whole reply, as a review's is: the phone answers after
 the reply, so no words written before it may say the request was done,
 found or shown. Only where the family gives none does the model word the

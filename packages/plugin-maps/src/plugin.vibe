@@ -1,12 +1,12 @@
-// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent"; spec/maps/phonePosition.md, "A reported position never becomes a route origin"; spec/maps/phonePosition.md, "Where I am is the place at my phone's recent position, and only its area when that position is rough"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "A place's location is shared only after the owner's own later yes to sharing that place"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "A place id Cloud refuses or no longer knows falls back to the place's name"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/routing.md, "Only a kind of place near a named place is searched around that place"; spec/maps/routing.md, "Whether the phone reported a recent position is offered to the owner in the Maps context"
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/savedPlaces.md, "A place saved with the assistant is removed by its id, or by a name only one saved place has"; spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent"; spec/maps/phonePosition.md, "A reported position never becomes the start of a route the phone guides"; spec/maps/phonePosition.md, "How long or how far from where I am is answered from a recent position reported within 100 m"; spec/maps/phonePosition.md, "A reported position never becomes a route origin"; spec/maps/phonePosition.md, "Where I am is the place at my phone's recent position, and only its area when that position is rough"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "A place's location is shared only after the owner's own later yes to sharing that place"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "A place id Cloud refuses or no longer knows falls back to the place's name"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/routing.md, "Only a kind of place near a named place is searched around that place"; spec/maps/routing.md, "Whether the phone reported a recent position is offered to the owner in the Maps context"
 import { readTurnContext } from "@elizaos/agent"
 import { showsApp, turnNotes, type AgentPlugin } from "@elizaos/agent-host"
-import { nearbyPositionUsable, pointRequest, roughPosition, searchAround, whereAnswer, type PhonePosition } from "../gen/maps__phonePosition.effect.vibe"
+import { estimateFrom, nearbyPositionUsable, pointRequest, roughPosition, searchAround, whereAnswer, type PhonePosition } from "../gen/maps__phonePosition.effect.vibe"
 import {
   aroundTheFirst, aroundTheStart, atTheSameSite, coverageAnswer, firstResultMeant, listedPlaces, mapsContext, mapsSelectionTarget, modeCourse, namesakeElsewhere, nearbyBranch,
   nearSearch, noLiveTrafficWarning, phonePositionProvider as phonePositionInstance, placeOrder, placePick, retryableFailure, routeEnd, sameLandmark, sharesLocation, startCourse, warnsNoLiveTraffic, type ShareDecision,
 } from "../gen/maps__routing.effect.vibe"
-import { destinationSource } from "../gen/maps__savedPlaces.effect.vibe"
+import { destinationSource, removeCourse } from "../gen/maps__savedPlaces.effect.vibe"
 import { appendInteractionBlock, defineProvider, requireConfirmation, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
   appendMapsCard, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
@@ -156,6 +156,11 @@ effect function reportedPosition(message: Memory) {
 
 effect function nearHere(message: Memory): (Coordinate | undefined)!! {
   return (try reportedPosition(message)).point
+}
+
+effect function estimateHere(message: Memory): (Coordinate | undefined)!! {
+  const { position, point } = try reportedPosition(message)
+  return estimateFrom(position) ? point : undefined
 }
 
 function coordinatesOf(params: Params): Coordinate | undefined {
@@ -399,16 +404,21 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
-  if (originQuery === undefined || params.useCurrentLocation === true) {
+  const fromHere = originQuery === undefined || params.useCurrentLocation === true
+  const nearestKind = given === undefined && text(params.destinationPlaceId) === undefined && params.destinationNearby === true
+  const here = fromHere && !nearestKind ? try estimateHere(message) : undefined
+  if (fromHere && here === undefined) {
     return try routeFromHere(service, destinationQuery, text(params.destinationPlaceId), named, given, params, ask)
   }
   const offer = try service.offer()
   const course = modeCourse(offer !== undefined, offer !== undefined && offer.modes.includes(travelMode))
   if (offer === undefined || course === "MapsNotServed") return reply(false, "Cloud Maps is not available yet.", { code: "unconfigured" })
   if (course === "RefuseMode") return reply(false, `Cloud Maps does not plan ${travelMode} routes.`, { code: "unsupported" })
+  const mode = named === undefined ? {} : { travelMode: named }
+  if (here !== undefined) return try estimate(service, here, destinationQuery, given, travelMode, offer, { ...params, useCurrentLocation: true, ...mode }, ask)
   const origin = try resolvePlace(service, originQuery, text(params.originPlaceId), "starting place", ask, "originPlaceId")
   if (origin.kind === "reply") return origin.result
-  const settled = { origin: originQuery, originPlaceId: origin.place.id, ...(named === undefined ? {} : { travelMode: named }) }
+  const settled = { origin: originQuery, originPlaceId: origin.place.id, ...mode }
   const destination = given === undefined
     ? try resolvePlace(service, destinationQuery, text(params.destinationPlaceId), "destination", (field, options) => ask(field, options, { ...params, ...settled }), "destinationPlaceId", undefined, origin.place.coordinate)
     : given
@@ -429,6 +439,22 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   return reply(true, said, { origin: agentPlace(origin.place), destination: agentPlace(destination.place), travelMode, routeIndex: planned.routes.indexOf(chosen) + 1, routes: alternatives },
     { kind: "route", origin: cardPlace(origin.place), destination: cardPlace(destination.place), travelMode, distanceMeters: chosen.distanceMeters, durationSeconds: chosen.durationSeconds,
       warnings: warnsNoLiveTraffic(routeTraffic[chosen.traffic]) ? [noLiveTrafficWarning] : [], alternatives, attribution: planned.attribution })
+}
+
+effect function estimate(service: MapsService, here: Coordinate, destinationQuery: string | undefined, given: GivenPlace | undefined, travelMode: TravelMode, offer: MapsOffer, kept: Params, ask: Ask): ActionResult!Refusal {
+  const destination = given === undefined
+    ? try resolvePlace(service, destinationQuery, text(kept.destinationPlaceId), "destination", (field, options) => ask(field, options, kept), "destinationPlaceId", undefined, here)
+    : given
+  if (destination.kind === "reply") return destination.result
+  const planned = try service.routes(here, destination.place.coordinate, travelMode, offer.alternatives)
+  const [fastest] = planned.routes
+  if (fastest === undefined) return reply(false, `No ${travelMode} route is available from where you are to ${destination.place.name}.`, { code: "unsupported" })
+  const target = agentPlace(destination.place)
+  const said = [
+    `By ${travelMode}, from where you are to ${target.name}${target.formattedAddress === undefined ? "" : `, ${target.formattedAddress}`}: ${durationText(fastest.durationSeconds)}, ${distanceText(fastest.distanceMeters)}${fastest.traffic === "live" ? ", with live traffic" : ""}.`,
+    planned.attribution,
+  ].join("\n").trim()
+  return reply(true, said, { origin: "where you are", destination: target, travelMode, distanceMeters: fastest.distanceMeters, durationSeconds: fastest.durationSeconds })
 }
 
 const routeTraffic = { none: "NoTraffic", approximated: "ApproximatedTraffic", live: "LiveTraffic" } as const
@@ -524,6 +550,27 @@ effect function listSaved(saves: AgentSavedPlaceStore | undefined, message: Memo
   if (listed.length === 0) return reply(true, `No places are saved with your assistant yet. ${phoneOnly}`, { count: 0 })
   return reply(true, ["Places saved with your assistant:", ...listed.map((saved, index) => `${index + 1}. ${saved.label}${saved.place.formattedAddress === undefined ? "" : `, ${saved.place.formattedAddress}`}`), phoneOnly].join("\n"),
     { count: listed.length, savedPlaces: listed })
+}
+
+effect function removeSaved(saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params): ActionResult!Refusal {
+  if (saves === undefined) return reply(false, "Saving places with your assistant is not available here.", { code: "storage" })
+  const kept = agentSaves(saves)
+  const listed = try kept.list(message.entityId)
+  const savedId = text(params.savedPlaceId)
+  const words = placeKey(text(params.query) ?? "")
+  const holding = savedId !== undefined ? listed.filter((saved) => saved.id === savedId)
+    : words === "" ? [] : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
+  const [only] = holding
+  const course = removeCourse(savedId !== undefined, holding.length > 0, holding.length)
+  const phoneOnly = "Places saved only on the phone's Maps screen aren't your assistant's to remove."
+  if (course === "NoneSaved" || only === undefined) return reply(false, `No place saved with your assistant matches that. ${phoneOnly}`, { code: "MAPS_SAVED_PLACE_MISSING", count: listed.length })
+  if (course === "AskWhichSaved") {
+    return reply(false, ["Which saved place should I remove?", ...holding.map((saved, index) => `${index + 1}. ${saved.label}${saved.place.formattedAddress === undefined ? "" : `, ${saved.place.formattedAddress}`}`)].join("\n"),
+      { choice: "saved place", savedPlaces: holding })
+  }
+  const outcome = try kept.remove(message.entityId, only.id)
+  if (outcome === undefined) return reply(false, "That place is no longer saved with your assistant.", { code: "MAPS_SAVED_PLACE_MISSING" })
+  return { success: true, text: `Removed ${outcome.removed.label} from the places saved with your assistant.`, data: { removed: outcome.removed }, effectReceipts: [outcome.receipt] }
 }
 
 function shareCard(place: AgentPlaceRef, sharedAt: string): Extract<MapsCard, { readonly kind: "handoff" }> {
@@ -801,6 +848,19 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       handler: handle(undefined, (service) => describeCoverage(service)),
     },
     {
+      name: "MAPS_SAVED_REMOVE",
+      description: "Remove a place saved with the assistant, by savedPlaceId (MAPS_SAVED) or the words of its label or name.",
+      similes: ["UNSAVE_PLACE", "FORGET_SAVED_PLACE", "DELETE_SAVED_PLACE"],
+      tags: ["domain:maps", "capability:delete", "effect:receipt-required"],
+      roleGate: ownerOnly,
+      parameters: [
+        { name: "savedPlaceId", required: false, description: "Saved place id (MAPS_SAVED).", schema: { type: "string" } },
+        { name: "query", required: false, description: "Words of the saved label or place name (e.g. Starbucks, Work).", schema: { type: "string" } },
+      ],
+      validate: always,
+      handler: handle(undefined, (_service, _navigation, message, params, _ask, runtime) => removeSaved(ports.savedPlaces(runtime), message, params)),
+    },
+    {
       name: "MAPS_SAVED",
       description: "List assistant-saved places.",
       tags: ["domain:maps", "capability:read"],
@@ -819,7 +879,7 @@ export const phonePositionProvider = defineProvider(phonePositionInstance, {
     const { reported, point, now } = try reportedPosition(message)
     const usable = point !== undefined
     const said = usable && reported !== undefined
-      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${durationText(Math.max(60, (now - reported.capturedAt) / 1000))} ago. A nearby Maps search uses it.`
+      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${durationText(Math.max(60, (now - reported.capturedAt) / 1000))} ago. A nearby Maps search uses it, and so does MAPS_ROUTE from here when it is accurate to 100 m.`
       : reported === undefined
         ? "The phone did not report its position with this message; a nearby Maps search asks the phone for its location."
         : "The phone's reported position is too old to describe where it is now; a nearby Maps search asks the phone for its location."

@@ -146,6 +146,10 @@ const forms: readonly ProposalForm[] = [
   },
   { types: ["photos_open"], offered: needed("PhotosOpen"), schema: branch("photos_open", ["id"], { id: text("Library id the phone returned, never a file name; to open a photo the screen lists, screen_press its label") }) },
   {
+    types: ["photos_open"], offered: needed("PhotosOpen", true),
+    schema: branch("photos_open", ["newest"], { newest: { type: "boolean", enum: [true], description: "true = open the newest item Photos lists" }, kind: { type: "string", enum: ["image", "video"] } }),
+  },
+  {
     types: ["photos_album_create"], offered: needed("PhotosAlbumCreate"),
     schema: branch("photos_album_create", ["name", "ids"], { name: text("Album name (1-80 chars)"), ids: libraryIds(200) }),
   },
@@ -183,7 +187,7 @@ const selectionUnseen: Refusal = {
 }
 
 function grounded(turn: DeviceTurn, verdict: SurfaceVerdict, operation: DeviceOperation): Grounding {
-  return { kind: "Grounded", operation, grounding: surfaceBound(directRequests(turn, "surfaces"), verdict) ? "GroundedAsAsked" : "GroundedForReview" }
+  return { kind: "Grounded", operation, grounding: surfaceBound(directRequests(turn, "surfaces", operation), verdict) ? "GroundedAsAsked" : "GroundedForReview" }
 }
 
 function decided(turn: DeviceTurn, verdict: SurfaceVerdict, operation: DeviceOperation, refusal: Refusal): Grounding {
@@ -250,6 +254,12 @@ export const surfacesFamily: DeviceProposalFamily = {
   proposedText: (operation, { direct }) => operation.type === "camera_capture_photo" && direct ? {
     forOwner: "Opening Camera to take the photo.",
     forModel: "The requesting phone takes this requested photo right after this reply once Camera is showing, with no review. No photo has been taken yet; do not claim that one was taken or saved.",
+  } : operation.type === "photos_album_create" ? {
+    forOwner: `Review the new album “${operation.name}” on your phone.`,
+    forModel: "The owner reviews the new album on the phone, then confirms it in Photos. No album exists yet; do not report it as made.",
+  } : operation.type === "photos_share" ? {
+    forOwner: "Review the share on your phone, then choose where it goes.",
+    forModel: "The owner reviews the share on the phone, then confirms it in Photos and picks a destination. Nothing was shared; do not report it as sent.",
   } : undefined,
   settledText: () => undefined,
 }

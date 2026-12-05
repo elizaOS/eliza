@@ -90,6 +90,23 @@ pure def recapPageComplete(nextPage: bool, omittedEvidence: bool): bool = not(ne
 pure def lawRecapEndIsExclusive(first: int, until: int): bool = not(inRecapWindow(until, first, until))
 ```
 
+### A read of today's mail covers only mail since midnight in the phone's time zone
+
+Asked about today, the read is bounded by the last midnight on the
+clock of the time zone the phone gave with the turn, or the agent's own
+when it gave none, and by now. Gmail is searched only after and before
+those cutoffs, beside the query, and only mail received inside them is
+returned, so mail from yesterday evening is never today's, however
+recent. A day spans at most 25 hours, the longest a change of clocks
+makes one; a recap's own cutoffs take the place of today's.
+
+```quint
+pure val longestDayMs = 90000000
+pure def todayAdmitted(first: int, until: int): bool = 0 <= first and first < until and until - first <= longestDayMs
+pure def lawMailBeforeMidnightIsNotToday(at: int, first: int, until: int): bool =
+  at < first implies not(inRecapWindow(at, first, until))
+```
+
 ### A read returns mail only for the current owner while permission holds
 
 While a read is pending the signed-in owner can change and permission
@@ -232,8 +249,8 @@ pure def lawOnlyAnUnreachableCloudIsOffline(reason: BrokerRefusalReason): bool =
 
 The owner's agent offers `INBOX_READ` to the owner alone, in the general
 context. It is told how many messages to read, and may be given a Gmail
-search, a connected Gmail account to read, or, for a day recap, the two UTC
-times the recap spans. It refuses a missed-only request and does not use
+search, a connected Gmail account to read, `today` as its window for mail of
+today, or, for a day recap, the two UTC times the recap spans. It refuses a missed-only request and does not use
 the default search when an invalid cutoff was given. It reads through this
 machine and changes nothing in the mailbox, so it files no receipt.
 
@@ -241,7 +258,7 @@ machine and changes nothing in the mailbox, so it files no receipt.
 import agent.* from "../kinds/agent"
 import actionInput as AI from "../core/actionInput"
 type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText,
-  missedOnly: AI::MaybeFlag, startAt: AI::MaybeText, endAt: AI::MaybeText })
+  missedOnly: AI::MaybeFlag, window: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
 pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 

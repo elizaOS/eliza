@@ -132,7 +132,7 @@ export effect function deliverCheckin(task: TaskRow) {
   const presentation = Effect.try({ try: () => createReminderPresentation(summary, summary, kind === "morning" ? "Morning check-in" : "Night check-in"), catch: () => "unpresentable" }) catch () => undefined
   if (presentation === undefined) return { kind: "undeliverable", error: "The summary cannot be presented" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
-  return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation })
+  return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation, opensChat: true })
 }
 
 const CheckinTimes = Schema.Struct({

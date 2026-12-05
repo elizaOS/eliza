@@ -214,7 +214,31 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     return (try load(ownerEntityId)).saves.savedPlaces
   }
 
-  return { save, list }
+  effect function remove(ownerEntityId: string, id: string): RemoveOutcome!MapsFailure {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const { revision, saves } = try load(ownerEntityId)
+      const removed = saves.savedPlaces.find((saved) => saved.id === id)
+      if (removed === undefined) return undefined
+      const now = try Clock.currentTimeMillis
+      const latest = saves.changes.at(-1)?.committedAt
+      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const commit = mutationId()
+      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
+      if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
+      return {
+        removed,
+        receipt: {
+          receiptId: `maps:remove:${commit}`, operation: "maps.saved-place.remove", resource: { kind: "maps.saved-place", id }, artifacts: [],
+          idempotency: { key: null, replayed: false }, observedAt: committedAt, outcome: "applied", commit: { kind: "durable", id: commit, committedAt },
+        },
+      }
+    }
+    throw storage("Saved-place persistence remained contended.")
+  }
+
+  return { save, list, remove }
 }
+
+export type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: EffectReceipt } | undefined
 
 export type AgentSaves = ReturnType<typeof agentSaves>
