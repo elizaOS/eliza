@@ -304,6 +304,23 @@ off. An absent trigger is reported as gone. An unreadable or changed
 trigger leaves activation unconfirmed. A cron that is not five valid fields
 creates nothing. A create without a cron drafts a code workflow as before.
 
+### The day summary uses the full set of matching schedules and names unread sources
+
+The general list's page cannot decide whether there is work scheduled on a
+day. A due row from any readable source is included in the total even if
+it was outside that page. If there is no due row and a source was unread,
+the summary can only report on the sources it read.
+
+```quint
+type DaySummary = DueRows | NoDueRows | SomeSourcesUnread
+pure def daySummary(due: int, allSourcesRead: bool): DaySummary =
+  if (due > 0) DueRows else if (allSourcesRead) NoDueRows else SomeSourcesUnread
+pure def lawNoDueRowsRequiresAllSources(due: int, allSourcesRead: bool): bool =
+  daySummary(due, allSourcesRead) == NoDueRows implies allSourcesRead
+pure def lawAnyDueRowCounts(due: int, allSourcesRead: bool): bool =
+  (due > 0) implies daySummary(due, allSourcesRead) == DueRows
+```
+
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
 A change that failed before its write, while the workflow was read, drafted
