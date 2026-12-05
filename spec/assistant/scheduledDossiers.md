@@ -76,7 +76,9 @@ the day of the last fire under the new numbering. A move that would
 put the admission on or before the consumed day is not taken. An
 eastward move needs no renumbering: time only advances, and the day
 of the last fire under the new numbering is never later than the day
-already consumed.
+already consumed. A daylight-saving change in the same zone is not a
+move: the offset changes but the zone does not, and no renumbering
+happens, so a day already consumed stays consumed.
 
 ```quint
 pure val deltaValues = Set(-60)

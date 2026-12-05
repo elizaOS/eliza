@@ -1398,6 +1398,22 @@ it.effect('The daily dossier fires on the new owner day after the owner moves we
   }
 })
 
+it.effect('The daily dossier does not fire twice on the fall-back night (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
+  const seen = ports(Date.UTC(2026, 9, 31, 13, 30))
+  seen.answers.push("Your day before the fall-back.", "Your day after the fall-back.")
+  provide portsLayer(seen) {
+    try stateOwnerZone("America/Los_Angeles")
+    const enabled = try setDossier(true, 360, false)
+    const beforeFallBack = try ownerActivity("unlock", true)
+    seen.now = Date.UTC(2026, 10, 1, 9, 30)
+    const repeatedHour = try ownerActivity("unlock", true)
+    seen.now = Date.UTC(2026, 10, 1, 14, 30)
+    const nextDay = try ownerActivity("unlock", true)
+    try equal([enabled.changed, beforeFallBack.kind, repeatedHour.kind, nextDay.kind, nextDay.control.fires, seen.presented.length],
+      [true, "fired", "ignored", "fired", 2, 2])
+  }
+})
+
 it.effect('The daily dossier does not fire again for an upgraded late fire after the owner moves west (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
   const seen = ports(Date.UTC(2026, 10, 22, 20, 0))
   seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
