@@ -236,11 +236,16 @@ module node {
     readonly contextBefore: number
     readonly contextAfter: number
     readonly headLimit: number
-  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly filesMatched: number }> {
+  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly filesMatched: number; readonly totalLines: number }> {
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache", ".next"])
     const linesOut: string[] = []
     let matchCount = 0
     let filesMatched = 0
+    let extraLines = 0
+    const emit = (line: string) => {
+      if (linesOut.length < params.headLimit) linesOut.push(line)
+      else extraLines += 1
+    }
 
     const matchGlob = (name: string, pattern: string): boolean => {
       const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
@@ -248,7 +253,6 @@ module node {
     }
 
     async function searchFile(filePath: string): Promise<void> {
-      if (linesOut.length >= params.headLimit) return
       if (!(await params.admit(filePath))) return
       let bytes: Buffer
       try {
@@ -268,11 +272,11 @@ module node {
       filesMatched += 1
       matchCount += hitIndices.length
       if (params.mode === "files_with_matches") {
-        linesOut.push(filePath)
+        emit(filePath)
         return
       }
       if (params.mode === "count") {
-        linesOut.push(`${filePath}:${hitIndices.length}`)
+        emit(`${filePath}:${hitIndices.length}`)
         return
       }
       const emitted = new Set<number>()
@@ -283,14 +287,12 @@ module node {
           if (emitted.has(j)) continue
           emitted.add(j)
           const prefix = params.showLineNumbers ? `${filePath}:${j + 1}:` : `${filePath}:`
-          linesOut.push(`${prefix}${fileLines[j]}`)
-          if (linesOut.length >= params.headLimit) return
+          emit(`${prefix}${fileLines[j]}`)
         }
       }
     }
 
     async function walk(current: string): Promise<void> {
-      if (linesOut.length >= params.headLimit) return
       const info = await fs.stat(current).catch(() => undefined)
       if (!info) return
       if (info.isFile()) {
@@ -301,7 +303,6 @@ module node {
       const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
       entries.sort((a, b) => a.name.localeCompare(b.name))
       for (const entry of entries) {
-        if (linesOut.length >= params.headLimit) return
         if (excluded.has(entry.name) || entry.name.startsWith(".")) continue
         const full = path.join(current, entry.name)
         if (entry.isDirectory()) {
@@ -314,7 +315,7 @@ module node {
     }
 
     await walk(params.root)
-    return { stdout: linesOut.join("\n"), matchCount, filesMatched }
+    return { stdout: linesOut.join("\n"), matchCount, filesMatched, totalLines: linesOut.length + extraLines }
   }
 
   export async function readJsonFileSafeNode(filePath: string): Promise<string | undefined> {
@@ -771,7 +772,7 @@ export interface RipgrepOptions {
 }
 
 export type RipgrepResult =
-  | { readonly ok: true; readonly exitCode: 0 | 1; readonly stdout: string; readonly engine: "rg" | "fallback" }
+  | { readonly ok: true; readonly exitCode: 0 | 1; readonly stdout: string; readonly engine: "rg" | "fallback"; readonly totalLines: number }
   | { readonly ok: false; readonly reason: "timeout" | "invalid_param" | "io_error"; readonly message: string }
 
 const PROTECTED_SEARCH_GLOBS: readonly string[] = [".git", ".ssh", ".env", ".env.*"]
@@ -864,7 +865,7 @@ export class RipgrepService extends Service {
     const rgOut = await execFileNode("rg", args, { cwd: pathDirname(options.path), timeoutMs: 20_000 })
     if (rgOut.outcome === "exited" && (rgOut.exitCode === 0 || rgOut.exitCode === 1)) {
       const admitted = await admitRipgrepOutput(rgOut.stdout, mode, options.showLineNumbers !== false, sandbox.admit)
-      return { ok: true, exitCode: admitted.length > 0 ? 0 : 1, stdout: admitted, engine: "rg" }
+      return { ok: true, exitCode: admitted.length > 0 ? 0 : 1, stdout: admitted, engine: "rg", totalLines: admitted.length === 0 ? 0 : admitted.replace(/\n$/, "").split("\n").length }
     }
     if (rgOut.outcome === "timed_out") return { ok: false, reason: "timeout", message: "ripgrep timed out after 20000ms; narrow path or glob" }
     if (rgOut.outcome === "output_overflow") return { ok: false, reason: "io_error", message: "ripgrep output exceeded the 8 MiB buffer; narrow path, glob or pattern" }
@@ -888,7 +889,7 @@ export class RipgrepService extends Service {
       contextAfter: options.contextAfter ?? options.contextAround ?? 0,
       headLimit: options.headLimit ?? 500,
     })
-    return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback" }
+    return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback", totalLines: fallback.totalLines }
   }
 }
 

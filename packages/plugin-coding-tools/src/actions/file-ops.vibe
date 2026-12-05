@@ -864,6 +864,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
 
   const blocks: string[] = []
   let anyMatches = false
+  let extraTotal = 0
   for (const pat of searchPatterns) {
     const res = await rg.search(
       {
@@ -888,18 +889,21 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
     if (!res.ok) return failureToActionResult({ reason: res.reason, message: res.message }, { path: root.resolved, pattern: pat })
     if (res.exitCode === 0 && res.stdout.trim().length > 0) {
       anyMatches = true
+      extraTotal += res.totalLines - res.stdout.trimEnd().split("\n").length
       blocks.push(searchPatterns.length > 1 ? `=== /${pat}/ ===\n${res.stdout.trimEnd()}` : res.stdout.trimEnd())
     }
   }
 
   const combined = anyMatches ? blocks.join("\n") : "No matches found."
   const bounded = truncateHead(combined, headLimit, DEFAULT_OUTPUT_MAX_BYTES)
+  const totalLines = bounded.totalLines + extraTotal
+  const truncated = bounded.truncated || extraTotal > 0
   let text = bounded.text
   let shownLines = bounded.shownLines
-  if (bounded.truncated) {
-    const footer = (shown: number) => `[Truncated: ${shown}/${bounded.totalLines} lines shown. Narrow path/glob or raise head_limit.]`
+  if (truncated) {
+    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. Narrow path/glob or raise head_limit.]`
     const reservedLineLimit = Math.min(headLimit, HARD_OUTPUT_MAX_LINES - 1)
-    const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(bounded.totalLines).length - 1)
+    const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
     shownLines = reserved.shownLines
     text = `${reserved.text}\n${footer(reserved.shownLines)}`
   }
@@ -907,9 +911,9 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
     path: root.resolved,
     mode,
     matched: anyMatches,
-    truncated: bounded.truncated,
+    truncated,
     shownLines,
-    totalLines: bounded.totalLines,
+    totalLines,
   }
   return successActionResult(text, data, data)
 }
