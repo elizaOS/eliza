@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import {
   InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
-import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxAccess, inboxComposeAction, inboxPlugin, managedInboxRead } from "../src/index.vibe"
+import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxAccess, inboxPlugin, inboxReadAction, managedInboxRead } from "../src/index.vibe"
 import { Schemas as ManagedReadSchemas } from "../gen/inbox__managedRead.effect.vibe"
 
 module node {
@@ -478,7 +478,7 @@ it.effect(`Open the Inbox from an ordinary tap and ask only about the exact mess
   assert.deepEqual(try openNoticeTap(ports), { phase: "ClosedAsk", failure: "NoAskFailure" })
 })
 
-it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.screenDraft}; ${story.progress})`, effect () => {
+it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.screenDraft}; ${story.progress}; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer")`, effect () => {
   const cloud = fakeCloud()
   assert.deepEqual(try managedInboxRead(cloud.client, { query: "in:inbox" }), { kind: "refused", reason: "missing-limit" })
   assert.deepEqual(cloud.state.paths, [])
@@ -554,11 +554,13 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5 }), { kind: "refused", reason: "owner-changed" })
   assert.deepEqual(cloud.state.paths.splice(0), readCalls)
 
+  const requestId = "5f0c1d2e-3a4b-4c5d-8e9f-a0b1c2d3e4f5"
   const request = {
-    id: "5f0c1d2e-3a4b-4c5d-8e9f-a0b1c2d3e4f5", entityId: "6a1b2c3d-4e5f-4a6b-8c7d-e8f9a0b1c2d3", agentId: "7b2c3d4e-5f6a-4b7c-8d9e-f0a1b2c3d4e5",
+    id: requestId, entityId: "6a1b2c3d-4e5f-4a6b-8c7d-e8f9a0b1c2d3", agentId: "7b2c3d4e-5f6a-4b7c-8d9e-f0a1b2c3d4e5",
     roomId: "8c3d4e5f-6a7b-4c8d-9e0f-a1b2c3d4e5f6", content: { text: "Email Bo about lunch", source: "device" },
   } as Memory
-  const handed = emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], subject: "Lunch", body: "Noon?" } })
+  const composeRequest = { parameters: { to: ["bo@example.com"], subject: "Lunch", body: "Noon?" } }
+  const handed = emailDraftAnswer(request, composeRequest)
   assert.deepEqual(handed?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: ["bo@example.com"], subject: "Lunch", body: "Noon?" })
   assert.deepEqual([handed?.success, handed?.userFacingText, handed?.verifiedUserFacing], [true, undefined, undefined])
   assert.match(handed?.text ?? "", /Inbox composer for the owner to review, change and send\. Nothing was sent/u)
@@ -686,43 +688,41 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     [accessResult.values?.gmailTier, accessResult.values?.accounts, accessResult.text?.includes("ana@example.com") && accessResult.text?.includes("ana@work.example")],
     ["modify", ["ana@example.com", "ana@work.example"], true],
   )
-})
-
-it.effect(`Open a compose draft while Gmail is connected, and open none while it is not (spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer")`, effect () => {
-  const multiCloud = fakeCloud()
-  const multiRuntime = {
-    getSecret: () => undefined,
-    getService: () => ({
-      request: async (req: { readonly path: string; readonly body?: unknown }) => ({
-        kind: "answered" as const,
-        status: 200,
-        body: await runPromise(multiCloud.transport.request(req.path, req.body === undefined ? {} : { body: req.body })),
-      }),
-    }),
-  } as unknown as IAgentRuntime
-  const request = {
-    id: "5f0c1d2e-3a4b-4c5d-8e9f-a0b1c2d3e4f5", entityId: "6a1b2c3d-4e5f-4a6b-8c7d-e8f9a0b1c2d3", agentId: "7b2c3d4e-5f6a-4b6c-8d9e-f0a1b2c3d4e5",
-    roomId: "8c3d4e5f-6a7b-4c8d-9e0f-a1b2c3d4e5f6", content: { text: "Email Bo about lunch", source: "device" },
-  } as Memory
-  const parameters = { parameters: { to: ["bo@example.com"], subject: "Lunch", body: "Noon?" } }
-  effect function compose() {
-    return try promise(() => inboxComposeAction.handler(multiRuntime, request, undefined, parameters))
-  }
-  multiCloud.state.connections = [
-    { id: "grant-a", email: "ana@example.com", connected: true, capabilities: [...readOnly] },
-    { id: "grant-b", email: "ana@work.example", connected: true, capabilities: [...readOnly] },
-  ]
-  const opened = try compose()
-  assert.equal(opened?.userFacingText, "Opening a new email in Inbox.")
-  multiCloud.state.connections = [{ id: "grant-a", email: "ana@example.com", connected: true, capabilities: [...readOnly] }]
-  const single = try compose()
-  assert.equal(single?.userFacingText, "Opening a new email in Inbox.")
+  multiCloud.state.paths.splice(0)
+  const missed = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, missedOnly: true } }))
+  const blankCutoffs = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, startAt: "", endAt: "" } }))
+  const nullCutoffs = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { limit: 1, startAt: null, endAt: null }))
+  assert.deepEqual([missed, blankCutoffs, nullCutoffs].map((answer) => [answer.success, answer.data?.refusal, answer.effectReceipts]),
+    [[false, "missed-only", undefined], [false, "day-window", undefined], [false, "day-window", undefined]])
+  assert.deepEqual(multiCloud.state.paths, [])
+  const read = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, account: "ana@work.example" } }))
+  assert.deepEqual([read.success, read.effectReceipts, read.data?.messages], [true, undefined, [{
+    id: "m1", threadId: "t-m1", from: "Bo <bo@example.com>", subject: "Subject m1", snippet: "About m1",
+    receivedAt: "2026-11-20T10:00:00.000Z", unread: true, account: "ana@work.example",
+  }]])
+  multiCloud.state.paths.splice(0)
+  const compose = inboxPlugin.actions?.find((action) => action.name === inboxComposeActionName) ?? assert.fail("Inbox registers its compose action")
+  const openDraft = () => compose.handler(multiRuntime, request, undefined, composeRequest)
+  const withTwoAccounts = try promise(openDraft)
+  multiCloud.state.connections.splice(1)
+  const withOneAccount = try promise(openDraft)
   multiCloud.state.connections = []
-  const none = try compose()
-  assert.equal(none?.userFacingText, "Gmail isn't connected on this phone, so no draft opened. Connect Gmail in Inbox first.")
+  const unconnected = try promise(openDraft)
+  multiCloud.state.refuse = { status: 503, error: "temporarily_unavailable" }
+  const unknown = try promise(openDraft)
+  const expectedDraft = { mode: "local-compose", targetId: "inbox", emailDraft: handed?.values?.emailDraft }
+  const expectedHandoff = ["Opening a new email in Inbox.", expectedDraft, { actionName: inboxComposeActionName, values: expectedDraft }, [["preview", requestId]]]
+  assert.deepEqual([withTwoAccounts, withOneAccount].map((result) => [
+    result?.userFacingText, result?.values, result?.data,
+    result?.effectReceipts?.map((receipt) => [receipt.outcome, receipt.resource.id]),
+  ]), [expectedHandoff, expectedHandoff])
+  assert.equal(unconnected?.userFacingText, "Gmail isn't connected on this phone, so no draft opened. Connect Gmail in Inbox first.")
+  assert.equal(unknown?.userFacingText, "Opening a new email in Inbox.")
+  assert.match(unknown?.text ?? "", /opens it only while Gmail is connected there/u)
+  assert.deepEqual([multiCloud.state.paths, multiCloud.state.operations.size, multiCloud.state.dispatches], [[accounts, accounts, accounts, accounts], 0, 0])
 })
 
-it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions")`, effect () => {
+it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions")`, effect () => {
   const cloud = fakeCloud()
   const bearer = "t".repeat(64)
   const held = (text: string) => readSecretSetting(ManagedReadSchemas.SecretBrokerBearer, text)

@@ -164,3 +164,13 @@ pure def routineNamed(matches: int): RoutineNamed =
 pure def lawOnlyOneNamedRoutineChanges(matches: int): bool = (routineNamed(matches) == OneRoutineNamed) iff (matches == 1)
 pure def lawSeveralNamedRoutinesAreAQuestion(matches: int): bool = (routineNamed(matches) == SeveralRoutinesNamed) iff (matches > 1)
 ```
+
+### The owner's routines are offered to a turn that asks for them
+
+The owner's routines, with their status, times and ids, are offered in the general context. The provider names no role, so it is
+offered to guests, and a turn reads it only when it asks for it by name.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val ownerRoutinesProvider: Provider = { name: "PERSONAL_ASSISTANT_ROUTINES", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```

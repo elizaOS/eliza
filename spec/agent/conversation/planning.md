@@ -73,6 +73,23 @@ pure def lawPlanningStopsAtTheBound(taken: int, calls: int, terminal: bool): boo
 pure def lawAnAnswerWithoutToolsEndsPlanning(taken: int, terminal: bool): bool = not(keepsPlanning(taken, 0, terminal))
 ```
 
+### The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything
+
+`REPLY` takes what to say and sends it to the person who started the
+conversation, `IGNORE` closes the turn without a reply, and `NONE` asks for
+nothing. Each is offered in the general context to members and files
+nothing: a reply is the turn's own answer, not an effect on a resource.
+
+```quint
+import agent.* from "../../kinds/agent"
+type ReplyActionInput = | SendReply({ text: str })
+type IgnoreActionInput = | CloseTurn
+type NoneActionInput = | RequestNothing
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+```
+
 ### Every offered action's parameters name the fields the action reads
 
 The runtime checks a call's arguments against each parameter's schema.
@@ -993,8 +1010,9 @@ pure def lawAFailedOrRefusedCallAnswersNothing(sameAction: bool, ownerWords: boo
 A tool can ask the planner to correct its call. An unsuccessful result
 marked as internal coaching and carrying no effect receipt goes back to
 the planner and does not appear among the owner's action outcomes.
-The call still uses a planning step. A result that records an effect
-remains an action outcome.
+Its tool message asks for a corrected call, not a report: it does not tell
+the model that the owner sees none of the tool text. The call still uses a
+planning step. A result that records an effect remains an action outcome.
 
 ```quint
 pure def plannerOnlyCoaching(internal: bool, coaching: bool, success: bool, hasReceipt: bool): bool =
@@ -1007,7 +1025,9 @@ pure def lawOrdinaryRefusalsRemainOutcomes(internal: bool): bool =
 
 ### A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole
 
-Every offered tool except `RESTORE_CONTEXT` carries a required `cue` field,
+Every offered work tool carries a required `cue` field. The terminal
+decisions `REPLY`, `IGNORE` and `NONE`, and `RESTORE_CONTEXT`, carry none.
+For work tools the field is
 first among its parameters and the same on every call, whose short
 description only points at the system prompt's cue rule, so the field adds
 little to the prompt. The rule asks the model to write in
@@ -1023,14 +1043,11 @@ for the owner's approval (a page the owner opens with a tap, a send held
 for review), so a cue never describes the work as done or in progress
 (`Opening that page.`). It never names the
 people, items, places, days, times, numbers or outcome, never asks anything,
-never repeats the request, and never opens with assent after a question. A
-message asking for several lookups or about several named people or items
-gets a general cue that names no source, and a source is named only for one
-simple lookup; the rule dictates no phrase, so every cue is worded by the
-model. A request only to open one app, with nothing to read, find or
-change there (`Open Maps.`), still calls the tool that opens it, with no
-cue: the model leaves that call's cue empty, and the reply after it
-confirms the destination (`Maps is open.`). Any question or lookup gets its
+never repeats the request, and never opens with assent after a question. For a
+multi-step request the cue states the intended approach in a few words.
+An app-open request also gets a brief acknowledgment before work. A
+navigation the tool prepared for the renderer is described as prepared
+until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
@@ -1040,8 +1057,8 @@ the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
 
-The shell checks only the cue's form, never its words against a list or
-the owner's words against a pattern. Text is cue-shaped when it is at most
+For a model-written cue the shell checks its form. The explicit app receipt
+and quiet requests are recognized separately. Text is cue-shaped when it is at most
 120 characters with no question mark and no data token (a digit, a clock
 time, a number word or a count). The shell reads the text without its JSON
 objects (those outside any other object), its bracketed snake_case names
@@ -1200,31 +1217,34 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
   acknowledges(draft, calls, earlierCalls) implies (calls > 0 and draft == Cue and earlierCalls == 0)
 ```
 
-### A turn acknowledges at most once, with a cue that comes with its first tool calls
+### The first admitted tool calls can acknowledge a turn that has not already sent a receipt
 
-The acknowledgment is delivered at most once per turn, as the [reply
-stream](./replyStream.md)'s `acknowledgment` frame, and only before work
-starts. When the owner asks for silence the model leaves the cue empty, so none is
-spoken; the shell never reads the owner's message to decide. The model says itself
-which text is its cue by writing it in the `cue` field: the turn's cue is
-the first non-empty `cue` among the first response's tool calls, in call
-order (the rule asks for it on the first call). The rule asks the model to
-tag it `[promise]` there too, and the tag is the model's own word that the
-text only promises what it will do and claims no effect, as the v119
+The stream takes one acknowledgment per turn. After the direct app receipt
+below, the planner receives a note that the owner already heard it. Otherwise
+the first admitted tool batch can announce its intent just before dispatch.
+A quiet request from the owner suppresses the acknowledgment. The model
+supplies its own words in the first admitted call’s `cue`. When that field
+is empty or missing, the host supplies an intent when the response has no
+accompanying text and no sibling has an invalid cue. This fallback describes
+the admitted action using its configured intent, a registered app label,
+tool discovery or work in general. A refused sibling’s words
+never describe the admitted call. An unavailable tool returns its lookup failure
+to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
+is the model's own word that the text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps
 no list of claim words: whether a cue claims an effect is the model's own
 declaration, checked only by the tag and the form below. A cue in a later step's calls is dropped. An empty
-cue, or one that is not cue-shaped (it is long, asks a question or carries
-data), is never spoken as acknowledgment. Text the model writes beside its
+field supplies no model words. A model cue that is long, asks a question
+or carries data is invalid and stays silent. Text the model writes beside its
 tool calls is never a cue, whatever its tag or form: such text, such as a
 claim that the work is done before it ran (`Sent.`, `Maps is open.`) or a
 `[promise]` written there instead of in the field, is dropped with the
 step's text and never spoken. The cue is spoken
-only once the response that carries it has arrived whole, its calls complete
-and admitted to run: a response cut off before its end, one stopped at the
+only once the response that carries it has arrived whole and the planner
+has admitted a call to run: a response cut off before its end, one stopped at the
 model's output limit, one that restores context and one with competing
 terminal decisions run no work, so none of them speaks a cue.
 
@@ -1267,6 +1287,13 @@ pure def lawAnAnswerOrUntaggedTextWithWorkIsNeverSpoken(shape: DraftShape, calls
   not(spokenCue(readDraft(shape, calls, toolsWaiting, Undeclared), calls, earlierCalls, Undeclared))
   and not(spokenCue(readDraft(shape, calls, toolsWaiting, DeclaredAnswer), calls, earlierCalls, DeclaredAnswer))
 type CueSource = CueField | BesideCalls
+type FirstCallCue = { supplied: bool, accompanyingText: bool, invalidCue: bool }
+pure def useHostIntent(cue: FirstCallCue): bool =
+  not(cue.supplied) and not(cue.accompanyingText) and not(cue.invalidCue)
+pure def lawAHostIntentRequiresAnUnaccompaniedEmptyCue(accompanyingText: bool, invalidCue: bool): bool =
+  not(useHostIntent({ supplied: true, accompanyingText: accompanyingText, invalidCue: invalidCue })) and
+  (useHostIntent({ supplied: false, accompanyingText: accompanyingText, invalidCue: invalidCue })
+    iff (not(accompanyingText) and not(invalidCue)))
 pure def spokenFrom(source: CueSource, draft: Draft, calls: int, earlierCalls: int, declared: Declared): bool =
   source == CueField and spokenCue(draft, calls, earlierCalls, declared)
 pure def lawTextBesideCallsIsNeverSpoken(shape: DraftShape, calls: int, earlierCalls: int, toolsWaiting: bool, declared: Declared): bool =
@@ -1292,6 +1319,23 @@ pure def lawNoCueOrOtherTextNeverAcknowledges(calls: int, earlierCalls: int, too
   not(acknowledges(readDraft(Blank, calls, toolsWaiting, Undeclared), calls, earlierCalls)) and not(acknowledges(readDraft(OtherText, calls, toolsWaiting, Undeclared), calls, earlierCalls))
 pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: int, laterDraft: Draft, laterCalls: int): bool =
   acknowledges(draft, calls, earlierCalls) implies not(acknowledges(laterDraft, laterCalls, earlierCalls + calls))
+```
+
+### A direct request to open an app gets one receipt before planning
+
+On a new, admitted streaming turn, a complete English opening command naming
+one declared view by its ID, label or alias, or explicitly asking to open
+or launch a named app, gets a short receipt before
+history, context and inference. It acknowledges the request. Only the
+planner selects the actual action, and the renderer reports the outcome.
+The screen receives no receipt on duplicate, refused, quiet or buffered
+sends. The stream's single acknowledgment slot covers both this receipt and
+a later tool cue. The model sees a delivered receipt in its turn context.
+
+```quint
+pure def acknowledgeAppRequest(named: bool, quiet: bool): bool = named and not(quiet)
+pure def lawOnlyAnExplicitAppRequestWithoutSilenceGetsAReceipt(named: bool, quiet: bool): bool =
+  acknowledgeAppRequest(named, quiet) iff (named and not(quiet))
 ```
 
 ### A tool call the model wrote as text never reaches the owner, and its step is asked again once
@@ -1487,8 +1531,10 @@ did not receive as said. After the tool calls that came
 with a delivered cue have all run and planning goes on, the model is told once, quoting the cue, that
 it was already sent to the owner as progress: the reply does not repeat or
 paraphrase it, goes straight to the result, any blocker or the question the
-turn needs answered, and the cue is not evidence that any work succeeded. A
-turn that delivered no cue is told nothing about one.
+turn needs answered, and the cue is not evidence that any work succeeded.
+When every one of those calls was coaching the planner corrects itself, the
+note says to correct the call as the tool result says, and that nothing
+has run yet, in place of going straight to the result. A turn that delivered no cue is told nothing about one.
 
 ```quint
 pure def cueDelivered(draft: Draft, calls: int, earlierCalls: int, streamTook: bool): bool =
@@ -1605,36 +1651,102 @@ pure def lawADeviceCallIsNamedOnlyByItsFamilysApp(deviceFamily: DeviceFamilyApp,
   toolActivity(deviceCallReach(deviceFamily).size(), labelled) == UsingApp implies deviceFamily != NoFamilyApp
 ```
 
-### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
+### The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done
 
-A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
-marker on its own line, one JSON object on the next and its close marker;
-any other bracketed text is ordinary output. Tool text the action marked
-verified for the owner is kept verbatim; prose that holds it is the whole
-reply, and prose it already holds adds nothing. A result that marks no words
-for the owner tells the model, in its tool message, that the owner sees
-none of that tool text, so the reply says what the call did or found. What
-the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
-or reasoning marker is never shown. An open confirmation proposal or an
-interaction block (`[CHOICE]`, `[FORM]`) is the action's own copy. It and
-the emergency keypad's safety copy are delivered without model prose.
+So the owner can follow a request of several parts, the turn keeps the
+list of the calls it ran, in the order they started, and hands the whole
+list to the reply stream when a call starts and again when its result is
+recorded. A call shows when it starts, under the action's name and the
+same label as its progress (above), and runs until its result is
+recorded: it was not done when any outcome of the result failed or was
+rejected, or the result did not succeed; else proposed when the result
+waits for the owner's approval; else done. A call refused before it runs
+never starts and is never shown, and a call whose result is coaching for
+the model alone is taken off the list, since the reply never tells it and
+the model's next try shows as a step of its own. Each step keeps the
+number it started under, one past the highest on the list, so a result
+changes only the step it belongs to however many calls run beside it. The
+list reports each call's name, label and status. The reply says what they
+found.
 
 ```quint
-type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse
-type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool }
+type ShownOutcome = StepRunning | StepDone | StepProposed | StepNotDone
+type ShownStep = { at: int, name: str, label: str, ended: ShownOutcome }
+pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcome =
+  if (not(succeeded) or outcomes.some(o => o == Failed or o == Rejected)) StepNotDone
+  else if (outcomes.some(o => o == Proposed)) StepProposed
+  else StepDone
+pure def nextShownAt(shownSteps: List[ShownStep]): int = shownSteps.foldl(0, (n, x) => if (x.at >= n) x.at + 1 else n)
+pure def startShown(shownSteps: List[ShownStep], name: str, label: str): List[ShownStep] =
+  shownSteps.append({ at: nextShownAt(shownSteps), name: name, label: label, ended: StepRunning })
+pure def settleOne(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): ShownStep =
+  if (shownStep.at == shownAt and shownStep.ended == StepRunning) { ...shownStep, ended: settledAs } else shownStep
+pure def settleShown(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): List[ShownStep] =
+  shownSteps.foldl(List(), (acc, x) => acc.append(settleOne(x, shownAt, settledAs)))
+pure def withdrawShown(shownSteps: List[ShownStep], shownAt: int): List[ShownStep] = shownSteps.select(x => x.at != shownAt)
+pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }),
+  List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepDone }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }),
+  List({ at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }, { at: 2, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }))
+pure val shownStepValues = Set({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepDone })
+pure val shownAtValues = Set(-1, 0, 1, 2)
+pure val settledAsValues = Set(StepDone, StepProposed, StepNotDone)
+pure val succeededValues = Set(true, false)
+pure def lawAFailedResultIsNeverShownDone(stepOutcomes: List[StepOutcome]): bool =
+  shownOutcome(false, stepOutcomes) == StepNotDone and (stepOutcomes.some(o => o == Failed) implies shownOutcome(true, stepOutcomes) == StepNotDone)
+pure def lawASettledStepIsNeverShownRunning(succeeded: bool, stepOutcomes: List[StepOutcome]): bool = shownOutcome(succeeded, stepOutcomes) != StepRunning
+pure def lawAStartedStepRunsLastUnderANewNumber(shownSteps: List[ShownStep]): bool =
+  startShown(shownSteps, "NOTES_LIST", "Using Notes").length() == shownSteps.length() + 1
+    and startShown(shownSteps, "NOTES_LIST", "Using Notes").nth(shownSteps.length()).ended == StepRunning
+    and shownSteps.select(x => x.at == nextShownAt(shownSteps)).length() == 0
+pure def lawAResultChangesOnlyItsOwnStep(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.at != shownAt implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawASettledStepStaysSettled(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.ended != StepRunning implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int): bool =
+  withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
+```
+
+### Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports
+
+A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
+marker on its own line, one JSON object on the next and its close marker.
+A recognized card stays unfenced. Other bracketed text is ordinary output
+unless it belongs to an interaction described below. When grounded prose
+accompanies ordinary tool output, the output comes first and gets a fence
+if it spans multiple lines and has none. Tool text the action marked
+verified for the owner is kept verbatim. Prose that holds it is the whole
+reply, and prose it already holds adds nothing. A result that marks no words
+for the owner, other than coaching the planner corrects itself, tells the
+model, in its tool message, that the owner sees none of that tool text, so
+the reply says what the call did or found. What
+the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
+or reasoning marker is never shown. An open confirmation proposal, a phone
+read the phone has yet to answer, or a recognized interaction block such as
+`[CHOICE]` or `[FORM]` is the action's own copy, kept whole and never fenced.
+When only steps with a proposal or an interaction supplied the reply, that
+copy is the whole reply. When another step finished or failed, the model's
+grounded prose comes first and the copy follows, unless either already
+holds the other. The emergency keypad's safety copy is always delivered
+without model prose.
+
+```quint
+type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse | ProseThenTool
+type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool, besides: bool }
 pure def compose(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): Composition =
   if (not(tool.present)) (if (prose) ProseOnly else NoText)
-  else if (not(prose) or tool.ownCopy or tool.alone or toolHoldsProse) ToolOnly
+  else if (not(prose) or tool.alone or toolHoldsProse or (tool.ownCopy and not(tool.besides))) ToolOnly
   else if (proseHoldsTool) ProseOnly
+  else if (tool.ownCopy) ProseThenTool
   else if (tool.multiline and not(tool.card) and not(tool.fenced)) FencedToolThenProse
   else ToolThenProse
 pure val toolValues = Set(
-  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true },
-  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false })
+  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true, besides: true },
+  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false, besides: false })
 pure def lawACardIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
   tool.card implies compose(tool, prose, proseHoldsTool, toolHoldsProse) != FencedToolThenProse
 pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
@@ -1642,7 +1754,10 @@ pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsToo
 pure def lawGroundedProseIsKept(tool: ToolTextShape, proseHoldsTool: bool): bool =
   (tool.present and not(tool.ownCopy) and not(tool.alone)) implies compose(tool, true, proseHoldsTool, false) != ToolOnly
 pure def lawProposalAndSafetyCopyStandAlone(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
-  (tool.present and (tool.ownCopy or tool.alone)) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+  (tool.present and (tool.alone or (tool.ownCopy and not(tool.besides)))) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+pure def lawOwnCopyFollowsTheReportOfTheOtherSteps(tool: ToolTextShape, proseHoldsTool: bool): bool =
+  (tool.present and tool.ownCopy and tool.besides and not(tool.alone))
+    implies compose(tool, true, proseHoldsTool, false) == (if (proseHoldsTool) ProseOnly else ProseThenTool)
 pure def lawToolTextIsNeverDropped(tool: ToolTextShape, prose: bool, toolHoldsProse: bool): bool =
   tool.present implies compose(tool, prose, false, toolHoldsProse) != ProseOnly and compose(tool, prose, false, toolHoldsProse) != NoText
 ```

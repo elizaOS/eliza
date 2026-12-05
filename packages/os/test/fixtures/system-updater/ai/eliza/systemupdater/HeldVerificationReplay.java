@@ -17,7 +17,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 public final class HeldVerificationReplay {
-    static final String SOURCE = "alpha/fixture/device:source", TARGET = "alpha/fixture/device:target";
+    static final String SOURCE = "alpha/fixture/device:17/F1/source:user/release-keys";
+    static final String TARGET = "alpha/fixture/device:17/F2/target:user/release-keys";
     static final String BOOT = "boot-1";
     static final byte[] PAYLOAD = {1, 2, 3, 4};
     static final List<String> CASES = List.of("missing", "invalid", "symlink", "missing-archive", "changed",
@@ -166,6 +167,8 @@ public final class HeldVerificationReplay {
         System.setProperty("fixture.enrolled", args[1]);
         System.setProperty("fixture.otacerts", trust.toString());
         android.os.Build.FINGERPRINT = SOURCE;
+        android.os.Build.TYPE = "user";
+        android.os.Build.TAGS = "release-keys";
         android.os.Build.VERSION.SECURITY_PATCH = "2026-01-01";
         for (String mode : CASES) {
             Path directory = Files.createDirectory(root.resolve(mode));

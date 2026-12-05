@@ -1,0 +1,206 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import type { tl } from "@mtcute/core"
+import {
+  isHttpsUrl, parseTelegramUrl, telegramMaxUrlLength,
+  type TelegramBotCommand, type TelegramInlineButton, type TelegramMessageEntity, type TelegramMessageMedia, type TelegramReplyMarkup, type TelegramWebPage,
+} from "@elizaos/plugin-telegram-client"
+
+const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
+const httpProtocols: ReadonlySet<string> = new Set(["https:", "http:"])
+const maxCallbackBytes = 64
+
+function validEntitySpan(textLength: number, offset: number, spanLength: number): boolean {
+  return textLength >= 0 && offset >= 0 && spanLength > 0 && offset + spanLength <= textLength
+}
+
+function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>): string | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (trimmed === "" || trimmed.length > telegramMaxUrlLength || /\s/.test(trimmed)) return undefined
+  const parsed = parseTelegramUrl(trimmed)
+  if (parsed === undefined || !protocols.has(parsed.protocol)) return undefined
+  if (httpProtocols.has(parsed.protocol) && parsed.hostname === "") return undefined
+  return trimmed
+}
+
+export function validateHttpsUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  return isHttpsUrl(trimmed) ? trimmed : undefined
+}
+
+function validateHttpUrl(raw: string | undefined): string | undefined {
+  return validateUrlWith(raw, httpProtocols)
+}
+
+export function validateSafeLinkUrl(raw: string | undefined): string | undefined {
+  return validateUrlWith(raw, safeLinkProtocols)
+}
+
+export function decodeBotCallbackData(encoded: string): Uint8Array | undefined {
+  const decoded = Base64.decode(encoded)
+  if (!Result.isSuccess(decoded)) return undefined
+  const bytes = decoded.success
+  if (bytes.length === 0 || bytes.length > maxCallbackBytes) return undefined
+  return bytes
+}
+
+export function extractEntities(raw: tl.RawMessage): readonly TelegramMessageEntity[] | undefined {
+  const list = raw.entities
+  if (list === undefined || list.length === 0) return undefined
+  const textLength = raw.message.length
+  const out: TelegramMessageEntity[] = []
+  for (const entity of list) {
+    if (!validEntitySpan(textLength, entity.offset, entity.length)) continue
+    const span = { offset: entity.offset, length: entity.length }
+    switch (entity._) {
+      case "messageEntityBold": out.push({ type: "bold", ...span }); break
+      case "messageEntityItalic": out.push({ type: "italic", ...span }); break
+      case "messageEntityUnderline": out.push({ type: "underline", ...span }); break
+      case "messageEntityStrike": out.push({ type: "strike", ...span }); break
+      case "messageEntityCode": out.push({ type: "code", ...span }); break
+      case "messageEntityPre": {
+        const language = entity.language.trim()
+        out.push({ type: "pre", ...span, ...(language === "" ? {} : { language }) })
+        break
+      }
+      case "messageEntitySpoiler": out.push({ type: "spoiler", ...span }); break
+      case "messageEntityTextUrl": {
+        const url = validateSafeLinkUrl(entity.url)
+        if (url !== undefined) out.push({ type: "textUrl", ...span, url })
+        break
+      }
+      case "messageEntityUrl": out.push({ type: "url", ...span }); break
+      case "messageEntityEmail": out.push({ type: "email", ...span }); break
+      case "messageEntityPhone": out.push({ type: "phone", ...span }); break
+      case "messageEntityMention": out.push({ type: "mention", ...span }); break
+      case "messageEntityMentionName":
+        if (Number.isSafeInteger(entity.userId) && entity.userId > 0) out.push({ type: "mentionName", ...span, userId: entity.userId })
+        break
+      case "messageEntityHashtag": out.push({ type: "hashtag", ...span }); break
+      case "messageEntityCashtag": out.push({ type: "cashtag", ...span }); break
+      case "messageEntityBotCommand": out.push({ type: "botCommand", ...span }); break
+      case "messageEntityBlockquote":
+        out.push({ type: "blockquote", ...span, ...(entity.collapsed === true ? { collapsed: true } : {}) })
+        break
+      case "messageEntityCustomEmoji":
+        out.push({ type: "customEmoji", ...span, documentId: entity.documentId.toString() })
+        break
+      default:
+        break
+    }
+  }
+  return out.length === 0 ? undefined : out
+}
+
+export function extractWebPage(
+  media: tl.TypeMessageMedia | undefined,
+  onPhoto: (photo: tl.RawPhoto) => TelegramMessageMedia | undefined,
+): TelegramWebPage | undefined {
+  if (media === undefined || media._ !== "messageMediaWebPage") return undefined
+  const page = media.webpage
+  if (page._ !== "webPage") return undefined
+  const url = validateHttpUrl(page.url)
+  if (url === undefined) return undefined
+  const displayUrl = page.displayUrl.trim()
+  const siteName = page.siteName?.trim() ?? ""
+  const title = page.title?.trim() ?? ""
+  const description = page.description?.trim() ?? ""
+  const photo = page.photo?._ === "photo" ? onPhoto(page.photo) : undefined
+  return {
+    url,
+    ...(displayUrl === "" ? {} : { displayUrl }),
+    ...(siteName === "" ? {} : { siteName }),
+    ...(title === "" ? {} : { title }),
+    ...(description === "" ? {} : { description }),
+    ...(photo === undefined ? {} : { photo }),
+  }
+}
+
+function mapInlineButton(button: tl.RawKeyboardInlineButton): TelegramInlineButton | undefined {
+  const text = button.text
+  if (text === "") return undefined
+  switch (button.type._) {
+    case "inlineButtonTypeCallback": {
+      if (button.type.data.length === 0 || button.type.data.length > maxCallbackBytes) return undefined
+      return { kind: "callback", text, data: Base64.encode(button.type.data) }
+    }
+    case "inlineButtonTypeUrl":
+    case "inlineButtonTypeUrlAuth": {
+      const url = validateSafeLinkUrl(button.type.url)
+      return url === undefined ? undefined : { kind: "url", text, url }
+    }
+    case "inlineButtonTypeWebView": {
+      const url = validateHttpsUrl(button.type.url)
+      return url === undefined ? undefined : { kind: "webApp", text, url }
+    }
+    case "inlineButtonTypeSwitchInline":
+      return {
+        kind: "switchInline",
+        text,
+        query: button.type.query,
+        ...(button.type.samePeer === true ? { samePeer: true } : {}),
+      }
+    default:
+      return undefined
+  }
+}
+
+function replyPromptFlags(markup: { readonly singleUse?: boolean; readonly selective?: boolean; readonly placeholder?: string }) {
+  const placeholder = markup.placeholder?.trim() ?? ""
+  return {
+    ...(markup.singleUse === true ? { singleUse: true } : {}),
+    ...(markup.selective === true ? { selective: true } : {}),
+    ...(placeholder === "" ? {} : { placeholder }),
+  }
+}
+
+export function extractReplyMarkup(markup: tl.TypeReplyMarkup | undefined): TelegramReplyMarkup | undefined {
+  if (markup === undefined) return undefined
+  switch (markup._) {
+    case "replyInlineMarkup": {
+      const rows = markup.rows
+        .map((row) => row.buttons.flatMap((button) => {
+          const mapped = mapInlineButton(button)
+          return mapped === undefined ? [] : [mapped]
+        }))
+        .filter((row) => row.length > 0)
+      return rows.length === 0 ? undefined : { kind: "inline", rows }
+    }
+    case "replyKeyboardMarkup": {
+      const rows = markup.rows
+        .map((row) => row.buttons.map((button) => button.text).filter((text) => text !== ""))
+        .filter((row) => row.length > 0)
+      if (rows.length === 0) return undefined
+      return {
+        kind: "keyboard",
+        rows,
+        ...(markup.resize === true ? { resize: true } : {}),
+        ...replyPromptFlags(markup),
+      }
+    }
+    case "replyKeyboardHide":
+      return { kind: "hide", ...(markup.selective === true ? { selective: true } : {}) }
+    case "replyKeyboardForceReply":
+      return { kind: "forceReply", ...replyPromptFlags(markup) }
+    default:
+      return undefined
+  }
+}
+
+export function extractBotCommands(infos: readonly tl.TypeBotInfo[]): readonly TelegramBotCommand[] {
+  const seen = new Set<string>()
+  const commands: TelegramBotCommand[] = []
+  for (const info of infos) {
+    if (info.commands === undefined) continue
+    for (const item of info.commands) {
+      const command = item.command.trim().replace(/^\/+/, "")
+      if (command === "") continue
+      const key = command.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      commands.push({ command, description: item.description.trim() })
+    }
+  }
+  return commands
+}
