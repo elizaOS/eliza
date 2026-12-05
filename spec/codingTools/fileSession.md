@@ -211,13 +211,13 @@ pure val fileTool: Action = { name: "FILE", contexts: Set(C::Code, C::Terminal, 
 
 ### WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web
 
-WEB_FETCH reads one public HTTPS page for an admin in the coding contexts, and
-PUBLIC_WEB_FETCH reads one for any caller in the web and general contexts, as
-an edge host offers it. CODING_WEB_SEARCH searches the public web for an admin
-in the coding contexts, and is not offered where the web search plugin's
-WEB_SEARCH is, so a turn has one web search. Each is a read
-under the [public web guard](./webGuard.md) and changes nothing, so it has no
-effect, and it is declared here because the guard declares no machine.
+WEB_FETCH reads one public HTTPS page, and CODING_WEB_SEARCH searches the
+public web. Both are offered to admins in the code, terminal, automation
+and web contexts. A runtime that registers the web search plugin's WEB_SEARCH
+omits CODING_WEB_SEARCH. An edge host offers PUBLIC_WEB_FETCH to guests and
+above in the web and general contexts to read one public HTTPS page. Each
+read here uses the [public web guard](./webGuard.md) and files no effect.
+The guard declares no machine, so the actions are declared here.
 
 ```quint
 type WebFetchInput = FetchPage({ extract: O::MaybeText, url: str })

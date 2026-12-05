@@ -29,18 +29,19 @@ import { githubApi } from node
 function ownerRuntime(secretReads: string[] = []): IAgentRuntime {
   const rows = new Map<string, unknown>()
   const settings: Record<string, string> = {
-    ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-000000000001",
+    ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-0000000000aa",
     GITHUB_AGENT_PAT: "github-local-agent-token",
     GITHUB_USER_PAT: "github-local-personal-token",
   }
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: (key: string) => settings[key] ?? null,
+    getRoom: async () => ({ worldId: "00000000-0000-4000-8000-0000000000ff" }),
+    getWorld: async () => ({ metadata: { roles: { "00000000-0000-4000-8000-0000000000ab": "MEMBER" } } }),
     getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => {
       secretReads.push(setting.key)
       return readSecretSetting(input, settings[setting.key])
     },
-    getRoom: async () => null,
     getCache: async (key: string) => rows.get(key),
     setCache: async (key: string, value: unknown) => { rows.set(key, value); return true },
     deleteCache: async (key: string) => rows.delete(key),
@@ -53,7 +54,7 @@ function ownerRuntime(secretReads: string[] = []): IAgentRuntime {
   return runtime as unknown as IAgentRuntime
 }
 
-const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
+const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-0000000000aa" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
 
 effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
   return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
@@ -74,9 +75,12 @@ describe("List pull requests and triage notifications under the selected account
     const member = { ...owner, entityId: "00000000-0000-4000-8000-0000000000ab" as UUID }
     const notifications = { parameters: { action: "notification_triage" } }
     const refused = try run(runtime, member, notifications, api.layer)
-    try Effect.try(() => assert.deepStrictEqual([refused.success, secretReads, api.sent], [false, [], []]))
+    const pulls = { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }
+    const guest = { ...owner, entityId: "00000000-0000-4000-8000-0000000000ac" as UUID }
+    const guestRead = try run(runtime, guest, pulls, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([refused.success, guestRead.success, secretReads, api.sent], [false, false, [], []]))
     const personal = try run(runtime, owner, notifications, api.layer)
-    const shared = try run(runtime, member, { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }, api.layer)
+    const shared = try run(runtime, member, pulls, api.layer)
     try Effect.try(() => assert.deepStrictEqual({ personal: outcome(personal), shared: outcome(shared), sent: api.sent.map(({ url, authorization }) => ({ url, authorization })) }, {
       personal: { success: true, text: "- octo/private: Private review (mention)" },
       shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
@@ -102,12 +106,13 @@ describe("Review the exact GitHub operation before it changes a repository (spec
       run(runtime, turn("00000000-0000-4000-8000-000000000022", "yes"), review, api.layer),
     ], { concurrency: "unbounded" })
     const applied = replies.filter(reply => reply.data?.receiptId === 9001)
-    try Effect.try(() => assert.deepStrictEqual({ refused: refused.success, preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: applied.map(outcome), filed: applied.map(reply => reply.effectReceipts?.map(({ operation, resource }) => [operation, resource.id])), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    const filed = replies.flatMap(reply => reply.effectReceipts ?? []).map(({ operation, resource }) => [operation, resource.id])
+    try Effect.try(() => assert.deepStrictEqual({ refused: refused.success, preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: applied.map(outcome), filed, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
       refused: false,
       preview: { status: "pending" },
       previewed: true,
       applied: [{ success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" }],
-      filed: [[["github.pr_review", "octo/projects/9001"]]],
+      filed: [["github.pr_review", "octo/projects/9001"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/pulls/42/reviews", body: { event: "REQUEST_CHANGES", body: "Please add tests." } }],
     }))
   })
@@ -130,9 +135,10 @@ describe("Review the exact GitHub operation before it changes a repository (spec
     const next = turn("00000000-0000-4000-8000-000000000032", "assign Alice and Bob again")
     try run(runtime, next, assignment, rejectedApi.layer)
     const rejected = try run(runtime, turn("00000000-0000-4000-8000-000000000033", "yes"), assignment, rejectedApi.layer)
-    try Effect.try(() => assert.deepStrictEqual({ result: outcome(rejected), receipt: rejected.data?.receiptId, sends: rejectedApi.sent.length }, {
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(rejected), receipt: rejected.data?.receiptId, applied: rejected.effectReceipts, sends: rejectedApi.sent.length }, {
       result: { success: false, text: "GitHub rejected the operation." },
       receipt: "fixture-github-request",
+      applied: undefined,
       sends: 1,
     }))
   })

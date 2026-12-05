@@ -42,6 +42,9 @@ export interface ActionBound {
 export type InputOf<B extends { readonly input: Schema.Decoder<unknown> }> = B["input"]["Type"]
 export type TagOf<In> = In extends string ? In : In extends { readonly tag: infer T extends string } ? T : never
 type FieldOf<In> = In extends string ? never : Exclude<keyof In, "tag">
+type OptionalTextFieldOf<In> = In extends object
+  ? { [F in keyof In]: Extract<In[F], { readonly tag: string; readonly given: string }> extends never ? never : F }[keyof In] & string
+  : never
 export type ValueOf<In, V> = In extends string ? Extract<In, V> : Extract<In, { readonly tag: V }>
 type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
 
@@ -88,6 +91,7 @@ export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "cont
   readonly validate?: Validator
   readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
   readonly bounds?: { readonly [F in FieldOf<InputOf<B>>]?: Bounds }
+  readonly preserveTextPresence?: readonly OptionalTextFieldOf<InputOf<B>>[]
   readonly assumed?: TagOf<InputOf<B>>
   readonly aliases?: Readonly<Record<string, TagOf<InputOf<B>>>>
   readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused | Asked> }
@@ -219,28 +223,53 @@ function parametersIn(options: unknown): Record<string, unknown> {
   return typeof record.parameters === "object" && record.parameters !== null && !Array.isArray(record.parameters) ? record.parameters as Record<string, unknown> : record
 }
 
-function fromWire(ast: SchemaAST.AST, value: unknown): unknown {
+function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
   const optional = optionalOf(ast)
-  if (optional) return value === undefined || value === null || value === "" ? { tag: optional.none } : { tag: optional.some, given: fromWire(optional.given, value) }
+  if (optional) return value === undefined || (!exact && (value === null || value === ""))
+    ? { tag: optional.none }
+    : { tag: optional.some, given: fromWire(optional.given, value, exact) }
   const literals = literalsOf(ast)
-  if (literals.length > 0) return literals.find((l) => snake(l) === normalizeSubaction(value)) ?? value
+  if (literals.length > 0) return exact
+    ? literals.find((literal) => snake(literal) === value)
+    : literals.find((literal) => snake(literal) === normalizeSubaction(value)) ?? value
   const tagged = ast._tag === "Union" ? variantsIn(ast) : []
-  if (tagged.length > 0 && typeof value === "object" && value !== null && !Array.isArray(value)) {
+  if (tagged.length > 0) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return exact ? undefined : value
     const record = value as Record<string, unknown>
-    const variant = tagged.find((v) => v.wire === normalizeSubaction(record.action))
-    return variant ? raw(variant, record) : value
+    const selected = exact ? record.action : normalizeSubaction(record.action)
+    const variant = tagged.find((v) => v.wire === selected)
+    return variant ? raw(variant, record, exact ? { discriminator: "action" } : {}) : exact ? undefined : value
   }
-  if (ast._tag === "Arrays" && ast.rest[0] && Array.isArray(value)) return value.map((item) => fromWire(ast.rest[0], item))
+  if (ast._tag === "Arrays" && ast.rest[0] && Array.isArray(value)) return value.map((item) => fromWire(ast.rest[0], item, exact))
   if (ast._tag === "Objects" && typeof value === "object" && value !== null && !Array.isArray(value)) {
     const record = value as Record<string, unknown>
-    return Object.fromEntries(membersOf(ast).map((m) => [m.name, fromWire(m.ast, record[m.name])]))
+    const fields = membersOf(ast)
+    if (exact && Object.keys(record).some((key) => !fields.some((field) => field.name === key))) return undefined
+    return Object.fromEntries(fields.map((field) => [field.name, fromWire(field.ast, record[field.name], exact)]))
   }
+  if (exact && ast._tag === "Number" && !Number.isInteger(value)) return undefined
   return value
 }
 
-export function raw(variant: Variant, params: Record<string, unknown>): unknown {
+interface WireOptions {
+  readonly preserveTextPresence?: readonly string[]
+  readonly discriminator?: "action" | "kind" | null
+}
+
+export function raw(variant: Variant, params: Record<string, unknown>, { preserveTextPresence = [], discriminator }: WireOptions = {}): unknown {
+  const exact = discriminator !== undefined
+  if (exact && Object.keys(params).some((key) => key !== discriminator && !variant.fields.some((field) => field.name === key))) return undefined
   if (variant.bare) return variant.tag
-  return { tag: variant.tag, ...Object.fromEntries(variant.fields.map((f) => [f.name, fromWire(f.ast, params[f.name])])) }
+  return {
+    tag: variant.tag,
+    ...Object.fromEntries(variant.fields.map((field) => {
+      const value = params[field.name]
+      const present = preserveTextPresence.includes(field.name) && Object.hasOwn(params, field.name) ? optionalOf(field.ast) : undefined
+      return [field.name, present?.given._tag === "String"
+        ? { tag: present.some, given: typeof value === "string" ? value : "" }
+        : fromWire(field.ast, value, exact)]
+    })),
+  }
 }
 
 function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResult {
@@ -248,6 +277,7 @@ function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResul
 }
 
 export interface Filed {
+  readonly spec: string
   readonly effect: string
   readonly step: string | null
 }
@@ -270,10 +300,10 @@ function applied(instance: Effecting, effect: string, resourceId: string, versio
   }
 }
 
-export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt[] {
+export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt[] | TypeError {
   const due = instance.effects.filter((effect) => effect.on === variant.tag)
-  const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
-  if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
+  const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
+  if (!declared) return new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
   return filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion))
 }
 
@@ -291,7 +321,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
     : [Unbound<B>] extends [never] ? ActionShell<B, By>
     : `an effect is on ${Unbound<B>}, which is no variant of the action's input`,
 ): Action {
-  const { describe, bounds, assumed, aliases, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
+  const { describe, bounds, preserveTextPresence, assumed, aliases, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
   const instance = bound.instance
   const variants = variantsIn(bound.input.ast)
   const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
@@ -314,7 +344,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       })
       const variant = variants.find((v) => v.wire === wire)
       if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
-      const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params))
+      const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params, { preserveTextPresence }))
       if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
       const sender = instance.actsAs.length === 0 ? undefined : instance.role === "Guest" && instance.actsAs.length === 1 ? instance.actsAs[0] : await senderOf(instance, runtime, message)
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
@@ -333,6 +363,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       const { filed, ...handled } = done
       const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
       const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
+      if (effectReceipts instanceof TypeError) throw effectReceipts
       return {
         ...result,
         success: true,

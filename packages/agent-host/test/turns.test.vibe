@@ -1453,8 +1453,8 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
     toldFirstPartly: { text: "The text to Alice did not send.\n\nThe standup event did not change.", calls: 3, laterRunNote: false },
     unwordedQuoted: { text: "The text to Alice did not send.\n\n25:70 isn't a real time, so nothing was added.", calls: 3, laterRunNote: false },
     besideACard: { text: `${nearestCafes}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
-    besideAProposal: { text: `${reviewText("Bob")}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
-    declaredBesideAProposal: { text: `${reviewText("Bob")}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
+    besideAProposal: { text: `The text to Alice did not send.\n\n${reviewText("Bob")}`, calls: 3, laterRunNote: false },
+    declaredBesideAProposal: { text: `The text to Alice didn't go through.\n\n${reviewText("Bob")}`, calls: 2, laterRunNote: false },
     unshownNoted: true,
     sentThenCue: { text: "Sam has your text.", calls: 4, laterRunNote: false },
     afterWorkNote: true,
@@ -1575,8 +1575,8 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
   const cards = ['[CHECKLIST]\n{"items":[]}\n[/CHECKLIST]', '[WORKFLOW]\n{"steps":[]}\n[/WORKFLOW]', 'Your list:\n[MAPSCARD]\n{"kind":"place"}\n[/MAPSCARD]']
   const notCards = ['[MAPSCARD]\n{"kind":"place"}', '[MAPSCARD]\n{"kind":"place"}\n[/CHECKLIST]', "[MAPSCARD]\n{not json}\n[/MAPSCARD]", "[NOTE]\n[1,2]\n[/NOTE]"]
   try Effect.try(() => assert.deepStrictEqual({
-    cards: cards.map((tool) => composeReply(tool, prose, false, false)),
-    notCards: notCards.map((tool) => composeReply(tool, prose, false, false)),
+    cards: cards.map((tool) => composeReply(tool, prose, { ownCopy: false, alone: false, besides: false })),
+    notCards: notCards.map((tool) => composeReply(tool, prose, { ownCopy: false, alone: false, besides: false })),
   }, {
     cards: cards.map((tool) => `${tool}\n\n${prose}`),
     notCards: notCards.map((tool) => `\`\`\`\n${tool}\n\`\`\`\n\n${prose}`),

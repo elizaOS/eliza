@@ -42,13 +42,13 @@ function schemaOf(variants: readonly Variant[]): JSONSchema {
 }
 
 function readerOf(variants: readonly Variant[], input: Schema.Decoder<unknown>): (output: unknown) => unknown {
-  const known = new Set([...(variants.length > 1 ? ["kind"] : []), ...variants.flatMap((v) => v.fields.map((f) => f.name))])
+  const tagged = variants.length > 1
   return (output) => {
     if (typeof output !== "object" || output === null || Array.isArray(output)) return null
     const record = output as Record<string, unknown>
-    const variant = variants.length === 1 ? variants[0] : variants.find((v) => v.wire === record.kind)
-    if (variant === undefined || Object.keys(record).some((key) => !known.has(key))) return null
-    const decoded = Schema.decodeUnknownExit(input)(raw(variant, record))
+    const variant = tagged ? variants.find((v) => v.wire === record.kind) : variants[0]
+    if (variant === undefined) return null
+    const decoded = Schema.decodeUnknownExit(input)(raw(variant, record, { discriminator: tagged ? "kind" : null }))
     return Exit.isSuccess(decoded) ? decoded.value : null
   }
 }
@@ -79,7 +79,9 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
         const done = await arms[tag](value, context)
         if (done === undefined) return undefined
         const { filed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
-        return { ...result, success: true, effectReceipts: receiptsOf(instance, variant, filed, resourceId, resourceVersion) }
+        const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
+        if (effectReceipts instanceof TypeError) throw effectReceipts
+        return { ...result, success: true, effectReceipts }
       },
     }],
   }
