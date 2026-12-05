@@ -159,15 +159,14 @@ pure val eval_witness_sometimesGitHubDelivered = (("previewGitHub", GitHubAdapte
 
 ### GITHUB reads under the chosen account and changes a repository only once the owner approves
 
-`GITHUB` is offered in the general context to the owner, who approves as
-`GitHubOwner`; a caller of any lower role acts as `GitHubExternal`, whom no
-approval admits. It lists pull requests of a repository or author, triages
-notifications, or asks to review a pull request or to create, assign, close,
-reopen, comment on or label an issue, under the user's or the agent's account
-(the agent's by default, the user's for notifications). A change is first
-put to the owner as its exact preview, which performs nothing; the owner's
-approval drives the decision, and the change is filed once GitHub accepts it.
-A list or a triage changes nothing.
+`GITHUB` is offered in the general context to members, administrators and the
+owner. It lists pull requests of a repository or author and triages notifications
+under the selected account (the agent's by default, the user's for notifications).
+Personal reads require the configured owner. Reviewing a pull request or creating,
+assigning, closing, reopening, commenting on or labeling an issue also requires
+the configured owner. The owner approves the exact preview as `GitHubOwner`,
+and `GitHubAdapter` files the change from the matching accepted provider response.
+List and triage requests make no repository changes.
 
 ```quint
 import agent.* from "../kinds/agent"
@@ -186,13 +185,13 @@ type GithubActionInput = PrList({ repo: O::MaybeText, author: O::MaybeText, stat
   | IssueComment({ repo: str, number: int, body: str, account: MaybeAccountKind })
   | IssueLabel({ repo: str, number: int, labels: List[str], account: MaybeAccountKind })
   | NotificationTriage({ account: MaybeAccountKind })
-pure val githubAction: Action = { name: "GITHUB", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner,
-  via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(GitHubOwner) else senderName(GitHubExternal)), machine: reflected, effects: [
-    { name: "github.pr_review", on: "PrReview", resource: "github.pull_request", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_create", on: "IssueCreate", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_assign", on: "IssueAssign", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_close", on: "IssueClose", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_reopen", on: "IssueReopen", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_comment", on: "IssueComment", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
-    { name: "github.issue_label", on: "IssueLabel", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted } ] }
+pure val githubAction: Action = { name: "GITHUB", contexts: Set(C::General), ownContexts: Set(), role: Z::User,
+  via: Z::gateRoles.mapBy(r => if (r == Z::Guest) senderName(GitHubExternal) else senderName(GitHubAdapter)), machine: reflected, effects: [
+    { name: "github.pr_review", on: "PrReview", resource: "github.pull_request", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_create", on: "IssueCreate", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_assign", on: "IssueAssign", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_close", on: "IssueClose", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_reopen", on: "IssueReopen", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_comment", on: "IssueComment", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_label", on: "IssueLabel", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted } ] }
 ```

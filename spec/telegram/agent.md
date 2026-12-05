@@ -159,9 +159,12 @@ pure def lawANewProposalIsNoticed(s: AgentTelegram, id: int, chat: str, text: st
 
 ### Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing
 
-An approval of anything else also drops the proposal and tells the owner it
-was stale. The owner may instead decline the proposal under review, which
-drops it and tells the owner it was not sent.
+An approval must come from the owner for the visible proposal while the
+account is available and no send is busy. An approval that fails this gate
+leaves the proposal in place. An admitted approval with a different
+revision or a stale review drops the proposal and tells the owner it was
+stale. The owner may instead decline the proposal under review, which drops
+it and tells the owner it was not sent.
 
 ```quint
 pure def canApprove(s: AgentTelegram, id: int, revision: int, by: Actor): bool =
@@ -259,9 +262,10 @@ general one, to the owner alone. `TELEGRAM_LIST_CHATS` lists chats, by a
 filter where the owner names one; `TELEGRAM_READ_MESSAGES` reads one chat;
 `TELEGRAM_SEARCH_MESSAGES` searches every chat, or one; `TELEGRAM_READ_DAY`
 reads a day's history for a recap. Each reads as the agent and changes
-nothing. `TELEGRAM_SEND_MESSAGE` proposes the exact text to the named chat as
-the agent, and the proposal waits for the owner's review; a caller below the
-owner acts as an outsider, whom proposing refuses.
+nothing. `TELEGRAM_SEND_MESSAGE` trims the text's surrounding whitespace
+and proposes the result to the named chat as the agent. The proposal waits
+for the owner's review. A caller below the owner acts as an outsider, whom
+proposing refuses.
 
 ```quint
 import agent.* from "../kinds/agent"

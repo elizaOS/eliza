@@ -125,8 +125,8 @@ WEB_SEARCH takes a `query` and, where the host opted in to its alternate
 search, a `provider`: `default`, or `fallback` for that alternate. The host
 that offers no alternate does not advertise `provider`, and refuses
 `fallback` as the edge policy says. The browser-first plugin and the edge
-plugin offer the same action through different searches. A search reads and
-changes nothing, so it has no effect.
+plugin offer the same action through different searches. A search reads
+public results and files no effect.
 
 ```quint
 import agent.* from "../kinds/agent"

@@ -66,11 +66,11 @@ pure def sometimesSlackNotSent(s: SlackReviewedSend): bool = s.phase == SlackNot
 ### SLACK_SEND_MESSAGE writes a draft and posts nothing
 
 `SLACK_SEND_MESSAGE` is offered in the plugin's own `slack` context and the
-general one, to the owner alone. It writes the exact text as the owner to a
-channel, a person or a thread of a connected workspace, and the draft waits
-for the owner's review; nothing is posted until the owner approves it. A new
-draft starts open at its first revision, which this spec does not model as a
-step.
+general one, to the owner alone. It trims the text's surrounding whitespace
+and drafts the result as the owner for a channel, a person or a thread of a
+connected workspace. The draft waits for the owner's approval before posting.
+A new draft starts open at its first revision, which this spec does not model
+as a step.
 
 ```quint
 import agent.* from "../kinds/agent"

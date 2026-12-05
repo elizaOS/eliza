@@ -15,7 +15,9 @@ action's input (`<Name>Input`) beside an instance of the
 A field the model may omit is a `Maybe…`, never required of it. A default the
 spec states for one is a `pure val` of the spec that reads it. A list the
 model may leave out is a `MaybeTexts`, so that leaving it out and giving an
-empty list stay two answers.
+empty list stay two answers. An action may tell the adapter to preserve a
+provided empty or invalid text value as present so its own validation can
+refuse it. Leaving that field out still produces `NoText`.
 
 ```quint
 type MaybeInt = NoInt | SomeInt({ given: int })
