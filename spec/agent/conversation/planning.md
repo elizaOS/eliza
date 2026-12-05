@@ -1040,14 +1040,11 @@ for the owner's approval (a page the owner opens with a tap, a send held
 for review), so a cue never describes the work as done or in progress
 (`Opening that page.`). It never names the
 people, items, places, days, times, numbers or outcome, never asks anything,
-never repeats the request, and never opens with assent after a question. A
-message asking for several lookups or about several named people or items
-gets a general cue that names no source, and a source is named only for one
-simple lookup; the rule dictates no phrase, so every cue is worded by the
-model. A request only to open one app, with nothing to read, find or
-change there (`Open Maps.`), still calls the tool that opens it, with no
-cue: the model leaves that call's cue empty, and the reply after it
-confirms the destination (`Maps is open.`). Any question or lookup gets its
+never repeats the request, and never opens with assent after a question. For a
+multi-step request the cue states the intended approach in a few words.
+An app-open request also gets a brief acknowledgment before work. A
+navigation the tool prepared for the renderer is described as prepared
+until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
@@ -1219,11 +1216,13 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
 
 ### A turn acknowledges at most once, with a cue that comes with its first tool calls
 
-The acknowledgment is delivered at most once per turn, as the [reply
-stream](./replyStream.md)'s `acknowledgment` frame, and only before work
-starts. When the owner asks for silence the model leaves the cue empty, so none is
-spoken; the shell never reads the owner's message to decide. The model says itself
-which text is its cue by writing it in the `cue` field: the turn's cue is
+The stream takes one acknowledgment per turn. After the direct app receipt
+below, the planner receives a note that the owner already heard it. Otherwise
+the first admitted tool batch can announce its intent just before dispatch.
+An explicit empty cue asks for silence. A missing field in a response with
+no accompanying prose falls back to an intent naming only a registered app
+label, a tool discovery, or work in general. An explicit request for quiet
+also suppresses this fallback. The model supplies its own cue through
 the first non-empty `cue` among the first response's tool calls, in call
 order (the rule asks for it on the first call). The rule asks the model to
 tag it `[promise]` there too, and the tag is the model's own word that the
@@ -1240,8 +1239,8 @@ tool calls is never a cue, whatever its tag or form: such text, such as a
 claim that the work is done before it ran (`Sent.`, `Maps is open.`) or a
 `[promise]` written there instead of in the field, is dropped with the
 step's text and never spoken. The cue is spoken
-only once the response that carries it has arrived whole, its calls complete
-and admitted to run: a response cut off before its end, one stopped at the
+only once the response that carries it has arrived whole and the planner
+has admitted a call to run: a response cut off before its end, one stopped at the
 model's output limit, one that restores context and one with competing
 terminal decisions run no work, so none of them speaks a cue.
 
@@ -1309,6 +1308,23 @@ pure def lawNoCueOrOtherTextNeverAcknowledges(calls: int, earlierCalls: int, too
   not(acknowledges(readDraft(Blank, calls, toolsWaiting, Undeclared), calls, earlierCalls)) and not(acknowledges(readDraft(OtherText, calls, toolsWaiting, Undeclared), calls, earlierCalls))
 pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: int, laterDraft: Draft, laterCalls: int): bool =
   acknowledges(draft, calls, earlierCalls) implies not(acknowledges(laterDraft, laterCalls, earlierCalls + calls))
+```
+
+### A direct request to open an app gets one receipt before planning
+
+On a new, admitted streaming turn, a complete English opening command naming
+one declared view by its ID, label or alias, or explicitly asking to open
+or launch a named app, gets a short receipt before
+history, context and inference. It acknowledges the request. Only the
+planner selects the actual action, and the renderer reports the outcome.
+The screen receives no receipt on duplicate, refused, quiet or buffered
+sends. The stream's single acknowledgment slot covers both this receipt and
+a later tool cue. The model sees a delivered receipt in its turn context.
+
+```quint
+pure def acknowledgeAppRequest(named: bool, quiet: bool): bool = named and not(quiet)
+pure def lawOnlyAnExplicitAppRequestWithoutSilenceGetsAReceipt(named: bool, quiet: bool): bool =
+  acknowledgeAppRequest(named, quiet) iff (named and not(quiet))
 ```
 
 ### A tool call the model wrote as text never reaches the owner, and its step is asked again once

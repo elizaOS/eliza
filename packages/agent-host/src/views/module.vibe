@@ -1,6 +1,7 @@
 // spec/agent/views.md, "Story: Declare my views once"; spec/agent/views.md, "Story: Switch to the view the agent named"; spec/agent/views.md, "Closing ends every pending request with the outcome Stopped, and nothing changes after"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import { ModuleRefused, type AgentModule, type ModuleFactory, type PublishEvent, type ViewFeeds } from "../host/module.vibe"
+import { namesOf } from "../../gen/agent__views.effect.vibe"
 import { declareViews, viewsModuleName } from "./declarations.vibe"
 import { makeViewHost, type ViewFeedPort, type ViewHost } from "./host.vibe"
 import { viewRoutes } from "./routes.vibe"
@@ -22,11 +23,14 @@ function feedsOf(publishEvent: PublishEvent, viewFeeds: ViewFeeds): ViewFeedPort
   }
 }
 
-function hostService(views: ViewHost.Shape) {
+export type DeclaredViewService = Service & { readonly viewNames: ReadonlySet<string> }
+
+function hostService(views: ViewHost.Shape, viewNames: ReadonlySet<string>) {
   return class ViewHostService extends Service {
     static override serviceType = viewHostServiceType
     override capabilityDescription = "The owner's declared views, and the navigations and questions the agent waits on"
     readonly views = views
+    readonly viewNames = viewNames
 
     static override start(runtime: IAgentRuntime): Promise<Service> {
       return Promise.resolve(new ViewHostService(runtime))
@@ -51,7 +55,7 @@ export const viewsModule: ModuleFactory<never> = effect (context) => {
     plugin: {
       name: viewsModuleName,
       description: "The owner's views: prepare, claim and confirm navigations, and the VIEWS show action",
-      services: [hostService(views)],
+      services: [hostService(views, new Set(declared.views.flatMap((view) => namesOf(view))))],
       actions: [viewsShowAction(views, declared.labels, declared.views)],
       routes: viewRoutes(views),
     },

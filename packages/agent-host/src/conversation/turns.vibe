@@ -20,8 +20,9 @@ module node {
   import { warmUpDeadlineMs, warmUpStarts } from "../../gen/agent__conversation__planning.ts"
   import { plannerWarmUps } from "./message-service.vibe"
   import { abortCauseOf, admitsReplyTarget, cloudCodeOn, decide, planActionOf, providerWaitMs, publishesCutOffEffect, receiptRetentionMs, stopConfirmMs, stopWindowOpen, turnDeadlineMs, type Admission, type KeyView, type ReplyKind, type TurnEnder } from "../../gen/agent__conversation__turns.ts"
-  import { type LocalRoute, decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, emptyTextTurnAccepted } from "@elizaos/agent"
+  import { type LocalRoute, appOpenAcknowledgment, asksForQuietActions, decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, emptyTextTurnAccepted } from "@elizaos/agent"
   import type { ShownStep, VoiceAction } from "../../gen/agent__conversation__planning.ts"
+  import { viewHostServiceType, type DeclaredViewService } from "../views/module.vibe"
   import { voiceActionLabel } from "./reply-text.vibe"
   import type { DeviceTurnPort, DeviceTurnSession } from "../device-actions/proposal/turn.vibe"
   import { beginChatTask, replayTaskChoices, type ChatTaskEnding, type ChatTaskTurn } from "../tasks/chat-task.vibe"
@@ -217,6 +218,10 @@ module node {
     const service = runtime.messageService ?? (() => { throw new Error("A conversation requires the message service") })()
     const { roomId } = conversation
     const store = conversationStore(runtime, owner)
+    signal.throwIfAborted()
+    const receipt = options.display === undefined ? undefined
+      : appOpenAcknowledgment(text, runtime.getService<DeclaredViewService>(viewHostServiceType)?.viewNames ?? [])
+    const acknowledged = receipt !== undefined && options.display?.acknowledge(receipt) === true
     const raised: { type: EventType.MESSAGE_RECEIVED | EventType.MESSAGE_SENT; message: Memory }[] = []
     const turn = await runtime.roomHandlerQueue.withLease(roomId, async (lease) => {
       signal.throwIfAborted()
@@ -294,7 +299,8 @@ module node {
           ...(session?.context === undefined ? {} : { deviceContext: session.context }),
           ...(options.scheduledRecap === undefined ? {} : { scheduledRecap: options.scheduledRecap }),
           ...(options.display === undefined ? {} : {
-            onReplyRestart: options.display.restart, onPlanningAcknowledgment: options.display.acknowledge,
+            onReplyRestart: options.display.restart,
+            ...(acknowledged ? { initialAcknowledgment: receipt } : { onPlanningAcknowledgment: options.display.acknowledge }),
             onActivityStatus: ({ actionName, label }: { actionName: string; label: string }) => options.display?.tool(actionName, label),
             onSteps: (steps: readonly ShownStep[]) => options.display?.steps?.(steps),
           }),
@@ -593,7 +599,7 @@ module node {
         }, opening.reject)
         const verdict = await opening.promise
         if ("kind" in verdict) return verdict
-        return { kind: "admitted", verdict, run: async (writer, left): Promise<TurnEnd> => {
+        return { kind: "admitted", verdict, quiet: asksForQuietActions(payload.body.text ?? ""), run: async (writer, left): Promise<TurnEnd> => {
           attached.resolve({ writer, signal: left })
           const body = replyForRequest((await result).body, headers)
           if ("error" in body) return { type: "error", code: body.error, message: "The turn did not complete" }

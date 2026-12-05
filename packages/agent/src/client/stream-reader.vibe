@@ -8,10 +8,23 @@ export const REPLY_STREAM_PROTOCOL = "REPLY_STREAM_PROTOCOL"
 export interface ReplyStreamHooks {
   readonly onPreview?: (text: string, provisional: boolean) => void
   readonly onAcknowledgment?: (text: string) => void
+  readonly onNarration?: (text: string) => void
   readonly onStatus?: (activity: string) => void
   readonly onTool?: (name: string, label: string | undefined) => void
   readonly onSteps?: (steps: readonly ShownStep[]) => void
   readonly onReady?: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
+}
+
+/** Spoken handoff when a settled step is followed by newly admitted work. Labels come from registered app contexts. */
+export function stepNarration(steps: readonly ShownStep[]): string | undefined {
+  const next = steps.at(-1)
+  const previous = steps.at(-2)
+  if (next?.status !== "running" || previous === undefined || steps.slice(0, -1).some((step) => step.status === "running")) return undefined
+  const app = next.label.startsWith("Using ") ? next.label.slice(6).trim() : ""
+  const outcome = previous.status === "not_done" ? "That step didn’t finish."
+    : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
+    : "I’ve finished that step."
+  return app ? `${outcome} Next I’ll use ${app}.` : `${outcome} I’ll start the next one.`
 }
 
 export type StreamedReply = Omit<DoneFrame, "type" | "fullText"> & { readonly text: string }
@@ -29,7 +42,7 @@ error StreamBroken { cause: unknown }
 
 const isRefusal = Schema.is(RefusedRequest)
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(ReplyFrame), { onExcessProperty: "error" })
-const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "steps", "reply_ready", "done", "error"])
+const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "narration", "status", "tool", "steps", "reply_ready", "done", "error"])
 const typeOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.String })))
 const malformed: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame does not match the reply protocol" }
 const afterEnd: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame came after its terminal frame" }
@@ -81,6 +94,7 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
         break
       }
       case "acknowledgment": hooks.onAcknowledgment?.(frame.text); break
+      case "narration": hooks.onNarration?.(frame.text); break
       case "status": hooks.onStatus?.(frame.activity); break
       case "tool": hooks.onTool?.(frame.name, frame.label); break
       case "steps": hooks.onSteps?.(frame.steps); break

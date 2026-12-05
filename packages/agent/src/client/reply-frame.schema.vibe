@@ -4,6 +4,7 @@ export schema SnapshotFrame { readonly type: "token"; readonly text: string; rea
 export schema AppendFrame { readonly type: "token"; readonly text: string; readonly provisional?: boolean }
 export schema ReplaceFrame { readonly type: "token"; readonly fullText: string; readonly provisional?: boolean }
 export schema AcknowledgmentFrame { readonly type: "acknowledgment"; readonly text: Schema.NonEmptyString }
+export schema NarrationFrame { readonly type: "narration"; readonly text: Schema.NonEmptyString }
 export schema StatusFrame { readonly type: "status"; readonly activity: string }
 export schema ToolFrame { readonly type: "tool"; readonly name: string; readonly label?: Schema.NonEmptyString }
 export schema StepStatus = "running" | "done" | "proposed" | "not_done"
@@ -31,4 +32,4 @@ export schema DoneFrame {
   readonly action?: VoiceActionLabel
 }
 export schema ErrorFrame { readonly type: "error"; readonly code: Schema.NonEmptyString; readonly message: string }
-export schema ReplyFrame = SnapshotFrame | AppendFrame | ReplaceFrame | AcknowledgmentFrame | StatusFrame | ToolFrame | StepsFrame | ReadyFrame | DoneFrame | ErrorFrame
+export schema ReplyFrame = SnapshotFrame | AppendFrame | ReplaceFrame | AcknowledgmentFrame | NarrationFrame | StatusFrame | ToolFrame | StepsFrame | ReadyFrame | DoneFrame | ErrorFrame

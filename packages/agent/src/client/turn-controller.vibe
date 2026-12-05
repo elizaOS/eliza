@@ -170,13 +170,14 @@ function guarded(hooks: ReplyStreamHooks, signal: AbortSignal): ReplyStreamHooks
     hook === undefined ? undefined : (...args: A) => { if (!signal.aborted) hook(...args) }
   const preview = live(hooks.onPreview)
   const acknowledgment = live(hooks.onAcknowledgment)
+  const narration = live(hooks.onNarration)
   const status = live(hooks.onStatus)
   const tool = live(hooks.onTool)
   const steps = live(hooks.onSteps)
   const ready = live(hooks.onReady)
   return {
     ...(preview === undefined ? {} : { onPreview: preview }), ...(acknowledgment === undefined ? {} : { onAcknowledgment: acknowledgment }),
-    ...(status === undefined ? {} : { onStatus: status }),
+    ...(narration === undefined ? {} : { onNarration: narration }), ...(status === undefined ? {} : { onStatus: status }),
     ...(tool === undefined ? {} : { onTool: tool }), ...(steps === undefined ? {} : { onSteps: steps }), ...(ready === undefined ? {} : { onReady: ready }),
   }
 }

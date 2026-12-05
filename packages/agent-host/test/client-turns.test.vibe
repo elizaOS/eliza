@@ -4,7 +4,7 @@ import { cloudFake, deviceKey, host, startInProcess, type InProcess } from "./su
 
 module node {
   import { createRuntimeJsonClient, RuntimeRequestError, TurnController, type RuntimeJsonBridge, type RuntimeStreamFrame, type TurnResult } from "@elizaos/agent"
-  import { held, text, type CloudFake } from "./support/cloud-fake.ts"
+  import { held, text, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
 
   interface Sent { readonly method: string; readonly path: string; readonly clientMessageId?: unknown; readonly clientId?: string }
 
@@ -83,6 +83,31 @@ module node {
       case "NotAccepted": return { kind: result.kind, status: result.refusal?.status }
       case "MaybeAccepted": case "ConversationLost": case "StoppedByOwner": case "RefusedBusy": case "RefusedStopUnconfirmed": return { kind: result.kind }
     }
+  }
+
+  export async function openingJourney(net: Network, cloud: CloudFake) {
+    const controller = controllerOver(net)
+    const model = Promise.withResolvers<void>()
+    const seen: string[] = []
+    const handoff = { name: "VIEWS", arguments: { cue: "[promise] I'll show you.", view: "notes" } }
+    cloud.script(held(model.promise, toolCalls("", handoff)), text("The Notes view is ready."))
+    const message = { text: "Could you please open my Jottings app?", metadata: { viewDelivery: "completed-action", viewClientId: "screen-1" } }
+    const result = await controller.send(message, {
+      headers: { "x-elizaos-client-id": "screen-1" },
+      stream: {
+        onAcknowledgment: (cue) => { seen.push(cue); model.resolve() },
+        onTool: (name) => { seen.push(name) },
+      },
+    })
+    const originalCalls = completions(cloud)
+    const checks: string[][] = []
+    for (const request of ["Launch the Example Music app.", "Open a file.", 'Alex said "Open Notes".', "Open Notes and read the file in my music app.", "Open my Notes app silently."]) {
+      const cues: string[] = []
+      cloud.script(text("[answer] I heard you."))
+      await controller.send({ text: request }, { stream: { onAcknowledgment: (cue) => { cues.push(cue) } } })
+      checks.push(cues)
+    }
+    return { seen, result: shown(result), modelCalls: originalCalls, checks }
   }
 
   export async function stopJourney(net: Network, cloud: CloudFake) {
@@ -169,14 +194,25 @@ module node {
     return { inBody: shown(inBody), atHead: shown(atHead), resent: posts() - before }
   }
 }
-import { dropJourney, network, refusedStreams, stopJourney } from node
+import { dropJourney, network, openingJourney, refusedStreams, stopJourney } from node
 
-effect function connected() {
+effect function connected(views = false) {
   const cloud = try cloudFake(deviceKey)
-  const agent: InProcess = try startInProcess({ http: true, launch: { backend: { kind: "cloud", origin: cloud.origin } }, frame: { credential: { version: 1, value: deviceKey } } })
+  const agent: InProcess = try startInProcess({ http: true, launch: {
+    backend: { kind: "cloud", origin: cloud.origin },
+    ...(views ? { callerRole: "owner" as const, load: ["@elizaos/agent/views"], allowed: ["REPLY", "VIEWS"], views: [{ id: "notes", path: "/notes", label: "Notes", aliases: ["jottings"] }] } : {}),
+  }, frame: { credential: { version: 1, value: deviceKey } } })
   const port = agent.transport.kind === "http" ? agent.transport.port : 0
   return { cloud, net: network(port, agent.frame.token) }
 }
+
+it.live('Hear the receipt for a named app while the planner is still waiting, then see just one action and its answer (spec/agent/conversation/planning.md, "A direct request to open an app gets one receipt before planning")', effect () => {
+  const { cloud, net } = try connected(true)
+  const observed = try host("open a declared view", () => openingJourney(net, cloud))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    seen: ["Sure.", "VIEWS"], result: { kind: "Replied", text: "The Notes view is ready." }, modelCalls: 2, checks: [["Sure."], [], [], [], []],
+  }))
+}, 120_000)
 
 it.live('Stop a reply, wait for its receipt, refuse once after an uncertain Stop and send the next message to a new conversation (spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it"; spec/agent/client/turns.md, "An uncertain Stop refuses the next send once and unbinds only the stopped conversation")', effect () => {
   const { cloud, net } = try connected()

@@ -237,6 +237,12 @@ waiting with them, so a steps frame never replaces a status or tool frame.
 Each steps frame carries the planner's current list. A newer frame can
 replace an unsent one and still report each call the planner kept, with its
 latest status. The client holds the list from the last steps frame it read.
+When a new running step follows settled work, the stream can also send a
+transient narration with that snapshot. It distinguishes a completed tool
+step, a proposal waiting for review and a step that did not finish. The
+next step names the app only when the registered context supplies it. A
+quiet request, overlapping reads, and a repeated snapshot stay silent.
+Narration never enters the final answer or history.
 
 ```quint
 pure def canShowProgress(s: ReplyStream, progress: Progress): bool = s.role == Streams and isOpen(s.phase) and progress != NoProgress
