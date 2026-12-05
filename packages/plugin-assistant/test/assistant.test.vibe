@@ -9,7 +9,7 @@ import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, 
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
-import { ownerActivity, setDossier } from "../src/dossier.vibe"
+import { dossierControl, ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
 import { commitEvaluatorProgress, evidenceOf, sourceOf, stageEvaluatorOutput, stagedOutput } from "../src/evaluators/progress.vibe"
 import { runEvaluators } from "../src/evaluators/runner.vibe"
@@ -17,7 +17,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, removeRecord, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -1395,6 +1395,23 @@ it.effect('The daily dossier fires on the new owner day after the owner moves we
     const inLosAngeles = try ownerActivity("unlock", true)
     try equal([enabled.changed, inSeoul.kind, inLosAngeles.kind, inLosAngeles.control.fires, seen.presented.length],
       [true, "fired", "fired", 2, 2])
+  }
+})
+
+it.effect('The daily dossier does not fire again for an upgraded late fire after the owner moves west (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
+  const seen = ports(Date.UTC(2026, 10, 22, 20, 0))
+  seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
+  provide portsLayer(seen) {
+    try stateOwnerZone("Asia/Seoul")
+    const enabled = try setDossier(true, 360, false)
+    const inSeoul = try ownerActivity("unlock", true)
+    try removeRecord("dossier-clock")
+    try dossierControl()
+    seen.now += hour
+    try stateOwnerZone("America/Los_Angeles")
+    const inLosAngeles = try ownerActivity("unlock", true)
+    try equal([enabled.changed, inSeoul.kind, inLosAngeles.kind, inLosAngeles.control.fires, seen.presented.length],
+      [true, "fired", "ignored", 1, 1])
   }
 })
 
