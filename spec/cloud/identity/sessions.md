@@ -488,16 +488,17 @@ The canonical mobile endpoints use the deployment's existing sealing keyring.
 
 ### A mail or calendar route admits a session or a device lease, and refuses the device key
 
-The Google status, accounts, and Google mail and calendar content reads use
-MailAccess. Starting a Google connection (`connect/initiate`, `connect/native`)
-and disconnecting one admit the device key or a session, bound to the
-credential's own owner and organization. A browser connection the device
-key starts is always bound to the owner's own signed email: Google's answer
-for any other mailbox ends as `google_account_mismatch` and stores nothing, and
-an account with no signed email is refused, so the on-device agent can never
-link a Google account the owner does not hold. A session may bind a mailbox
-or leave the choice to the owner at Google. Changing mail or calendar
-requires a signed-in browser session. An active account's
+The Google status, accounts, browser connect initiation (`connect/initiate`),
+and Google mail and calendar content reads use MailAccess. Starting a native
+Google connection (`connect/native`) and disconnecting one admit the device
+key or a session, bound to the credential's own owner and organization.
+Because `connect/initiate` uses MailAccess, it admits a signed-in browser
+session or the tablet's device lease and refuses the on-device agent's device
+key (`403 access_denied` with reason `device_key_not_allowed`), so the
+on-device agent can never start a Google link, while a session or device lease
+may bind a mailbox (`emailBinding`) or leave the choice to the owner at Google
+for additional Google accounts and phone-only accounts. Changing mail or
+calendar requires a signed-in browser session. An active account's
 device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the
 on-device agent holds that key and reads untrusted mail, so it can never read
 or send mail with it. A device lease passes only a MailAccess route; on any

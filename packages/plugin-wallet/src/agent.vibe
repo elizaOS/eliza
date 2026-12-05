@@ -1,24 +1,12 @@
-// spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Provider, type ProviderResult } from "@elizaos/core"
+// spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "The owner's wallet is offered to the owner alone, and only where the owner alone hears it"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Memory, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { walletContextProvider } from "../gen/wallet.effect.vibe"
 import { shownUnits, type WalletHoldings, type WalletOperation, type WalletRequestRow, type WalletStatus } from "@elizaos/plugin-wallet-client"
-import { familyOf } from "./networks.vibe"
-import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
-
-export const walletActionName = "WALLET"
-
-const subactions = ["accounts", "holdings", "quote", "request", "requests", "activity", "reconcile"] as const
-
-schema WalletAsk {
-  readonly subaction: "accounts" | "holdings" | "quote" | "request" | "requests" | "activity" | "reconcile"
-  readonly chain?: string
-  readonly token?: string
-  readonly amount?: string
-  readonly recipient?: string
-  readonly intentId?: string
-}
-const walletAsk = Schema.decodeUnknownOption(WalletAsk)
+import { walletAction, type WalletActionInput } from "../gen/wallet__requests.effect.vibe"
+import { WalletRefused, WalletUnreachable, type Wallet, type WalletTransferInput } from "./wallet.vibe"
 
 const unreachable = "The wallet could not reach its network. Nothing was sent."
+const noneWaits = "No transfer waits for the owner's decision."
 const outcomes: Record<WalletOperation["status"], string> = {
   notSent: "not sent", pending: "sent, awaiting a final receipt", confirmed: "confirmed", failed: "failed on chain",
 }
@@ -49,89 +37,99 @@ function operationLine(operation: WalletOperation): string {
   return `- ${amount} to ${operation.recipient}: ${outcomes[operation.status]}${operation.operationRef === "" ? "" : ` (${operation.operationRef})`}`
 }
 
-effect function transferOf(asked: WalletAsk) {
-  const family = familyOf(asked.chain ?? "")
-  if (family === undefined) throw new WalletRefused({ reason: "Name the chain: evm or solana." })
-  if (asked.recipient === undefined || asked.amount === undefined) throw new WalletRefused({ reason: "A transfer needs a recipient and an amount." })
-  return { family, token: asked.token ?? "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
+function unmade(status: WalletStatus): string {
+  return status.canHold
+    ? "There is no wallet on this device yet. Only the owner makes one, on the wallet screen; you cannot make it. Nothing was read or sent."
+    : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
 }
 
-effect function act(wallet: Wallet, input: unknown): ActionResult!(WalletRefused | WalletUnreachable) {
-  const asked = Option.getOrUndefined(walletAsk(input))
-  if (asked === undefined) throw new WalletRefused({ reason: `Name a wallet subaction: ${subactions.join(", ")}.` })
-  switch (asked.subaction) {
-    case "accounts": {
-      const status = try wallet.status()
-      return { success: true, text: ["Wallet accounts:", ...accountLines(status)].join("\n"), data: { accounts: [...status.accounts] } }
-    }
-    case "holdings": {
-      const held = try wallet.holdings()
-      const lines = holdingLines(held, try wallet.status())
-      return { success: true, text: ["Wallet holdings:", ...lines].join("\n"), data: { holdings: [...held.holdings], unread: [...held.unread] } }
-    }
-    case "quote": {
-      const quoted = try wallet.quote(try transferOf(asked))
-      const amount = shown(quoted.atomicUnits, quoted.decimals, quoted.symbol)
-      const fee = shown(quoted.maximumFee, quoted.feeDecimals, quoted.feeSymbol)
-      return { success: true, text: `Sending ${amount} to ${quoted.recipient} on ${quoted.network} would cost at most ${fee} in network fees. Nothing was sent.`, data: { ...quoted } }
-    }
-    case "request": {
-      const request = try wallet.ask(try transferOf(asked), "AgentAsks")
-      return {
-        success: true,
-        text: `Request #${request.id} to send ${request.amount} ${request.symbol} to ${request.recipient} now waits for the owner's decision in the wallet. Nothing is sent unless the owner approves it there.`,
-        data: { ...request },
-      }
-    }
-    case "requests": {
-      const waiting = try wallet.requests()
-      return { success: true, text: waiting.length === 0 ? "No transfer waits for the owner's decision." : ["Waiting for the owner's decision:", ...waiting.map(requestLine)].join("\n"), data: { requests: [...waiting] } }
-    }
-    case "activity": {
-      const operations = try wallet.activity()
-      const lines = operations.slice(0, 10).map(operationLine)
-      return { success: true, text: lines.length === 0 ? "This wallet has sent nothing yet." : ["Recent transfers:", ...lines].join("\n"), data: { operations: [...operations] } }
-    }
-    case "reconcile": {
-      const operation = try wallet.reconcile((asked.intentId ?? "").trim())
-      return { success: true, text: `Wallet outcome: ${outcomes[operation.status]}`, data: { ...operation } }
-    }
+const refusals: Record<Exclude<WalletStatus["custody"], "ready" | "none">, string> = {
+  off: "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent.",
+  unavailable: "The wallet's keys cannot be opened on this device right now. Nothing was read or sent.",
+}
+
+type Transfer = Extract<WalletActionInput, { readonly tag: "Quote" | "Request" }>
+
+function transferOf(asked: Transfer): WalletTransferInput {
+  return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: asked.token.tag === "SomeText" ? asked.token.given : "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
+}
+
+type Answer<F> = Handled<F> | Refused
+
+effect function served<A, F extends readonly unknown[] | []>(
+  wallet: Wallet,
+  work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable),
+  shown: (value: A) => Handled<F>,
+  whenNone: (status: WalletStatus) => Answer<F>,
+): Answer<F>!! {
+  return Effect.flatMap(wallet.status(), (status): Answer<F>!(WalletRefused | WalletUnreachable) => {
+    if (status.custody === "none") return Effect.succeed(whenNone(status))
+    if (status.custody !== "ready") return Effect.fail(new WalletRefused({ reason: refusals[status.custody] }))
+    return Effect.map(work(status), shown)
+  }) catch (error) => match (error) {
+    when WalletRefused: { refused: error.reason };
+    when WalletUnreachable: { refused: unreachable };
   }
 }
 
-effect function answered(wallet: Wallet, options: unknown): ActionResult!! {
-  const input = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
-  return act(wallet, input) catch (error) => match (error) {
-    when WalletRefused: { success: false, text: error.reason };
-    when WalletUnreachable: { success: false, text: unreachable };
-  }
+function answered<A>(wallet: Wallet, ownerId: string, message: Memory, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<readonly []>): Promise<Answer<readonly []>> {
+  return message.entityId === ownerId
+    ? runPromise(served(wallet, work, shown, (status) => ({ text: unmade(status), data: { custody: status.custody }, filed: [] })))
+    : Promise.resolve({ refused: "Only the wallet's owner may use it." })
+}
+
+function requested<A, F extends readonly unknown[]>(wallet: Wallet, ownerId: string, message: Memory, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<F>): Promise<Answer<F>> {
+  return message.entityId === ownerId
+    ? runPromise(served(wallet, work, shown, (status) => ({ refused: unmade(status), data: { custody: status.custody } })))
+    : Promise.resolve({ refused: "Only the wallet's owner may use it." })
 }
 
 effect function serves(wallet: Wallet) {
-  return (try wallet.status()).custody === "ready"
+  const { custody, canHold } = try wallet.status()
+  return custody === "ready" || (custody === "none" && canHold)
 }
 
-export function walletAction(wallet: Wallet, ownerId: string): Action {
-  return {
-    name: walletActionName,
-    description: "The owner's own wallet, with one EVM and one Solana account. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet.",
+export function walletAgentAction(wallet: Wallet, ownerId: string): Action {
+  return defineAction(walletAction, {
+    description: "The owner's own wallet, once the owner has made it on the wallet screen: one EVM and one Solana account. Only the owner makes the wallet; with none made yet, every subaction says so. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet. Say a transfer waits only when requests lists it, never because the owner says so; when none waits, say so.",
     similes: ["WALLET_BALANCE", "WALLET_TRANSFER", "SEND_TOKENS", "CHECK_WALLET"],
     tags: ["domain:wallet", "capability:read", "capability:write", "effect:receipt-required"],
-    contexts: ["wallet", "finance", "crypto"],
-    parameters: [
-      { name: "subaction", required: true, description: "What to do.", schema: { type: "string", enum: [...subactions] } },
-      { name: "chain", required: false, description: "The account's chain family, for quote and request: evm or solana.", schema: { type: "string", enum: ["evm", "solana"] } },
-      { name: "token", required: false, description: "The token's contract or mint address, for quote and request. Leave it out for the native coin.", schema: { type: "string" } },
-      { name: "amount", required: false, description: "For quote and request: the amount in the asset's own units as a plain decimal, exactly as the owner said it.", schema: { type: "string" } },
-      { name: "recipient", required: false, description: "For quote and request: the receiving address, exactly as the owner gave it. Never guess or complete an address.", schema: { type: "string" } },
-      { name: "intentId", required: false, description: "For reconcile: the transfer's intentId from activity.", schema: { type: "string" } },
-    ],
-    roleGate: { minRole: "OWNER" },
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+    describe: {
+      action: "What to do.",
+      chain: "The account's chain family, for quote and request: evm or solana.",
+      token: "The token's contract or mint address, for quote and request. Leave it out for the native coin.",
+      amount: "For quote and request: the amount in the asset's own units as a plain decimal, exactly as the owner said it.",
+      recipient: "For quote and request: the receiving address, exactly as the owner gave it. Never guess or complete an address.",
+      intentId: "For reconcile: the transfer's intentId from activity.",
+    },
     validate: (_runtime, message) => message.entityId === ownerId ? runPromise(serves(wallet)) : Promise.resolve(false),
-    handler: (_runtime, message, _state, options) =>
-      message.entityId === ownerId ? runPromise(answered(wallet, options)) : Promise.resolve({ success: false, text: "Only the wallet's owner may use it." }),
-  }
+    handle: {
+      Accounts: (_, { message }) => answered(wallet, ownerId, message, (status) => succeed(status), (status) =>
+        ({ text: ["Wallet accounts:", ...accountLines(status)].join("\n"), data: { accounts: [...status.accounts] }, filed: [] })),
+      Holdings: (_, { message }) => answered(wallet, ownerId, message, effect (status) => { return { status, held: try wallet.holdings() } }, ({ status, held }) =>
+        ({ text: ["Wallet holdings:", ...holdingLines(held, status)].join("\n"), data: { holdings: [...held.holdings], unread: [...held.unread] }, filed: [] })),
+      Quote: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.quote(transferOf(asked)), (quoted) => ({
+        text: `Sending ${shown(quoted.atomicUnits, quoted.decimals, quoted.symbol)} to ${quoted.recipient} on ${quoted.network} would cost at most ${shown(quoted.maximumFee, quoted.feeDecimals, quoted.feeSymbol)} in network fees. Nothing was sent.`,
+        data: { ...quoted },
+        filed: [],
+      })),
+      Request: (asked, { message }) => requested(wallet, ownerId, message, () => wallet.ask(transferOf(asked), "AgentAsks"), ({ request, accepted }) => ({
+        text: `Request #${request.id} to send ${request.amount} ${request.symbol} to ${request.recipient} now waits for the owner's decision in the wallet. Nothing is sent unless the owner approves it there.`,
+        data: { ...request },
+        filed: [walletAction.receipt("wallet.request", accepted)],
+        resourceId: String(request.id),
+      })),
+      Requests: (_, { message }) => answered(wallet, ownerId, message, () => wallet.requests(), (waiting) =>
+        ({ text: waiting.length === 0 ? noneWaits : ["Waiting for the owner's decision:", ...waiting.map(requestLine)].join("\n"), data: { requests: [...waiting] }, filed: [] })),
+      Activity: (_, { message }) => answered(wallet, ownerId, message, () => wallet.activity(), (operations) => {
+        const lines = operations.slice(0, 10).map(operationLine)
+        return { text: lines.length === 0 ? "This wallet has sent nothing yet." : ["Recent transfers:", ...lines].join("\n"), data: { operations: [...operations] }, filed: [] }
+      }),
+      Reconcile: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.reconcile(asked.intentId.trim()), (operation) =>
+        ({ text: `Wallet outcome: ${outcomes[operation.status]}`, data: { ...operation }, filed: [] })),
+    },
+  })
 }
 
 effect function described(wallet: Wallet): ProviderResult!! {
@@ -144,7 +142,7 @@ effect function described(wallet: Wallet): ProviderResult!! {
       "The owner's wallet is on.",
       ...accountLines(context.status),
       "Holdings:", ...held,
-      ...(context.requests.length === 0 ? [] : ["Waiting for the owner's decision in the wallet:", ...context.requests.map(requestLine)]),
+      ...(context.requests.length === 0 ? [noneWaits] : ["Waiting for the owner's decision in the wallet:", ...context.requests.map(requestLine)]),
       ...(operations.length === 0 ? [] : ["Recent transfers:", ...operations]),
     ].join("\n"),
     values: { walletOn: true, evmAddress: context.status.accounts.find((account) => account.family === "evm")?.address ?? "", solanaAddress: context.status.accounts.find((account) => account.family === "solana")?.address ?? "" },
@@ -153,16 +151,12 @@ effect function described(wallet: Wallet): ProviderResult!! {
 }
 
 export function walletProvider(wallet: Wallet, ownerId: string): Provider {
-  return {
-    name: "WALLET_CONTEXT",
+  return defineProvider(walletContextProvider, {
     description: "The owner's wallet accounts, holdings, waiting transfer requests and recent transfers, while the owner has the wallet on",
     dynamic: true,
     position: -5,
-    contexts: ["wallet", "finance", "crypto"],
     cacheStable: false,
     cacheScope: "turn",
-    roleGate: { minRole: "OWNER" },
-    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     get: (_runtime, message) => message.entityId === ownerId ? runPromise(described(wallet)) : Promise.resolve({}),
-  }
+  })
 }

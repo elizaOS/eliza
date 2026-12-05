@@ -23,7 +23,7 @@ import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
 import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
 import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay, relaySession } from "../src/services/speech-session.vibe"
 import { flushInferenceFunding, flushInferenceUsage, refreshInferenceFunding } from "../src/services/inference-metering.vibe"
-import { inferenceDrainKey } from "../src/services/inference-cache.vibe"
+import { inferenceCache, inferenceDrainKey } from "../src/services/inference-cache.vibe"
 import { admit, minute, windowEndOf } from "../src/shared/rate-limit.vibe"
 import { windowLength } from "../gen/cloud__services__speechRelay.effect.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
@@ -64,7 +64,7 @@ import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
 import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.ts"
 import { googleMapsFake, tilePng } from "./support/maps-fake.ts"
-import { mapsSweeps } from "../src/services/maps.vibe"
+import { mapsRoutes, mapsSweeps } from "../src/services/maps.vibe"
 import { osmFake } from "./support/maps-osm-fake.ts"
 import { authenticate } from "../src/http/request-auth.vibe"
 import { matchRoute, type Route } from "../src/http/routes.vibe"
@@ -1281,8 +1281,6 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const expired = try visitLocal(`${cloud.url}${callback}?${new URLSearchParams({ state: expiredState, code: "unreachable-provider-code" })}`)
       try sync(() => google.signInAs({ ...person, subject: "stranger-mailbox", email: "stranger@example.com" }))
       const keyStart = try initialize({ capabilities: requested.capabilities }, owner.headers)
-      const keyReturn = try visitLocal(issued(keyStart).authUrl)
-      const keyLanding = try visitLocal(try sync(() => returnToCloud(keyReturn.location)))
       const strangerRows = try sql(cloud, "SELECT key FROM google_connections WHERE subject = 'stranger-mailbox'", [])
       try sync(() => google.signInAs(person))
       const withdrawing = try initialize(requested)
@@ -1299,7 +1297,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [tampered.status, tampered.location], accepted: [accepted.status, accepted.location.split("#")[0], fragment(accepted.location), grantId === pending?.key],
         replay: [replay.status, replay.location], live: [live.status, status.connected, status.grantedCapabilities, status.grantedScopes],
         wrongMailbox: [refusedMailbox.status, fragment(refusedMailbox.location)],
-        keyBound: [keyStart.status, keyLanding.status, keyLanding.location, strangerRows],
+        keyRefused: [refusal(keyStart), strangerRows],
         web: [issued(noReturn).appReturn, webPage.status, webPage.location], denied: [denied.status, fragment(denied.location)],
         failed: [failed.status, fragment(failed.location), refusedReplay.status], expired: [expired.status, expired.location], withdrawn: [withdrawn.status, withdrawn.location],
         rows: rows.map((row) => [row.key, row.status, row.user_id, row.organization_id, row.subject, row.granted_scopes, row.sealed]),
@@ -1310,23 +1308,55 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [400, ""], accepted: [302, registration.connectReturn, { state: appState, result: "connected", connectionId: grantId }, true],
         replay: [400, ""], live: [200, true, ["google.basic_identity", "google.gmail.triage"], granted],
         wrongMailbox: [302, { state: appState, result: "failed" }],
-        keyBound: [200, 400, "", []],
+        keyRefused: ["403 access_denied device_key_not_allowed", []],
         web: [undefined, 200, ""], denied: [302, { state: appState, result: "denied" }],
         failed: [302, { state: appState, result: "failed" }, 400], expired: [400, ""], withdrawn: [400, ""],
         rows: [[grantId, "Active", caller.userId, caller.organizationId, person.subject, granted, true]],
-        closed: [8, 8], forms: Array.from({ length: 5 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
+        closed: [7, 7], forms: Array.from({ length: 4 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
       }))
-      const phoneOwner = try signedCaller(cloud, "managed-google-phone")
+      const multi = try leasedCaller(cloud, "multi-google")
+      const multiKeyHeaders = { authorization: `Bearer ${multi.deviceKey}` }
+      const multiKeyRefused = try initialize({ capabilities: requested.capabilities }, multiKeyHeaders)
+      try sync(() => google.signInAs(person))
+      const firstLeaseStart = try initialize({ capabilities: requested.capabilities }, multi.headers)
+      const firstLeaseReturn = try visitLocal(issued(firstLeaseStart).authUrl)
+      const firstLeasePage = try visitLocal(try sync(() => returnToCloud(firstLeaseReturn.location)))
+      const secondPerson = { ...person, subject: "work-mailbox", email: "work@example.com" }
+      try sync(() => google.signInAs(secondPerson))
+      const secondLeaseStart = try initialize({ capabilities: requested.capabilities }, multi.headers)
+      const secondLeaseReturn = try visitLocal(issued(secondLeaseStart).authUrl)
+      const secondLeasePage = try visitLocal(try sync(() => returnToCloud(secondLeaseReturn.location)))
+      const multiAccounts = try cloud.call("/api/v1/eliza/google/accounts", { headers: multi.headers })
+      const multiEmails = (multiAccounts.body as ReadonlyArray<{ readonly connected: boolean; readonly identity: { readonly email: string } | null }>)
+        .filter((row) => row.connected)
+        .map((row) => row.identity?.email ?? "")
+        .sort()
+      try check(() => assert.deepStrictEqual(
+        [refusal(multiKeyRefused), firstLeaseStart.status, firstLeasePage.status, secondLeaseStart.status, secondLeasePage.status, multiAccounts.status, multiEmails],
+        ["403 access_denied device_key_not_allowed", 200, 200, 200, 200, 200, [person.email, secondPerson.email]]
+      ))
+      try sync(() => google.signInAs(person))
+      const phoneOwner = try leasedCaller(cloud, "managed-google-phone")
       try sql(cloud, "UPDATE accounts SET email = NULL, phone = '+15555550117' WHERE key = $1", [phoneOwner.userId])
       const phoneSession = try cloud.store.transaction((tx) => issueSession(tx, { ...phoneOwner, assurance: "SingleFactor", accountCreated: false, now: start + 600_000 }))
       const phoneHeaders = { authorization: `Bearer ${phoneSession.accessToken}` }
+      const phoneKeyHeaders = { authorization: `Bearer ${phoneOwner.deviceKey}` }
       const phoneConnect = { capabilities: requested.capabilities, emailBinding: {} }
       const missingMailbox = try initialize(phoneConnect, phoneHeaders)
-      const namedMailbox = try initialize({ ...phoneConnect, emailBinding: { address: "NATIVE@example.com" } }, phoneHeaders)
+      const namedRequest = { ...phoneConnect, emailBinding: { address: "NATIVE@example.com" } }
+      const keyWithoutMailbox = try initialize(namedRequest, phoneKeyHeaders)
+      const unavailableAttempts = try sql(cloud, "SELECT state_digest FROM google_connect_states WHERE user_id = $1", [phoneOwner.userId])
+      const phoneLeaseStart = try initialize({ capabilities: requested.capabilities }, phoneOwner.headers)
+      const phoneLeaseReturn = try visitLocal(issued(phoneLeaseStart).authUrl)
+      const phoneLeasePage = try visitLocal(try sync(() => returnToCloud(phoneLeaseReturn.location)))
+      const namedMailbox = try initialize(namedRequest, phoneHeaders)
       const namedReturn = try visitLocal(issued(namedMailbox).authUrl)
       const namedPage = try visitLocal(try sync(() => returnToCloud(namedReturn.location)))
       const held = try cloud.call("/api/v1/eliza/google/status", { headers: phoneHeaders })
-      try check(() => assert.deepStrictEqual([refusal(missingMailbox), namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email], ["400 invalid_request", 200, 200, person.email]))
+      try check(() => assert.deepStrictEqual(
+        [refusal(missingMailbox), refusal(keyWithoutMailbox), unavailableAttempts, phoneLeaseStart.status, phoneLeasePage.status, namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email],
+        ["400 invalid_request", "403 access_denied device_key_not_allowed", [], 200, 200, 200, 200, person.email]
+      ))
     }
   }), 120_000)
 
@@ -2340,7 +2370,9 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     const tileOneBytes = new Uint8Array(try promise(() => tileOne.arrayBuffer()))
     const tileAgain = try tile("tile-2")
     const tileRepeated = try tile("tile-1")
+    const tileUnkeyed = try cloud.call("/api/v1/maps/tiles/3/4/2", { headers: caller.headers })
     const tilesFetched = maps.count("tile")
+    const tileWindows = try sql(cloud, "SELECT (state->>'count')::int AS n FROM rate_windows WHERE key LIKE 'maps-tiles|%'", [])
 
     const nearbyFound = try post("reverse", "rev-1", { coordinate: berlin, preferPlace: true })
     const lookupsWithPlace = [maps.count("searchNearby"), maps.count("geocode")]
@@ -2392,7 +2424,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [conflicting.status, errorOf(conflicting)],
         unkeyed: [unkeyed.status, errorOf(unkeyed)],
         noRoute: [noRoute.status, errorOf(noRoute)],
-        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, errorOf(tileRepeated), tilesFetched],
+        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, tileUnkeyed.status, tilesFetched, tileWindows.map((row) => Number(row.n))],
         reverse: [nearbyFound.status, lookupsWithPlace, nearbyEmpty.status, (nearbyEmpty.body as { readonly place: unknown }).place !== null, lookupsWithoutPlace],
         timing: [tileOne.headers.get("server-timing"), repeated.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         broke: [broke.status, errorOf(broke), callsAfterBroke - callsBeforeBroke],
@@ -2408,15 +2440,17 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [409, "idempotency_conflict"],
         unkeyed: [400, "invalid_request"],
         noRoute: [422, "no_route"],
-        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 409, "idempotency_conflict", 2],
+        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 200, 200, 4, [4]],
         reverse: [200, [1, 2], 200, true, [2, 3]],
         timing: [["maps_auth", "maps_admission", "maps_provider"], ["maps_auth", "maps_admission"]],
         broke: [402, "insufficient_credits", 0],
-        rollback: [503, 0, 7, 200, 1, 8, 95_200],
+        rollback: [503, 0, 9, 200, 1, 10, 96_400],
         usage: [
           ["geocode", "lost", true, 5_000, 5_000, "unknown"],
           ["geocode", "answered", false, 5_000, 5_000, "known"],
           ["routes", "refused", false, 10_000, 10_000, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["reverse", "answered", false, 37_000, 32_000, "known"],
@@ -2507,6 +2541,95 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         ["paid", "routes", 10_000, 10_000, 0, 0, 0, 0]
       ]
     }))
+  }), 60_000)
+
+  it.live('Keep included Maps free of organization locks and count Maps limits in Redis when configured (spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing"; spec/cloud/services/maps.md, "A credential makes at most 300 tile requests and 60 other maps requests a minute"; spec/cloud/shared/rateLimit.md, "A request checked against several limits is counted in all of them or in none, and is told to retry when all of them admit")', () => scoped(effect {
+    const withIncluded: ProfileEdit = (profile) => ({
+      ...profile,
+      environments: { ...profile.environments, staging: { ...profile.environments.staging, maps: { ...profile.environments.staging.maps, funding: "included" } } }
+    })
+    const server = try acquireRelease(promise(() => serveInferenceCache()), (held) => promise(() => held.close()))
+    const cache = try Effect.fromNullishOr(inferenceCache({ INFERENCE_CACHE_URL: server.url, INFERENCE_CACHE_TOKEN: server.token }, "staging", "maps-rate-cache"))
+    const maps = try sync(() => googleMapsFake())
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(7_200_100))
+    provide Clock.Clock = clock.clock {
+      const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", maps.handler), edit: withIncluded })
+      const free = try signedCaller(cloud, "cached-included-maps")
+      let transactions = 0
+      let orgLocks = 0
+      const observedStore: typeof Store.Service = {
+        location: cloud.store.location,
+        transaction: (body) => {
+          transactions += 1
+          return cloud.store.transaction((tx) => body({
+            ...tx,
+            query: (text, params) => {
+              if (text.includes("organizations") && text.includes("FOR UPDATE")) orgLocks += 1
+              return tx.query(text, params)
+            }
+          }))
+        }
+      }
+      const url = try serveOnStore({ ...cloud, store: observedStore }, mapsRoutes, withIncluded, cache)
+      const call = (path: string, init?: Parameters<typeof callCloud>[2]) => promise(() => callCloud(url, path, init))
+
+      transactions = 0
+      orgLocks = 0
+      const tileOne = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-1" } })
+      const tileStats = [tileOne.status, transactions, orgLocks]
+
+      transactions = 0
+      orgLocks = 0
+      const searchOne = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-1" },
+        json: { query: "Brandenburger Tor" }
+      })
+      const searchStats = [searchOne.status, transactions, orgLocks]
+
+      transactions = 0
+      orgLocks = 0
+      const replayed = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-1" },
+        json: { query: "Brandenburger Tor" }
+      })
+      const replayStats = [replayed.status, orgLocks, maps.count("searchText")]
+
+      const capabilitiesStatuses: Array<number> = []
+      for (let index = 0; index < 28; index += 1) capabilitiesStatuses.push((try call("/api/v1/maps/capabilities", { headers: free.headers })).status)
+      const planLimited = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-over" },
+        json: { query: "Alexanderplatz" }
+      })
+      const tileStill = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-2" } })
+      const rateWindows = try sql(cloud, "SELECT count(*)::int AS n FROM rate_windows", [])
+
+      try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [free.userId]))
+      const revoked = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-revoked" } })
+
+      try check(() => assert.deepStrictEqual({
+        tileStats,
+        searchStats,
+        replayStats,
+        replayMatches: replayed.body,
+        planLimit: [
+          capabilitiesStatuses.every((status) => status === 200),
+          planLimited.status,
+          (planLimited.body as { readonly error?: string }).error,
+          typeof planLimited.headers["retry-after"],
+          tileStill.status,
+          Number(rateWindows[0]?.n),
+        ],
+        revoked: [revoked.status, maps.count("tile")],
+      }, {
+        tileStats: [200, 3, 0],
+        searchStats: [200, 4, 0],
+        replayStats: [200, 0, 1],
+        replayMatches: searchOne.body,
+        planLimit: [true, 429, "rate_limited", "string", 200, 0],
+        revoked: [401, 2],
+      }))
+    }
   }), 60_000)
 
   it.live("Blame the caller only for a place id the provider refuses, and answer a route to the same place (spec/cloud/services/maps.md, \"A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing\"; spec/cloud/services/maps.md, \"A route whose endpoints coincide is a zero-length route, never a malformed answer\")", () => scoped(effect {
@@ -2776,7 +2899,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     ))
   }), 60_000)
 
-  it.live('Reject invalid Google tile sessions at zero cost and forward a fresh session exactly (spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused")', () => scoped(effect {
+  it.live("Reject invalid Google tile sessions at zero cost, forward a fresh session exactly and let the device keep a tile only as long as the provider allows (spec/cloud/services/maps.md, \"Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused\"; spec/cloud/services/maps.md, \"A device may keep a tile privately for as long as the provider's answer allows, and never longer than a day\")", () => scoped(effect {
     const now = Math.floor((try Clock.currentTimeMillis) / 1000)
     const expires = now + 7200
     const token = " opaque +/=_tile "
@@ -2787,7 +2910,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
       { session: "   ", expiry: expires },
     ]
     let session: { session: string; expiry: number | string; imageFormat?: string } = badSessions[0]
-    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    let tileHeaders: Readonly<Record<string, string>> = { "content-type": "Image/WebP; charset=binary", "cache-control": "public, max-age=172800, stale-while-revalidate=600, must-revalidate", etag: '"tile-v1"' }
     let sessions = 0
     const forwarded: Array<string | null> = []
     const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", (request) => {
@@ -2799,11 +2922,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         const sent = request.query.get("session")
         forwarded.push(sent)
         if (sent !== token) return { status: 401 }
-        return {
-          status: 200,
-          ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
-          body: "tile-bytes",
-        }
+        return { status: 200, headers: tileHeaders, body: "tile-bytes" }
       }
       return undefined
     }) })
@@ -2822,14 +2941,20 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     session = { session: token, expiry: expires, imageFormat: "JPEG" }
     const mixedCase = try tile("mixed-case-tile-type")
     const sessionsAfterFirst = sessions
-    tileHeader = undefined
+    const client = try sync(() => createCloudClient({ baseUrl: cloud.url, credential: () => caller.bearer }))
+    const kept = try promise(() => client.mapsTile({ z: 1, x: 1, y: 0 }))
+    tileHeaders = { "content-type": "image/png", "cache-control": "max-age=3600, stale-while-revalidate=600", age: "600" }
+    const aged = try tile("aged-tile")
+    tileHeaders = {}
     const fallback = try tile("negotiated-tile-type")
 
     try check(() => {
       assert.deepStrictEqual(refusals.map(([status, body]) => [status, (body as { readonly error?: string }).error]), badSessions.map(() => [502, "provider_invalid_response"]))
       assert.deepStrictEqual([attemptedBeforeValid, Number(refusedUsage[0]?.settled), Number(refusedUsage[0]?.charged)], [0, badSessions.length, 0])
-      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.body], [200, "image/webp", "no-store", "tile-bytes"])
-      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", "tile-bytes", 0, [token, token]])
+      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.headers.etag, mixedCase.body], [200, "image/webp", "private, max-age=86400, must-revalidate", '"tile-v1"', "tile-bytes"])
+      assert.deepStrictEqual([kept.contentType, kept.maxAgeSeconds, kept.etag, new TextDecoder().decode(kept.bytes)], ["image/webp", 86400, '"tile-v1"', "tile-bytes"])
+      assert.deepStrictEqual([aged.status, aged.headers["cache-control"], aged.headers.etag], [200, "private, max-age=3000, stale-while-revalidate=600", undefined])
+      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.headers.etag, fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", undefined, "tile-bytes", 0, [token, token, token, token]])
     })
   }), 60_000)
 })
@@ -6104,7 +6229,7 @@ it.live(`Use Grace Google consent on the web and tablet, send once, ask for acce
   }))
 }, 120_000)
 
-it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
+it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
   const got = try tryPromise(() => readSelectedAttachment())
   try check(() => assert.deepStrictEqual(
     {

@@ -285,7 +285,7 @@ pure def lawARetiredCaptureIsIgnored(g: DraftGuard, isFinal: bool): bool =
 ### A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open
 
 `POST /api/asr/local-inference/live` (Root) takes `{sessionId, roomId?,
-frames?, vad?, close?}`: `sessionId` is 1 to 128 characters after
+frames?, vad?, close?, soFar?}`: `sessionId` is 1 to 128 characters after
 trimming; each frame is `{pcm16, sampleRate, channels, samples,
 timestamp}` with base64 little-endian PCM16 at 16,000 Hz mono and an even
 byte length; each VAD edge is `{type: "speech-start" | "speech-end",
@@ -296,8 +296,10 @@ and its speech end recognises that audio. Audio outside a segment is
 dropped, and a segment keeps at most 120 seconds of samples. A segment is
 recognised once, by the device's local transcription model, as one mono
 PCM16 WAV that holds the received samples byte for byte; the answer is `{ok, sessionId, mode: "batch", framesReceived,
-final?, closed?}` with `final = {turnId, text, mode,
-asrFinalFromSpeechEndMs}` when the request ended a segment. The session
+final?, soFar?, closed?}` with `final = {turnId, text, mode,
+asrFinalFromSpeechEndMs, levelDbfs}` when the request ended a segment.
+`levelDbfs` is the 90th percentile of the RMS of the recognised audio's
+32 ms windows, in dBFS rounded to 0.5 and floored at -120. The session
 publishes `speech-start`, `speech-end`, `final` and, on a failed
 recognition, `error` on the `voice-transcript` event stream
 ([event feeds](../conversation/events.md)) for the screen's live session;
@@ -309,7 +311,7 @@ audio. A duplicate close shares its answer, and later audio receives 409
 while processing requests. Once idle for 60 seconds, or once closed, it
 is disposed with its segment. A session opened on another runtime is
 reopened on the current one. `GET /api/asr/local-inference/live/status`
-answers `{ready, streaming: false, sessions, maxSessions}`.
+answers `{ready, streaming: false, soFar: true, sessions, maxSessions}`.
 
 ```quint
 type LiveSegment = NoSegment | Speaking({ kept: int })
@@ -339,4 +341,38 @@ pure def lawASegmentIsRecognisedOnlyWhenItEnds(added: int): bool =
 pure def lawASegmentNeverKeepsMoreThanItsBound(added: int): bool =
   added >= 0 implies keptAfter(0, added) <= maxSegmentSamples
 pure def lawAtMostFourSessionsAreOpen(open: int): bool = open >= maxLiveSessions implies not(admitsSession(open, false))
+```
+
+### A live session recognises the newest three seconds of its open segment on request, at most every 250 ms, without ending it
+
+A request with `soFar: true` asks what the open segment has said so far.
+After the request's frames, when the session has an open segment that
+the same request does not end, and at least 250 ms have passed since the
+session's last such recognition began, the device's local transcription
+model recognises the newest 48,000 samples (three seconds) the segment
+has received, past its 120-second bound too, as an interim
+transcription, and the answer adds `soFar = {turnId, text, heardMs,
+levelDbfs}`: the segment's turn, what was heard, how much audio the
+segment has received in milliseconds, and the level of the recognised
+audio as for `final`. The segment stays open and keeps its audio, so its
+final still holds every sample it keeps. Otherwise, and when that
+recognition fails, the answer carries no `soFar`, still answers 200, and
+leaves the segment open; a request that ends the segment is answered by
+its `final`. Nothing heard so far is published on the event stream, and
+its text is never logged: the interim transcription's model-call log row
+holds no response ([model calls](../../core/models.md)). A final's text
+is logged as any model call's response is, since it is the turn the
+session hears.
+
+```quint
+pure val soFarWindowSamples = 48000
+pure val soFarGapMs = 250
+pure def soFarAdmitted(sinceMs: int): bool = sinceMs >= soFarGapMs
+pure def soFarSamples(received: int): int = if (received > soFarWindowSamples) soFarWindowSamples else received
+pure val receivedValues = Set(0, 160, 47999, 48000, 48001, 1920000, 1936000)
+pure val sinceMsValues = Set(0, 249, 250, 251, 60000)
+pure def lawSoFarHearsAtMostThreeSeconds(received: int): bool =
+  received >= 0 implies (soFarSamples(received) <= soFarWindowSamples and soFarSamples(received) <= received
+    and (received <= soFarWindowSamples implies soFarSamples(received) == received))
+pure def lawSoFarIsSpaced(sinceMs: int): bool = soFarAdmitted(sinceMs) implies sinceMs >= soFarGapMs
 ```

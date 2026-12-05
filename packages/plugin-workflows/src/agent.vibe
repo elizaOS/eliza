@@ -1,10 +1,10 @@
-// spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "Story: Get my on-demand dossier in chat from the phone source I chose"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose"; spec/workflow/hostedDigest.md, "A chat dossier is one run for each owner message and answers with its finished briefing"
-import { showsApp } from "@elizaos/agent-host"
-import type { Action, ActionResult, ContextDefinition, EffectReceipt, IAgentRuntime, Memory, Provider } from "@elizaos/core"
-import { createdName, failureReport, retryAllowed, workflowListing, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
+// spec/workflow/lifecycle.md, "The workflow status and the active workflows are offered to administrators"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "Story: Get my on-demand dossier in chat from the phone source I chose"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose"; spec/workflow/hostedDigest.md, "A chat dossier is one run for each owner message and answers with its finished briefing"
+import { deviceConversation, showsApp } from "@elizaos/agent-host"
+import { defineProvider, type Action, type ActionResult, type ContextDefinition, type EffectReceipt, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { activeWorkflowsProvider as activeWorkflowsProviderInstance, createdName, failureReport, retryAllowed, workflowListing, workflowStatusProvider as workflowStatusProviderInstance, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
 import { digestSourceState, phoneTimeTriggerCron, typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
-import { namedAutomations, otherAutomations, runAutomation, schedulePrompt, type AutomationRow, type OtherAutomations } from "./automations.vibe"
+import { changeAutomation, namedAutomations, otherAutomations, runAutomation, schedulePrompt, type AutomationRow, type OtherAutomations } from "./automations.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
 import {
   normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
@@ -26,6 +26,7 @@ const WORKFLOW_OPS = ["list", "search", "get", "create", "modify", "rename", "ac
 type WorkflowOp = (typeof WORKFLOW_OPS)[number]
 const READ_OPS: readonly WorkflowOp[] = ["list", "search", "get", "executions", "revisions", "eval_samples"]
 const NO_NOTIFICATION = " It cannot notify, message or remind the owner: when it is on, each run's output appears only in its run history. If the owner asked to be notified or reminded, say so and offer a phone reminder instead."
+const RECAP_REVIEW = "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. On a supported phone, review and approve Phone Messages in Workflows to include them. Until you approve them, the recap reports Phone Messages as unavailable."
 const WORKFLOW_CARD = /(?:^|\n)\[WORKFLOW\]\n\{[^\n]*\}\n\[\/WORKFLOW\](?=\n|$)/gu
 
 type Bag = Record<string, unknown>
@@ -81,9 +82,11 @@ function notApplied(code: string, textForPlanner: string, userFacingText?: strin
 
 function respond(result: ActionResult): ActionResult {
   const receipts = result.effectReceipts ?? []
-  if (receipts.length === 0) return { ...result, effectReceipts: undefined }
+  const mutationApplied = receipts.some((receipt) => receipt.outcome === "applied" && receipt.commit.kind === "durable")
+  const reported = result.success === true ? { ...result, data: { ...result.data, mutationApplied } } : result
+  if (receipts.length === 0) return { ...reported, effectReceipts: undefined }
   const shown = result.verifiedUserFacing === true ? result.userFacingText : [...(result.text ?? "").matchAll(WORKFLOW_CARD)].map(([card]) => card.trim()).join("\n\n")
-  return shown ? { ...result, userFacingText: shown, verifiedUserFacing: true, userFacingEffectReceiptIds: receipts.map((receipt) => receipt.receiptId) } : result
+  return shown ? { ...reported, userFacingText: shown, verifiedUserFacing: true, userFacingEffectReceiptIds: receipts.map((receipt) => receipt.receiptId) } : reported
 }
 
 function referenceOp(op: WorkflowOp): ReferenceOp {
@@ -113,7 +116,6 @@ function compactWorkflowItem(workflow: WorkflowView) {
   return { id: workflow.id, name: workflow.name, active: workflow.active, steps: workflow.steps.length, versionId: workflow.versionId }
 }
 
-/** One row of the Workflows list as chat names it, with the times it runs on the day asked about. */
 interface ListedRow {
   readonly kind: "workflow" | AutomationRow["kind"]
   readonly label: "workflow" | AutomationRow["label"]
@@ -146,7 +148,6 @@ function matchesWords(name: string, query: string): boolean {
   return terms.some((term) => name.toLowerCase().includes(term))
 }
 
-/** What a turn's context names beside the workflows: the prompts and tasks, without the reminders the reminders context already holds. */
 function contextRows(others: OtherAutomations): OtherAutomations {
   return { rows: others.rows.filter((row) => row.label !== "reminder").slice(0, 20), unread: others.unread }
 }
@@ -162,58 +163,101 @@ function promptTitle(instruction: string): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 20))}…`
 }
 
+type Beside = { readonly kind: "row"; readonly row: AutomationRow } | { readonly kind: "answered"; readonly result: ActionResult }
+
+effect function besideWorkflows(
+  runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, refused: WorkflowRefused | WorkflowReferenceRefused, whole: boolean, nothing: string,
+): Beside!(WorkflowRefused | WorkflowReferenceRefused) {
+  if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_NOT_FOUND") throw refused
+  const others = try otherAutomations(runtime, zone)
+  const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? text(params.workflowId) ?? "", whole)
+  const [only] = named
+  if (only === undefined) {
+    if (others.rows.length === 0 && others.unread.length === 0) throw refused
+    const beside = others.rows.map((row) => `“${row.name}”`).join(", ")
+    const known = [...((try service.list(false)) as WorkflowView[]).map((workflow) => `“${workflow.name}”`), ...(beside === "" ? [] : [beside])].join(", ")
+    return { kind: "answered", result: notApplied("WORKFLOW_NOT_FOUND", `Nothing in the owner's Workflows list matched that name. It holds: ${known === "" ? "nothing that could be read" : known}.${unreadNote(others)} ${nothing}`,
+      others.unread.length > 0 ? undefined : `I couldn't find that in your Workflows. You have: ${known}.`, { retryable: true }) }
+  }
+  if (named.length > 1) {
+    const matches = named.map((row) => `“${row.name}” (${row.label})`).join(", ")
+    return { kind: "answered", result: notApplied("WORKFLOW_AMBIGUOUS", `Several rows of the Workflows list match that name: ${matches}. ${nothing} Ask which one.`, `More than one matches that: ${matches}. Which one?`, { retryable: false }) }
+  }
+  return { kind: "row", row: only }
+}
+
+effect function changeBeside(
+  runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, refused: WorkflowRefused | WorkflowReferenceRefused, op: "remove" | "deactivate", at: string,
+): ActionResult!(WorkflowRefused | WorkflowReferenceRefused) {
+  const found = try besideWorkflows(runtime, service, params, zone, refused, op === "remove", op === "remove" ? "Nothing was removed." : "Nothing was switched off.")
+  if (found.kind === "answered") return found.result
+  const { row } = found
+  const changed = try changeAutomation(runtime, row, op === "remove" ? "remove" : "switchOff")
+  if (!changed.applied) return notApplied(changed.code, changed.text, changed.text, { retryable: false })
+  return {
+    success: true, text: changed.text,
+    effectReceipts: [committed(`workflow.${op}`, `workflow.${row.kind}`, row.id, changed.version, at, at)],
+    data: { automation: { id: row.id, name: row.name, kind: row.label } },
+  }
+}
+
+effect function listWorkflows(
+  runtime: IAgentRuntime, service: WorkflowInstance["service"], op: "list" | "search", params: Bag, zone: Reading["timeZone"], nowMs: number,
+): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
+  const nextCron = service.host.nextCron
+  const query = text(params.query) ?? ""
+  const workflows = (try service.list(false)) as WorkflowView[]
+  const found = op === "search" ? searchWorkflows(workflows, query) : sortedWorkflows(workflows)
+  const limit = Math.min(50, Math.max(1, Math.trunc(Number(params.limit)) || 20))
+  const shown = found.slice(0, limit)
+  const others = try otherAutomations(runtime, zone)
+  const day = askedDay(text(params.date), nowMs, zone)
+  const listed: ListedRow[] = []
+  for (const workflow of shown) {
+    const trigger = (try service.definitionOf(workflow.id)).row.spec.trigger
+    listed.push({
+      kind: "workflow", label: "workflow", id: workflow.id, name: workflow.name, on: workflow.active,
+      schedule: trigger.kind === "time" ? { kind: "cron", expression: phoneTimeTriggerCron(trigger), timeZone: trigger.timeZone } : { kind: "manual" },
+      detail: `ID: ${workflow.id}, ${workflow.steps.length} steps, `,
+    })
+  }
+  const beside = (op === "search" ? others.rows.filter((row) => matchesWords(row.name, query)) : others.rows).slice(0, Math.max(0, limit - shown.length))
+  listed.push(...beside.map((row) => automationListed(row, zone)))
+  const total = found.length + (op === "search" ? beside.length : others.rows.length)
+  const told = listed.map((row) => ({ row, when: scheduleWords(row, day, nowMs, zone, nextCron) }))
+  const lines = told.map(({ row, when }) => `- ${row.name} (${row.label}, ${row.detail}${row.on ? "on" : "off"}; ${when.words})`)
+  const scheduled = told.filter(({ when }) => when.times.length > 0).map(({ row, when }) => ({ name: row.name, kind: row.label, times: when.times }))
+  const dayLabel = day === localDay(nowMs, zone) ? `today (${dayWords(day)})` : dayWords(day)
+  const onDay = scheduled.length === 0 ? `Nothing that is on is scheduled to run ${dayLabel}.` : `Scheduled to run ${dayLabel}: ${scheduled.map((one) => `${one.name} at ${one.times.join(", ")}`).join("; ")}.`
+  const heading = total > listed.length ? `Showing the first ${listed.length} of ${total} workflows:` : "Workflows:"
+  const none = op === "search" ? `No workflows match “${query}”.` : "No workflows are saved."
+  const automations = told.map(({ row, when }) => ({ id: row.id, name: row.name, kind: row.label, on: row.on, schedule: when.words }))
+  return {
+    success: true, text: `${listed.length === 0 ? none : `${heading}\n${lines.join("\n")}\n${onDay}\nA time on that day is when it is scheduled, not that it ran; say a row ran only where its line says when it last ran.`}${unreadNote(others)}`,
+    data: { workflows: shown, automations, scheduled: { date: day, items: scheduled }, unread: others.unread, total, truncated: total > listed.length },
+    promptData: { workflows: shown.map(compactWorkflowItem), automations, scheduled: { date: day, items: scheduled }, unread: others.unread, total, truncated: total > listed.length },
+    promptDataMode: "replace-data",
+  }
+}
+
 effect function perform(
-  runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, request: string, reading: Reading, messageId: string | undefined,
+  runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, message: Memory,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
   const { service, digests } = instance
   const nowMs = try service.now
   const at = new Date(nowMs).toISOString()
-  const zone = reading.timeZone
-  const nextCron = service.host.nextCron
+  const request = typeof message.content.text === "string" ? message.content.text : ""
+  const zone = ownerZone(runtime, message)
+  const reading = { timeZone: zone }
   switch (op) {
     case "list":
-    case "search": {
-      const query = text(params.query) ?? ""
-      const workflows = (try service.list(false)) as WorkflowView[]
-      const found = op === "search" ? searchWorkflows(workflows, query) : sortedWorkflows(workflows)
-      const limit = Math.min(50, Math.max(1, Math.trunc(Number(params.limit)) || 20))
-      const shown = found.slice(0, limit)
-      const others = try otherAutomations(runtime, zone)
-      const day = askedDay(text(params.date), nowMs, zone)
-      const listed: ListedRow[] = []
-      for (const workflow of shown) {
-        const trigger = (try service.definitionOf(workflow.id)).row.spec.trigger
-        listed.push({
-          kind: "workflow", label: "workflow", id: workflow.id, name: workflow.name, on: workflow.active,
-          schedule: trigger.kind === "time" ? { kind: "cron", expression: phoneTimeTriggerCron(trigger), timeZone: trigger.timeZone } : { kind: "manual" },
-          detail: `ID: ${workflow.id}, ${workflow.steps.length} steps, `,
-        })
-      }
-      const beside = (op === "search" ? others.rows.filter((row) => matchesWords(row.name, query)) : others.rows).slice(0, Math.max(0, limit - shown.length))
-      listed.push(...beside.map((row) => automationListed(row, zone)))
-      const total = found.length + (op === "search" ? beside.length : others.rows.length)
-      const told = listed.map((row) => ({ row, when: scheduleWords(row, day, nowMs, zone, nextCron) }))
-      const lines = told.map(({ row, when }) => `- ${row.name} (${row.label}, ${row.detail}${row.on ? "on" : "off"}; ${when.words})`)
-      const scheduled = told.filter(({ when }) => when.times.length > 0).map(({ row, when }) => ({ name: row.name, kind: row.label, times: when.times }))
-      const dayLabel = day === localDay(nowMs, zone) ? `today (${dayWords(day)})` : dayWords(day)
-      const onDay = scheduled.length === 0 ? `Nothing that is on is scheduled to run ${dayLabel}.` : `Scheduled to run ${dayLabel}: ${scheduled.map((one) => `${one.name} at ${one.times.join(", ")}`).join("; ")}.`
-      const heading = total > listed.length ? `Showing the first ${listed.length} of ${total} workflows:` : "Workflows:"
-      const none = op === "search" ? `No workflows match “${query}”.` : "No workflows are saved."
-      const automations = told.map(({ row, when }) => ({ id: row.id, name: row.name, kind: row.label, on: row.on, schedule: when.words }))
-      return {
-        success: true, text: `${listed.length === 0 ? none : `${heading}\n${lines.join("\n")}\n${onDay}\nA time on that day is when it is scheduled, not that it ran; say a row ran only where its line says when it last ran.`}${unreadNote(others)}`,
-        data: { workflows: shown, automations, scheduled: { date: day, items: scheduled }, unread: others.unread, total, truncated: total > listed.length },
-        promptData: { workflows: shown.map(compactWorkflowItem), automations, scheduled: { date: day, items: scheduled }, unread: others.unread, total, truncated: total > listed.length },
-        promptDataMode: "replace-data",
-      }
-    }
+    case "search": return try listWorkflows(runtime, service, op, params, zone, nowMs)
     case "get": {
       const workflow = try resolve(service, params, op, reading)
       return {
         success: true, text: `${workflow.name} is ${workflow.active ? "on" : "off"} and has ${workflow.steps.length} steps: ${workflow.steps.map((step) => step.label).join(", ")}.`,
-        data: { workflow },
+        data: { workflow }, promptDataMode: "replace-data",
         promptData: { workflow: { ...compactWorkflowItem(workflow), stepLabels: workflow.steps.map((step) => step.label) } },
-        promptDataMode: "replace-data",
       }
     }
     case "executions": {
@@ -232,6 +276,7 @@ effect function perform(
       const instruction = text(params.instruction) ?? text(params.seedPrompt) ?? request
       const requested = text(params.name)
       const cron = text(params.cron)
+      const recap = params.program === "communications-recap-v1"
       const prompts = cron === undefined ? [] : (try otherAutomations(runtime, zone)).rows.filter((row) => row.kind === "prompt")
       const taken = new Set([...((try service.list(false)) as WorkflowView[]), ...prompts].map((workflow) => normalizeWorkflowName(workflow.name)))
       if (requested !== undefined && createdName("OwnerChosenName", taken.has(normalizeWorkflowName(requested))) === "NameRefused") {
@@ -239,17 +284,27 @@ effect function perform(
           `You already have a workflow called “${requested}”, so I didn’t create another. Give me a different name, or tell me what to do with that one.`)
       }
       if (cron !== undefined) {
-        const made = try schedulePrompt(runtime, { name: requested ?? unusedName(promptTitle(instruction), taken), instructions: instruction, cron, timeZone: zone })
+        const room = (tryPromise(() => runtime.getRoom(message.roomId)) catch () => null)
+        const conversation = room === null ? null : (Effect.try(() => deviceConversation(room)) catch () => null)
+        if (conversation === null || ((recap || message.content.source === "device") && conversation?.publication !== "Published")) {
+          return notApplied("AUTOMATION_CONVERSATION_UNAVAILABLE", "The conversation of this turn could not be read. Nothing was created.")
+        }
+        const made = try schedulePrompt(runtime, {
+          name: requested ?? unusedName(promptTitle(instruction), taken), instructions: instruction, cron, timeZone: zone,
+          deliveryConversationId: conversation?.id,
+          ...(recap ? { program: "communications-recap-v1" } : {}),
+        })
         if (made.kind === "unconfirmed") throw new WorkflowWriteFailed({ refused: new WorkflowRefused({ status: 502, message: "The scheduled prompt's save could not be confirmed." }), beforeWrite: false })
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
-        const next = row.on ? nextOccurrence(row.schedule, nowMs, nextCron) : undefined
-        const standing = made.offBecause === undefined
-          ? `It is on${next === undefined ? "" : ` and next runs ${instantWords(next, zone)}`}.`
-          : `It was saved but is off, because ${made.offBecause}. Turn it on in Workflows.`
+        const next = row.on ? nextOccurrence(row.schedule, nowMs, service.host.nextCron) : undefined
+        const standing = row.on
+          ? `It is on.${next === undefined ? "" : ` Its next scheduled time is ${instantWords(next, zone)}.`}`
+          : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
         return {
           success: true,
-          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation. It shows in Workflows, where it can be changed, switched off or removed.`,
+          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? RECAP_REVIEW : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
+          ...(recap ? { userFacingText: `The communications recap is in Workflows. ${standing} ${RECAP_REVIEW}`, verifiedUserFacing: true } : {}),
           effectReceipts: [committed("workflow.create", "workflow.prompt", row.id, String(row.revision), at, at)],
           data: { automation: { id: row.id, name: row.name, kind: row.label, on: row.on, cron, timeZone: zone, instructions: instruction, ...(next === undefined ? {} : { nextRunAt: new Date(next).toISOString() }) } },
         }
@@ -287,10 +342,8 @@ effect function perform(
       const clash = ((try service.list(false)) as WorkflowView[]).find((workflow) => workflow.id !== current.id && normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
       if (clash !== undefined) return notApplied("WORKFLOW_NAME_TAKEN", `Another workflow is already named “${clash.name}”. Nothing was changed. Ask the owner for another name.`, `You already have a workflow called “${clash.name}”, so I left ${current.name} as it is. What else should I call it?`)
       const row = (try service.definitionOf(current.id)).row
-      if (row.origin === "digest") {
-        const settings = `${current.name} is a digest. Rename it in the digest settings.`
-        return notApplied("WORKFLOW_RENAME_IN_SETTINGS", settings, settings)
-      }
+      const inSettings = `${current.name} is a digest. Rename it in the digest settings.`
+      if (row.origin === "digest") return notApplied("WORKFLOW_RENAME_IN_SETTINGS", inSettings, inSettings)
       const changedVersion = row.origin === "generated"
         ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
         : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
@@ -310,7 +363,9 @@ effect function perform(
       return notApplied("WORKFLOW_ACTIVATE_IN_VIEW", `${sentence} Nothing was changed.`, sentence)
     }
     case "deactivate": {
-      const current = try resolve(service, params, op, reading)
+      const resolved = try Effect.result(resolve(service, params, op, reading))
+      if (Result.isFailure(resolved)) return try changeBeside(runtime, service, params, zone, resolved.failure, op, at)
+      const current = resolved.success
       const expectedVersionId = text(params.versionId)
       if (params.versionId !== undefined && expectedVersionId === undefined) throw new WorkflowRefused({ status: 400, message: "Select a valid workflow version before changing activation.", code: "WORKFLOW_VERSION_INVALID" })
       const workflow = (try writing(service.activation(current.id, expectedVersionId === undefined ? {} : { expectedVersionId }, false))) as WorkflowView
@@ -321,7 +376,12 @@ effect function perform(
     }
     case "remove":
     case "restore_removed": {
-      const current = try resolve(service, params, op, reading)
+      const resolved = try Effect.result(resolve(service, params, op, reading))
+      if (Result.isFailure(resolved)) {
+        if (op === "remove") return try changeBeside(runtime, service, params, zone, resolved.failure, op, at)
+        throw resolved.failure
+      }
+      const current = resolved.success
       const operation = op === "remove" ? "remove" : "restore"
       const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
       if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
@@ -334,22 +394,9 @@ effect function perform(
     case "run": {
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) {
-        const refused = resolved.failure
-        if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_NOT_FOUND") throw refused
-        const others = try otherAutomations(runtime, zone)
-        const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? text(params.workflowId) ?? "")
-        const [only] = named
-        if (only === undefined) {
-          if (others.rows.length === 0 && others.unread.length === 0) throw refused
-          const beside = others.rows.map((row) => `“${row.name}”`).join(", ")
-          const known = [...((try service.list(false)) as WorkflowView[]).map((workflow) => `“${workflow.name}”`), ...(beside === "" ? [] : [beside])].join(", ")
-          return notApplied("WORKFLOW_NOT_FOUND", `Nothing in the owner's Workflows list matched that name. It holds: ${known === "" ? "nothing that could be read" : known}.${unreadNote(others)} Nothing ran.`,
-            others.unread.length > 0 ? undefined : `I couldn't find that in your Workflows. You have: ${known}.`, { retryable: true })
-        }
-        if (named.length > 1) {
-          const matches = named.map((row) => `“${row.name}” (${row.label})`).join(", ")
-          return notApplied("WORKFLOW_AMBIGUOUS", `Several rows of the Workflows list match that name: ${matches}. Nothing ran. Ask which one.`, `More than one matches that: ${matches}. Which one?`, { retryable: false })
-        }
+        const found = try besideWorkflows(runtime, service, params, zone, resolved.failure, false, "Nothing ran.")
+        if (found.kind === "answered") return found.result
+        const only = found.row
         const ran = try runAutomation(runtime, only, zone)
         if (!ran.started) return notApplied(ran.code, ran.text, ran.text, { retryable: false })
         return {
@@ -375,11 +422,11 @@ effect function perform(
     case "cancel_run": {
       const runId = text(params.executionId)
       if (runId === undefined) return notApplied("WORKFLOW_EXECUTION_REQUIRED", "executionId is required.")
-      const { execution } = try writing(service.cancel(runId))
+      const { execution, newlyRequested } = try writing(service.cancel(runId))
       const requested = execution.cancellationRequestedAt
       return {
         success: true, text: execution.status === "cancelled" ? "The run was cancelled." : execution.finished ? "That run had already finished." : "Cancellation was requested.",
-        ...(requested === undefined ? {} : { effectReceipts: [committed("workflow.run.cancel.request", "workflow.execution", execution.id, requested, requested, at)] }),
+        ...(newlyRequested && requested !== undefined ? { effectReceipts: [committed("workflow.run.cancel.request", "workflow.execution", execution.id, requested, requested, at)] } : {}),
         data: { execution },
       }
     }
@@ -412,6 +459,7 @@ effect function perform(
       }
     }
     case "dossier": {
+      const messageId = text(message.id)
       const sources = (try digests.sources()).sources.filter((source) => source.live?.provider === "native" && digestSourceState(source, nowMs) === "current")
       const named = text(params.sourceId)
       const source = named === undefined ? (sources.length === 1 ? sources[0] : undefined) : sources.find((candidate) => candidate.id === named)
@@ -446,6 +494,18 @@ export const workflowsContext: ContextDefinition = {
   sensitivity: "personal", cacheScope: "agent",
 }
 
+function explicitRecapRequest(request: string): boolean {
+  const statement = request.trim().replace(/\b([ap])\.m\.?/gi, "$1m").replace(/[.!?]+$/, "")
+  if (statement.length > 512 || /[.!?;\n]|n['’]t\b|\b(?:no|not|never|without|except|excepting|excluding|exclude|only|skip|omit|avoid|ignore|leave|instead|rather|forbid|forbidden|prohibit|unless|whether|if|or)\b/i.test(statement)) return false
+  const list = /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b(?:\s+|.*?\b(?:in|of|from|across)\s+)(?=(?:(?:my|the|our)\s+)?(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)\b)(.+)$/i.exec(statement)?.[1]
+  if (list === undefined || /\b(?:slack|telegram|gmail|e-?mail)\b/i.test(statement.slice(0, statement.length - list.length))) return false
+  const sources = list.replace(/\s+(?:today|(?:for|from) (?:today|the day)|(?:every|each) (?:day|night))(?:\s+at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i, "")
+    .split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+&\s+/i)
+    .map((source) => source.trim().toLowerCase().replace(/^(?:my|the|our)\s+/, ""))
+  return sources.every((source) => /^(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)$/.test(source))
+    && sources.includes("slack") && sources.includes("telegram") && sources.some((source) => /^(?:gmail|e-?mail)$/.test(source))
+}
+
 export const workflowAction: Action = {
   name: "WORKFLOW",
   contexts: ["general", "automation", "tasks", "agent_internal"],
@@ -455,7 +515,7 @@ export const workflowAction: Action = {
   cacheStable: true,
   cacheScope: "agent",
   similes: ["AUTOMATION", "AUTOMATIONS", "CREATE_AUTOMATION", "EDIT_AUTOMATION", "RUN_AUTOMATION", "CREATE_WORKFLOW", "WORKFLOW_CREATE", "EDIT_WORKFLOW", "UPDATE_WORKFLOW", "RUN_WORKFLOW", "LIST_WORKFLOWS", "DEACTIVATE_WORKFLOW", "WORKFLOW_EXECUTIONS"],
-  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a sandboxed JS code workflow (input, steps, model calls, approvals, signals, sleep) that only computes and writes model text; it cannot read phone Notes/Calendar/Reminders or the owner's other apps, access web/files, or notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives & stops schedule; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
+  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a sandboxed JS code workflow (input, steps, model calls, approvals, signals, sleep) that only computes and writes model text; it cannot read phone Notes/Calendar/Reminders or the owner's other apps, access web/files, or notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives a workflow & stops its schedule, or deletes a scheduled prompt; deactivate also switches a scheduled prompt off; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
   descriptionCompressed: "Manage the Workflows list (list|search|get|create|modify|rename|deactivate|remove|restore_removed|run|dossier|cancel_run|executions|revisions|restore|eval_samples). list gives schedules; run starts any row; create+cron saves a scheduled prompt; code workflows cannot read phone Notes/Calendar/Reminders or notify, and are reviewed in Workflows.",
   summarize: (result, params) => {
     const op = typeof params.action === "string" ? params.action : "op"
@@ -472,11 +532,12 @@ export const workflowAction: Action = {
     { name: "instruction", required: false, description: "What one run does (create/modify); for a scheduled prompt, what the agent does at each run, in full.", descriptionCompressed: "What one run does", schema: { type: "string" } },
     { name: "limit", required: false, description: "Max items: list/search (<=50), executions, revisions.", descriptionCompressed: "Max items", schema: { type: "number" } },
     { name: "name", required: false, description: "New name (create/rename); a short title for a scheduled prompt.", descriptionCompressed: "New or created name", schema: { type: "string" } },
+    { name: "program", required: false, description: "Set communications-recap-v1 with create and cron when the owner explicitly requests a scheduled summary of Slack, Telegram, and email.", descriptionCompressed: "Explicit communications recap", schema: { type: "string", enum: ["communications-recap-v1"] } },
     { name: "query", required: false, description: "Search words (name/desc).", descriptionCompressed: "Search terms", schema: { type: "string" } },
     { name: "sourceId", required: false, description: "Reviewed phone source ID (dossier, when choosing).", descriptionCompressed: "Dossier source ID", schema: { type: "string" } },
     { name: "versionId", required: false, description: "Version ID (required: restore; optional current-version guard: deactivate).", descriptionCompressed: "Revision/expected version", schema: { type: "string" } },
     { name: "workflowId", required: false, description: "", descriptionCompressed: "Workflow ID", schema: { type: "string" } },
-    { name: "workflowName", required: false, description: "Name as the owner said it, if ID unknown; run also takes a scheduled prompt's or task's name.", descriptionCompressed: "Exact workflow name", schema: { type: "string" } },
+    { name: "workflowName", required: false, description: "Name as the owner said it, if ID unknown; run, remove and deactivate also take a scheduled prompt's or task's name.", descriptionCompressed: "Exact workflow name", schema: { type: "string" } },
   ],
   validate: async (runtime) => workflowInstances.has(runtime),
   handler: async (runtime, message, _state, options) => {
@@ -485,8 +546,11 @@ export const workflowAction: Action = {
     const op = WORKFLOW_OPS.find((candidate) => candidate === params.action)
     if (instance === undefined) return respond(notApplied("WORKFLOW_UNAVAILABLE", "Workflows are unavailable on this agent.", "Workflows are unavailable on this agent."))
     if (op === undefined) return respond(notApplied("WORKFLOW_ACTION_INVALID", `Provide action=${WORKFLOW_OPS.join("|")}.`))
-    const request = typeof message.content.text === "string" ? message.content.text : ""
-    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, params, request, { timeZone: ownerZone(runtime, message) }, text(message.id))))
+    const recap = op === "create" && text(params.cron) !== undefined && explicitRecapRequest(text(message.content.text) ?? "")
+    if (params.program === "communications-recap-v1" && !recap) {
+      return respond(notApplied("WORKFLOW_RECAP_REQUEST_REQUIRED", "A scheduled communications recap needs an explicit request to summarize Slack, Telegram, and email on a schedule."))
+    }
+    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, recap ? { ...params, program: "communications-recap-v1" } : params, message)))
     if (!Result.isFailure(outcome)) return respond(outcome.success)
     const failure = outcome.failure
     if (failure._tag === "WorkflowReferenceRefused") {
@@ -540,16 +604,12 @@ effect function statusText(service: WorkflowService, others: OtherAutomations): 
   return { text: `Current workflows (${count}):\n${lines.join("\n")}${unreadNote(others)}`, discoveryText: `Workflows (${count}): ${compact}${more}` }
 }
 
-export const workflowStatusProvider: Provider = {
-  name: "workflow_status",
+export const workflowStatusProvider = defineProvider(workflowStatusProviderInstance, {
   description: "Current workflows and last run status",
   descriptionCompressed: "Workflows and latest run status.",
-  contexts: ["automation", "connectors"],
-  contextGate: { anyOf: ["automation", "connectors"] },
   cacheStable: false,
   cacheScope: "turn",
   dynamic: true,
-  roleGate: { minRole: "ADMIN" },
   get: async (runtime: IAgentRuntime, message: Memory) => {
     const instance = workflowInstances.get(runtime)
     if (instance === undefined) return { text: "", data: {}, values: {} }
@@ -564,18 +624,14 @@ export const workflowStatusProvider: Provider = {
       data: { status: status.status }, values: { workflowsReady: status.status === "ready" },
     }
   },
-}
+})
 
-export const activeWorkflowsProvider: Provider = {
-  name: "ACTIVE_WORKFLOWS",
+export const activeWorkflowsProvider = defineProvider(activeWorkflowsProviderInstance, {
   description: "User's active workflows with IDs and descriptions",
   descriptionCompressed: "Owner's workflows matching the turn.",
-  contexts: ["general", "automation", "tasks", "connectors"],
-  contextGate: { anyOf: ["general", "automation", "tasks", "connectors"] },
   cacheStable: false,
   cacheScope: "turn",
   dynamic: true,
-  roleGate: { minRole: "ADMIN" },
   get: async (runtime: IAgentRuntime, message: Memory) => {
     const instance = workflowInstances.get(runtime)
     if (instance === undefined) return { text: "", data: {}, values: {} }
@@ -618,4 +674,4 @@ export const activeWorkflowsProvider: Provider = {
       }
     }
   },
-}
+})

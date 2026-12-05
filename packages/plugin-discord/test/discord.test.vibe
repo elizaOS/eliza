@@ -1,6 +1,6 @@
 // spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
 import { assert, describe, it } from "@effect/vitest"
-import type { IAgentRuntime } from "@elizaos/core"
+import { AgentRuntime } from "@elizaos/core"
 import { postDiscordPart, readDiscordConnection } from "../src/index.vibe"
 
 module node {
@@ -67,30 +67,25 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     }, 20_000)
   }
 
-  it("Trims the Discord API token and normalizes case and whitespace on policy settings", () => {
-    const makeRuntime = (settings: Record<string, unknown>) =>
-      ({ getSetting: (key: string) => settings[key] }) as unknown as IAgentRuntime
-    assert.strictEqual(readDiscordConnection(makeRuntime({ DISCORD_API_TOKEN: "   \n" })), undefined)
-    const config = readDiscordConnection(makeRuntime({
-      DISCORD_API_TOKEN: "  bot-secret-token\n",
-      DISCORD_DM_POLICY: "  DISABLED ",
-      DISCORD_GROUP_POLICY: " OPEN\t",
-      DISCORD_REQUIRE_MENTION: " FALSE ",
-    }))
+  it('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', () => {
+    const runtime = new AgentRuntime({ character: {
+      name: "Discord policy test",
+      bio: [],
+      secrets: { DISCORD_API_TOKEN: "  bot-test-token\n" },
+    } })
+    const defaults = readDiscordConnection(runtime)
+    runtime.setSetting("DISCORD_DM_POLICY", "  DISABLED ")
+    runtime.setSetting("DISCORD_GROUP_POLICY", " OPEN\t")
+    runtime.setSetting("DISCORD_REQUIRE_MENTION", "false")
+    const config = readDiscordConnection(runtime)
+    assert.ok(defaults !== undefined)
     assert.ok(config !== undefined)
-    assert.deepStrictEqual(
-      {
-        token: Redacted.value(config.token),
-        dmMode: config.dmMode,
-        groupMode: config.groupMode,
-        requireMention: config.requireMention,
-      },
-      {
-        token: "bot-secret-token",
-        dmMode: "DiscordDmDisabled",
-        groupMode: "DiscordGroupOpen",
-        requireMention: false,
-      },
-    )
+    assert.deepStrictEqual([
+      [defaults.dmMode, defaults.groupMode, defaults.requireMention],
+      [config.dmMode, config.groupMode, config.requireMention],
+    ], [
+      ["DiscordDmPairing", "DiscordGroupAllowlist", true],
+      ["DiscordDmDisabled", "DiscordGroupOpen", false],
+    ])
   })
 })

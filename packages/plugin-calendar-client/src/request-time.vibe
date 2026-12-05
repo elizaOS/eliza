@@ -500,6 +500,10 @@ export function wordsGiveAClock(text: string): boolean {
   return dayClocks.some(spelledIn(text))
 }
 
+export function clocksInWords(text: string): readonly StatedClockTime[] {
+  return dayClocks.filter(spelledIn(text))
+}
+
 function sideClocks(side: string): readonly StatedClockTime[] {
   return dayClocks.filter((clock) => clockSpellings(clock).some((spelled) => side === spelled || (!halfNamed(clock, spelled) && side === `${spelled} ${clock.hour < 12 ? "am" : "pm"}`)))
 }

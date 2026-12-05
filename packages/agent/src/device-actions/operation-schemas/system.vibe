@@ -54,7 +54,6 @@ export const systemOperations = {
   } satisfies OperationSchema<typeof SystemTextSize.Type, SystemTextSizeResult>,
 } satisfies FamilySchemas
 
-/** What a phone read of itself as a message was sent: each part only where the phone could read it. */
 export const PhoneStatus = Schema.Struct({
   battery: Schema.optionalKey(Schema.Struct({ percent: percent(0, 100), charging: Schema.optionalKey(Schema.Boolean), powerSave: Schema.optionalKey(Schema.Boolean) })),
   volumes: Schema.optionalKey(Schema.Array(Schema.Struct({ stream: VolumeStream, percent: VolumePercent })).check(
@@ -69,12 +68,10 @@ export const PhoneStatus = Schema.Struct({
 })
 export type PhoneStatus = typeof PhoneStatus.Type
 
-/** The key a message's metadata carries its phone status under. */
 export const phoneStatusKey = "phoneStatus"
 
 const decodeStatus = Schema.decodeUnknownOption(PhoneStatus, { onExcessProperty: "error" })
 
-/** The phone status a message's metadata carries, when every field of it is valid; a status with an unknown or invalid field is dropped whole. */
 export function readPhoneStatus(metadata: unknown): PhoneStatus | undefined {
   if (typeof metadata !== "object" || metadata === null) return undefined
   const carried: unknown = Object.getOwnPropertyDescriptor(metadata, phoneStatusKey)?.value

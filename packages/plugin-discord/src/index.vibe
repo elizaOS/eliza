@@ -1,8 +1,10 @@
-// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
+// spec/discord/index.md, "The bot token leaves only to Discord's gateway login"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
 import { Client, Events, GatewayIntentBits, Partials, type AttachmentPayload, type Message, type SendableChannels } from "discord.js"
-import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
+import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, parseBooleanValue, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
-import { initial, machineOver, discordStalenessDecision, type DiscordPolicy } from "../gen/discord.effect.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
+import { discordApiToken, discordStalenessDecision, initial, instances, machineOver, Schemas, type DiscordPolicy, type DiscordStaleness, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+import { login } from "./login.egress.vibe"
 import * as From from "./senders.auth.vibe"
 
 module node {
@@ -13,14 +15,14 @@ import { nextDiscordNonce } from node
 
 export interface DiscordConnection {
   readonly accountId: string
-  readonly token: Redacted.Redacted<string>
+  readonly token: Redacted.Redacted<SecretDiscordToken>
   readonly channelIds: ReadonlySet<string>
   readonly guildIds: ReadonlySet<string>
   readonly directSenderIds: ReadonlySet<string>
   readonly dmMode: DiscordPolicy["dmMode"]
   readonly groupMode: DiscordPolicy["groupMode"]
   readonly requireMention: boolean
-  readonly replyMode: "DiscordTagStale" | "DiscordSkipStale" | "DiscordIgnoreStale"
+  readonly replyMode: DiscordStaleness
   readonly replyThreshold: number
   readonly allowAutoThreads: boolean
 }
@@ -109,12 +111,13 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
       }
       return []
     }))
+    for (const admitted of accepted.out) fileReceipt("discord", admitted.tag, accepted)
   }
 
   client.on(Events.MessageCreate, (message) => {
     void runPromise(exit(inbound(message)))
   })
-  try tryPromise({ try: () => client.login(Redacted.value(config.token)), catch: () => new DiscordRequestFailed({ stage: "login" }) })
+  try tryPromise({ try: () => login(client, config.token), catch: () => new DiscordRequestFailed({ stage: "login" }) })
   try Effect.try({ try: () => runtime.registerMessageConnector({ source: "discord", accountId: config.accountId, accountRouting: "connector", label: "Discord", sendHandler: (_runtime, target, content) => runPromise(send(target, content)) }), catch: () => new DiscordRequestFailed({ stage: "registration" }) })
   return {
     send,
@@ -129,26 +132,26 @@ function readIds(value: unknown): Set<string> {
   return new Set(typeof value === "string" ? value.split(",").map(id => id.trim()).filter(id => /^\d+$/.test(id)) : [])
 }
 
-function readSetting(runtime: IAgentRuntime, key: string): string {
+function readMode(runtime: IAgentRuntime, key: string): string | undefined {
   const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? value.trim().toLowerCase() : undefined
 }
 
 export function readDiscordConnection(runtime: IAgentRuntime): DiscordConnection | undefined {
-  const token = readSetting(runtime, "DISCORD_API_TOKEN")
-  if (token === "") return undefined
-  const dmSetting = readSetting(runtime, "DISCORD_DM_POLICY").toLowerCase()
-  const groupSetting = readSetting(runtime, "DISCORD_GROUP_POLICY").toLowerCase()
-  const requireMentionSetting = readSetting(runtime, "DISCORD_REQUIRE_MENTION").toLowerCase()
+  const token = runtime.getSecret(discordApiToken.instance, Schemas.SecretDiscordToken)
+  if (token === undefined) return undefined
+  const dmSetting = readMode(runtime, "DISCORD_DM_POLICY")
+  const groupSetting = readMode(runtime, "DISCORD_GROUP_POLICY")
+  const requireMention = parseBooleanValue(runtime.getSetting("DISCORD_REQUIRE_MENTION"), { truthy: ["true"], falsy: ["false"] }) ?? true
   return {
     accountId: "default",
-    token: Redacted.make(token),
+    token,
     channelIds: readIds(runtime.getSetting("CHANNEL_IDS")),
     guildIds: readIds(runtime.getSetting("DISCORD_GUILD_IDS")),
     directSenderIds: readIds(runtime.getSetting("DISCORD_ALLOW_FROM")),
     dmMode: dmSetting === "open" ? "DiscordDmOpen" : dmSetting === "disabled" ? "DiscordDmDisabled" : dmSetting === "allowlist" ? "DiscordDmAllowlist" : "DiscordDmPairing",
     groupMode: groupSetting === "disabled" ? "DiscordGroupDisabled" : groupSetting === "open" ? "DiscordGroupOpen" : "DiscordGroupAllowlist",
-    requireMention: requireMentionSetting !== "false",
+    requireMention,
     replyMode: "DiscordTagStale",
     replyThreshold: 3,
     allowAutoThreads: false,
@@ -173,5 +176,5 @@ class DiscordConnector extends Service {
   override stop(): Promise<void> { return this.close() }
 }
 
-export const discordPlugin: Plugin = { name: "@elizaos/plugin-discord", description: "Discord connector", services: [DiscordConnector] }
+export const discordPlugin: Plugin = { name: "@elizaos/plugin-discord", description: "Discord connector", services: [DiscordConnector], settings: instances.Setting }
 export default discordPlugin

@@ -3,6 +3,7 @@ import { ptySessionAction } from "./action.vibe"
 import { ptyRoutes } from "./routes.vibe"
 import { PtyService } from "./service.vibe"
 import type { PtyPlugin } from "./types.vibe"
+import { instances as ptySettings } from "../gen/pty__policy.effect.vibe"
 
 export const ptyPlugin: PtyPlugin = {
   name: "pty",
@@ -10,6 +11,7 @@ export const ptyPlugin: PtyPlugin = {
   services: [PtyService],
   actions: [ptySessionAction],
   routes: ptyRoutes,
+  settings: ptySettings.Setting,
   async dispose(runtime) {
     await runtime.getService<PtyService>(PtyService.serviceType)?.stop()
   },
@@ -62,6 +64,8 @@ export type {
   PtyRoute,
   PtyRouteContext,
   PtyRouteResult,
+  PtySessionCredential,
+  PtySessionCredentials,
   PtySessionInfo,
   PtySpawn,
   PtySpawnSpec,
