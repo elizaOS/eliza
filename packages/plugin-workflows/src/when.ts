@@ -16,7 +16,7 @@ export interface DayOccurrences {
 const dayMs = 86_400_000;
 const hourMs = 3_600_000;
 const keptOccurrences = 12;
-const scannedOccurrences = 400;
+const scannedOccurrences = (dayMs + 30 * hourMs) / 60_000 + 1;
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
   try {
