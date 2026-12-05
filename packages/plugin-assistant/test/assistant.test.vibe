@@ -1383,6 +1383,21 @@ it.effect('The daily dossier fires once per owner day, only after the owner\'s o
   }
 })
 
+it.effect('The daily dossier fires on the new owner day after the owner moves west (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
+  const seen = ports(Date.UTC(2026, 10, 22, 0, 0))
+  seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
+  provide portsLayer(seen) {
+    try stateOwnerZone("Asia/Seoul")
+    const enabled = try setDossier(true, 360, false)
+    const inSeoul = try ownerActivity("unlock", true)
+    seen.now += 16 * hour
+    try stateOwnerZone("America/Los_Angeles")
+    const inLosAngeles = try ownerActivity("unlock", true)
+    try equal([enabled.changed, inSeoul.kind, inLosAngeles.kind, inLosAngeles.control.fires, seen.presented.length],
+      [true, "fired", "fired", 2, 2])
+  }
+})
+
 const evaluatorRuntime = (answer: () => Promise<string>) => ({ agentId: "agent-1", useModel: answer }) as unknown as IAgentRuntime
 const turn = { id: "m-1" as UUID, entityId: "owner-1" as UUID, roomId: "room-1" as UUID, content: { text: "I moved to Lisbon" }, createdAt: 3 } satisfies Memory
 
