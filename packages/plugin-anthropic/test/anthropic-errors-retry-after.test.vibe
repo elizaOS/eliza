@@ -55,11 +55,13 @@ it.effect("parseAnthropicHttpError rejects malformed Retry-After values while pr
   assert.isTrue(futureErr.retryAfterMs !== undefined && futureErr.retryAfterMs <= expected && futureErr.retryAfterMs > expected - 60_000, `expected retryAfterMs near ${expected}, got ${futureErr.retryAfterMs}`)
 })
 
-it.effect("parseAnthropicHttpError validates the retry-after-ms header with the same strictness", effect () => {
-  const okErr = try failureOf({ "retry-after-ms": "2500" })
-  assert.strictEqual(okErr.retryAfterMs, 2500)
+it.effect("parseAnthropicHttpError accepts nonnegative decimal retry-after-ms values", effect () => {
+  for (const [header, delay] of [["2500", 2500], ["1.5", 1.5], [".5", 0.5], ["1.", 1], ["+1.5", 1.5]] as const) {
+    const err = try failureOf({ "retry-after-ms": header })
+    assert.strictEqual(err.retryAfterMs, delay, `expected decimal retryAfterMs for ${header}`)
+  }
 
-  for (const invalid of ["1.5", "0x10", "1e3", "999999999999999999999999"]) {
+  for (const invalid of ["", " ", "0x10", "1e3", "1..5", "-1.5", "9007199254740991.1", "999999999999999999999999"]) {
     const err = try failureOf({ "retry-after-ms": invalid })
     assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid retry-after-ms: ${invalid}`)
   }

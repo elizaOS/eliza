@@ -624,6 +624,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         { headers: { "retry-after-ms": "1e3", "retry-after": "Thu, 21 Oct 2099 07:28:00 GMT" }, delay: undefined },
         { headers: { "retry-after": "5" }, delay: 5_000 },
         { headers: { "retry-after-ms": "2500", "retry-after": "5" }, delay: 2_500 },
+        { headers: { "retry-after-ms": "1.5", "retry-after": "5" }, delay: 1.5 },
         { headers: { "retry-after": "Thu, 01 Jan 1970 00:00:00 GMT" }, delay: 0 },
         { headers: { "retry-after": "Wed, 31 Dec 1969 23:59:59 GMT" }, delay: 0 },
       ]

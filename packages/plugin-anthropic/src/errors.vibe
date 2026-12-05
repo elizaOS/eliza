@@ -182,23 +182,31 @@ function parseHttpDateMs(value: string, now: number): number | undefined {
   return leapSecond && at !== Date.UTC(year, month + 1, 1) ? undefined : at
 }
 
-function parseDelayValueMs(value: string, perUnitMs: number): number | undefined {
+function parseDelayMilliseconds(value: string): number | undefined {
+  const trimmed = value.trim()
+  const [, integer, fraction] = /^\+?(\d*)(?:\.(\d*))?$/.exec(trimmed) ?? []
+  if (!integer && !fraction) return undefined
+  const whole = Number(integer || "0")
+  if (!Number.isSafeInteger(whole) || (whole === Number.MAX_SAFE_INTEGER && /[1-9]/.test(fraction ?? ""))) return undefined
+  return Number(trimmed)
+}
+
+function parseDelaySecondsMs(value: string): number | undefined {
   const trimmed = value.trim()
   if (!/^\d+$/.test(trimmed)) return undefined
-  const units = Number(trimmed)
-  const ms = units * perUnitMs
-  return Number.isSafeInteger(units) && Number.isSafeInteger(ms) ? ms : undefined
+  const ms = Number(trimmed) * 1000
+  return Number.isSafeInteger(ms) ? ms : undefined
 }
 
 function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
   const rawMs = headers["retry-after-ms"]
   if (rawMs !== undefined) {
-    const parsedMs = parseDelayValueMs(rawMs, 1)
+    const parsedMs = parseDelayMilliseconds(rawMs)
     if (parsedMs !== undefined) return parsedMs
   }
   const rawAfter = headers["retry-after"]
   if (rawAfter === undefined) return undefined
-  const secondsMs = parseDelayValueMs(rawAfter, 1000)
+  const secondsMs = parseDelaySecondsMs(rawAfter)
   if (secondsMs !== undefined) return secondsMs
   const now = Date.now()
   const at = parseHttpDateMs(rawAfter.trim(), now)
