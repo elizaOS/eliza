@@ -41,6 +41,7 @@ import {
   shellVerificationReceipt,
   splitShellArgs,
   truncateHead,
+  truncateHeadWithFooter,
   truncateTail,
   webFetchAction,
   webSearchAction,
@@ -890,6 +891,10 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(Number(longSearchFooter?.[1]), longSearchLines.length - 1)
         assert.equal(Number(longSearchFooter?.[2]), new TextEncoder().encode(longSearchLines.slice(0, -1).join("\n")).byteLength)
         assert.equal(Number(longSearchFooter?.[3]), new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n")).byteLength)
+        const footerBounded = truncateHeadWithFooter(Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n"))
+        const footerLines = footerBounded.text.split("\n")
+        assert.equal(footerBounded.shownLines, footerLines.length - 1)
+        assert.equal(footerBounded.shownBytes, new TextEncoder().encode(footerLines.slice(0, -1).join("\n")).byteLength)
         assert.equal(shortSearch.success, true)
         assert.equal(shortSearch.text, "one result")
         assert.equal((shortSearch.data as Record<string, unknown>).truncated, false)

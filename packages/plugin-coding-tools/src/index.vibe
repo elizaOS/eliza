@@ -61,6 +61,7 @@ import {
   summarizeFileOperation,
   summarizeShellCommand,
   truncateHead,
+  truncateHeadWithFooter,
   truncateTail,
   type TruncationResult,
 } from "./lib/format.vibe"
@@ -259,6 +260,7 @@ export {
   summarizeShellCommand,
   traversesBlockedPath,
   truncateHead,
+  truncateHeadWithFooter,
   truncateTail,
   verifyAndConsumeDestructiveChallenge,
   webFetchAction,
