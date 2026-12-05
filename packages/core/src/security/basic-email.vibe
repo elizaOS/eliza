@@ -93,11 +93,6 @@ function containsAsciiWhitespace(value: string): boolean {
   return false
 }
 
-// A letter, mark or digit outside ASCII belongs to an internationalized
-// address (RFC 6531 local part, IDN domain label). Scripts whose words or
-// particles join an address without a space are left out: there the address
-// cannot be told apart from the prose around it, and a span that takes in
-// that prose would restore as an invalid send target.
 const UNSPACED_SCRIPT = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u
 const NON_ASCII_ADDRESS_CHAR = /[\p{L}\p{M}\p{Nd}]/u
 
