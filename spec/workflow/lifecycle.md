@@ -240,17 +240,20 @@ triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
 The workflow action reads the other two through those modules' services
 and never restates their rules.
 
-A list names every current workflow, every prompt trigger, and each
-owner-visible scheduled task that still waits or repeats, each with its
-kind, whether it is on, and its schedule: its cron and zone or its one
+A list reads current workflows, prompt triggers and owner-visible tasks
+that still wait or repeat. It shows up to the requested row limit, each
+with its kind, whether it is on, and its schedule: its cron and zone or its one
 time, the times it runs on the day asked about, and its next run, and a
 task also when it last ran or that it has not run yet; a time on the day
 is when a row is scheduled, never a claim that it ran. The day
 is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
 today. A row that is off has no times, a cron's times are found with the
-agent's own scheduler, at most twelve for a day, and the result ends by
-naming what is scheduled to run that day or saying that nothing is. A
-source that could not be read is named as unread, never as empty. The
+agent's own scheduler, at most twelve for a day. The day summary checks
+all matching rows even when the general list shows only a page. It shows
+up to the same limit of scheduled rows, reports how many scheduled rows
+it left out, and says when a row has more than twelve times. When no
+row is due, it says so only for the sources it read. An unread source is
+named as unread. The
 workflows context and the workflow status the agent reads on a turn name
 the prompts and tasks beside the workflows, at most twenty and without the
 reminders, which the reminders context holds, so the model never concludes
