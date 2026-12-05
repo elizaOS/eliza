@@ -80,11 +80,12 @@ lemma lawTheOpenPhotoFormNeedsItsCapability_ensures(t: OperationType, neg: agent
 lemma lawTheNewestPhotoFormNeedsItsCapability_ensures(neg: agent__deviceActions__capabilities_Negotiation)
   ensures (lawTheNewestPhotoFormNeedsItsCapability(neg) == true)
 {
-  var t := OperationType.PhotosOpen;
-  if agent__deviceActions__capabilities_meets(neg, operationNeed(t, true)) {
+  var need := operationNeed(OperationType.PhotosOpen, true);
+  if agent__deviceActions__capabilities_meets(neg, need) {
     reveal Std.Collections.Seq.Filter();
-    assert family(t) == Family.PhotosViewFamily;
-    assert operationNeed(t, true).required == [agent__deviceActions__capabilities_Capability.PhotosLibraryV1, agent__deviceActions__capabilities_Capability.PhotosViewV1, agent__deviceActions__capabilities_Capability.PhotosViewNewestV1];
+    assert family(OperationType.PhotosOpen) == Family.PhotosViewFamily;
+    assert need.required == [agent__deviceActions__capabilities_Capability.PhotosLibraryV1, agent__deviceActions__capabilities_Capability.PhotosViewV1, agent__deviceActions__capabilities_Capability.PhotosViewNewestV1];
+    assert neg.Negotiated? && forall c :: c in need.required ==> c in neg.capabilities;
   }
 }
 

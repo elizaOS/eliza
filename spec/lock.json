@@ -2221,6 +2221,163 @@
         "075ca359aef1"
       ]
     },
+    "spec/core/receipts.md": {
+      "@document": [
+        "6c2826bc5e23"
+      ],
+      "## Story: Confirm only a committed requested effect": [
+        "a83761627ca7"
+      ],
+      "Story: Confirm only a committed requested effect / ReceiptOutcome evidence determines which receipts prove a committed result": [
+        "e3b0c44298fc",
+        "4aeabd7779c8"
+      ],
+      "Story: Confirm only a committed requested effect / A settled handler supplies outcome evidence before any callback is delivered": [
+        "2dc9c8f859e2",
+        "efc7052d00c7",
+        "4f4670c8063d"
+      ],
+      "Story: Confirm only a committed requested effect / Delivery rechecks the exact text and receipt IDs after hooks have run": [
+        "f640dd9aaea1",
+        "1e3914d7fd8e",
+        "bd8375fe8242"
+      ],
+      "Story: Confirm only a committed requested effect / Automatic retries require an idempotency contract for mutating actions": [
+        "e3b0c44298fc",
+        "8b6ac324b9a1"
+      ]
+    },
+    "spec/os/android/bridge.md": {
+      "@document": [
+        "aacd90f98a92"
+      ],
+      "## Story: Admit a bridge call only with current evidence": [
+        "472cdd3e4423"
+      ],
+      "Story: Admit a bridge call only with current evidence / A call is admitted only when the plugin is registered and every fact the operation needs holds": [
+        "1f6bb951b669",
+        "9d0e4a1dc301"
+      ],
+      "Story: Admit a bridge call only with current evidence / Android's permission prompt is asked only for a call that is otherwise admitted": [
+        "de91402ddb86",
+        "55f913d15e39",
+        "8edea2532150"
+      ],
+      "## Story: Keep my app's page alive and honest through its Activity's life": [
+        "1b926650d51d"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / A new page never loads mixed content, and a dead page is never used again": [
+        "e683ea7975db",
+        "ef9ef8d38b11"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / Renderer death destroys the dead page and recreates the Activity on its next start": [
+        "e3b0c44298fc",
+        "dcb74b87ca13",
+        "b0c488583ec8"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / A stopped page is paused and a started page resumes": [
+        "e3b0c44298fc",
+        "d28290be266c",
+        "b0c488583ec8"
+      ],
+      "## Story: Report a device change only as Android confirmed it": [
+        "a944595e477d"
+      ],
+      "Story: Report a device change only as Android confirmed it / A write is Applied only when the provider committed it and the readback confirmed it": [
+        "4f03d3a7c85b",
+        "f64ea8230d09"
+      ],
+      "Story: Report a device change only as Android confirmed it / Only an Applied write yields a committed receipt; a handoff never does": [
+        "33593ff55aba",
+        "87d6ef20a5da",
+        "9ad21faeb50c"
+      ],
+      "Story: Report a device change only as Android confirmed it / An Uncertain write blocks another write until an explicit read that began after it settled": [
+        "bfb8e93761b7",
+        "6c1f4658d727",
+        "9b5f3e87eae2"
+      ]
+    },
+    "spec/os/android/system.md": {
+      "@document": [
+        "32f01851c17b"
+      ],
+      "## Story: Hand me to Android's own screens and apps": [
+        "e0fbd7fa017c"
+      ],
+      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
+        "06cff7b9a286",
+        "a46f82d508e0",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
+        "424bc466e108",
+        "96100d38018d",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
+        "23c0475b5e70",
+        "89315d6bc592",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
+        "6f763c1a6716",
+        "c45a3e091da1",
+        "f7c76b58f6f5"
+      ],
+      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
+        "d4a8e5b989bf",
+        "870a8cf1d675"
+      ],
+      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
+        "7e990329d686",
+        "a48d380e8a3d",
+        "96523d7c90f1"
+      ],
+      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
+        "918b914da4c6",
+        "45077cf7cccc"
+      ],
+      "## Story: Report device facts honestly": [
+        "b2673c3e8989"
+      ],
+      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
+        "027b55e3d30b",
+        "944abb4e7665"
+      ],
+      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
+        "c1b654cb1ed5",
+        "6dff4ab3d8d5"
+      ],
+      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
+        "f1528192b23c",
+        "2052a63fbfd1"
+      ],
+      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
+        "88b1618407a0",
+        "8f703943fc8f"
+      ],
+      "## Story: Change volume, mute or brightness and see what Android applied": [
+        "ace41bf6815d"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
+        "0956a80a17a9",
+        "27c493f781b1",
+        "ab31fe3e58ad"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
+        "b8441a773f50",
+        "0be9256e04e5",
+        "a894d38c7991"
+      ],
+      "## Story: Ask for a default role": [
+        "21df526e9dc9"
+      ],
+      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
+        "2d64d7fd9788",
+        "6180717587c1"
+      ]
+    },
     "spec/agent/deviceActions/operations.md": {
       "@document": [
         "631730e9ce29"
@@ -2278,9 +2435,9 @@
         "d5ed2309a4a1"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
-        "428cbe341ee3",
-        "a46a693a317b",
-        "f2cbd9cae025"
+        "dc63a1d24ad5",
+        "b8db4db8fabd",
+        "0a221ec8a187"
       ],
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
         "7654933b9e2d",
@@ -10477,32 +10634,6 @@
         "7de32b3d3098"
       ]
     },
-    "spec/core/receipts.md": {
-      "@document": [
-        "6c2826bc5e23"
-      ],
-      "## Story: Confirm only a committed requested effect": [
-        "a83761627ca7"
-      ],
-      "Story: Confirm only a committed requested effect / ReceiptOutcome evidence determines which receipts prove a committed result": [
-        "e3b0c44298fc",
-        "4aeabd7779c8"
-      ],
-      "Story: Confirm only a committed requested effect / A settled handler supplies outcome evidence before any callback is delivered": [
-        "2dc9c8f859e2",
-        "efc7052d00c7",
-        "4f4670c8063d"
-      ],
-      "Story: Confirm only a committed requested effect / Delivery rechecks the exact text and receipt IDs after hooks have run": [
-        "f640dd9aaea1",
-        "1e3914d7fd8e",
-        "bd8375fe8242"
-      ],
-      "Story: Confirm only a committed requested effect / Automatic retries require an idempotency contract for mutating actions": [
-        "e3b0c44298fc",
-        "8b6ac324b9a1"
-      ]
-    },
     "spec/core/actionReceipts.md": {
       "@document": [
         "8657c0c54262"
@@ -14296,57 +14427,6 @@
         "04f9d47320b2",
         "dddfe865596b",
         "158592d0ce33"
-      ]
-    },
-    "spec/os/android/bridge.md": {
-      "@document": [
-        "aacd90f98a92"
-      ],
-      "## Story: Admit a bridge call only with current evidence": [
-        "472cdd3e4423"
-      ],
-      "Story: Admit a bridge call only with current evidence / A call is admitted only when the plugin is registered and every fact the operation needs holds": [
-        "1f6bb951b669",
-        "9d0e4a1dc301"
-      ],
-      "Story: Admit a bridge call only with current evidence / Android's permission prompt is asked only for a call that is otherwise admitted": [
-        "de91402ddb86",
-        "55f913d15e39",
-        "8edea2532150"
-      ],
-      "## Story: Keep my app's page alive and honest through its Activity's life": [
-        "1b926650d51d"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / A new page never loads mixed content, and a dead page is never used again": [
-        "e683ea7975db",
-        "ef9ef8d38b11"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / Renderer death destroys the dead page and recreates the Activity on its next start": [
-        "e3b0c44298fc",
-        "dcb74b87ca13",
-        "b0c488583ec8"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / A stopped page is paused and a started page resumes": [
-        "e3b0c44298fc",
-        "d28290be266c",
-        "b0c488583ec8"
-      ],
-      "## Story: Report a device change only as Android confirmed it": [
-        "a944595e477d"
-      ],
-      "Story: Report a device change only as Android confirmed it / A write is Applied only when the provider committed it and the readback confirmed it": [
-        "4f03d3a7c85b",
-        "f64ea8230d09"
-      ],
-      "Story: Report a device change only as Android confirmed it / Only an Applied write yields a committed receipt; a handoff never does": [
-        "33593ff55aba",
-        "87d6ef20a5da",
-        "9ad21faeb50c"
-      ],
-      "Story: Report a device change only as Android confirmed it / An Uncertain write blocks another write until an explicit read that began after it settled": [
-        "bfb8e93761b7",
-        "6c1f4658d727",
-        "9b5f3e87eae2"
       ]
     },
     "spec/os/android/files/storage.md": {
@@ -22283,86 +22363,6 @@
         "342d2edddea9"
       ]
     },
-    "spec/os/android/system.md": {
-      "@document": [
-        "32f01851c17b"
-      ],
-      "## Story: Hand me to Android's own screens and apps": [
-        "e0fbd7fa017c"
-      ],
-      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
-        "06cff7b9a286",
-        "a46f82d508e0",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
-        "424bc466e108",
-        "96100d38018d",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
-        "23c0475b5e70",
-        "89315d6bc592",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
-        "6f763c1a6716",
-        "c45a3e091da1",
-        "f7c76b58f6f5"
-      ],
-      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
-        "d4a8e5b989bf",
-        "870a8cf1d675"
-      ],
-      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
-        "7e990329d686",
-        "a48d380e8a3d",
-        "96523d7c90f1"
-      ],
-      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
-        "918b914da4c6",
-        "45077cf7cccc"
-      ],
-      "## Story: Report device facts honestly": [
-        "b2673c3e8989"
-      ],
-      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
-        "027b55e3d30b",
-        "944abb4e7665"
-      ],
-      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
-        "c1b654cb1ed5",
-        "6dff4ab3d8d5"
-      ],
-      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
-        "f1528192b23c",
-        "2052a63fbfd1"
-      ],
-      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
-        "88b1618407a0",
-        "8f703943fc8f"
-      ],
-      "## Story: Change volume, mute or brightness and see what Android applied": [
-        "ace41bf6815d"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
-        "0956a80a17a9",
-        "27c493f781b1",
-        "ab31fe3e58ad"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
-        "b8441a773f50",
-        "0be9256e04e5",
-        "a894d38c7991"
-      ],
-      "## Story: Ask for a default role": [
-        "21df526e9dc9"
-      ],
-      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
-        "2d64d7fd9788",
-        "6180717587c1"
-      ]
-    },
     "spec/os/android/taskKeys.md": {
       "@document": [
         "c5432fc5def1"
@@ -26878,16 +26878,16 @@
         "fbcbe438d3d3"
       ],
       "Story: Change the workflow I named in my own words / A workflow change runs as the planner proposed it, which is the model's reading of the owner's request": [
-        "0c9dbbb290df",
+        "bfc86c8abb8d",
         "583c20d21dfb"
       ],
       "Story: Change the workflow I named in my own words / A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name": [
-        "8c945c370197",
+        "c51d7454151e",
         "7811b5db40fe"
       ],
       "Story: Change the workflow I named in my own words / A remove or rename acts only on what the owner's own words name": [
-        "1648adb1293d",
-        "b0192f916498"
+        "8e64446da3b3",
+        "0c1d0a6569da"
       ],
       "Story: Change the workflow I named in my own words / A workflow the owner names never shares its name": [
         "2703af9c08b7",
@@ -26901,7 +26901,11 @@
         "4debc2d21061"
       ],
       "## Story: Hear, run and schedule from chat everything my Workflows list holds": [
-        "44f253024977"
+        "978be2bd1e45"
+      ],
+      "Story: Hear, run and schedule from chat everything my Workflows list holds / The day summary uses the full set of matching schedules and names unread sources": [
+        "017f7c3351a8",
+        "05345f3ba3a9"
       ],
       "Story: Hear, run and schedule from chat everything my Workflows list holds / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
         "efdc2e7e83d1",
