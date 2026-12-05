@@ -1,0 +1,24 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { worldMetadataValueEquals } from "../src/database/world-metadata-cas.vibe"
+
+it('A sparse metadata array is not equal to a different value at its hole (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', () => {
+  const oneHole: unknown[] = [undefined]
+  delete oneHole[0]
+  const middleHole: unknown[] = [1, 2, 3]
+  delete middleHole[1]
+  assert.strictEqual(worldMetadataValueEquals(oneHole, [999]), false)
+  assert.strictEqual(worldMetadataValueEquals(middleHole, [1, 999, 3]), false)
+})
+
+it('Equal metadata arrays still compare equal, holes included (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', () => {
+  const oneHole: unknown[] = [undefined]
+  delete oneHole[0]
+  const middleHole: unknown[] = [1, 2, 3]
+  delete middleHole[1]
+  const otherMiddleHole: unknown[] = [1, 2, 3]
+  delete otherMiddleHole[1]
+  assert.strictEqual(worldMetadataValueEquals([1, 2], [1, 2]), true)
+  assert.strictEqual(worldMetadataValueEquals(middleHole, otherMiddleHole), true)
+  assert.strictEqual(worldMetadataValueEquals(oneHole, [undefined]), true)
+})
