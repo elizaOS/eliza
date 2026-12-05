@@ -1,6 +1,6 @@
 // spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"; spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"; spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"; spec/agent/client/turns.md, "A stream that drops before its terminal frame is resent once without streaming under the same clientMessageId"
 import { applyFrame, markOf, type Frame } from "../../gen/agent__conversation__replyStream.effect.vibe"
-import { ReplyFrame, type ActionResultFrame, type DoneFrame } from "./reply-frame.schema.vibe"
+import { ReplyFrame, type ActionResultFrame, type DoneFrame, type ShownStep } from "./reply-frame.schema.vibe"
 import { textOf, unitsOf } from "../conversation/code-units.vibe"
 
 export const REPLY_STREAM_PROTOCOL = "REPLY_STREAM_PROTOCOL"
@@ -10,6 +10,7 @@ export interface ReplyStreamHooks {
   readonly onAcknowledgment?: (text: string) => void
   readonly onStatus?: (activity: string) => void
   readonly onTool?: (name: string, label: string | undefined) => void
+  readonly onSteps?: (steps: readonly ShownStep[]) => void
   readonly onReady?: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
 }
 
@@ -28,7 +29,7 @@ error StreamBroken { cause: unknown }
 
 const isRefusal = Schema.is(RefusedRequest)
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(ReplyFrame), { onExcessProperty: "error" })
-const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "reply_ready", "done", "error"])
+const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "steps", "reply_ready", "done", "error"])
 const typeOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.String })))
 const malformed: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame does not match the reply protocol" }
 const afterEnd: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame came after its terminal frame" }
@@ -82,6 +83,7 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
       case "acknowledgment": hooks.onAcknowledgment?.(frame.text); break
       case "status": hooks.onStatus?.(frame.activity); break
       case "tool": hooks.onTool?.(frame.name, frame.label); break
+      case "steps": hooks.onSteps?.(frame.steps); break
       case "reply_ready": hooks.onReady?.(frame.fullText, frame.actionResults); break
       case "done": ending = done(frame); break
       case "error": ending = { kind: "Failed", code: frame.code, message: frame.message }; break

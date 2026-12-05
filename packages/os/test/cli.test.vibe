@@ -173,6 +173,7 @@ module node {
     const previous = await build("previous.zip", "100", "1794629998")
     const unsafe = await build("unsafe.zip", "101", "1794629999", true)
     const cases = [
+      { name: "installed", post: fingerprint("100"), pre: null, expected: fingerprint("100"), target: previous },
       { name: "full", post: fingerprint("101"), pre: null, expected: fingerprint("101"), target },
       { name: "incremental", post: fingerprint("101"), pre: fingerprint("100"), expected: fingerprint("101"), target },
       { name: "wrong-output", post: generic("101"), pre: null, expected: null, target },
@@ -182,15 +183,16 @@ module node {
     return Promise.all(cases.map(async ({ name, post, pre, expected, target }) => {
       const payload = "a digest-bound test payload"
       const hash = createHash("sha256").update(payload).digest("base64")
+      const timestamp = name === "installed" ? "1794629998" : "1794629999"
       const ota = await zip(root, `${name}.zip`, { "payload.bin": payload, "payload_properties.txt": `FILE_HASH=${hash}\nFILE_SIZE=${payload.length}\n`,
-        "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=1794629999\npost-security-patch-level=${patch}\npre-device=stallion\n${pre === null ? "" : `pre-build=${pre}\n`}` })
+        "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=${timestamp}\npost-security-patch-level=${patch}\npre-device=stallion\n${pre === null ? "" : `pre-build=${pre}\n`}` })
       const out = path.join(root, `${name}-release.json`)
       const file = path.join(root, `${name}-request.json`)
       const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: channelFile, certificates: { releasekey: certificate },
         inputs: { unsignedTargetFilesSha256: target.sha256, productDescriptorSha256: certificate, sourceLockSha256: certificate, signingMode: "key-files" },
         androidRelease: "17", ...(pre === null ? {} : { incrementalFrom: previous }) }
       await writeFile(file, JSON.stringify(request))
-      return { name, out, file, expected }
+      return { name, out, file, expected, ota: ota.file }
     }))
   }
 }
@@ -603,7 +605,7 @@ it.live("Refuse a malformed signing request and judge the release gates by their
   assert.deepStrictEqual(consistent.gates, ["sourceAdmission", "apkVariants", "cuttlefishBoot", "physicalDevice", "signedUpdateRecovery", "userAcceptance"])
 }))
 
-it.live("Record full and incremental OTA identity for a branded product on a generic system (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\")", () => journey(effect {
+it.live("Record full and incremental OTA identity and report where a failed apply can resume (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\"; spec/os/update/operator.md, \"Story: Update a device by cable\")", () => journey(effect {
   const root = try scratch("cli-release-fingerprint")
   const files = try FileSystem.FileSystem
   const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
@@ -613,6 +615,26 @@ it.live("Record full and incremental OTA identity for a branded product on a gen
     if (expected === null) assert.strictEqual(try files.exists(out), false)
     else assert.nestedPropertyVal(try readJson(out), "build.fingerprint", expected)
   }, { concurrency: 4, discard: true })
+  const installed = cases.find((entry) => entry.name === "installed")
+  const candidate = cases.find((entry) => entry.name === "full")
+  const fingerprint = installed?.expected ?? ""
+  if (installed === undefined || fingerprint === "" || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
+  const serial = "FAKE0003"
+  const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, {
+    image: { selinux: "Enforcing", props: {
+      "sys.boot_completed": "1", "ro.product.device": "stallion", "ro.build.fingerprint": fingerprint,
+      "ro.boot.flash.locked": "1", "ro.boot.slot_suffix": "_a", "ro.boot.verifiedbootstate": "green",
+    } },
+    scripted: [{ tool: "adb", args: ["-s", serial, "reboot", "recovery"], answer: { status: 1, stderr: "Recovery reboot refused" } }],
+  })), catch: failed("start the fake adb") })
+  const deviceArgs = ["--serial", serial, "--journal", `${root}/journal.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
+  const result = try run("ota", "apply", ...deviceArgs, "--channel", `${root}/channel.json`,
+    "--from", installed.out, "--to", candidate.out, "--ota", candidate.ota, "--execute", "--confirm-update")
+  assert.strictEqual(result.status, 1, result.stderr)
+  assert.include(result.stderr, "Recovery reboot refused")
+  assert.include(result.stderr, "The journal is AwaitingSideload and the device next needs Retry")
+  const status = try run("ota", "status", ...deviceArgs)
+  assert.deepNestedInclude(try parsed("ota status after refused recovery reboot", status), { next: "retry", "state.phase": "AwaitingSideload" })
 }), 90_000)
 
 it.live("Prepare the owned browser's component against the pinned sources (spec/os/browser/chromium.md, \"Story: Use the owned browser only with its expected identity\")", () => journey(effect {

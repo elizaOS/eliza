@@ -111,10 +111,10 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const sent = Option.getOrUndefined(askBody(body ?? {}))
         const family = familyOf(sent?.family ?? "")
         if (sent === undefined || family === undefined) return malformed
-        return replied(wallet.ask({
+        return replied(Effect.map(wallet.ask({
           family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim(),
           ...(sent.account === undefined ? {} : { account: sent.account }),
-        }, "OwnerAsks"), signal)
+        }, "OwnerAsks"), ({ request }) => request), signal)
       },
     },
     {

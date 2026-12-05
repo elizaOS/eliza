@@ -980,8 +980,8 @@ async function checkLocked(root: string, accept: false | "frozen" | "reviews" | 
             }, mode, root)))
             .finally(() => explored?.());
         if (explorePromise) running.push(explorePromise.catch(() => {}));
-        if (config.stages.tests === "skip") {
-          skip("tests", "disabled by vibestack config");
+        if (config.stages.tests === "skip" || process.env.VIBESTACK_CI_SKIP_TESTS === "1") {
+          skip("tests", config.stages.tests === "skip" ? "disabled by vibestack config" : "verified in dedicated CI test jobs");
         } else {
           const tested = observe?.("tests");
           const testsRemembered = new Set<string>();
@@ -1690,6 +1690,7 @@ export async function main(argv = process.argv.slice(2)) {
       const job = hosted ? process.env.GITHUB_JOB : undefined;
       const fixture = job === "vibestack-fixture-selftests";
       const preparing = process.env.npm_lifecycle_event === "prepare";
+      if (preparing && process.env.VIBESTACK_SKIP_PREPARE === "1") return;
       const precomputeInstall = preparing && job === "vibestack-precompute-simulations" && process.env.npm_command === "install"
         && process.env.GITHUB_WORKSPACE === root
         && process.env.GITHUB_WORKFLOW_REF?.startsWith(`${process.env.GITHUB_REPOSITORY}/.github/workflows/ci.yml@`);

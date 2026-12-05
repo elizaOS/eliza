@@ -101,7 +101,7 @@ type VisionView = Camera | Screen
 type MaybeView = NoView | SomeView({ given: VisionView })
 type VisionActionInput = Capture | GetScreen({ includeImage: O::MaybeFlag })
   | Describe({ source: MaybeView, prompt: O::MaybeText, includeImage: O::MaybeFlag })
-pure val visionAction: Action = { name: "VISION", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val visionAction: Action = { name: "VISION", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ## Story: Name and track an observed subject with current evidence

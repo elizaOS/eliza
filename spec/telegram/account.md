@@ -8,7 +8,7 @@ The owner's own Telegram user account, held by the agent over MTProto. The owner
 
 ### Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble
 
-Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram: `declassifyToTelegramSignIn` lets a code out to Telegram's sign-in call alone, and `declassifyToTelegramPasswordCheck` a password to its password check alone. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
+Sign-in also holds which request is in flight, its work, which is Idle when none is. Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram: `declassifyToTelegramSignIn` lets a code out to Telegram's sign-in call alone, and `declassifyToTelegramPasswordCheck` a password to its password check alone. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
 
 ```quint
 type SecretCode = str

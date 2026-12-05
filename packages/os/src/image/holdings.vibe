@@ -72,7 +72,14 @@ const FRAMEWORK_DEFAULTS: Readonly<Partial<Record<LauncherHeld, string>>> = {
 }
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-const namesPackage = (value: string, packageName: string) => value.split(/[:/]/).includes(packageName)
+function defaultNamesPackage(held: LauncherHeld, value: string, packageName: string): boolean {
+  if (held === "ListenerAccessHeld" || held === "DndAccessHeld") return value.split(":").includes(packageName)
+  if (held === "AutofillHeld") {
+    const [owner, component, ...extra] = value.split("/")
+    return owner === packageName && component !== undefined && /^[\w.$]+$/.test(component) && extra.length === 0
+  }
+  return value === packageName
+}
 
 export function frameworkProtections(manifestXml: string): ReadonlyMap<string, Protection> {
   const protections = new Map<string, Protection>()
@@ -83,45 +90,44 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
     protections.set(name, base === "dangerous" ? "DangerousPermission"
       : base === "signatureOrSystem" || marks.includes("privileged") ? "PrivilegedPermission"
       : marks.includes("appop") ? "AppOpPermission"
-      : base === "normal" ? "NormalPermission" : "OtherPermission")
+      : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
   }
   return protections
 }
 
 export function requestedPermissions(badging: string, imageSdk: number): readonly string[] {
-  return [...badging.matchAll(/^uses-permission(?:-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
-    .filter(([, , maxSdk]) => maxSdk === undefined || Number(maxSdk) >= imageSdk).map(([, name = ""]) => name)
+  return [...badging.matchAll(/^uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
+    .filter(([, fromSdk23, , maxSdk]) => (fromSdk23 === undefined || imageSdk >= 23) && (maxSdk === undefined || Number(maxSdk) >= imageSdk))
+    .map(([, , name = ""]) => name)
 }
 
-export function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
+function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
   const pkg = escapeRegExp(packageName)
   const listed = (element: string) => xml.flatMap((text) => [...text.matchAll(new RegExp(`<${element} package="${pkg}">([\\s\\S]*?)</${element}>`, "g"))]
     .flatMap(([, body = ""]) => [...body.matchAll(/<permission name="([^"]+)"/g)].map(([, name = ""]) => name)))
   const values = (key: string) => xml.flatMap((text) => [...text.matchAll(new RegExp(`<string name="${key}"[^>]*>([^<]*)</string>`, "g"))].map(([, value = ""]) => value.trim()))
-  const named = (key: string, fits: (value: string) => boolean) => values(key).length > 0 && values(key).every(fits)
-  const isPackage = (value: string) => value === packageName
-  const listsPackage = (value: string) => value.split(":").includes(packageName)
+  const named = (key: string, held: LauncherHeld) => values(key).length > 0 && values(key).every((value) => defaultNamesPackage(held, value, packageName))
   const held: Readonly<Record<LauncherHeld, boolean>> = {
     HomeHeld: xml.some((text) => text.includes("<preferred-activities>") && new RegExp(`<item name="${pkg}/[^"]+"`).test(text) && text.includes("android.intent.category.HOME")),
-    AssistantHeld: named("config_defaultAssistant", isPackage),
-    DialerHeld: named("config_defaultDialer", isPackage),
-    SmsHeld: named("config_defaultSms", isPackage),
-    AutofillHeld: named("config_defaultAutofillService", (value) => value.startsWith(`${packageName}/`)),
-    ListenerAccessHeld: named("config_defaultListenerAccessPackages", listsPackage),
-    DndAccessHeld: named("config_defaultDndAccessPackages", listsPackage),
+    AssistantHeld: named("config_defaultAssistant", "AssistantHeld"),
+    DialerHeld: named("config_defaultDialer", "DialerHeld"),
+    SmsHeld: named("config_defaultSms", "SmsHeld"),
+    AutofillHeld: named("config_defaultAutofillService", "AutofillHeld"),
+    ListenerAccessHeld: named("config_defaultListenerAccessPackages", "ListenerAccessHeld"),
+    DndAccessHeld: named("config_defaultDndAccessPackages", "DndAccessHeld"),
     PowerSaveHeld: xml.some((text) => text.includes(`<allow-in-power-save package="${packageName}" />`)),
     ImageFeatureHeld: xml.some((text) => text.includes(`<feature name="${packageName}.aosp_image"`)),
   }
   return { allowList: listed("privapp-permissions"), grants: listed("exception"), access: (Object.keys(held) as LauncherHeld[]).filter((key) => held[key]) }
 }
 
-export function privilegedProductModule(rulesFile: string, rules: string): boolean {
+function privilegedProductModule(rulesFile: string, rules: string): boolean {
   return rulesFile.endsWith(".bp")
     ? [...rules.matchAll(/android_app_import \{([\s\S]*?)\n\}/g)].some(([, body = ""]) => body.includes('apk: "Launcher.apk"') && body.includes("privileged: true,") && body.includes("product_specific: true,"))
     : rules.includes("LOCAL_SRC_FILES := Launcher.apk") && rules.includes("LOCAL_PRIVILEGED_MODULE := true") && rules.includes("LOCAL_PRODUCT_MODULE := true")
 }
 
-export function resourceValue(dump: string, resource: string): string | undefined {
+function resourceValue(dump: string, resource: string): string | undefined {
   const lines = dump.split("\n")
   const at = lines.findIndex((line) => new RegExp(`^\\s+resource 0x[0-9a-f]+ ${escapeRegExp(resource)}(?:\\s|$)`).test(line))
   if (at < 0) return undefined
@@ -230,7 +236,7 @@ export effect function builtLauncher(options: BuiltLauncherOptions) {
   const defaults = wanted.map(({ held, resource }) => {
     const found = read.applied[resource]
     const values = [...(found?.base === undefined ? [] : [found.base]), ...(found?.layers ?? []).map((layer) => layer.value)]
-    return { held, resource, value: values.at(-1) ?? null, from: found?.layers.at(-1)?.overlay ?? FRAMEWORK_RES, applied: values.map((value) => namesPackage(value, options.packageName)) }
+    return { held, resource, value: values.at(-1) ?? null, from: found?.layers.at(-1)?.overlay ?? FRAMEWORK_RES, applied: values.map((value) => defaultNamesPackage(held, value, options.packageName)) }
   })
   const built = { installed, orderUnread: read.unread.length > 0, defaults: defaults.map(({ held, applied }): BuiltDefault => ({ held, applied })) }
   return {

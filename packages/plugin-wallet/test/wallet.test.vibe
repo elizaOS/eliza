@@ -22,7 +22,8 @@ const AMOUNT = "1000000000000000"
 
 module node {
   import * as NodeServices from "@effect/platform-node/NodeServices"
-  import { startAgent } from "@elizaos/agent-host"
+  import { startAgent, type RunningAgent } from "@elizaos/agent-host"
+  import { attestAuthenticatedApiDeliveryAudience, ChannelType, executePlannedToolCall, stringToUuid } from "@elizaos/core"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
   import { chmod, stat, writeFile } from "node:fs/promises"
@@ -91,7 +92,7 @@ module node {
     const start = startAgent({
       launch: {
         schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner", environment,
-        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [walletModuleName] } },
+        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "WALLET"] }, plugins: { load: [walletModuleName] } },
       },
       authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
       binding: { kind: "socket", path },
@@ -146,7 +147,19 @@ module node {
     function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
       return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
     }
-    return { start, call, loseReply, preview, finish, revealAt }
+    async function askOnTurn(agent: RunningAgent, subaction: string, speaker: "owner" | "stranger" = "owner") {
+      const runtime = agent.runtime
+      const asker = stringToUuid(speaker === "owner" ? `account:${userId}` : `account:${userId}:stranger`)
+      const worldId = stringToUuid(`device:${runtime.agentId}`)
+      const roomId = stringToUuid(`wallet-turn:${userId}:${speaker}`)
+      await runtime.ensureConnection({ entityId: asker, roomId, roomName: "Wallet", worldId, userName: speaker, name: speaker, source: "device", type: ChannelType.DM, channelId: roomId })
+      const id = await runtime.createMessageMemory({ id: stringToUuid(`wallet-turn:${userId}:${speaker}:${subaction}`), entityId: asker, agentId: runtime.agentId, roomId, worldId, content: { text: `What is in my wallet? (${subaction})` }, createdAt: Date.now() })
+      const [message] = await runtime.getMemoriesByIds([id], "messages")
+      if (message === undefined) throw new Error("The message was not saved")
+      if (speaker === "owner") await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: asker })
+      return executePlannedToolCall(runtime, { message, userRoles: speaker === "owner" ? ["OWNER"] : ["USER"], activeContexts: ["general"] }, { name: "WALLET", params: { action: subaction } })
+    }
+    return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
 }
 import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
@@ -390,7 +403,7 @@ function holdingsAt({ family, address }: WalletKeyAddress): string {
   return `${walletPaths.holdings}?family=${family}&account=${address}`
 }
 
-it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/requests.md, "A request can be reviewed only on the chain recorded when it was asked"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed, read by the agent on an owner turn of the general context (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/requests.md, "A request can be reviewed only on the chain recorded when it was asked"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
   const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
   const evm = try acquireRelease(promise(() => startChain(1n)), (chain) => promise(() => chain.close()))
   const solana = try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
@@ -403,6 +416,9 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const agent = try acquireRelease(native.start, (running) => promise(() => running.stop()))
   const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
   const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
+  const onTurn = try promise(() => native.askOnTurn(agent, "accounts"))
+  const strangerTurn = try promise(() => native.askOnTurn(agent, "accounts", "stranger"))
+  try Effect.try(() => assert.deepStrictEqual([onTurn.success, onTurn.text?.startsWith("Wallet accounts:"), strangerTurn.success, strangerTurn.text?.includes("Wallet accounts")], [true, true, false, false], `${onTurn.text} / ${strangerTurn.text}`))
   const fundedSolana = solana.wallet(2_000_000_000n)
   const solanaRecipient = solana.wallet(0n).address
   const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures(fundedSolana.seed))
@@ -688,7 +704,7 @@ it.live(`Recover the real outcome of an EVM transfer whatever the RPC answers to
   }
 }, 60_000)
 
-it.live('The agent reads the wallet and asks for a token transfer, and only the owner\'s review on the wallet route sends it (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "A review binds the complete immutable wallet operation")', () => effect {
+it.live(`The agent reads the wallet and asks for a token transfer, and only the owner's review on the wallet route sends it (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "A review binds the complete immutable wallet operation")`, () => effect {
   provide NodeServices.layer {
     const { chain, wallet, routes, account } = try world()
     const transfer = { chain: "evm", token: chain.token, recipient: chain.recipient }
@@ -728,7 +744,7 @@ it.live('The agent reads the wallet and asks for a token transfer, and only the 
       holdings: holdings.data,
       quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol, quoted.data?.maximumFee, quoted.data?.feeSymbol],
       refusedAsks,
-      asked: asked.success,
+      asked: [asked.success, asked.effectReceipts?.map((receipt) => [receipt.operation, receipt.resource.id])],
       waiting,
       untouched,
       review: { account: review.account, recipient: review.recipient, asset: review.asset, symbol: review.symbol, decimals: review.decimals, atomicUnits: review.atomicUnits, network: review.network, feeSymbol: review.feeSymbol, sameIntent: again.intentId === review.intentId },
@@ -759,9 +775,9 @@ it.live('The agent reads the wallet and asks for a token transfer, and only the 
         [false, "That is not an address on this chain."],
         [false, "This wallet has no network configured for that chain."],
         [false, "Only the wallet's owner may use it."],
-        [false, "Name a wallet subaction: accounts, holdings, quote, request, requests, activity, reconcile."],
+        [false, 'Unsupported WALLET operation "approve".'],
       ],
-      asked: true,
+      asked: [true, [["wallet.request", "1"]]],
       waiting: [{ id: 1, family: "evm", account, asset: chain.token, symbol: "TKN", recipient: chain.recipient, amount: "2.5", asker: "agent" }],
       untouched: { sends: 0, tokens: "0" },
       review: { account, recipient: chain.recipient, asset: chain.token, symbol: "TKN", decimals: 6, atomicUnits: "2500000", network: "Local chain", feeSymbol: "ETH", sameIntent: true },
@@ -793,10 +809,10 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
     const { wallet, chain } = try world()
     const transfer = (to: Chain) => ({ family: "EvmWallet" as const, token: "", recipient: to.recipient, amount: "0.001" })
     const outside = try Effect.forEach([limited, fenced], effect (other) => {
-      const asked = try other.wallet.ask(transfer(other.chain), "OwnerAsks")
+      const { request: asked } = try other.wallet.ask(transfer(other.chain), "OwnerAsks")
       return (try outcome(other.wallet.review(asked.id))).reason
     })
-    const asked = try wallet.ask(transfer(chain), "OwnerAsks")
+    const { request: asked } = try wallet.ask(transfer(chain), "OwnerAsks")
     const review = try wallet.review(asked.id)
     try TestClock.adjust("61 seconds")
     const late = try outcome(wallet.decide(asked.id, { decision: "approve", intentId: review.intentId, commitment: review.commitment }))

@@ -156,7 +156,7 @@ dispatch only.
 import agent.* from "../kinds/agent"
 import actionInput as O from "../core/actionInput"
 type BrowserActionInput = Back | Forward | Reload({ ownerAskedReload: O::MaybeFlag })
-pure val browserAction: Action = { name: "BROWSER", contexts: Set(C::Browser, C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val browserAction: Action = { name: "BROWSER", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### An address my whole message asked for opens at once only on a phone that negotiated it, and every other open waits for my review
@@ -427,7 +427,7 @@ screen and files nothing.
 
 ```quint
 type BrowserOpenInput = OpenAddress({ url: str })
-pure val browserOpen: Action = { name: "BROWSER_OPEN", contexts: Set(C::Browser, C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val browserOpen: Action = { name: "BROWSER_OPEN", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 
 ## Story: Tell me you cannot read my page, and never reload it unasked
