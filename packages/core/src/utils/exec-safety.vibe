@@ -2,6 +2,7 @@
 const UNSAFE_CHARS = /[;&|`$<>"']/
 const BARE_NAME = /^[A-Za-z0-9._+-]+$/
 const DRIVE_PATH = /^[A-Za-z]:[\\/]/
+const PATH_GLOB_CHARS = /[*?[\]{}]/
 const ARGUMENT_METACHARS = /[*?#{}[\]!:]/
 
 function hasControlChar(value: string): boolean {
@@ -67,6 +68,7 @@ export function isSafeExecutableValue(value: unknown): boolean {
   const trimmed = value.trim()
   if (!trimmed) return false
   if (trimmed.includes("://")) return false
+  if (PATH_GLOB_CHARS.test(trimmed)) return false
   if (hasPathArguments(trimmed)) return false
   if (trimmed.startsWith("-")) return false
   if (isLikelyPath(trimmed)) return hasValidExecutableBasename(trimmed)

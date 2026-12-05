@@ -40,7 +40,11 @@ it('isSafeExecutableValue rejects URLs, control chars, directory/dot paths, and 
       isSafeExecutableValue("/usr/bin/node *"),
       isSafeExecutableValue("/usr/bin/python3 {a,b}"),
       isSafeExecutableValue("/usr/bin/env foo:bar"),
+      isSafeExecutableValue("/usr/bin/*"),
+      isSafeExecutableValue("/usr/bin/{sh,bash}"),
+      isSafeExecutableValue("/usr/bin/[sn]h"),
+      isSafeExecutableValue("/usr/bin/node?"),
     ],
-    Array.from({ length: 22 }, () => false),
+    Array.from({ length: 26 }, () => false),
   )
 })
