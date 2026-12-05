@@ -716,6 +716,21 @@ it.live("Record full and incremental OTA identity and report where a failed appl
   const candidate = cases.find((entry) => entry.name === "full")
   const fingerprint = installed?.expected ?? ""
   if (installed === undefined || fingerprint === "" || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
+  const historical = (file: string) => effect {
+    const record = (try readJson(file)) as { verifiedBoot: { images: Record<string, string>; rollbackIndexes: Array<{ partition: string; location: number; index: string }> } }
+    const boot = record.verifiedBoot
+    const old = {
+      ...boot, chainedPartitions: ["vbmeta_system", "vbmeta_vendor"],
+      images: { vbmeta: boot.images.vbmeta, vbmeta_system: boot.images.vbmeta_system, vbmeta_vendor: boot.images.vbmeta_vendor },
+      rollbackIndexes: boot.rollbackIndexes.filter((row) => row.partition === "vbmeta" || row.partition === "vbmeta_system" || row.partition === "vbmeta_vendor")
+        .map((row) => row.partition === "vbmeta_vendor" ? { ...row, location: 2, index: "100" } : row),
+    }
+    const output = `${file}.historical.json`
+    try files.writeFileString(output, JSON.stringify({ ...record, verifiedBoot: old }))
+    return output
+  }
+  const historicalInstalled = try historical(installed.out)
+  const historicalCandidate = try historical(candidate.out)
   const serial = "FAKE0003"
   const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, {
     image: { selinux: "Enforcing", props: {
@@ -725,8 +740,13 @@ it.live("Record full and incremental OTA identity and report where a failed appl
     scripted: [{ tool: "adb", args: ["-s", serial, "reboot", "recovery"], answer: { status: 1, stderr: "Recovery reboot refused" } }],
   })), catch: failed("start the fake adb") })
   const deviceArgs = ["--serial", serial, "--journal", `${root}/journal.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
+  const refused = try run("ota", "apply", ...deviceArgs, "--channel", `${root}/channel.json`,
+    "--from", historicalInstalled, "--to", historicalCandidate, "--ota", candidate.ota, "--execute", "--confirm-update")
+  assert.strictEqual(refused.status, 1)
+  assert.notInclude(refused.stderr, "Recovery reboot refused")
+  assert.strictEqual(try files.exists(`${root}/journal.json`), false)
   const result = try run("ota", "apply", ...deviceArgs, "--channel", `${root}/channel.json`,
-    "--from", installed.out, "--to", candidate.out, "--ota", candidate.ota, "--execute", "--confirm-update")
+    "--from", historicalInstalled, "--to", candidate.out, "--ota", candidate.ota, "--execute", "--confirm-update")
   assert.strictEqual(result.status, 1, result.stderr)
   assert.include(result.stderr, "Recovery reboot refused")
   assert.include(result.stderr, "The journal is AwaitingSideload and the device next needs Retry")
