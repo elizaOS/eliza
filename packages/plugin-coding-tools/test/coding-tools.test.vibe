@@ -748,6 +748,17 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "upstream fail" }] } }),
         "application/json",
       )
+      const malformedParsed = [
+        parseKeylessSearchResponse("", "application/json"),
+        parseKeylessSearchResponse("{}", "application/json"),
+        parseKeylessSearchResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), "application/json"),
+        parseKeylessSearchResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [] } }), "application/json"),
+        parseKeylessSearchResponse("data: [DONE]\n\n", "text/event-stream"),
+      ]
+      const zeroHitParsed = parseKeylessSearchResponse(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{\"search_id\":\"s1\",\"results\":[]}" }] } }),
+        "application/json",
+      )
 
       const byteRoot = try tryPromise(() => makeTempWorkspace("ct-byte-"))
       const bigPath = joinFs(byteRoot, "big.txt")
@@ -829,6 +840,8 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual(sseParsed, { kind: "ok", text: "alpha result" })
         assert.deepEqual(emptyParsed, { kind: "empty" })
         assert.equal(rpcErrParsed.kind, "error")
+        assert.deepEqual(malformedParsed.map((parsed) => parsed.kind), ["error", "error", "error", "error", "error"])
+        assert.deepEqual(zeroHitParsed, { kind: "empty" })
         assert.equal(byteRead.success, true)
         assert.equal((byteRead.data as Record<string, unknown>).end, 50_000)
         assert.match(byteRead.text ?? "", /\[Showing bytes 0-50000 of 60000\./)

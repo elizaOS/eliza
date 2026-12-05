@@ -396,6 +396,7 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   }
 
   const collected: string[] = []
+  let sawSearchOutcome = false
   for (const frame of frames) {
     if (typeof frame !== "object" || frame === null) continue
     const envelope = frame as {
@@ -421,13 +422,18 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
     if (Array.isArray(result.content)) {
       for (const item of result.content) {
         if (typeof item === "object" && item !== null && typeof (item as { text?: unknown }).text === "string") {
+          sawSearchOutcome = true
           const piece = (item as { text: string }).text.trim()
           if (piece.length > 0 && !isEmptySearchPayload(piece)) collected.push(piece)
         }
       }
     }
   }
-  if (collected.length === 0) return { kind: "empty" }
+  if (collected.length === 0) {
+    return sawSearchOutcome
+      ? { kind: "empty" }
+      : { kind: "error", message: "Public web search returned a malformed response" }
+  }
   return { kind: "ok", text: collected.join("\n\n") }
 }
 
