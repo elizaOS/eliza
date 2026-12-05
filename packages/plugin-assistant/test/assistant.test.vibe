@@ -654,7 +654,7 @@ it.effect(`Review how my goals are going: one goal from its latest answer, or ev
   }
 })
 
-it.effect(`To-dos change once per request, by their text whatever its case or punctuation, never on a guess between two items or on a near miss, which is offered back instead, are renamed as asked, and take a duplicate or clear only on a reply that says yes and nowhere refuses (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing")`, effect () => {
+it.effect(`To-dos change once per request, by text with meaningful symbols preserved, never on a guess between two items or on a near miss, which is offered back instead, are renamed as asked, and take a duplicate or clear only on a reply that says yes and nowhere refuses (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing")`, effect () => {
   const seen = ports()
   provide portsLayer(seen) {
     try changeTodos({ op: "create", content: "buy milk" }, heard("t1", "add buy milk"))
@@ -700,6 +700,15 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     try equal([renamed.text, (try currentTodos()).todos.slice(-4).map(({ content, todoStatus, completedAt }) => [content, todoStatus, completedAt])], ['Renamed "Pay electricity bill" to "Pay the power bill".', [
       ["Read the news", "TodoPending", 0], ["Read the new", "TodoCompleted", seen.now], ["Pay the power bill", "TodoCompleted", seen.now], ["Read the news.", "TodoPending", 0],
     ]])
+    const learnC = try changeTodos({ op: "create", content: "Learn C" }, heard("s1", "add learn c"))
+    const learnCpp = try changeTodos({ op: "create", content: "Learn C++" }, heard("s2", "add learn c plus plus"))
+    const symbolExact = try changeTodos({ op: "complete", target: "learn c" }, heard("s3", "finished learn c"))
+    try equal([learnC.success, learnCpp.success, symbolExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"]]])
+    const learnCSharp = try changeTodos({ op: "create", content: "Learn C#" }, heard("s4", "add learn c sharp"))
+    const privateUseTitle = "Learn C\uE001"
+    const learnWithSymbol = try changeTodos({ op: "create", content: privateUseTitle }, heard("s5", "add " + privateUseTitle))
+    const sharpExact = try changeTodos({ op: "complete", target: "learn c#" }, heard("s6", "finished learn c sharp"))
+    try equal([learnCSharp.success, learnWithSymbol.success, sharpExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"], ["Learn C#", "TodoCompleted"], [privateUseTitle, "TodoPending"]]])
     const preview = try changeTodos({ op: "clear" }, heard("t8", "clear my list"))
     try changeTodos({ op: "create", content: "water plants" }, heard("t9", "add water plants"))
     const cleared = try changeTodos({ op: "clear" }, heard("t10", "yes"))
