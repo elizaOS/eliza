@@ -153,9 +153,11 @@ pure val eval_witness_sometimesCompactedWindow = (("recordChangedFrame", true, 0
 
 ### A pointer acts at a point or along a path of display coordinates, and scrolls one way
 
-A point is an `[x, y]` pair of display pixels, and a drag may follow a path
-of at least two such points. A point or path the model leaves out is absent,
-never the origin. A scroll goes up, down, left or right.
+A point is a list of display pixel coordinates. The shell reads its first
+two entries as `[x, y]`. A drag may follow a list of such points. The model
+allows lists of any length and leaves coordinate and path checks to the
+shell. An omitted point or path stays absent. A scroll goes up, down, left
+or right.
 
 ```quint
 type MaybePoint = NoPoint | SomePoint({ given: List[int] })

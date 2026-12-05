@@ -286,9 +286,11 @@ export const inboxReadAction = defineAction(inboxRead, {
     limit: "Max messages (1-50); 25 when owner names no number.",
     query: "Gmail search (e.g. in:inbox newer_than:1d for today, is:unread, is:important is:unread for mail that may need a reply, in:sent, from:a@b.com); default in:inbox.",
     account: "Optional connected Gmail address or connection id to read only that mailbox. Omit to read across all connected Gmail accounts.",
+    missedOnly: "Missed-only Gmail reads are unsupported; leave this flag out.",
     startAt: "Gmail recap start inclusive, an exact UTC ISO timestamp, used together with endAt and without query.",
     endAt: "Gmail recap end exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours.",
   },
+  preserveTextPresence: ["startAt", "endAt"],
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validate: async (runtime) => (await runPromise(agentGmailClient(runtime))) !== undefined,
   handle: {
@@ -300,7 +302,7 @@ export const inboxReadAction = defineAction(inboxRead, {
       const startAt = givenText(asked.startAt)
       const endAt = givenText(asked.endAt)
       return resultOf(await runPromise(managedInboxRead(client, {
-        limit: asked.limit,
+        limit: asked.limit, missedOnly: asked.missedOnly.tag === "SomeFlag" && asked.missedOnly.given,
         ...(query === undefined ? {} : { query }),
         ...(account === undefined ? {} : { account }),
         ...(startAt === undefined ? {} : { startAt }),
