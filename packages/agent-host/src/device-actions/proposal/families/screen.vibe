@@ -2,7 +2,7 @@
 import type { ActionParameterSchema } from "@elizaos/core"
 import { meets } from "../../../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { operationNeed, screenRequestRun, type ScreenRequest } from "../../../../gen/agent__deviceActions__operations.effect.vibe"
-import { chooseScreenControl, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl, type ScreenDescription } from "@elizaos/agent"
+import { chooseScreenControl, literalScreenFill, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl, type ScreenDescription } from "@elizaos/agent"
 import type { DeviceProposalFamily, DeviceTurn, Grounding, MessageAvailability, NegotiatedDevice, ProposalForm } from "../family.vibe"
 
 type ScreenOperation = Extract<DeviceOperation, { readonly type: "screen_press" | "screen_fill" }>
@@ -117,10 +117,16 @@ function namedControls(screen: ScreenDescription, said: string): readonly Screen
   })
 }
 
-function ownerRequest(ownerText: string, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
+function ownerRequest(turn: DeviceTurn, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
+  const { ownerText, message } = turn
   const label = normalized(control.label)
   const command = commandOf(ownerText)
   if (operation.type === "screen_fill") {
+    const raw = message.content.text
+    if (typeof raw === "string" && raw.includes("\n") && raw.trim() === ownerText) {
+      const literal = literalScreenFill(screen.controls, raw)
+      return literal?.label === control.label && literal.value === operation.value ? "ScreenExplicit" : "ScreenNotAsked"
+    }
     return filledBy(command, label, operation.value) ? "ScreenExplicit" : inboxDraftRequest(screen, control, label, command, operation.value)
   }
   const { view } = screen
@@ -163,7 +169,7 @@ function ground(operation: ScreenOperation, turn: DeviceTurn): Grounding {
     case "one": {
       const exact = { ...operation, label: choice.control.label }
       const available = screenControlRun(choice.control, false)
-      const request = ownerRequest(turn.ownerText, screen, choice.control, operation)
+      const request = ownerRequest(turn, screen, choice.control, operation)
       if (request === "InboxDraftIncomplete") return {
         kind: "Refused", code: "SCREEN_INBOX_DRAFT_INCOMPLETE",
         forModel: "The current body of the Inbox draft is empty or not visible in full. Ask the owner for the full draft text before rewriting it. No device proposal was created, and no draft changed.",

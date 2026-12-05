@@ -512,7 +512,12 @@ role, such as tab, button or switch, or give a whole label without its
 closing s, as long as it names no other listed control ("tap the timer tab"
 for the tab "Timers", "tap the new note button" for "New note").
 A direct fill also names the
-same field and gives the exact value to write. In an Inbox draft showing
+same field and gives the exact value to write. For a multiline fill the
+owner's whole message starts with `Fill <exact field label> with ` and
+gives the nonempty value immediately after it. Exactly one visible field
+must match that prefix. The remaining text of the received message,
+including line breaks and spaces, must match the proposed value exactly.
+In an Inbox draft showing
 both editable Subject and Message fields, "edit the email title to be"
 and "draft email text" name Subject and Message respectively, with their
 quoted value copied exactly. An affirmative request to rewrite that email
