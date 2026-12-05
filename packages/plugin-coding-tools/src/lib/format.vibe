@@ -30,7 +30,7 @@ function sliceUtf8Head(value: string, maxBytes: number): string {
   if (bytes.byteLength <= maxBytes) return value
   let end = maxBytes
   while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, end))
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, end))
 }
 
 function sliceUtf8Tail(value: string, maxBytes: number): string {

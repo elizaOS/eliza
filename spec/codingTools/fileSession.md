@@ -163,11 +163,14 @@ WRITE creates a file or replaces one that was read with `overwrite`; EDIT
 replaces exact text, one hunk or several in `edits`, in a file that was read;
 FILE reads, writes, edits, searches (`grep`), matches (`glob`) or lists (`ls`)
 in the workspace, or on the paired device where its `target` is `device`, which
-reads, writes and lists. A write or an edit files its effect once the file holds
-the new content. A device write is complete once the device accepted it and
-reading it back returns it, so FILE's write claims no more than that. The file
-session's steps are checked as functions, not driven as a machine that returns
-a proof, so each effect says so.
+reads, writes and lists. A cut grep result keeps an immutable, redacted snapshot
+of the admitted results. `read_search_output` pages it by reference in the same
+conversation until its lease expires. Each page returns the UTF-16 offset for
+the next page. A write or an edit files its effect once the file holds the new
+content. A device write is complete once the device accepted it and reading it
+back returns it, so FILE's write claims no more than that. The file session's
+steps are checked as functions, not driven as a machine that returns a proof,
+so each effect says so.
 
 ```quint
 import agent.* from "../kinds/agent"
@@ -196,6 +199,7 @@ type FileToolInput =
   | Grep({ after: O::MaybeInt, around: O::MaybeInt, before: O::MaybeInt, case_insensitive: O::MaybeFlag, file_type: O::MaybeText,
       glob: O::MaybeText, head_limit: O::MaybeInt, multiline: O::MaybeFlag, output_mode: MaybeGrepMode, path: O::MaybeText,
       pattern: O::MaybeText, patterns: O::MaybeTexts, show_line_numbers: O::MaybeFlag, target: MaybeTarget })
+  | ReadSearchOutput({ reference: str, offset: O::MaybeInt })
   | Glob({ path: O::MaybeText, pattern: str, target: MaybeTarget })
   | Ls({ ignore: O::MaybeTexts, path: O::MaybeText, target: MaybeTarget })
 pure val unmodeledFileStep: str = "the file session's steps are checked as functions, not driven as a machine that returns a proof"

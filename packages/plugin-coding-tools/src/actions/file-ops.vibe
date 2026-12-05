@@ -22,7 +22,7 @@ import {
   type ReadToolInput,
   type WriteToolInput,
 } from "../../gen/codingTools__fileSession.effect.vibe"
-import { publishFileReadReference, resolveFileReadReference } from "../lib/artifacts.vibe"
+import { persistShellOutputArtifact, publishFileReadReference, readShellOutputArtifactPage, resolveFileReadReference } from "../lib/artifacts.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
@@ -52,6 +52,8 @@ import {
   type FileMutation,
 } from "../lib/security.vibe"
 import {
+  GREP_MAX_CAPTURE_BYTES,
+  GREP_TIMEOUT_MS,
   fileRevision,
   resolveInputPath,
   statPathNode,
@@ -861,11 +863,17 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
 
   const mode: RipgrepMode = RIPGREP_MODES[given(grep.output_mode) ?? "FilesWithMatches"]
   const headLimit = Math.min(HARD_OUTPUT_MAX_LINES, Math.max(1, given(grep.head_limit) ?? DEFAULT_OUTPUT_MAX_LINES))
-
+  const deadline = Date.now() + GREP_TIMEOUT_MS
+  const encoder = new TextEncoder()
   const blocks: string[] = []
-  let anyMatches = false
-  let extraTotal = 0
+  let capturedBytes = 0
+  const overflow = { reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." } as const
   for (const pat of searchPatterns) {
+    const prefix = searchPatterns.length > 1 ? `=== /${pat}/ ===\n` : ""
+    const available = GREP_MAX_CAPTURE_BYTES - capturedBytes - encoder.encode(prefix).length - Number(blocks.length > 0)
+    const timeoutMs = deadline - Date.now()
+    if (available < 1) return failureToActionResult(overflow)
+    if (timeoutMs < 1) return failureToActionResult({ reason: "timeout", message: "Search timed out; narrow the path or glob." })
     const res = await rg.search(
       {
         pattern: pat,
@@ -878,7 +886,9 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
         caseInsensitive: given(grep.case_insensitive) ?? false,
         multiline: given(grep.multiline) ?? false,
         showLineNumbers: given(grep.show_line_numbers) ?? (mode === "content"),
-        headLimit,
+        headLimit: Number.MAX_SAFE_INTEGER,
+        maxOutputBytes: available,
+        timeoutMs,
       },
       mode,
       {
@@ -887,21 +897,27 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
       },
     )
     if (!res.ok) return failureToActionResult({ reason: res.reason, message: res.message }, { path: root.resolved, pattern: pat })
-    if (res.exitCode === 0 && res.stdout.trim().length > 0) {
-      anyMatches = true
-      extraTotal += res.totalLines - res.stdout.trimEnd().split("\n").length
-      blocks.push(searchPatterns.length > 1 ? `=== /${pat}/ ===\n${res.stdout.trimEnd()}` : res.stdout.trimEnd())
-    }
+    if (res.exitCode !== 0 || res.stdout.trim().length === 0) continue
+    const block = prefix + res.stdout.trimEnd()
+    capturedBytes += encoder.encode(block).length + Number(blocks.length > 0)
+    if (capturedBytes > GREP_MAX_CAPTURE_BYTES) return failureToActionResult(overflow)
+    blocks.push(block)
   }
 
-  const combined = anyMatches ? blocks.join("\n") : "No matches found."
+  const anyMatches = blocks.length > 0
+  const combined = anyMatches ? redactShellText(runtime, blocks.join("\n")) : "No matches found."
+  if (encoder.encode(combined).length > GREP_MAX_CAPTURE_BYTES) return failureToActionResult(overflow)
   const bounded = truncateHead(combined, headLimit, DEFAULT_OUTPUT_MAX_BYTES)
-  const totalLines = bounded.totalLines + extraTotal
-  const truncated = bounded.truncated || extraTotal > 0
+  const totalLines = bounded.totalLines
+  const truncated = bounded.truncated
   let text = bounded.text
   let shownLines = bounded.shownLines
+  let outputArtifact: { readonly handle: string; readonly revision: string } | undefined
   if (truncated) {
-    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. Narrow path/glob or raise head_limit.]`
+    const artifact = await persistShellOutputArtifact({ conversationId: root.conversationId, stdout: combined, stderr: "", kind: "grep" }).catch(() => undefined)
+    if (artifact === undefined) return failureToActionResult({ reason: "io_error", message: "Could not save the truncated grep results." })
+    outputArtifact = { handle: artifact.handle, revision: artifact.contentRevision }
+    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. FILE action=read_search_output reference=${artifact.handle}.]`
     const reserved = headLimit === 1 ? undefined : truncateHead(combined, headLimit - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
     shownLines = reserved?.shownLines ?? 0
     text = reserved === undefined ? footer(shownLines) : `${reserved.text}\n${footer(shownLines)}`
@@ -913,8 +929,28 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
     truncated,
     shownLines,
     totalLines,
+    ...(outputArtifact === undefined ? {} : { output_artifact_handle: outputArtifact.handle, output_artifact_revision: outputArtifact.revision }),
   }
   return successActionResult(text, data, data)
+}
+
+async function readSearchOutput(message: Memory, read: FileRequest<"ReadSearchOutput">): Promise<ActionResult> {
+  const conversationId = conversationIdOf(message)
+  if (conversationId === undefined) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
+  const requested = given(read.offset)
+  if (requested !== undefined && requested < 0) return failureToActionResult({ reason: "invalid_param", message: "The search output offset cannot be negative." })
+  const received = await readShellOutputArtifactPage({ conversationId, handle: read.reference, stream: "stdout", kind: "grep", offset: requested })
+  if (!received.ok) return failureToActionResult({ reason: "invalid_param", message: received.message })
+  const page = received.page
+  if (page.offset > page.totalChars) return failureToActionResult({ reason: "invalid_param", message: "The offset is past the end of the search output." })
+  if (!page.content.isWellFormed()) return failureToActionResult({ reason: "invalid_param", message: "Use the next offset provided by the previous page." })
+  const bounded = truncateHead(page.content)
+  const hasMore = page.hasMore || bounded.truncated
+  const footer = (offset: number) => `[More search output: offset=${offset}.]`
+  const shown = hasMore ? truncateHead(page.content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(page.totalChars).length - 1) : bounded
+  const nextOffset = page.offset + shown.text.length
+  const summary = { handle: page.handle, offset: page.offset, next_offset: nextOffset, total_chars: page.totalChars, has_more: nextOffset < page.totalChars, output_artifact_revision: page.contentRevision }
+  return successActionResult(summary.has_more ? `${shown.text}\n${footer(nextOffset)}` : shown.text, summary, summary)
 }
 
 async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequest<"Glob">): Promise<ActionResult> {
@@ -1232,6 +1268,7 @@ export const fileAction: Action = defineAction(fileTool, {
     Edit: async (edit, { runtime, message, callback }) =>
       filedFile(onDevice(edit) ? unsupportedOnDevice("edit") : await editFile(runtime, message, edit, callback), () => fileTool.debt("filesystem.edit")),
     Grep: async (grep, { runtime, message }) => settled(onDevice(grep) ? unsupportedOnDevice("grep") : await grepFiles(runtime, message, grep)),
+    ReadSearchOutput: async (read, { message }) => settled(await readSearchOutput(message, read)),
     Glob: async (glob, { runtime, message }) => settled(onDevice(glob) ? unsupportedOnDevice("glob") : await globFiles(runtime, message, glob)),
     Ls: async (ls, { runtime, message }) => settled(onDevice(ls) ? await listDeviceFiles(runtime, message, ls) : await listFiles(runtime, message, ls)),
   },
