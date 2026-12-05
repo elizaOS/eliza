@@ -56,15 +56,20 @@ function* retryEvidenceNodes(error: unknown): Generator<object> {
 }
 
 function headerEntries(headers: object): Iterable<[string, unknown]> {
-  const iterable = headers as { entries?: unknown }
-  if (typeof iterable.entries === "function") {
-    const out: [string, unknown][] = []
-    for (const entry of (iterable.entries as () => Iterable<unknown>)()) {
-      if (Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string") {
-        out.push([entry[0], entry[1]])
+  const entriesFn = (headers as { entries?: unknown }).entries
+  if (typeof entriesFn === "function") {
+    try {
+      const iterable = (entriesFn as () => unknown).call(headers)
+      if (iterable && typeof (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function") {
+        const out: [string, unknown][] = []
+        for (const entry of iterable as Iterable<unknown>) {
+          if (Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string") {
+            out.push([entry[0], entry[1]])
+          }
+        }
+        return out
       }
-    }
-    return out
+    } catch {}
   }
   return Object.entries(headers as Record<string, unknown>)
 }

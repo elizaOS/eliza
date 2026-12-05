@@ -12,8 +12,18 @@ module platform {
   export function makeHeaders(init: Record<string, string>): globalThis.Headers {
     return new globalThis.Headers(init)
   }
+
+  /** @throws {never} */
+  export function makeThrowingHeaders(retryAfter: string): Record<string, unknown> {
+    return {
+      entries: () => {
+        throw new Error("boom")
+      },
+      "retry-after": retryAfter,
+    }
+  }
 }
-import { makeHeaders } from platform
+import { makeHeaders, makeThrowingHeaders } from platform
 
 it.effect('providerRetryAfterMs reads Fetch Headers/Map instances and skips blank leading array values (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
   const now = 1_700_000_000_000
@@ -34,6 +44,15 @@ it.effect('providerRetryAfterMs reads Fetch Headers/Map instances and skips blan
   assert.strictEqual(
     providerRetryAfterMs({ responseHeaders: { "retry-after": ["   ", "4"] } }, now),
     4_000,
+  )
+
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: { entries: () => 42, "retry-after": "5" } }, now),
+    5_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeThrowingHeaders("6") }, now),
+    6_000,
   )
 })
 
