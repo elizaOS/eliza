@@ -152,9 +152,11 @@ export effect function resolveWorkflowReference(
   })) as WorkflowView | undefined
   const all = (try service.list(removed)) as WorkflowView[]
   const source = workflowName ?? workflowId
-  const exactTiered = source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
-  const hasExactTier = exactTiered.some(({ tier }) => tier !== undefined)
-  const tiered = hasExactTier || source === undefined ? exactTiered : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source, foldLatinWorkflowName) }))
+  const literal = source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
+  const literalFull = literal.some(({ tier }) => tier === "exact" || tier === "bare")
+  const folded = literalFull || source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source, foldLatinWorkflowName) }))
+  const foldedFull = folded.some(({ tier }) => tier === "exact" || tier === "bare")
+  const tiered = literalFull || (!foldedFull && literal.some(({ tier }) => tier === "partial")) ? literal : folded
   const inTier = (wanted: "exact" | "bare" | "partial") => tiered.filter(({ tier }) => tier === wanted).map(({ workflow }) => workflow)
   const exact = inTier("exact")
   const full = exact.length > 0 ? exact : inTier("bare")
