@@ -805,6 +805,9 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const act = (parameters: JsonObject, roomId = requestingRoom.id, request = "") =>
     promise(() => workflowAction.handler(runtime, { roomId, content: { text: request, source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
+  const listedCapped = try act({ action: "list", limit: 1 }, requestingRoom.id, "Which workflows are scheduled today?")
+  loseReadBack = true
+  const unreadSearch = try act({ action: "search", query: "unmatched", limit: 1 })
   const waiting = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
   const delivered = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
@@ -825,6 +828,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId, program }) => ({ displayName, enabled, timezone, timing, deliveryConversationId, program }))
   const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
   const after = try act({ action: "list" })
+  const afterCapped = try act({ action: "list", limit: 1 }, requestingRoom.id, "Which workflows are scheduled today?")
   const startedPrompt = try act({ action: "run", workflowName: "daily summary" }, newerRoom.id)
   const taskRemoved = try act({ action: "remove", workflowName: "Morning check-in" })
   const partRemoved = try act({ action: "remove", workflowName: "summary" })
@@ -854,6 +858,20 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const removedAgain = try act({ action: "remove", workflowName: "Evening digest" }, requestingRoom.id, "Delete the Evening digest workflow")
   const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
+  const schedulePage = (result: ActionResult) => {
+    const { scheduled } = result.data as { readonly scheduled: { readonly total?: number; readonly truncated?: boolean } }
+    return [scheduled.total, scheduled.truncated, scheduledOf(result)]
+  }
+  const { automations } = listedCapped.data as { readonly automations: readonly { readonly name: string }[] }
+  try check(() => assert.deepStrictEqual({
+    capped: [schedulePage(listedCapped), automations.map(({ name }) => name), listedCapped.text?.includes("Morning check-in at 8:00 AM")],
+    more: [schedulePage(afterCapped), afterCapped.text?.includes("1 more scheduled item")],
+    unread: [unreadSearch.text?.includes("could not be read"), unreadSearch.text?.includes("No workflows match")],
+  }, {
+    capped: [[1, false, [{ name: "Morning check-in", times: ["8:00 AM"] }]], ["Weekday note"], true],
+    more: [[2, true, [{ name: "Daily summary", times: ["10:00 PM"] }]], true],
+    unread: [true, false],
+  }))
   try check(() => assert.deepStrictEqual({
     listed: [listed.success, scheduledOf(listed), (listed.text ?? "").includes('Morning check-in (scheduled task, has not run yet; on; cron "0 8 * * *" on Asia/Tokyo time')],
     ran: [ran.success, ran.text?.startsWith("Ran “Morning check-in” now, as an extra run"), ran.effectReceipts?.length, delivered?.state.status, delivered?.state.due],
