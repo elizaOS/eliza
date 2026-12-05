@@ -1800,7 +1800,7 @@
         "900fd049180e"
       ],
       "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
-        "45db949a344a",
+        "a196d4d62aff",
         "bbe4209ff20d"
       ],
       "Story: Hear only what my phone read or did / A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort": [
@@ -1909,7 +1909,7 @@
         "e4c3997ab1d2"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes": [
-        "5490b8e243bc",
+        "416626fe4722",
         "d3ad47e36e90"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A view the phone withholds is told to the model as private, so nothing on it is described, guessed or pressed": [
@@ -2430,9 +2430,9 @@
         "1f3ed40eb314",
         "2b35dc531eb1"
       ],
-      "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card": [
-        "d26ba1520c9b",
-        "d5ed2309a4a1"
+      "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
+        "eca90b5d0a64",
+        "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
         "dc63a1d24ad5",
