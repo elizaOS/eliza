@@ -13,7 +13,7 @@ type Volume = Extract<SystemOperation, { readonly type: "system_volume" }>
 
 const systemTypes = ["system_volume", "system_appearance", "system_text_size"] as const satisfies readonly DeviceOperationType[]
 
-const volumeGuidance = "system_volume changes one volume of the owner's phone: stream media (music, video, games, \"the sound\" or \"the volume\" with no other word), ring (ringtone and notifications; \"silent\" or \"silence the phone\" is ring with change mute) or alarm. Give change (max, up, down, mute, unmute) for a step, or percent 0-100 for a level the owner named, never both. A mute may leave the level and mute state unchanged. Say you are making the attempt and report only the state the phone returns."
+const volumeGuidance = "system_volume changes one volume of the owner's phone: stream media (music, video, games, \"the sound\" or \"the volume\" with no other word), ring (ringtone; \"silent\" or \"silence the phone\" is ring with change mute) or alarm. Give change (max, up, down, mute, unmute) for a step, or percent 0-100 for a level the owner named, never both. A mute may leave the level and mute state unchanged. Say you are making the attempt and report only the state the phone returns."
 const appearanceGuidance = "system_appearance sets the phone's display to light mode, dark mode, or system (follow the phone's own setting)."
 const textSizeGuidance = "system_text_size makes the phone's text larger or smaller by one step, or sets percent (50-200, 100 is normal) when the owner named a size."
 const outcomeGuidance = "A system change runs on the phone right after your reply: say that you are making it, never that it is done or what level resulted. A later phone status shows what the phone read back."
@@ -105,7 +105,7 @@ function ground(proposed: CheckedOperation, turn: DeviceTurn): Grounding {
   switch (systemOffer(intent, ownerChat(turn))) {
     case "SystemOfferNone": return {
       kind: "Coached", code: "SYSTEM_STATUS_ONLY",
-      forModel: "The owner only asked about phone status. No change was proposed. Answer their question from this turn's phone status. If the value was absent, say it is unknown.",
+      forModel: "The owner only asked about phone status. No change was proposed. Do not offer a change for this message. Answer their question from this turn's phone status. If the value was absent, say it is unknown.",
     }
     case "SystemOfferDirect": return { kind: "Grounded", operation, grounding: "GroundedAsAsked" }
     case "SystemOfferForReview": return { kind: "Grounded", operation, grounding: "GroundedForReview" }

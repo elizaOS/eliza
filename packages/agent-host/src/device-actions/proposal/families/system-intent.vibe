@@ -8,7 +8,7 @@ type Volume = Extract<SystemOperation, { readonly type: "system_volume" }>
 const subjects: Readonly<Record<string, Volume["stream"]>> = {
   volume: "media", sound: "media", "sound volume": "media", "media volume": "media", "music volume": "media",
   "ring volume": "ring", ringer: "ring", "ringer volume": "ring", ringtone: "ring", "ringtone volume": "ring",
-  "notification volume": "ring", "alarm volume": "alarm",
+  "alarm volume": "alarm",
 }
 const volumeSteps: Readonly<Record<string, Volume["change"]>> = {
   lower: "down", decrease: "down", down: "down", "turn down": "down",

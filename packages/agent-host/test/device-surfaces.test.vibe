@@ -130,7 +130,8 @@ module node {
       ["Raise the alarm volume", { type: "system_volume", stream: "alarm", change: "down" }],
       ["Change the display to light mode", { type: "system_appearance", theme: "dark" }],
       ["Set the media volume to 45 percent", { type: "system_volume", stream: "media", percent: 50 }],
-      ["Baja el volumen del timbre", { type: "system_volume", stream: "ring", change: "down" }],
+      ["Sube el volumen del timbre", { type: "system_volume", stream: "ring", change: "up" }],
+      ["Lower the notification volume", { type: "system_volume", stream: "ring", change: "down" }],
       ["My friend wrote “mute the sound volume.”", { type: "system_volume", stream: "media", change: "mute" }],
     ] as const satisfies readonly (readonly [string, DeviceOperation])[]
     const reviews = []
@@ -715,7 +716,7 @@ it.live(`Change a system setting only as the owner asked (spec/agent/deviceActio
   try Effect.try(() => assert.deepStrictEqual(observed, {
     statusReads: Array.from({ length: 2 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
     directOperations: Array<boolean>(22).fill(true),
-    reviews: Array.from({ length: 7 }, () => ["review"]),
+    reviews: Array.from({ length: 8 }, () => ["review"]),
   }))
 }, 120_000)
 
