@@ -49,7 +49,7 @@ function scratchConsole(trapSigterm = false): string {
   for (const entry of ["package.json", "tokens.json", "generated"]) cpSync(join(consoleRoot, "../../packages/design-system", entry), join(scratch, "packages/design-system", entry), { recursive: true });
   mkdirSync(join(scratch, "fixture"));
   writeFileSync(join(scratch, "fixture/package.json"), JSON.stringify({ name: fixtureName, private: true, type: "module", exports: "./index.js" }));
-  writeFileSync(join(scratch, "fixture/index.js"), trapSigterm ? `process.on("SIGTERM", () => { for (;;) {} });\n${fixturePlugin(1)}` : fixturePlugin(1));
+  writeFileSync(join(scratch, "fixture/index.js"), trapSigterm ? `import { writeFileSync } from "node:fs";\nimport { fileURLToPath } from "node:url";\nprocess.on("SIGTERM", () => { setTimeout(() => { writeFileSync(fileURLToPath(new URL("../marker.txt", import.meta.url)), ""); process.exit(0); }, 15_000); });\n${fixturePlugin(1)}` : fixturePlugin(1));
   mkdirSync(join(scratch, "node_modules/@repo"), { recursive: true });
   symlinkSync("../fixture", join(scratch, "node_modules", fixtureName));
   symlinkSync("../../packages/design-system", join(scratch, "node_modules/@repo/design-system"));
@@ -65,18 +65,6 @@ function scratchConsole(trapSigterm = false): string {
   return scratch;
 }
 
-function killTrappedAgent(): void {
-  try {
-    for (const entry of readdirSync("/proc")) {
-      if (!/^\d+$/.test(entry)) continue;
-      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (Number(fields[1]) !== process.pid) continue;
-      if (!readFileSync(`/proc/${entry}/cmdline`, "utf8").includes("runner.vibe")) continue;
-      try { process.kill(Number(entry), "SIGKILL"); } catch { /* already gone */ }
-    }
-  } catch { /* /proc is Linux-only; without it a red run hangs as before */ }
-}
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -289,6 +277,7 @@ it('Fresh and returning console tabs show all five failed boots and the stopped 
 
 it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
   const scratch = scratchConsole(true);
+  const marker = join(scratch, "marker.txt");
   const port = await freePort();
   const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
   const hmr = hmrMessages(`http://localhost:${port}/`, server.config.webSocketToken);
@@ -301,15 +290,10 @@ it("Closing the console still removes the agent directory when its agent ignores
     ]);
     expect(closed).toBe(true);
     expect(existsSync(directory)).toBe(false);
+    expect(existsSync(marker)).toBe(false);
   } finally {
     hmr.close();
     if (!closed) {
-      // A red run leaves the fixture agent spinning on its trapped SIGTERM
-      // (it never reaches closeServer's SIGKILL), and its open IPC channel
-      // keeps the vitest worker alive until the suite timeout. The console
-      // records no agent pid, so find the forked runner among this
-      // process's children and SIGKILL it before the second close race.
-      killTrappedAgent();
       await Promise.race([server.close().catch(() => undefined), Effect.runPromise(Effect.sleep(Duration.seconds(65))).then(() => undefined)]);
     }
     rmSync(scratch, { recursive: true, force: true });
