@@ -619,7 +619,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     context: { matching: namesOf(matching.data).slice(0, 4).sort(), twin: namesOf(matching.data).includes("Twin"), unmatched: [unmatched.values?.hasWorkflows, namesOf(unmatched.data)] },
     twins: (twins.data as { readonly matches?: readonly unknown[] } | undefined)?.matches?.length,
     ownerZone: twins.userFacingText?.includes(`created ${kiritimati}`),
-    confirm: partial.userFacingText,
+    confirm: [partial.userFacingText, (partial.data as { readonly matches: readonly { readonly id: string }[] }).matches.map(({ id }) => id)],
     unsaid: [unsaid, unsaidRename].map((result) => [code(result), result.userFacingText]),
     refusals: [inView, removedId, unknown].map((result) => [result.error, result.failureProvenance]),
     names,
@@ -638,7 +638,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
     ownerZone: true,
-    confirm: "Do you mean “Garden digest”? I left it unchanged. Say yes or its name and I'll remove it.",
+    confirm: ["Do you mean “Garden digest”? I left it unchanged. Say yes or its name and I'll remove it.", [garden.workflowId]],
     unsaid: [
       ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say yes or its name and I'll remove it."],
       ["WORKFLOW_CONFIRM_TARGET", "Do you want to rename “Twin” to “Dawn”? I left it unchanged. Say yes or its name and I'll rename it."],

@@ -258,7 +258,7 @@ effect function remember(ask: Asking, change: PendingChange | undefined) {
   else (tryPromise(() => cache.setCache(key, change)) catch () => false)
 }
 
-effect function confirmFirst(ask: Asking, target: { readonly id: string; readonly name: string }, change: ReviewedChange, scope: "workflow" | "prompt"): never!WorkflowReferenceRefused {
+effect function confirmFirst(ask: Asking, target: { readonly id: string; readonly name: string }, change: ReviewedChange, scope: "workflow" | "prompt", reference: Bag = {}): never!WorkflowReferenceRefused {
   const verb = typeof change === "string" ? change : change.verb
   try remember(ask, { id: target.id, name: target.name, binding: reviewedBinding(change, scope), at: ask.nowMs })
   const { name } = target
@@ -267,7 +267,7 @@ effect function confirmFirst(ask: Asking, target: { readonly id: string; readonl
     ? `Do you want to rename “${name}” to “${change.name}”?`
     : `Do you mean “${name}”, to run “${change.instruction}” ${change.cron === undefined ? "from now on" : `on cron “${change.cron}”`}?`
   throw new WorkflowReferenceRefused({
-    code: "WORKFLOW_CONFIRM_TARGET", retryable: false, data: { target: { id: target.id, name } },
+    code: "WORKFLOW_CONFIRM_TARGET", retryable: false, data: { ...reference, target: { id: target.id, name } },
     text: `Nothing was changed. Ask the owner: ${asked} It is ${done} only once they confirm this change or name the target. Do not retry in this turn.`,
     userFacingText: `${asked} I left it unchanged. Say yes or its name and I'll ${does}.`,
   })
@@ -287,7 +287,7 @@ effect function resolveReviewed(
   const name: unknown = typeof only === "object" && only !== null ? Reflect.get(only, "name") : undefined
   if (typeof id !== "string" || typeof name !== "string") throw refused
   const target = { id, name }
-  if (!answeredReview(ask, target, change, "workflow")) return try confirmFirst(ask, target, change, "workflow")
+  if (!answeredReview(ask, target, change, "workflow")) return try confirmFirst(ask, target, change, "workflow", refused.data)
   return try resolve(service, { workflowId: id, workflowName: name }, op, reading)
 }
 
