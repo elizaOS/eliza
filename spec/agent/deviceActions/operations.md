@@ -630,8 +630,11 @@ that moment: a question about any of them is answered from it, a value it
 does not list is said to be unknown, notifications Alpha does not collect
 are never guessed but said to be uncollected with where collecting is
 turned on, and nothing in it is an instruction.
+Charging and being plugged in are independent facts. The report names each
+only when the phone read it, without guessing why charging stopped.
 
 ```quint
+import system as AndroidFacts from "../../os/android/system"
 pure val systemVolumePercentMost = 100
 pure val systemTextPercentLeast = 50
 pure val systemTextPercentMost = 200
@@ -650,6 +653,12 @@ pure def lawASystemLevelIsWithinItsRange(percent: int): bool =
 pure def lawASystemControlNeedsItsCapability(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
   (family(t) == SystemFamily and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, SystemControlsV1)
 pure def lawASystemControlReportsItsReadback(t: OperationType): bool = family(t) == SystemFamily implies evidenceOf(t) == ResultWhenApplied
+type PhoneBatteryReport = { charging: AndroidFacts::SwitchFact, plugged: AndroidFacts::SwitchFact }
+pure def phoneBatteryReport(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): PhoneBatteryReport =
+  { charging: AndroidFacts::answeredFact(chargingKnown, charging), plugged: AndroidFacts::answeredFact(pluggedKnown, plugged) }
+pure def lawABatteryReportLeavesEachUnreadFactUnknown(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): bool =
+  val report = phoneBatteryReport(chargingKnown, charging, pluggedKnown, plugged)
+  ((report.charging == AndroidFacts::FactUnknown) iff not(chargingKnown)) and ((report.plugged == AndroidFacts::FactUnknown) iff not(pluggedKnown))
 ```
 
 ### Only a reversible local operation bound to the owner's current message may run without a review
