@@ -29,20 +29,53 @@ export function firstHeaderValue(
   return null
 }
 
+function isSafeTokenValue(value: string): boolean {
+  if (value.length === 0) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x20 || code === 0x7f) return false
+  }
+  return !/\s/.test(value)
+}
+
+function firstNonEmptyHeaderValue(
+  value: string | string[] | undefined,
+): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== "string") continue
+      const trimmed = entry.trim()
+      if (trimmed.length > 0) return trimmed
+    }
+  }
+  return null
+}
+
+function firstSafeTokenHeaderValue(
+  value: string | string[] | undefined,
+): string | null {
+  const raw = firstNonEmptyHeaderValue(value)
+  return raw && isSafeTokenValue(raw) ? raw : null
+}
+
 export function getProvidedApiToken(
   req: Pick<http.IncomingMessage, "headers">,
 ): string | null {
-  const authHeader = firstHeaderValue(req.headers.authorization)?.trim()
+  const authHeader = firstNonEmptyHeaderValue(req.headers.authorization)
   if (authHeader) {
-    const match = /^Bearer\s{1,8}(.+)$/i.exec(authHeader)
-    if (match?.[1]) return match[1].trim()
+    const match = /^Bearer[ \t]+([^\r\n]+)$/i.exec(authHeader)
+    const token = match?.[1]?.trim()
+    if (token && isSafeTokenValue(token)) return token
   }
   return (
-    (
-      firstHeaderValue(req.headers["x-eliza-token"])
-        ?? firstHeaderValue(req.headers["x-elizaos-token"])
-        ?? firstHeaderValue(req.headers["x-api-key"])
-        ?? firstHeaderValue(req.headers["x-api-token"])
-    )?.trim() || null
+    firstSafeTokenHeaderValue(req.headers["x-eliza-token"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-elizaos-token"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-api-key"])
+    ?? firstSafeTokenHeaderValue(req.headers["x-api-token"])
+    ?? null
   )
 }
