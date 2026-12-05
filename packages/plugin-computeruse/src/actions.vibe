@@ -380,13 +380,13 @@ export const useComputerAction: Action = defineAction(computerUse, {
   description:
     "Control the owner's desktop: screenshot, mouse, keyboard, scroll, drag, OCR/elements, launch/open/kill apps, approval resolution, or multi-step batch sequences in one turn.",
   descriptionCompressed:
-    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|approve",
+    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|resolve_approval",
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
   assumed: "Screenshot",
   aliases: { approve: "ResolveApproval", deny: "ResolveApproval" },
   describe: {
-    action: "Desktop operation verb (use batch for multi-step sequences).",
+    action: "Desktop operation. Use batch for a sequence, or resolve_approval to read the owner’s approval reply.",
     app: "Application name or executable for launch/kill_app.",
     appArgs: "Arguments for launch.",
     button: "Mouse button: left, middle, or right.",

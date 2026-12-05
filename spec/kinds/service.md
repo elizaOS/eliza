@@ -1,10 +1,10 @@
 # Service
 
-A service a package's runtime offers under a key, as a kind. The spec that
-holds an instance owns the key and the machine the service runs. Another
-package reaches the service only through the calls the instance lists, with
-`serviceOf` or `loadService` of `packages/core/src/kinds/service.vibe`
-(SPEC.md, "Kinds and instances").
+A package's runtime offers a service under a key. The spec that holds the
+instance owns the key and names the machine the service runs. The typed
+view returned to another package by `serviceOf` or `loadService` exposes
+the calls the instance lists. Both lookups use a key minted by `serviceKey`
+in `packages/core/src/kinds/service.vibe` (SPEC.md, "Kinds and instances").
 
 ## A service
 

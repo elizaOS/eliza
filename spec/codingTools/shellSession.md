@@ -180,12 +180,15 @@ pure val limitValues = Set(50, 1000)
 SHELL runs a command in the conversation's working directory (`run`, the one
 assumed when none is named), pages an output artifact, starts, polls, writes
 to, kills and lists background jobs, and views or clears the command history.
-Running a command, killing a job and clearing the history each file their
-effect once the shell reports it done; starting a job and writing to a job's
-input each file theirs once the shell accepts the job or the input. A
-command that fails, times out or is refused files nothing. The shell session's
-steps are checked as functions, not driven as a machine that returns a proof,
-so each effect says so.
+A foreground command files its effect after a successful exit. Starting a
+job and writing its input file their effects once the shell accepts them.
+A kill files its effect with the terminal state reported by the shell. For
+a running job, the shell requests termination and records the job as
+killed. For a job that already ended, it reports the existing terminal
+state. Clearing the history files an effect after the clear. A foreground
+command that fails or times out files nothing, and a refused request files
+nothing. The shell session's steps are checked as functions, so the effects
+declare that they lack machine proofs.
 
 ```quint
 import agent.* from "../kinds/agent"
