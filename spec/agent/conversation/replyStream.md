@@ -33,9 +33,8 @@ so it reads an agent that writes none. Readers built before the
 `acknowledgment` frame and the tool frame's `label` decoded every frame
 type strictly and fail a turn that runs a tool against an agent that
 writes them; nothing negotiates the protocol (the on-device bridge carries
-no request headers), so this route and the reader that decodes it
-(`client/stream-reader.vibe`), both in `@elizaos/agent`, ship in one
-release. A voice client that speaks the reply from this stream speaks the
+no request headers), so the route in `@elizaos/agent-host` and its reader
+in `@elizaos/agent` (`client/stream-reader.vibe`) ship in one release. A voice client that speaks the reply from this stream speaks the
 acknowledgment when it arrives; the agent's own voice session posts the
 buffered send, which carries no acknowledgment.
 
@@ -142,7 +141,12 @@ pure def writeNext(left: bool, s: ReplyStream): StreamStep = {
 }
 pure def written(out: List[Effect]): List[Frame] = out.foldl(List(), (acc, e) => match e { | Write(w) => acc.append(w.frame) | AbortTurn => acc })
 pure def canFrameFlushed(s: ReplyStream): bool = s.inFlight
-pure def frameFlushed(s: ReplyStream): StreamStep = writeNext(true, s)
+pure def successfulEnd(e: Ending): bool = match e { | Done(d) => d.failure == "" | Errored(_) => false }
+pure def successfulFinish(p: Phase): bool = match p { | Finishing(x) => successfulEnd(x.end) | _ => false }
+pure def frameFlushed(s: ReplyStream): StreamStep =
+  if (successfulFinish(s.phase) and ackWaiting(s.ack))
+    { state: { ...s, ack: AckSent, inFlight: true }, out: List(Write({ frame: ackFrame(s.ack) })) }
+  else writeNext(true, s)
 pure def alwaysCaughtUpWhenFree(s: ReplyStream): bool =
   (s.role == Streams and isOpen(s.phase) and not(s.inFlight)) implies
     (s.shown == s.text and s.shownHeld == s.held and not(ackWaiting(s.ack)) and s.progress == NoProgress and s.steps == NoProgress and not(readyPending(s.ready)))
@@ -237,8 +241,21 @@ waiting with them, so a steps frame never replaces a status or tool frame.
 Each steps frame carries the planner's current list. A newer frame can
 replace an unsent one and still report each call the planner kept, with its
 latest status. The client holds the list from the last steps frame it read.
+The turn client may narrate the handoff when the list grows, its last step
+is running and all preceding steps have settled. It describes the preceding
+step as completed, proposed for review or unfinished. The next step names
+the app only when the registered context supplies it. A quiet request,
+overlapping reads and a repeated snapshot stay silent. This display
+narration never enters the final answer or history.
 
 ```quint
+pure def mayNarrateHandoff(quiet: bool, previousCount: int, running: List[bool]): bool =
+  not(quiet) and running.length() > previousCount and running.length() > 1 and
+  running.nthOr(running.length() - 1, false) and running.select(r => r).length() == 1
+pure def lawTheHandoffToTheSecondStepRequiresTheFirstToSettle(previousRunning: bool): bool =
+  mayNarrateHandoff(false, 1, List(previousRunning, true)) iff not(previousRunning)
+pure def lawQuietOrRepeatedStepsHaveNoHandoff(previousCount: int, running: List[bool]): bool =
+  not(mayNarrateHandoff(true, previousCount, running)) and not(mayNarrateHandoff(false, running.length(), running))
 pure def canShowProgress(s: ReplyStream, progress: Progress): bool = s.role == Streams and isOpen(s.phase) and progress != NoProgress
 pure def showProgress(s: ReplyStream, progress: Progress): StreamStep = writeNext(false, { ...s, progress: progress })
 pure def canShowSteps(s: ReplyStream, shownSteps: List[P::ShownStep]): bool = s.role == Streams and isOpen(s.phase)
@@ -257,11 +274,18 @@ pure def stepProgressNeverTouchesTheText(before: ReplyStream, via: str, after: R
 The turn hands the stream its acknowledgment once ([planning](./planning.md));
 it never changes the text, and a tool or status that follows it fills the
 progress slot, never the acknowledgment's, so the client sees both. An
-acknowledgment still waiting when the terminal comes is not written.
+accepted acknowledgment still waiting when a successful reply finishes goes
+out on the next free frame. Its final frame follows on the next flush, so
+a client applying the reply hears or sees the receipt first. A failed
+reply, an error and a dropped connection retain their immediate terminal
+behavior.
 
 ```quint
 pure def canAcknowledge(s: ReplyStream, units: List[int]): bool = s.role == Streams and isOpen(s.phase) and s.ack == Unacknowledged and units.length() > 0
 pure def acknowledge(s: ReplyStream, units: List[int]): StreamStep = writeNext(false, { ...s, ack: AckWaiting({ cue: units }) })
+pure def lawAQueuedCuePrecedesSuccessfulCompletion(s: ReplyStream): bool =
+  (successfulFinish(s.phase) and ackWaiting(s.ack)) implies
+    (frameFlushed(s).out == List(Write({ frame: ackFrame(s.ack) })) and frameFlushed(s).state.phase == s.phase and frameFlushed(s).state.ack == AckSent)
 pure def isAckFrame(f: Frame): bool = match f { | AckFrame(_) => true | _ => false }
 pure def stepAcknowledgedAtMostOnce(before: ReplyStream, after: ReplyStream, out: List[Effect]): bool =
   (before.ack == AckSent implies (after.ack == AckSent and not(written(out).some(f => isAckFrame(f))))) and
@@ -305,10 +329,13 @@ pure def sometimesReadyThenDone(s: ReplyStream): bool = s.ready != NotReady and 
 
 A stored reply ends with `done`, its failure kind included (account
 failure, `timeout` or `aborted`); a turn that left no reply ends with
-`error` (`ASSISTANT_RESPONSE_UNAVAILABLE`, or a server failure). The
-terminal takes precedence over any text and display updates still waiting,
-and the response ends once it has left. The client returns the failure as
-soon as it reads a complete `error` event, even if the transport has yet to close. After
+`error` (`ASSISTANT_RESPONSE_UNAVAILABLE`, or a server failure). A
+successful `done` waits for an accepted acknowledgment that has yet to go
+out. It then takes precedence over pending text, early replies, status and
+steps. A failed `done` or an `error` takes precedence over every waiting
+frame. The response ends when the terminal leaves. The client returns the
+failure as soon as it reads a complete `error` event, even if the transport
+has yet to close. After
 `done` it still checks that no further events arrive before EOF.
 
 ```quint
