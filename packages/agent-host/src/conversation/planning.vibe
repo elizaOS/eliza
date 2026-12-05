@@ -679,13 +679,18 @@ function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<str
   return callRunOf(work.length, allRead) === "RunTogether"
 }
 
-type AdmittedCall =
+type PlannedCall =
   | { readonly kind: "done"; readonly call: ToolCall; readonly result: ActionResult }
-  | { readonly kind: "run"; readonly call: ToolCall; readonly params: Record<string, unknown>; readonly identity: string; readonly shownAt: number }
+  | { readonly kind: "run"; readonly call: ToolCall; readonly params: Record<string, unknown>; readonly identity: string; readonly label: string }
 
 interface CallRun {
   readonly result: ActionResult
   readonly captured: readonly string[]
+  readonly shownAt?: number
+}
+
+function displayAfter(pending: void | Promise<void>, display: () => void | Promise<void>): void | Promise<void> {
+  return pending === undefined ? display() : pending.then(display)
 }
 
 function isReadOnlyForUnauthoredTurn(callName: string, action: Action | undefined, params: Record<string, unknown>): boolean {
@@ -731,8 +736,8 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
   const seen = new Set<string>()
   const settlements = new Map<string, ToolSettlement>()
   let shown: ShownStep[] = []
-  type BeforeWork = (call: ToolCall, label: string) => Promise<void>
-  const admit = async (call: ToolCall, beforeWork: BeforeWork): Promise<AdmittedCall> => {
+  type BeforeWork = (call: ToolCall, label: string) => void | Promise<void>
+  const admit = async (call: ToolCall): Promise<PlannedCall> => {
     signal.throwIfAborted()
     const params = paramsOf(call)
     const name = isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name
@@ -762,34 +767,52 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
         },
       }
     }
-    const label = activityLabel(runtime, action, params)
-    await beforeWork(call, label)
-    await input.onActivityStatus?.({ actionName: call.name, label })
-    shown = startShown(shown, call.name, label)
-    const shownAt = shown[shown.length - 1].at
-    await input.onSteps?.(shown)
-    return { kind: "run", call, params, identity, shownAt }
+    return { kind: "run", call, params, identity, label: activityLabel(runtime, action, params) }
   }
-  const perform = async (item: AdmittedCall, previousResults: ActionResult[]): Promise<CallRun> => {
-    if (item.kind === "done") return { result: item.result, captured: [] }
-    const captured: string[] = []
-    const result = await executePlannedToolCall(runtime, {
-      message, state, activeContexts: ["general"], userRoles: roles, previousResults,
-      callback: async (content) => {
-        if (content.text?.trim()) captured.push(content.text)
-        return []
-      },
-    }, { id: item.call.id, name: item.call.name, params: item.params }, { abortSignal: signal })
-    return { result, captured }
+  const perform = async (
+    item: PlannedCall,
+    previousResults: ActionResult[],
+    beforeWork: BeforeWork,
+    order?: { readonly after?: Promise<void>; readonly release: () => void },
+  ): Promise<CallRun> => {
+    try {
+      if (item.kind === "done") return { result: item.result, captured: [] }
+      const captured: string[] = []
+      let shownAt: number | undefined
+      const result = await executePlannedToolCall(runtime, {
+        message, state, activeContexts: ["general"], userRoles: roles, previousResults,
+        callback: async (content) => {
+          if (content.text?.trim()) captured.push(content.text)
+          return []
+        },
+      }, { id: item.call.id, name: item.call.name, params: item.params }, {
+        abortSignal: signal,
+        dispatch: {
+          after: order?.after,
+          onAdmitted: () => displayAfter(beforeWork(item.call, item.label), () =>
+            displayAfter(input.onActivityStatus?.({ actionName: item.call.name, label: item.label }), () => {
+              shown = startShown(shown, item.call.name, item.label)
+              shownAt = shown[shown.length - 1].at
+              return input.onSteps?.(shown)
+            })),
+          onHandlerStarting: order?.release,
+        },
+      })
+      return { result, captured, shownAt }
+    } finally {
+      order?.release()
+    }
   }
-  const record = async (item: AdmittedCall, { result, captured }: CallRun, response: number): Promise<boolean> => {
+  const record = async (item: PlannedCall, { result, captured, shownAt }: CallRun, response: number): Promise<boolean> => {
     let failedStep: number | undefined
     if (item.kind === "run") {
       settlements.set(item.identity, toolSettlement(result, named.get(item.call.name)))
       const outcomes = planStepsOf(item.call.name, item.params, result)
       const coaching = plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)
-      shown = coaching ? withdrawShown(shown, item.shownAt) : settleShown(shown, item.shownAt, shownOutcome(result.success, outcomes.map(({ outcome }) => outcome)))
-      await input.onSteps?.(shown)
+      if (shownAt !== undefined) {
+        shown = coaching ? withdrawShown(shown, shownAt) : settleShown(shown, shownAt, shownOutcome(result.success, outcomes.map(({ outcome }) => outcome)))
+        await input.onSteps?.(shown)
+      }
       if (!coaching) {
         await input.onStepResult?.(result)
         steps.push({ action: item.call.name, cue: cues.get(item.call) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
@@ -803,15 +826,21 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
     seen.clear()
     if (!canRunBatchInParallel(work, named)) {
       for (const call of work) {
-        const item = await admit(call, beforeWork)
-        if (await record(item, await perform(item, steps.map(({ result }) => result)), response)) return true
+        const item = await admit(call)
+        if (await record(item, await perform(item, steps.map(({ result }) => result), beforeWork), response)) return true
       }
       return false
     }
-    const admitted: AdmittedCall[] = []
-    for (const call of work) admitted.push(await admit(call, beforeWork))
+    const admitted: PlannedCall[] = []
+    for (const call of work) admitted.push(await admit(call))
     const previousResults = steps.map(({ result }) => result)
-    const ran = await Promise.all(admitted.map(async (item) => ({ item, run: await perform(item, previousResults) })))
+    let predecessor: Promise<void> | undefined
+    const ran = await Promise.all(admitted.map(async (item) => {
+      const after = predecessor
+      const { promise: dispatched, resolve: release } = Promise.withResolvers<void>()
+      predecessor = after === undefined ? dispatched : after.then(() => dispatched)
+      return { item, run: await perform(item, previousResults, beforeWork, { after, release }) }
+    }))
     let cutOff = false
     for (const { item, run } of ran) cutOff = (await record(item, run, response)) || cutOff
     return cutOff
@@ -974,13 +1003,14 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       }
       const batch: ChatMessage = { role: "assistant", content: null, toolCalls: work }
       conversation.push(batch)
-      cutOff = await runTools(work, taken, async (call, label) => {
-        if (!canAcknowledge || steps.length > 0) return
+      const earlierSteps = steps.length
+      cutOff = await runTools(work, taken, (call, label) => {
+        if (!canAcknowledge || earlierSteps > 0) return
         canAcknowledge = false
         const spokenCue = (written: string) => {
           const { declared, text } = declaredOf(written)
           const draft = draftOf(text, work.length, offeredNames, false, declared, input.hostNotes)
-          return spokenFrom("CueField", draft, work.length, steps.length, declared) ? withoutWrittenCalls(text.trim()) : undefined
+          return spokenFrom("CueField", draft, work.length, earlierSteps, declared) ? withoutWrittenCalls(text.trim()) : undefined
         }
         const own = cueByCall.get(call)
         const modelCue = own === undefined ? undefined : spokenCue(own)
@@ -988,7 +1018,12 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
           supplied: own !== undefined, accompanyingText: answered.text.trim() !== "",
           invalidCue: writtenCues.some((written) => written !== undefined && spokenCue(written) === undefined),
         }) ? `I'll ${actionIntent(isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name, label)}.` : undefined)
-        if (cue !== undefined && cueDelivered("Cue", work.length, steps.length, (await input.onPlanningAcknowledgment?.(cue)) === true)) batch.content = cue
+        if (cue === undefined) return
+        const delivered = input.onPlanningAcknowledgment?.(cue)
+        const confirm = (accepted: boolean | void) => {
+          if (cueDelivered("Cue", work.length, earlierSteps, accepted === true)) batch.content = cue
+        }
+        return typeof delivered === "boolean" || delivered === undefined ? confirm(delivered) : delivered.then(confirm)
       })
       if (typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content) })
     }
