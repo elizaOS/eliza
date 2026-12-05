@@ -29,9 +29,10 @@ staging only: never of a boot, a signature or a device qualification.
 
 ### A descriptor names a valid launcher, at most 32 unique first-boot grants, only reviewed privileged permissions, and distinct companions
 
-The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`
-and `android.permission.INSTALL_SELF_UPDATES`. A descriptor's privileged list names
-only these, its first-boot grants name neither, and neither list names a permission
+The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`,
+`android.permission.INSTALL_SELF_UPDATES` and `android.permission.WRITE_SECURE_SETTINGS`.
+A descriptor's privileged list names
+only these, its first-boot grants name none of them, and neither list names a permission
 twice. Companions
 have distinct module and package names, none of them the launcher's, and each pins
 a valid digest. An absent list is empty and the shell refuses an explicit empty list.
@@ -44,7 +45,7 @@ type Partition = ProductPartition | SystemPartition
 type CompanionDescriptor = { moduleName: str, packageName: str, apkSha256: Digest }
 type LauncherDescriptor = { schemaVersion: int, brandValid: bool, moduleNameValid: bool, moduleName: str, packageName: str, apkSha256: Digest, certificate: Digest,
   defaultPermissions: List[str], privilegedPermissions: List[str], partition: Partition, companions: List[CompanionDescriptor] }
-pure val reviewedPrivilegedPermissions = Set("android.permission.READ_PRIVILEGED_PHONE_STATE", "android.permission.INSTALL_SELF_UPDATES")
+pure val reviewedPrivilegedPermissions = Set("android.permission.READ_PRIVILEGED_PHONE_STATE", "android.permission.INSTALL_SELF_UPDATES", "android.permission.WRITE_SECURE_SETTINGS")
 pure def distinctNames(names: List[str]): bool = names.every(x => names.select(y => y == x).length() == 1)
 pure def companionsDistinct(d: LauncherDescriptor): bool = {
   val modules = d.companions.listMap(x => x.moduleName)
@@ -101,7 +102,7 @@ type NativeInstall = MakeRules | SoongRules | SoongDeferred
 type NativeRequest = NoNatives | NativeFor({ abi: R::Abi, install: NativeInstall })
 type ImageTarget = { soongOnly: bool, soongPatchAdmitted: bool }
 type StagingRefusal = DescriptorInvalid | SelfSelectedOutsideDevelopment | LauncherDigestMismatch | NotTheLauncherPackage | BuildNotAllowed | SignerNotTheDescriptors
-  | PermissionUndeclared | CompanionRefused | RuntimeNativesNotStaged | NoNativesForAbi | RuntimeMissingForAbi | NativeEntryInvalid | MakeRulesOnSoongOnlyTarget
+  | PermissionUndeclared | PrivilegedRequestUnlisted | CompanionRefused | RuntimeNativesNotStaged | NoNativesForAbi | RuntimeMissingForAbi | NativeEntryInvalid | MakeRulesOnSoongOnlyTarget
   | SoongPatchNotAdmitted
 type StagingAdmission = StagingAdmitted | StagingRefused({ reason: StagingRefusal })
 pure def carriesRuntime(a: ApkObservation): bool = a.natives.some(n => n.name == R::nodeLibraryName)
@@ -123,7 +124,8 @@ pure def requestAdmission(nativeRequest: NativeRequest, a: ApkObservation, targe
 
 The checks run in this order: the descriptor, a self-selected descriptor
 outside development, the launcher's digest, its package and home activity,
-its build, its signer, the permissions it declares, the companions, and
+its build, its signer, the permissions it declares, the reviewed privileged
+permissions a privileged launcher requests, the companions, and
 last the natives. The native checks run in this order too: no native entry
 for the ABI, the Node runtime missing for the ABI, an invalid entry, `make`
 rules on a Soong-only target, and last the patch not admitted. A call that
@@ -143,9 +145,12 @@ pure def stagingAdmission(call: StagingCall): StagingAdmission = {
   else if (not(buildAllowed(a.buildType, call.stagingMode))) StagingRefused({ reason: BuildNotAllowed })
   else if (not(signedBy(a.signer, d.certificate))) StagingRefused({ reason: SignerNotTheDescriptors })
   else if (not(d.defaultPermissions.concat(d.privilegedPermissions).every(x => a.declaredPermissions.includes(x)))) StagingRefused({ reason: PermissionUndeclared })
+  else if (not(allowListCoversRequests(d, a))) StagingRefused({ reason: PrivilegedRequestUnlisted })
   else if (not(companionsAdmitted(d, call.companions, call.stagingMode))) StagingRefused({ reason: CompanionRefused })
   else requestAdmission(call.nativeRequest, a, call.target)
 }
+pure def allowListCoversRequests(d: LauncherDescriptor, a: ApkObservation): bool =
+  d.privilegedPermissions.length() == 0 or a.declaredPermissions.every(x => reviewedPrivilegedPermissions.contains(x) implies d.privilegedPermissions.includes(x))
 pure def stagesRuntime(nativeRequest: NativeRequest, a: ApkObservation): bool = match nativeRequest {
   | NativeFor(n) => nativesFor(a, n.abi).some(x => x.name == R::nodeLibraryName) and nativesFor(a, n.abi).every(x => x.check == EntryValid)
   | NoNatives => false
@@ -171,7 +176,8 @@ pure val callValues = {
     { ...plain, descriptor: { ...descriptor, defaultPermissions: List("android.permission.INSTALL_SELF_UPDATES"), privilegedPermissions: List("android.permission.READ_PRIVILEGED_PHONE_STATE") } },
     { ...withCompanion, companions: List({ moduleName: "Updater", apk: { ...companion, home: true } }) },
     { ...privileged, nativeRequest: NoNatives }, { ...privileged, nativeRequest: NativeFor({ abi: R::X86_64, install: MakeRules }) }, { ...privileged, nativeRequest: NativeFor({ abi: R::Arm64, install: SoongRules }) },
-    { ...privileged, nativeRequest: NativeFor({ abi: R::X86_64, install: SoongRules }) }, { ...privileged, target: { soongOnly: true, soongPatchAdmitted: false } }).foldl(Set(), (acc, x) => acc.union(Set(x)))
+    { ...privileged, nativeRequest: NativeFor({ abi: R::X86_64, install: SoongRules }) }, { ...privileged, target: { soongOnly: true, soongPatchAdmitted: false } },
+    { ...privileged, apk: { ...launcher, natives: runtimeLibraries, declaredPermissions: launcher.declaredPermissions.append("android.permission.WRITE_SECURE_SETTINGS") } }).foldl(Set(), (acc, x) => acc.union(Set(x)))
 }
 pure def lawAdmittedLauncherIsTheDescriptors(call: StagingCall): bool = stagingAdmission(call) == StagingAdmitted implies
   (digestsMatch(call.apk.sha256, call.descriptor.apkSha256) and isDigest(call.descriptor.certificate) and call.apk.signer == OneSigner({ certificate: call.descriptor.certificate }))
@@ -179,6 +185,19 @@ pure def lawProductionTakesOnlyReviewedReleaseBuilds(call: StagingCall): bool = 
   (call.source == ReviewedDescriptor and call.apk.buildType == ReleaseBuild and call.companions.every(x => x.apk.buildType == ReleaseBuild))
 pure def lawRuntimeApkStagesItsNatives(call: StagingCall): bool = (stagingAdmission(call) == StagingAdmitted and carriesRuntime(call.apk)) implies stagesRuntime(call.nativeRequest, call.apk)
 pure def lawSoongOnlyTargetNeverUsesMakeRules(call: StagingCall): bool = (stagingAdmission(call) == StagingAdmitted and call.target.soongOnly) implies not(usesMakeRules(call.nativeRequest))
+```
+
+### A privileged launcher's allow-list covers every reviewed privileged permission its APK requests
+
+Android refuses to boot a product that enforces privileged allow-lists when
+a priv-app requests a privileged permission its allow-list does not name, so
+a privileged launcher that requests a reviewed one is staged only with it
+allow-listed. A nonprivileged launcher is never granted one, and may request any.
+
+```quint
+pure def lawAPrivilegedLauncherIsAllowedEveryReviewedPrivilegeItRequests(call: StagingCall): bool =
+  (stagingAdmission(call) == StagingAdmitted and appDirectory(call.descriptor) == PrivApp)
+    implies call.apk.declaredPermissions.every(x => reviewedPrivilegedPermissions.contains(x) implies call.descriptor.privilegedPermissions.includes(x))
 ```
 
 ### The overlay grants only declared permissions, and places the launcher in priv-app with its allow-list and the agent socket policy only when it names privileged permissions
@@ -221,7 +240,12 @@ pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool 
 The call renders its private overlay (`P::create`, `P::write`) only after
 admission and publishes it by `P::rename`. While waiting to publish, the
 overlay is complete and the publication receipt is pending. An existing
-output makes the rename fail and stays untouched. A failed write
+output makes the call refuse publication and stays untouched. Calls through
+the rule-backed stager reserve the destination exclusively across the last
+existence check and the rename. The model's publication guarantee assumes
+all writers to that destination honor the reservation. An independent
+filesystem writer can still create an empty directory between the check
+and the rename. A failed write
 (`WriteFailed`) or rename (`OutputNotPublished`) ends the call like a
 refusal. After a write attempt, cleanup tries to remove the private
 overlay and the caller gets the publication receipt.
@@ -294,7 +318,8 @@ pure def sometimesTamperedOverlayNotConverted(s: LauncherStaging): bool = s.conv
 ### The staging evidence names the staged APK and mode and nothing beyond staging
 
 A published overlay's evidence names its APK digest, staging mode and Soong
-conversion, and the shell records it beside the overlay (`launcher.json`). An
+conversion. The shell puts `launcher.json` in the private overlay before
+publishing the directory, so the evidence appears with the overlay. An
 admission-only call that was admitted is evidence that the call was checked;
 every other call that was not published is evidence that nothing was staged. It has no boot, signing or qualification variant: those are
 other specs' evidence.

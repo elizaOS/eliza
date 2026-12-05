@@ -41,7 +41,10 @@ profile pinned for the descriptor, a physical device's lock for a Pixel and
 a virtual one for Cuttlefish, over the checkout that holds the output, and
 must have admitted this brand token, the profile's lock target and the build
 purpose; the source lock refuses a brand mismatch and a development-only
-lock for production.
+lock for production. A Pixel product named `<brand>_stallion` or
+`<brand>_stallion_phone` uses the same `stallion` source target. The
+product name is kept in its makefile and lunch choices. Other suffixes
+and the brand parsed from the name keep their original values.
 
 ```quint
 import apk.* from "./apk"
@@ -62,6 +65,12 @@ pure def isPixel(d: ProductDescriptor): bool = { val device = d.device
   match device { | PixelProfile(p) => true | CuttlefishProfile(c) => false } }
 pure def pinnedSourceProfile(d: ProductDescriptor): str = if (isPixel(d)) "pixel10a" else "cuttlefish"
 pure def lockTarget(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "cf_x86_64_phone"
+pure def sourceProduct(d: ProductDescriptor, name: V::ProductName): V::ProductName =
+  if (isPixel(d) and name.target == "stallion_phone") { ...name, target: lockTarget(d) } else name
+pure def lawOnlyThePixelPhoneNameChangesItsSourceTarget(d: ProductDescriptor, name: V::ProductName): bool =
+  sourceProduct(d, name).brand == name.brand and
+  (if (isPixel(d) and name.target == "stallion_phone") sourceProduct(d, name).target == "stallion"
+   else sourceProduct(d, name) == name)
 pure def deviceName(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "vsoc_x86_64_only"
 pure def refuseWhen(found: bool, problem: CompositionProblem): Set[CompositionProblem] = if (found) Set(problem) else Set()
 pure def sourceAdmits(c: CompositionCall): bool = c.source.verdict == V::Match and c.outputInCheckout and
@@ -107,8 +116,9 @@ pure def lawPixelLauncherIsTheStagedOneOffSystem(c: CompositionCall): bool = (co
 The outputs are `AndroidProducts.mk`, `<product>.mk`, `stallion/` (Pixel
 only; Cuttlefish inherits the stock device tree), `brand/`,
 `physical-product.json`, and `system-updater/` and `first-run/` when the
-descriptor includes them. Each is written once; one that exists refuses the
-whole composition before anything is written.
+descriptor includes them. If an output exists at preflight, the shell
+refuses the composition before writing. Each publication also requires a
+vacant destination so it cannot replace an output created during the run.
 
 ```quint
 type CompositionOutput = ProductList | ProductMakefile | DeviceTemplates | BrandAssets | CompositionRecord | SystemUpdaterSources | FirstRunSources
@@ -189,6 +199,11 @@ pure def lawPlaceholderNeverReachesProduction(c: CompositionCall): bool = (c.pur
 
 ### A composition is admitted only when no check above refuses it, and a refusal names every problem
 
+When the inputs can be read and the staged launcher is eligible for the
+requested build purpose, the refusal lists every failed composition check.
+An unreadable input or an ineligible staging record is reported at the
+point the shell finds it.
+
 ```quint
 type CompositionCall = { descriptor: ProductDescriptor, purpose: V::BuildPurpose, brandToken: str, source: V::SourceVerdict, launcher: St::LauncherDescriptor,
   existing: List[CompositionOutput], settings: BuildSettings, bootArchive: BootArchive, clockLines: int, updater: UpdaterSource, outputInCheckout: bool }
@@ -258,9 +273,10 @@ pure def lawRecordIsNeverBootEvidence(descriptorDigest: Digest, artifacts: List[
 
 ### The shared updater is staged only from its reviewed sources, with updates disabled
 
-The shell hashes each updater source against the reviewed inventory and
-reads `os_update_enabled` from its configuration: `ChangedUpdater` when a
-hash differs, `EnabledUpdater` when the source enables updates.
+The shell reads `os_update_enabled` from the source configuration and
+hashes the sorted inventory of source paths and file digests against the
+package's reviewed digest. A configuration that enables updates is
+`EnabledUpdater`. A different inventory is `ChangedUpdater`.
 
 ```quint
 type UpdaterSource = ReviewedDisabledUpdater | ChangedUpdater | EnabledUpdater
@@ -290,6 +306,8 @@ pure val acmeEnrollment: Enrollment = { manifestUrl: { scheme: "https", host: "u
 pure val eValues = Set(acmeEnrollment, { ...acmeEnrollment, manifestUrl: { scheme: "http", host: "updates.acme.test" } }, { ...acmeEnrollment, hosts: List() },
   { ...acmeEnrollment, hosts: List("cdn.acme.test") }, { ...acmeEnrollment, device: "vsoc_x86_64_only" }, { ...acmeEnrollment, otaCertificate: Sha256({ hex: "o2" }) })
 pure val dValues = Set(acmePixel, acmeCuttlefish)
+pure val nameValues = V::productValues.union(Set({ brand: "acme", target: "stallion_phone" },
+  { brand: "other", target: "stallion_phone" }, { brand: "acme", target: "stallion_phone_phone" }))
 pure val channelCertificateValues = Set(Sha256({ hex: "o1" }), NotADigest)
 pure val certificateReadValues = Set(Sha256({ hex: "o1" }), Sha256({ hex: "o2" }))
 pure def lawEnrollmentTrustsOnlyTheChannel(e: Enrollment, d: ProductDescriptor, channelCertificate: Digest, certificateRead: Digest): bool =

@@ -1,5 +1,6 @@
 // spec/cloud/identity/accounts.md, "Story: Get one account on first sign-in"; spec/cloud/identity/accounts.md, "Story: Read my account"; spec/cloud/identity/accounts.md, "Story: Attribute a referral without paying for it"
-import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountEffect, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
+import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { fundsRows } from "../billing/funds.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { json, jsonBody, owner, type Route, type RouteContext } from "../http/routes.vibe"
@@ -22,7 +23,7 @@ export interface LinkedIdentity extends Identity {
 
 export type AccountFailure = StoreFailure | RowCorrupt | RowConflict | Rejected | Refused
 
-const accountRows = outputRows<Account, Event, AccountEffect[], Rejected, NotAState>("accounts", { initial, decodeState, apply })
+const accountRows = outputRows<Account, Event, AccountStepped, Rejected, NotAState>("accounts", { initial, decodeState, apply })
 
 const providers = { EmailSignIn: "email", PhoneSignIn: "sms", GoogleSignIn: "google" } as const satisfies Record<Identity["method"], string>
 const statusOfColumn: Readonly<Record<string, AccountStatus>> = { active: "Active", deleting: "Deleting", erased: "Erased" }
@@ -68,7 +69,9 @@ effect function insertIdentity(tx: Tx, userId: string, identity: Identity): void
   try tx.query("INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ($1, $2, $3)", [providers[identity.method], identity.subject, userId])
 }
 
-export effect function stepAccount(tx: Tx, userId: string, event: Event, now: number, columns: Columns = {}): ReferralApplied!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
+type AccountStepped = Proven<ReferralApplied, "cloud__identity__accounts", Event>
+
+export effect function stepAccount(tx: Tx, userId: string, event: Event, now: number, columns: Columns = {}): AccountStepped!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
   const opened: Columns = event.type === "openAccount" ? { organization_id: event.organizationId, created_at: now } : {}
   return (try stepRow(tx, accountRows, userId, event, (state) => ({ status: columnOfStatus[state.status], updated_at: now, ...opened, ...columns }))).out
 }
@@ -157,7 +160,10 @@ effect function applyReferralCode(tx: Tx, userId: string, given: string, now: nu
   if (decision.tag === "SameCodeAgain") return
   const applied = try stepAccount(tx, userId, { type: "applyReferral", code, codeOwner }, now)
   try tx.query("INSERT INTO referral_uses (user_id, code, referrer_user_id, created_at) VALUES ($1, $2, $3, $4)", [userId, code, holder, now])
-  for (const counted of applied.out) try stepAccount(tx, counted.referrerUserId, { type: "countReferral" }, now)
+  for (const counted of applied.out) {
+    try stepAccount(tx, counted.referrerUserId, { type: "countReferral" }, now)
+    fileReceipt("cloud__identity__accounts", counted.tag, applied)
+  }
 }
 
 effect function caller(context: RouteContext): { readonly userId: string; readonly organizationId: string }!Refused {

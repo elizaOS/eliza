@@ -24,8 +24,11 @@
   "include": [
     "vibestack/alchemy.ts",
     "vibestack/spec.ts",
+    "vibestack/gen-fast.ts",
     "vibestack/formal.ts",
     "vibestack/simulator.ts",
+    "vibestack/lsc-worker.ts",
+    "vibestack/conform-worker.ts",
     "vibestack/skill-links.ts",
     "vibestack/testing/index.ts",
     "vibestack/testing/vitest.ts",

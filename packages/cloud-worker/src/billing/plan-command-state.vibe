@@ -1,7 +1,7 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
 import { apply, attachmentReceipt, commandStatus, elapse, initial, parseState, type Command, type Event } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.ts"
-import type { Sender } from "../../gen/_machine.ts"
+import { fileReceipt, type Sender } from "../../gen/_machine.ts"
 import { StripePlanBinding, StripeScheduleBinding, StripeScheduleOrigin, type StripeUpgradeOrigin, type StripeUpgradeTerms } from "../providers/stripe.vibe"
 import { recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { toText, type Tx } from "../store/connection.vibe"
@@ -142,6 +142,7 @@ export effect function stepPlanCommand(tx: Tx, organizationId: string, command: 
         return _exhaustive
       }
     }
+    fileReceipt("cloud__billing__subscriptionCommands", action.tag, stepped)
   }
   return stepped
 }

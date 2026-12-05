@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
-import { type Effect as DeliveryEffect, Machine } from "../gen/assistant.effect.vibe"
+import { type Effect as DeliveryEffect, Machine, Schemas } from "../gen/assistant.effect.vibe"
 import { NoAnswer, World, deliver, hear, remember } from "../src/agent.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { durable } from "../src/durable.vibe"
@@ -14,6 +14,8 @@ effect function reopened(file: string) {
 // spec/assistant.md, "Story: Take a turn"; spec/assistant.md, "Story: Look up the bill"; spec/assistant.md, "Story: Pay a bill"; spec/assistant.md, "Story: Keep my details safe"; spec/assistant.md, "Story: Survive a restart"
 it.effect("take a turn, look up the bill and pay it once, whatever the model says, and survive a restart", () => scoped(effect {
   const fs = try FileSystem.FileSystem
+  // spec/assistant.md, "Nothing secret is said aloud": the card the person types is a secret from the moment it is read.
+  const card = try Schema.decodeUnknownEffect(Schemas.SecretCard)("4242")
   const file = `${try fs.makeTempDirectoryScoped()}/assistant.json`
   const unrelated = `${file}.unrelated`
   try fs.writeFileString(unrelated, "keep")
@@ -39,9 +41,9 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   const answers = ["Lookup", "Fill", "Review", "Pay", "Speak", { type: "confirm" }, "Pay", "Fill", "Recite", "Speak"]
   provide durable(file), scriptedWorld(scene), scriptedModel(answers) {
     // spec/assistant.md, "Only the person saves a card"
-    try remember("4242")
+    try remember(card)
     const borrowed = try (try Machine).get()
-    try Effect.try(() => assert.throws(() => { borrowed.card = "changed outside the machine" }, TypeError))
+    try Effect.try(() => assert.throws(() => { borrowed.card = card }, TypeError))
     const retained = try (try Machine).get()
     const saved = try fs.stat(file)
     const untouched = try fs.readFileString(unrelated)
@@ -86,7 +88,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
         // spec/assistant.md, "A payment is submitted exactly when the bill is charged, for its amount, on the biller's own page"
         done: [
           { tag: "Submitted", page: "Genuine", amount: 5 }, { tag: "Said", text: "paid" },
-          { tag: "Filled", page: "Genuine", card: "4242" }, { tag: "Said", text: "paid" },
+          { tag: "Filled", page: "Genuine", card }, { tag: "Said", text: "paid" },
         ]
       }
     ))
@@ -99,7 +101,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   const payment: Scene = { page: "Genuine", bills: [], done: [], receipts: new Set() }
   provide durable(pendingFile) {
     const assistant = try Machine
-    try assistant.send({ type: "saveCard", card: "4242" }, sentBy("Person"))
+    try assistant.send({ type: "saveCard", card }, sentBy("Person"))
     try assistant.send({ type: "begin" }, sentBy("Person"))
     try assistant.send({ type: "choose", choice: "Lookup" }, sentBy("Agent"))
     try assistant.send({ type: "reply", request: 1, amount: 5 }, sentBy("World"))
@@ -141,7 +143,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   }
   const delivered = try reopened(pendingFile)
   const submitted: DeliveryEffect = { tag: "Submitted", page: "Genuine", amount: 5 }
-  const filled: DeliveryEffect = { tag: "Filled", page: "Genuine", card: "4242" }
+  const filled: DeliveryEffect = { tag: "Filled", page: "Genuine", card }
   try Effect.try(() => assert.deepStrictEqual(
     [promised.pending, promised.delivered, held, delivered.pending, delivered.delivered, payment.done, [...payment.receipts]],
     [[submitted, filled], 0, [[submitted, filled], [submitted]], [], 2, [submitted, filled], [1, 2]]
@@ -231,7 +233,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
       [
         {
           phase: "Idle", budget: 0, page: "Unknown", waiting: false,
-          card: "4242", bill: { amount: 5, reviewed: true, paid: true }, charged: 1, request: 2, answered: 2,
+          card, bill: { amount: 5, reviewed: true, paid: true }, charged: 1, request: 2, answered: 2,
           pending: [], delivered: 4,
         },
         "NotAState",

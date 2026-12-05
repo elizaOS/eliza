@@ -470,8 +470,14 @@ A screen press (`screen_press {label}`) presses, and a screen fill
 (`screen_fill {label, value}`) types into, one control of the view in front
 of the owner's phone, named by its accessible label as the message's
 [screen description](../conversation/turnContext.md) lists it. Both need
-`screen.control.v1`. The label is 1 to 120 characters and the value at most
-4,000, neither holding a control character other than a fill's line breaks.
+`screen.control.v1`. The agent may name a control by its screen-description
+line, role then quoted label (`tab "Voicemail"`), which names that quoted
+label among the controls of that role only. When the whole supplied text
+is itself a listed label, it is matched as that literal label. A line
+whose role is absent from the screen is also matched as plain text.
+A label, quoted or not, is 1 to
+120 characters and the value at most 4,000, neither holding a control
+character other than a fill's line breaks.
 A label names a control by matching exactly; else alone when letter case is
 ignored; else as the only label it begins. A label that names no control,
 or several, changes nothing: the agent is told which labels come closest
@@ -479,14 +485,45 @@ and proposes nothing, and a phone whose screen has changed since reports
 that it never dispatched. The agent proposes one only for a control the
 description of the owner's own message lists, so nothing unseen is pressed,
 and prefers an operation of the control's own app (a call, a text, a
-calendar event) when one is offered.
+calendar event) when one is offered. Asked to tap, press, open, show,
+select or switch to a control the description lists, a tab included, the
+agent proposes pressing it, even when no other operation does that work,
+since a press does only what that control does on the phone, such as
+opening an editor or going back; whether the press waits for review is
+decided below.
 
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
-or deletes) runs only after the owner approves a review card that names it;
-every other press or fill of a control on screen is bound to the owner's
-message and runs at once. A control inside a review or approval card, the
+or deletes) runs only after the owner approves a review card that names it,
+and the agent's proposal to press it is what puts that card before them;
+every other press or fill of a control on screen runs at once only for a
+whole affirmative instruction that names the same control, using its
+screen label, a known phrase for that view ("zoom to 2x" for Camera's
+"Zoom 2x"), or, on a screen described in full, words that start its label
+and no other listed control's up to a word boundary ("tap Choose date" for
+"Choose date: December"). The name may follow a leading the, my or this
+("show my voicemail"), and is heard both with and without it, so a label
+that begins with that word is named whole ("tap This event only"). Words
+that are a listed label name that control, and only when they are no other
+control's label; words that are none name a control as above. On a screen
+described in full the name may also end in a word for the control's own
+role, such as tab, button or switch, or give a whole label without its
+closing s, as long as it names no other listed control ("tap the timer tab"
+for the tab "Timers", "tap the new note button" for "New note").
+A direct fill also names the
+same field and gives the exact value to write. In an Inbox draft showing
+both editable Subject and Message fields, "edit the email title to be"
+and "draft email text" name Subject and Message respectively, with their
+quoted value copied exactly. An affirmative request to rewrite that email
+draft more professionally can propose replacement text for Message only
+while its current text is visible, nonempty and uncut. The owner reviews
+the replacement before it can go in. A description, quotation or negated
+instruction results in no proposal. An affirmative press whose
+control cannot be matched to the owner's words waits for review. Calls,
+texts, emails and chat messages go only through their own operations: the
+agent refuses a generic press of a Call or Send control for those apps,
+even if the phone described the control. A control inside a review or approval card, the
 assistant's own chat, a password or other secret field and a withheld
 screen are never described, so never named, and the phone refuses them
 whatever label arrives. A fill never submits: sending what was typed is a
@@ -496,6 +533,7 @@ press of its own.
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
 type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
 type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
+type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
 pure val screenLabelUnits = 120
 pure val screenValueUnits = 4000
 pure val exactValues = Set(0, 1, 2)
@@ -510,6 +548,10 @@ pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: b
   if (found != OneControlMatches or not(usable)) ControlNotRun
   else if (consequence == NoConsequence or reviewed) ControlRunsNow
   else ControlNeedsReview
+pure def screenRequestRun(request: ScreenRequest, control: ScreenRun): ScreenRun =
+  if (request == ScreenNotAsked or request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  else if (request == ScreenExplicit and control == ControlRunsNow) ControlRunsNow
+  else ControlNeedsReview
 pure def lawAnExactLabelWins(sameLetters: int, beginnings: int): bool = labelMatch(1, sameLetters, beginnings) == OneControlMatches
 pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool): bool =
   screenRun(SeveralControlsMatch, consequence, usable, reviewed) == ControlNotRun
@@ -517,6 +559,10 @@ pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence
   screenRun(found, consequence, usable, false) == ControlRunsNow implies consequence == NoConsequence
 pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool): bool =
   screenRun(found, consequence, false, reviewed) == ControlNotRun
+pure def lawOnlyAnExplicitAvailableScreenRequestRunsNow(request: ScreenRequest, control: ScreenRun): bool =
+  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and control == ControlRunsNow)
+pure def lawAnUnaskedOrDedicatedScreenRequestIsNeverProposed(control: ScreenRun): bool =
+  screenRequestRun(ScreenNotAsked, control) == ControlNotRun and screenRequestRun(ScreenDedicated, control) == ControlNotRun
 ```
 
 ### A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back
@@ -533,10 +579,10 @@ owner's own message asked for runs without a review.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
-phone kept, or the text size it applied. Android keeps an alarm audible, so a
-muted alarm may read back its lowest level and not zero, and the result says
-that level. The agent's reply to the message never says the change is made:
-the phone makes it after the reply, and a later message learns the readback.
+phone kept, or the text size it applied. A mute attempt may leave the
+stream's volume and mute state unchanged. The agent says it is trying to
+mute the stream, and a later readback gives the actual level and whether
+the stream is muted. The phone makes the change after the reply.
 
 What the phone reads of itself as a message is sent (battery level and
 charging, the three volumes, the appearance, the text size, and the account
@@ -618,7 +664,10 @@ voicemail, open contact, latest SMS sender, recent Messages conversations or rec
 applied result answers the message that asked for it. So does the search
 for the event the owner asked to change on the phone's calendar
 (`calendar_edit_local`): its result says that the event's form opened with
-the change, that no event matched, or that several did. The calendar range
+the change, that no event matched, or that several did. So does opening
+Calendar's new-event form (`calendar_create_local`): its result says that
+the form opened, or that another unsaved event held Calendar, so the owner
+hears which before anything else. The calendar range
 read completes only as the standalone agenda read of the owner's message
 or a proposal with no binding. No edit, send or presentation does, and
 neither does any read a workflow bound, which answers its workflow.
@@ -626,7 +675,7 @@ neither does any read a workflow bound, which answers its workflow.
 ```quint
 pure def completableRead(t: OperationType, binding: ReadBinding): bool =
   binding != WorkflowBinding and (
-    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
+    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarCreateLocal or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
     or t == CalendarReadSelected or t == CalendarReadNext or t == ReminderReadSelected or t == MapsReadSelected
     or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
     or t == MessagesReadRecent or t == CallsReadRecent)

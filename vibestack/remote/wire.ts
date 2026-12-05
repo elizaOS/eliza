@@ -2,9 +2,12 @@
 // line, client to box (ToBox) and box to client (FromBox). A run is a job on
 // the box that outlives any one ssh link and any one client: every run frame
 // carries a per-direction number `n`, the box keeps its frames in the job's
-// journal, and a new link resumes with `hello` and `ack` (Link). A link's end,
-// or `detach`, only leaves the job; `bye` ends it. Shared by client.ts and box.ts.
+// journal, and a new link resumes with `hello` and `ack` (Link). Several
+// clients may follow one job, each from its own place in the journal. A link's
+// end, or `detach`, only leaves the job; `bye` ends it for a client that has
+// its exit, and stops a job no other client follows. Shared by client.ts and box.ts.
 import { StringDecoder } from "node:string_decoder";
+import type { BoxFacts } from "./adopt.ts";
 import type { Lifetime, StayedOnBy } from "./job.ts";
 import type { PackRemote } from "./packs.ts";
 import type { Requirements } from "./project.ts";
@@ -32,8 +35,8 @@ export interface RunRequest {
   /** Command directory relative to the worktree ("" for the root). */
   readonly cwd: string;
   readonly origin: string | null;
-  /** Used for the box's one seeding fetch from origin; never stored. */
-  readonly originToken: string | null;
+  /** The newest commit of the laptop's history that origin has, as far as the laptop knows: a box that lacks it fetches origin itself. */
+  readonly upstream: Sha | null;
   readonly state: Sha;
   /** The tree of `state`: the files themselves, whatever HEAD they sit on. */
   readonly tree: Sha;
@@ -72,10 +75,14 @@ export interface RunRecord {
   readonly peakBytes: number;
   /** The run's cgroup memory.peak, page cache included; 0 when the run had no scope. */
   readonly cgroupPeakBytes: number;
+  /** Processes of the run the kernel killed at its memory limit, whatever ended the run. */
+  readonly oomKills: number;
   readonly boxMemoryBytes: number;
   readonly endedAt: string;
   /** What the depot's spec pool did for a run that started its command. */
   readonly warm?: WarmReport;
+  /** What the box holds after a run that started its command: what an image saved from it now would carry. */
+  readonly facts?: BoxFacts;
 }
 
 export type ToBox =
@@ -85,6 +92,8 @@ export type ToBox =
   | { readonly t: "signal"; readonly name: "SIGINT" | "SIGTERM" }
   | { readonly t: "stdin"; readonly data: string }
   | { readonly t: "stdin-end" }
+  /** The answer to `ask-token`: a token the box may fetch origin with for this job, never stored; null when this machine has none. */
+  | { readonly t: "token"; readonly token: string | null }
   /** The client is leaving; the job goes on by its Lifetime. */
   | { readonly t: "detach" }
   /** The client is done with the run: stop whatever still runs, forget the job. */
@@ -95,18 +104,22 @@ export type JobPhase = "preparing" | "running" | "finished";
 /** Unnumbered, never replayed: opens a link, acknowledges frames, and says whose job it carries. */
 export type Link =
   /**
-   * First line of every link: the last box frame the client handled. `client` names the client process,
-   * so a new one takes the job over; `tail` limits a replay to the newest output lines.
+   * First line of every link: the last box frame the client handled. `client` names the client process:
+   * its newer link retires its older one, and other clients follow the job beside it. `tail` limits what
+   * a client that joins another's job is shown of the output written before it came, to the newest lines.
    */
   | { readonly t: "hello"; readonly seen: number; readonly client: string; readonly tail?: number }
-  /** Client: the last box frame it handled. Box: the last client frame it applied, and its run. */
+  /** Client: the last box frame it handled. Box: the last frame of this client it applied, and its run. */
   | { readonly t: "ack"; readonly n: number; readonly run?: string }
-  /** Box: this link joined a job another client started; its frames are this job's. */
-  | { readonly t: "attached"; readonly run: string; readonly startedAt: number; readonly phase: JobPhase }
-  /** Box: another client took this job over; this one leaves it running. */
-  | { readonly t: "taken" }
-  /** Box: no job by that id. `restarted`: the box restarted under it. */
-  | { readonly t: "gone"; readonly why: "unknown" | "restarted" };
+  /** Box: this link joined a job another client started; its frames are this job's. `trimmed`: older output was left out. */
+  | { readonly t: "attached"; readonly run: string; readonly startedAt: number; readonly phase: JobPhase; readonly trimmed: boolean }
+  /** Box: this client's cancel only took it off the job, which `followers` other clients still follow. */
+  | { readonly t: "left"; readonly followers: number }
+  /** Box: this machine is shutting down under a connection that outlived it (`detail`); it ran nothing for this link. */
+  | { readonly t: "down"; readonly detail: string }
+  /** Box: no job by that id. `restarted`: the box restarted under it. `stopped`: the box stopped and forgot it, and `detail` says why. */
+  | { readonly t: "gone"; readonly why: "unknown" | "restarted" }
+  | { readonly t: "gone"; readonly why: "stopped"; readonly detail: string };
 
 export interface Numbered<F> { readonly n: number; readonly frame: F }
 
@@ -119,6 +132,8 @@ export type Phase = "seeding" | "worktree" | "setup" | "provision" | "start" | "
 
 export type FromBox =
   | { readonly t: "need"; readonly state: Sha; readonly repo: string }
+  /** The box is about to fetch from origin and asks for a token to do it with. */
+  | { readonly t: "ask-token" }
   | { readonly t: "phase"; readonly phase: Phase; readonly detail: string }
   | { readonly t: "out" | "err"; readonly data: string }
   | { readonly t: "port"; readonly port: number; readonly open: boolean }
@@ -159,12 +174,19 @@ function numbered<F>(line: string, decode: (frame: Record<string, unknown>) => F
       if (isSeq(frame.n) && (frame.run === undefined || typeof frame.run === "string")) return frame.run === undefined ? { t: "ack", n: frame.n } : { t: "ack", n: frame.n, run: frame.run };
       throw new Error("bad ack");
     case "attached":
-      if (isName(frame.run) && isSeq(frame.startedAt) && isJobPhase(frame.phase)) return { t: "attached", run: frame.run, startedAt: frame.startedAt, phase: frame.phase };
+      if (isName(frame.run) && isSeq(frame.startedAt) && isJobPhase(frame.phase) && typeof frame.trimmed === "boolean") {
+        return { t: "attached", run: frame.run, startedAt: frame.startedAt, phase: frame.phase, trimmed: frame.trimmed };
+      }
       throw new Error("bad attached");
-    case "taken":
-      return { t: "taken" };
+    case "left":
+      if (isSeq(frame.followers)) return { t: "left", followers: frame.followers };
+      throw new Error("bad left");
+    case "down":
+      if (typeof frame.detail === "string") return { t: "down", detail: frame.detail };
+      throw new Error("bad down");
     case "gone":
       if (frame.why === "unknown" || frame.why === "restarted") return { t: "gone", why: frame.why };
+      if (frame.why === "stopped" && typeof frame.detail === "string") return { t: "gone", why: "stopped", detail: frame.detail };
       throw new Error("bad gone");
   }
   const { n, ...rest } = frame;
@@ -190,7 +212,7 @@ const isPackRemote = (value: unknown): value is PackRemote =>
   isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
 
 function isRunRequest(run: unknown): run is RunRequest {
-  return isRecord(run) && isSha(run.state) && isSha(run.tree) && typeof run.home === "string" && typeof run.cwd === "string" && Array.isArray(run.argv) && isJobKey(run.job)
+  return isRecord(run) && isSha(run.state) && isSha(run.tree) && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string" && typeof run.cwd === "string" && Array.isArray(run.argv) && isJobKey(run.job)
     && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs)) && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
 
@@ -199,6 +221,7 @@ function toBox(frame: Record<string, unknown>): ToBox {
   if (frame.t === "pushed" && isSha(frame.state) && typeof frame.ref === "string" && /^refs\/vs\/[A-Za-z0-9._/-]+$/.test(frame.ref)) return { t: "pushed", state: frame.state, ref: frame.ref };
   if (frame.t === "stdin" && typeof frame.data === "string") return { t: "stdin", data: frame.data };
   if (frame.t === "stdin-end") return { t: "stdin-end" };
+  if (frame.t === "token" && (frame.token === null || typeof frame.token === "string")) return { t: "token", token: frame.token };
   if (frame.t === "signal" && (frame.name === "SIGINT" || frame.name === "SIGTERM")) return { t: "signal", name: frame.name };
   if (frame.t === "detach") return { t: "detach" };
   if (frame.t === "bye") return { t: "bye" };
@@ -210,6 +233,7 @@ const PHASES = new Set<string>(["seeding", "worktree", "setup", "provision", "st
 function fromBox(frame: Record<string, unknown>): FromBox {
   switch (frame.t) {
     case "need": if (isSha(frame.state) && typeof frame.repo === "string") return { t: "need", state: frame.state, repo: frame.repo }; break;
+    case "ask-token": return { t: "ask-token" };
     case "phase": if (typeof frame.phase === "string" && PHASES.has(frame.phase) && typeof frame.detail === "string") return frame as unknown as FromBox; break;
     case "out": case "err": if (typeof frame.data === "string") return { t: frame.t, data: frame.data }; break;
     case "port": if (Number.isInteger(frame.port) && typeof frame.open === "boolean") return { t: "port", port: frame.port as number, open: frame.open }; break;
@@ -222,20 +246,39 @@ function fromBox(frame: Record<string, unknown>): FromBox {
   throw new Error(`unexpected frame from box: ${String(frame.t)}`);
 }
 
+export const MAX_LINE_BYTES = 16 * 1024 * 1024;
+
 /** Splits a byte stream into lines and hands each complete one to `onLine`. */
-export function lineReader(onLine: (line: string) => void): (chunk: Buffer | string) => void {
+export function lineReader(onLine: (line: string) => void, options: { maxLength?: number; onOverflow?: (error: Error) => void } = {}): (chunk: Buffer | string) => void {
+  const maxLength = options.maxLength ?? MAX_LINE_BYTES;
   const decoder = new StringDecoder("utf8");
   let pending = "";
+  let overflowed = false;
   return (chunk) => {
+    if (overflowed) return;
     pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
     let offset = 0;
     let newline = pending.indexOf("\n", offset);
     while (newline >= 0) {
+      if (newline - offset > maxLength) {
+        overflowed = true;
+        pending = "";
+        const error = new Error(`wire line exceeds ${maxLength} character limit`);
+        if (options.onOverflow) { options.onOverflow(error); return; }
+        throw error;
+      }
       const line = pending.slice(offset, newline);
       offset = newline + 1;
       if (line.trim()) onLine(line);
       newline = pending.indexOf("\n", offset);
     }
     if (offset > 0) pending = pending.slice(offset);
+    if (pending.length > maxLength) {
+      overflowed = true;
+      pending = "";
+      const error = new Error(`wire line exceeds ${maxLength} character limit`);
+      if (options.onOverflow) { options.onOverflow(error); return; }
+      throw error;
+    }
   };
 }

@@ -179,12 +179,29 @@ what changed, that a removed workflow can be restored later, and that a
 chat-created workflow cannot notify the owner, and the owner hears the
 model's reply, not the result's own sentence beside it.
 
+### A search ranks workflows by how many of its words their name or description holds
+
+A search splits its words on spaces and scores each current workflow by how
+many of them its name or description contains, ignoring case, one point for
+each word. A workflow that holds none is left out, and the rest are listed
+highest score first, ties by ID. The workflows context the agent reads on a
+turn whose words mention workflows or automations is that search over the
+owner's own words, and otherwise every current workflow.
+
+```quint
+pure def searchHit(hit: bool): int = if (hit) 1 else 0
+pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
+pure def searchKeeps(score: int): bool = score > 0
+pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
+pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
+```
+
 ## Story: Hear, run and schedule from chat everything my Workflows list holds
 
 > As the owner, I want chat to answer for every row my Workflows list
 > shows, not only the workflows: to name the scheduled prompts and tasks
-> too, to tell me what runs on a day, to run the one I name, and to save a
-> prompt on the schedule I said.
+> too, to tell me what runs on a day, to run, switch off or remove the one
+> I name, and to save a prompt on the schedule I said.
 
 The Workflows list holds three kinds of row: workflows, the prompt
 triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
@@ -214,8 +231,19 @@ runs; several ask which; none lists every row. A prompt starts as its own
 turn without waiting for it, and the result says its reply appears in the
 conversation it posts to; a task is fired as its Run now is, and the
 result says what the scheduler answered: ran, deferred with its next
-attempt, skipped, failed or already running. Only a run that started
-carries a receipt.
+attempt, skipped, failed, or an occurrence that was already handled or
+had changed. A busy prompt says it is already running. Only a run that
+started carries a receipt.
+
+A remove or a switch off whose name matches no workflow looks among them
+the same way, but only a row's whole name will do, as for a workflow. A
+prompt is removed, or switched off, at the revision the list read, and the
+result says what its triggers answered: done, already gone, or changed
+since it was read; a task is neither removed nor switched off from chat,
+and the result says to dismiss or skip it in Workflows. Only a change that
+applied carries a receipt. A name that matches no row of any kind is
+answered with every row the list holds, so a remove never says the list is
+empty while a prompt or a task is in it.
 
 A create that carries a cron saves a prompt trigger named as the owner
 named it, else by its instruction's first sixty characters, on that
@@ -223,27 +251,13 @@ five-field cron in the owner's zone, posting to the owner's current
 conversation, and then switches it on; the owner's own words set the
 schedule, so nothing else reviews it. An owner's name another workflow or
 prompt has is refused as a workflow's is. The result names the prompt, its
-cron, whether it is on and its next run, and when the switch was refused
-it says the prompt was saved off and why. A cron that is not five valid
-fields creates nothing. A create without a cron drafts a code workflow as
-before.
-
-### A search ranks workflows by how many of its words their name or description holds
-
-A search splits its words on spaces and scores each current workflow by how
-many of them its name or description contains, ignoring case, one point for
-each word. A workflow that holds none is left out, and the rest are listed
-highest score first, ties by ID. The workflows context the agent reads on a
-turn whose words mention workflows or automations is that search over the
-owner's own words, and otherwise every current workflow.
-
-```quint
-pure def searchHit(hit: bool): int = if (hit) 1 else 0
-pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
-pure def searchKeeps(score: int): bool = score > 0
-pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
-pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
-```
+cron, its on or off state and its next scheduled time when on. When the
+switch gives no confirmation, the action reads the exact saved trigger ID
+without switching it again. It reports the state of that same definition
+and delivery conversation, with the refusal reason when known and still
+off. An absent trigger is reported as gone. An unreadable or changed
+trigger leaves activation unconfirmed. A cron that is not five valid fields
+creates nothing. A create without a cron drafts a code workflow as before.
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
@@ -278,4 +292,16 @@ pure def lawAReadWorkflowIsListedOrSaidMissing(searched: bool, shown: int): bool
 pure def retryAllowed(report: FailureReport): bool = report != ReconcileFirst
 pure def lawOnlyAChangeThatMayHaveCommittedIsNotRetried(read: bool, beforeWrite: bool): bool =
   retryAllowed(failureReport(read, beforeWrite)) iff (read or beforeWrite)
+```
+
+### The workflow status and the active workflows are offered to administrators
+
+The current workflows with their last run are offered in the automation and
+connectors contexts, and the active workflows that match the turn in the
+general, automation, tasks and connectors contexts, each to administrators.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val workflowStatusProvider: Provider = { name: "workflow_status", contexts: Set(C::Automation, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val activeWorkflowsProvider: Provider = { name: "ACTIVE_WORKFLOWS", contexts: Set(C::General, C::Automation, C::Tasks, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
 ```

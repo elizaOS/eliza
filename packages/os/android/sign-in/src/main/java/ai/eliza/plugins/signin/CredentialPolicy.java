@@ -23,7 +23,7 @@ public final class CredentialPolicy {
 
   public sealed interface Custody {
     record SignedOut() implements Custody {}
-    record Active(int version, String credentialId, Account account, long keyExpiresAt) implements Custody {}
+    record Active(int version, String credentialId, Account account, long keyExpiresAt, int ownerGeneration) implements Custody {}
     record Expired(Account account) implements Custody {}
   }
 
@@ -226,7 +226,9 @@ public final class CredentialPolicy {
   }
 
   public static boolean canAcknowledged(State s, int attempt, String credentialId, long keyExpiresAt) {
-    return s.attempt() instanceof Attempt.Acknowledging k && k.attempt() == attempt && k.credentialId().equals(credentialId) && keyExpiresAt > s.now();
+    return s.attempt() instanceof Attempt.Acknowledging k && k.attempt() == attempt && k.credentialId().equals(credentialId) &&
+      keyExpiresAt > s.now() && (!(k.lease() instanceof LeaseOffer.Renewal) ||
+        s.custody() instanceof Custody.Active active && active.account().equals(k.account()));
   }
 
   static Lease offeredLease(LeaseOffer offer, Lease kept, int version, long renewAt) {
@@ -238,7 +240,8 @@ public final class CredentialPolicy {
   public static Step acknowledged(State s, int attempt, String credentialId, long keyExpiresAt) {
     if (!(s.attempt() instanceof Attempt.Acknowledging k)) return Step.of(s);
     boolean renewed = k.lease() instanceof LeaseOffer.Renewal;
-    State next = new State(s.now(), s.generation(), s.lastVersion(), new Custody.Active(k.version(), k.credentialId(), k.account(), keyExpiresAt),
+    int ownerGeneration = renewed && s.custody() instanceof Custody.Active active ? active.ownerGeneration() : k.version();
+    State next = new State(s.now(), s.generation(), s.lastVersion(), new Custody.Active(k.version(), k.credentialId(), k.account(), keyExpiresAt, ownerGeneration),
       NO_ATTEMPT, concat(s.duties(), keyDuty(s.custody(), renewed ? NO_LEASE : s.lease(), SIGN_OUT_ATTEMPTS, k.credentialId())), NO_SESSION,
       offeredLease(k.lease(), s.lease(), k.version(), s.now() + (keyExpiresAt - s.now()) / 2));
     return new Step(next, List.of(new Notice.Announce(k.version(), k.account())));
@@ -418,7 +421,7 @@ public final class CredentialPolicy {
   public static String json(State s) {
     String custody = "{\"tag\":\"SignedOut\"}";
     if (s.custody() instanceof Custody.Active a) custody = "{\"tag\":\"Active\",\"version\":" + a.version() + ",\"credentialId\":" + CredentialJson.quote(a.credentialId())
-      + ",\"account\":" + json(a.account()) + ",\"keyExpiresAt\":" + a.keyExpiresAt() + "}";
+      + ",\"account\":" + json(a.account()) + ",\"keyExpiresAt\":" + a.keyExpiresAt() + ",\"ownerGeneration\":" + a.ownerGeneration() + "}";
     else if (s.custody() instanceof Custody.Expired e) custody = "{\"tag\":\"Expired\",\"account\":" + json(e.account()) + "}";
     String attempt = "{\"tag\":\"NoAttempt\"}";
     if (s.attempt() instanceof Attempt.Exchanging e) attempt = "{\"tag\":\"Exchanging\",\"attempt\":" + e.attempt() + "}";
@@ -489,7 +492,7 @@ public final class CredentialPolicy {
     Custody custody = switch (CredentialJson.text(c, "tag")) {
       case "SignedOut" -> SIGNED_OUT;
       case "Active" -> new Custody.Active(CredentialJson.small(c, "version"), CredentialJson.text(c, "credentialId"), account(c.get("account")),
-        CredentialJson.whole(c, "keyExpiresAt"));
+        CredentialJson.whole(c, "keyExpiresAt"), CredentialJson.small(c, c.containsKey("ownerGeneration") ? "ownerGeneration" : "version"));
       case "Expired" -> new Custody.Expired(account(c.get("account")));
       default -> throw new CredentialJson.Malformed("custody");
     };
@@ -534,7 +537,7 @@ public final class CredentialPolicy {
   public static boolean holds(State s) {
     if (s.now() < 0 || s.generation() < 0 || s.lastVersion() < 0) return false;
     if (!(s.attempt() instanceof Attempt.NoAttempt) && !(attemptOf(s) == s.generation() && s.generation() >= 1)) return false;
-    if (s.custody() instanceof Custody.Active a && (a.version() < 1 || a.version() > s.lastVersion())) return false;
+    if (s.custody() instanceof Custody.Active a && (a.ownerGeneration() < 1 || a.ownerGeneration() > a.version() || a.version() > s.lastVersion())) return false;
     if (s.attempt() instanceof Attempt.Acknowledging k && (k.version() < 1 || k.version() != s.lastVersion() || activeVersion(s) >= k.version())) return false;
     for (Duty d : s.duties()) {
       if (d.version() < 1 || d.version() > s.lastVersion() || d.tries() < 0 || d.tries() > SIGN_OUT_ATTEMPTS

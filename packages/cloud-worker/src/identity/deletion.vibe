@@ -1,5 +1,6 @@
 // spec/cloud/identity/deletion.md, "Story: Delete an account once the person asked support"; spec/cloud/identity/deletion.md, "Only an active account is fenced, and the fence ends every session and device key in the same transaction"; spec/cloud/identity/deletion.md, "The account's data is erased once, last, and the erased deletion never changes again"
-import { type NotAState, type Rejected, apply, callFailed, callSucceeded, canEraseFailed, canLookUpCall, canPassTime, canReplyToCall, canRequireAction, canResume, currentStep, decodeState, defaultAttemptBudget, initial, kindFor, noCall, passTime, type BillingBoundary, type Deletion, type DeletionEffect, type DeletionStep, type Event, type SagaStep } from "../../gen/cloud__identity__deletion.effect.vibe"
+import { type NotAState, type Rejected, apply, callFailed, callSucceeded, canEraseFailed, canLookUpCall, canPassTime, canReplyToCall, canRequireAction, canResume, currentStep, decodeState, defaultAttemptBudget, initial, kindFor, noCall, passTime, type BillingBoundary, type Deletion, type DeletionStep, type Event, type SagaStep } from "../../gen/cloud__identity__deletion.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { decodeState as decodeReceipt, isUnknown, receiptStatus, staleAt } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { settleOwnedCheckouts } from "../billing/checkout-readback.vibe"
 import { eraseSponsoredRecipient } from "../billing/grant-codes.vibe"
@@ -50,13 +51,15 @@ function advanced(deletion: Deletion, now: number): Deletion {
   return elapsed > 0 && canPassTime(deletion, elapsed) ? passTime(deletion, elapsed) : deletion
 }
 
-effect function applyAt(deletion: Deletion, timed: Timed): DeletionStep!Rejected {
+type DeletionStepped = Proven<DeletionStep, "cloud__identity__deletion", Event>
+
+effect function applyAt(deletion: Deletion, timed: Timed): DeletionStepped!Rejected {
   const elapsed = timed.now - deletion.receipt.session.now
   const current = elapsed > 0 && canPassTime(deletion, elapsed) ? (try apply(deletion, { type: "passTime", elapsed })).state : deletion
   return try apply(current, timed.event)
 }
 
-export const deletionRows: MachineRows<Deletion, Timed, DeletionStep, Rejected, NotAState> = { table, initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
+export const deletionRows: MachineRows<Deletion, Timed, DeletionStepped, Rejected, NotAState> = { table, initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 function columnsAt(now: number) {
   return (deletion: Deletion): Columns => ({
@@ -130,8 +133,8 @@ effect function erasePersonalData(tx: Tx, userId: string, organizationId: string
   try stepAccount(tx, userId, { type: "erase" }, now, { email: null, phone: null, name: null })
 }
 
-effect function perform(tx: Tx, userId: string, out: ReadonlyArray<DeletionEffect>, now: number) {
-  for (const item of out) {
+effect function perform(tx: Tx, userId: string, stepped: DeletionStepped, now: number) {
+  for (const item of stepped.out) {
     switch (item.tag) {
       case "Fence":
         try tx.query(
@@ -147,6 +150,7 @@ effect function perform(tx: Tx, userId: string, out: ReadonlyArray<DeletionEffec
         return _exhaustive
       }
     }
+    fileReceipt("cloud__identity__deletion", item.tag, stepped)
   }
 }
 
@@ -172,7 +176,7 @@ export effect function requestDeletion(tx: Tx, userId: string, now: number) {
   const row = (try tx.query("SELECT organization_id, sessions_revoked_before, device_epoch FROM accounts WHERE key = $1 FOR UPDATE", [userId]))[0]
   if (row === undefined) throw refused("NotFound")
   const account = try readAccount(tx, userId)
-  const { state, out } = try stepDeletion(tx, userId, {
+  const requested = try stepDeletion(tx, userId, {
     type: "request",
     userId,
     organizationId: toText(row.organization_id) ?? "",
@@ -182,8 +186,8 @@ export effect function requestDeletion(tx: Tx, userId: string, now: number) {
     attemptBudget: defaultAttemptBudget
   }, now)
   try stepAccount(tx, userId, { type: "beginDeletion" }, now)
-  try perform(tx, userId, out, now)
-  return try deletionLine(tx, userId, state, now, "every session and device key ended")
+  try perform(tx, userId, requested, now)
+  return try deletionLine(tx, userId, requested.state, now, "every session and device key ended")
 }
 
 export effect function existingDeletion(tx: Tx, userId: string, now: number) {
@@ -346,8 +350,7 @@ effect function erase(userId: string) {
     if (billingBoundary === "BillingCheckoutSettled") return try reportBillingRecovery(userId)
     if (billingBoundary === "BillingUnsettled") return
     const checkedAt = try Clock.currentTimeMillis
-    const { out } = try stepDeletion(tx, userId, { type: "eraseData", billingBoundary }, checkedAt)
-    try perform(tx, userId, out, checkedAt)
+    try perform(tx, userId, try stepDeletion(tx, userId, { type: "eraseData", billingBoundary }, checkedAt), checkedAt)
   }) catch effect (failure) => {
     try annotateLogs(logWarning("an account erasure failed and is tried again on the next sweep"), { userId, failure: failure._tag })
     try store.transaction(effect (tx: Tx) => {

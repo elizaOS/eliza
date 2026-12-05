@@ -1,6 +1,8 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import type { Event, Order } from "../gen/index.effect.vibe"
-import { OrderBook, OrderBookMemory, reason } from "./app.vibe"
+import { OrderBookMemory, reason } from "./app.vibe"
+import { NotThisSender } from "./kinds/endpoint.vibe"
+import { NoRoute, posted } from "./routes.vibe"
 import { signedIn } from "./sign-in.auth.vibe"
 
 const events: Event[] = [
@@ -20,13 +22,16 @@ const paidBar = (o: Order) => {
 
 effect function main() {
   provide OrderBookMemory {
-    const book = try OrderBook
-    for (const event of events) {
-      const shown = Object.values(event).join(" ").padEnd(10)
+    for (const { type, ...carried } of events) {
+      const shown = [type, ...Object.values(carried)].join(" ").padEnd(10)
       const line = effect {
-        const order = try book.dispatch("A1", event, signedIn("Shopper"))
+        const order = try posted(`/api/orders/A1/${type}`, carried, signedIn("Shopper"))
         return `✓ ${shown} ${order.status.padEnd(9)} ${paidBar(order)}`
-      } catch (error) => `✗ ${shown} ${reason(error)}`
+      } catch (error) => `✗ ${shown} ${match (error) {
+        when NotThisSender: `${error.path} is sent as ${error.as}`;
+        when NoRoute: `no route at ${error.path}`;
+        default: reason(error);
+      }}`
       try Console.log(line)
     }
   }

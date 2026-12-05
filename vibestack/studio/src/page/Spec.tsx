@@ -1,6 +1,6 @@
 // The selected spec: its title and introduction, Model & UI summary strip, scannable stories with trace strips,
 // in-place inline editing (spec/outline.md), rule-level component backlinks, and on-demand Component Peek drawer.
-import { useMemo, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Alert, Button, Input, Textarea, cn, focusRing } from "@repo/ui";
 import type { Outline, Rule, Story } from "../../gen/outline.ts";
 import { itemsOf, nodeId, nodesOfOutline, ruleKey, storyKey, textBody, type Item } from "../markdown.ts";
@@ -10,7 +10,7 @@ import {
   S, addRule, addStory, deleteSpec, doneEditing, dragging, editNode, editRule, editStory, failures, find, focusLater, graphOf,
   keepMine, move, nudge, openComponent, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
   reviewCount, reviewOf, ruleBodyVisible, ruleChanged, setAllStoriesOpen, setDragging, setView, soleHeading, specLabel,
-  storyChanged, stripQuote, takeTheirs, toggle, toggleRuleBody, ui, type Working,
+  storyChanged, stripQuote, structureVersion, takeTheirs, toggle, toggleRuleBody, ui, useStudioSelector, type Working,
 } from "./studio.ts";
 import { Code, Dot, Icon, IconButton, InlineMarkdown, Markdown, Quint, Tooltip, type Mark } from "./text.tsx";
 import type { Result } from "../../../pipeline.ts";
@@ -21,12 +21,25 @@ type Drop = "before" | "after" | "into" | null;
 function useDrag(uid: string, kind: "story" | "rule", accepts: (kind: string) => boolean) {
   const [drop, setDrop] = useState<Drop>(null);
   const [lifted, setLifted] = useState(false);
+  const liftRafRef = useRef(0);
+  useEffect(() => () => { if (liftRafRef.current) cancelAnimationFrame(liftRafRef.current); }, []);
   return {
     drop, lifted,
     props: {
       draggable: true,
-      onDragStart: (e: DragEvent) => { e.stopPropagation(); setDragging({ uid, kind }); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", uid); setTimeout(() => setLifted(true), 0); },
-      onDragEnd: () => { setDragging(null); setLifted(false); },
+      onDragStart: (e: DragEvent) => {
+        e.stopPropagation();
+        setDragging({ uid, kind });
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", uid);
+        if (liftRafRef.current) cancelAnimationFrame(liftRafRef.current);
+        liftRafRef.current = requestAnimationFrame(() => { liftRafRef.current = 0; setLifted(true); });
+      },
+      onDragEnd: () => {
+        if (liftRafRef.current) { cancelAnimationFrame(liftRafRef.current); liftRafRef.current = 0; }
+        setDragging(null);
+        setLifted(false);
+      },
       onDragOver: (e: DragEvent) => {
         if (!dragging || !accepts(dragging.kind) || dragging.uid === uid) return;
         e.preventDefault();
@@ -78,6 +91,7 @@ function keys(e: KeyboardEvent, id: string) {
 
 /** "Move to…": every story of every spec for a rule, every other spec for a story. Keyboard users' drag and drop. */
 function MoveMenu({ id, kind }: { id: string; kind: "story" | "rule" }) {
+  useStudioSelector(structureVersion);
   const home = find(id)?.spec.file;
   const specs = S.specs.filter((s) => !s.deleted);
   return (
@@ -266,16 +280,16 @@ function StoryEditor({ id, story, review }: { id: string; story: Story; review: 
   );
 }
 
-function StoryCard({ spec, story, s, byKey, graph }: { spec: Working; story: Story; s: number; byKey: Map<string, Result[]>; graph: SpecModelGraph | undefined }) {
+const StoryCard = memo(function StoryCard({ spec, was: _was, stories, story, s, byKey, graph }: { spec: Working; was: Outline; stories: Story[]; story: Story; s: number; byKey: Map<string, Result[]>; graph: SpecModelGraph | undefined }) {
   const id = ui(spec.file, story.id);
   const key = storyKey(story.title);
-  const review = reviewOf(spec, key);
+  const review = useStudioSelector(() => reviewOf(spec, key));
   const changed = storyChanged(spec, story, s);
-  const open = S.open.has(id);
-  const editing = S.editing.has(id);
+  const open = useStudioSelector(() => S.open.has(id));
+  const editing = useStudioSelector(() => S.editing.has(id));
   const [mark, label] = markOf(changed, undefined, review);
   const drag = useDrag(id, "story", (k) => k === "story" || k === "rule");
-  const unique = soleHeading(spec.outline.stories.map((x) => x.title.trim()), story.title.trim());
+  const unique = soleHeading(stories.map((x) => x.title.trim()), story.title.trim());
   const storyMeta = graph?.stories[key];
 
   return (
@@ -312,7 +326,7 @@ function StoryCard({ spec, story, s, byKey, graph }: { spec: Working; story: Sto
       )}
       {open && (
         <ul className="m-0 flex list-none flex-col divide-y divide-border/50 border-t border-border/60 px-2 py-1">
-          {story.rules.map((r, j) => <RuleItem key={r.id} spec={spec} story={story} rule={r} r={j} byKey={byKey} ruleMeta={graph?.rules[ruleKey(story.title, r.title)]} />)}
+          {story.rules.map((r, j) => <RuleItem key={r.id} spec={spec} was={spec.was} story={story} rule={r} r={j} byKey={byKey} ruleMeta={graph?.rules[ruleKey(story.title, r.title)]} />)}
           <li className="px-1 pt-1.5 pb-1">
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => addRule(spec, s)}>
               <Icon name="plus" className="size-3.5" />Rule
@@ -322,15 +336,18 @@ function StoryCard({ spec, story, s, byKey, graph }: { spec: Working; story: Sto
       )}
     </section>
   );
-}
+});
 
-function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; story: Story; rule: Rule; r: number; byKey: Map<string, Result[]>; ruleMeta: RuleMeta | undefined }) {
+const RuleItem = memo(function RuleItem({ spec, was: _was, story, rule, r, byKey, ruleMeta }: { spec: Working; was: Outline; story: Story; rule: Rule; r: number; byKey: Map<string, Result[]>; ruleMeta: RuleMeta | undefined }) {
   const id = ui(spec.file, rule.id);
   const key = ruleKey(story.title, rule.title);
-  const review = reviewOf(spec, key);
+  const review = useStudioSelector(() => reviewOf(spec, key));
   const fails = byKey.get(nodeId(spec.file, key));
   const changed = ruleChanged(spec, story, rule, r);
-  const editing = S.editing.has(id);
+  const editing = useStudioSelector(() => S.editing.has(id));
+  const showBody = useStudioSelector(() => ruleBodyVisible(id));
+  const density = useStudioSelector(() => S.density);
+  const activePeek = useStudioSelector(() => (S.peekComponent && ruleMeta?.components.some((c) => c.name === S.peekComponent) ? S.peekComponent : undefined));
   const [mark, label] = markOf(changed, fails, review);
   const items = useMemo(() => {
     const seen = new Map<string, number>();
@@ -343,8 +360,7 @@ function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; st
   }, [rule.body]);
   const drag = useDrag(id, "rule", (k) => k === "rule");
   const unique = soleHeading(story.rules.map((x) => x.title.trim()), rule.title.trim());
-  const showBody = ruleBodyVisible(id);
-  const visibleItems = showBody ? items : items.filter((i) => !i.quint && S.density === "prose");
+  const visibleItems = showBody ? items : items.filter((i) => !i.quint && density === "prose");
   const hasCollapsibleBody = items.length > 0;
 
   if (editing) {
@@ -401,7 +417,7 @@ function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; st
               {ruleMeta.components.map((c) => (
                 <button key={c.id} type="button" onClick={() => peekComponent(c.name)}
                   className={cn(focusRing, "rounded-sm px-1.5 py-0.5 font-mono text-xs transition-colors duration-fast",
-                    S.peekComponent === c.name ? "bg-accent text-primary" : "bg-muted/70 text-primary hover:bg-accent")}>
+                    activePeek === c.name ? "bg-accent text-primary" : "bg-muted/70 text-primary hover:bg-accent")}>
                   {c.name}{c.symbols.length ? ` (${c.symbols.join(", ")})` : ""}
                 </button>
               ))}
@@ -413,15 +429,19 @@ function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; st
       )}
     </li>
   );
-}
+});
 
 const blockKeys = new WeakMap<Item, number>();
 let blocks = 0;
 
 /** True in-place rule editor inside a single primary-accented card, with integrated Quint micro-toolbar. */
 function RuleEditor({ id, rule, role }: { id: string; rule: Rule; role: RuleRole | undefined }) {
-  if (!S.items.has(id)) S.items.set(id, itemsOf(rule.body).length ? itemsOf(rule.body) : [{ quint: false, text: "" }]);
-  const items = S.items.get(id)!;
+  const items = S.items.get(id) ?? (() => {
+    const parsed = itemsOf(rule.body);
+    const initial = parsed.length ? parsed : [{ quint: false, text: "" }];
+    S.items.set(id, initial);
+    return initial;
+  })();
   const set = (next: Item[]) => { S.items.set(id, next); editRule(id, rule.title, next); redraw(); };
   const keyOf = (item: Item) => { if (!blockKeys.has(item)) blockKeys.set(item, ++blocks); return blockKeys.get(item)!; };
   return (
@@ -612,7 +632,7 @@ export function Spec({ spec }: { spec: Working }) {
 
           <ModelSummaryStrip spec={spec} graph={graph} failingCount={allSpecFails} />
 
-          {o.stories.map((s, i) => <StoryCard key={s.id} spec={spec} story={s} s={i} byKey={byKey} graph={graph} />)}
+          {o.stories.map((s, i) => <StoryCard key={s.id} spec={spec} was={spec.was} stories={o.stories} story={s} s={i} byKey={byKey} graph={graph} />)}
           <Button variant="ghost" size="sm" className="mt-1 text-muted-foreground hover:text-foreground" onClick={() => addStory(spec)}><Icon name="plus" className="size-3.5" />Story</Button>
         </div>
       </div>

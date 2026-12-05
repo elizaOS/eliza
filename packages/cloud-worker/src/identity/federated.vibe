@@ -4,6 +4,7 @@ import {
   apply, authorizeRefusal, googleSignInPerIp, canBegin, canExchange, canExpireCode, canExpireNative, canIssueNative, codeRefusal, decodeState, elapse, initial, isIssued, isOpen, lateCallbackError, nativeBackupVerdict, nativeRefusal, nativeVerdict,
   type AttemptStep, type AuthorizeRequest, type CodeBinding, type Event, type GoogleAttempt, type GoogleCallback, type NativeBackupBinding, type NativeBackupPresenter, type NativeProof, type NativePurpose, type NativeVerdict, type NotAState, type PkceMethod, type Rejected, type ReturnError
 } from "../../gen/cloud__identity__federatedSignIn.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { clientCheck, nativeGoogleCheck, nativeGoogleRefusal, type ClientRequest } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { FirstFactorOutcome } from "../../gen/cloud__identity__secondFactor.effect.vibe"
 import { refused, Refused, wireName, type Refusal } from "../http/refusal.vibe"
@@ -90,12 +91,14 @@ const environments: Readonly<Record<string, ClientRequest["environment"] | undef
 const callbackPath = "/api/v1/auth/google/callback"
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" }
 
-effect function applyAt(attempt: GoogleAttempt, timed: Timed): AttemptStep!Rejected {
+export type AttemptStepped = Proven<AttemptStep, "cloud__identity__federatedSignIn", Event>
+
+effect function applyAt(attempt: GoogleAttempt, timed: Timed): AttemptStepped!Rejected {
   const current = timed.now > attempt.now ? (try apply(attempt, { type: "elapse", elapsed: timed.now - attempt.now })).state : attempt
   return try apply(current, timed.event)
 }
 
-export const attemptRows: MachineRows<GoogleAttempt, Timed, AttemptStep, Rejected, NotAState> = { table: "oauth_attempts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
+export const attemptRows: MachineRows<GoogleAttempt, Timed, AttemptStepped, Rejected, NotAState> = { table: "oauth_attempts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 function advanced(attempt: GoogleAttempt, now: number): GoogleAttempt {
   return now > attempt.now ? elapse(attempt, now - attempt.now) : attempt
@@ -305,7 +308,8 @@ effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
   const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name))
   const answer = try afterFirstFactor(tx, landed, body.clientId, now)
   const factorOutcome: FirstFactorOutcome = answer.status === "mfa_required" ? "SecondFactorRequired" : "SessionStarts"
-  try step(tx, key, { type: "exchange", binding, factorOutcome }, now)
+  const exchanged = try step(tx, key, { type: "exchange", binding, factorOutcome }, now)
+  fileSpent(exchanged.out)
   return { kind: "done", value: answer } as const
 }
 
@@ -447,7 +451,11 @@ export effect function spendNativeGoogle(tx: Tx, verified: VerifiedGoogle, facto
   const stepped = try step(tx, verified.challengeId, { type: "presentIdToken", proof, factorOutcome }, at)
   const spent = stepped.state.native
   if (spent.tag !== "ChallengeUsed") throw new Refused({ refusal: nativeRefusal("NativeUnknown") })
-  return { verdict, yielded: spent.usedAs, now: at }
+  return { verdict, yielded: spent.usedAs, now: at, step: stepped.out }
+}
+
+export function fileSpent(spent: AttemptStepped): void {
+  for (const done of spent.out) fileReceipt("cloud__identity__federatedSignIn", done, spent)
 }
 
 export effect function googleLinkChallenge(userId: string, request: typeof NativeBody.Type, now: number) {
@@ -457,7 +465,7 @@ export effect function googleLinkChallenge(userId: string, request: typeof Nativ
 export effect function googleLinkProof(input: { readonly userId: string; readonly challengeId: string; readonly idToken: string; readonly codeVerifier: string; readonly now: number }) {
   return try inTransaction(effect (tx: Tx) => {
     const verified = try verifyNativeGoogle(tx, { challengeId: input.challengeId, idToken: input.idToken, presenter: { kind: "link", userId: input.userId, codeVerifier: input.codeVerifier } })
-    try spendNativeGoogle(tx, verified, "SessionStarts")
+    fileSpent((try spendNativeGoogle(tx, verified, "SessionStarts")).step)
     return { subject: verified.identity.subject, provenEmail: verified.verifiedEmail }
   })
 }

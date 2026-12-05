@@ -1,12 +1,13 @@
-// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
-import { ApiResponseError, TwitterApi } from "twitter-api-v2"
-import { ChannelType, Service, checkPairingAllowed, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
-import { initial, machineOver, validXId, laterXId, xDmDecision, xWriteDecision, emptyXDmWrite, xReserveDmWrite, xDispatchDmPart, xObserveDmPart, type XSession, type XDmMode, type XWritePolicy } from "../gen/x.effect.vibe"
+// spec/x/index.md, "The app and account credentials leave only to the X client the connector opens"; spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
+import { ApiResponseError } from "twitter-api-v2"
+import { ChannelType, Service, checkPairingAllowed, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, parseBooleanValue, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
+import { initial, instances as xSettings, machineOver, Schemas, validXId, xAccessSecret, xAccessToken, xAppKey, xAppSecret, laterXId, xDmDecision, xWriteDecision, emptyXDmWrite, xReserveDmWrite, xDispatchDmPart, xObserveDmPart, type XSession, type XDmMode, type XWritePolicy, type SecretXCredential } from "../gen/x.effect.vibe"
+import { xClient } from "./client.egress.vibe"
 import * as From from "./senders.auth.vibe"
 
 export error XRequestFailed { stage: string }
 
-export type XCredentials = { readonly kind: "oauth1"; readonly appKey: string; readonly appSecret: Redacted.Redacted<string>; readonly accessToken: Redacted.Redacted<string>; readonly accessSecret: Redacted.Redacted<string> } | { readonly kind: "oauth2"; readonly accessToken: Redacted.Redacted<string> }
+export type XCredentials = { readonly kind: "oauth1"; readonly appKey: Redacted.Redacted<SecretXCredential>; readonly appSecret: Redacted.Redacted<SecretXCredential>; readonly accessToken: Redacted.Redacted<SecretXCredential>; readonly accessSecret: Redacted.Redacted<SecretXCredential> } | { readonly kind: "oauth2"; readonly accessToken: Redacted.Redacted<SecretXCredential> }
 export interface XAccount {
   readonly binding: XSession
   readonly credentials: XCredentials
@@ -19,6 +20,21 @@ export interface XAccount {
 const ProviderEvent = Schema.Struct({ id: Schema.String, sender_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), dm_conversation_id: Schema.optionalKey(Schema.String), created_at: Schema.optionalKey(Schema.String), event_type: Schema.optionalKey(Schema.String), participant_ids: Schema.optionalKey(Schema.Array(Schema.String)) })
 schema DmReceipt { dm_event_id: string }
 const DmResponse = Schema.Union([Schema.Struct({ data: DmReceipt }), DmReceipt])
+const RefusalDetails = Schema.Struct({
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+  errors: Schema.optionalKey(Schema.Unknown),
+})
+const RefusalEntry = Schema.Struct({
+  code: Schema.optionalKey(Schema.Unknown),
+  message: Schema.optionalKey(Schema.Unknown),
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+})
+const readRefusalDetails = Schema.decodeUnknownOption(RefusalDetails)
+const readRefusalEntry = Schema.decodeUnknownOption(RefusalEntry)
 
 const appRefusal = /client-forbidden|client-not-enrolled|unsupported-authentication|usage-capped|credits?[- ](?:depleted|exhausted)/i
 const recipientRefusal = /(?:cannot|can't|not (?:allowed|permitted) to) (?:send )?(?:a )?(?:direct )?messages? to (?:this user|users who)/i
@@ -27,19 +43,15 @@ const recipientRefusalCodes = new Set([136, 150, 349])
 export function xDmRefusal(issue: unknown): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
   if (!(issue instanceof ApiResponseError) || issue.code < 400 || issue.code >= 500) return "XDmOutcomeUnknown"
   if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
-  const data = typeof issue.data === "object" && issue.data !== null ? issue.data : {}
-  const entries = Array.isArray(data.errors) ? data.errors : []
-  const objectEntries = entries.filter(entry => typeof entry === "object" && entry !== null)
-  const texts = [
-    data.type,
-    data.title,
-    data.detail,
-    ...entries.filter(entry => typeof entry === "string"),
-    ...objectEntries.flatMap(entry => "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail]),
-  ].filter(text => typeof text === "string")
+  const data = Option.getOrUndefined(readRefusalDetails(issue.data))
+  const rawEntries: readonly unknown[] = Array.isArray(data?.errors) ? data.errors : []
+  const entries = rawEntries.map(entry => Option.getOrUndefined(readRefusalEntry(entry))).filter(entry => entry !== undefined)
+  const texts = [data?.type, data?.title, data?.detail, ...entries.flatMap(entry =>
+    entry.code === undefined ? [entry.type, entry.title, entry.detail] : [entry.message],
+  )].filter(text => typeof text === "string")
   if (texts.some(text => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
   if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
-  return objectEntries.some(entry => "code" in entry && recipientRefusalCodes.has(entry.code)) || texts.some(text => recipientRefusal.test(text)) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"
+  return entries.some(entry => typeof entry.code === "number" && recipientRefusalCodes.has(entry.code)) || texts.some(text => recipientRefusal.test(text)) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"
 }
 
 function digits(value: string): number[] { return /^\d+$/.test(value) ? Array.from(value, digit => Number(digit)) : [] }
@@ -47,9 +59,7 @@ function digits(value: string): number[] { return /^\d+$/.test(value) ? Array.fr
 export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount) {
   const credential = config.credentials
   const client = try Effect.try({
-    try: () => credential.kind === "oauth2"
-      ? new TwitterApi(Redacted.value(credential.accessToken))
-      : new TwitterApi({ appKey: credential.appKey, appSecret: Redacted.value(credential.appSecret), accessToken: Redacted.value(credential.accessToken), accessSecret: Redacted.value(credential.accessSecret) }),
+    try: () => xClient(credential),
     catch: () => new XRequestFailed({ stage: "client" }),
   })
   const profile = try tryPromise({ try: () => client.v2.me(), catch: () => new XRequestFailed({ stage: "identity" }) })
@@ -195,33 +205,26 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
   return { send, publish, effect stop() { try Ref.set(active, false); try Fiber.interrupt(worker) } }
 }
 
-function readXSetting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
-}
+const explicitBoolean = { truthy: ["true"], falsy: ["false"] }
 
 export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined {
-  const accessToken = readXSetting(runtime, "TWITTER_ACCESS_TOKEN")
-  const appKey = readXSetting(runtime, "TWITTER_API_KEY")
-  const appSecret = readXSetting(runtime, "TWITTER_API_SECRET_KEY")
-  const accessSecret = readXSetting(runtime, "TWITTER_ACCESS_TOKEN_SECRET")
-  if (!accessToken || !appKey || !appSecret || !accessSecret) return undefined
-  const dm = readXSetting(runtime, "TWITTER_DM_POLICY").toLowerCase()
+  const accessToken = runtime.getSecret(xAccessToken.instance, Schemas.SecretXCredential)
+  const appKey = runtime.getSecret(xAppKey.instance, Schemas.SecretXCredential)
+  const appSecret = runtime.getSecret(xAppSecret.instance, Schemas.SecretXCredential)
+  const accessSecret = runtime.getSecret(xAccessSecret.instance, Schemas.SecretXCredential)
+  if (accessToken === undefined || appKey === undefined || appSecret === undefined || accessSecret === undefined) return undefined
+  const dmSetting = runtime.getSetting("TWITTER_DM_POLICY")
+  const dm = typeof dmSetting === "string" ? dmSetting.trim().toLowerCase() : undefined
+  const flag = (key: string) => parseBooleanValue(runtime.getSetting(key), explicitBoolean)
   return {
     binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },
-    credentials: {
-      kind: "oauth1",
-      appKey,
-      appSecret: Redacted.make(appSecret),
-      accessToken: Redacted.make(accessToken),
-      accessSecret: Redacted.make(accessSecret),
-    },
+    credentials: { kind: "oauth1", appKey, appSecret, accessToken, accessSecret },
     policy: {
-      dryRun: readXSetting(runtime, "TWITTER_DRY_RUN").toLowerCase() === "true",
-      postsEnabled: readXSetting(runtime, "TWITTER_ENABLE_POST").toLowerCase() === "true",
-      repliesEnabled: readXSetting(runtime, "TWITTER_ENABLE_REPLIES").toLowerCase() !== "false",
-      directEnabled: readXSetting(runtime, "TWITTER_ENABLE_DMS").toLowerCase() !== "false",
-      timelineActionsEnabled: readXSetting(runtime, "TWITTER_ENABLE_ACTIONS").toLowerCase() === "true",
+      dryRun: flag("TWITTER_DRY_RUN") ?? false,
+      postsEnabled: flag("TWITTER_ENABLE_POST") ?? false,
+      repliesEnabled: flag("TWITTER_ENABLE_REPLIES") ?? true,
+      directEnabled: flag("TWITTER_ENABLE_DMS") ?? true,
+      timelineActionsEnabled: flag("TWITTER_ENABLE_ACTIONS") ?? false,
     },
     dmMode: dm === "open" ? "XDmOpen" : dm === "disabled" ? "XDmDisabled" : dm === "allowlist" ? "XDmAllowlist" : "XDmPairing",
     allowedSenders: new Set(),
@@ -244,5 +247,5 @@ class XConnector extends Service {
   override stop(): Promise<void> { return this.close() }
 }
 
-export const XPlugin: Plugin = { name: "@elizaos/plugin-x", description: "X account connector", services: [XConnector] }
+export const XPlugin: Plugin = { name: "@elizaos/plugin-x", description: "X account connector", services: [XConnector], settings: xSettings.Setting }
 export default XPlugin
