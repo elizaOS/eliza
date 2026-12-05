@@ -1,5 +1,5 @@
 // spec/agent/deviceActions/telephony.md, "The model asks which of alternative SMS recipients is meant, in its own words, before any lookup"
-// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"
+// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
@@ -19,7 +19,7 @@ module node {
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   const capabilities = [
     "phone.call.v1", "phone.dial.v1", "phone.keypad.v1", "sms.compose.v1", "sms.compose.v2", "sms.send.v1", "contacts.write.v1", "contacts.write.v2",
-    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2",
+    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2", "messages.recent-read.v1",
   ]
 
   interface Turn {
@@ -295,6 +295,10 @@ module node {
     const contactBare = await ask("create a contact", { type: "contact_create", contact: {} })
     const contactShow = await ask("find Maya in my contacts", { type: "contact_show", query: "Maya" })
     const contactRead = await ask("use the contact I have open", { type: "contact_read_selected" })
+    const textsToday = await ask("Who messaged me today?", { type: "messages_read_recent", window: "today" })
+    const textsWithNamed = await ask("Summarize my recent messages from today with Shaw", { type: "messages_read_recent", window: "today", person: "Shaw", reviewRequested: false })
+    const textsWithInvented = await ask("Did I miss any messages?", { type: "messages_read_recent", window: "all", unreadOnly: true, person: "Sam" }, "Whose texts do you mean?")
+    const textsAskFirst = await ask("Read me my unread texts, but ask me first", { type: "messages_read_recent", window: "all", unreadOnly: true, reviewRequested: true })
     const simSendToName = await askAgain("text Sam saying I'm late", { type: "sms_send", recipients: ["6505715862"], body: "I'm late", subscriptionId: 1 }, true)
     const threadReply = await ask("Draft a reply saying I'll be there soon", { type: "sms_reply_selected", body: "I'll be there soon" })
     const draftToNobody = await askAgain("Draft a text to someone saying hi", text(named("someone"), "hi"), true)
@@ -394,6 +398,7 @@ module node {
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
+      recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst },
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
       previousSender: { noSenderRead, lastFourDelivered, afterLastFour, afterEarlierRead, reviewLeftOut, sendToThem },
@@ -464,7 +469,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     separated: {
       call: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "4155550161" } } },
       send: { reply: review, operation: { type: "sms_send", recipients: ["+14155550162"], body: "hi", subscriptionId: 1 } },
-      contact: { reply: review, operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
+      contact: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
     },
     ownerDialForm: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "+442079460958" } } },
     invented: { reply: numberNotWritten, operation: undefined, heard: true },
@@ -481,7 +486,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     unnamed: { reply: nameNotWritten, operation: undefined, heard: true },
     bodyNumber: { reply: review, operation: { type: "sms_compose", target: { kind: "contact", query: "Sam" }, body: "call me at 415-555-0100" } },
     bodyNumberAsRecipient: { reply: numberNotWritten, operation: undefined, heard: true },
-    keypad: { reply: "Okay.", operation: { type: "phone_keypad", number: "4153024399" } },
+    keypad: { reply: "Opening the keypad with 4153024399.", operation: { type: "phone_keypad", number: "4153024399" } },
     keypadInvented: { reply: numberNotWritten, operation: undefined, heard: true },
     dialNotKeypad: { reply: numberNotWritten, operation: undefined, heard: true },
     dialName: { reply: noNumberWritten, operation: undefined, heard: true },
@@ -499,7 +504,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       reply: `Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call.\n\n${noNumberWritten}`,
       calls: 3, reasked: false, operations: [{ type: "phone_keypad" }],
     },
-    emptyKeypad: { reply: "Okay.", operation: { type: "phone_keypad" } },
+    emptyKeypad: { reply: "Opening the keypad.", operation: { type: "phone_keypad" } },
     writtenEmergency: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "911" } } },
     spokenEmergency: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "911" } } },
     spokenNines: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "999" } } },
@@ -528,8 +533,8 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     contactUpdate: { reply: review, operation: { type: "contact_update", query: "Bob", set: { phoneNumbers: ["4155550177"] } } },
     contactAdd: { reply: review, operation: { type: "contact_update", query: "Sam", add: { phoneNumbers: ["4155550188"] } } },
     contactDelete: { reply: review, operation: { type: "contact_delete", query: "Bob" } },
-    contactNoNumber: { reply: review, operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
-    contactBare: { reply: review, operation: { type: "contact_create", contact: {} } },
+    contactNoNumber: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactBare: { reply: "Okay.", operation: { type: "contact_create", contact: {} } },
     contactShow: { reply: review, operation: { type: "contact_show", query: "Maya" } },
     contactRead: { reply: review, operation: { type: "contact_read_selected" } },
     simSendToName: { reply: noNumberWritten, operation: undefined, heard: true },
@@ -538,6 +543,12 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     draftToTwoNumbers: { reply: "I couldn't read that as one phone number, so I didn't set it up. Nothing was called or sent. Type the number again with digits only, like 4155550100.", operation: undefined, heard: true },
     callEveryone: { reply: nameNotWritten, operation: undefined, heard: true },
     partial: { reply: "Only the last four digits are available. Want those?", operation: undefined },
+    recentTexts: {
+      textsToday: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today" } },
+      textsWithNamed: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today", person: "Shaw" } },
+      textsWithInvented: { reply: "Whose texts do you mean?", operation: undefined },
+      textsAskFirst: { reply: review, operation: { type: "messages_read_recent", window: "all", unreadOnly: true }, reviewed: true },
+    },
     draftOnOlderPhone: { reply: review, operation: { type: "sms_compose", query: "Sam", body: "hi" } },
     lastFour: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },
     repeatedCall: { toldModel: true, ownerHeardFixedWords: false, requests: ["done"] },

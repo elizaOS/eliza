@@ -1,0 +1,61 @@
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
+import { labelMatch, screenLabelUnits, screenRun, screenValueUnits, type ScreenRun } from "../../../gen/agent__deviceActions__operations.effect.vibe"
+import { withoutResult } from "./device.schema.vibe"
+import type { FamilySchemas } from "./family.vibe"
+
+const oneLine = (value: string) => value.isWellFormed() && !/[\p{Cc}\u2028\u2029]/u.test(value)
+const typedLines = (value: string) => value.isWellFormed() && !/[^\P{Cc}\t\n]|[\u2028\u2029]/u.test(value)
+const spaced = (value: string) => value.trim().replace(/\s+/g, " ")
+
+const ControlLabel = Schema.String.check(Schema.makeFilter(oneLine)).pipe(Schema.decodeTo(
+  Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(screenLabelUnits)),
+  SchemaTransformation.transform({ decode: spaced, encode: (value) => value })
+))
+const FilledValue = Schema.String.check(Schema.isMaxLength(screenValueUnits), Schema.makeFilter(typedLines))
+
+const ScreenPress = Schema.Struct({ type: Schema.Literal("screen_press"), label: ControlLabel })
+const ScreenFill = Schema.Struct({ type: Schema.Literal("screen_fill"), label: ControlLabel, value: FilledValue })
+
+export const screenOperations = {
+  screen_press: withoutResult(ScreenPress, "ScreenPress"),
+  screen_fill: withoutResult(ScreenFill, "ScreenFill"),
+} satisfies FamilySchemas
+
+export type ControlChoice<C> =
+  | { readonly kind: "one"; readonly control: C }
+  | { readonly kind: "several"; readonly candidates: readonly C[] }
+  | { readonly kind: "none"; readonly nearest: readonly C[] }
+
+const folded = (label: string) => spaced(label).toLowerCase()
+const listedLine = /^(\S+) ("(?:[^"\\\p{Cc}]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")$/u
+const listedQuote = Schema.decodeUnknownOption(Schema.fromJsonString(ControlLabel))
+
+function asListed<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string): { readonly controls: readonly C[]; readonly label: string } {
+  const [, role, quoted] = listedLine.exec(spaced(label)) ?? []
+  const ofRole = controls.filter((control) => control.role === role)
+  const literal = controls.some((control) => spaced(control.label) === spaced(label))
+  const named = quoted === undefined ? undefined : Option.getOrUndefined(listedQuote(quoted))
+  return named === undefined || ofRole.length === 0 || literal ? { controls, label } : { controls: ofRole, label: named }
+}
+
+export function chooseScreenControl<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
+  const listed = asListed(controls, label)
+  const wanted = spaced(listed.label)
+  const lower = folded(listed.label)
+  const reachable = listed.controls.filter(({ role }) => (role === "field") === fill)
+  const exact = reachable.filter((control) => spaced(control.label) === wanted)
+  const sameLetters = reachable.filter((control) => folded(control.label) === lower)
+  const beginnings = reachable.filter((control) => folded(control.label).startsWith(lower))
+  const matched = exact.length > 0 ? exact : sameLetters.length > 0 ? sameLetters : beginnings
+  const [control] = matched
+  switch (labelMatch(exact.length, sameLetters.length, beginnings.length)) {
+    case "OneControlMatches": return control === undefined ? { kind: "none", nearest: [] } : { kind: "one", control }
+    case "SeveralControlsMatch": return { kind: "several", candidates: matched }
+    case "NoControlMatches": return { kind: "none", nearest: reachable.filter((control) => folded(control.label).includes(lower) || lower.includes(folded(control.label))).slice(0, 8) }
+  }
+}
+
+export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive" }, reviewed: boolean): ScreenRun {
+  const consequence = control.consequence === "outward" ? "OutwardConsequence" : control.consequence === "destructive" ? "DestructiveConsequence" : "NoConsequence"
+  return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed)
+}

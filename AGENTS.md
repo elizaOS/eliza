@@ -33,7 +33,7 @@ The spec format, naming rules and everything the tools accept are in
   to build and maintain an interactive HTML prototype in `prototype/` in sync
   with stories and specs, apply any feedback in `prototype/.notes.json` to both
   the prototype and specs (clearing addressed entries), and show it to the user
-  in Vibe Studio.
+  in Vibestack Studio.
 - **Just do it.** Use any available MCP tool within its permissions. Reversible
   work and authorized external actions (team chat, ticket updates, kicking off
   evals) proceed without asking for confirmation.
@@ -52,7 +52,7 @@ The spec format, naming rules and everything the tools accept are in
   neither needs an install there. After a merge and at the end of a session
   run `node vibestack/spec.ts clean` and report what it can reclaim
   ([`worktrees` skill](.agents/skills/worktrees/SKILL.md)).
-- **Vibe Studio and review links** → during development in a project with a
+- **Vibestack Studio and review links** → during development in a project with a
   `spec/` tree, check `.studio/serving.json` (`curl -sf <url>`). At the start
   of a chat (skip for pure read-only questions or headless/remote environments
   without a browser) and after finishing a request, if Studio is not answering,
@@ -62,7 +62,9 @@ The spec format, naming rules and everything the tools accept are in
   or changed, plus the app's `Local: http://…` URL when running,
   http://localhost:5173 unless taken). For a phone on the same Wi-Fi,
   `pnpm exec vite --host` in the app's directory serves it on the local
-  network.
+  network. Studio's App drawer shows the app's network address and a QR code
+  for it while the app answers there; `pnpm dev` keeps the app on
+  `localhost`. The drawer was seen only in desktop Chromium.
 - **Session overrides:** "Don't stop" / "going to bed" / "run until done" /
   "be fully autonomous" → keep going.
 - **No is an acceptable answer.** Asked whether to do something, invited to add
@@ -428,10 +430,14 @@ How `pnpm check` runs them, in its `tests` stage:
   both from `check`. It runs `test/**/*.test.{ts,tsx,vibe}` in Node (a test
   that needs a DOM says `// @vitest-environment happy-dom`), and
   `*.browser.test.*` in Chromium, by `vitest run --project browser` (the
-  `test:browser` script). What the tests load from the built `dist/` of a
-  workspace package they depend on, Node loads as it does an installed
-  package: untransformed, so without `import.meta.env`. Before each run it
-  writes the
+  `test:browser` script). Code the tests load from the built `dist/` of a
+  workspace package they depend on runs as Node loads an installed package,
+  not transformed by Vite: it has no `import.meta.env` and no Vite-only
+  imports such as CSS or extensionless paths, and `vi.mock`, `vi.spyOn` and
+  `vi.resetModules` do not reach inside it. A package that reaches a
+  workspace package exported from source is still transformed, so that source
+  loads once. In watch mode a rebuilt `dist/` reruns no test; the next run
+  loads it. Before each run it writes the
   [generated property tests](CONTRIBUTING.md#which-test-for-what) of
   every `src/**/*.schema.*` and `src/**/*.contract.*`, and of the Schemas
   each `gen/<name>.effect.vibe` exports; a `src/` module that yields
@@ -505,7 +511,7 @@ How `pnpm check` runs them, in its `tests` stage:
   and each new kind of `✗` has its row in the sync skill.
 - Any open feedback in `prototype/.notes.json` has been applied to the
   prototype and matching `spec/**/*.md` rules (with addressed entries cleared),
-  and your final reply includes Vibe Studio's review link
+  and your final reply includes Vibestack Studio's review link
   (`<studioUrl>&view=prototypes` when prototypes exist or changed).
 - What you wrote has had its passes under "Writing code".
 - Your summary follows "When you stop" in the sync skill.

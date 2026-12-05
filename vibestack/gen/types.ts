@@ -11,6 +11,8 @@ export const typeOfIn = (inferred: (id: number) => Json | undefined) => (id: num
 const PRIMITIVE: Record<string, string> = { int: "number", bool: "boolean", str: "string" };
 /** What a declaration writes before an array that is a set (`declared`, below). */
 export const SET_MARK = "/* set */";
+/** The optional field that tells one named integer or string from another in the module Node runs (`declaration`, below). */
+export const FLAVOR = "__named";
 
 /**
  * `typedefs` are the types a module can name: its own and those of the specs it imports. A type the module defines
@@ -41,10 +43,12 @@ interface ParserContext {
   keyOf: (t: Json) => Json;
   typeName: (d: Json) => string;
   tsType: (t: Json) => string;
+  /** Whether a type is a secret the module Node runs holds behind a brand. */
+  sealedSecret: (t: Json) => boolean;
 }
 
 function buildParsers(ctx: ParserContext, exact = false) {
-  const { fields, typedef, resolve, payload, tagged, keyOf, typeName, tsType } = ctx;
+  const { fields, typedef, resolve, payload, tagged, keyOf, typeName, tsType, sealedSecret } = ctx;
   const made = new Map<string, string>();
   const bodyOf = (v: string, t0: Json, depth: number): string | undefined => {
     const t = resolve(t0);
@@ -140,6 +144,14 @@ function buildParsers(ctx: ParserContext, exact = false) {
   };
   const parse = (v: string, t0: Json, depth = 0, own = false): string => {
     const t = resolve(t0);
+    // A secret is parsed as what it holds, and only then branded: this is one of the ways one is made (machine.ts).
+    if (sealedSecret(t0)) {
+      const fn = `parse_${typeName(typedef(t0.name))}`;
+      const held = typedef(t0.name).type;
+      const block = bodyOf("v", held, 0);
+      if (!made.has(fn)) made.set(fn, `  const ${fn} = (v: unknown): ${tsType(t0)} | undefined => ${block !== undefined ? `((): Plain<${tsType(t0)}> | undefined => { ${block} })()` : `(${parse("v", held)})`} as unknown as ${tsType(t0)} | undefined;`);
+      return `${fn}(${v})`;
+    }
     if (t.kind === "int") return `typeof ${v} === "number" && Number.isSafeInteger(${v}) ? ${v} + 0 : undefined`;
     if (t.kind === "bool") return `typeof ${v} === "boolean" ? ${v} : undefined`;
     if (t.kind === "str") return `typeof ${v} === "string" ? ${v} : undefined`;
@@ -239,7 +251,14 @@ function buildValueCodec({ fields, resolve, carriedBy, tagged, keyOf, needsCanon
   return { decode, canon };
 }
 
-export function typeWalks(typedefs: Json[], module: string, prefix = "") {
+/** A type named Secret<Something> marks its values secret (SPEC.md, "Secrets"; gen/secrecy.ts). */
+const SECRET = /^Secret[A-Z0-9_]/;
+
+/**
+ * `sealed` for the module Node runs, where a secret type is a brand (`Secret` in machine.ts) that only generated code
+ * reads or makes; the prover's module, the harness and the checks spell it as what it holds.
+ */
+export function typeWalks(typedefs: Json[], module: string, prefix = "", sealed = false) {
   const fieldsCache = new WeakMap<object, Json[]>();
   const fields = (t: Json): Json[] => {
     let known = fieldsCache.get(t);
@@ -250,14 +269,13 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     return known!;
   };
   // Quint sometimes names a type from a module imported under a name without that name; `base` finds it.
-  const names = new Map<string, Json>();
-  const typedef = (n: string): Json => {
-    const known = names.get(n);
-    if (known !== undefined) return known;
-    const definition = typedefs.find((d) => d.name === n) ?? typedefs.find((d) => d.base === n) ?? fail(`unknown type ${n}`);
-    names.set(n, definition);
-    return definition;
-  };
+  const byName = new Map<string, Json>();
+  const byBase = new Map<string, Json>();
+  for (const d of typedefs) {
+    if (!byName.has(d.name)) byName.set(d.name, d);
+    if (d.base !== undefined && !byBase.has(d.base)) byBase.set(d.base, d);
+  }
+  const typedef = (n: string): Json => byName.get(n) ?? byBase.get(n) ?? fail(`unknown type ${n}`);
   const resolvedCache = new WeakMap<object, Json>();
   const resolve = (t: Json): Json => {
     if (t.kind !== "const") return t;
@@ -265,6 +283,9 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     if (known === undefined) resolvedCache.set(t, known = resolve(typedef(t.name).type));
     return known;
   };
+  /** A type the spec names secret, directly or as another name for one. */
+  const isSecret = (t: Json | undefined): boolean =>
+    t?.kind === "const" && (SECRET.test(t.name.split("::").pop()) || SECRET.test(typedef(t.name).base ?? "") || isSecret(typedef(t.name).type));
   const shapes = new WeakMap<object, string>();
   /** Structural identity, so inferred types can be matched back to their names. */
   const shape = (t0: Json): string => {
@@ -424,6 +445,7 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
   // --- spellings -------------------------------------------------------------
   const typeName = (d: Json): string => (d.module === module ? prefix + d.name : `${d.module}_${d.base}`);
   const tsType = (t: Json): string => {
+    if (sealed && isSecret(t)) return typeName(typedef(t.name));
     // An alias of int, bool or str is spelled as what it names: LemmaScript reads a comparison of such an alias with a
     // string literal as a test of a variant's tag.
     if (PRIMITIVE[resolve(t).kind]) return PRIMITIVE[resolve(t).kind];
@@ -438,7 +460,9 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
    * A type as a declaration spells it in the module Node runs: `tsType`, with each set marked. An array does not say
    * whether it may hold a value twice, and the Schema of gen/<name>.effect.vibe is read off these declarations (gen/vibe.ts).
    */
-  const declared = (t: Json): string => {
+  const declared = (t: Json, own = false): string => {
+    // What an event carries keeps the name the spec gave an integer or a string, so that one kind is not sent for another.
+    if (own && t.kind === "const" && typedef(t.name).type.kind !== "const" && ["int", "str"].includes(typedef(t.name).type.kind)) return typeName(typedef(t.name));
     if (t.kind === "set") return `${SET_MARK} ${tsType(t)}`;
     if (t.kind === "list") return `${declared(t.elem)}[]`;
     if (t.kind === "fun") return `Record<${tsType(keyOf(t))}, ${declared(t.res)}>`;
@@ -448,13 +472,17 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
   const declaration = (d: Json, marked = false): string => {
     const t = d.type;
     const spelled = marked ? declared : tsType;
-    if (tagged(t)) {
-      const variant = (f: Json) => `{ ${[`tag: ${JSON.stringify(f.fieldName)}`, ...(payload(f) ? fields(payload(f)).map((x: Json) => `${x.fieldName}: ${spelled(x.fieldType)}`) : [])].join("; ")} }`;
-      return `export type ${prefix}${d.name} =\n${fields(t).map((f) => `  | ${variant(f)}`).join("\n")};`;
-    }
-    if (t.kind === "sum") return `export type ${prefix}${d.name} = ${fields(t).map((f) => JSON.stringify(f.fieldName)).join(" | ")};`;
-    if (t.kind === "rec")
-      return `export interface ${prefix}${d.name} { ${fields(t).map((f) => `${f.fieldName}: ${spelled(f.fieldType)}`).join("; ")} }`;
+    const variant = (f: Json) => `{ ${[`tag: ${JSON.stringify(f.fieldName)}`, ...(payload(f) ? fields(payload(f)).map((x: Json) => `${x.fieldName}: ${spelled(x.fieldType)}`) : [])].join("; ")} }`;
+    const record = () => `{ ${fields(t).map((f) => `${f.fieldName}: ${spelled(f.fieldType)}`).join("; ")} }`;
+    const literals = () => fields(t).map((f) => JSON.stringify(f.fieldName)).join(" | ");
+    // A secret holds what its type declares, behind a brand of its own (`Secret` in machine.ts), on one line.
+    if (sealed && isSecret({ kind: "const", name: d.name }))
+      return `export type ${prefix}${d.name} = Secret<${JSON.stringify(`${d.module}.${d.name}`)}, ${tagged(t) ? fields(t).map(variant).join(" | ") : t.kind === "sum" ? literals() : t.kind === "rec" ? record() : PRIMITIVE[t.kind] ?? spelled(t)}>;`;
+    if (tagged(t)) return `export type ${prefix}${d.name} =\n${fields(t).map((f) => `  | ${variant(f)}`).join("\n")};`;
+    if (t.kind === "sum") return `export type ${prefix}${d.name} = ${literals()};`;
+    if (t.kind === "rec") return `export interface ${prefix}${d.name} ${record()}`;
+    // An integer or a string under a name of its own is told from every other, and still takes and gives a bare one.
+    if (marked && (t.kind === "int" || t.kind === "str")) return `export type ${d.name} = ${PRIMITIVE[t.kind]} & { readonly ${FLAVOR}?: ${JSON.stringify(`${d.module}.${d.name}`)} };`;
     return `export type ${prefix}${d.name} = ${spelled(t)};`;
   };
   /** A type as the harness writes it: named types by the module that defines them. */
@@ -469,7 +497,7 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
 
   // --- untrusted values --------------------------------------------------------
   /** Single-read validate-and-copy parsers for untrusted inputs (defeating TOCTOU getters without JSON round-trips). */
-  const parsers = (exact = false) => buildParsers({ fields, typedef, resolve, payload, tagged, keyOf, typeName, tsType }, exact);
+  const parsers = (exact = false) => buildParsers({ fields, typedef, resolve, payload, tagged, keyOf, typeName, tsType, sealedSecret: (t) => sealed && isSecret(t) }, exact);
 
   // --- values in a simulated trace -----------------------------------------------
   const { decode, canon } = buildValueCodec({ fields, resolve, carriedBy, tagged, keyOf, needsCanon });
@@ -486,6 +514,6 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     return fail(`a comparison of type ${t.kind} is not supported`);
   };
 
-  return { fields, typedef, resolve, shape, payload, tagged, isScalar, setElem, keyOf, storedKey, holdsSet, named, ownerOf, typeName, tsType, declared, declaration, qType, parsers, decode, canon, comparison };
+  return { isSecret, fields, typedef, resolve, shape, payload, tagged, isScalar, setElem, keyOf, storedKey, holdsSet, named, ownerOf, typeName, tsType, declared, declaration, qType, parsers, decode, canon, comparison };
 }
 export type Types = ReturnType<typeof typeWalks>;

@@ -13,8 +13,10 @@ import { entry, openCache, remembered, withStableInstallation, type Memory } fro
 import { findBin, onPath, startAttached } from "./run.ts";
 import { simulation, type Simulation } from "./simulate.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
-import { generated, mirrorGen, typecheckAll } from "./units.ts";
-import { latestReleaseTarballUrl } from "./upgrade.ts";
+import { holding } from "./kinds.ts";
+import { generated, instantiated, mirrorGen, typecheckAll } from "./units.ts";
+import { resolvePackageAssets } from "./skill-links.ts";
+import { type ReleasePackage, versionedReleaseTarballUrl } from "./upgrade.ts";
 import { allDone, codeDirs, packageScripts, type Reported } from "./util.ts";
 import type { Model } from "./gen.ts";
 import type { Spec } from "./parse.ts";
@@ -112,7 +114,9 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
       fs.writeFileSync(path.join(loaded, "package.json"), '{"type":"module"}\n');
       for (const spec of specs) {
         const ir = await typed.get(spec.name)!;
-        const model = generated(root, spec, ir, models);
+        const generatedModel = generated(root, spec, ir, models);
+        const kinds = new Map([...models.values()].flatMap((m) => (m.kind ? [[m.name, m.kind] as const] : [])));
+        const model = spec.instances.length ? instantiated(root, spec, generatedModel, await holding(memory, spec, specs, generatedModel, kinds)) : generatedModel;
         models.set(spec.name, model);
         const file = path.join(loaded, `${spec.name}.ts`);
         fs.writeFileSync(file, model.ts);
@@ -376,12 +380,7 @@ export function launchStudio(root: string, args: string[]) {
     return;
   }
 
-  const studioPkg = latestReleaseTarballUrl("vibestack-studio");
-  if (onPath("pnpm")) {
-    attachAndPropagateExit("pnpm", ["dlx", `--package=${studioPkg}`, "vibestack-studio", ...args], root, "studio");
-  } else {
-    attachAndPropagateExit("npx", ["--yes", `--package=${studioPkg}`, "vibestack-studio", ...args], root, "studio");
-  }
+  runOwnRelease("vibestack-studio", root, args, "studio");
 }
 
 export function launchCreate(root: string, args: string[]) {
@@ -408,10 +407,15 @@ export function launchCreate(root: string, args: string[]) {
     return;
   }
 
-  const createPkg = latestReleaseTarballUrl("create-vibestack");
-  if (onPath("pnpm")) {
-    attachAndPropagateExit("pnpm", ["dlx", `--package=${createPkg}`, "create-vibestack", ...args], root, "create-vibestack");
-  } else {
-    attachAndPropagateExit("npx", ["--yes", `--package=${createPkg}`, "create-vibestack", ...args], root, "create-vibestack");
-  }
+  runOwnRelease("create-vibestack", root, args, "create-vibestack");
+}
+
+/**
+ * Runs `pkg` from the tarball of the release this Vibestack came from: a release's tarballs never change, where pnpm
+ * and npx keep whatever they first downloaded from the moving `latest` URL.
+ */
+function runOwnRelease(pkg: Exclude<ReleasePackage, "vibestack">, root: string, args: string[], label: string) {
+  const tarball = versionedReleaseTarballUrl(pkg, resolvePackageAssets().version);
+  if (onPath("pnpm")) attachAndPropagateExit("pnpm", ["dlx", `--package=${tarball}`, pkg, ...args], root, label);
+  else attachAndPropagateExit("npx", ["--yes", `--package=${tarball}`, pkg, ...args], root, label);
 }

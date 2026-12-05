@@ -10,7 +10,10 @@ classes and the headers each admits are `spec/cloud/client.md`'s
 `deviceRoutes`; this spec decides only what the device may forward and with
 which credential. The same requests serve the on-device agent's mail broker,
 the last story here. Sockets, URL parsing, hashing, files and HTTP stay in the
-Java shell; sources are develop's `CloudConnectionPolicy.java` and
+Java shell, which sends up to sixteen map tile reads at once and, beside
+them, up to ten of a page's other calls at once, and keeps up to sixteen
+connections to the cloud alive for reuse, so a burst of tiles keeps
+pace with the map and neither waits behind other calls nor holds them up; sources are develop's `CloudConnectionPolicy.java` and
 `NativeAppRequestPolicy.java`, which this replaces.
 
 ## Story: Reach my account's cloud services without holding my key
@@ -125,13 +128,14 @@ The agent holds the device key and reads untrusted mail, so the cloud
 refuses that key on its mail routes (`spec/cloud/identity/requestAuth.md`,
 `MailRoute`), and the device never sends it there. The mail routes are the
 device routes the cloud's client lists as `Mail` (`spec/cloud/client.md`):
-Google status and accounts, the Gmail reads (triage, search, read, history,
-thread, capabilities, drafts, draft and attachment), and the calendar list,
-feed and event read. These carry the lease's access token after one shared
-refresh when necessary (`./credential.md`). Google connect and disconnect,
-mail operations and calendar event writes are not mail routes: connecting
-(browser or native) and disconnecting take the device key, and mail
-operations and calendar event writes take the account session.
+Google status, accounts, and browser connect initiation (`connect/initiate`),
+the Gmail reads (triage, search, read, history, thread, capabilities, drafts,
+draft and attachment), and the calendar list, feed and event read. These carry
+the lease's access token after one shared refresh when necessary
+(`./credential.md`). Native Google connect, disconnect, mail operations and
+calendar event writes are not mail routes: native connect and disconnecting
+take the device key, and mail operations and calendar event writes take the
+account session.
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
 request. The host can offer the user a one-time sign-in to the same account.
@@ -154,8 +158,8 @@ The existing key stays available for its usual routes while the user decides
 or cancels. The page sends a new request after the sign-in. A device without
 a live key or lease gets `SignInRequired`. If a refresh ends the lease, the
 native shell uses the current key and lease state to choose the refusal.
-Google connect, disconnect and inbox arrival keep the device key. Only mail
-routes carry the lease.
+Native Google connect, disconnect and inbox arrival keep the device key. Only
+mail routes carry the lease.
 
 ```quint
 pure def mailRoute(d: DeviceRoute): bool = d.auth == Mail
@@ -192,8 +196,9 @@ route lists it), `Accept`, or `If-None-Match` on a read (the shell compares name
 case); `Authorization`
 from the page, a cookie or any other header refuses the request, and
 nothing is trimmed. A body over the route's limit is `BodyTooLarge`. The
-reply's status, `ETag`, `Content-Type` and `Retry-After` return to the
-page, so a `412` reaches the caller that sent `If-Match`.
+reply's status, `ETag`, `Content-Type`, `Retry-After` and `Cache-Control`
+return to the page, so a `412` reaches the caller that sent `If-Match` and a
+map tile is kept only as long as the cloud's answer allows.
 
 ```quint
 pure val noDeviceRoute: DeviceRoute = { method: Get, path: List(), auth: Public, headers: Set() }
@@ -286,9 +291,11 @@ pure def lawARequestCarriesOnlyAPositiveKeyVersion(h: Holding, d: DeviceRoute): 
 ### A cancel disconnects only the page's own call still in flight, which then settles once as cancelled
 
 The page may name a call when it sends it; a name already in flight is
-refused. Cancelling that name disconnects the call's connection, and the
-call settles as `cancelled` even when an answer was already arriving, so a
-cancelled call never resolves. A cancel of a name that is unknown, or of a
+refused. A named call is in flight from the moment the page sends it, while
+it still waits its turn as well. Cancelling that name keeps a waiting call
+from ever being sent, or disconnects the connection of a call already sent,
+and the call settles as `cancelled` even when an answer was already
+arriving, so a cancelled call never resolves. A cancel of a name that is unknown, or of a
 call that has settled, changes nothing. Source: develop's
 `PendingRequests.java`.
 

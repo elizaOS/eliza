@@ -149,7 +149,7 @@ const ContactShow = Schema.Struct({ type: Schema.Literal("contact_show"), query:
 const ContactShown = Schema.Struct({ kind: Schema.Literal("contact-show"), status: Schema.Literals(["shown", "not-found", "unavailable"]) })
 const ContactWritten = Schema.Struct({
   kind: Schema.Literal("contact-write"),
-  status: Schema.Literals(["saved", "deleted", "not-found", "stale", "unavailable", "cancelled", "failed", "unknown"])
+  status: Schema.Literals(["saved", "deleted", "not-found", "unchanged", "stale", "unavailable", "cancelled", "failed", "unknown"])
 })
 
 function contactEvidence(result: typeof ContactWritten.Type, operation: typeof ContactUpdate.Type | typeof ContactDelete.Type): Evidence | undefined {
@@ -157,6 +157,7 @@ function contactEvidence(result: typeof ContactWritten.Type, operation: typeof C
     case "saved": return operation.type === "contact_delete" ? undefined : applied
     case "deleted": return operation.type === "contact_delete" ? applied : undefined
     case "not-found": case "stale": return failed
+    case "unchanged": return operation.type === "contact_update" ? failed : undefined
     case "unknown": return uncertain
     default: return failed
   }
@@ -178,7 +179,6 @@ export function smsComposeTarget(operation: SmsComposeOperation): typeof Recipie
   return "target" in operation ? operation.target : { kind: "contact", query: operation.query }
 }
 
-/** A draft-only compose with no text only opens the recipient's conversation. */
 export function opensConversation(operation: SmsComposeOperation): boolean {
   return "target" in operation && operation.draft === true && operation.body === undefined
 }
@@ -251,6 +251,31 @@ const ContactShared = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("contact-read"), status: NoSelection })
 ])
+const LocalTime = Schema.String.check(Schema.isPattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/))
+const MessagesRecent = Schema.Struct({
+  type: Schema.Literal("messages_read_recent"), window: Schema.Literals(["today", "week", "all"]),
+  unreadOnly: Schema.optionalKey(Schema.Boolean), person: Schema.optionalKey(Query),
+})
+const RecentText = Schema.Struct({ direction: Schema.Literals(["in", "out"]), at: LocalTime, unread: Schema.Boolean, body: BodyText(500) })
+const RecentConversation = Schema.Struct({
+  participant: Label, texts: Schema.Array(RecentText).check(Schema.isMinLength(1), Schema.isMaxLength(20)), more: Schema.Boolean,
+})
+const RecentMessages = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("messages-recent"), status: Schema.Literal("read"), now: LocalTime, since: Schema.NullOr(LocalTime),
+    conversations: Schema.Array(RecentConversation).check(Schema.isMaxLength(12)), more: Schema.Boolean,
+  }),
+  Schema.Struct({ kind: Schema.Literal("messages-recent"), status: Schema.Literals(["not-found", "ambiguous", "unavailable"]) }),
+])
+
+function recentEvidence(result: typeof RecentMessages.Type, operation: typeof MessagesRecent.Type): Evidence | undefined {
+  switch (result.status) {
+    case "read": return applied
+    case "unavailable": return failed
+    case "not-found": case "ambiguous": return operation.person === undefined ? undefined : applied
+  }
+}
+
 const SmsLatestSender = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sms_latest_sender") }),
   Schema.Struct({ type: Schema.Literal("sms_latest_sender"), includeAddress: Schema.Literal(true) })
@@ -271,6 +296,33 @@ function senderEvidence(result: typeof LatestSender.Type, operation: typeof SmsL
   if ("numberEnding" in result) return asked ? undefined : applied
   if ("address" in result) return asked ? applied : undefined
   return result.status === "unavailable" ? failed : applied
+}
+
+const CallsReadRecent = Schema.Struct({
+  type: Schema.Literal("calls_read_recent"),
+  missedOnly: Schema.optionalKey(Schema.Boolean),
+  window: Schema.optionalKey(Schema.Literals(["today", "yesterday", "week"])),
+})
+const LocalMinute = Schema.String.check(Schema.isPattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/))
+const unansweredDirections: ReadonlySet<string> = new Set(["missed", "rejected", "blocked"])
+const RecentCall = Schema.Struct({
+  direction: Schema.Literals(["incoming", "outgoing", "missed", "rejected", "blocked", "voicemail", "other"]),
+  name: Schema.NullOr(Label), number: Schema.NullOr(PhoneNumber), date: count, at: LocalMinute, durationSeconds: count,
+})
+const CallsRecent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("calls-recent"), status: Schema.Literal("read"), readAt: LocalMinute,
+    calls: Schema.Array(RecentCall).check(
+      Schema.isMaxLength(20), Schema.makeFilter((calls) => calls.every((call, index) => call.date <= (calls[index - 1]?.date ?? Number.MAX_SAFE_INTEGER)))
+    ),
+    truncated: Schema.Boolean,
+  }),
+  Schema.Struct({ kind: Schema.Literal("calls-recent"), status: Schema.Literals(["denied", "unavailable"]) })
+])
+
+function callsEvidence(result: typeof CallsRecent.Type, operation: typeof CallsReadRecent.Type): Evidence | undefined {
+  if (result.status !== "read") return failed
+  return operation.missedOnly === true && result.calls.some((call) => !unansweredDirections.has(call.direction)) ? undefined : applied
 }
 
 const VoicemailDeleted = Schema.Struct({
@@ -296,8 +348,10 @@ export const telephonyOperations = {
   sms_compose: outcome(SmsCompose, SmsComposed, composeKind, composeEvidence),
   sms_reply_selected: outcome(SmsReply, SmsReplied, "SmsReplySelected", (result) => result.status === "drafted" ? applied : noSubmission),
   messages_read_selected: outcome(MessagesRead, MessagesTail, "MessagesReadSelected", appliedWhen("read")),
+  messages_read_recent: outcome(MessagesRecent, RecentMessages, "MessagesReadRecent", recentEvidence),
   voicemail_read_selected: outcome(VoicemailRead, Voicemail, "VoicemailReadSelected", appliedWhen("read")),
   voicemail_delete_selected: outcome(VoicemailDelete, VoicemailDeleted, "VoicemailDeleteSelected", appliedWhen("deleted")),
+  calls_read_recent: outcome(CallsReadRecent, CallsRecent, "CallsReadRecent", callsEvidence),
   sms_latest_sender: {
     operation: SmsLatestSender, result: LatestSender, evidence: senderEvidence,
     classify: (operation: typeof SmsLatestSender.Type) => ({ opType: "SmsLatestSender", versionTwo: "includeAddress" in operation }),

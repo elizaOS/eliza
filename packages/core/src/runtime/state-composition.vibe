@@ -1,4 +1,4 @@
-// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/providers/index.md, "Story: Share exactly equivalent provider requests"; spec/core/providers/index.md, "Structural key equality includes every coalescing dimension"; spec/core/providers/index.md, "Work cancellation and cleanup use the exact captured execution identity"; spec/core/providers/work.md, "Story: Share provider work without sharing cancellation"; spec/core/providers/work.md, "Cleanup never clears a newer keyed execution"
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/providers/index.md, "Story: Share exactly equivalent provider requests"; spec/core/providers/index.md, "Structural key equality includes every coalescing dimension"; spec/core/providers/index.md, "Work cancellation and cleanup use the exact captured execution identity"; spec/core/providers/work.md, "Story: Share provider work without sharing cancellation"; spec/core/providers/work.md, "Cleanup never clears a newer keyed execution"; spec/core/stateComposition.md, "A composition includes exactly the providers whose gate admits the caller"
 import { Foreign, foreign, foreignSync, runDetached } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { recordInferenceSpan } from "../inference-timing.vibe"
@@ -18,6 +18,7 @@ import {
 import { getTrajectoryContext, type TrajectoryContext } from "../trajectory-context.vibe"
 import { type TrajectoryProviderAccessLogger, withProviderStep } from "../trajectory-utils.vibe"
 import type { Provider } from "../types/components.vibe"
+import type { RoleGate, RoleGateRole } from "../types/contexts.vibe"
 import type { Memory } from "../types/memory.vibe"
 import { composeStateProvidersPipelineHookContext } from "../types/pipeline-hooks.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
@@ -27,6 +28,8 @@ import { resolveProviderContexts } from "../utils/context-catalog.vibe"
 import { getActiveRoutingContextsForTurn, shouldIncludeByContext } from "../utils/context-routing.vibe"
 import { buildDeterministicSeed } from "../utils/deterministic.vibe"
 import { toWellFormedUnicode } from "../utils/unicode.vibe"
+import { resolveActionCallerRoles } from "./action-gate.vibe"
+import { roleRank, satisfiesRoleGate } from "./context-gates.vibe"
 import {
   awaitProviderExecution,
   type CachedProviderResult,
@@ -104,8 +107,8 @@ interface ProviderTurn {
 
 interface ProviderAdmission {
   providersToGet: Provider[]
-  deniedSensitiveProviderNames: Set<string>
-  containsSensitiveProvider: boolean
+  roleGates: readonly RoleGate[]
+  containsOwnerExclusiveProvider: boolean
 }
 
 interface ProviderAccessLog {
@@ -123,6 +126,23 @@ interface ProviderAccessLog {
 
 function isOwnerExclusive(provider: Provider): boolean {
   return provider.disclosureGate?.require === "owner_exclusive"
+}
+
+function restrictedRoleGate(provider: Provider): RoleGate | undefined {
+  const gate = provider.contextGate?.roleGate ?? provider.roleGate
+  if (gate === undefined) return undefined
+  const restricted = roleRank(gate.minRole ?? "NONE") > roleRank("GUEST")
+    || gate.roles?.length || gate.anyOf?.length || gate.allOf?.length || gate.noneOf?.length
+  return restricted ? gate : undefined
+}
+
+function isRestrictedProvider(provider: Provider): boolean {
+  return isOwnerExclusive(provider) || restrictedRoleGate(provider) !== undefined
+}
+
+effect function providerCallerRoles(runtime: IAgentRuntime, message: Memory): (readonly RoleGateRole[] | null)!! {
+  const roles = resolveActionCallerRoles(runtime, message) catch () => null
+  return roles
 }
 
 function trajectoryStepIdFor(message: Memory): string | undefined {
@@ -242,19 +262,20 @@ effect function admitProviders(
   providerNames: Set<string>,
 ): ProviderAdmission!! {
   const providersToGet: Provider[] = []
-  const deniedSensitiveProviderNames = new Set<string>()
+  const roleGates: RoleGate[] = []
+  let callerRoles: readonly RoleGateRole[] | null | undefined
   let ownerDisclosureDecision: OwnerExclusiveDisclosureDecision | undefined
-  let containsSensitiveProvider = false
+  let containsOwnerExclusiveProvider = false
   for (const provider of runtime.providers) {
     if (!providerNames.has(provider.name)) {
       continue
     }
-    if (isOwnerExclusive(provider)) {
+    const ownerExclusive = isOwnerExclusive(provider)
+    if (ownerExclusive) {
       if (ownerDisclosureDecision === undefined) {
         ownerDisclosureDecision = try authorizeOwnerExclusiveDisclosure(runtime, message)
       }
       if (!ownerDisclosureDecision.allowed) {
-        deniedSensitiveProviderNames.add(provider.name)
         runtime.logger.info(
           {
             src: "agent",
@@ -266,14 +287,21 @@ effect function admitProviders(
         )
         continue
       }
-      containsSensitiveProvider = true
     }
+    const gate = restrictedRoleGate(provider)
+    if (gate !== undefined) {
+      if (!ownerExclusive && callerRoles === undefined) callerRoles = try providerCallerRoles(runtime, message)
+      const roles = ownerExclusive ? ["OWNER" as const] : callerRoles
+      if (roles == null || !satisfiesRoleGate(roles, gate)) continue
+      if (!ownerExclusive) roleGates.push(gate)
+    }
+    if (ownerExclusive) containsOwnerExclusiveProvider = true
     providersToGet.push(provider)
   }
   providersToGet.sort(
     (a, b) => (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name),
   )
-  return { providersToGet, deniedSensitiveProviderNames, containsSensitiveProvider }
+  return { providersToGet, roleGates, containsOwnerExclusiveProvider }
 }
 
 effect function startTrajectoryLogger(composer: ProviderStateComposer): (TrajectoryLogger | null)!! {
@@ -402,10 +430,11 @@ effect function executeProvider(
   const message = turn.message
   const referenceBodyDeferred = isOwnerExclusive(provider)
     && turn.deferredReferenceProviders?.includes(provider.name) === true
+  const actorScope = restrictedRoleGate(provider) === undefined ? "" : message.entityId
   const inFlightKey = message.id && !turn.refreshSet?.has(provider.name)
     ? `${message.id}\u0000${message.roomId}\u0000${turn.providerSelectionKey}\u0000${provider.name}\u0000${
       isOwnerExclusive(provider) ? trustedDeliveryAudienceCacheKey(message) : "public"
-    }\u0000${referenceBodyDeferred ? "deferred" : "complete"}`
+    }\u0000${actorScope}\u0000${referenceBodyDeferred ? "deferred" : "complete"}`
     : null
   const shared = inFlightKey !== null ? composer.providerExecutionsInFlight.get(inFlightKey) : undefined
   const providerCoalesced = shared !== undefined
@@ -448,14 +477,13 @@ function cachedProviders(state: State): Record<string, CachedProviderResult> | u
 function mergeProviderResults(
   runtime: IAgentRuntime,
   cachedState: State,
-  deniedSensitiveProviderNames: Set<string>,
   providerData: ProviderExecutionRecord[],
 ): Record<string, CachedProviderResult> {
   const currentProviderResults: Record<string, CachedProviderResult> = {
     ...cachedProviders(cachedState),
   }
   for (const provider of runtime.providers) {
-    if (isOwnerExclusive(provider) || deniedSensitiveProviderNames.has(provider.name)) {
+    if (isRestrictedProvider(provider)) {
       delete currentProviderResults[provider.name]
     }
   }
@@ -586,9 +614,19 @@ effect function assertComposable(
   message: Memory,
   providerSignal: AbortSignal | undefined,
   failedProviderData: ProviderExecutionRecord[],
-  containsSensitiveProvider: boolean,
+  admission: ProviderAdmission,
 ): void!(ElizaError | TurnAbortedError) {
   try throwIfProviderCompositionAborted(providerSignal, composer.lifecycle.isStopping())
+  if (admission.roleGates.length > 0) {
+    const roles = try providerCallerRoles(composer.runtime, message)
+    if (roles === null || admission.roleGates.some((gate) => !satisfiesRoleGate(roles, gate))) {
+      throw new ElizaError("Provider access changed before prompt composition finished", {
+        code: "PROVIDER_ROLE_CHANGED",
+        severity: "ephemeral",
+        context: { messageId: message.id, roomId: message.roomId },
+      })
+    }
+  }
   if (failedProviderData.length === 1) {
     const failedProvider = failedProviderData[0]
     if (failedProvider?.providerError) {
@@ -612,7 +650,7 @@ effect function assertComposable(
       },
     )
   }
-  if (containsSensitiveProvider) {
+  if (admission.containsOwnerExclusiveProvider) {
     const disclosure = try revalidateOwnerExclusiveDisclosure(composer.runtime, message)
     if (!disclosure.allowed) {
       throw new ElizaError(PRIVACY_DENIED_TEXT, {
@@ -669,11 +707,12 @@ effect function composeState(
   const audienceCacheKey = trustedDeliveryAudienceCacheKey(message)
   const cachedState = reusableState(composer, message, skipCache, audienceCacheKey)
   const providerNames = try selectProviderNames(composer, message, cachedState, includeList, onlyInclude)
-  const { providersToGet, deniedSensitiveProviderNames, containsSensitiveProvider } = try admitProviders(
+  const admission = try admitProviders(
     runtime,
     message,
     providerNames,
   )
+  const { providersToGet } = admission
 
   const selectedProviderNames = providersToGet.map((provider) => provider.name)
   const providerSelectionKey = JSON.stringify([...selectedProviderNames].sort())
@@ -687,7 +726,7 @@ effect function composeState(
     ? providersToGet.filter(
       (p) =>
         selectionChanged
-        || isOwnerExclusive(p)
+        || isRestrictedProvider(p)
         || refreshSet.has(p.name)
         || !cachedProviderNames?.has(p.name),
     )
@@ -739,7 +778,6 @@ effect function composeState(
   const currentProviderResults = mergeProviderResults(
     runtime,
     cachedState,
-    deniedSensitiveProviderNames,
     providerData,
   )
   const orderedTexts: string[] = []
@@ -770,13 +808,13 @@ effect function composeState(
     state: attributionState,
     prompt: providersText,
   })
+  const checked = try exit(assertComposable(composer, message, providerSignal, failedProviderData, admission))
   const activeTrajectoryContext = getTrajectoryContext()
-  if (activeTrajectoryContext) {
+  if (activeTrajectoryContext && Exit.isSuccess(checked)) {
     activeTrajectoryContext.providerOrder = providerAttribution.providerOrder
     activeTrajectoryContext.providerAttributions = providerAttribution.providerAttributions
     activeTrajectoryContext.providerAttributionState = attributionState
   }
-  const checked = try exit(assertComposable(composer, message, providerSignal, failedProviderData, containsSensitiveProvider))
   if (trajectoryStepId && trajLogger) {
     try foreignSync(() => recordProviderAccesses({
       runtime,
@@ -812,7 +850,8 @@ effect function composeState(
     },
     text: providersText,
   } as State
-  try publishState(composer, message, newState, providersToGet, currentProviderResults, containsSensitiveProvider, {
+  const containsRestrictedProvider = admission.containsOwnerExclusiveProvider || admission.roleGates.length > 0
+  try publishState(composer, message, newState, providersToGet, currentProviderResults, containsRestrictedProvider, {
     providerSelectionKey,
     audienceCacheKey,
     conversationSeed,
@@ -827,7 +866,7 @@ effect function publishState(
   newState: State,
   providersToGet: Provider[],
   currentProviderResults: Record<string, CachedProviderResult>,
-  containsSensitiveProvider: boolean,
+  containsRestrictedProvider: boolean,
   publication: {
     providerSelectionKey: string
     audienceCacheKey: string
@@ -837,7 +876,7 @@ effect function publishState(
 ): void!TurnAbortedError {
   const runtime = composer.runtime
   try throwIfProviderCompositionAborted(publication.providerSignal, composer.lifecycle.isStopping())
-  if (message.id && !containsSensitiveProvider) {
+  if (message.id && !containsRestrictedProvider) {
     composer.publicProviderStateByMessage.delete(message)
     runtime.stateCache.set(message.id, newState)
 
@@ -849,7 +888,7 @@ effect function publishState(
       runtime.stateCache.delete(oldest)
     }
   } else if (message.id) {
-    const publicProviders = providersToGet.filter((provider) => !isOwnerExclusive(provider))
+    const publicProviders = providersToGet.filter((provider) => !isRestrictedProvider(provider))
     const publicProviderResults = Object.fromEntries(
       publicProviders.flatMap((provider) => {
         const result = currentProviderResults[provider.name]

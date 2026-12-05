@@ -54,6 +54,11 @@ const SPOKEN_HOSTNAME = compiled(`^${HOST_LABEL_GROUP}(?:${SPOKEN_DOT_SOURCE}${H
 const SPOKEN_PROSE_LABELS: ReadonlySet<string> = new Set("the a an my your our their his her its this that these those some any".split(" "))
 const EVERYDAY_COMMAND = String.raw`(?:open\s+up|take\s+me\s+to|pull\s+up|bring\s+up|show\s+me|head\s+to|browse\s+to)`
 const SEARCH_COMMAND = String.raw`(?:search(?:\s+(?:the\s+)?(?:web|internet)|\s+online|\s+google)?\s+for|web\s+search(?:\s+for)?|google|look\s+up)`
+const CLAUSE_JOIN = /(?:\s*,\s*|\s+)(?:and\s+then|then|and)\s+/i
+const NEW_TAB_REQUEST = String.raw`(?:(?:can|could|would|will)\s+you\s+)?(?:please,?\s+)?(?:make|open|create|start|add)\s+(?:me\s+)?(?:a\s+new|a\s+fresh|another|a)\s+(?:browser\s+)?tab`
+const SEARCH_THE_SITE = /^(?:search|look)(?:\s+(?:it|there|(?:the|that|this)\s+(?:web\s?)?site))?(?:\s+up)?(?:\s+for)?\s+(\S.*)$/i
+const SEARCH_SITE_FOR = /^(?:please,?\s+)?search\s+(\S+)\s+for\s+(\S.*)$/i
+const SEARCH_FOR_ON_SITE = /^(?:please,?\s+)?(?:search\s+for|look\s+up|search)\s+(\S.*?)\s+on\s+(\S+?)[.!?]*$/i
 const SEARCH_SUFFIX = /[\s,]+(?:please|for\s+me|thanks|thank\s+you)[.,!?]*$|[.,!?]+$/i
 const SUFFIX = /^\s+(?:please|for\s+me|thanks|thank\s+you|(?:would|will|could|can)\s+you)[.,!?]*$/i
 const IN_BROWSER = /^\s+in\s+(?:(?:the|my|your|this)\s+)?(?:web\s+)?browser(?:\s+app)?(?=[\s,.!?]|$)/i
@@ -98,6 +103,7 @@ interface NamePatterns {
   readonly spokenCommand: RegExp
   readonly spokenRequest: RegExp
   readonly search: RegExp
+  readonly newTabFirst: RegExp
   readonly sentenceStart: RegExp
   readonly questionStart: RegExp
   readonly questionStartWhy: RegExp
@@ -119,6 +125,7 @@ function patterns(assistantName: string): NamePatterns {
     spokenCommand: compiled(String.raw`(${lead}(?:please,?\s+)?${OPEN_COMMAND}\s+)(${SPOKEN_ADDRESS_TOKEN})(\s.*)?$`, "iu"),
     spokenRequest: compiled(String.raw`(${lead}${request}\s+)(${SPOKEN_ADDRESS_TOKEN})(\s.*)?$`, "iu"),
     search: compiled(String.raw`${lead}(?:please,?\s+)?${SEARCH_COMMAND}\s+(\S.*)$`, "i"),
+    newTabFirst: compiled(`${lead}${NEW_TAB_REQUEST}$`, "i"),
     sentenceStart: compiled(String.raw`(?:^|[.!?:])\s*(?:(?:hey|hi|ok|okay|${name}|please)[\s,.!]*)*$`, "i"),
     questionStart: compiled(`${questionOpener}$`, "i"),
     questionStartWhy: compiled(String.raw`${questionOpener}why\s+(?:do|does|did)?$`, "i"),
@@ -499,14 +506,51 @@ export function containsWebAddress(text: string): boolean {
   return typeof text === "string" && typedAddresses(text.slice(0, 8192).replace(CONTROLS, " "), DEFAULT_ASSISTANT_NAME).length > 0
 }
 
-export function directBrowserSearchQuery(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): string | undefined {
-  if (unreadable(text)) return undefined
-  const command = patterns(assistantName).search.exec(text.trim())
-  if (command === null) return undefined
-  let query = command[1] ?? ""
+function searchWords(typed: string): string | undefined {
+  let query = typed
   for (let rest = ""; rest !== query; query = query.replace(SEARCH_SUFFIX, "")) rest = query
   query = unquoted(query.replace(/\s+/g, " "))
   return query !== "" && query.length <= BROWSER_SEARCH_QUERY_MAX ? query : undefined
+}
+
+export function directBrowserSearchQuery(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): string | undefined {
+  if (unreadable(text)) return undefined
+  const command = patterns(assistantName).search.exec(text.trim())
+  return command === null ? undefined : searchWords(command[1] ?? "")
+}
+
+export interface BrowserOpenBeside extends BrowserOpen {
+  readonly query?: string
+}
+
+// spec/browser/requestGrounding.md, "An open runs without my review only when my whole message asked to open that address"
+export function besideBrowserOpen(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): BrowserOpenBeside | undefined {
+  if (unreadable(text)) return undefined
+  const request = text.trim()
+  const join = CLAUSE_JOIN.exec(request)
+  if (join === null) return undefined
+  const first = request.slice(0, join.index)
+  const second = request.slice(join.index + join[0].length)
+  if (patterns(assistantName).newTabFirst.test(first)) {
+    const open = directBrowserOpen(second, assistantName)
+    return open === undefined ? undefined : { href: open.href, newTab: true }
+  }
+  const open = directBrowserOpen(first, assistantName)
+  const query = searchWords(SEARCH_THE_SITE.exec(second)?.[1] ?? "")
+  return open === undefined || query === undefined ? undefined : { ...open, query }
+}
+
+// spec/browser/control.md, "A search, tab switch or find runs without my review only on words I typed for it, and a search only as my whole message"
+export function directBrowserSiteSearch(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): { readonly href: string; readonly query: string } | undefined {
+  const beside = besideBrowserOpen(text, assistantName)
+  if (beside?.query !== undefined) return { href: beside.href, query: beside.query }
+  if (beside !== undefined || unreadable(text)) return undefined
+  const request = text.trim()
+  const named = SEARCH_SITE_FOR.exec(request)
+  const trailing = named === null ? SEARCH_FOR_ON_SITE.exec(request) : null
+  const site = webAddress(named?.[1] ?? trailing?.[2] ?? "")
+  const query = searchWords(named?.[2] ?? trailing?.[1] ?? "")
+  return site === undefined || query === undefined ? undefined : { href: site.href, query }
 }
 
 export function browserSearchQueryMatches(query: string, direct: string | undefined): boolean {

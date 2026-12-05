@@ -30,7 +30,7 @@ No other two operations share a wire type.
 ```quint
 import capabilities.* from "./capabilities"
 type OperationType =
-  CalendarCreateLocal | CalendarReadNext | CalendarCreate | CalendarReadSelected | CalendarUpdate | CalendarDelete
+  CalendarCreateLocal | CalendarEditLocal | CalendarReadDay | CalendarReadNext | CalendarCreate | CalendarReadSelected | CalendarUpdate | CalendarDelete
   | ReminderReadSelected | ReminderUpdate | ReminderComplete | ReminderSnooze | ReminderCancel | ReminderCreate
   | CameraCapturePhoto | FilesFilter | FilesOpen | FilesShare | FilesMove | FilesTrash | FilesFolderCreate
   | CalendarAvailability | NotesSearch | NotesNamed | CalendarNamedRead | CalendarNamedEdit | ReminderNamed
@@ -40,15 +40,17 @@ type OperationType =
   | PhotosFilter | PhotosOpen | PhotosAlbumCreate | PhotosShare
   | SmsSend | MmsSend | PhoneDial | PhoneCall | ContactCreate | ContactUpdate | ContactDelete | SmsCompose | SmsReplySelected
   | MessagesReadSelected | VoicemailReadSelected | VoicemailDeleteSelected | SmsLatestSender | ClockHandoff
-  | SmsDraft | PhoneKeypad | ContactShow | ContactReadSelected
+  | SmsDraft | PhoneKeypad | ContactShow | ContactReadSelected | MessagesReadRecent | CallsReadRecent
   | ReadSelectedNotes | ReadCalendarRange | ReadSelectedReminders | PostNotification | SpeakText
   | CreateNote | CreateReminder | OpenView | BrowserNavigate
   | BrowserSearch | BrowserTabNew | BrowserTabSwitch | BrowserTabClose | BrowserTabsShow | BrowserFind | BrowserHistory
+  | ScreenPress | ScreenFill | SystemVolume | SystemAppearance | SystemTextSize
 type Family = CalendarFamily | ReminderFamily | ReminderCreateFamily | CameraFamily | FilesFamily | ReviewFamily | MapsFamily | NotesFamily
   | NotesOrganizeFamily | NotesQueryFamily | PhotoLibraryFamily | PhotosViewFamily | TelephonyFamily | ClockFamily | WorkflowFamily | BaseFamily
-  | BrowserFamily
+  | BrowserFamily | ScreenFamily | SystemFamily
 pure def wireType(t: OperationType): str = match t {
-  | CalendarCreateLocal => "calendar_create_local" | CalendarReadNext => "calendar_read_next" | CalendarCreate => "calendar_create"
+  | CalendarCreateLocal => "calendar_create_local" | CalendarEditLocal => "calendar_edit_local" | CalendarReadDay => "calendar_read_day"
+  | CalendarReadNext => "calendar_read_next" | CalendarCreate => "calendar_create"
   | CalendarReadSelected => "calendar_read_selected" | CalendarUpdate => "calendar_update" | CalendarDelete => "calendar_delete"
   | ReminderReadSelected => "reminder_read_selected" | ReminderUpdate => "reminder_update" | ReminderComplete => "reminder_complete"
   | ReminderSnooze => "reminder_snooze" | ReminderCancel => "reminder_cancel" | ReminderCreate => "reminder_create"
@@ -67,14 +69,17 @@ pure def wireType(t: OperationType): str = match t {
   | MessagesReadSelected => "messages_read_selected" | VoicemailReadSelected => "voicemail_read_selected"
   | VoicemailDeleteSelected => "voicemail_delete_selected" | SmsLatestSender => "sms_latest_sender" | ClockHandoff => "clock_handoff"
   | SmsDraft => "sms_compose" | PhoneKeypad => "phone_keypad" | ContactShow => "contact_show" | ContactReadSelected => "contact_read_selected"
+  | MessagesReadRecent => "messages_read_recent" | CallsReadRecent => "calls_read_recent"
   | ReadSelectedNotes => "read_selected_notes" | ReadCalendarRange => "read_calendar_range" | ReadSelectedReminders => "read_selected_reminders"
   | PostNotification => "post_notification" | SpeakText => "speak_text"
   | CreateNote => "create_note" | CreateReminder => "create_reminder" | OpenView => "open_view" | BrowserNavigate => "browser_navigate"
   | BrowserSearch => "browser_search" | BrowserTabNew => "browser_tab_new" | BrowserTabSwitch => "browser_tab_switch"
   | BrowserTabClose => "browser_tab_close" | BrowserTabsShow => "browser_tabs_show" | BrowserFind => "browser_find" | BrowserHistory => "browser_history"
+  | ScreenPress => "screen_press" | ScreenFill => "screen_fill" | SystemVolume => "system_volume" | SystemAppearance => "system_appearance" | SystemTextSize => "system_text_size"
 }
 pure def family(t: OperationType): Family = match t {
-  | CalendarCreateLocal => CalendarFamily | CalendarReadNext => CalendarFamily | CalendarCreate => CalendarFamily
+  | CalendarCreateLocal => CalendarFamily | CalendarEditLocal => CalendarFamily | CalendarReadDay => CalendarFamily
+  | CalendarReadNext => CalendarFamily | CalendarCreate => CalendarFamily
   | CalendarReadSelected => CalendarFamily | CalendarUpdate => CalendarFamily | CalendarDelete => CalendarFamily
   | ReminderReadSelected => ReminderFamily | ReminderUpdate => ReminderFamily | ReminderComplete => ReminderFamily
   | ReminderSnooze => ReminderFamily | ReminderCancel => ReminderFamily | ReminderCreate => ReminderCreateFamily
@@ -93,11 +98,13 @@ pure def family(t: OperationType): Family = match t {
   | SmsReplySelected => TelephonyFamily | MessagesReadSelected => TelephonyFamily | VoicemailReadSelected => TelephonyFamily
   | VoicemailDeleteSelected => TelephonyFamily | SmsLatestSender => TelephonyFamily | ClockHandoff => ClockFamily
   | SmsDraft => TelephonyFamily | PhoneKeypad => TelephonyFamily | ContactShow => TelephonyFamily | ContactReadSelected => TelephonyFamily
+  | MessagesReadRecent => TelephonyFamily | CallsReadRecent => TelephonyFamily
   | ReadSelectedNotes => WorkflowFamily | ReadCalendarRange => WorkflowFamily | ReadSelectedReminders => WorkflowFamily
   | PostNotification => WorkflowFamily | SpeakText => WorkflowFamily
   | CreateNote => BaseFamily | CreateReminder => BaseFamily | OpenView => BaseFamily | BrowserNavigate => BaseFamily
   | BrowserSearch => BrowserFamily | BrowserTabNew => BrowserFamily | BrowserTabSwitch => BrowserFamily
   | BrowserTabClose => BrowserFamily | BrowserTabsShow => BrowserFamily | BrowserFind => BrowserFamily | BrowserHistory => BrowserFamily
+  | ScreenPress => ScreenFamily | ScreenFill => ScreenFamily | SystemVolume => SystemFamily | SystemAppearance => SystemFamily | SystemTextSize => SystemFamily
 }
 pure def lawOneWireTypeIsOneOperation(a: OperationType, b: OperationType): bool =
   wireType(a) == wireType(b) implies
@@ -128,8 +135,14 @@ Contacts view, which needs `views.telephony.v1`; a phone keypad with a
 number filled in (`phone.keypad.v1`), showing a contact search
 (`contacts.show.v1`), opening the phone's new-contact form filled with what
 the owner gave (`contacts.draft.v1`), and reading the contact open in Contacts
-(`contacts.read.v1`); opening the phone's new-event form filled with what the
-owner gave (`calendar.draft.v1`); a Files share, move or trash that names `shown` positions in place of
+(`contacts.read.v1`); reading the owner's recent Messages conversations needs
+`messages.recent-read.v1` alone, never `messages.read.v1`, which shares only
+the thread open on screen; reading the phone's recent calls needs
+`calls.recent-read.v1` alone; opening the phone's new-event form filled with what the
+owner gave (`calendar.draft.v1`), finding the event the owner named on the
+phone's calendar to open its edit form filled with the change
+(`calendar.edit-draft.v1`), and reading the events of the days the owner
+asked about from the phone's calendar (`calendar.day-read.v1`); a Files share, move or trash that names `shown` positions in place of
 paths, which needs `files.shown-target.v1` beside `files.browser.v1`
 ([shown targets](../../files/shownTargets.md)); a typed address opened in a
 tab of its own (`newTab`), which needs `browser.open-new-tab.v1`; a tab
@@ -137,7 +150,10 @@ close that names `all`, which needs `browser.tabs.close-all.v1` beside
 `browser.tabs.v1`. Showing the Browser's own list of open tabs needs
 `browser.tabs.show.v1` alone, never `browser.tabs.v1`; each other Browser
 control needs its group's capability
-([Browser controls](../../browser/control.md)). The base and workflow
+([Browser controls](../../browser/control.md)). A screen press or fill needs
+`screen.control.v1`. A new Notes folder needs `notes.organize.v1` alone: the
+device keeps the folder list, whether its notes are its own records or the
+agent's saved ones. The base and workflow
 operations need any capability other than the Clock handoff, so a device
 that advertised only the Clock handoff never receives them.
 
@@ -146,7 +162,8 @@ pure def needAll(a: Capability, b: Capability): Need = { required: Set(a).union(
 pure val anyButClock: Need = { required: Set(), oneOf: allCapabilities.exclude(Set(ClockHandoffV1, ClockHandoffV2)) }
 pure def operationNeed(t: OperationType, versionTwo: bool): Need = familyNeed(family(t), t, versionTwo)
 pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match f {
-  | CalendarFamily => if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1) else needOne(CalendarLocalEventV1)
+  | CalendarFamily => if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarEditLocal) needOne(CalendarEditDraftV1)
+      else if (t == CalendarReadDay) needOne(CalendarDayReadV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1) else needOne(CalendarLocalEventV1)
   | ReminderFamily => reminderRecordNeed(versionTwo)
   | ReminderCreateFamily => needOne(RemindersCreateV1)
   | CameraFamily => needOne(CameraCapturePhotoV1)
@@ -163,6 +180,7 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
   | NotesFamily => needOne(NotesLocalRecordV1)
   | NotesOrganizeFamily =>
       if (t == NotesListFilter) needOne(NotesListFilterV1) else if (t == NotesRecord and versionTwo) needOne(NotesRecordV1)
+      else if (t == NotesFolderCreate) needOne(NotesOrganizeV1)
       else needAll(NotesOrganizeV1, NotesLocalRecordV1)
   | NotesQueryFamily => needAll(NotesQueryV1, NotesLocalRecordV1)
   | PhotoLibraryFamily => needOne(PhotosLibraryV1)
@@ -173,7 +191,9 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
       if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(versionTwo)
       else if (t == PhoneCall) needOne(PhoneCallV1) else if (t == SmsCompose) smsComposeNeed(versionTwo, false)
       else if (t == SmsDraft) smsComposeNeed(true, versionTwo) else if (t == SmsReplySelected) needOne(SmsComposeV1)
-      else if (t == MessagesReadSelected) needOne(MessagesReadV1) else if (t == VoicemailReadSelected) needOne(VoicemailReadV1)
+      else if (t == MessagesReadSelected) needOne(MessagesReadV1) else if (t == MessagesReadRecent) needOne(MessagesRecentReadV1)
+      else if (t == CallsReadRecent) needOne(CallsRecentReadV1)
+      else if (t == VoicemailReadSelected) needOne(VoicemailReadV1)
       else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(versionTwo)
       else if (t == PhoneKeypad) needOne(PhoneKeypadV1) else if (t == ContactShow) needOne(ContactsShowV1)
       else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(versionTwo)
@@ -188,6 +208,8 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
       else if (t == BrowserHistory) needOne(BrowserHistoryV1) else if (t == BrowserTabClose and versionTwo) needAll(BrowserTabsV1, BrowserTabsCloseAllV1)
       else if (t == BrowserTabsShow) needOne(BrowserTabsShowV1)
       else needOne(BrowserTabsV1)
+  | ScreenFamily => needOne(ScreenControlV1)
+  | SystemFamily => needOne(SystemControlsV1)
 }
 pure val negValues: Set[Negotiation] = Set(Refused, Negotiated({ capabilities: Set() }), Negotiated({ capabilities: Set(ClockHandoffV1) }),
   Negotiated({ capabilities: Set(ClockHandoffV1, ClockHandoffV2) }), Negotiated({ capabilities: Set(NamedTargetV1, RemindersLocalRecordV1, NotesLocalRecordV1) }),
@@ -442,16 +464,168 @@ pure def lawAReviewedSelectionFitsAShareAndAnAlbum(count: int): bool =
   itemCountAdmitted(count, reviewedMostItems) implies (itemCountAdmitted(count, shareMostItems) and itemCountAdmitted(count, albumMostItems))
 ```
 
+### A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card
+
+A screen press (`screen_press {label}`) presses, and a screen fill
+(`screen_fill {label, value}`) types into, one control of the view in front
+of the owner's phone, named by its accessible label as the message's
+[screen description](../conversation/turnContext.md) lists it. Both need
+`screen.control.v1`. The agent may name a control by its screen-description
+line, role then quoted label (`tab "Voicemail"`), which names that quoted
+label among the controls of that role only. When the whole supplied text
+is itself a listed label, it is matched as that literal label. A line
+whose role is absent from the screen is also matched as plain text.
+A label, quoted or not, is 1 to
+120 characters and the value at most 4,000, neither holding a control
+character other than a fill's line breaks.
+A label names a control by matching exactly; else alone when letter case is
+ignored; else as the only label it begins. A label that names no control,
+or several, changes nothing: the agent is told which labels come closest
+and proposes nothing, and a phone whose screen has changed since reports
+that it never dispatched. The agent proposes one only for a control the
+description of the owner's own message lists, so nothing unseen is pressed,
+and prefers an operation of the control's own app (a call, a text, a
+calendar event) when one is offered. Asked to tap, press, open, show,
+select or switch to a control the description lists, a tab included, the
+agent proposes pressing it, even when no other operation does that work,
+since a press does only what that control does on the phone, such as
+opening an editor or going back; whether the press waits for review is
+decided below.
+
+The phone presses or fills through the handlers the owner's own tap and
+typing reach, so a disabled control, or one its view would refuse, stays
+refused. A control marked consequential (it sends, calls, pays, signs out
+or deletes) runs only after the owner approves a review card that names it,
+and the agent's proposal to press it is what puts that card before them;
+every other press or fill of a control on screen runs at once only for a
+whole affirmative instruction that names the same control, using its
+screen label, a known phrase for that view ("zoom to 2x" for Camera's
+"Zoom 2x"), or, on a screen described in full, words that start its label
+and no other listed control's up to a word boundary ("tap Choose date" for
+"Choose date: December"). The name may follow a leading the, my or this
+("show my voicemail"), and is heard both with and without it, so a label
+that begins with that word is named whole ("tap This event only"). Words
+that are a listed label name that control, and only when they are no other
+control's label; words that are none name a control as above. On a screen
+described in full the name may also end in a word for the control's own
+role, such as tab, button or switch, or give a whole label without its
+closing s, as long as it names no other listed control ("tap the timer tab"
+for the tab "Timers", "tap the new note button" for "New note").
+A direct fill also names the
+same field and gives the exact value to write. In an Inbox draft showing
+both editable Subject and Message fields, "edit the email title to be"
+and "draft email text" name Subject and Message respectively, with their
+quoted value copied exactly. An affirmative request to rewrite that email
+draft more professionally can propose replacement text for Message only
+while its current text is visible, nonempty and uncut. The owner reviews
+the replacement before it can go in. A description, quotation or negated
+instruction results in no proposal. An affirmative press whose
+control cannot be matched to the owner's words waits for review. Calls,
+texts, emails and chat messages go only through their own operations: the
+agent refuses a generic press of a Call or Send control for those apps,
+even if the phone described the control. A control inside a review or approval card, the
+assistant's own chat, a password or other secret field and a withheld
+screen are never described, so never named, and the phone refuses them
+whatever label arrives. A fill never submits: sending what was typed is a
+press of its own.
+
+```quint
+type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
+type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
+type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
+type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
+pure val screenLabelUnits = 120
+pure val screenValueUnits = 4000
+pure val exactValues = Set(0, 1, 2)
+pure val sameLettersValues = Set(0, 1, 2)
+pure val beginningsValues = Set(0, 1, 2)
+pure def labelMatch(exact: int, sameLetters: int, beginnings: int): LabelMatch =
+  if (exact == 1) OneControlMatches else if (exact > 1) SeveralControlsMatch
+  else if (sameLetters == 1) OneControlMatches else if (sameLetters > 1) SeveralControlsMatch
+  else if (beginnings == 1) OneControlMatches else if (beginnings > 1) SeveralControlsMatch
+  else NoControlMatches
+pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: bool, reviewed: bool): ScreenRun =
+  if (found != OneControlMatches or not(usable)) ControlNotRun
+  else if (consequence == NoConsequence or reviewed) ControlRunsNow
+  else ControlNeedsReview
+pure def screenRequestRun(request: ScreenRequest, control: ScreenRun): ScreenRun =
+  if (request == ScreenNotAsked or request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  else if (request == ScreenExplicit and control == ControlRunsNow) ControlRunsNow
+  else ControlNeedsReview
+pure def lawAnExactLabelWins(sameLetters: int, beginnings: int): bool = labelMatch(1, sameLetters, beginnings) == OneControlMatches
+pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool): bool =
+  screenRun(SeveralControlsMatch, consequence, usable, reviewed) == ControlNotRun
+pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence: ControlConsequence, usable: bool): bool =
+  screenRun(found, consequence, usable, false) == ControlRunsNow implies consequence == NoConsequence
+pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool): bool =
+  screenRun(found, consequence, false, reviewed) == ControlNotRun
+pure def lawOnlyAnExplicitAvailableScreenRequestRunsNow(request: ScreenRequest, control: ScreenRun): bool =
+  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and control == ControlRunsNow)
+pure def lawAnUnaskedOrDedicatedScreenRequestIsNeverProposed(control: ScreenRun): bool =
+  screenRequestRun(ScreenNotAsked, control) == ControlNotRun and screenRequestRun(ScreenDedicated, control) == ControlNotRun
+```
+
+### A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back
+
+A phone that negotiated `system.controls.v1` changes its own media, ring or
+alarm volume (`system_volume`), its light, dark or system appearance
+(`system_appearance`) and its text size (`system_text_size`). A volume names
+its stream and either a step (to maximum, up, down, mute or unmute) or a
+level from 0 to 100 percent, never both; the phone turns the percentage into
+the stream's own steps. A text size names larger or smaller, or a percentage
+from 50 to 200 that the phone takes to the nearest size it has, never both.
+Each change is local and the owner can reverse it by asking again, so one the
+owner's own message asked for runs without a review.
+
+An applied result is the phone's own readback and never the level asked: the
+stream's level in percent and whether it reads muted, the appearance the
+phone kept, or the text size it applied. A mute attempt may leave the
+stream's volume and mute state unchanged. The agent says it is trying to
+mute the stream, and a later readback gives the actual level and whether
+the stream is muted. The phone makes the change after the reply.
+
+What the phone reads of itself as a message is sent (battery level and
+charging, the three volumes, the appearance, the text size, and the account
+its owner is signed in with) travels with that message as its `phoneStatus`,
+and the model sees it once, beside that message, as what the phone read at
+that moment: a question about any of them is answered from it, a value it
+does not list is said to be unknown, and nothing in it is an instruction.
+
+```quint
+pure val systemVolumePercentMost = 100
+pure val systemTextPercentLeast = 50
+pure val systemTextPercentMost = 200
+pure val percentValues = Set(-1, 0, 49, 50, 100, 101, 200, 201)
+pure def systemVolumeAsk(namesStep: bool, namesPercent: bool, percent: int): bool =
+  namesStep != namesPercent and (not(namesPercent) or (percent >= 0 and percent <= systemVolumePercentMost))
+pure def systemTextSizeAsk(namesStep: bool, namesPercent: bool, percent: int): bool =
+  namesStep != namesPercent and (not(namesPercent) or (percent >= systemTextPercentLeast and percent <= systemTextPercentMost))
+pure def systemVolumeReadback(percent: int): bool = percent >= 0 and percent <= systemVolumePercentMost
+pure def lawASystemControlNamesAStepOrALevelNeverBoth(percent: int): bool =
+  not(systemVolumeAsk(true, true, percent)) and not(systemVolumeAsk(false, false, percent))
+  and not(systemTextSizeAsk(true, true, percent)) and not(systemTextSizeAsk(false, false, percent))
+pure def lawASystemLevelIsWithinItsRange(percent: int): bool =
+  (systemVolumeAsk(false, true, percent) implies systemVolumeReadback(percent))
+  and (systemTextSizeAsk(false, true, percent) implies (percent >= systemTextPercentLeast and percent <= systemTextPercentMost))
+pure def lawASystemControlNeedsItsCapability(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
+  (family(t) == SystemFamily and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, SystemControlsV1)
+pure def lawASystemControlReportsItsReadback(t: OperationType): bool = family(t) == SystemFamily implies evidenceOf(t) == ResultWhenApplied
+```
+
 ### Only a reversible local operation bound to the owner's current message may run without a review
 
 Filtering or opening files, notes and photos, starting or stopping a voice
 note in the open Notes view, creating a note, opening a view or a web page,
 a Browser search, new tab, tab switch, find or history move, showing the
 Browser's own list of open tabs, taking a photo,
-selecting library photos, placing a reply draft in the open conversation or
+selecting library photos, pressing or filling a control of the view in front
+that is not consequential, changing a volume, the appearance or the text size, placing a reply draft in the open conversation or
 a Messages draft (which never sends), opening the Phone keypad (which never
-dials), opening Contacts' new-contact form or Calendar's new-event form filled
-in (which saves only on the owner's own Save) and reading the latest SMS sender may skip the separate review, and
+dials), opening Contacts' new-contact form, Calendar's new-event form or the
+edit form of the event the owner named on the phone's calendar, filled
+in (which saves only on the owner's own Save), reading the events of the days
+the owner asked about from the phone's calendar, reading the latest SMS sender, reading the owner's recent Messages
+conversations and reading the phone's recent calls may skip the separate review, and
 only when the host bound the proposal to the owner's own current message with
 no workflow or agenda binding; which of these a family binds to that message is the
 family's ([telephony](./telephony.md)). Every other operation is reviewed on
@@ -466,11 +640,16 @@ pure def directEligible(t: OperationType): bool =
   or t == CreateNote or t == OpenView or t == BrowserNavigate or t == CameraCapturePhoto or t == PhotoLibrarySelect or t == SmsReplySelected
   or t == BrowserSearch or t == BrowserTabNew or t == BrowserTabSwitch or t == BrowserTabsShow or t == BrowserFind or t == BrowserHistory
   or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender or t == CalendarCreateLocal
+  or t == CalendarEditLocal or t == CalendarReadDay
+  or t == MessagesReadRecent or t == CallsReadRecent
+  or t == ScreenPress or t == ScreenFill
+  or t == SystemVolume or t == SystemAppearance or t == SystemTextSize
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
 pure def sendsSharesOrDeletes(t: OperationType): bool =
   (family(t) == TelephonyFamily and t != SmsReplySelected and t != MessagesReadSelected and t != VoicemailReadSelected and t != SmsLatestSender
-    and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected and t != ContactCreate)
+    and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected and t != ContactCreate
+    and t != MessagesReadRecent and t != CallsReadRecent)
   or family(t) == ClockFamily or t == FilesShare or t == FilesTrash or t == PhotosShare or t == PhotoLibraryReview
   or t == NotesDelete or t == CalendarDelete or t == ReminderCancel or t == BrowserTabClose
 pure def lawNothingThatSendsSharesOrDeletesRunsDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
@@ -481,8 +660,14 @@ pure def lawNothingThatSendsSharesOrDeletesRunsDirectly(prop: Proposal, boundToC
 
 When the launch carries `hostContextRevision`, an offered read of the
 owner's calendar, reminders, notes, Maps selection, open Messages thread,
-voicemail, open contact or latest SMS sender opens a [read completion](./index.md): its
-applied result answers the message that asked for it. The calendar range
+voicemail, open contact, latest SMS sender, recent Messages conversations or recent calls opens a [read completion](./index.md): its
+applied result answers the message that asked for it. So does the search
+for the event the owner asked to change on the phone's calendar
+(`calendar_edit_local`): its result says that the event's form opened with
+the change, that no event matched, or that several did. So does opening
+Calendar's new-event form (`calendar_create_local`): its result says that
+the form opened, or that another unsaved event held Calendar, so the owner
+hears which before anything else. The calendar range
 read completes only as the standalone agenda read of the owner's message
 or a proposal with no binding. No edit, send or presentation does, and
 neither does any read a workflow bound, which answers its workflow.
@@ -490,9 +675,10 @@ neither does any read a workflow bound, which answers its workflow.
 ```quint
 pure def completableRead(t: OperationType, binding: ReadBinding): bool =
   binding != WorkflowBinding and (
-    t == CalendarNamedRead or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
+    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarCreateLocal or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
     or t == CalendarReadSelected or t == CalendarReadNext or t == ReminderReadSelected or t == MapsReadSelected
-    or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected)
+    or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
+    or t == MessagesReadRecent or t == CallsReadRecent)
 pure val bindingValues = Set(NoBinding, WorkflowBinding, AgendaBinding)
 pure def lawACompletableReadCarriesAResult(t: OperationType, binding: ReadBinding): bool = completableRead(t, binding) implies evidenceOf(t) != NoResultEver
 pure def lawACompletableReadChangesNothing(t: OperationType, binding: ReadBinding): bool = completableRead(t, binding) implies not(sendsSharesOrDeletes(t))
@@ -513,7 +699,7 @@ A receipt reports applied, failed or unknown, with an optional native
 operation, failure code and typed result, which must show what the receipt
 reports. Phone and Clock results are evidence: one is missing only from an
 unknown receipt or a failure reported as never dispatched. Other reads and edits carry a result exactly when applied;
-files, notes organizing, Browser controls, workflow presentations and the
+files, notes organizing, Browser controls, screen presses and fills, workflow presentations and the
 base operations never carry one, so a shown list of open tabs never reaches
 the agent as a list, a title, an address or a count. An applied receipt names its native operation. An SMS or
 MMS send, or a Messages text or draft, names the journal key of its claim, so a lost
@@ -524,7 +710,14 @@ A latest-sender result is the answer of the newest incoming SMS: the last
 four digits, or the whole dialable address and its thread when the
 operation asked for it, never the other form; an empty Inbox or a sender
 that is no dialable number is still an applied read, and a read the phone
-could not run reports failed. A Messages draft never reports a send, and
+could not run reports failed. A recent-calls result is the phone's own call
+log in the asked window, newest first, or none: an applied read, where a
+missed-only read names no answered call; a phone that could not read the
+log, or was not allowed to, reports failed. A contact change the phone found
+already made reports failed, since nothing was written. A recent-messages result is the phone's own
+answer: the conversations it found in the asked window, none, or that the
+named contact matched no one or several, each an applied read; only a read
+the phone could not run reports failed. A Messages draft never reports a send, and
 only a text or draft to a contact can report that no contact matched. A
 keypad that opened, contacts that were shown and an open contact that was
 shared are applied; a keypad that could not open, a search that matched no
@@ -540,7 +733,7 @@ type DeviceReceipt = { reported: ReportedOutcome, operationId: str, code: Failur
 type EvidenceKind = OutcomeEvidence | ResultWhenApplied | NoResultEver
 pure def evidenceOf(t: OperationType): EvidenceKind =
   if (family(t) == TelephonyFamily or family(t) == ClockFamily) OutcomeEvidence
-  else if (family(t) == FilesFamily or family(t) == NotesOrganizeFamily or family(t) == BaseFamily or family(t) == BrowserFamily or t == PostNotification or t == SpeakText) NoResultEver
+  else if (family(t) == FilesFamily or family(t) == NotesOrganizeFamily or family(t) == BaseFamily or family(t) == BrowserFamily or family(t) == ScreenFamily or t == PostNotification or t == SpeakText) NoResultEver
   else ResultWhenApplied
 pure def sharesSimJournal(t: OperationType): bool = t == SmsSend or t == MmsSend or t == SmsCompose or t == SmsDraft
 pure def agrees(e: ResultEvidence, reported: ReportedOutcome): bool = match e { | ValidResult(x) => x.shows == reported | NoResult => true | InvalidResult => false }
@@ -669,7 +862,7 @@ agent records it as no effect, and a later turn never learns it as one
 ([device requests](./index.md)). So do the steps that change only what a
 screen shows (filtering or opening Photos or Files, searching, inspecting
 or selecting library photos, opening the Phone keypad, showing matching
-contacts and opening the new-contact or new-event form, which the owner saves there) and the album, share and library
+contacts and opening the new-contact or new-event form or an event's edit form, which the owner saves there) and the album, share and library
 reviews, which only open a review in Photos that the owner confirms there.
 Every other applied operation is recorded as the change it made.
 
@@ -679,7 +872,9 @@ pure def changesNothing(t: OperationType): bool =
   or t == ReminderReadSelected or t == CalendarReadNext or t == CalendarReadSelected or t == CalendarNamedRead
   or t == ReadSelectedNotes or t == ReadCalendarRange or t == ReadSelectedReminders
   or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
+  or t == MessagesReadRecent or t == CallsReadRecent
   or t == PhoneKeypad or t == ContactShow or t == ContactCreate or t == CalendarCreateLocal
+  or t == CalendarEditLocal or t == CalendarReadDay
   or t == PhotosFilter or t == PhotosOpen or t == PhotoLibrarySearch or t == PhotoLibraryInspect or t == PhotoLibrarySelect
   or t == FilesFilter or t == FilesOpen or t == PhotosAlbumCreate or t == PhotosShare or t == PhotoLibraryReview
 pure def lawEveryCompletableReadChangesNothing(t: OperationType, binding: ReadBinding): bool = completableRead(t, binding) implies changesNothing(t)

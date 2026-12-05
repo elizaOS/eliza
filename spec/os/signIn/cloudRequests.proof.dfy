@@ -74,13 +74,13 @@ lemma RouteForMember(method_: cloud__client_HttpMethod, parts: seq<string>, rout
 }
 
 lemma RouteMatchesFold(r: cloud__client_DeviceRoute, parts: seq<string>)
-  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
+  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
     res == |parts| ==> forall k :: 0 <= k < |parts| ==> cloud__client_segmentMatches((if k < |r.path| then r.path[k] else cloud__client_Segment.Literal("")), parts[k])
-  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
+  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
     res <= |parts|
   decreases |parts|
 {
-  var f := (n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1);
+  var f := (n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1);
   if |parts| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {

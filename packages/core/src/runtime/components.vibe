@@ -15,6 +15,7 @@ import { SearchCategoryRegistryError, type SearchCategoryEnumerationOptions, typ
 import type { TaskWorker } from "../types/task.vibe"
 import { RuntimeConnectorRegistry } from "./connector-registry.vibe"
 import { Host } from "./host.vibe"
+import { declareSettings } from "./agent-settings.vibe"
 import type { RuntimeKernel } from "./kernel.vibe"
 import * as lifecycle from "./lifecycle.vibe"
 import type { Lifecycle } from "./lifecycle.vibe"
@@ -293,6 +294,7 @@ effect function registerPluginContributions<T extends Plugin>(plugin: T): void!C
   }
   runtime.plugins.push(plugin)
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin added")
+  if (plugin.settings) try declareSettings(plugin.settings)
   if (plugin.init) try initializePlugin(runtime, plugin)
   if (plugin.adapter) {
     runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin declares adapter factory (handled pre-construction)")

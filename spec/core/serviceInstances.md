@@ -69,9 +69,9 @@ pure val absentPublication: ServicePublication = {serviceType: "", instances: Li
 pure def publishedInstances(s: ServiceInstances, serviceType: str): List[int] = s.published.select(p => p.serviceType == serviceType).nthOr(0, absentPublication).instances
 pure def firstLive(s: ServiceInstances, serviceType: str): int = publishedInstances(s, serviceType).nthOr(0, 0)
 pure def classInstances(s: ServiceInstances, serviceType: str): List[int] = s.declarations.select(d => d.serviceType == serviceType and serviceClass(s, d.classId).live != 0).listMap(d => serviceClass(s, d.classId).live)
-pure def replacePublication(serviceType: str, instances: List[int], s: ServiceInstances): ServiceInstances = {
-  val entry: ServicePublication = {serviceType: serviceType, instances: instances}
-  { ...s, published: if (instances.length() == 0) s.published.select(p => p.serviceType != serviceType) else if (s.published.some(p => p.serviceType == serviceType)) s.published.listMap(p => if (p.serviceType == serviceType) entry else p) else s.published.append(entry) }
+pure def replacePublication(serviceType: str, ids: List[int], s: ServiceInstances): ServiceInstances = {
+  val entry: ServicePublication = {serviceType: serviceType, instances: ids}
+  { ...s, published: if (ids.length() == 0) s.published.select(p => p.serviceType != serviceType) else if (s.published.some(p => p.serviceType == serviceType)) s.published.listMap(p => if (p.serviceType == serviceType) entry else p) else s.published.append(entry) }
 }
 pure def removePublishedInstances(serviceType: str, removed: List[int], s: ServiceInstances): ServiceInstances = replacePublication(serviceType, publishedInstances(s, serviceType).select(id => not(removed.includes(id))), s)
 pure val noTypeEntry: TypeEntry = {serviceType: "", status: TypeUnknown, promiseId: 0, handlerId: 0, latestAggregate: 0}

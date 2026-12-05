@@ -3,13 +3,22 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const SKILL_ROOT = ".agents/skills";
+
+/** A Vibestack command as every hint names it: through pnpm, since a project's `vibestack` is a dependency's bin and not on PATH. */
+export function vibestackCommand(args: string): string {
+  return `pnpm exec vibestack ${args}`;
+}
+
 /** Where `vibestack worktrees add` puts a worktree, under the main worktree's root. */
 export const WORKTREE_DIR = ".worktrees";
 /** The worktree registry, at the main worktree's root and ignored by git. */
 export const REGISTRY = ".worktrees.json";
 export const TOOL_IGNORE_DIRS = ["gen", ".spec-cache", ".studio", "dist", ".vibe", ".cache", ".turbo", ".alchemy", ".wrangler", WORKTREE_DIR] as const;
 export const GENERATED_AGENT_DIRECTORIES = [".claude", ".codex", ".cursor", ".droid", ".factory", ".gemini", ".grok", ".grokbot", ".muse", ".t3"];
-export const GENERATED_AGENT_IGNORES = ["/.claude/", "/CLAUDE.md", ...GENERATED_AGENT_DIRECTORIES.filter((agent) => agent !== ".claude").map((agent) => `/${agent}/skills`)];
+/** Where agents keep worktrees inside the repository, under the main worktree's root. */
+export const IN_REPO_WORKTREES = { claude: ".claude/worktrees", muse: ".muse/worktrees" } as const;
+/** What git ignores of the agents' directories: the links `link` makes, and the worktrees an agent keeps in the repository. */
+export const GENERATED_AGENT_IGNORES = ["/.claude/", "/CLAUDE.md", ...GENERATED_AGENT_DIRECTORIES.filter((agent) => agent !== ".claude").map((agent) => `/${agent}/skills`), `/${IN_REPO_WORKTREES.muse}/`];
 
 export interface PackageAssets {
   pkgRoot: string;
@@ -17,6 +26,8 @@ export interface PackageAssets {
   agentsMd: string;
   specMd: string;
   claudeSettings: string;
+  /** The starter template's pnpm-workspace.yaml, whose overrides a workspace root an upgrade repairs gains. */
+  templateWorkspace: string;
   skillsDirs: string[];
   packageJson: Record<string, unknown>;
 }
@@ -54,6 +65,7 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
     agentsMd: pickFile("AGENTS.md", "AGENTS.md"),
     specMd: pickFile("SPEC.md", "SPEC.md"),
     claudeSettings: pickFile("claude-settings.json", ".agents/claude-settings.json"),
+    templateWorkspace: pickFile("pnpm-workspace.yaml", "vibestack/template/pnpm-workspace.yaml"),
     skillsDirs,
     packageJson: pkgJson,
   };
@@ -187,12 +199,17 @@ exec "$node" "$entry" "$@"
 
 const commandHook = (command: string) => ({ hooks: [{ type: "command", command, timeout: 30 }] });
 
-/** Each agent host that runs a SessionStart hook from the project: the file it reads, the object and event that hold the hook list, and one entry. */
+/**
+ * Each agent host that runs a SessionStart hook from the project: the file it reads, the object that holds the events
+ * (none for the file's top level), the event that holds the hook list, and one entry.
+ */
 const AGENT_HOOKS = {
   claude: { file: ".agents/claude-settings.json", group: "hooks", event: "SessionStart", entry: commandHook },
   codex: { file: ".codex/hooks.json", group: "hooks", event: "SessionStart", entry: commandHook },
   antigravity: { file: ".agents/hooks.json", group: "vibestack-worktrees", event: "SessionStart", entry: (command: string) => ({ type: "command", command }) },
   cursor: { file: ".cursor/hooks.json", group: "hooks", event: "sessionStart", entry: (command: string) => ({ command }) },
+  gemini: { file: ".gemini/settings.json", group: "hooks", event: "SessionStart", entry: (command: string) => ({ hooks: [{ type: "command", command, timeout: 30_000 }] }) },
+  droid: { file: ".factory/hooks.json", group: undefined, event: "SessionStart", entry: commandHook },
 } as const;
 export type AgentHost = keyof typeof AGENT_HOOKS;
 export const AGENT_HOSTS = Object.keys(AGENT_HOOKS) as AgentHost[];
@@ -236,17 +253,17 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     if (text === undefined && remove) continue;
     let json: unknown;
     try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
-    const holder = isObject(json) ? json[group] ?? {} : undefined;
+    const holder = !isObject(json) ? undefined : group === undefined ? json : json[group] ?? {};
     if (!isObject(json) || !isObject(holder) || !(holder[event] === undefined || Array.isArray(holder[event]))) {
-      warn(`Preserved ${file}. Expected a JSON object with a list at ${group}.${event}, so its worktree hook is not set.`);
+      warn(`Preserved ${file}. Expected a JSON object with a list at ${group === undefined ? "" : `${group}.`}${event}, so its worktree hook is not set.`);
       continue;
     }
     const before = JSON.stringify(json);
     const kept = placeOurHook((holder[event] ?? []) as unknown[], remove ? undefined : entry(sessionStartCommand(host)));
     if (kept.length) holder[event] = kept;
     else delete holder[event];
-    if (Object.keys(holder).length) json[group] = holder;
-    else delete json[group];
+    if (group !== undefined && Object.keys(holder).length) json[group] = holder;
+    else if (group !== undefined) delete json[group];
     if (text !== undefined && JSON.stringify(json) === before) continue;
     if (Object.keys(json).every((key) => key === "version")) fs.rmSync(where);
     else {
@@ -400,13 +417,13 @@ function linkWorktreeHook(project: string): string[] {
 export function worktreeHookStatus(project: string): { ok: boolean; detail: string } | undefined {
   const place = hookPlace(project);
   if (!place) return undefined;
-  if (optedOut(project)) return { ok: true, detail: `off (${OPT_OUT}=false): \`git config --local --unset ${OPT_OUT}\` and \`vibestack link\` turn it on` };
+  if (optedOut(project)) return { ok: true, detail: `off (${OPT_OUT}=false): \`git config --local --unset ${OPT_OUT}\` and \`${vibestackCommand("link")}\` turn it on` };
   const registered = { ok: true, detail: "each `git worktree add` is registered" };
-  const absent = { ok: false, detail: "not installed: run `vibestack link`" };
+  const absent = { ok: false, detail: `not installed: run \`${vibestackCommand("link")}\`` };
   if (!fs.existsSync(place.launcher)) return absent;
   const entry = launcherEntry(place.launcher);
-  if (!entry) return { ok: false, detail: `${place.launcher} runs a Vibestack that is not there: run \`vibestack link\`` };
-  if (!runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run \`vibestack link\`` };
+  if (!entry) return { ok: false, detail: `${place.launcher} runs a Vibestack that is not there: run \`${vibestackCommand("link")}\`` };
+  if (!runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run \`${vibestackCommand("link")}\`` };
   if (configHooks(project)) return configHook(project) === POST_CHECKOUT_LINE ? registered : absent;
   const script = ownScript(place);
   if (script) return readText(script) === scriptText(script) ? registered : absent;
@@ -414,7 +431,7 @@ export function worktreeHookStatus(project: string): { ok: boolean; detail: stri
   if (readText(theirs)?.includes(LAUNCHER)) return registered;
   return {
     ok: false,
-    detail: `${place.inside ? `${theirs} is another tool's` : `core.hooksPath is ${place.hooks}`} and git before 2.54 runs no hook beside it: upgrade git and run \`vibestack link\`, or add \`${POST_CHECKOUT_LINE}\` to ${place.inside ? "it" : theirs}`,
+    detail: `${place.inside ? `${theirs} is another tool's` : `core.hooksPath is ${place.hooks}`} and git before 2.54 runs no hook beside it: upgrade git and run \`${vibestackCommand("link")}\`, or add \`${POST_CHECKOUT_LINE}\` to ${place.inside ? "it" : theirs}`,
   };
 }
 

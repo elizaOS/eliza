@@ -7,8 +7,8 @@ dispatch for chat, batch speech and each realtime speech direction before
 provider work, including sponsored work. The deployment's supplier permit
 is linked to the same receipt. Alpha releases pinned to the read-only Worker
 and the Grace Worker use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
-for chat and speech. Their calls can share a funding observation and finish
-before the Worker records an outcome. Sponsored inference and speech
+for chat, speech and map tiles. Their calls can share a funding observation and finish
+before the Worker records an outcome. Sponsored inference, speech and maps
 record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
@@ -35,17 +35,18 @@ The quote is the service's estimate in µUSD, 0 or more. The buffered
 quote is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
 `billing/entitlements` chooses the funding lane. An account-funded hold
 reserves the smaller of the buffered quote and the available funds, so a
-free call on an empty account holds 0. Sponsored inference and speech
+free call on an empty account holds 0. Sponsored inference, speech and maps
 reserve the whole buffered quote against the deployment, without using
 account funds. `Refused` means the plan could not be read and funds nothing.
 
 ```quint
 import types.* from "./types"
-type FundingLane = AllowanceThenCredits | CreditsOnly | Refused | SponsoredInference | SponsoredSpeech
-pure def deploymentFunded(lane: FundingLane): bool = lane == SponsoredInference or lane == SponsoredSpeech
+type FundingLane = AllowanceThenCredits | CreditsOnly | Refused | SponsoredInference | SponsoredSpeech | SponsoredMaps
+pure def deploymentFunded(lane: FundingLane): bool = lane == SponsoredInference or lane == SponsoredSpeech or lane == SponsoredMaps
 pure def sponsorshipFits(lane: FundingLane, service: MeteredService): bool =
   if (lane == SponsoredInference) service == MeteredInference
-  else if (lane == SponsoredSpeech) service == MeteredSpeech else true
+  else if (lane == SponsoredSpeech) service == MeteredSpeech
+  else if (lane == SponsoredMaps) service == MeteredMaps else true
 type HoldPhase = Unfunded | Reserved | Dispatched | Settled | Released
 type ChargeBasis = NotCharged | Measured | Quoted
 type Hold = { phase: HoldPhase, key: HoldKey, quote: Micros, reserved: Micros, fromAllowance: Micros, fromCredits: Micros, charged: Micros, uncollected: Micros, basis: ChargeBasis, since: Millis, sponsored: bool }
@@ -110,10 +111,10 @@ matches; inference always passes true, D16), else `409 idempotency_conflict`.
 A fresh key is refused `503 service_unavailable` when the plan is unreadable
 or an amount is negative. Otherwise an account-funded request is refused
 `402 insufficient_credits` if its available funds fall below the quote.
-Sponsored inference and speech admit the quote even when both account
+Sponsored inference, speech and maps admit the quote even when both account
 balances are zero. A sponsored lane reserves only for its own service:
-sponsored inference for inference, sponsored speech for speech. No row is
-written for a refusal.
+sponsored inference for inference, sponsored speech for speech, and sponsored
+maps for maps. No row is written for a refusal.
 
 ```quint
 type Admission = AdmitHold | ReplayHold | RefuseHold({ code: RefusalCode })
@@ -131,7 +132,7 @@ pure def reserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowa
   val parts = splitHold(lane, reserved, allowanceAvailable)
   { ...h, phase: Reserved, key: { service: key.service, caller: key.caller, requestId: key.requestId, part: key.part }, quote: quote, reserved: reserved, fromAllowance: parts.allowancePart, fromCredits: parts.creditPart, since: now, sponsored: deploymentFunded(lane) }
 }
-pure val keyValues = Set({ service: MeteredInference, caller: "c1", requestId: "r1", part: WholeRequest }, { service: MeteredSpeech, caller: "c1", requestId: "s1", part: SpeechWindow({ direction: Transcribe, window: 1 }) })
+pure val keyValues = Set({ service: MeteredInference, caller: "c1", requestId: "r1", part: WholeRequest }, { service: MeteredSpeech, caller: "c1", requestId: "s1", part: SpeechWindow({ direction: Transcribe, window: 1 }) }, { service: MeteredMaps, caller: "c1", requestId: "m1", part: WholeRequest })
 pure val nowValues = Set(0, 900000, 8100000)
 pure def stepTermsFixedOnceReserved(before: Hold, after: Hold): bool =
   before.phase != Unfunded implies (after.key == before.key and after.quote == before.quote and after.reserved == before.reserved and after.fromAllowance == before.fromAllowance and after.fromCredits == before.fromCredits and after.sponsored == before.sponsored)
@@ -141,7 +142,7 @@ pure def stepTermsFixedOnceReserved(before: Hold, after: Hold): bool =
 
 ```quint
 pure def alwaysHoldSplitsExactly(h: Hold): bool =
-  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies (h.key.service == MeteredInference or h.key.service == MeteredSpeech)))
+  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies (h.key.service == MeteredInference or h.key.service == MeteredSpeech or h.key.service == MeteredMaps)))
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
@@ -158,13 +159,17 @@ funds. A known charge beyond the reservation can use idle credits.
 An unknown charge uses the original quote. An undispatched release
 uses none of the hold. An expired or fenced lease refuses new reservations.
 
-Maps keeps its request and answer in the database. It first tries its
-normal reservation there. If it needs idle money from the active cache
-lease, the cache records a return against that lease for the same Maps
-request and moves those funds out of the pool. The database records the
-return in the lease sequence and reserves the Maps hold in the same
-transaction. If that request is interrupted, the next sweep can return
-the funds without admitting a Maps call.
+A map tile takes a dispatch receipt in the cache, as an inference call
+does: from the organization's lease when it is account-funded, and against
+the deployment when Maps is sponsored. Every other Maps request keeps its
+request and answer in the database. Sponsored Maps holds
+only deployment funding and leaves cache leases alone. Account-funded
+Maps first tries its normal reservation in the database. If it needs idle
+money from the active cache lease, the cache records a return against that
+lease for the same Maps request and moves those funds out of the pool.
+The database records the return in the lease sequence and reserves the
+Maps hold in the same transaction. If that request is interrupted, the
+next sweep can return the funds without admitting a Maps call.
 
 The database records settled charges, releases and returns in the order
 assigned by the cache. A replay must match the exact receipt previously
@@ -367,8 +372,8 @@ settles as a known outcome at its observed price, 0 when nothing was served.
 The cached worker uses idle leased credits when it records the outcome.
 If any measured cost remains, the ledger can collect it from credits outside
 the lease that are still free when the receipt is committed.
-For sponsored inference and speech, the deployment pays the observed price in full,
-including any overage.
+For a sponsored call, the deployment pays the cost submitted at settlement
+in full. The service decides which observed costs it submits.
 
 ```quint
 pure def canSettleKnown(h: Hold, actual: Micros, creditFree: Micros): bool = h.phase == Dispatched and actual >= 0 and creditFree >= 0
