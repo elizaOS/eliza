@@ -215,7 +215,7 @@ effect function harness(options: { readonly phone?: Phone; readonly draft?: (pro
       clear: (key) => sync(() => { wakeups.delete(key) }),
       keys: sync(() => [...wakeups.keys()]),
     },
-    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    nextCron: (expression, after, timeZone, before) => computeNextCronRunAtMs(expression, after, timeZone, before) ?? undefined,
     processStartedAt: 0,
   }
   const service = try openWorkflows(host)

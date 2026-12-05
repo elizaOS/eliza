@@ -5,6 +5,7 @@ import type { WorkflowDeviceBinding, WorkflowDeviceOperation, PhoneDeviceTarget,
 import { decodeParentMessage, serveWorker, type ParentMessage, type WorkerChannel, type WorkerMessage } from "../worker/protocol.vibe"
 import type { WorkflowSql } from "./store.vibe"
 import type { ManagedGoogleReads } from "./google.vibe"
+import type { NextCron } from "../when.ts"
 
 export error WorkflowWorkerUnavailable { reason: string }
 export error WorkflowDeviceFailed { code: string; message: string }
@@ -63,7 +64,7 @@ export interface WorkflowHost {
   readonly google: ManagedGoogleReads | undefined
   readonly notify: (notice: WorkflowNotice) => void!!
   readonly scheduler: WorkflowScheduler
-  readonly nextCron: (expression: string, after: number, timeZone: string) => number | undefined
+  readonly nextCron: NextCron
   readonly processStartedAt: number
 }
 
