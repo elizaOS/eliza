@@ -11,7 +11,7 @@ import {
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
 import {
   affirms, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
-  type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
+  type ReferenceOptions, WorkflowReferenceRefused, type WorkflowView,
 } from "./request.vibe"
 import { WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"
 import type { hostedDigests } from "./service/digests.vibe"
@@ -198,10 +198,12 @@ const strictWords: Readonly<Record<StrictVerb, { readonly done: string; readonly
   switchOn: { done: "switched on", does: "switch it on" },
 }
 
+type ReviewedChange = "remove" | "switchOn" | { readonly verb: "rename"; readonly name: string } | { readonly verb: "rewrite"; readonly instruction: string; readonly cron: string | undefined }
+
 interface PendingChange {
   readonly id: string
   readonly name: string
-  readonly verb: StrictVerb
+  readonly binding: string
   readonly at: number
 }
 
@@ -217,8 +219,8 @@ const confirmWindowMs = 600_000
 
 function isPending(value: unknown): value is PendingChange {
   if (typeof value !== "object" || value === null) return false
-  const { id, name, verb, at } = value as Bag
-  return typeof id === "string" && typeof name === "string" && typeof verb === "string" && Object.hasOwn(strictWords, verb) && typeof at === "number"
+  const { id, name, binding, at } = value as Bag
+  return typeof id === "string" && typeof name === "string" && typeof binding === "string" && typeof at === "number" && Number.isSafeInteger(at)
 }
 
 function cacheOf(runtime: IAgentRuntime): Pick<IAgentRuntime, "getCache" | "setCache" | "deleteCache"> | undefined {
@@ -232,13 +234,20 @@ effect function asking(runtime: IAgentRuntime, message: Memory, words: string, n
   return { runtime, key, words, nowMs, pending: isPending(held) ? held : undefined }
 }
 
-function answeredYes(ask: Asking, id: string, verb: StrictVerb): boolean {
-  const { pending } = ask
-  return pending !== undefined && pending.id === id && pending.verb === verb && ask.nowMs - pending.at <= confirmWindowMs && affirms(ask.words)
+function reviewedBinding(change: ReviewedChange, scope: "workflow" | "prompt"): string {
+  if (typeof change === "string") return JSON.stringify([scope, change])
+  return change.verb === "rename" ? JSON.stringify([scope, change.verb, change.name]) : JSON.stringify([scope, change.verb, change.instruction, change.cron])
 }
 
-function confirmed(ask: Asking, target: { readonly id: string; readonly name: string }, verb: StrictVerb): boolean {
-  return ownerConfirmed(true, namedInWords(target.name, ask.words), answeredYes(ask, target.id, verb))
+function answeredReview(ask: Asking, target: { readonly id: string; readonly name: string }, change: ReviewedChange, scope: "workflow" | "prompt"): boolean {
+  const { pending } = ask
+  return affirms(ask.words) && pending !== undefined && pending.id === target.id && pending.name === target.name && pending.binding === reviewedBinding(change, scope)
+    && ask.nowMs >= pending.at && ask.nowMs - pending.at <= confirmWindowMs
+}
+
+function confirmed(ask: Asking, target: { readonly id: string; readonly name: string }, change: ReviewedChange, scope: "workflow" | "prompt"): boolean {
+  const named = namedInWords(target.name, ask.words) && !(affirms(ask.words) && affirms(target.name))
+  return ownerConfirmed(true, named, answeredReview(ask, target, change, scope))
 }
 
 effect function remember(ask: Asking, change: PendingChange | undefined) {
@@ -249,23 +258,37 @@ effect function remember(ask: Asking, change: PendingChange | undefined) {
   else (tryPromise(() => cache.setCache(key, change)) catch () => false)
 }
 
-effect function confirmFirst(ask: Asking, target: { readonly id: string; readonly name: string }, verb: StrictVerb, instruction?: string): ActionResult!! {
-  try remember(ask, { id: target.id, name: target.name, verb, at: ask.nowMs })
+effect function confirmFirst(ask: Asking, target: { readonly id: string; readonly name: string }, change: ReviewedChange, scope: "workflow" | "prompt", reference: Bag = {}): never!WorkflowReferenceRefused {
+  const verb = typeof change === "string" ? change : change.verb
+  try remember(ask, { id: target.id, name: target.name, binding: reviewedBinding(change, scope), at: ask.nowMs })
   const { name } = target
   const { done, does } = strictWords[verb]
-  const asked = instruction === undefined ? `Do you mean “${name}”?` : `Do you mean “${name}”, to run “${instruction}” from now on?`
-  return notApplied("WORKFLOW_CONFIRM_TARGET",
-    `The owner's words do not name “${name}”. Nothing was changed. Ask whether they mean “${name}”; it is ${done} only once they say yes or its name. Do not retry in this turn.`,
-    `${asked} I left it unchanged. Say yes or its name and I'll ${does}.`, { retryable: false, target: { id: target.id, name } })
+  const asked = typeof change === "string" ? `Do you mean “${name}”?` : change.verb === "rename"
+    ? `Do you want to rename “${name}” to “${change.name}”?`
+    : `Do you mean “${name}”, to run “${change.instruction}” ${change.cron === undefined ? "from now on" : `on cron “${change.cron}”`}?`
+  throw new WorkflowReferenceRefused({
+    code: "WORKFLOW_CONFIRM_TARGET", retryable: false, data: { ...reference, target: { id: target.id, name } },
+    text: `Nothing was changed. Ask the owner: ${asked} It is ${done} only once they confirm this change or name the target. Do not retry in this turn.`,
+    userFacingText: `${asked} I left it unchanged. Say yes or its name and I'll ${does}.`,
+  })
 }
 
-effect function askedOnPart(ask: Asking, refused: WorkflowRefused | WorkflowReferenceRefused, verb: StrictVerb) {
-  if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_CONFIRM_TARGET") return
+effect function resolveReviewed(
+  service: WorkflowService, params: Bag, reading: Reading, ask: Asking, change: "remove" | { readonly verb: "rename"; readonly name: string },
+): WorkflowView!(WorkflowRefused | WorkflowReferenceRefused) {
+  const op = change === "remove" ? "remove" : "rename"
+  const result = try Effect.result(resolve(service, params, op, reading))
+  if (Result.isSuccess(result)) return result.success
+  const refused = result.failure
+  if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_CONFIRM_TARGET") throw refused
   const matches = refused.data.matches
   const [only] = Array.isArray(matches) && matches.length === 1 ? matches : []
   const id: unknown = typeof only === "object" && only !== null ? Reflect.get(only, "id") : undefined
   const name: unknown = typeof only === "object" && only !== null ? Reflect.get(only, "name") : undefined
-  if (typeof id === "string" && typeof name === "string") try remember(ask, { id, name, verb, at: ask.nowMs })
+  if (typeof id !== "string" || typeof name !== "string") throw refused
+  const target = { id, name }
+  if (!answeredReview(ask, target, change, "workflow")) return try confirmFirst(ask, target, change, "workflow", refused.data)
+  return try resolve(service, { workflowId: id, workflowName: name }, op, reading)
 }
 
 const besideChange: Readonly<Record<"remove" | "deactivate" | "activate", AutomationChangeKind>> = { remove: "remove", deactivate: "switchOff", activate: "switchOn" }
@@ -285,8 +308,8 @@ effect function changeBeside(
   const found = try besideWorkflows(runtime, service, params, zone, refused, op === "remove", besideNothing[op])
   if (found.kind === "answered") return found.result
   const { row } = found
-  const strict: StrictVerb | undefined = row.kind !== "prompt" ? undefined : op === "remove" ? "remove" : op === "activate" && !row.on ? "switchOn" : undefined
-  if (strict !== undefined && !confirmed(ask, row, strict)) return try confirmFirst(ask, row, strict)
+  const strict = row.kind !== "prompt" ? undefined : op === "remove" ? "remove" : op === "activate" && !row.on ? "switchOn" : undefined
+  if (strict !== undefined && !confirmed(ask, row, strict, "prompt")) return try confirmFirst(ask, row, strict, "prompt")
   const changed = try changeAutomation(runtime, row, besideChange[op])
   if (!changed.applied) return notApplied(changed.code, changed.text, changed.text, { retryable: false })
   if (strict !== undefined) try remember(ask, undefined)
@@ -300,11 +323,15 @@ effect function editBeside(
   if (found.kind === "answered") return found.result
   const { row } = found
   const instruction = op === "modify" ? text(params.instruction) : undefined
-  const strict: StrictVerb | undefined = row.kind !== "prompt" ? undefined : op === "rename" ? "rename" : instruction === undefined ? undefined : "rewrite"
-  if (strict !== undefined && !confirmed(ask, row, strict)) return try confirmFirst(ask, row, strict, instruction)
   const name = text(params.name)
-  if (op === "rename") {
-    if (name === undefined || name.length > 200) return notApplied("WORKFLOW_NAME_INVALID", "name is required for rename (1 to 200 characters).")
+  if (op === "rename" && (name === undefined || name.length > 200)) return notApplied("WORKFLOW_NAME_INVALID", "name is required for rename (1 to 200 characters).")
+  let strict: ReviewedChange | undefined
+  if (row.kind === "prompt") {
+    if (op === "rename" && name !== undefined) strict = { verb: "rename", name }
+    else if (instruction !== undefined) strict = { verb: "rewrite", instruction, cron: text(params.cron) }
+  }
+  if (strict !== undefined && !confirmed(ask, row, strict, "prompt")) return try confirmFirst(ask, row, strict, "prompt")
+  if (op === "rename" && name !== undefined) {
     const others = (try otherAutomations(runtime, zone)).rows.filter((other) => other.id !== row.id)
     const clash = [...((try service.list(false)) as WorkflowView[]), ...others].find((other) => normalizeWorkflowName(other.name) === normalizeWorkflowName(name))
     if (clash !== undefined) return notApplied("WORKFLOW_NAME_TAKEN", `Another workflow is already named “${clash.name}”. Nothing was changed. Ask the owner for another name.`, `You already have a workflow called “${clash.name}”, so I left “${row.name}” as it is. What else should I call it?`)
@@ -391,24 +418,23 @@ effect function listWorkflows(
 effect function renameWorkflow(
   runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, at: string, ask: Asking,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
-  const resolved = try Effect.result(resolve(service, params, "rename", { timeZone: zone }))
-  if (Result.isFailure(resolved)) {
-    try askedOnPart(ask, resolved.failure, "rename")
-    return try editBeside(runtime, service, params, zone, resolved.failure, "rename", at, ask)
-  }
-  const current = resolved.success
-  if (!confirmed(ask, current, "rename")) return try confirmFirst(ask, current, "rename")
   const name = text(params.name)
   if (name === undefined || name.length > 200) return notApplied("WORKFLOW_NAME_INVALID", "name is required for rename (1 to 200 characters).")
+  const change: ReviewedChange = { verb: "rename", name }
+  const resolved = try Effect.result(resolveReviewed(service, params, { timeZone: zone }, ask, change))
+  if (Result.isFailure(resolved)) return try editBeside(runtime, service, params, zone, resolved.failure, "rename", at, ask)
+  const current = resolved.success
   if (name === current.name) return notApplied("WORKFLOW_NAME_UNCHANGED", `${current.name} already has that name. Nothing was changed.`, `${current.name} already has that name.`)
   const clash = ((try service.list(false)) as WorkflowView[]).find((workflow) => workflow.id !== current.id && normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
   if (clash !== undefined) return notApplied("WORKFLOW_NAME_TAKEN", `Another workflow is already named “${clash.name}”. Nothing was changed. Ask the owner for another name.`, `You already have a workflow called “${clash.name}”, so I left ${current.name} as it is. What else should I call it?`)
   const row = (try service.definitionOf(current.id)).row
   const inSettings = `${current.name} is a digest. Rename it in the digest settings.`
   if (row.origin === "digest") return notApplied("WORKFLOW_RENAME_IN_SETTINGS", inSettings, inSettings)
+  if (!confirmed(ask, current, change, "workflow")) return try confirmFirst(ask, current, change, "workflow")
   const changedVersion = row.origin === "generated"
     ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
     : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
+  try remember(ask, undefined)
   const workflow = (try readBack(service.detail(current.id))) as WorkflowView
   return {
     success: true, text: `Renamed ${current.name} to “${workflow.name}”.${current.active && !workflow.active ? " Its schedule is now paused. Turn it on again in Workflows." : ""}`,
@@ -543,19 +569,17 @@ effect function perform(
     }
     case "remove":
     case "restore_removed": {
-      const resolved = try Effect.result(resolve(service, params, op, reading))
+      const resolved = try Effect.result(op === "remove" ? resolveReviewed(service, params, reading, ask, "remove") : resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) {
-        if (op === "remove") {
-          try askedOnPart(ask, resolved.failure, "remove")
-          return try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
-        }
+        if (op === "remove") return try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
         throw resolved.failure
       }
       const current = resolved.success
-      if (op === "remove" && !confirmed(ask, current, "remove")) return try confirmFirst(ask, current, "remove")
+      if (op === "remove" && !confirmed(ask, current, "remove", "workflow")) return try confirmFirst(ask, current, "remove", "workflow")
       const operation = op === "remove" ? "remove" : "restore"
       const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
       if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
+      if (op === "remove") try remember(ask, undefined)
       const versionId = String((receipt as Bag).versionId)
       return {
         success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
