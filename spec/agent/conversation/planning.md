@@ -1695,12 +1695,15 @@ pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int)
   withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
 ```
 
-### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
+### Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports
 
 A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
-marker on its own line, one JSON object on the next and its close marker;
-any other bracketed text is ordinary output. Tool text the action marked
-verified for the owner is kept verbatim; prose that holds it is the whole
+marker on its own line, one JSON object on the next and its close marker.
+A recognized card stays unfenced. Other bracketed text is ordinary output
+unless it belongs to an interaction described below. When grounded prose
+accompanies ordinary tool output, the output comes first and gets a fence
+if it spans multiple lines and has none. Tool text the action marked
+verified for the owner is kept verbatim. Prose that holds it is the whole
 reply, and prose it already holds adds nothing. A result that marks no words
 for the owner tells the model, in its tool message, that the owner sees
 none of that tool text, so the reply says what the call did or found. What
