@@ -184,7 +184,8 @@ effect function reviewGoals(target: string | undefined, key: string) {
   const { record, goal } = found
   const latest = record.log.at(-1)
   const recent = record.log.filter((entry) => answeredRecently(entry.at, now)).length
-  const quiet = goalStanding(record, goal, now) === "GroupNeedsAttention" && latest?.progress !== "needs_attention" ? " It has gone quiet since then, so it needs a fresh check-in." : ""
+  const stale = goalStanding(record, goal, now) === "GroupNeedsAttention" && latest?.progress !== "needs_attention"
+  const quiet = stale ? " It has gone quiet since then, so it needs a fresh check-in." : ""
   const zone = try ownerClockAt(now)
   const answered = latest === undefined ? "" : ` Your last check-in, ${wallText(latest.at, zone)}, said it ${latest.progress === "needs_attention" ? "needs attention" : `was ${latest.progress.replace("_", " ")}`}${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.`
   const text = goal.status === "GoalSatisfied" ? `"${record.title}" is marked satisfied and does not need more check-ins.${answered}`
@@ -192,7 +193,7 @@ effect function reviewGoals(target: string | undefined, key: string) {
     : latest === undefined ? (record.cadence === "none"
       ? `"${record.title}" has no check-ins, so there is nothing to review yet. A daily or weekly cadence would check in on it.`
       : `"${record.title}" has no check-in answered yet.`)
-    : `"${record.title}" ${standings[latest.progress] ?? latest.progress}: your last check-in, ${wallText(latest.at, zone)}, said so${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.${quiet}`
+    : `"${record.title}" ${stale ? "needs attention" : standings[latest.progress] ?? latest.progress}: your last check-in, ${wallText(latest.at, zone)}, ${stale ? `said it was ${latest.progress.replace("_", " ")}` : "said so"}${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.${quiet}`
   return { success: true, text, data: { goalId: record.goalId, status: goal.status, reviewState: goal.reviewState, recentCheckins: recent } } satisfies ActionResult
 }
 
