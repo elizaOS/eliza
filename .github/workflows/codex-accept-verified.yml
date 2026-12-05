@@ -1,0 +1,58 @@
+name: Accept verified Eliza develop specifications
+on:
+  push:
+    branches: [codex/accept-reviewed-41490-41491-034b7bc-7c69cd2]
+permissions:
+  contents: read
+jobs:
+  accept:
+    name: Accept reviewed PR ${{ matrix.pr }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: '41490'
+            source: '034b7bc1d32d5baf845235b9e321755a348c3d53'
+          - pr: '41491'
+            source: '7c69cd2acace2ca952f3210e3819c9a8881ffd26'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      SOURCE: ${{ matrix.source }}
+      VITEST_MAX_WORKERS: "2"
+      TURBO_TELEMETRY_DISABLED: "1"
+      TURBO_CACHE: local:rw
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Confirm exact reviewed source
+        run: test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: ./.github/actions/setup
+        with:
+          job: verify
+      - name: Build the reviewed packages
+        run: pnpm all build --concurrency=4
+      - name: Run the complete tool and agent host journeys
+        run: |
+          pnpm test
+          pnpm --filter @elizaos/agent-host test
+      - name: Accept the reviewed rules and verify the resulting ledger
+        run: |
+          set -euo pipefail
+          test -z "$(git status --short --untracked-files=normal)"
+          pnpm accept
+          test "$(git diff --name-only HEAD)" = "spec/lock.json"
+          diff -u <(git show HEAD:spec/lock.json | jq -S '.unproved') <(jq -S '.unproved' spec/lock.json)
+          mkdir -p "$RUNNER_TEMP/spec-acceptance"
+          cp spec/lock.json "$RUNNER_TEMP/spec-acceptance/lock.json"
+          git rev-parse HEAD > "$RUNNER_TEMP/spec-acceptance/source-commit"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/spec-acceptance/source-tree"
+          git hash-object spec/lock.json > "$RUNNER_TEMP/spec-acceptance/ledger-blob"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: accepted-spec-ledger-${{ matrix.pr }}
+          path: ${{ runner.temp }}/spec-acceptance
+          if-no-files-found: error
+          retention-days: 7
