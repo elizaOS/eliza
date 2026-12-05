@@ -239,6 +239,6 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   return { save, list, remove }
 }
 
-export type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: EffectReceipt } | undefined
+type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: EffectReceipt } | undefined
 
 export type AgentSaves = ReturnType<typeof agentSaves>

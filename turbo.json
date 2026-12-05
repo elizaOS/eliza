@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "PLAYWRIGHT_BROWSERS_PATH",
     "QUINT_HOME",
     "VITEST_MAX_WORKERS"
   ],
@@ -160,7 +161,10 @@
         "test",
         "test:browser"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "vibestack-studio#check": {
       "dependsOn": [
@@ -170,7 +174,10 @@
         "test:browser",
         "//#build"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "//#gen": {
       "env": [
@@ -296,6 +303,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -330,6 +338,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -365,6 +374,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -405,6 +415,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -434,6 +445,7 @@
         "vibestack/examples/*/.spec-cache/tests-*.json.{gz,zst}"
       ],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -675,6 +687,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "CHROME",
         "CI",
         "JAVA_HOME"
       ]
