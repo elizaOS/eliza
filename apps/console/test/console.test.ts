@@ -65,6 +65,19 @@ function scratchConsole(trapSigterm = false): string {
   return scratch;
 }
 
+function killTrappedAgent(): void {
+  try {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (Number(fields[1]) !== process.pid) continue;
+      if (!readFileSync(`/proc/${entry}/cmdline`, "utf8").includes("runner.vibe")) continue;
+      try { process.kill(Number(entry), "SIGKILL"); } catch { /* already gone */ }
+    }
+  } catch { /* /proc is Linux-only; without it a red run hangs as before */ }
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const probe = createNetServer().listen(0, "127.0.0.1", () => {
@@ -290,7 +303,15 @@ it("Closing the console still removes the agent directory when its agent ignores
     expect(existsSync(directory)).toBe(false);
   } finally {
     hmr.close();
-    if (!closed) await Promise.race([server.close().catch(() => undefined), Effect.runPromise(Effect.sleep(Duration.seconds(65))).then(() => undefined)]);
+    if (!closed) {
+      // A red run leaves the fixture agent spinning on its trapped SIGTERM
+      // (it never reaches closeServer's SIGKILL), and its open IPC channel
+      // keeps the vitest worker alive until the suite timeout. The console
+      // records no agent pid, so find the forked runner among this
+      // process's children and SIGKILL it before the second close race.
+      killTrappedAgent();
+      await Promise.race([server.close().catch(() => undefined), Effect.runPromise(Effect.sleep(Duration.seconds(65))).then(() => undefined)]);
+    }
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
