@@ -1712,7 +1712,7 @@
         "898517fb9fd6"
       ],
       "Story: Ask the agent to do something and hear what happened / A coaching response stays in the planner transcript": [
-        "dd9c16db5073",
+        "b419aab63c0a",
         "ba0ace9c1b31"
       ],
       "Story: Ask the agent to do something and hear what happened / A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole": [
@@ -1743,7 +1743,7 @@
         "b974ebd9fc76"
       ],
       "Story: Ask the agent to do something and hear what happened / A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence": [
-        "06db19a9b773",
+        "f2c747c672d5",
         "6cbdf3e662d7",
         "d975b1354e4f"
       ],
@@ -1762,7 +1762,7 @@
         "b974ebd9fc76"
       ],
       "Story: Ask the agent to do something and hear what happened / Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports": [
-        "ff6ff2d84c40",
+        "b2bcc14da54e",
         "3deb06365b8e"
       ],
       "Story: Ask the agent to do something and hear what happened / A voice turn that ran an action answers with that action's label: its kind and whether the reply is a validated card": [
@@ -1889,7 +1889,7 @@
         "e4c3997ab1d2"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes": [
-        "98deb72abb4b",
+        "cb6a577f27cb",
         "d3ad47e36e90"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A reviewed email is kept only when every field is valid and it fits 48,000 bytes": [
@@ -2107,7 +2107,7 @@
         "befc226ded2e"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation": [
-        "eb3f18a30788",
+        "6ab4ce0c645c",
         "c96148917569"
       ],
       "Story: Propose what I asked for on my phone, in my own words / The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls": [
@@ -2137,7 +2137,7 @@
         "1131532fa886"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running": [
-        "0a723aeab3b8",
+        "f8750b837ed7",
         "f88831898203",
         "5b37af88290c"
       ]
@@ -2365,8 +2365,8 @@
         "c62412ad768d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A Photos proposal names only the item open in the viewer or library IDs the phone returned": [
-        "6e0150e8d637",
-        "a6b83b0ab01e",
+        "825dbc15da93",
+        "86f5c74296f6",
         "c62412ad768d"
       ]
     },
@@ -3392,7 +3392,7 @@
         "caffe35bcb4e"
       ],
       "Story: Switch to the view the agent named / The model is told every declared view by its names, and on a bound turn the view the owner's screen showed": [
-        "e1e4ec9dac41",
+        "b089b255876e",
         "fe76c3f51a6d",
         "fee4e25bc5e8"
       ],
