@@ -376,7 +376,11 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
   it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     await withClaudeFixture(async () => {
       const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
-      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", maxTokens: 37 }), "whole reply")
+      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 37 }), "whole reply")
+      const malformedModel = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude.opus.4.8", maxTokens: 37,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.propertyVal(malformedModel, "code", "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       const stream = (await handleTextSmall(runtime, { prompt: "long completion", stream: true, maxTokens: 90_000 })) as TextStreamResult
       const text = await stream.text
       const usage = await stream.usage
@@ -512,6 +516,26 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }), { prompt: "do not fall back to a guessed CLI limit" }).then(() => undefined, (error: unknown) => error)
       assert.strictEqual((noCliCapacity as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       assert.strictEqual(server.requests.length, 9)
+
+      const effortModels = [
+        ["claude-opus-4.8", "xhigh"],
+        ["anthropic/claude-opus-4.7", "xhigh"],
+        ["anthropic.claude-opus-4-8", "xhigh"],
+        ["claude-opus-4.8junk", "high"],
+      ] as const
+      const firstEffortRequest = server.requests.length
+      for (const [model] of effortModels) {
+        await handleTextLarge(compatible, {
+          prompt: "Use the supported caller effort.",
+          model,
+          maxTokens: 37,
+          providerOptions: { anthropic: { effort: "xhigh" } },
+        })
+      }
+      assert.deepStrictEqual(
+        server.requests.slice(firstEffortRequest).map(({ json }) => [json?.model, json?.output_config]),
+        effortModels.map(([model, effort]) => [model, { effort }]),
+      )
     } finally {
       await server.close()
     }
