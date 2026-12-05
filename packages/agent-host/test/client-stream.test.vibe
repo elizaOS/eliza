@@ -16,7 +16,7 @@ import { deviceKeyHex } from "./support/device.ts"
 
 module node {
   import { Effect } from "effect"
-  import { sleepWithAbort, stringToUuid, validateUuid, type Action, type AgentRuntime, type EffectReceipt, type UUID } from "@elizaos/core"
+  import { appendInteractionBlock, sleepWithAbort, stringToUuid, validateUuid, type Action, type AgentRuntime, type EffectReceipt, type UUID } from "@elizaos/core"
   import { readReplyStream, type ReplyOutcome } from "@elizaos/agent"
   import type { AgentPlugin } from "../src/host/module.vibe"
   import { registerDeviceProposalFamily, unoffered } from "../src/device-actions/proposal/registry.vibe"
@@ -70,6 +70,17 @@ module node {
     }),
   }
 
+  const sharePrompt = "Share your agenda?"
+  export const agendaShareCopy = appendInteractionBlock(sharePrompt, {
+    kind: "choice", id: "share-agenda", scope: "agenda", prompt: sharePrompt,
+    options: [{ value: "share", label: "Share" }, { value: "cancel", label: "Cancel" }],
+  })
+  const agendaShare: Action = {
+    name: "AGENDA_SHARE", description: "Offers a choice to share the agenda.", contexts: ["general", "agenda"],
+    validate: async () => true,
+    handler: async () => ({ success: true, text: sharePrompt, userFacingText: agendaShareCopy, verifiedUserFacing: true }),
+  }
+
   const plannerShow: Action = {
     name: "PLANNER_SHOW", description: "Shows the owner's agenda or journal.", contexts: ["general", "agenda", "journal"],
     validate: async () => true, handler: async () => ({ success: true, text: "Shown." }),
@@ -82,7 +93,7 @@ module node {
       runtime.contexts.tryRegister({ id: "journal", label: "Journal", sensitivity: "personal" })
       await Effect.runPromise(registerDeviceProposalFamily(runtime, { ...unoffered("calendar"), types: ["calendar_named"], app: "agenda" }))
     },
-    actions: [agendaRead, agendaFind, plannerShow, phoneAgendaAsk],
+    actions: [agendaRead, agendaFind, plannerShow, phoneAgendaAsk, agendaShare],
   }
 
   export const browserApp: AgentPlugin = {
@@ -192,7 +203,7 @@ module node {
     return reading.then(() => false, (answered: unknown) => answered === reason)
   }
 }
-import { agendaApp, appliedReceiptId, browserApp, effectApp, leftRead, lockApp, privateEffectPayload, readErrorBeforeEof, readSplit, slowAgendaReads, unheardCueTurn } from node
+import { agendaApp, agendaShareCopy, appliedReceiptId, browserApp, effectApp, leftRead, lockApp, privateEffectPayload, readErrorBeforeEof, readSplit, slowAgendaReads, unheardCueTurn } from node
 
 
 effect function streamed(agent: InProcess, id: string, body: object, abortAfterChunks?: number) {
@@ -342,7 +353,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const agent = try startInProcess({
     launch: {
       backend: { kind: "cloud", origin: cloud.origin }, load: [basicActionsModuleName, agendaApp.name],
-      allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE", "AGENDA_READ", "AGENDA_FIND", "PLANNER_SHOW", "AGENDA_ASK_PHONE"],
+      allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE", "AGENDA_READ", "AGENDA_FIND", "PLANNER_SHOW", "AGENDA_ASK_PHONE", "AGENDA_SHARE"],
     },
     frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
   })
@@ -431,6 +442,11 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const besidePhone = summary((try read(try streamed(agent, id, { text: "Read my agenda and ask my phone for its agenda" }), 0)).outcome)
   try Effect.sync(() => cloud.script(toolCalls("", phoneAsk), text("Your phone's agenda is clear.")))
   const phoneAlone = summary((try read(try streamed(agent, id, { text: "Ask my phone for its agenda" }), 0)).outcome)
+  const shareAsk = { name: "AGENDA_SHARE", arguments: {} }
+  try Effect.sync(() => cloud.script(toolCalls("", shareAsk), text("I can share your agenda.")))
+  const choiceAlone = summary((try read(try streamed(agent, id, { text: "Share my agenda" }), 0)).outcome)
+  try Effect.sync(() => cloud.script(toolCalls("", agenda, shareAsk), text("Your agenda has nothing booked.")))
+  const besideChoice = summary((try read(try streamed(agent, id, { text: "Read and share my agenda" }), 0)).outcome)
 
   const done = (reply: string) => ({ kind: "Done", text: reply, failureKind: undefined, keyed: true })
   const shared = (label: string) => ({ done: done("Shown."), asked: 2, acknowledgments: [], tools: [`tool:PLANNER_SHOW:${label}`], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true })
@@ -442,10 +458,13 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     exemptionInRule: [cueRule.includes("A request only to open one app, with nothing to read, find or change there, still calls the tool that opens it, with no cue: leave its cue empty"), cueRule.includes("Any question or lookup gets its cue, even one about what is on the screen."), cueRule.includes("When one message asks for several lookups, or about several named people or items, keep the cue general and name no source; name a source only for one simple lookup."), cueRule.includes("in the person's own language"), ["On it", "One sec", "Sure, one sec", "Let me open", "Let me check"].some((phrase) => cueRule.includes(phrase)), cueRule.includes("Say that something was saved, sent, opened or changed only when a tool result in this turn shows it")],
     ruleInEverySystemPrompt: system.length > 0 && system.every((content) => content.includes(cueRule)),
     severalSteps: [several.at(-1), severalSplit.at(-1) === several.at(-1), several.every((entry, at) => at === 0 || entry.startsWith(several[at - 1]!.split(",").slice(0, -1).join(",")))],
-    waitingCopy: { besidePhone, phoneAlone },
+    waitingCopy: { besidePhone, phoneAlone, choiceAlone, besideChoice },
   }, {
     exemptionInRule: [true, true, true, true, false, true], ruleInEverySystemPrompt: true, severalSteps: ["steps:AGENDA_READ=done,CALCULATE=not_done,PLANNER_SHOW=done", true, true],
-    waitingCopy: { besidePhone: done("Your agenda has nothing booked.\n\nChecking your phone's agenda."), phoneAlone: done("Checking your phone's agenda.") },
+    waitingCopy: {
+      besidePhone: done("Your agenda has nothing booked.\n\nChecking your phone's agenda."), phoneAlone: done("Checking your phone's agenda."),
+      choiceAlone: done(agendaShareCopy), besideChoice: done(`Your agenda has nothing booked.\n\n${agendaShareCopy}`),
+    },
   }))
   try Effect.try(() => assert.deepStrictEqual({
     instruction, question, politeAsk, answer, assentWithoutWork, promiseWithoutWork, workAfterPromise, promisedTwice, cueBesideWrittenCall, openAsPart, cutBeforeTheEnd, twoDecisions, navigationOnly, calendarOnly, sharedNamedInWords, sharedBothNamedInWords, sharedUnnamed, coached, directFast, directSlow, directQuiet, directStopped, modelQuiet,

@@ -3,7 +3,7 @@ import { defineEvaluator } from "@elizaos/core"
 import { noReturn, noTrip, ownerTravelEvaluator as travelInstance, travelAfter, travellingAt, tripEndAt, type StatedReturn, type TravelSignal } from "../gen/assistant__travel.effect.vibe"
 import { Facts, onAgent } from "./host.vibe"
 import { civilDate, dayStart, longDate } from "./time.vibe"
-import { keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
+import { isOwnerFactTurn, keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
 
 const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/u
 const monthDay = /^(\d{2})-(\d{2})$/u
@@ -91,15 +91,16 @@ function travelPrompt(text: string, today: string | undefined): string {
 export const ownerTravelEvaluator = defineEvaluator(travelInstance, {
   description: "Keeps the trip the owner states, such as \"I'm traveling until November 21st\", and ends it when they say they are back.",
   inputScope: "current_message",
-  shouldRun: async ({ runtime, message }) => message.entityId !== runtime.agentId && typeof message.content.text === "string" && message.content.text.trim() !== "",
+  shouldRun: isOwnerFactTurn,
   prepare: async ({ runtime }) => ({ today: await onAgent(runtime, effect {
     const now = try (try Facts).now()
     return civilDate(now, try ownerClockAt(now))
   }) }),
   prompt: ({ message, prepared }) => travelPrompt(message.content.text ?? "", todayOf(prepared)),
   keep: {
-    ReadsTravel: async ({ signal, until }, { runtime, message }) => {
-      if (signal === "None") return undefined
+    ReadsTravel: async ({ signal, until }, context) => {
+      if (signal === "None" || !(await isOwnerFactTurn(context))) return undefined
+      const { runtime, message } = context
       const written = until.trim()
       const kept = await onAgent(runtime, stateTravel({ signal: signal === "Away" ? "SaysAway" : "SaysBack", until: written === "" ? undefined : written.slice(0, 40) }))
       if (kept === undefined) return undefined

@@ -1692,13 +1692,13 @@ model, in its tool message, that the owner sees none of that tool text, so
 the reply says what the call did or found. What
 the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
 or reasoning marker is never shown. An open confirmation proposal, a phone
-read the phone has yet to answer, or an interaction block (`[CHOICE]`,
-`[FORM]`) is the action's own copy, kept whole and never fenced. When no
-other step of the turn settled, it is the whole reply. When another did, the
-model's prose comes first and the copy after it, since that prose is the only
-report of the other steps: a request of several parts never loses its other
-parts to one that waits. The emergency keypad's safety copy is always
-delivered without model prose.
+read the phone has yet to answer, or a recognized interaction block such as
+`[CHOICE]` or `[FORM]` is the action's own copy, kept whole and never fenced.
+When only steps with a proposal or an interaction supplied the reply, that
+copy is the whole reply. When another step finished or failed, the model's
+grounded prose comes first and the copy follows, unless either already
+holds the other. The emergency keypad's safety copy is always delivered
+without model prose.
 
 ```quint
 type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse | ProseThenTool
