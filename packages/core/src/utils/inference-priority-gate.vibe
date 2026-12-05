@@ -77,8 +77,35 @@ effect function reject(lane: Lane, waiter: GateWaiter, failure: () => GateFailur
   if (dequeue(lane, waiter)) try Deferred.fail(waiter.turn, failure())
 }
 
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+function normalizeBackgroundWaitMs(
+  priority: LocalInferencePriority,
+  raw: number | undefined,
+): number | undefined {
+  if (
+    priority !== "background"
+    || raw === undefined
+    || Number.isNaN(raw)
+    || raw === Number.POSITIVE_INFINITY
+  ) {
+    return undefined
+  }
+  return Math.max(0, raw)
+}
+
 effect function expireAfter(lane: Lane, waiter: GateWaiter, waitMs: number) {
-  try unrefSleep(waitMs)
+  let remaining = waitMs
+  if (remaining === 0) {
+    try unrefSleep(0)
+  } else {
+    while (remaining > 0) {
+      const step = Math.min(remaining, MAX_TIMER_DELAY_MS)
+      try unrefSleep(step)
+      if (!queueOf(lane, waiter.priority).includes(waiter)) return
+      remaining -= step
+    }
+  }
   if (!queueOf(lane, waiter.priority).includes(waiter)) return
   lane.logger?.warn(
     `[InferencePriorityGate] background ${waiter.label} gave up after ${lane.now() - waiter.enqueuedAtMs}ms waiting for the local model lane (holder=${lane.holder?.label ?? "none"}, interactiveWaiting=${lane.interactive.length})`,
@@ -109,7 +136,7 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     )
   }
   const enqueuedAtMs = lane.now()
-  const waitMs = priority === "background" && opts.waitMs !== undefined ? Math.max(0, opts.waitMs) : undefined
+  const waitMs = normalizeBackgroundWaitMs(priority, opts.waitMs)
   const waiter: GateWaiter = {
     priority,
     label,
