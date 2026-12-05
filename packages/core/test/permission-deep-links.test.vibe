@@ -11,6 +11,7 @@ module node {
     platform: unknown,
     userAgent: string | undefined,
     run: () => Promise<T>,
+    maxTouchPoints?: number,
   ): Promise<T> {
     const proc = globalThis.process
     const origPlatform = Object.getOwnPropertyDescriptor(proc, "platform")
@@ -18,7 +19,7 @@ module node {
     Object.defineProperty(proc, "platform", { configurable: true, value: platform })
     Object.defineProperty(globalThis, "navigator", {
       configurable: true,
-      value: userAgent === undefined ? undefined : { userAgent },
+      value: userAgent === undefined ? undefined : { userAgent, maxTouchPoints },
     })
     try {
       return await run()
@@ -75,8 +76,24 @@ it('openPermissionSettings does not misclassify iOS user agents or non-desktop p
 
   await withPlatformAndUserAgent(
     undefined,
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+    () => openPermissionSettingsPromise("camera", { open }),
+  )
+  assert.deepStrictEqual(opened, [])
+
+  await withPlatformAndUserAgent(
+    undefined,
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    () => openPermissionSettingsPromise("camera", { open }),
+    5,
+  )
+  assert.deepStrictEqual(opened, [])
+
+  await withPlatformAndUserAgent(
+    undefined,
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
     () => openPermissionSettingsPromise("camera", { open }),
+    0,
   )
   assert.deepStrictEqual(opened, [`${ROOT_PRIVACY}_Camera`])
 })

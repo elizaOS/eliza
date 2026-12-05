@@ -51,7 +51,10 @@ module node {
     if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
       const ua = navigator.userAgent
       if (/iPhone|iPad|iPod|Android/i.test(ua)) return "unknown"
-      if (/Mac/.test(ua)) return "darwin"
+      const maxTouchPoints = (navigator as { maxTouchPoints?: unknown }).maxTouchPoints
+      if (/Mac/.test(ua)) {
+        return typeof maxTouchPoints === "number" && maxTouchPoints > 1 ? "unknown" : "darwin"
+      }
       if (/Win/.test(ua)) return "win32"
       if (/Linux/.test(ua)) return "linux"
     }
