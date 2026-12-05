@@ -125,9 +125,16 @@ only after the list without that place is committed against the revision
 it read, as a save is. Its change history stays as it was, so a later save
 of the same place under a derived key is a new save. Places kept only on
 the phone's Maps screen are not the assistant's to remove, and the reply
-says so when none of the assistant's places matches.
+says so when none of the assistant's places matches. The owner can request
+this removal in the general or Maps context. A successful removal reports the
+saved-place store's original durable receipt for that place.
 
 ```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type MapsSavedRemoveInput = RemovePlace({ savedPlaceId: AI::MaybeText, query: AI::MaybeText })
+pure val mapsSavedRemove: Action = { name: "MAPS_SAVED_REMOVE", contexts: Set(C::General), ownContexts: Set("maps"), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "maps.saved-place.remove", on: "RemovePlace", resource: "maps.saved-place", binding: Unmodeled("The saved-place store commits the revised list on disk and returns its receipt."), commit: Durable } ] }
 type RemoveCourse = RemoveSaved | AskWhichSaved | NoneSaved
 pure def removeCourse(byId: bool, idSaved: bool, holding: int): RemoveCourse =
   if (byId) (if (idSaved) RemoveSaved else NoneSaved)

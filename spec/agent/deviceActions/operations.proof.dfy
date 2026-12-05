@@ -77,6 +77,17 @@ lemma lawTheOpenPhotoFormNeedsItsCapability_ensures(t: OperationType, neg: agent
   }
 }
 
+lemma lawTheNewestPhotoFormNeedsItsCapability_ensures(neg: agent__deviceActions__capabilities_Negotiation)
+  ensures (lawTheNewestPhotoFormNeedsItsCapability(neg) == true)
+{
+  var t := OperationType.PhotosOpen;
+  if agent__deviceActions__capabilities_meets(neg, operationNeed(t, true)) {
+    reveal Std.Collections.Seq.Filter();
+    assert family(t) == Family.PhotosViewFamily;
+    assert operationNeed(t, true).required == [agent__deviceActions__capabilities_Capability.PhotosLibraryV1, agent__deviceActions__capabilities_Capability.PhotosViewV1, agent__deviceActions__capabilities_Capability.PhotosViewNewestV1];
+  }
+}
+
 lemma lawNewerReminderTimingIsNeverDowngraded_ensures(t: OperationType, neg: agent__deviceActions__capabilities_Negotiation)
   ensures (lawNewerReminderTimingIsNeverDowngraded(t, neg) == true)
 {

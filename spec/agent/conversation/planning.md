@@ -2032,6 +2032,27 @@ again comes without the read, or with no tool left to call, gives way to
 that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
 
+```quint
+pure def phoneReadMatches(required: str, proposed: str): bool =
+  (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
+  (required == "calls_read_recent" and proposed == required)
+pure def lawAReadOfTheLastTextSenderAnswersOnlyForTexts(required: str): bool =
+  phoneReadMatches(required, "sms_latest_sender") iff required == "messages_read_recent"
+pure def lawOnlyACallLogReadAnswersForCalls(proposed: str): bool =
+  phoneReadMatches("calls_read_recent", proposed) iff proposed == "calls_read_recent"
+type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
+type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
+pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
+  if (readOwed) ReadOwed
+  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
+  else AnswerHolds
+pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
+  if (held == AnswerHolds) DeliverAnswer
+  else if (not(askedBefore) and toolsLeft) AskToAct
+  else AnswerHeldBack
+pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
+```
+
 ### A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort
 
 A model may answer `Tap Discard` with `The draft is discarded.`, or tell
@@ -2052,6 +2073,13 @@ turn so nothing was pressed, and to propose it now, the phone deciding
 whether it waits for the owner's review; and an answer that again comes
 without it, or with no tool left, gives way to a sentence that it was not
 pressed and that the owner can ask again.
+
+```quint
+pure def namedPressMatches(named: str, proposed: str, label: str): bool =
+  proposed == "screen_press" and label == named
+pure def lawAPressOfAnotherLabelOrAnotherOperationDoesNotAnswerForThePress(named: str, proposed: str, label: str): bool =
+  (proposed != "screen_press" or label != named) implies not(namedPressMatches(named, proposed, label))
+```
 
 ### A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort
 
@@ -2080,20 +2108,9 @@ with no tool left, gives way to a sentence that it was not done in this
 turn. A read the message names is asked for before this check.
 
 ```quint
-type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
-type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
-pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
-  if (readOwed) ReadOwed
-  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
-  else AnswerHolds
-pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
-  if (held == AnswerHolds) DeliverAnswer
-  else if (not(askedBefore) and toolsLeft) AskToAct
-  else AnswerHeldBack
 pure def lawAGroundedAnswerIsDelivered(askedBefore: bool, toolsLeft: bool): bool = heldMove(AnswerHolds, askedBefore, toolsLeft) == DeliverAnswer
 pure def lawAnUngroundedAnswerIsAskedOnceThenHeldBack(held: HeldAnswer, toolsLeft: bool): bool =
   held != AnswerHolds implies (heldMove(held, true, toolsLeft) == AnswerHeldBack and (toolsLeft implies heldMove(held, false, true) == AskToAct))
-pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
 pure def lawWorkThatRanAnswersForItsClaim(claimsWork: bool, asksWhatIs: bool): bool = heldAnswer(false, claimsWork, false, asksWhatIs) == AnswerHolds
 pure def lawAQuestionAboutWhatIsKeepsItsAnswer(claimsWork: bool, nothingDispatched: bool): bool = heldAnswer(false, claimsWork, nothingDispatched, true) == AnswerHolds
 ```
