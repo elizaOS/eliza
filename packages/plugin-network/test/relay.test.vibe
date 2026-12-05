@@ -52,7 +52,7 @@ it.effect("A valid Network relay receives a receipt and an altered retry is refu
   }
 }), 20_000)
 
-it.live(`Set my availability using the dates in my own message (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
+it.live(`Set my availability using the dates in my own message (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => scoped(effect {
   const fixture = try acquireRelease(tryPromise(signal => startMockoon(import.meta.dirname, signal)), fixture => promise(() => fixture.stop()))
   const service = { baseUrl: fixture.baseUrl, secret: Redacted.make("network-local-fixture-secret-32-bytes") }
   const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
@@ -76,8 +76,9 @@ it.live(`Set my availability using the dates in my own message (spec/network/ind
   const accepted = try apply("state-3", `I'm traveling until ${real}`, `${year}-03-10`)
   const shifted = try apply("state-4", "I'm traveling for work", `${real}T23:30:00-03:00`)
   const shiftedDay = new Date(`${real}T23:30:00-03:00`).toISOString().slice(0, 10)
-  try Effect.try(() => assert.deepStrictEqual([written, proposed, accepted, shifted], [
-    ...Array.from({ length: 2 }, () => ({ success: false, text: "Those dates or that availability do not match the member's request.", continueChain: false })),
-    ...[real, shiftedDay].map((day) => ({ success: true, text: "Your availability is now traveling.", data: { eventId: `state-${day}T00:00:00.000Z`, replayed: false } })),
+  const refused = "Those dates or that availability do not match the member's request."
+  try Effect.try(() => assert.deepStrictEqual([written, proposed, accepted, shifted].map(({ effectReceipts, ...result }) => ({ ...result, filed: effectReceipts?.map(({ operation, resource }) => [operation, resource.id]) })), [
+    ...Array.from({ length: 2 }, () => ({ success: false, text: refused, error: refused, continueChain: false, filed: undefined })),
+    ...[real, shiftedDay].map((day) => ({ success: true, text: "Your availability is now traveling.", data: { eventId: `state-${day}T00:00:00.000Z`, replayed: false }, filed: [["network.state", "local-member"]] })),
   ]))
 }), 20_000)

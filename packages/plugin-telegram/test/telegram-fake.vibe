@@ -23,6 +23,7 @@ module fake {
       readonly width: number
       readonly height: number
       readonly declaredSize?: number
+      readonly progressiveSizes?: readonly number[]
       readonly ttlSeconds?: number
       readonly staleRef?: boolean
     }
@@ -262,7 +263,7 @@ module fake {
     let heldList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
     let heldSend: typeof heldList
     let heldPhoto: typeof heldList
-    let heldMedia: typeof heldList
+    const heldMedia: Array<NonNullable<typeof heldList>> = []
     let heldProfile: typeof heldList
     const freshRef = new TextEncoder().encode("fresh-ref")
     const staleRef = new TextEncoder().encode("stale-ref")
@@ -298,12 +299,14 @@ module fake {
       const fileReference = !fresh && media.staleRef === true ? staleRef : freshRef
       if (media.kind === "photo") {
         const size = media.declaredSize ?? media.bytes.length
-        const sizes: tl.TypePhotoSize[] = media.declaredSize === undefined
-          ? [
-            { _: "photoSize", type: "m", w: Math.max(1, Math.floor(media.width / 2)), h: Math.max(1, Math.floor(media.height / 2)), size: Math.max(1, Math.floor(size / 2)) },
-            { _: "photoSize", type: "x", w: media.width, h: media.height, size },
-          ]
-          : [{ _: "photoSize", type: "x", w: media.width, h: media.height, size }]
+        const sizes: tl.TypePhotoSize[] = media.progressiveSizes !== undefined
+          ? [{ _: "photoSizeProgressive", type: "y", w: media.width, h: media.height, sizes: [...media.progressiveSizes] }]
+          : media.declaredSize === undefined
+            ? [
+              { _: "photoSize", type: "m", w: Math.max(1, Math.floor(media.width / 2)), h: Math.max(1, Math.floor(media.height / 2)), size: Math.max(1, Math.floor(size / 2)) },
+              { _: "photoSize", type: "x", w: media.width, h: media.height, size },
+            ]
+            : [{ _: "photoSize", type: "x", w: media.width, h: media.height, size }]
         return {
           _: "messageMediaPhoto",
           ...(media.ttlSeconds === undefined ? {} : { ttlSeconds: media.ttlSeconds }),
@@ -507,9 +510,8 @@ module fake {
             const found = messages.find((m) => m.media?.kind === wantKind && m.media.id === targetId)?.media
             if (found === undefined) return rpcError(400, "LOCATION_INVALID")
             if (Buffer.compare(Buffer.from(request.location.fileReference), Buffer.from(freshRef)) !== 0) return rpcError(400, "FILE_REFERENCE_EXPIRED")
-            if (heldMedia !== undefined) {
-              const held = heldMedia
-              heldMedia = undefined
+            const held = heldMedia.shift()
+            if (held !== undefined) {
               held.started()
               await held.finished
             }
@@ -1017,7 +1019,7 @@ module fake {
       holdNextChatList() { return createHold((gate) => { heldList = gate }) },
       holdNextSendAnswer() { return createHold((gate) => { heldSend = gate }) },
       holdNextPhoto() { return createHold((gate) => { heldPhoto = gate }) },
-      holdNextMedia() { return createHold((gate) => { heldMedia = gate }) },
+      holdNextMedia() { return createHold((gate) => { if (gate !== undefined) heldMedia.push(gate) }) },
       holdNextProfile() { return createHold((gate) => { heldProfile = gate }) },
       refuseNextHistory(chat) { refusedHistory = chat },
       holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },

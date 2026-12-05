@@ -18,7 +18,7 @@ module node {
 
   function spawnListener(path: string, script: string): Promise<ChildProcess> {
     return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ["-e", script, path], { stdio: ["ignore", "pipe", "ignore"] })
+      const child = spawn(process.execPath, ["-e", script, path, String(process.pid)], { stdio: ["ignore", "pipe", "ignore"] })
       child.once("error", reject)
       child.once("exit", () => reject(new Error("the listener child exited before it was ready")))
       if (child.stdout === null) {
@@ -30,17 +30,21 @@ module node {
   }
 
   export async function deadSocket(path: string): Promise<void> {
-    const child = await spawnListener(path, "require('node:net').createServer().listen(process.argv[1], () => require('node:fs').writeSync(1, 'ready'))")
+    const child = await spawnListener(path, "require('node:net').createServer().listen(process.argv[1], () => { require('node:fs').writeSync(1, 'ready'); setInterval(() => { if (process.ppid !== Number(process.argv[2])) process.exit(1) }, 100) })")
     child.kill("SIGKILL")
     await new Promise((resolve) => child.once("exit", resolve))
   }
 
   export function stalledOwner(path: string): Promise<ChildProcess> {
-    return spawnListener(path, "require('node:net').createServer().listen(process.argv[1], () => { require('node:fs').writeSync(1, 'ready'); for (;;) {} })")
+    return spawnListener(path, "require('node:net').createServer().listen(process.argv[1], () => { require('node:fs').writeSync(1, 'ready'); const gate = new Int32Array(new SharedArrayBuffer(4)); while (process.ppid === Number(process.argv[2])) Atomics.wait(gate, 0, 0, 100); process.exit(1) })")
   }
 
   export function stopOwner(child: ChildProcess): Promise<void> {
     return new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve()
+        return
+      }
       child.once("exit", () => resolve())
       child.kill("SIGKILL")
     })
@@ -108,11 +112,10 @@ it.effect('A socket file left by a dead owner does not wedge the state directory
 it.effect('A live owner whose accept queue is full still refuses the boot, and its socket file is left in place (spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready")', effect () => {
   const state = try scratch("socket-jammed-owner")
   const input = try inputFor(state)
-  const owner = try host("stall an owner on the socket", () => stalledOwner(state.file("agent.sock")))
+  try Effect.acquireRelease(host("stall an owner on the socket", () => stalledOwner(state.file("agent.sock"))), (owner) => Effect.orDie(host("stop the stalled owner", () => stopOwner(owner))))
   const { held, full } = try host("fill the accept queue", () => fillAcceptQueue(state.file("agent.sock")))
   const failed = try Effect.flip(startAgent(input))
   const present = try Effect.try(() => socketPresent(state.file("agent.sock")))
   try host("drain the accept queue", () => drainAcceptQueue(held))
-  try host("stop the stalled owner", () => stopOwner(owner))
   try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, present, filled: full }, { failed: "AgentBootFailed", present: true, filled: true }))
 }, 180_000)

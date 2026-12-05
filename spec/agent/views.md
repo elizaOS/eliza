@@ -215,7 +215,7 @@ since a prepared navigation proves no switch.
 import agent.* from "../kinds/agent"
 import actionInput as O from "../core/actionInput"
 type ViewsActionInput = | Show({ view: str, note: O::MaybeText })
-pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### The model is told every declared view by its names, and on a bound turn the view the owner's screen showed

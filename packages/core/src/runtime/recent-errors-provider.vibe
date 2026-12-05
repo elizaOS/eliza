@@ -1,8 +1,10 @@
-// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"; spec/core/security.md, "A secret never appears in a log line"
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"; spec/core/security.md, "A secret never appears in a log line"; spec/core/stateComposition.md, "Core's own providers are offered in their contexts, the session to users and recent failures to any caller"
+import { recentErrorsProvider as recentErrorsInstance } from "../../gen/core__stateComposition.effect.vibe"
 import { foreignSync, runDetached } from "../edge.vibe"
 import type { ReportedError } from "../errors.vibe"
+import { defineProvider } from "../kinds/provider.vibe"
 import { logger } from "../logger.vibe"
-import type { Provider, ProviderResult } from "../types/components.vibe"
+import type { ProviderResult } from "../types/components.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { State } from "../types/state.vibe"
@@ -102,13 +104,8 @@ effect function recentErrors(runtime: IAgentRuntime) {
   }
 }
 
-export const recentErrorsProvider: Provider = {
-  name: "RECENT_ERRORS",
+export const recentErrorsProvider = defineProvider(recentErrorsInstance, {
   description: "Recent runtime failures reported outside the action path (deduped by code)",
   dynamic: true,
-
-  contexts: ["system"],
-  contextGate: { anyOf: ["system"] },
-
   get: (runtime: IAgentRuntime, _message: Memory, _state?: State): Promise<ProviderResult> => runDetached(recentErrors(runtime)),
-}
+})
