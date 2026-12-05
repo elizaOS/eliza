@@ -18,7 +18,7 @@ const TRANSIENT_MODEL_ERROR_PATTERNS = [
   "timed out",
 ]
 
-const TRANSIENT_HTTP_STATUS_PATTERN = /\b(?:502|503|504|529)\b/
+const TRANSIENT_HTTP_STATUS_PATTERN = /(?<!\d)(?:502|503|504|529)(?![\da-z])/
 
 export function isTransientModelError(error: unknown): boolean {
   if (isModelFundingAuthorityError(error)) return false

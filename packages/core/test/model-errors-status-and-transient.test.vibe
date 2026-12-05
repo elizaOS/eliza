@@ -18,6 +18,9 @@ describe("model-errors transient status boundaries and HTTP status fallback", ()
     assert.isTrue(isTransientModelError(new Error("Upstream gateway returned 502")))
     assert.isTrue(isTransientModelError(new Error("Provider error 529 overloaded")))
     assert.isTrue(isTransientModelError(new Error("504 Gateway Timeout")))
+    assert.isTrue(isTransientModelError(new Error("Provider failed with HTTP503")))
+    assert.isTrue(isTransientModelError(new Error("gateway error_503")))
+    assert.isFalse(isTransientModelError(new Error("Latency 503ms exceeded budget")))
   })
 
   it("ignores non-positive and non-integer HTTP status values so readHttpStatus falls back to status", () => {
