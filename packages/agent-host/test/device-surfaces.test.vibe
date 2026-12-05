@@ -1,4 +1,5 @@
 // spec/agent/deviceActions/surfaces.md, "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them"; spec/agent/deviceActions/surfaces.md, "A named camera is captured only as the owner requested and the phone supports"
+// spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back"
 import { assert, it } from "@effect/vitest"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
@@ -545,6 +546,9 @@ module node {
     const notes = await send("What does this note say?", onNotes, answer("It is empty."))
     const maps = await send("How far is this place?", onMaps, answer("About a mile."))
     const sensitive = await send("What's on my screen?", { observation: { view: "maps", revision: 5, sensitive: true } }, answer("I can't see it."))
+    const plugged = await send("How much battery do I have left?", { phoneStatus: { battery: { percent: 43, plugged: true } } }, answer("43%, plugged in."))
+    const paused = await send("Is my phone charging?", { phoneStatus: { battery: { percent: 43, plugged: true, charging: false } } }, answer("Plugged in but not charging."))
+    const charging = await send("Is my phone charging?", { phoneStatus: { battery: { percent: 43, charging: true } } }, answer("Charging."))
     const photo = await send("Take a photo of me", direct,
       toolCalls("", capture), answer("Okay."))
     const selfie = await send("Take a selfie", direct, toolCalls("", captureFront), answer("Okay."))
@@ -573,10 +577,11 @@ module node {
     const newest = await send("Open my newest photo", direct, toolCalls("", propose({ type: "photos_open", newest: true, kind: "image" })), answer("Okay."))
     const taken = await settle(client, selfie.fresh[0], { outcome: "applied", operationId: savedPhoto.operationId, result: savedPhoto })
     const cards = (seen: { readonly fresh: readonly Proposal[] }) => seen.fresh.map(({ payload, state }) => ({ operation: payload.operation, bound: payload.requestMessageId !== undefined, state }))
-    const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId, listedLabel, afterPress, newest]
+    const turns = [notes, maps, sensitive, plugged, paused, charging, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId, listedLabel, afterPress, newest]
     const everyTurn = ["Device approval outcomes can change after an earlier reply", "ordinary navigation does not need a phone approval"]
     return {
       sameTools: new Set(turns.map(({ tools }) => tools)).size,
+      battery: [plugged, paused, charging].map(({ note }) => note.match(/battery 43%[^.;]*/)?.[0]),
       tail: {
         hostLabels: [...new Set(turns.map(({ note }) => note.split("Note from the agent host").length - 1))],
         outcomesNote: turns.some(({ note }) => note.includes("device request outcomes")),
@@ -736,6 +741,7 @@ it.live(`One device conversation sends the same tools on every message, whatever
   const observed = try deviceJourney({ load: [deviceActionsModuleName, viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool, "VIEWS"] }, "one device conversation", oneConversation)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     sameTools: 1,
+    battery: ["battery 43%, plugged in", "battery 43%, plugged in but not charging", "battery 43%, charging"],
     tail: { hostLabels: [1], outcomesNote: true, guidanceInTool: true, guidanceInNote: false },
     offersBoth: true,
     notes: { noteHere: true, viewsNotHere: true },
