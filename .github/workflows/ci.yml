@@ -40,8 +40,8 @@ jobs:
             exit 0
           fi
           if [[ $BASE_SHA =~ ^[0-9a-f]{40}$ && ! $BASE_SHA =~ ^0+$ ]] &&
-            git fetch --no-tags --depth=1 origin "$BASE_SHA" >/dev/null 2>&1; then
-            changed=$(git diff --name-only "$BASE_SHA" HEAD || true)
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" >/dev/null 2>&1 &&
+            changed=$(git diff --name-only "$BASE_SHA" HEAD); then
             if grep -Eq '^(vibestack/|\.github/(workflows/(ci|fuzz|release)\.yml|actions/setup/)|package\.json$|pnpm-lock\.yaml$|turbo\.json$|tsconfig.*\.json$|eslint\.config\.js$|AGENTS\.md$|SPEC\.md$|README\.md$|CONTRIBUTING\.md$|\.agents/)' <<< "$changed"; then
               echo 'vibestack=true' >> "$GITHUB_OUTPUT"
             else
@@ -1069,6 +1069,7 @@ jobs:
     name: verify
     if: always()
     needs:
+      - changes
       - prepare-gen
       - android-node-lock
       - test-deploy
@@ -1086,6 +1087,7 @@ jobs:
       - name: Require all verification jobs to pass
         shell: bash
         env:
+          R_CHANGES: ${{ needs.changes.result }}
           R_PREPARE_GEN: ${{ needs.prepare-gen.result }}
           R_ANDROID: ${{ needs.android-node-lock.result }}
           R_DEPLOY: ${{ needs.test-deploy.result }}
@@ -1098,7 +1100,7 @@ jobs:
           R_SELFTEST_DE: ${{ needs.selftest-docs-examples.result }}
           R_SELFTEST_FIX: ${{ needs.vibestack-fixture-selftests.result }}
         run: |
-          for job in R_PREPARE_GEN R_ANDROID R_DEPLOY R_BUILD R_LINT R_HEAVY R_PLUGINS R_BROWSER R_CHECK; do
+          for job in R_CHANGES R_PREPARE_GEN R_ANDROID R_DEPLOY R_BUILD R_LINT R_HEAVY R_PLUGINS R_BROWSER R_CHECK; do
             if [[ ${!job} != success ]]; then
               echo "::error::Required job ${job} finished with status: ${!job}"
               exit 1
