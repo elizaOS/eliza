@@ -13,6 +13,9 @@ or a read consumes nothing.
 The owner day is the civil day in the owner's zone with its own boundary
 minute: activity before the boundary counts for the day before. Times
 here are minutes on the owner's clock, and days are numbered from 1.
+When the owner's clock moves to another zone, the stored times are
+renumbered onto the new clock, so a day already consumed stays the day
+of its fire under the new numbering.
 This spec owns when the daily digest fires; [hosted digests](../workflow/hostedDigest.md)
 own its delivery and the offer of a missed run.
 
@@ -64,6 +67,32 @@ pure def alwaysAdmissionMatchesItsControl(s: DossierControl): bool =
   s.admittedDay != 0 implies (s.dossierOn and s.admittedAt >= s.enabledAt and s.admittedAt <= s.now and ownerDay(s.admittedAt, s.boundary) == s.admittedDay and s.admittedDay > s.consumedDay)
 ```
 
+### A move of the owner's clock renumbers the stored times onto the new clock
+
+When the owner's clock moves west, every stored time shifts by the
+change in the clock's offset, an admission not yet fired keeps the day
+of its activity under the new numbering, and the consumed day becomes
+the day of the last fire under the new numbering. A move that would
+put the admission on or before the consumed day is not taken. An
+eastward move needs no renumbering: time only advances, and the day
+of the last fire under the new numbering is never later than the day
+already consumed.
+
+```quint
+pure val deltaValues = Set(-60)
+pure val firedAtValues = Set(600)
+pure def canClockMoved(s: DossierControl, delta: int, firedAt: int): bool =
+  delta < 0 and firedAt >= 0 and s.now + delta >= 0 and s.enabledAt + delta >= 0 and
+  (s.admittedAt == 0 or s.admittedAt + delta >= 0) and
+  (s.consumedDay == 0 or (firedAt >= s.consumedDay * dayMinutes + s.boundary - dayMinutes + delta and firedAt < s.consumedDay * dayMinutes + s.boundary + delta)) and
+  (s.admittedDay == 0 or ownerDay(s.admittedAt + delta, s.boundary) > (if (s.consumedDay == 0) 0 else ownerDay(firedAt, s.boundary)))
+pure def clockMoved(s: DossierControl, delta: int, firedAt: int): DossierControl =
+  { ...s, now: s.now + delta, enabledAt: s.enabledAt + delta,
+    admittedAt: if (s.admittedAt == 0) 0 else s.admittedAt + delta,
+    admittedDay: if (s.admittedDay == 0) 0 else ownerDay(s.admittedAt + delta, s.boundary),
+    consumedDay: if (s.consumedDay == 0) 0 else ownerDay(firedAt, s.boundary) }
+```
+
 ### The dossier fires automatically only on the day of a current admission, and consumes it
 
 ```quint
@@ -71,7 +100,7 @@ pure def canFireDossier(s: DossierControl): bool =
   s.dossierOn and s.admittedDay != 0 and s.admittedDay == ownerDay(s.now, s.boundary) and s.admittedAt <= s.now
 pure def fireDossier(s: DossierControl): DossierControl = { ...s, consumedDay: s.admittedDay, admittedDay: 0, admittedAt: 0, fires: s.fires + 1 }
 pure def stepFiresOncePerOwnerDay(before: DossierControl, via: str, after: DossierControl): bool =
-  after.consumedDay >= before.consumedDay and (via == "fireDossier" implies after.consumedDay > before.consumedDay)
+  (via == "clockMoved" or after.consumedDay >= before.consumedDay) and (via == "fireDossier" implies after.consumedDay > before.consumedDay)
 ```
 
 ### A dossier can fire on two days, and a control change can drop a pending admission
