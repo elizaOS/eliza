@@ -214,6 +214,15 @@ jobs:
         run: |
           hash=$(node vibestack/spec.ts tasks "${PKG}#test" --only --dry=json 2>/dev/null \
             | jq -er --arg task "${PKG}#test" '.tasks[] | select(.taskId == $task) | .hash' || true)
+          if [[ $PKG == "@elizaos/agent-host" && $hash =~ ^[0-9a-f]{16}$ ]]; then
+            graph=$(node vibestack/spec.ts tasks build --dry=json 2>/dev/null \
+              | jq -cer '.tasks | map([.taskId, .hash]) | select(length > 0) | sort' || true)
+            if [[ -n $graph ]]; then
+              hash=$(printf '%s\n%s\n' "$hash" "$graph" | sha256sum | cut -c1-16)
+            else
+              hash=
+            fi
+          fi
           if [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
             printf 'hash=%s\nkey=test-shard-v1-%s-%s-%s-%sof%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$LABEL" "$SHARD" "$SHARDS" "$hash" >> "$GITHUB_OUTPUT"
           fi
@@ -235,7 +244,9 @@ jobs:
           SHARDS: ${{ matrix.shards }}
           VITEST_MAX_WORKERS: "2"
         run: |
-          if [[ $PKG != "//" ]]; then
+          if [[ $PKG == "@elizaos/agent-host" ]]; then
+            node vibestack/spec.ts tasks build --log-order=stream --concurrency=4
+          elif [[ $PKG != "//" ]]; then
             node vibestack/spec.ts tasks build --filter="${PKG}..." --log-order=stream --concurrency=4
           fi
           pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
@@ -276,7 +287,13 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
-          verification: "false"
+          verification: "true"
+          install-dafny: "true"
+          install-quint: "true"
+          install-chromium: "true"
+          install-redis: "false"
+          install-android: "false"
+          install-os-json-java: "false"
       - name: Run plugin unit test suites
         env:
           VITEST_MAX_WORKERS: "2"
@@ -560,7 +577,7 @@ jobs:
     needs: [vibestack-precompute-simulations, build-typecheck]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -574,7 +591,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
-          install-redis: "false"
       - id: tool-selftest-cache
         if: startsWith(matrix.name, 'selftest-') && (env.TURBO_CACHE == 'local:rw' || github.event_name == 'push')
         continue-on-error: true

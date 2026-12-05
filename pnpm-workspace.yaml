@@ -74,6 +74,7 @@ onlyBuiltDependencies:
   - workerd
 
 ignoredBuiltDependencies:
+  - dprint
   - protobufjs
 
 patchedDependencies:
