@@ -29,20 +29,37 @@ export function firstHeaderValue(
   return null
 }
 
+function firstNonEmptyHeaderValue(
+  value: string | string[] | undefined,
+): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== "string") continue
+      const trimmed = entry.trim()
+      if (trimmed.length > 0) return trimmed
+    }
+  }
+  return null
+}
+
 export function getProvidedApiToken(
   req: Pick<http.IncomingMessage, "headers">,
 ): string | null {
-  const authHeader = firstHeaderValue(req.headers.authorization)?.trim()
+  const authHeader = firstNonEmptyHeaderValue(req.headers.authorization)
   if (authHeader) {
-    const match = /^Bearer\s{1,8}(.+)$/i.exec(authHeader)
-    if (match?.[1]) return match[1].trim()
+    const match = /^Bearer[ \t]+([^\r\n]+)$/i.exec(authHeader)
+    const token = match?.[1]?.trim()
+    if (token) return token
   }
   return (
-    (
-      firstHeaderValue(req.headers["x-eliza-token"])
-        ?? firstHeaderValue(req.headers["x-elizaos-token"])
-        ?? firstHeaderValue(req.headers["x-api-key"])
-        ?? firstHeaderValue(req.headers["x-api-token"])
-    )?.trim() || null
+    firstNonEmptyHeaderValue(req.headers["x-eliza-token"])
+    ?? firstNonEmptyHeaderValue(req.headers["x-elizaos-token"])
+    ?? firstNonEmptyHeaderValue(req.headers["x-api-key"])
+    ?? firstNonEmptyHeaderValue(req.headers["x-api-token"])
+    ?? null
   )
 }
