@@ -500,7 +500,9 @@ module node {
     const noSelection = await send("How far is this place?", { observation: { view: "maps", revision: 7, sensitive: false } },
       toolCalls("", propose({ type: "maps_read_selected", target: place })), answer("Okay."))
     const guessedId = await send("Open my latest photo", undefined, toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1" })), answer("Okay."))
-    const library = { observation: { view: "photos", revision: 8, sensitive: false }, screen: { view: "photos", revision: 8, controls: [{ role: "button", label: "Park.jpg" }, { role: "button", label: "Camera.jpg" }], text: "Photos", truncated: false } }
+    const library = { observation: { view: "photos", revision: 8, sensitive: false }, screen: { view: "photos", revision: 8, controls: [{ role: "button", label: "Park.jpg" }, { role: "button", label: "Camera.jpg" }, { role: "button", label: "lib:i:99:1" }], text: "Photos", truncated: false } }
+    const malformedId = await send("Open my latest photo", library,
+      toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1", extra: true })), answer("Okay."))
     const listedLabel = await send("Open the first photo in my library", library,
       toolCalls("", propose({ type: "photos_open", id: "park.jpg" })),
       toolCalls("", propose({ type: "screen_press", label: "Park.jpg" })), answer("Okay."))
@@ -558,6 +560,7 @@ module node {
         noteElsewhere: { code: noteElsewhere.toolText.includes("DEVICE_OPERATION_NOT_AVAILABLE_NOW"), sent: noteElsewhere.fresh.length, reply: noteElsewhere.reply },
         noSelection: { code: noSelection.toolText.includes("MAPS_SELECTION_UNAVAILABLE"), sent: noSelection.fresh.length },
         guessedId: { sent: guessedId.fresh.length, reply: [guessedId.toolText.includes("PHOTOS_ID_NOT_RETURNED"), guessedId.told === "" && !guessedId.reply.includes("couldn't tell which photos you meant"), guessedId.toolText.includes("To open an item the screen description lists, press its listed control with screen_press"), !guessedId.toolText.includes("The owner sees none of this tool text")] },
+        malformedId: { code: malformedId.toolText.includes("DEVICE_OPERATION_NOT_OFFERED"), coachPress: malformedId.toolText.includes("Call PROPOSE_DEVICE_ACTION now with"), sent: malformedId.fresh.length },
       },
     }
   }
@@ -680,6 +683,7 @@ it.live(`One device conversation sends the same tools on every message, whatever
       noteElsewhere: { code: true, sent: 0, reply: "Okay." },
       noSelection: { code: true, sent: 0 },
       guessedId: { sent: 0, reply: [true, true, true, true] },
+      malformedId: { code: true, coachPress: false, sent: 0 },
     },
   }))
 }, 120_000)

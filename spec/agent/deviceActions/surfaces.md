@@ -242,10 +242,12 @@ reaches the phone. A library ID or revision the phone did not return is
 handed back to the model as coaching; the owner hears no family sentence.
 An item to open named instead by the label of a control the owner's Photos
 screen lists, such as a file name on a photo tile, is no library ID and
-fits no form of the tool. When that name picks exactly one listed control as
-a screen press would and the phone offers screen presses, its coaching names
-that control's label and tells the model to propose pressing it now, never
-to ask the owner to tap it.
+fits no form of the tool. An ID with the library format keeps that
+interpretation even if another field makes the request malformed. When the
+turn carries the current Photos screen, the non-ID name picks exactly one
+listed control as a screen press would, and the phone offers screen presses,
+its coaching creates no device proposal. It names the control's label and
+tells the model to propose pressing it now, never to ask the owner to tap it.
 
 ```quint
 type PhotoNaming = NoPhotoNamed | OpenItemNamed | LibraryIdsNamed
@@ -256,4 +258,8 @@ pure def photosVerdict(naming: PhotoNaming, openItemShown: bool, idsReturned: bo
 pure def lawTheOpenItemIsNamedOnlyWhileShown(idsReturned: bool): bool = photosVerdict(OpenItemNamed, false, idsReturned) == SurfaceRefused
 pure def lawAGuessedLibraryIdIsNeverProposed(openItemShown: bool): bool = photosVerdict(LibraryIdsNamed, openItemShown, false) == SurfaceRefused
 pure def lawASearchNamesNoPhoto(openItemShown: bool, idsReturned: bool): bool = photosVerdict(NoPhotoNamed, openItemShown, idsReturned) == SurfaceGrounded
+pure def coachListedPhotoOpen(libraryId: bool, photosScreen: bool, pressOffered: bool, uniqueControl: bool): bool =
+  not(libraryId) and photosScreen and pressOffered and uniqueControl
+pure def lawListedPhotoCoachingRequiresAnOfferedUniqueControl(libraryId: bool, photosScreen: bool, pressOffered: bool, uniqueControl: bool): bool =
+  coachListedPhotoOpen(libraryId, photosScreen, pressOffered, uniqueControl) implies (not(libraryId) and photosScreen and pressOffered and uniqueControl)
 ```
