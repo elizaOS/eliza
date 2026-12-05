@@ -434,6 +434,10 @@ module node {
         await respond("Yes", discard, "Discard", { after: "Should I set a timer too?" }),
         await respond("Yes", discard, "Discard", { after: "It asks “Discard this draft?”: Keep or Discard?" }),
         await respond("What's the weather like?", discard, "Discard"),
+        await respond("Yes, press it", discard, "Discard"),
+        await respond("Yes, press the", discard, "Discard"),
+        await respond("Yes, tap it", discard, "Discard"),
+        await respond("Yes, the", discard, "Discard"),
       ],
       archive: [
         await respond("Yes, archive it", archive, "Yes"),
@@ -846,7 +850,7 @@ it.live(`Answer the question in front only as my words choose, and otherwise hea
   const waits = "SCREEN_ANSWER_WAITS"
   try Effect.try(() => assert.deepStrictEqual(observed, {
     outcomes: {
-      discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits],
+      discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits, waits, waits, waits, "direct"],
       archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED"],
       scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct"],
     },
