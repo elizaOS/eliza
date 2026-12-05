@@ -30,11 +30,14 @@ export interface NegotiatedDevice {
   admit(operation: unknown): CheckedOperation | undefined
 }
 
+export type ReplyBefore = { readonly kind: "Unread" } | { readonly kind: "Read"; readonly text: string }
+
 export interface DeviceTurn extends NegotiatedDevice {
   readonly runtime: IAgentRuntime
   readonly by: Sender<SessionOwner>
   readonly message: Memory & { readonly id: UUID }
   readonly ownerText: string
+  readonly replyBefore?: ReplyBefore
   readonly observation: typeof Observation.Type | undefined
   readonly completedActionNavigation: boolean
   readonly completesReads: boolean

@@ -1,4 +1,4 @@
-// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
 import { labelMatch, screenLabelUnits, screenRun, screenValueUnits, type ScreenRun } from "../../../gen/agent__deviceActions__operations.effect.vibe"
 import { withoutResult } from "./device.schema.vibe"
 import type { FamilySchemas } from "./family.vibe"
@@ -55,7 +55,7 @@ export function chooseScreenControl<C extends { readonly label: string; readonly
   }
 }
 
-export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive" }, reviewed: boolean): ScreenRun {
+export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive"; readonly answers?: true }, reviewed: boolean): ScreenRun {
   const consequence = control.consequence === "outward" ? "OutwardConsequence" : control.consequence === "destructive" ? "DestructiveConsequence" : "NoConsequence"
-  return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed)
+  return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed, control.answers === true)
 }
