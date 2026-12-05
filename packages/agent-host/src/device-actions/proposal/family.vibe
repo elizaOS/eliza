@@ -51,7 +51,9 @@ export interface DeviceTurn extends NegotiatedDevice {
 export type Grounding =
   | { readonly kind: "Grounded"; readonly operation: DeviceOperation; readonly grounding?: ProposalGrounding }
   | { readonly kind: "Refused"; readonly code: string; readonly forModel: string; readonly forOwner: string; readonly safetyCopy?: boolean }
-  | { readonly kind: "Coached"; readonly code: string; readonly forModel: string }
+  | Coaching
+
+export type Coaching = { readonly kind: "Coached"; readonly code: string; readonly forModel: string }
 
 export interface ReadContinuation {
   readonly operation?: DeviceOperation
@@ -92,6 +94,7 @@ export interface DeviceProposalFamily {
   readonly guidance: (device: NegotiatedDevice) => readonly string[]
   now?(turn: DeviceTurn): string | undefined
   prepare?(operation: unknown): unknown
+  unformed?(operation: unknown, turn: DeviceTurn): Coaching | undefined
   ground(proposed: CheckedOperation, turn: DeviceTurn, asked?: unknown): Grounding!DeviceStoreUnavailable
   proposedText(operation: DeviceOperation, pending: PendingRequest): ProposalText | undefined
   settledText(operation: DeviceOperation, result: unknown, timeZone: string | undefined): ProposalText | undefined

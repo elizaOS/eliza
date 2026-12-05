@@ -240,6 +240,10 @@ revision as that search or inspection returned it. A search or a grid
 filter names no photo. Anything else is refused, so a guessed ID never
 reaches the phone. A library ID or revision the phone did not return is
 handed back to the model as coaching; the owner hears no family sentence.
+An item to open named instead by the whole label of a control the owner's
+screen lists, such as a file name on a photo tile, is no library ID and
+fits no form of the tool; its coaching names that label and tells the model
+to propose pressing it now, never to ask the owner to tap it.
 
 ```quint
 type PhotoNaming = NoPhotoNamed | OpenItemNamed | LibraryIdsNamed
