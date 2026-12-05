@@ -59,7 +59,7 @@ export effect function callMcpTool(server: McpServer, toolName: string, argument
     const tool = matches[0]
     if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
     const validate = try Effect.try({
-      try: () => new Ajv({ strict: true, allErrors: false }).compile(tool.inputSchema),
+      try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false }).compile(tool.inputSchema),
       catch: () => new McpRefused({ serverId: server.serverId, reason: "unsupported tool input schema" }),
     })
     provide machine() {
