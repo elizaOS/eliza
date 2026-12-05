@@ -13,7 +13,7 @@ import { captureCommand } from "./device.vibe"
 import { outsideGit, ownerDirectory, type GenerateOptions } from "./key-ceremony.vibe"
 import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, stallionSigningMetadata, stockBootAuthority, verifiedBoot } from "./signing-archive.vibe"
 import { keyName, loadKeyManifest, readSigningJson, SigningRefused, type KeyManifestRow } from "./signing-keys.vibe"
-import { channelDistributionProblems, compatibilityRecord, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
+import { channelDistributionProblems, compatibilityRecord, recordWithAuthority, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 
 export { generate, decrypt } from "./key-ceremony.vibe"
@@ -155,13 +155,13 @@ export effect function writeReleaseRecord(raw: unknown) {
   const files = try FileSystem.FileSystem
   const request = try mapError(decodeRecordRequest(raw), (cause) => new SigningRefused({ reason: `Invalid release record request: ${cause.message}` }))
   const { model: channel } = try releaseChannel((try readSigningJson(request.channel)).value)
-  const authority = try stockBootAuthority(channel.device, request.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
   const record = try compatibilityRecord({
     unsignedTargetFiles: request.unsignedTargetFiles, signedTargetFiles: request.signedTargetFiles, ota: request.ota, channel,
     certificates: request.certificates, inputs: request.inputs,
+    ...(request.factory === undefined ? {} : { factory: request.factory }),
     ...(request.incrementalFrom === undefined ? {} : { incrementalFrom: request.incrementalFrom }),
     ...(request.androidRelease === undefined ? {} : { androidRelease: request.androidRelease }),
-  }, authority)
+  })
   try files.writeFile(request.out, rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
   return { written: request.out, record }
 }
@@ -452,7 +452,7 @@ export effect function signRelease(options: SignReleaseOptions) {
     try matchingPackages(unsigned, signed, packages, certificates, options, payloads, dir, { entry: launcher.entry, certificate: application.hex })
     try verifiedBoot(signed, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
     try execute(pack)
-    const record = try compatibilityRecord({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates),
+    const record = try recordWithAuthority({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates),
       inputs: { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
       androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) }, authority)
     try files.writeFile(path.join(scratch, "avb_pkmd.bin"), avb, { mode: 0o600, flag: "wx" })

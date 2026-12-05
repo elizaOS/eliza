@@ -24,7 +24,7 @@ import {
 } from "../../gen/os__image__signing.effect.vibe"
 import { parseDigest } from "./apk.vibe"
 import { artifactJson, hashArtifact, readArtifact } from "./artifact.vibe"
-import { archiveDigest, archiveEntries, properties, verifiedBoot, type BootAuthority } from "./signing-archive.vibe"
+import { archiveDigest, archiveEntries, properties, stockBootAuthority, verifiedBoot, type BootAuthority } from "./signing-archive.vibe"
 import { keyName, readSigningJson, SigningRefused } from "./signing-keys.vibe"
 
 const releaseRecordKind = "aosp-release-compatibility"
@@ -278,9 +278,9 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "
   return problems
 }
 
-export effect function releaseRecordProblems(value: unknown, channel: ReleaseChannel) {
+export effect function releaseRecordProblems(value: unknown, channel: ReleaseChannel, use: "history" | "release" = "history") {
   const decoded = try Effect.result(decodeRecord(value))
-  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel, "history")
+  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel, use)
 }
 
 export effect function loadReleaseRecord(file: string, channel: ReleaseChannel, use: "history" | "release") {
@@ -292,6 +292,7 @@ export effect function loadReleaseRecord(file: string, channel: ReleaseChannel, 
 }
 
 export interface CompatibilityOptions {
+  readonly factory?: string
   readonly unsignedTargetFiles: string
   readonly signedTargetFiles: string
   readonly ota: string
@@ -338,7 +339,13 @@ effect function buildFingerprint(file: string, entries: ReadonlySet<string>, sys
   return fingerprint
 }
 
-export effect function compatibilityRecord(options: CompatibilityOptions, authority: BootAuthority | undefined) {
+export effect function compatibilityRecord(options: CompatibilityOptions) {
+  const stock = options.channel.stockFactoryImage
+  const authority = try stockBootAuthority(options.channel.device, options.factory, stock.tag === "Sha256" ? stock.hex : undefined)
+  return try recordWithAuthority(options, authority)
+}
+
+export effect function recordWithAuthority(options: CompatibilityOptions, authority: BootAuthority | undefined) {
   const path = try Path.Path
   const input = try releaseArtifact(options.unsignedTargetFiles)
   if (input.sha256 !== options.inputs.unsignedTargetFilesSha256) throw new SigningRefused({ reason: "Unsigned target files differ from the signing input" })

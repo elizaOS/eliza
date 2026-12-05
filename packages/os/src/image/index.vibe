@@ -86,6 +86,8 @@ export {
   writeReleaseRecord,
   type GateReview,
 } from "./signing.vibe"
+export { releaseChannel } from "./signing-record.vibe"
+export { loadUpdate } from "./ota-records.vibe"
 export { otaMain } from "./ota-operator.vibe"
 export { evaluate, main, qualifyDevice, validateRequirements, verifyImage } from "./verify-device.vibe"
 export {
