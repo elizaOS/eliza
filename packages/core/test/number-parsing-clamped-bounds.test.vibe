@@ -1,0 +1,29 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, it } from "@effect/vitest"
+import {
+  parseClampedFloat,
+  parseClampedInteger,
+} from "../src/utils/number-parsing.vibe"
+
+it.effect('parseClampedFloat and parseClampedInteger reject NaN/inverted bounds and keep clamped integers integral (spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values")', effect () => {
+  assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, max: 10, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedFloat("5", { min: 0, max: Number.NaN, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedFloat("5", { min: 10, max: 2, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, max: 10 }), undefined)
+
+  assert.strictEqual(parseClampedInteger("5", { min: Number.NaN, max: 10, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedInteger("5", { min: 0, max: Number.NaN, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedInteger("5", { min: 10, max: 2, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedFloat("5", { min: Infinity, max: Infinity, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedFloat("5", { min: -Infinity, max: -Infinity, fallback: 2 }), 2)
+  assert.strictEqual(parseClampedInteger("5", { min: Infinity, max: Infinity, fallback: 3 }), 3)
+  assert.strictEqual(parseClampedInteger("5", { min: -Infinity, max: -Infinity, fallback: 3 }), 3)
+
+  assert.strictEqual(parseClampedInteger("0", { min: 1.5, max: 9.5 }), 2)
+  assert.strictEqual(parseClampedInteger("20", { min: 1.5, max: 9.5 }), 9)
+  assert.strictEqual(parseClampedInteger("5", { min: 1.2, max: 1.8, fallback: 1 }), 1)
+  assert.strictEqual(parseClampedInteger("5", { min: 1.2, max: 1.8 }), undefined)
+
+  assert.strictEqual(parseClampedFloat("12.5", { min: 0, max: 10 }), 10)
+  assert.strictEqual(parseClampedInteger("-5", { min: 0, max: 10 }), 0)
+})
