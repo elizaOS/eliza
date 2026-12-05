@@ -239,14 +239,16 @@ replace an unsent one and still report each call the planner kept, with its
 latest status. The client holds the list from the last steps frame it read.
 
 ```quint
-pure def canShowProgress(s: ReplyStream, progress: Progress): bool = s.role == Streams and isOpen(s.phase) and progress != NoProgress
+pure def canShowProgress(s: ReplyStream, progress: Progress): bool =
+  s.role == Streams and isOpen(s.phase) and (match progress { | Activity(_) => true | ToolUse(_) => true | _ => false })
 pure def showProgress(s: ReplyStream, progress: Progress): StreamStep = writeNext(false, { ...s, progress: progress })
 pure def canShowSteps(s: ReplyStream, shownSteps: List[P::ShownStep]): bool = s.role == Streams and isOpen(s.phase)
 pure def showSteps(s: ReplyStream, shownSteps: List[P::ShownStep]): StreamStep = writeNext(false, { ...s, steps: Steps({ steps: shownSteps }) })
 pure def stepStepsNeverReplaceProgress(before: ReplyStream, via: str, after: ReplyStream): bool =
   via == "showSteps" implies (after.progress == before.progress or (before.progress != NoProgress and not(before.inFlight)))
 pure def sometimesStepsWaitBehindProgress(s: ReplyStream): bool = s.inFlight and s.progress != NoProgress and s.steps != NoProgress
-pure val progressValues = Set(NoProgress, Activity({ activity: "thinking" }), Activity({ activity: "running_action" }), ToolUse({ name: "CALCULATE", label: "Working" }))
+pure val progressValues = Set(NoProgress, Activity({ activity: "thinking" }), Activity({ activity: "running_action" }),
+  ToolUse({ name: "CALCULATE", label: "Working" }), Steps({ steps: List() }))
 pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: P::StepDone }, { at: 1, name: "CALCULATE", label: "Working", ended: P::StepRunning }))
 pure def stepProgressNeverTouchesTheText(before: ReplyStream, via: str, after: ReplyStream): bool =
   via == "showProgress" implies (after.text == before.text and after.held == before.held)
@@ -279,9 +281,9 @@ pure def sometimesAcknowledgedThenTool(s: ReplyStream): bool = s.ack == AckSent 
 cleanup settles. A reply whose write failed has no announcement. Task
 presentations wait for the terminal because their choices and revision are
 checked again after storage. An announcement still waiting when the terminal
-comes is never written, and if the stream later ends with `done` after
-announcing `reply_ready`, that `done` frame has no failure and carries the
-same action results.
+comes is never written. After announcing `reply_ready`, the shell carries
+the same action results in `done`. Quint checks that `done` has no failure
+and carries the same number of action results.
 
 ```quint
 pure def announcedResults(r: Readiness): int = match r { | ReadyPending(x) => x.results | ReadySent(x) => x.results | NotReady => -1 }
