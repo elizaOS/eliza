@@ -342,7 +342,7 @@ function stepParams(step: BatchStep): DesktopBatchStep {
   }
 }
 
-async function answerApproval(tools: ActionTools<undefined>): Promise<Answer> {
+async function answerApproval(_: unknown, tools: ActionTools<undefined>): Promise<Answer> {
   const service = getComputerUseService(tools.runtime)
   if (!service) return NO_SERVICE
   const decision = parseApprovalDecision(tools.message)
@@ -384,9 +384,8 @@ export const useComputerAction: Action = defineAction(computerUse, {
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
   assumed: "Screenshot",
-  aliases: { approve: "ResolveApproval", deny: "ResolveApproval" },
   describe: {
-    action: "Desktop operation. Use batch for a sequence, or resolve_approval to read the owner’s approval reply.",
+    action: "Desktop operation. Use batch for a sequence. Resolve_approval, approve and deny read the decision in the owner’s reply.",
     app: "Application name or executable for launch/kill_app.",
     appArgs: "Arguments for launch.",
     button: "Mouse button: left, middle, or right.",
@@ -409,9 +408,11 @@ export const useComputerAction: Action = defineAction(computerUse, {
   },
   validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
   handle: {
+    Approve: answerApproval,
     Batch: ({ steps, stopOnError }, tools) => desktop({ action: "batch", steps: steps.map(stepParams), stopOnError: given(stopOnError) }, tools),
     Click: verb,
     ClickWithModifiers: verb,
+    Deny: answerApproval,
     DetectElements: verb,
     DoubleClick: verb,
     Drag: verb,
@@ -428,7 +429,7 @@ export const useComputerAction: Action = defineAction(computerUse, {
     MouseUp: verb,
     Ocr: verb,
     Open: verb,
-    ResolveApproval: (_, tools) => answerApproval(tools),
+    ResolveApproval: answerApproval,
     RightClick: verb,
     Screenshot: verb,
     Scroll: verb,

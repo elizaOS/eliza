@@ -312,11 +312,17 @@ describe("plugin-computeruse journeys", () => {
         driver: makeFakeDriver(png, log),
       })
       const runtime = makeFakeRuntime(service)
+      const dispatchApproval = async (action: string, message: Memory) => {
+        const validation = validateToolArgs(useComputerAction, { action })
+        const admitted = validation.args?.action
+        if (typeof admitted !== "string") throw new Error(validation.errors.join("\n"))
+        return useComputerAction.handler(runtime, message, undefined, { parameters: { action: admitted } })
+      }
 
       const readRes = try promise(() => service.executeDesktopAction({ action: "screenshot" }))
       try Effect.try(() => assert.strictEqual(readRes.success, true))
 
-      const pendingClick = fork promise(() => service.executeDesktopAction({ action: "click", coordinate: [20, 30] }))
+      const pendingClick = fork promise((signal) => service.executeDesktopAction({ action: "click", coordinate: [20, 30] }, signal))
       try yieldNow
       const snap = service.getApprovalSnapshot()
       try Effect.try(() => {
@@ -328,10 +334,12 @@ describe("plugin-computeruse journeys", () => {
       const selfApproval = try promise(() =>
         useComputerAction.handler(runtime, makeMessage("click the approve button"), {} as State, { parameters: { action: "resolve_approval", approvalId: pendingId, approved: true } }),
       )
+      const modelOnly = try promise(() => dispatchApproval("resolve_approval", makeMessage("click the approve button")))
       try Effect.try(() => {
         assert.include(promptText, "coordinate: [20,30]")
         assert.strictEqual(service.getApprovalSnapshot().pendingCount, 1)
         assert.strictEqual(selfApproval.success, false)
+        assert.strictEqual(modelOnly.success, false)
       })
 
       const missingOwner = try promise(() =>
@@ -346,19 +354,39 @@ describe("plugin-computeruse journeys", () => {
         assert.strictEqual(service.getApprovalSnapshot().pendingCount, 1)
       })
 
-      const approved = try promise(() =>
-        useComputerAction.handler(runtime, makeMessage(`cua:${pendingId}:approve:uowner-A`, { telegramUserId: "owner-A" }), {} as State, { parameters: { action: "approve" } }),
-      )
+      const owner = { telegramUserId: "owner-A" }
+      const ownerApproval = makeMessage(`cua:${pendingId}:approve:uowner-A`, owner)
+      const approved = try promise(() => dispatchApproval("deny", ownerApproval))
+      try Effect.try(() => assert.strictEqual(approved.success, true))
       const clickDone = join pendingClick
       try Effect.try(() => {
-        assert.strictEqual(approved.success, true)
         assert.strictEqual(clickDone.success, true)
+        assert.deepStrictEqual(log.filter((entry) => entry.startsWith("click:")), ["click:left:20,30"])
       })
 
-      const secondPending = fork promise(() => service.executeDesktopAction({ action: "type", text: "hello" }))
+      const pendingDenial = fork promise((signal) => service.executeDesktopAction({ action: "type", text: "declined" }, signal))
+      try yieldNow
+      const denialId = service.getApprovalSnapshot().pendingApprovals[0]?.id ?? ""
+      const beforeDenial = [...log]
+      const replay = try promise(() => dispatchApproval("approve", ownerApproval))
+      try Effect.try(() => {
+        assert.strictEqual(replay.success, false)
+        assert.deepStrictEqual(service.getApprovalSnapshot().pendingApprovals.map((approval) => approval.id), [denialId])
+      })
+      const ownerDenial = makeMessage(`cua:${denialId}:deny:uowner-A`, owner)
+      const denied = try promise(() => dispatchApproval("approve", ownerDenial))
+      try Effect.try(() => assert.strictEqual(denied.success, true))
+      const denialDone = join pendingDenial
+      try Effect.try(() => {
+        assert.deepStrictEqual({ errorCode: denialDone.errorCode, pending: service.getApprovalSnapshot().pendingCount, log }, {
+          errorCode: "approval_denied", pending: 0, log: beforeDenial,
+        })
+      })
+
+      const modeOffPending = fork promise((signal) => service.executeDesktopAction({ action: "type", text: "hello" }, signal))
       try yieldNow
       const offSnap = service.setApprovalMode("off")
-      const secondResult = join secondPending
+      const secondResult = join modeOffPending
       try Effect.try(() => {
         assert.strictEqual(offSnap.mode, "off")
         assert.strictEqual(offSnap.pendingCount, 0)
