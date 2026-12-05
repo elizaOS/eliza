@@ -1186,8 +1186,8 @@ it.effect('FILE grep shows the first matches with a truncation notice when the f
   try Effect.ensuring(
     effect {
       const filler = "x".repeat(1000)
-      const body = Array.from({ length: 9000 }, (_unused, i) => `needle line ${i} ${filler}`).join("\n")
-      try tryPromise(() => writeDiskFile(joinFs(root, "many.txt"), `${body}\n`))
+      const body = Array.from({ length: 500 }, (_unused, i) => `needle line ${i} ${filler}`).join("\n")
+      try tryPromise(() => Promise.all(Array.from({ length: 20 }, (_unused, f) => writeDiskFile(joinFs(root, `many-${f}.txt`), `${body}\n`))))
       const searched = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "grep",
         pattern: "needle",
