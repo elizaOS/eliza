@@ -69,7 +69,11 @@ export type SlackRawFileRecord = typeof SlackRawFile.Type
 const namedColors = new Set(["good", "warning", "danger"])
 const hexColor = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
-export const slackShrugSuffix = "\u00af\\_(\u30c4)_/\u00af"
+const slackShrugSuffix = "\u00af\\_(\u30c4)_/\u00af"
+
+export function formatSlackShrugText(text: string): string {
+  return `${text.trim()} ${slackShrugSuffix}`
+}
 
 export const slackBuiltinCommands: readonly SlackCommandCatalogEntry[] = [
   { name: "me", usage: "/me <action>", description: "Send an action message in this conversation" },

@@ -8,12 +8,12 @@ import {
   SlackRawAttachment,
   SlackRawFile,
   blockFallbackText,
+  formatSlackShrugText,
   normalizeSlackAttachments,
   normalizeSlackBlocks,
   normalizeSlackFiles,
   safeSlackHttpsUrl,
   slackMessagePermalink,
-  slackShrugSuffix,
 } from "./rich.vibe"
 import { SlackLost, slackMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
 
@@ -522,7 +522,7 @@ effect function runWorkspaceCommand(
     return { ok: true as const, kind: "posted" as const, message: "Sent action message.", ts: posted.ts }
   }
   if (command === "SlackCmdShrug") {
-    const posted = try accounts.withToken(accountId, (account) => slackMethod(web, "chat.postMessage", { channel, text: `${trimmed} ${slackShrugSuffix}`, thread_ts: threadTs }, account.token, Posted))
+    const posted = try accounts.withToken(accountId, (account) => slackMethod(web, "chat.postMessage", { channel, text: formatSlackShrugText(trimmed), thread_ts: threadTs }, account.token, Posted))
     return { ok: true as const, kind: "posted" as const, message: "Sent shrug message.", ts: posted.ts }
   }
   if (command === "SlackCmdTopic") {

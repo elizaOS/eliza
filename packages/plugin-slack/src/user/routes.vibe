@@ -7,7 +7,7 @@ import {
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
-import { decideSlackCommand, parseSlackSlashCommand, slackBuiltinCommands } from "./rich.vibe"
+import { decideSlackCommand, formatSlackShrugText, parseSlackSlashCommand, slackBuiltinCommands } from "./rich.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export interface SlackRoutePorts {
@@ -243,8 +243,12 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       if (decideSlackCommand(command, channel, text) === "SlackCommandRefused") {
         throw new SlackBadRequest({ message: "Unsupported Slack slash command or missing required arguments." })
       }
-      if (slackMessageTooLong(text)) throw new SlackBadRequest({ message: "A Slack command argument over 40,000 characters cannot be sent." })
+      const effectiveText = command === "SlackCmdShrug" ? formatSlackShrugText(text) : text
+      if (slackMessageTooLong(effectiveText)) throw new SlackBadRequest({ message: "A Slack command argument over 40,000 characters cannot be sent." })
       const threadTs = try resolveUploadThreadTs(given.threadTs)
+      if (threadTs !== undefined && command === "SlackCmdMe") {
+        throw new SlackBadRequest({ message: "Slack /me messages cannot be posted inside a thread." })
+      }
       return try workspaces.runCommand(parameter(input, "accountId"), channel, command, text, threadTs)
     }) },
     { method: "GET", path: "/api/slack/drafts", handler: () => answered(Effect.map(drafts.list(), (listed) => ({ drafts: listed }))) },

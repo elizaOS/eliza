@@ -1276,7 +1276,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           { channel: "CRELEASE", command: "/unknown", text: "hi" },
           { channel: "", command: "/me", text: "hi" },
           { channel: "CRELEASE", command: "/me", text: "   " },
+          { channel: "CRELEASE", command: "/me", text: "waves", threadTs: richTs },
           { channel: "CRELEASE", command: "/shrug", text: "" },
+          { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_991) },
           { channel: "CRELEASE", command: "/topic" },
           { channel: "CRELEASE", command: "/shrug", text: "hi", threadTs: "bad-ts" },
           { channel: "CRELEASE", command: "/me", text: "x".repeat(40_001) },
@@ -1284,6 +1286,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/commands", badCmd)).status, 400)
         }
         assert.equal(slack.calls.length, callsBeforeBadCmd)
+
+        const maxShrugResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_990) }))
+        assert.deepEqual([maxShrugResult.ok, maxShrugResult.kind], [true, "posted"])
+        assert.ok(slack.messages("CRELEASE").some((msg) => msg.ts === maxShrugResult.ts && msg.text.length === 40_000))
 
         const leaveResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/leave" }))
         assert.deepEqual([leaveResult.ok, leaveResult.kind], [true, "left"])
