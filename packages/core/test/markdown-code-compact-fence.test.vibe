@@ -1,0 +1,41 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+
+describe("unwrapWholeCodeFence compact language-label boundaries", () => {
+  it("does not strip an allowed language name when it is only a prefix of another language label", () => {
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence('```json5 {"ok": true}```', ["json"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence("```javascript const x = 1```", ["java"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence('```json{"ok": true}```', ["json"]),
+      {
+        formalBody: undefined,
+        compactBody: { body: '{"ok": true}', openingPayload: '{"ok": true}' },
+      },
+    )
+  })
+
+  it("rejects leading-whitespace and hyphenated unknown language labels in compact fences", () => {
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence('``` json5 {"ok": true}```', ["json"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence("```yaml-config key: value```", ["json"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence('```{"ok": true}```', []),
+      {
+        formalBody: undefined,
+        compactBody: { body: '{"ok": true}', openingPayload: '{"ok": true}' },
+      },
+    )
+  })
+})
