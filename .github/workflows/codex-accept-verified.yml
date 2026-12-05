@@ -1,4 +1,4 @@
-name: Accept verified Eliza develop specifications
+name: Verify the accepted Eliza revision
 on:
   push:
     branches: [codex/accept-reviewed-41490-41491-034b7bc-7c69cd2]
@@ -6,13 +6,13 @@ permissions:
   contents: read
 jobs:
   accept:
-    name: Accept reviewed PR ${{ matrix.pr }}
+    name: Full pnpm verify for PR ${{ matrix.pr }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - pr: '41490'
-            source: 'f691bd9b393a172d06321e6627fe3e57744737c4'
+            source: '88497ee6b925efa4a8b57011be0f8ecec32ea407'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -30,29 +30,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           job: verify
-      - name: Build the reviewed packages
-        run: pnpm all build --concurrency=4
-      - name: Run the complete tool and agent host journeys
-        run: |
-          pnpm test
-          pnpm --filter @elizaos/agent-host test
-      - name: Run the full OS suite and capture Gradle diagnostics
-        run: pnpm --filter @elizaos/os test
-      - name: Accept the reviewed rules and verify the resulting ledger
-        run: |
-          set -euo pipefail
-          test -z "$(git status --short --untracked-files=normal)"
-          pnpm accept
-          test "$(git diff --name-only HEAD)" = "spec/lock.json"
-          diff -u <(git show HEAD:spec/lock.json | jq -S '.unproved') <(jq -S '.unproved' spec/lock.json)
-          mkdir -p "$RUNNER_TEMP/spec-acceptance"
-          cp spec/lock.json "$RUNNER_TEMP/spec-acceptance/lock.json"
-          git rev-parse HEAD > "$RUNNER_TEMP/spec-acceptance/source-commit"
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/spec-acceptance/source-tree"
-          git hash-object spec/lock.json > "$RUNNER_TEMP/spec-acceptance/ledger-blob"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: accepted-spec-ledger-${{ matrix.pr }}
-          path: ${{ runner.temp }}/spec-acceptance
-          if-no-files-found: error
-          retention-days: 7
+      - name: Run the full repository verification
+        run: pnpm verify --concurrency=2 --continue=dependencies-successful --log-order=stream --summarize
+      - name: Confirm verification preserved tracked sources
+        run: git diff --exit-code HEAD
