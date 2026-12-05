@@ -11,7 +11,7 @@ import {
 } from "./automations.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
 import {
-  confirmationAnswer, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
+  confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
 } from "./request.vibe"
 import { WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"
@@ -260,10 +260,12 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
 
 effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
   if (ownerConfirmed(true, matches === undefined && ask.answer === "none" && namedInWords(target.name, ask.words), false)) return undefined
+  const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
+  const answersQuestion = ask.answer === "yes" || (ask.answer === "none" && (replyName === "exact" || replyName === "bare"))
   const pending = ask.pending
   if (ask.answer === "declined" || (ask.answer === "yes" && pending === undefined)) return unconfirmedChange(matches)
   const fingerprint = try workflowSha({ target, change })
-  if (ask.answer === "yes" && pending !== undefined && currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) {
+  if (answersQuestion && pending !== undefined && currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) {
     return (try consumeConfirmation(ask)) ? undefined : unconfirmedChange(matches)
   }
   const { key } = ask
@@ -275,10 +277,12 @@ effect function confirmChange(ask: Asking, target: ConfirmTarget, change: Strict
   const details = change.verb === "rename" ? `, to rename it to “${change.name}”`
     : change.verb === "rewrite" ? `, to run “${change.instruction}”${change.cron === undefined ? "" : ` on “${change.cron}” in ${change.zone}`} from now on` : ""
   const asked = `Do you mean “${name}”${details}?`
-  const reply = kept ? "yes or its name" : "its name"
+  const fullName = matches === undefined ? "its name" : "its full name"
+  const reply = kept ? `yes or ${fullName}` : fullName
+  const next = !kept && matches !== undefined ? "Please ask again with the workflow's full name and the change you want." : `Say ${reply} and I'll ${does}.`
   return notApplied("WORKFLOW_CONFIRM_TARGET",
     `This change to “${name}” needs the owner's confirmation. Nothing was changed. It is ${done} only once they say ${reply}. Do not retry in this turn.`,
-    `${asked} I left it unchanged. Say ${reply} and I'll ${does}.`, {
+    `${asked} I left it unchanged. ${next}`, {
       retryable: false, target: { id: target.id, name }, ...(matches === undefined ? {} : { matches }),
     })
 }

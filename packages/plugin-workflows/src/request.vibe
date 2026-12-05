@@ -85,7 +85,7 @@ module edge {
 }
 import { confirmationAnswer, createdOn, firstValidZone, nameMatchTier, namedInWords, normalizeWorkflowName } from edge
 
-export { confirmationAnswer, namedInWords, normalizeWorkflowName }
+export { confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName }
 
 export type WorkflowView = {
   readonly id: string; readonly name: string; readonly description: string; readonly active: boolean; readonly versionId: string; readonly createdAt: string; readonly updatedAt: string

@@ -956,7 +956,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const changedRename = { ...partialRename, name: "Spare journal" }
   const changedQuestion = try act(changedRename, requestingRoom.id, "Yes")
   const beforeRename = (try rig.client.detail(garden.workflowId)).name
-  const renamedGarden = try act(changedRename, requestingRoom.id, "Yes")
+  const renamedGarden = try act(changedRename, requestingRoom.id, "Garden journal")
   const afterRename = try rig.client.detail(garden.workflowId)
   const repeatedRename = try act(changedRename, requestingRoom.id, "Yes")
   const partialRemove = { action: "remove", workflowName: "Spare" }
@@ -969,10 +969,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const afterRemove = try rig.client.detail(garden.workflowId)
   try check(() => assert.deepStrictEqual({
     questions: [renameQuestion, changedQuestion, removeQuestion].map((answer) => [code(answer), answer.data?.matches]),
+    namedReply: changedQuestion.userFacingText?.includes("Say yes or its full name"),
     rename: [beforeRename, renamedGarden.success, afterRename.name, repeatedRename.success],
     remove: [code(declinedRemove), code(delayedRemove), beforeRemove.versionId, beforeRemove.removed, removedGarden.success, afterRemove.removed],
   }, {
     questions: ["Garden journal", "Garden journal", "Spare journal"].map((name) => ["WORKFLOW_CONFIRM_TARGET", [{ id: garden.workflowId, name, active: false }]]),
+    namedReply: true,
     rename: ["Garden journal", true, "Spare journal", false],
     remove: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", afterRename.versionId, false, true, true],
   }))

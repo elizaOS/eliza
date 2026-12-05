@@ -78,9 +78,9 @@ re-reads the owner's words to replace them, refuse them or route the
 request before the model has seen it. Whether "show my workflows" means the
 list or the Workflows view is the model's choice too. A name the planner
 passes is still held to the owner's workflows by the reference rule below,
-so a remove or rename never acts on part of a name, and to the owner's own
-words by the rule after it, so a remove or rename never acts on a name the
-owner did not say; a create never shares a name.
+so part of a name alone cannot authorize a remove or rename. The owner's
+own words must name the workflow in full or confirm the exact change
+under the rule below. A create never shares a name.
 
 ```quint
 type PlannerSource = ModelProposed | PreModelOverride
@@ -104,8 +104,9 @@ chooses it, and a name the planner gives beside it must name that same
 workflow, or nothing changes. Without one, one full match is the workflow
 and several are ambiguous. One partial match is the
 workflow, except that a remove or rename asks the owner first and does
-nothing in the turn. Several partial matches are ambiguous, and no match
-lists the workflows. A restore looks a name up among removed workflows
+nothing in the turn. Once the owner confirms that exact change, it acts
+on the matched workflow's full identity. Several partial matches are
+ambiguous, and no match lists the workflows. A restore looks a name up among removed workflows
 only, and every other operation among current ones; an ID reads its
 workflow in either list, and an ID that names no workflow is read as a
 name. The workflow found is then answered by its state: a restore of a
@@ -163,15 +164,16 @@ word of what the owner said, or the owner answers yes to the agent's own
 question about exactly that one. When what the planner found is not named
 so, nothing changes: the agent asks whether the owner means it, by its
 name and with the proposed new name or instruction and schedule, if any.
-It says that a yes or its name does it, and keeps that question for the
-conversation it was asked in. A yes counts only for that exact change and
-the same kind, ID, name and revision, in that conversation, within ten
-minutes of the question, and only as the owner's whole answer: a yes that
-also says no, not, don't, cancel, stop, wait or never, or that runs past
-eight words, is not one. When the Workflow action receives a refusal, it
-forgets the question even if the reply names the workflow. A yes without
-a question changes nothing. An accepted yes is used once. Every other
-operation acts as the planner read it.
+It says that a yes or its full name does it, and keeps that question for
+the conversation it was asked in. A yes, or the full workflow name
+supplied as the answer to a partial match, counts only for that exact
+change and the same kind, ID, name and revision, in that conversation,
+within ten minutes of the question. A yes that also says no, not, don't,
+cancel, stop, wait or never, or that runs past eight words, is not one.
+When the Workflow action receives a refusal, it forgets the question even
+if the reply names the workflow. A yes without a question changes nothing.
+An accepted answer uses the question once. Every other operation acts as
+the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
@@ -279,8 +281,9 @@ receipt.
 
 A remove, a switch off or on, a modify, a rename, a read of one row or of
 its runs whose name matches no workflow looks among them the same way, but
-for a remove or a rename only a row's whole name will do, as for a
-workflow, and only one the owner's own words name. A prompt is removed,
+for a remove or a rename the planner must name the prompt or task in
+full. The owner must name the prompt or confirm its exact change under
+the rule above. A prompt is removed,
 switched off or on, or edited at the revision the list read, and the
 result says what its triggers answered: done, already gone, refused with
 why, or changed since it was read. A modify of a prompt moves it to the
