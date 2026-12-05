@@ -264,7 +264,7 @@ function unavailableText(code: string): string {
 
 const unavailable = (code: string) => refused(unavailableText(code), code)
 
-export function telegramUnavailableNote(configured: boolean, signedIn: boolean): string | undefined {
+function telegramUnavailableNote(configured: boolean, signedIn: boolean): string | undefined {
   if (signedIn) return undefined
   return `Telegram now: ${unavailableText(configured ? "TELEGRAM_SIGNED_OUT" : "TELEGRAM_NOT_CONFIGURED")} When the owner asks to read or send Telegram messages, or why Telegram is not working, say this; never guess at another cause.`
 }
