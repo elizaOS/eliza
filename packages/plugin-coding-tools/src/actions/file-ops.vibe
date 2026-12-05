@@ -860,7 +860,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   if (!root.ok) return root.result
 
   const mode: RipgrepMode = RIPGREP_MODES[given(grep.output_mode) ?? "FilesWithMatches"]
-  const headLimit = given(grep.head_limit) ?? DEFAULT_OUTPUT_MAX_LINES
+  const headLimit = Math.min(HARD_OUTPUT_MAX_LINES, Math.max(1, given(grep.head_limit) ?? DEFAULT_OUTPUT_MAX_LINES))
 
   const blocks: string[] = []
   let anyMatches = false
@@ -902,10 +902,9 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   let shownLines = bounded.shownLines
   if (truncated) {
     const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. Narrow path/glob or raise head_limit.]`
-    const reservedLineLimit = Math.min(headLimit, HARD_OUTPUT_MAX_LINES - 1)
-    const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
-    shownLines = reserved.shownLines
-    text = `${reserved.text}\n${footer(reserved.shownLines)}`
+    const reserved = headLimit === 1 ? undefined : truncateHead(combined, headLimit - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
+    shownLines = reserved?.shownLines ?? 0
+    text = reserved === undefined ? footer(shownLines) : `${reserved.text}\n${footer(shownLines)}`
   }
   const data: ProviderDataRecord = {
     path: root.resolved,

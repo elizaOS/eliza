@@ -318,7 +318,7 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         path: joinFs(root, "src"),
       }))
       const manyMatches = joinFs(root, "many-matches.txt")
-      try tryPromise(() => writeDiskFile(manyMatches, Array.from({ length: 400 }, (_, i) => `needle line ${i}`).join("\n")))
+      try tryPromise(() => writeDiskFile(manyMatches, Array.from({ length: 400 }, (_, i) => `needle line ${i} ${"ü".repeat(80)}`).join("\n")))
       const truncatedGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "grep",
         pattern: "needle",
@@ -341,6 +341,13 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
       }))
       const hardCapMatches = joinFs(root, "a")
       try tryPromise(() => writeDiskFile(hardCapMatches, Array.from({ length: 2001 }, () => "x").join("\n")))
+      const defaultCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "x",
+        path: hardCapMatches,
+        output_mode: "content",
+        show_line_numbers: false,
+      }))
       const hardCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "grep",
         pattern: "x",
@@ -415,15 +422,18 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         assert.ok(truncationNotice, (truncatedGrep.text ?? "").slice(-200))
         assert.equal(truncatedLines.length, Number(truncationNotice[1]) + 1)
         assert.equal(oneMatchGrep.success, true)
-        assert.match(oneMatchGrep.text ?? "", /needle line 0/)
-        assert.match(oneMatchGrep.text ?? "", /\[Truncated: 1\/400 lines shown/)
-        assert.equal((oneMatchGrep.text ?? "").split("\n").length, 2)
+        assert.match(oneMatchGrep.text ?? "", /^\[Truncated: 0\/400 lines shown[^\n]+\]$/)
         assert.equal(twoMatchGrep.success, true)
         assert.match(twoMatchGrep.text ?? "", /needle line 0/)
-        assert.match(twoMatchGrep.text ?? "", /needle line 1/)
-        assert.notMatch(twoMatchGrep.text ?? "", /needle line 2/)
-        assert.match(twoMatchGrep.text ?? "", /\[Truncated: 2\/400 lines shown/)
-        assert.equal((twoMatchGrep.text ?? "").split("\n").length, 3)
+        assert.notMatch(twoMatchGrep.text ?? "", /needle line 1/)
+        assert.match(twoMatchGrep.text ?? "", /\[Truncated: 1\/400 lines shown/)
+        assert.equal((twoMatchGrep.text ?? "").split("\n").length, 2)
+        assert.equal(defaultCapGrep.success, true)
+        const defaultCapLines = (defaultCapGrep.text ?? "").split("\n")
+        const defaultCapNotice = /\[Truncated: (\d+)\/2001 lines shown/.exec(defaultCapLines.at(-1) ?? "")
+        assert.ok(defaultCapNotice)
+        assert.equal(defaultCapLines.length, Number(defaultCapNotice[1]) + 1)
+        assert.ok(defaultCapLines.length <= 300, `returned ${defaultCapLines.length} lines`)
         assert.equal(hardCapGrep.success, true)
         const hardCapLines = (hardCapGrep.text ?? "").split("\n")
         assert.ok(hardCapLines.length <= 2000, `returned ${hardCapLines.length} lines`)
