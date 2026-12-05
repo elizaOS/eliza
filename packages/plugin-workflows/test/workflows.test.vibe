@@ -651,6 +651,13 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   const asciiCafeCreated = try say("create a workflow called Cafe brief", { action: "create", name: "Cafe brief" })
   const exactAccentLookup = try say("show me Café brief", { action: "get", workflowName: "Café brief" })
   const exactAsciiLookup = try say("show me Cafe brief", { action: "get", workflowName: "Cafe brief" })
+  const accentedId = (exactAccentLookup.data?.workflow as { readonly id?: string } | undefined)?.id
+  if (accentedId === undefined) return try die(new Error("The workflow lookup did not return its identity."))
+  const conflictingTitle = try say("rename Cafe brief to Another brief", { action: "rename", workflowId: accentedId, workflowName: "Cafe brief", name: "Another brief" })
+  const foldedAmbiguity = try say("show me Cafè brief", { action: "get", workflowName: "Cafè brief" })
+  const afterConflict = (try rig.service.detail(accentedId)).name
+  try saved(rig, manual("Check tomorrow", greeting.steps))
+  const hyphenatedSearch = try say("find check-in", { action: "search", query: "check-in" })
   const cyrillicCreated = try say("create a workflow called Мой отчёт", { action: "create", name: "Мой отчёт" })
   const cyrillicMiss = try say("show me Мои отчет", { action: "get", workflowName: "Мои отчет" })
   const kanaCreated = try say("create a workflow called ガス点検", { action: "create", name: "ガス点検" })
@@ -665,6 +672,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     asciiCafeCreated: code(asciiCafeCreated),
     exactAccentLookup: [exactAccentLookup.success, wfName(exactAccentLookup)],
     exactAsciiLookup: [exactAsciiLookup.success, wfName(exactAsciiLookup)],
+    conflictingTitle: [code(conflictingTitle), afterConflict],
+    foldedAmbiguity: code(foldedAmbiguity),
+    hyphenatedSearch: namesOf(hyphenatedSearch.data).includes("Check tomorrow"),
     cyrillicCreated: code(cyrillicCreated),
     cyrillicMiss: code(cyrillicMiss),
     kanaCreated: code(kanaCreated),
@@ -678,6 +688,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     asciiCafeCreated: "applied",
     exactAccentLookup: [true, "Café brief"],
     exactAsciiLookup: [true, "Cafe brief"],
+    conflictingTitle: ["WORKFLOW_REF_MISMATCH", "Café brief"],
+    foldedAmbiguity: "WORKFLOW_AMBIGUOUS",
+    hyphenatedSearch: false,
     cyrillicCreated: "applied",
     cyrillicMiss: "WORKFLOW_NOT_FOUND",
     kanaCreated: "applied",

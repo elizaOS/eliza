@@ -97,11 +97,15 @@ reading every other mark as a space, so a spoken "check in" names
 "Check-in". It names a workflow in full when it is that workflow's
 name, or the same once the, my, workflow(s) and automation(s) are set aside
 on both sides; it names it in part when it is whole words of the name,
-with a plural only after a word of four or more letters. The first of the
-two full tiers with a match wins. A planner ID that names a workflow
-chooses it, and a name the planner gives beside it must name that same
-workflow, or nothing changes. Without one, one full match is the workflow
-and several are ambiguous. One partial match is the
+with a plural only after a word of four or more letters. The first full
+tier with a match wins. If neither full tier matches, try both again with
+Latin accents folded. A full match wins over any partial match. When no
+full tier matches, try partial matches with accents intact before folding
+them. A planner ID that names a workflow chooses it only if any name
+given alongside it also matches that workflow in the winning tier. This
+lets the ID distinguish workflows that share a winning match. If the ID
+and name disagree, nothing changes. Without an ID, one full match is the
+workflow and several are ambiguous. One partial match is the
 workflow, except that a remove or rename asks the owner first and does
 nothing in the turn. Several partial matches are ambiguous, and no match
 lists the workflows. A restore looks a name up among removed workflows
@@ -182,9 +186,12 @@ model's reply, not the result's own sentence beside it.
 ### A search ranks workflows by how many of its words their name or description holds
 
 A search splits its words on spaces and scores each current workflow by how
-many of them its name or description contains, ignoring case, one point for
-each word. A workflow that holds none is left out, and the rest are listed
-highest score first, ties by ID. The workflows context the agent reads on a
+many of them its name or description contains, one point for each word.
+It ignores case, quotation marks, apostrophes and Latin accents and trims
+punctuation from the outside of a query word. Punctuation inside a word,
+such as the hyphen in "check-in", does not split it. A workflow that holds
+none is left out, and the rest are listed highest score first, ties by ID.
+The workflows context the agent reads on a
 turn whose words mention workflows or automations is that search over the
 owner's own words, and otherwise every current workflow.
 
