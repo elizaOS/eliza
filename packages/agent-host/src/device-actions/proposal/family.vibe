@@ -37,7 +37,7 @@ export interface DeviceTurn extends NegotiatedDevice {
   readonly by: Sender<SessionOwner>
   readonly message: Memory & { readonly id: UUID }
   readonly ownerText: string
-  readonly replyBefore: ReplyBefore
+  readonly replyBefore?: ReplyBefore
   readonly observation: typeof Observation.Type | undefined
   readonly completedActionNavigation: boolean
   readonly completesReads: boolean

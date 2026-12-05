@@ -65,7 +65,9 @@ module node {
       .filter((memory) => memory.id !== message.id && memory.roomId === message.roomId && typeof memory.createdAt === "number" && memory.createdAt <= startedAt)
       .filter((memory) => memory.entityId !== runtime.agentId || readSystemNotice(memory.content.systemNotice) === undefined)
       .toSorted((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
-    return newest?.entityId === runtime.agentId ? { kind: "Read", text: await storedText(runtime.adapter, newest) } : { kind: "Read", text: "" }
+    if (newest?.entityId !== runtime.agentId) return unread
+    const text = await storedText(runtime.adapter, newest)
+    return text.trim() === "" ? unread : { kind: "Read", text }
   }
 
   export function deviceTurnFor(runtime: IAgentRuntime, message: Memory): DeviceTurn | undefined {

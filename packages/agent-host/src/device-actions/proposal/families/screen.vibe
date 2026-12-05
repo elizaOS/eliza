@@ -166,8 +166,8 @@ function questionWords(layer: string): readonly string[] {
   return /^\s*[“"‘]/u.test(layer) ? [] : keptWords(wordsOf(layer.replace(quotedText, " ")))
 }
 
-function quotesQuestion(reply: ReplyBefore, layer: string): boolean {
-  return reply.kind === "Read" && (!reply.text.includes("?") || ` ${wordsOf(reply.text).join(" ")} `.includes(` ${wordsOf(layer).join(" ")} `))
+function quotesQuestion(reply: ReplyBefore | undefined, layer: string): boolean {
+  return reply?.kind === "Read" && (!reply.text.includes("?") || ` ${wordsOf(reply.text).join(" ")} `.includes(` ${wordsOf(layer).join(" ")} `))
 }
 
 function answerRequest(turn: Hearing, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
@@ -193,7 +193,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   return leads.includes(words[0]) && words.every((word) => known.has(word)) ? "ScreenExplicit" : "ScreenUnclear"
 }
 
-function backedOut(word: string, bare: boolean, reply: ReplyBefore, screen: ScreenDescription, control: ScreenControl): boolean {
+function backedOut(word: string, bare: boolean, reply: ReplyBefore | undefined, screen: ScreenDescription, control: ScreenControl): boolean {
   if (control.answers === true || ` ${wordsOf(screen.layer ?? "").join(" ")} `.includes(` ${word} `) || (bare && !quotesQuestion(reply, screen.layer ?? ""))) return false
   const named = screen.controls.filter((one) => normalized(one.label) === word)
   const ways = screen.controls.filter((one) => one.role === "button" && one.answers !== true)
@@ -227,7 +227,7 @@ function dismissed(word: string | undefined, label: string, screen: ScreenDescri
   return word === label || (backShape.test(label) && !labels.some((one) => one === "cancel" || one === "close" || one === "dismiss") && labels.filter((one) => backShape.test(one)).length === 1)
 }
 
-function pressRequest(press: string, reply: ReplyBefore, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
+function pressRequest(press: string, reply: ReplyBefore | undefined, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
   const label = normalized(control.label)
   const backOut = answersOf(screen).length === 0 ? null : backOutShape.exec(press)
   if (backOut !== null) return backedOut(backOut[1], backOut[2] === undefined, reply, screen, control) ? "ScreenExplicit" : "ScreenNotAsked"
@@ -252,7 +252,7 @@ function ownerRequest(turn: Hearing, screen: ScreenDescription, control: ScreenC
   const label = normalized(control.label)
   if ((callViews.has(screen.view) && /^(?:call|dial|place call|voice call|video call)\b/u.test(label))
     || (sendViews.has(screen.view) && /^(?:send|resend)\b/u.test(label))
-    || (control.answers === true && dedicatedLabel.test(label))) return "ScreenDedicated"
+    || (control.answers === true && (dedicatedLabel.test(label) || dedicatedLabel.test(normalized(screen.layer ?? ""))))) return "ScreenDedicated"
   return control.answers === true ? answerRequest(turn, screen, control) : pressRequest(press, turn.replyBefore, screen, control)
 }
 

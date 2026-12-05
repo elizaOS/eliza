@@ -610,10 +610,11 @@ words of the question or the label, and it, this or that never chooses an
 answer of a question that holds all or a number above one ("delete it"
 under "Delete all?" chooses nothing). A spoken message of one word, not
 counting a closing please, thanks or thank you, never chooses an answer,
-since a recognizer can turn noise, or the phone's own voice, into one. An
-answer whose label begins with send, resend, call, dial, place call, voice
-call or video call is never pressed, in any view: it goes only through its
-own operation. On a question, cancel, close, dismiss, no, nope, never
+since a recognizer can turn noise, or the phone's own voice, into one. When
+the answer's label or the question's title begins with send, resend, call,
+dial, place call, voice call or video call, the answer is never pressed in
+any view: that action goes only through its own operation. On a question,
+cancel, close, dismiss, no, nope, never
 mind or stop, with it or this, or alone after an agent's reply that asked
 no question or quoted this one, names a control labeled with that word,
 else the question's one button that is no answer, unless the question

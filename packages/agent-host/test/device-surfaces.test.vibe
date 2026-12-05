@@ -314,6 +314,8 @@ module node {
     const conflict = { layer: "Name conflict", controls: [button("Back"), answering("Replace"), answering("Keep both", "outward")] }
     const list = { layer: "Delete “QA Pantry”?", controls: [button("Cancel delete list"), answering("Delete list")] }
     const invite = { layer: "Send the invitation?", controls: [button("Not now"), answering("Send", "outward")] }
+    const send = { layer: "Send this email?", controls: [button("Cancel"), answering("Yes", "outward")] }
+    const call = { layer: "Call Alex?", controls: [button("Cancel"), answering("Yes", "outward")] }
     let revision = 0
     const heard: string[] = []
     const respond = async (words: string, question: { readonly layer?: string; readonly controls: readonly ScreenControl[] }, label: string, { spoken = false, after, view = "inbox" }: { readonly spoken?: boolean; readonly after?: string; readonly view?: string } = {}) => {
@@ -334,6 +336,7 @@ module node {
     }
     const outcomes = {
       discard: [
+        await respond("Yes", discard, "Discard"),
         await respond("Yes, discard it", discard, "Discard"),
         await respond("Discard", discard, "Discard"),
         await respond("Tap the Discard button", discard, "Discard"),
@@ -360,6 +363,8 @@ module node {
         await respond("Cancel", discard, "Keep", { after: "Should I set a timer too?" }),
         await respond("Cancel it", discard, "Keep", { after: "Should I set a timer too?" }),
         await respond("Yes, send it", invite, "Send", { view: "calendar" }),
+        await respond("Yes, send it", send, "Yes"),
+        await respond("Yes, call Alex", call, "Yes", { view: "phone" }),
       ],
       scope: [
         await respond("Delete it", all, "Delete"),
@@ -376,10 +381,10 @@ module node {
     const held = '"Discard this draft?" is a question in front of the owner, answered by "Discard": never say it was answered or done'
     const notes = {
       line: heard[0]?.includes('- button "Discard" (destructive; answers the question)') === true,
-      held: heard[13]?.includes(held) === true,
-      relayedWhenAsked: heard[3]?.includes(relay) === true,
-      quietWhenUnrelated: heard[13]?.includes(relay) === false,
-      waitsTold: heard[3]?.includes("so nothing was pressed and no card was shown. Tell them what it asks and its choices (“Keep” or “Discard”)") === true,
+      held: heard[14]?.includes(held) === true,
+      relayedWhenAsked: heard[4]?.includes(relay) === true,
+      quietWhenUnrelated: heard[14]?.includes(relay) === false,
+      waitsTold: heard[4]?.includes("so nothing was pressed and no card was shown. Tell them what it asks and its choices (“Keep” or “Discard”)") === true,
     }
     const described = async (controls: readonly ScreenControl[], layer?: string) => {
       await respond("Discard", { ...(layer === undefined ? {} : { layer }), controls }, "Discard")
@@ -745,8 +750,8 @@ it.live(`Answer the question in front only as my words choose, and otherwise hea
   const waits = "SCREEN_ANSWER_WAITS"
   try Effect.try(() => assert.deepStrictEqual(observed, {
     outcomes: {
-      discard: ["direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits],
-      archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED"],
+      discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits],
+      archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED"],
       scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct"],
     },
     notes: { line: true, held: true, relayedWhenAsked: true, quietWhenUnrelated: true, waitsTold: true },
