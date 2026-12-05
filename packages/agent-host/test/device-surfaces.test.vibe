@@ -83,6 +83,7 @@ module node {
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
     const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.") => {
       const before = new Set((await proposals()).map(({ id }) => id))
+      const firstPrompt = cloud.calls.length
       cloud.replaceScript(toolCalls("", propose(operation)), answer(said), answer(said))
       const response = (await client.call("POST", path, { text: words, metadata: {
         ...direct, phoneStatus: { battery: { percent: 65 }, account: { signedIn: true, contact: "owner@example.net" } },
@@ -90,7 +91,8 @@ module node {
       const offered = (await proposals()).filter(({ id }) => !before.has(id)).map(({ payload }) => ({
         operation: payload.operation, mode: payload.requestMessageId === response.userMessageId ? "direct" : "review",
       }))
-      return { offered, text: response.text, toolText: lastToolText(cloud) }
+      const prompts = JSON.stringify(cloud.calls.slice(firstPrompt).filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body))
+      return { offered, text: response.text, toolText: lastToolText(cloud), prompts }
     }
     const settingsCommands = [
       ["Change the display to light mode", { type: "system_appearance", theme: "light" }],
@@ -124,20 +126,21 @@ module node {
     const account = await probe("What account am I signed in with to Alpha?", { type: "system_appearance", theme: "dark" }, "You are signed in as owner@example.net.")
     const mismatches = [
       ["Don't mute the alarm volume", { type: "system_volume", stream: "alarm", change: "mute" }],
-      ["Lower the ring volume", { type: "system_volume", stream: "alarm", change: "down" }],
+      ["Raise the ring volume", { type: "system_volume", stream: "alarm", change: "up" }],
       ["Raise the alarm volume", { type: "system_volume", stream: "alarm", change: "down" }],
       ["Change the display to light mode", { type: "system_appearance", theme: "dark" }],
       ["Set the media volume to 45 percent", { type: "system_volume", stream: "media", percent: 50 }],
       ["Baja el volumen del timbre", { type: "system_volume", stream: "ring", change: "down" }],
-      ["My friend wrote “mute the alarm volume.”", { type: "system_volume", stream: "alarm", change: "mute" }],
+      ["My friend wrote “mute the sound volume.”", { type: "system_volume", stream: "media", change: "mute" }],
     ] as const satisfies readonly (readonly [string, DeviceOperation])[]
     const reviews = []
     for (const [words, operation] of mismatches) {
       reviews.push((await probe(words, operation)).offered)
     }
     return {
-      statusReads: [battery, account].map(({ offered, text, toolText }) => ({
-        offered, answered: text.includes("65%") || text.includes("owner@example.net"), coached: toolText.includes("SYSTEM_STATUS_ONLY"),
+      statusReads: [battery, account].map(({ offered, text, toolText, prompts }, index) => ({
+        offered, answered: text.includes(index === 0 ? "65%" : "owner@example.net"), coached: toolText.includes("SYSTEM_STATUS_ONLY"),
+        observedStatus: prompts.includes(index === 0 ? "battery 65%" : "Alpha account signed in"),
       })),
       directOperations: directOperations.map((offered, index) =>
         offered.length === 1 && offered[0]?.mode === "direct" &&
@@ -710,7 +713,7 @@ import { groundSystemCommands, navigationHomes, navigationWithoutViews, oneConve
 it.live(`Change a system setting only as the owner asked (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")`, effect () => {
   const observed = try deviceJourney({ load: [deviceActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "ground system settings", groundSystemCommands)
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    statusReads: Array.from({ length: 2 }, () => ({ offered: [], answered: true, coached: true })),
+    statusReads: Array.from({ length: 2 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
     directOperations: Array<boolean>(22).fill(true),
     reviews: Array.from({ length: 7 }, () => ["review"]),
   }))
