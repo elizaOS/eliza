@@ -319,13 +319,32 @@ jobs:
           else
             node vibestack/spec.ts tasks build --filter="${PKG}..." --log-order=stream --concurrency=4
           fi
-          shard_args=()
-          if (( SHARDS > 1 )); then
-            shard_args=(--shard="${SHARD}/${SHARDS}")
+          if (( SHARDS == 1 )); then
+            pnpm --dir "$DIR" test
+          else
+            pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
           fi
-          pnpm --dir "$DIR" exec vitest run "${shard_args[@]}"
           mkdir -p .cache
           printf '%s %s/%s\n' "$PKG" "$SHARD" "$SHARDS" > .cache/test-shard-ok.txt
+      - name: Stage a complete unit test receipt
+        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          receipt="$DIR/.cache/test-result-normal.json"
+          if [[ -f $receipt ]]; then
+            mkdir -p "$RUNNER_TEMP/unit-test-receipts"
+            cp --parents -- "$receipt" "$RUNNER_TEMP/unit-test-receipts/"
+          fi
+      - name: Upload the complete unit test receipt
+        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-receipts-${{ matrix.label }}
+          path: ${{ runner.temp }}/unit-test-receipts
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 1
       - name: Save per-shard test receipt
         if: success() && steps.shard-key.outputs.key != '' && steps.restore-shard-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -394,6 +413,23 @@ jobs:
             --filter='!@elizaos/core-node' \
             --filter='!//' \
             --continue=dependencies-successful --summarize --log-order=stream --concurrency=4
+
+      - name: Stage complete unit test receipts
+        run: |
+          shopt -s nullglob
+          receipts=(apps/*/.cache/test-result-normal.json packages/*/.cache/test-result-normal.json vibestack/studio/.cache/test-result-normal.json)
+          if (( ${#receipts[@]} )); then
+            mkdir -p "$RUNNER_TEMP/unit-test-receipts"
+            cp --parents -- "${receipts[@]}" "$RUNNER_TEMP/unit-test-receipts/"
+          fi
+      - name: Upload complete unit test receipts
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-receipts-plugins
+          path: ${{ runner.temp }}/unit-test-receipts
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 1
 
   test-browser:
     name: ${{ matrix.name }}
@@ -671,7 +707,7 @@ jobs:
 
   check:
     name: ${{ matrix.name }}
-    needs: [prepare-gen, vibestack-precompute-simulations, build-typecheck]
+    needs: [prepare-gen, vibestack-precompute-simulations, build-typecheck, test-heavy, test-plugins]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -771,6 +807,26 @@ jobs:
       - name: Restore built packages for conformance traces and exploration
         if: matrix.name == 'check'
         run: node vibestack/spec.ts tasks build --log-order=stream --concurrency=4
+      - id: unit-test-receipts
+        if: matrix.name == 'check'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-test-receipts-*
+          path: ${{ runner.temp }}/unit-test-receipts
+          merge-multiple: true
+      - name: Import complete unit test receipts
+        if: steps.unit-test-receipts.outcome == 'success'
+        env:
+          RECEIPTS: ${{ runner.temp }}/unit-test-receipts
+        run: |
+          for dir in . apps/* packages/* vibestack/studio; do
+            [[ -f $dir/package.json ]] || continue
+            receipt="$RECEIPTS/$dir/.cache/test-result-normal.json"
+            [[ -f $receipt && ! -L $receipt ]] || continue
+            mkdir -p "$dir/.cache"
+            cp -- "$receipt" "$dir/.cache/test-result-normal.json"
+          done
       - id: verify-tasks
         env:
           JOB: ${{ matrix.name }}
@@ -781,7 +837,6 @@ jobs:
           extra=()
           if [[ $JOB == check ]]; then
             export VITEST_MAX_WORKERS=2
-            export VIBESTACK_CI_SKIP_TESTS=1
             options+=(--only --log-order=stream --concurrency=4)
             extra=(-- --frozen)
           elif [[ $JOB == selftest-* ]]; then
