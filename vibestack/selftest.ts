@@ -1681,10 +1681,10 @@ export effect function probe() {
     const booked = hall.step(hall.initial, { type: "book", row: 1, kind: "Adult" });
     assert.equal(hall.enabled(booked, { type: "book", row: 1, kind: "Adult" }), false);
     const parsed = hall.parseState(booked);
-    assert.deepEqual(parsed, { booked: [{ row: 1, kind: "Adult" }], byRow: { 1: 1 }, byKind: { Adult: 1 } });
+    assert.deepEqual(parsed, { booked: [{ row: 1, kind: "Adult" }], byRow: Object.assign(Object.create(null), { 1: 1 }), byKind: Object.assign(Object.create(null), { Adult: 1 }) });
     parsed.byRow[1] = 2;
     parsed.byKind.Adult = 2;
-    assert.deepEqual([booked.byRow, booked.byKind], [{ 1: 1 }, { Adult: 1 }]);
+    assert.deepEqual([booked.byRow, booked.byKind], [Object.assign(Object.create(null), { 1: 1 }), Object.assign(Object.create(null), { Adult: 1 })]);
     for (const x of [{ ...booked, byRow: { "01": 1 } }, { ...booked, byRow: { $1: 1 } }, { ...booked, byKind: { Senior: 1 } }])
       assert.equal(hall.parseState(x), undefined, JSON.stringify(x));
   });
@@ -1741,7 +1741,7 @@ it.effect("a till", effect () => {
     ],
     states: [2, 2, 2, 2],
     copied: true,
-    taken: [true, false, false, false, true, false, false, true, false, true, false, false],
+    taken: [true, false, false, false, true, false, false, true, true, true, false, false],
   }))
 })
 `,
@@ -2081,7 +2081,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "b8b799a1b2f2c150e3f9602fed18a6977030f6a72fc795ff62f113e6b96e3f02" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "1a481c2e9ff15594341b981c635ed6bea58f8e27d1b70d028eb5f60996a83599" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -2849,7 +2849,7 @@ pure val amountValues = Set(0, 1)`;
     assert.ok(configured.said("proof", unproved), configured.text);
     // Nor can the project's tsconfig.json add files, globals or options to the proof: each unit has its own.
     assert.ok(ownConfig.said("proof", unproved), ownConfig.text);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tsconfigured, "gen/proof/index/gen/tsconfig.json"), "utf8")).files, ["index.ts"]);
+    assert.ok(fs.existsSync(path.join(tsconfigured, "gen/proof/index/index.dfy")), ownConfig.text);
     // An annotation that asks the prover for trust is refused wherever it sits on the line.
     assert.ok(sneaky.said("proof", /`\/\/@ assume` is not allowed/), sneaky.text);
     // So is an import of anything but a generated module, however it is indented, or of a look-alike of one.
@@ -2862,10 +2862,9 @@ pure val amountValues = Set(0, 1)`;
     const root = fixtures(["door"], (files) => { files["spec/door.md"] = files["spec/door.md"].replace("d.opened - (0 - 1) > 0 and ", ""); });
     const first = await runIsolated(root);
     assert.ok(first.said("proof", /^door\.ts: 2 of 4 obligations not proved/), first.text);
-    const unit = read("gen/proof/door/gen/door.ts", root);
-    const provable = unit.replace(/(export function alwaysCountsOpenings\(d: Door\): boolean \{\n\s*return )[^;]+;/, "$1true;");
-    assert.notEqual(provable, unit);
-    fs.writeFileSync(path.join(root, "gen/proof/door/gen/door.ts"), provable);
+    const unit = read("gen/proof/door/door.dfy", root);
+    assert.ok(unit.includes("alwaysCountsOpenings"));
+    fs.writeFileSync(path.join(root, "gen/proof/door/door.dfy"), "lemma Forged() ensures true {}\n");
     fs.rmSync(path.join(root, ".spec-cache"), { recursive: true });
     const forged = await runIsolated(root);
     assert.deepEqual(forged.results, first.results, forged.text);
@@ -3101,7 +3100,8 @@ pure val amountValues = Set(0, 1)`;
     assert.equal(failed.status, 1, failed.stdout + failed.stderr);
     assert.ok(result.results.some((r: Result) => r.stage === "types" && !r.ok), failed.stdout);
     assert.ok(result.results.some((r: Result) => r.stage === "proof" && r.ok), failed.stdout);
-    assert.deepEqual(["gen", "check", "verify"].map((run) => fs.existsSync(path.join(root, "gen/proof/highest", run))), [false, true, true], "an edit to the proof file generates nothing again, and checks and verifies the Dafny it changed");
+    assert.deepEqual(["gen", "check", "verify"].map((run) => fs.existsSync(path.join(root, "gen/proof/highest", run))), [false, false, true], "an edit to the proof file runs Dafny against the changed unit without LemmaScript");
+    assert.match(read("gen/proof/highest/verify/highest.dfy", root), /lemma RecheckedBesideTheFailedCompiler/);
     assert.ok(!fs.existsSync(path.join(root, ".spec-cache/lock")));
   });
 
@@ -3549,6 +3549,7 @@ import { spawn } from "node:child_process";
 const writer = spawn(process.execPath, ["inherited.mjs"], { stdio: ["ignore", process.stdout, process.stderr] });
 writer.once("spawn", () => { fs.writeFileSync("writer.pid", String(writer.pid)); process.exit(0); });`,
       "accounting-run.ts": read("vibestack/run.ts"),
+      "memory.ts": read("vibestack/memory.ts"),
       "accounting-hold.mjs": 'process.send("ready");\nsetInterval(() => {}, 60_000);\n',
       "ps": `#!${process.execPath}
 import fs from "node:fs";
@@ -3645,6 +3646,7 @@ for (const mode of ["alive", "exited"]) {
       "short-watchdog.ts": read("vibestack/run.ts")
         .replace(/^const WATCH = .*;$/m, "const WATCH = 100;")
         .replace(/^const SLOTS = .*;$/m, "const SLOTS = 2;"),
+      "memory.ts": read("vibestack/memory.ts"),
       "inherited-output.mjs": `import { spawn } from "node:child_process";
 const mode = process.argv[2];
 const helper = spawn(process.execPath, ["hold-output.mjs", mode, String(process.pid)], {
@@ -4442,14 +4444,16 @@ export effect function flipped() {
     assert.deepEqual(stock.parseEvent({ type: "receive", sku: "a", get qty() { return reads++ ? 1000 : 2; }, extra: 1 }), { type: "receive", sku: "a", qty: 2 });
     assert.equal(stock.parseEvent({ type: "receive", sku: "a", qty: 1.5 }), undefined);
     // parseState admits exactly a value with the state's shape that keeps every rule, as a fresh copy.
-    const kept = { levels: { $a: 2 }, known: ["a"] };
+    const kept = { levels: { a: 2 }, known: ["a"] };
     const parsed = stock.parseState(kept);
-    assert.deepEqual(parsed, kept);
+    assert.deepEqual({ ...parsed, levels: { ...parsed.levels } }, kept);
     assert.ok(parsed !== kept && parsed.levels !== kept.levels, "a fresh copy");
+    assert.equal(Object.getPrototypeOf(parsed.levels), null);
     assert.equal(stock.level(parsed, "a"), 2);
+    assert.deepEqual(stock.parseLegacyState({ ...kept, levels: { $a: 2 } }), parsed);
     const refused = [
-      undefined, null, "state", [], { levels: { a: 2 }, known: ["a"] }, { levels: { $a: 1.5 }, known: ["a"] }, { levels: [], known: [] },
-      { ...kept, extra: 1 }, { levels: { $a: -1 }, known: ["a"] }, // the last has the right shape but breaks alwaysNoLevelIsNegative
+      undefined, null, "state", [], { levels: { a: 1.5 }, known: ["a"] }, { levels: [], known: [] },
+      { ...kept, extra: 1 }, { levels: { a: -1 }, known: ["a"] }, // the last has the right shape but breaks alwaysNoLevelIsNegative
     ];
     for (const x of refused) assert.equal(stock.parseState(x), undefined, JSON.stringify(x));
   });
@@ -6246,6 +6250,7 @@ pure def left(a: int, b: int): int = a % b`);
           "",
         ].join("\n"),
       });
+      fs.symlinkSync(scratchModules, path.join(custom, "node_modules"), "dir");
 
       const [accepted, badShard, missingWeights] = await Promise.all([
         runCli(cli, custom, "accept"),

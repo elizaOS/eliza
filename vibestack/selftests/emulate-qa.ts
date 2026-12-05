@@ -6,14 +6,12 @@ import { createEmulatorServer, sendJson } from "../emulate/index.ts";
 import { exec } from "../run.ts";
 
 const project = path.resolve(import.meta.dirname, "../..");
-const builtCli = path.join(project, "dist/spec.js");
 const sourceCli = path.join(project, "vibestack/spec.ts");
 
 const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
 
-function runBuiltCli(root: string, ...args: string[]) {
-  const cli = fs.existsSync(builtCli) ? builtCli : sourceCli;
-  return exec(process.execPath, [cli, ...args], root);
+function runCli(root: string, ...args: string[]) {
+  return exec(process.execPath, [sourceCli, ...args], root);
 }
 
 function writeFiles(root: string, files: Record<string, string>) {
@@ -43,10 +41,14 @@ function startResponsesFixture(response: { id: string; output_text: string }) {
 
 export async function verifyEmulateAndQaCli() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-emulate-qa-selftest-")));
-  const liveStub = await startResponsesFixture({ id: "resp_live_001", output_text: "hello from live api" });
-  const localEmulator = await startResponsesFixture({ id: "resp_emu_001", output_text: "hello from emulator" });
+  let liveStub: Awaited<ReturnType<typeof startResponsesFixture>> | undefined;
+  let localEmulator: Awaited<ReturnType<typeof startResponsesFixture>> | undefined;
 
   try {
+    [liveStub, localEmulator] = await Promise.all([
+      startResponsesFixture({ id: "resp_live_001", output_text: "hello from live api" }),
+      startResponsesFixture({ id: "resp_emu_001", output_text: "hello from emulator" }),
+    ]);
     writeFiles(root, {
       "package.json": JSON.stringify({ name: "emulate-qa-fixture", private: true, type: "module" }, null, 2) + "\n",
       "spec/index.md": [
@@ -78,7 +80,7 @@ export async function verifyEmulateAndQaCli() {
       "emulators/openai.ts": "export const version = 1;\n",
     });
 
-    const uncoveredAudit = await runBuiltCli(root, "emulate", "audit", "--json");
+    const uncoveredAudit = await runCli(root, "emulate", "audit", "--json");
     assert.equal(uncoveredAudit.status, 1, uncoveredAudit.stdout + uncoveredAudit.stderr);
     const uncoveredJson = JSON.parse(uncoveredAudit.stdout) as { ok: boolean; uncovered: { service: string }[] };
     assert.equal(uncoveredJson.ok, false);
@@ -101,18 +103,18 @@ export async function verifyEmulateAndQaCli() {
       }, null, 2) + "\n",
     });
 
-    const coveredAudit = await runBuiltCli(root, "emulate", "audit", "--json");
+    const coveredAudit = await runCli(root, "emulate", "audit", "--json");
     assert.equal(coveredAudit.status, 0, coveredAudit.stdout + coveredAudit.stderr);
     assert.equal((JSON.parse(coveredAudit.stdout) as { ok: boolean }).ok, true);
 
-    const warnStatus = await runBuiltCli(root, "emulate", "status", "--json");
+    const warnStatus = await runCli(root, "emulate", "status", "--json");
     assert.equal(warnStatus.status, 0, warnStatus.stdout + warnStatus.stderr);
     assert.equal((JSON.parse(warnStatus.stdout) as { summary: { unverified: number } }).summary.unverified, 1);
 
-    const strictBefore = await runBuiltCli(root, "emulate", "status", "--strict-verified", "--json");
+    const strictBefore = await runCli(root, "emulate", "status", "--strict-verified", "--json");
     assert.equal(strictBefore.status, 1, strictBefore.stdout + strictBefore.stderr);
 
-    const captureRes = await runBuiltCli(
+    const captureRes = await runCli(
       root,
       "emulate",
       "capture",
@@ -134,7 +136,7 @@ export async function verifyEmulateAndQaCli() {
     const captureText = fs.readFileSync(path.join(root, "emulators/captures/openai/post-v1-responses.json"), "utf8");
     assert.ok(!captureText.includes("sk-live-secret-token-1234567890"), "captured fixture must redact secrets");
 
-    const verifyRes = await runBuiltCli(
+    const verifyRes = await runCli(
       root,
       "emulate",
       "verify",
@@ -155,16 +157,16 @@ export async function verifyEmulateAndQaCli() {
     assert.equal(verifyRes.status, 0, verifyRes.stdout + verifyRes.stderr);
     assert.equal((JSON.parse(verifyRes.stdout) as { ok: boolean }).ok, true);
 
-    const strictAfter = await runBuiltCli(root, "emulate", "status", "--strict-verified", "--json");
+    const strictAfter = await runCli(root, "emulate", "status", "--strict-verified", "--json");
     assert.equal(strictAfter.status, 0, strictAfter.stdout + strictAfter.stderr);
     assert.equal((JSON.parse(strictAfter.stdout) as { summary: { verified: number } }).summary.verified, 1);
 
     fs.appendFileSync(path.join(root, "emulators/openai.ts"), "export const changed = true;\n");
-    const staleAfter = await runBuiltCli(root, "emulate", "status", "--strict-verified", "--json");
+    const staleAfter = await runCli(root, "emulate", "status", "--strict-verified", "--json");
     assert.equal(staleAfter.status, 1, staleAfter.stdout + staleAfter.stderr);
     assert.equal((JSON.parse(staleAfter.stdout) as { summary: { stale: number } }).summary.stale, 1);
 
-    const qaPlan = await runBuiltCli(root, "qa", "plan", "--all", "--json");
+    const qaPlan = await runCli(root, "qa", "plan", "--all", "--json");
     assert.equal(qaPlan.status, 0, qaPlan.stdout + qaPlan.stderr);
     const planJson = JSON.parse(qaPlan.stdout) as { ok: boolean; summary: { total: number; new: number }; stories: { id: string; status: string }[] };
     assert.equal(planJson.ok, true);
@@ -172,23 +174,23 @@ export async function verifyEmulateAndQaCli() {
     assert.equal(planJson.stories[0]?.id, cite("spec/index.md", "Story: Ask the assistant"));
     assert.equal(planJson.stories[0]?.status, "new");
 
-    const qaRecord = await runBuiltCli(root, "qa", "record", "--story", "Ask the assistant", "--status", "pass", "--note", "verified in selftest", "--json");
+    const qaRecord = await runCli(root, "qa", "record", "--story", "Ask the assistant", "--status", "pass", "--note", "verified in selftest", "--json");
     assert.equal(qaRecord.status, 0, qaRecord.stdout + qaRecord.stderr);
 
-    const qaCached = await runBuiltCli(root, "qa", "status", "--json");
+    const qaCached = await runCli(root, "qa", "status", "--json");
     assert.equal(qaCached.status, 0, qaCached.stdout + qaCached.stderr);
     assert.equal((JSON.parse(qaCached.stdout) as { summary: { cached: number } }).summary.cached, 1);
 
     fs.appendFileSync(path.join(root, "src/openai.ts"), "export const touched = true;\n");
-    const qaStale = await runBuiltCli(root, "qa", "status", "--json");
+    const qaStale = await runCli(root, "qa", "status", "--json");
     assert.equal(qaStale.status, 0, qaStale.stdout + qaStale.stderr);
     assert.equal((JSON.parse(qaStale.stdout) as { summary: { stale: number } }).summary.stale, 1);
 
-    const qaClean = await runBuiltCli(root, "qa", "clean", "--json");
+    const qaClean = await runCli(root, "qa", "clean", "--json");
     assert.equal(qaClean.status, 0, qaClean.stdout + qaClean.stderr);
     assert.equal((JSON.parse(qaClean.stdout) as { removed: boolean }).removed, true);
   } finally {
-    await Promise.all([liveStub.stop(), localEmulator.stop()]);
+    await Promise.allSettled([liveStub?.stop(), localEmulator?.stop()]);
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

@@ -11,7 +11,7 @@ const anywhere = new RegExp(`^${hex}$|(?<![\\w&[/-])${functional}`, "i")
 // A style object's property that holds a color, wherever the object is declared.
 const colored = /color$|^(?:background|border|outline|boxShadow|textShadow|textDecoration|columnRule|fill|stroke)/i
 
-export interface DesignNode { type: string; parent?: DesignNode; name?: { name?: string }; key?: { name?: string } }
+export interface DesignNode { type: string; parent?: DesignNode; name?: { name?: string }; key?: { name?: string; value?: unknown } }
 const attribute = (node: DesignNode | undefined): string | undefined => node && (node.type === "JSXAttribute" ? node.name?.name : attribute(node.parent))
 // An anchor or an id may spell a hex: "#feed".
 const names = /^(?:href|id|htmlFor|to)$/
@@ -39,7 +39,8 @@ const noLiteralColors = {
       const within = attribute(node)
       if (names.test(within ?? "")) return
       const holder = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent
-      const style = within === "style" || holder?.type === "Property" && colored.test(holder.key?.name ?? "")
+      const keyName = holder?.key?.name ?? (typeof holder?.key?.value === "string" ? holder.key.value : "")
+      const style = within === "style" || holder?.type === "Property" && colored.test(keyName)
       if (style ? (hasHexOrFn ? inStyle.test(trimmed) : true) : (hasHexOrFn && anywhere.test(trimmed))) {
         context.report({ node, messageId: "literal", data: { value } })
       }
@@ -47,7 +48,7 @@ const noLiteralColors = {
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments())
-          if (/eslint-disable.*design-system\/no-literal-colors(?!.* -- \S)/.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
+          if (/eslint-disable.*design-system\/no-literal-colors(?!.*\s--\s+\S)/s.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
       },
       Literal: (node: DesignNode & { value?: unknown }) => report(node, node.value),
       TemplateElement: (node: DesignNode & { value: { cooked?: string | null } }) => report(node, node.value.cooked),
@@ -79,7 +80,7 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
   const besides = (tokens: string[]) => sizes.filter((size) => !tokens.includes(size)).join("|")
   const colors = `Use a color token: ${names(tokens.color.light)}.`
   const radii = [...derived, ...Object.keys(tokens.rounded)]
-  const radius = `Use a radius token:${radii.map((size) => `rounded-${size}`).join(", ")}.`
+  const radius = `Use a radius token: ${radii.map((size) => `rounded-${size}`).join(", ")}.`
   // A declared name is never refused, even where it matches a built-in pattern (`z-10`, `leading-6`).
   const declared = Object.entries(scales).flatMap(([group, { utility, what, builtIn }]) => {
     const own = Object.keys(tokens[group as keyof typeof scales])

@@ -5,7 +5,7 @@ import { vibestackVite } from "../../vite.ts";
 import { defineConfig } from "vite";
 import { instances } from "./gen/server.ts";
 
-const localApi = "http://127.0.0.1:3000";
+const localApi = process.env.API_URL ?? "http://127.0.0.1:3000";
 const declaredApi = Object.fromEntries(instances.Endpoint.map(({ path }) => [`^${RegExp.escape(path)}(?:\\?|$)`, localApi]));
 
 export default defineConfig({

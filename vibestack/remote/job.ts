@@ -14,9 +14,11 @@
 //   ~/.vibestack/state/<key>/at.json   the files a box worktree holds, and the jobs that run on them
 //   ~/.vibestack/stopped/<runId>       why a job the box stopped and forgot is gone, for a client that comes back for it
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { withLock, writeAtomically as writeFileAtomically } from "./lock.ts";
 import { encode, LEASE_MS, type FromBox, type JobKey, type JobPhase, type Sha, type StayOn } from "./wire.ts";
 
 /** How a job ends when nobody ends it. Derived from `watch`. */
@@ -140,12 +142,38 @@ export function openJournal(dir: string, limit = JOURNAL_BYTES): Journal {
       kept += outputs[i]!.bytes;
       keep.add(outputs[i]!);
     }
-    const text = slots.filter((slot) => !slot.output || keep.has(slot)).map(lineOf).join("");
-    fs.writeFileSync(`${file}.trim`, text);
-    fs.renameSync(`${file}.trim`, file);
+    const tmp = `${file}.trim.${process.pid}.${randomBytes(4).toString("hex")}`;
+    const copyBuf = Buffer.allocUnsafe(64 * 1024);
+    const nextSlots: Slot[] = [];
+    let offset = 0;
+    const outFd = fs.openSync(tmp, "w");
+    try {
+      for (const slot of slots) {
+        if (slot.output && !keep.has(slot)) continue;
+        let left = slot.bytes;
+        let readAt = slot.offset;
+        while (left > 0) {
+          const want = Math.min(left, copyBuf.length);
+          const got = fs.readSync(fd, copyBuf, 0, want, readAt);
+          if (got <= 0) break;
+          let wrote = 0;
+          while (wrote < got) wrote += fs.writeSync(outFd, copyBuf, wrote, got - wrote);
+          readAt += got;
+          left -= got;
+        }
+        nextSlots.push({ n: slot.n, offset, bytes: slot.bytes - left, output: slot.output });
+        offset += slot.bytes - left;
+      }
+      fs.closeSync(outFd);
+      fs.renameSync(tmp, file);
+    } catch (error) {
+      try { fs.closeSync(outFd); } catch { /* already closed */ }
+      fs.rmSync(tmp, { force: true });
+      throw error;
+    }
     fs.closeSync(fd);
     fd = fs.openSync(file, "a+");
-    slots = index(text);
+    slots = nextSlots;
     outputBytes = kept;
   };
 
@@ -271,11 +299,7 @@ const byJob = (job: JobKey) => path.join(runsDir(), "by-job", job);
 const movedMark = (runId: string) => path.join(jobDir(runId), "moved");
 const stoppedDir = () => path.join(root(), "stopped");
 
-function writeAtomically(file: string, body: string) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(`${file}.${process.pid}`, body);
-  fs.renameSync(`${file}.${process.pid}`, file);
-}
+const writeAtomically = (file: string, body: string) => writeFileAtomically(file, body, { dirMode: 0o700 });
 
 export function readJob(runId: string): JobState | null {
   try {
@@ -331,13 +355,14 @@ export function findJob(job: JobKey): { readonly runId: string; readonly state: 
 export function claimJob(job: JobKey, runId: string): boolean {
   const entry = byJob(job);
   fs.mkdirSync(path.dirname(entry), { recursive: true, mode: 0o700 });
-  const scratch = `${entry}.${process.pid}`;
+  const scratch = `${entry}.${process.pid}.${randomBytes(4).toString("hex")}`;
   fs.writeFileSync(scratch, runId);
   try {
     fs.linkSync(scratch, entry);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
   } finally {
     fs.rmSync(scratch, { force: true });
   }
@@ -348,10 +373,14 @@ const forgetKey = (job: JobKey, runId: string) => {
 };
 
 /** A client took a finished job's exit: forgets the job unless other clients that followed it may still come back for it. */
-export function collected(runId: string, state: Extract<JobState, { s: "finished" }>) {
-  const owed = (state.owed ?? 0) - 1;
-  if (owed > 0) writeJob(runId, { ...state, owed, collectedAt: state.collectedAt ?? Date.now() });
-  else forgetJob(runId);
+export function collected(runId: string): Promise<void> {
+  return withLock(`${jobDir(runId)}.collect.lock`, () => {
+    const state = readJob(runId);
+    if (state?.s !== "finished") return;
+    const owed = (state.owed ?? 0) - 1;
+    if (owed > 0) writeJob(runId, { ...state, owed, collectedAt: state.collectedAt ?? Date.now() });
+    else forgetJob(runId);
+  });
 }
 
 /** Removes a job and its key: a client took its result, or nobody can want it. */
@@ -426,7 +455,21 @@ export function stopJob(runId: string, why: StopWhy): boolean {
   const state = readJob(runId);
   if (state?.s === "finished") { forgetJob(runId); return true; }
   if (!isLive(runId, state) || state?.s !== "live") return false;
-  fs.writeFileSync(path.join(jobDir(runId), "stop"), why);
+  const dir = jobDir(runId);
+  if (!fs.existsSync(dir)) return false;
+  const stopFile = path.join(dir, "stop");
+  if (why === "moved") {
+    const existing = (() => { try { return fs.readFileSync(stopFile, "utf8"); } catch { return ""; } })();
+    if (existing === "cancelled" || existing === "superseded") {
+      try { process.kill(state.pid, "SIGUSR2"); return true; } catch { return false; }
+    }
+  }
+  try {
+    writeAtomically(stopFile, why);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
   try { process.kill(state.pid, "SIGUSR2"); return true; } catch { return false; }
 }
 

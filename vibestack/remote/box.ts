@@ -14,7 +14,7 @@
 //   ~/.vibestack/runs/<run>/             the job: its state and journal (job.ts)
 //   ~/.vibestack/stopped/<run>           why a job the box stopped and forgot is gone
 //   ~/.vibestack/box                     the name this box's client calls it (adopt.ts)
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { flushCompileCache } from "node:module";
 import net from "node:net";
@@ -27,11 +27,11 @@ import {
   stallCpuMs, stopJob, stopWhy, superseded, sweepJobs, worktreeAt, writeJob,
   type JobInfo, type Journal, type Lifetime, type Replacing, type StopReason, type StopWhy,
 } from "./job.ts";
-import { withLock as lockAt } from "./lock.ts";
+import { appendJsonlRotated, withLock as lockAt, writeAtomically } from "./lock.ts";
 import { refused, type PackRemote } from "./packs.ts";
 import { ensureNode, prepare, restored } from "./prepare.ts";
-import { isOutput, returnsToLaptop, type Requirements } from "./project.ts";
-import { applyDelta, git, IDENTITY, overlay, snapshot, withAdded, type PathDelta } from "./tree.ts";
+import { BOX_SHARE, isOutput, returnsToLaptop, spareLimit, type Requirements } from "./project.ts";
+import { applyDelta, git, IDENTITY, overlay, safePath, snapshot, withAdded, type PathDelta } from "./tree.ts";
 import { around, pullPool, seedPool } from "./warm.ts";
 import {
   decodeToBox, encode, isJobKey, LEASE_MS, lineReader, PING_MS, type FromBox, type JobKey, type Link, type Outcome, type RunRecord, type RunRequest, type Sha, type ToBox,
@@ -136,6 +136,8 @@ interface Follower {
   readonly client: string;
   /** The last frame of this client applied. */
   heard: number;
+  /** The last client frame number acknowledged back to this client. */
+  acked: number;
   /** It has acknowledged the job: only then do its signals and its bye count. */
   confirmed: boolean;
   /** It has the job's exit (`bye`), left the job to go on and may be back for it (`detach`), or cancelled it while others follow it (`cancel`). */
@@ -268,6 +270,10 @@ class Session {
         if (message.n > follower.heard + 1) { socket.destroy(); return; }
         follower.heard = message.n;
         this.apply(follower, message.frame);
+        if (follower.heard - follower.acked >= 32) {
+          follower.acked = follower.heard;
+          socket.write(encode({ t: "ack", n: follower.heard, run: this.runId }));
+        }
         return;
       }
       if (message.t === "ack") {
@@ -275,6 +281,7 @@ class Session {
         this.isConfirmed = true;
         this.markConfirmed();
         if (this.exitN !== null && message.n >= this.exitN) follower.tookExit = true;
+        follower.acked = follower.heard;
         socket.write(encode({ t: "ack", n: follower.heard, run: this.runId }));
         return;
       }
@@ -393,7 +400,7 @@ class Session {
    */
   private hello(socket: net.Socket, { seen, client, tail }: Extract<Link, { t: "hello" }>): Follower {
     this.starter ??= client;
-    const follower = this.followers.get(client) ?? { client, heard: 0, confirmed: false, done: null, link: null, lastSeenAt: Date.now() };
+    const follower = this.followers.get(client) ?? { client, heard: 0, acked: 0, confirmed: false, done: null, link: null, lastSeenAt: Date.now() };
     this.followers.set(client, follower);
     if (follower.link && follower.link.socket !== socket) follower.link.socket.destroy();
     const joined = client !== this.starter;
@@ -405,6 +412,7 @@ class Session {
       const phase = this.servedAt === null ? this.phase : "finished";
       socket.write(encode({ t: "attached", run: this.runId, startedAt: this.startedAt, phase, trimmed: cut !== undefined && this.journal.trims(seen, cut) }));
     }
+    follower.acked = follower.heard;
     socket.write(encode({ t: "ack", n: follower.heard, run: this.runId }));
     this.save();
     this.pump(follower);
@@ -644,8 +652,9 @@ async function fetchOrigin(session: Session, run: RunRequest, bare: string) {
   void session.whenCancelled.then(() => cancel.abort());
   const started = Date.now();
   try {
-    await git(bare, ["fetch", "-q", "--no-tags", run.origin, "+refs/heads/*:refs/remotes/origin/*"], {
-      env: { GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60", ...askpassEnv(token) },
+    const auth = githubCredConfig(token);
+    await git(bare, [...auth.args, "fetch", "-q", "--no-tags", run.origin, "+refs/heads/*:refs/remotes/origin/*"], {
+      env: { GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60", ...auth.env },
       timeoutMs: FETCH_ORIGIN_MS, signal: cancel.signal,
     });
   } catch (error) {
@@ -737,7 +746,8 @@ async function materialize(run: RunRequest, bare: string, wt: string, state: Sha
     await git(wt, ["reset", "-q", run.head]);
     if (fs.existsSync(path.join(wt, ".gitmodules"))) {
       send({ t: "phase", phase: "worktree", detail: "updating submodules" });
-      const update = (depth: string[]) => git(wt, ["submodule", "update", "--init", "--recursive", ...depth], { env: { GIT_TERMINAL_PROMPT: "0", ...askpassEnv(active?.originToken ?? null) } });
+      const auth = githubCredConfig(active?.originToken ?? null);
+      const update = (depth: string[]) => git(wt, [...auth.args, "submodule", "update", "--init", "--recursive", ...depth], { env: { GIT_TERMINAL_PROMPT: "0", ...auth.env } });
       const failure = await update(["--depth", "1"]).then(() => null, () => update([]).then(() => null, (error: unknown) => error as Error));
       if (failure) {
         const lines = failure.message.split("\n").filter((line) => line.trim());
@@ -749,12 +759,16 @@ async function materialize(run: RunRequest, bare: string, wt: string, state: Sha
   }
 }
 
-/** Lets git fetch with the client's GitHub token, when it sent one; the token stays in this process's environment. */
-function askpassEnv(token: string | null): Record<string, string> {
-  if (!token) return {};
-  const askpass = path.join(ROOT, "askpass.sh");
-  fs.writeFileSync(askpass, "#!/bin/sh\ncase \"$1\" in Username*) echo x-access-token ;; *) echo \"$VS_GIT_TOKEN\" ;; esac\n", { mode: 0o700 });
-  return { GIT_ASKPASS: askpass, VS_GIT_TOKEN: token };
+const GITHUB_CRED_SCRIPT = "#!/bin/sh\n[ \"$1\" = get ] || exit 0\nprintf 'username=x-access-token\\npassword=%s\\n' \"$VS_GIT_TOKEN\"\n";
+
+/** Scopes the client's GitHub token strictly to https://github.com via an atomically-installed credential helper. */
+export function githubCredConfig(token: string | null, rootDir = ROOT): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> } {
+  if (!token) return { args: [], env: {} };
+  const helper = path.join(rootDir, "github-cred.sh");
+  const existing = (() => { try { return fs.readFileSync(helper, "utf8"); } catch { return ""; } })();
+  if (existing !== GITHUB_CRED_SCRIPT) writeAtomically(helper, GITHUB_CRED_SCRIPT, { mode: 0o700 });
+  const quoted = `'${helper.replaceAll("'", `'\\''`)}'`;
+  return { args: ["-c", `credential.https://github.com.helper=!${quoted}`], env: { VS_GIT_TOKEN: token } };
 }
 
 // ------------------------------------------------------------- setup
@@ -830,7 +844,7 @@ async function admit(session: Session, runId: string, reservation: Reservation, 
           granted = Math.min(limit, Math.max(total - reserved, 1024 ** 3));
           say(`[remote] no room after ${Math.round(MEMORY_WAIT_MS / 60_000)} min (${gb(reserved)} of ${gb(total)} GB reserved); starting with a ${gb(granted)} GB limit\n`);
         }
-        fs.writeFileSync(path.join(reservations(), `${runId}.json`), JSON.stringify({ ...reservation, bytes: Math.min(reservation.bytes, granted) }));
+        writeAtomically(path.join(reservations(), `${runId}.json`), JSON.stringify({ ...reservation, bytes: Math.min(reservation.bytes, granted) }));
         return true;
       }
       const detail = `need ${gb(reservation.bytes)} GB; ${gb(reserved)} of ${gb(total)} GB reserved by ${live.length} run(s)`;
@@ -845,7 +859,11 @@ async function admit(session: Session, runId: string, reservation: Reservation, 
   }
 }
 
-const PAGE = 4096;
+const PAGE = (() => {
+  const out = spawnSync("getconf", ["PAGESIZE"], { encoding: "utf8" });
+  const parsed = out.status === 0 ? Number(out.stdout.trim()) : NaN;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 4096;
+})();
 
 /** `cpu`: clock ticks the process and its reaped children used. */
 interface ProcessInfo { readonly ppid: number; readonly pgrp: number; readonly sid: number; readonly rss: number; readonly cpu: number }
@@ -911,7 +929,7 @@ function cgroupSample(cgDir: string): { pids: number[]; rss: number } | null {
 }
 
 /** $1: accounting file prefix; the rest: the command. Exits with the command's code. */
-const SCOPE_WRAPPER = 'record="$1"; shift; cg="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup | head -n1)"; printf "%s\\n" "$cg" > "$record.cg" 2>/dev/null; '
+const SCOPE_WRAPPER = 'record="$1"; shift; cg_rel=$(awk -F: \'$1 == "0" { print $3; exit }\' /proc/self/cgroup 2>/dev/null); [ -n "$cg_rel" ] || cg_rel=$(cut -d: -f3 /proc/self/cgroup | head -n1); cg="/sys/fs/cgroup$cg_rel"; printf "%s\\n" "$cg" > "$record.cg" 2>/dev/null; '
   + '"$@"; code=$?; '
   + 'cat "$cg/memory.peak" > "$record.peak" 2>/dev/null; cat "$cg/memory.events" > "$record.events" 2>/dev/null; exit $code';
 
@@ -922,6 +940,8 @@ const readText = (file: string) => { try { return fs.readFileSync(file, "utf8");
 /** Pure. A cgroup's memory.peak and memory.events as numbers: the most it held, and the processes the kernel killed in it. */
 export const scopeMemory = (peak: string, events: string): ScopeMemory =>
   ({ peak: Number(peak.trim()) || 0, oomKills: Number(events.match(/^oom_kill (\d+)/m)?.[1] ?? 0) });
+
+const readScopeMemory = (dir: string) => scopeMemory(readText(path.join(dir, "memory.peak")), readText(path.join(dir, "memory.events")));
 
 function readAccounting(prefix: string): ScopeMemory {
   const measured = scopeMemory(readText(`${prefix}.peak`), readText(`${prefix}.events`));
@@ -972,7 +992,7 @@ const sliceOomKills = () => {
   return Number(readText(file).match(/^oom_kill (\d+)/m)?.[1] ?? 0);
 };
 /** Most a single run may use, and all runs together: the rest stays for sshd and the agent. */
-const ceiling = () => Math.floor(capacity() * 0.9);
+const ceiling = () => Math.floor(capacity() * BOX_SHARE);
 let scopes: boolean | null = null;
 
 /**
@@ -1011,23 +1031,7 @@ function canScope(): boolean {
   return scopes;
 }
 
-const MAX_RUNS_LOG_BYTES = 5 * 1024 * 1024;
-const KEEP_RUNS_LOG_LINES = 5000;
-async function appendRunsLog(file: string, entry: unknown) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify(entry) + "\n");
-  try {
-    if (fs.statSync(file).size <= MAX_RUNS_LOG_BYTES) return;
-    await lockAt(path.join(path.dirname(file), "runs-log.lock"), () => {
-      if (fs.statSync(file).size <= MAX_RUNS_LOG_BYTES) return;
-      const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
-      const kept = lines.slice(-KEEP_RUNS_LOG_LINES).join("\n") + "\n";
-      const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-      fs.writeFileSync(tmp, kept);
-      fs.renameSync(tmp, file);
-    }, 60_000);
-  } catch { /* best-effort rotation */ }
-}
+const appendRunsLog = (file: string, entry: unknown) => appendJsonlRotated(file, entry, path.join(path.dirname(file), "runs-log.lock"));
 
 const MAINTENANCE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AGENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1104,11 +1108,18 @@ async function runBoxMaintenance(bare: string, currentRunId: string) {
   } catch { /* best-effort maintenance */ }
 }
 
+let supportsLiteralScopeArgs: boolean | undefined;
+
 /** OOMPolicy=continue keeps systemd from SIGTERMing the rest of the scope when the kernel kills a process. */
-const inScope = (limit: number, argv: readonly string[], unit?: string) => [
-  "systemd-run", "--user", "--scope", "--quiet", "--collect", `--slice=${SLICE}`, ...(unit ? [`--unit=${unit}`] : []),
-  "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--", ...argv,
-];
+function inScope(limit: number, argv: readonly string[], unit?: string): string[] {
+  supportsLiteralScopeArgs ??= spawnSync("systemd-run", ["--help"], { encoding: "utf8", timeout: 10_000 }).stdout?.includes("--expand-environment=") ?? false;
+  return [
+    "systemd-run", "--user", "--scope", "--quiet", "--collect", `--slice=${SLICE}`,
+    ...(supportsLiteralScopeArgs ? ["--expand-environment=no"] : []),
+    ...(unit ? [`--unit=${unit}`, "-p", "TimeoutStopSec=3s"] : []),
+    "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--", ...argv,
+  ];
+}
 
 /** Keeps `current` and the newest refs under a prefix, `keep` in all: ref names lead with their run's time, and snapshot commits all share one date. */
 async function pruneRefs(bare: string, prefix: string, keep: number, current: string) {
@@ -1204,6 +1215,44 @@ async function pull(repoKey: string, key: string) {
     await pruneRefs(bare, `refs/vs/${key}/pull/`, 3, ref);
     process.stdout.write(JSON.stringify({ base, result, ref, files: asked.taken.length, bytes: bytesOf(wt, asked.taken) }) + "\n");
   });
+}
+
+const COALESCE_FLUSH_BYTES = 32 * 1024;
+
+function attachStreamCoalescer(session: Session, child: ChildProcess): () => void {
+  let closed = false;
+  const pendingOut: Record<"out" | "err", { chunks: Buffer[]; bytes: number; timer: NodeJS.Timeout | null }> = {
+    out: { chunks: [], bytes: 0, timer: null },
+    err: { chunks: [], bytes: 0, timer: null },
+  };
+  const flushStream = (stream: "out" | "err") => {
+    const buf = pendingOut[stream];
+    if (buf.timer) { clearTimeout(buf.timer); buf.timer = null; }
+    if (closed || !buf.chunks.length) return;
+    const merged = buf.chunks.length === 1 ? buf.chunks[0]! : Buffer.concat(buf.chunks);
+    buf.chunks = [];
+    buf.bytes = 0;
+    session.output(stream, merged);
+  };
+  const enqueueStream = (stream: "out" | "err", chunk: Buffer) => {
+    if (closed) return;
+    const buf = pendingOut[stream];
+    buf.chunks.push(chunk);
+    buf.bytes += chunk.length;
+    if (buf.bytes >= COALESCE_FLUSH_BYTES) flushStream(stream);
+    else if (!buf.timer) buf.timer = setTimeout(() => flushStream(stream), 4);
+  };
+  const onOut = (chunk: Buffer) => enqueueStream("out", chunk);
+  const onErr = (chunk: Buffer) => enqueueStream("err", chunk);
+  child.stdout!.on("data", onOut);
+  child.stderr!.on("data", onErr);
+  return () => {
+    child.stdout!.off("data", onOut);
+    child.stderr!.off("data", onErr);
+    flushStream("out");
+    flushStream("err");
+    closed = true;
+  };
 }
 
 // ------------------------------------------------------------- serve
@@ -1302,7 +1351,7 @@ async function serve(session: Session) {
   const setupLimit = Math.max(limit, Math.min(ceiling(), run.needs.setupMemoryBytes ?? limit));
   const killedBefore = sliceOomKills();
   const unprepared = await prepare({
-    run, worktree: wt, stateDir, depot, boot: bootId(), say, stopped: () => session.cancelled,
+    run, worktree: wt, stateDir, depot, boot: bootId(), say, stopped: () => session.cancelled, whenStopped: session.whenCancelled,
     restored: run.stayOn ? () => restored({ cli: run.stayOn!.argv[0]!, say, stop: session.whenCancelled }) : undefined,
     shell: (command) => runShell(session, command, wt, setupEnv, setupLimit),
     phase: (phase, detail) => send({ t: "phase", phase, detail }),
@@ -1322,20 +1371,25 @@ async function serve(session: Session) {
   const wanted = Math.min(limit, run.needs.watch ? WATCH_RESERVATION : run.needs.reserveBytes);
   const admission = await admit(session, runId, { pid: process.pid, boot: bootId(), bytes: wanted, worktree: run.worktree, argv: run.argv, started: Date.now() }, limit);
   const { waitedMs } = admission;
-  limit = admission.limit;
-  const reserve = Math.min(wanted, limit);
+  const reserve = Math.min(wanted, admission.limit);
+  limit = spareLimit(admission.limit, ceiling(), liveReservations().reduce((sum, r) => sum + r.bytes, 0) - reserve);
   const reservationFile = path.join(reservations(), `${runId}.json`);
   if (session.cancelled) { fs.rmSync(reservationFile, { force: true }); return stop(); }
 
   if (down()) { fs.rmSync(reservationFile, { force: true }); return; }
-  const scoped = canScope();
+  const scopeUnit = canScope() ? `vs-${runId}.scope` : null;
+  const scoped = scopeUnit !== null;
   // In a scope, a small wrapper outlives the command so it can read the scope's
   // exact peak and OOM count before the scope disappears.
   const accounting = path.join(stateDir, `run-${runId}`);
-  const argv = scoped ? inScope(limit, ["/bin/sh", "-c", SCOPE_WRAPPER, "vs-run", accounting, ...run.argv], `vs-${runId}`) : [...run.argv];
+  const argv = scopeUnit ? inScope(limit, ["/bin/sh", "-c", SCOPE_WRAPPER, "vs-run", accounting, ...run.argv], scopeUnit) : [...run.argv];
   const startedRun = Date.now();
-  const missing = cannotStart(run.argv[0]!, path.join(wt, run.cwd), env.PATH ?? "");
-  const child = missing ? null : session.spawnTracked(argv[0]!, argv.slice(1), { cwd: path.join(wt, run.cwd), env, stdin: true });
+  if (run.cwd !== "" && !safePath(run.cwd)) throw new Error(`invalid working directory ${JSON.stringify(run.cwd)}`);
+  const runCwd = path.resolve(wt, run.cwd);
+  const resolvedWt = path.resolve(wt);
+  if (runCwd !== resolvedWt && !runCwd.startsWith(resolvedWt + path.sep)) throw new Error(`working directory escapes worktree: ${JSON.stringify(run.cwd)}`);
+  const missing = cannotStart(run.argv[0]!, runCwd, env.PATH ?? "");
+  const child = missing ? null : session.spawnTracked(argv[0]!, argv.slice(1), { cwd: runCwd, env, stdin: true });
   const spawnError = missing ?? (child && await new Promise<NodeJS.ErrnoException | null>((resolve) => { child.once("spawn", () => resolve(null)); child.once("error", resolve); }));
   if (!child || spawnError || !child.pid) {
     fs.rmSync(reservationFile, { force: true });
@@ -1347,34 +1401,9 @@ async function serve(session: Session) {
   }
   const pgid = child.pid;
   session.running();
-  fs.writeFileSync(reservationFile, JSON.stringify({ pid: process.pid, group: pgid, boot: bootId(), bytes: reserve, worktree: run.worktree, argv: run.argv, started: startedRun } satisfies Reservation));
+  writeAtomically(reservationFile, JSON.stringify({ pid: process.pid, group: pgid, boot: bootId(), bytes: reserve, worktree: run.worktree, argv: run.argv, started: startedRun } satisfies Reservation));
   for (const name of session.pendingSignals.splice(0)) killGroup(pgid, name);
-  const COALESCE_FLUSH_BYTES = 32 * 1024;
-  const pendingOut: Record<"out" | "err", { chunks: Buffer[]; bytes: number; timer: NodeJS.Timeout | null }> = {
-    out: { chunks: [], bytes: 0, timer: null },
-    err: { chunks: [], bytes: 0, timer: null },
-  };
-  const flushStream = (stream: "out" | "err") => {
-    const buf = pendingOut[stream];
-    if (buf.timer) { clearTimeout(buf.timer); buf.timer = null; }
-    if (!buf.chunks.length) return;
-    const merged = buf.chunks.length === 1 ? buf.chunks[0]! : Buffer.concat(buf.chunks);
-    buf.chunks = [];
-    buf.bytes = 0;
-    session.output(stream, merged);
-  };
-  const enqueueStream = (stream: "out" | "err", chunk: Buffer) => {
-    const buf = pendingOut[stream];
-    buf.chunks.push(chunk);
-    buf.bytes += chunk.length;
-    if (buf.bytes >= COALESCE_FLUSH_BYTES) {
-      flushStream(stream);
-    } else if (!buf.timer) {
-      buf.timer = setTimeout(() => flushStream(stream), 4);
-    }
-  };
-  child.stdout!.on("data", (chunk: Buffer) => enqueueStream("out", chunk));
-  child.stderr!.on("data", (chunk: Buffer) => enqueueStream("err", chunk));
+  const closeStreams = attachStreamCoalescer(session, child);
 
   let syncing = Promise.resolve();
   applyLive = () => {
@@ -1403,7 +1432,7 @@ async function serve(session: Session) {
     const rss = sampled ? sampled.rss : group!.reduce((sum, [, p]) => sum + p.rss, 0);
     peak = Math.max(peak, rss);
     if (cachedCgDir) {
-      const now = scopeMemory(readText(path.join(cachedCgDir, "memory.peak")), readText(path.join(cachedCgDir, "memory.events")));
+      const now = readScopeMemory(cachedCgDir);
       if (now.oomKills > polled.oomKills) {
         say(`[remote] out of memory: the kernel killed a process of \`${run.argv.join(" ")}\` at the run's ${gb(limit)} GB limit (${now.oomKills} so far); what is left of it goes on. `
           + `A higher limit is ${settingOf(run, "memoryGb")} in vibestack.json\n`);
@@ -1430,9 +1459,16 @@ async function serve(session: Session) {
       child.on("close", () => { clearTimeout(settle); resolve([c, s]); });
     });
   });
-  flushStream("out");
-  flushStream("err");
+  closeStreams();
   clearInterval(monitor);
+  const cgDir = cachedCgDir || (scoped ? readTrimmed(`${accounting}.cg`) : "");
+  const atExit = cgDir ? readScopeMemory(cgDir) : polled;
+  if (scopeUnit) {
+    const failure = await new Promise<Error | null>((resolve) => {
+      execFile("systemctl", ["--user", "stop", scopeUnit], { timeout: 10_000 }, (error) => resolve(error));
+    });
+    if (failure && cgDir && /^populated 1$/m.test(readText(path.join(cgDir, "cgroup.events")))) say(`[remote] could not stop ${scopeUnit}: ${failure.message.trim()}\n`);
+  }
   // Whatever of the session ignored SIGTERM goes now, before its memory is released.
   for (let tries = 0; tries < 30 && members(pgid).size; tries++) await sleep(100);
   if (members(pgid).size) killGroup(pgid, "SIGKILL");
@@ -1444,7 +1480,7 @@ async function serve(session: Session) {
   // A box that went down between the last look and the spawn fails the scope at once: nothing ran, and the client wakes the box.
   if (scoped && exitCode !== 0 && !session.cancelled && Date.now() - startedRun < SCOPE_FAILS_MS && down()) return;
   const written = readAccounting(accounting);
-  const measured: ScopeMemory = { peak: Math.max(written.peak, polled.peak), oomKills: Math.max(written.oomKills, polled.oomKills) };
+  const measured: ScopeMemory = { peak: Math.max(written.peak, polled.peak, atExit.peak), oomKills: Math.max(written.oomKills, polled.oomKills, atExit.oomKills) };
   const outcome: Outcome = session.cancelled ? "cancelled" : measured.oomKills > 0 || (!scoped && exitCode === 137 && peak >= limit * 0.85) ? "oom" : "exited";
 
   // Outputs: what the box worktree now holds beyond the laptop state it was last moved to. That state is the
@@ -1530,10 +1566,21 @@ async function own(runId: string) {
   if (!await listen(server, socketOf(runId))) { flushCompileCache(); process.exit(0); }
   const job = new Session(runId);
   session = active = job;
+  let crashing = false;
   process.on("uncaughtException", (error) => {
+    if (crashing) return;
+    crashing = true;
     job.cancel();
     send({ t: "fatal", message: error.message });
     job.finished();
+    void Promise.race([job.released, sleep(5000)]).then(async () => {
+      server.close();
+      await job.close();
+      active = null;
+      try { job.journal.close(); } catch { /* already closed */ }
+      fs.rmSync(socketOf(runId), { force: true });
+      process.exit(1);
+    });
   });
   process.on("SIGUSR2", () => {
     const why = stopWhy(runId);
@@ -1586,17 +1633,22 @@ function join(runId: string, job: JobKey | null): string | null {
 function collect(runId: string, startedAt: number, info: JobInfo) {
   const journal = openJournal(jobDir(runId));
   let heard = 0;
+  let finishing = false;
   const out = (line: string) => process.stdout.write(line);
   process.stdout.on("error", () => process.exit(0));
-  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("end", () => { if (!finishing) process.exit(0); });
   process.stdin.on("data", lineReader((line) => {
     let message: ReturnType<typeof decodeToBox>;
     try { message = decodeToBox(line); } catch { process.exit(0); }
     if ("frame" in message) {
       heard = Math.max(heard, message.n);
-      const state = message.frame.t === "bye" ? readJob(runId) : null;
-      if (state?.s === "finished") collected(runId, state);
-      if (message.frame.t === "bye" || message.frame.t === "detach") process.stdout.end(() => process.exit(0));
+      if (message.frame.t === "bye") {
+        finishing = true;
+        void collected(runId).finally(() => process.stdout.end(() => process.exit(0)));
+      } else if (message.frame.t === "detach") {
+        finishing = true;
+        process.stdout.end(() => process.exit(0));
+      }
       return;
     }
     if (message.t === "hello") {

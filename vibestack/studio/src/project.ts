@@ -17,9 +17,10 @@ import { appScript as scriptOfApp, citations, codeDirs, filesUnder, packageCode,
 import type { Session, Verdict } from "../gen/index.ts";
 import type { Outline } from "../gen/outline.ts";
 import { manifestOf, nodesOf, type Ids, type Manifest } from "./doc.ts";
-import { graphOfSpec, simulateModule, specDirOf, type SpecModelGraph } from "./graph.ts";
+import { closeSimWorker, graphOfSpec, simulateModule, specDirOf, type SpecModelGraph } from "./graph.ts";
 import { outlineOf, specOrder } from "./markdown.ts";
-import { closePreview, ensurePreview, type PreviewInfo } from "./preview.ts";
+import { closePreview, ensurePreview, hasReactOwner, readStudioConfig, type PreviewInfo, type StudioOverrides } from "./preview.ts";
+export { hasReactOwner, readStudioConfig, type StudioOverrides };
 import type { ComponentIndex } from "../../stories/emit.ts";
 
 const EXT = path.extname(import.meta.filename);
@@ -118,6 +119,22 @@ function collectSpecDirs(specDir: string): string[] {
   return dirs;
 }
 
+function specFileId(file: string): string | undefined {
+  try {
+    const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    return stat?.isFile() ? `${stat.dev}:${stat.ino}` : undefined;
+  } catch { return undefined; }
+}
+
+function specDirVersion(dir: string): { id: string; version: string } | undefined {
+  try {
+    const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (!stat?.isDirectory()) return undefined;
+    const id = `${stat.dev}:${stat.ino}`;
+    return { id, version: `${id}:${stat.mtimeNs}:${stat.ctimeNs}` };
+  } catch { return undefined; }
+}
+
 /**
  * Watch `spec/` without full-tree polling or Linux Node `recursive_watch`: combines per-directory
  * non-recursive `fs.watch` handles with per-file `fs.watch` handles (`kqueue` on macOS for instant
@@ -127,42 +144,46 @@ function collectSpecDirs(specDir: string): string[] {
 export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatcher {
   const relSpecDir = specDirOf(root);
   const specDir = path.join(root, relSpecDir);
-  const dirWatchers = new Map<string, fs.FSWatcher>();
+  const dirWatchers = new Map<string, { id: string; version: string; watcher?: fs.FSWatcher }>();
   const fileWatchers = new Map<string, { id: string; watcher: fs.FSWatcher }>();
-  const dirMtimes = new Map<string, bigint>();
   let dirCheckTimer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
 
-  const notify = () => {
+  const notify = (change?: { file: string; directory?: string }) => {
     if (closed) return;
-    sync();
+    const watched = change && fileWatchers.get(change.file);
+    if (!change || !watched || specFileId(change.file) !== watched.id ||
+      (change.directory && specDirVersion(change.directory)?.version !== dirWatchers.get(change.directory)?.version)) sync();
     onChange();
   };
 
   const syncDirs = () => {
     const presentDirs = new Set<string>();
-    dirMtimes.clear();
     for (const dir of collectSpecDirs(specDir)) {
-      const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
-      if (!stat?.isDirectory()) continue;
+      const identity = specDirVersion(dir);
+      if (!identity) continue;
       presentDirs.add(dir);
-      dirMtimes.set(dir, stat.mtimeNs);
-      if (dirWatchers.has(dir)) continue;
+      const prior = dirWatchers.get(dir);
+      const entry = { ...identity, watcher: prior?.id === identity.id ? prior.watcher : undefined };
+      dirWatchers.set(dir, entry);
+      if (entry.watcher) continue;
+      prior?.watcher?.close();
       try {
-        const watcher = fs.watch(dir, { recursive: false, persistent: false }, notify);
+        const watcher = fs.watch(dir, { recursive: false, persistent: false }, (_, file) => {
+          notify(file && path.basename(file) === file ? { file: path.join(dir, file), directory: dir } : undefined);
+        });
         watcher.on("error", () => {
-          if (dirWatchers.get(dir) === watcher) dirWatchers.delete(dir);
+          const current = dirWatchers.get(dir);
+          if (current?.watcher === watcher) current.watcher = undefined;
           watcher.close();
         });
-        dirWatchers.set(dir, watcher);
-      } catch {
-        dirWatchers.delete(dir);
-      }
+        entry.watcher = watcher;
+      } catch { continue; }
     }
-    for (const [dir, watcher] of dirWatchers) {
+    for (const [dir, { watcher }] of dirWatchers) {
       if (!presentDirs.has(dir)) {
         dirWatchers.delete(dir);
-        watcher.close();
+        watcher?.close();
       }
     }
   };
@@ -179,15 +200,17 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
     }
     for (const rel of relFiles) {
       const abs = path.join(root, rel);
-      const stat = fs.lstatSync(abs, { bigint: true, throwIfNoEntry: false });
-      if (!stat?.isFile()) continue;
+      const id = specFileId(abs);
+      if (!id) continue;
       present.add(abs);
-      const id = `${stat.dev}:${stat.ino}`;
       const prior = fileWatchers.get(abs);
       if (prior?.id === id) continue;
       prior?.watcher.close();
       try {
-        const watcher = fs.watch(abs, { persistent: false }, notify);
+        const name = path.basename(abs);
+        const watcher = fs.watch(abs, { persistent: false }, (event, file) => {
+          notify(event === "change" && file === name ? { file: abs } : undefined);
+        });
         watcher.on("error", () => {
           if (fileWatchers.get(abs)?.watcher === watcher) fileWatchers.delete(abs);
           watcher.close();
@@ -210,9 +233,8 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
   if (process.platform === "darwin") {
     dirCheckTimer = setInterval(() => {
       if (closed) return;
-      for (const [dir, prevMtime] of dirMtimes) {
-        const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
-        if (!stat?.isDirectory() || stat.mtimeNs !== prevMtime) {
+      for (const [dir, { version }] of dirWatchers) {
+        if (specDirVersion(dir)?.version !== version) {
           notify();
           return;
         }
@@ -228,18 +250,87 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
         clearInterval(dirCheckTimer);
         dirCheckTimer = undefined;
       }
-      for (const watcher of dirWatchers.values()) watcher.close();
+      for (const { watcher } of dirWatchers.values()) watcher?.close();
       dirWatchers.clear();
       for (const entry of fileWatchers.values()) entry.watcher.close();
       fileWatchers.clear();
-      dirMtimes.clear();
     },
   };
 }
 
 const readJson = <T>(file: string): T | undefined => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
-/** The project's name in its package.json, or its directory's. A trusted call: VibeLang code receives its `Error`s as failures. */
-export const projectName = trusted((root: string) => readJson<{ name?: string }>(path.join(root, "package.json"))?.name ?? path.basename(root), [Error]);
+
+function parseTomlSectionName(file: string, section: string): string | undefined {
+  if (!fs.existsSync(file)) return undefined;
+  let text: string;
+  try { text = fs.readFileSync(file, "utf8"); } catch { return undefined; }
+  let inSection = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    if (line.startsWith("[")) {
+      inSection = line === `[${section}]`;
+      continue;
+    }
+    if (!inSection) continue;
+    const match = /^name\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line);
+    if (match) {
+      const name = (match[1] ?? match[2] ?? "").trim();
+      if (name) return name;
+    }
+  }
+  return undefined;
+}
+
+/** Split a configured command string into `[program, args]` without invoking a shell. @throws {never} */
+export function parseCommandString(command: string): [string, string[]] | undefined {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let inToken = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = "";
+        inToken = false;
+      }
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) tokens.push(current);
+  if (tokens.length === 0) return undefined;
+  return [tokens[0]!, tokens.slice(1)];
+}
+
+/** The project's name in `package.json`, `Cargo.toml`, `pyproject.toml`, `foundry.toml`, or its directory's. A trusted call. */
+export const projectName = trusted((root: string) => {
+  const pkgName = readJson<{ name?: string }>(path.join(root, "package.json"))?.name?.trim();
+  if (pkgName) return pkgName;
+  const cargoName = parseTomlSectionName(path.join(root, "Cargo.toml"), "package")
+    ?? parseTomlSectionName(path.join(root, "Cargo.toml"), "workspace.package");
+  if (cargoName) return cargoName;
+  const pyName = parseTomlSectionName(path.join(root, "pyproject.toml"), "project")
+    ?? parseTomlSectionName(path.join(root, "pyproject.toml"), "tool.poetry");
+  if (pyName) return pyName;
+  const foundryName = parseTomlSectionName(path.join(root, "foundry.toml"), "profile.default");
+  if (foundryName) return foundryName;
+  return path.basename(root);
+}, [Error]);
 /** What the last publish left for an agent to sync. A trusted call. */
 export const readManifest = trusted((root: string) => readJson<Manifest>(manifestFile(root)), [Error]);
 /** @throws {never} */
@@ -252,23 +343,39 @@ export const servingFile = (root: string) => path.join(root, ".studio", "serving
 export const writeServingFile = trusted((root: string, text: string) => writeWhole(servingFile(root), text), [Error]);
 
 /**
- * The script that runs the project's app (spec/index.md, "The app can be started and stopped whenever, beside any job"):
- * `start`, or `dev` when that is not the studio; undefined when there is none. A trusted call.
+ * The script or configured `studio.dev` command that runs the project's app
+ * (spec/index.md, "The app can be started and stopped whenever, beside any job"):
+ * `vibestack.json#studio.dev`, else `start`, or `dev` when that is not the studio; undefined when there is none. A trusted call.
  */
-export const appScript = trusted(scriptOfApp, [Error]);
+export const appScript = trusted((root: string) => readStudioConfig(root).dev ?? scriptOfApp(root), [Error]);
 
-/** Whether the project can be built: it has a `build` script (spec/index.md, "The app is built from published specs, when no job runs"). A trusted call. */
+/** The `[program, args]` spawned to run the project's app: `studio.dev` if configured, else `pnpm run <script>`. A trusted call. */
+export const devCommand = trusted(function devCommand(root: string): [string, string[]] | undefined {
+  const configured = readStudioConfig(root).dev;
+  if (configured) return parseCommandString(configured);
+  const script = scriptOfApp(root);
+  return script ? ["pnpm", ["run", script]] : undefined;
+}, [Error]);
+
+/** Whether the project can be built: it has a `studio.build` command, a `build` script, or a Cargo/Foundry manifest (spec/index.md, "The app is built from published specs, when no job runs"). A trusted call. */
 export const buildable = trusted((root: string) => buildCommand(root) !== undefined, [Error]);
 
 /**
- * How the project is built (spec/index.md, "The app is built from published specs, when no job runs"): at a workspace
- * root, every app under `apps/` that has a `build` script; elsewhere, the project's own `build` script. A trusted call.
+ * How the project is built (spec/index.md, "The app is built from published specs, when no job runs"): `studio.build`
+ * when configured, else at a workspace root every app under `apps/` with a `build` script, else the project's own
+ * `build` script, else `cargo build` / `forge build` when those manifests exist. A trusted call.
  */
 export const buildCommand = trusted(function buildCommand(root: string): [string, string[]] | undefined {
+  const configured = readStudioConfig(root).build;
+  if (configured) return parseCommandString(configured);
   const apps = path.join(root, "apps");
   const workspaceApps = fs.existsSync(path.join(root, "pnpm-workspace.yaml")) && fs.existsSync(apps)
     && fs.readdirSync(apps).some((name) => packageScripts(path.join(apps, name)).build);
-  return workspaceApps ? ["pnpm", ["--filter", "./apps/*", "run", "build"]] : packageScripts(root).build ? ["pnpm", ["run", "build"]] : undefined;
+  if (workspaceApps) return ["pnpm", ["--filter", "./apps/*", "run", "build"]];
+  if (packageScripts(root).build) return ["pnpm", ["run", "build"]];
+  if (fs.existsSync(path.join(root, "Cargo.toml"))) return ["cargo", ["build"]];
+  if (fs.existsSync(path.join(root, "foundry.toml"))) return ["forge", ["build"]];
+  return undefined;
 }, [Error]);
 
 export { servedAt };
@@ -304,24 +411,18 @@ export function specStamp(root: string): string | undefined {
   }
 }
 
-/** The command a person or agent runs in a project to check it: its own script if it can, else the delegated spec command. A trusted call. */
+/** The command a person or agent runs in a project to check it: `studio.check`, its own script if it can, `vibestack check` for non-Node repos, else the delegated spec command. A trusted call. */
 export const checkCommand = trusted(function checkCommand(root: string): string {
+  const configured = readStudioConfig(root).check;
+  if (configured) return configured;
   const scripts = packageScripts(root);
   const hasSpecBin = fs.existsSync(path.join(root, "node_modules", ".bin", SPEC_BIN)) || !scripts.check?.startsWith("spec ");
   if (scripts.check && hasSpecBin) return "pnpm check";
+  if (!fs.existsSync(path.join(root, "package.json"))) return "vibestack check";
   const [program, args] = specCommand(root, ["check"]);
   const shown = program === NODE ? "node" : program;
   return [shown, ...args.map((arg) => (path.isAbsolute(arg) ? path.relative(root, arg) : arg))].join(" ");
 }, [Error]);
-
-/** The sync skill, as a path from the project root: its own copy, or the nearest one above it. @throws {never} */
-export function skillPath(root: string): string {
-  for (let dir = root; ; dir = path.dirname(dir)) {
-    const file = path.join(dir, ".agents/skills/sync/SKILL.md");
-    if (fs.existsSync(file)) return path.relative(root, file);
-    if (dir === path.dirname(dir)) return ".agents/skills/sync/SKILL.md";
-  }
-}
 
 /**
  * The review ledger (`ledgerFile`) and Studio's state, as written: they belong to the tools, not the sync agent. Without
@@ -389,9 +490,25 @@ function stampPaths(paths: string[]): string {
   }).join("\n"));
 }
 
+function catalogDirs(root: string): string[] {
+  const dirs = new Set<string>(["."]);
+  for (const d of ["apps", "packages"]) {
+    const full = path.join(root, d);
+    if (fs.existsSync(full)) {
+      for (const n of fs.readdirSync(full)) dirs.add(`${d}/${n}`);
+    }
+  }
+  try {
+    for (const ownerDir of Object.values(loadConfig(root).spec.owners)) dirs.add(ownerDir);
+  } catch { /* ignore unreadable config */ }
+  return [...dirs];
+}
+
 function catalogPaths(root: string): string[] {
-  const dirs = [".", ...["apps", "packages"].flatMap((d) => (fs.existsSync(path.join(root, d)) ? fs.readdirSync(path.join(root, d)).map((n) => `${d}/${n}`) : []))];
-  return dirs.map((dir) => path.join(root, dir, "generated/stories/catalog.json"));
+  return [
+    path.join(root, "vibestack.json"),
+    ...catalogDirs(root).map((dir) => path.join(root, dir, "generated/stories/catalog.json")),
+  ];
 }
 
 function citationSourcePaths(root: string): string[] {
@@ -410,7 +527,10 @@ function safePendingContracts(root: string): Pending[] {
 
 const CITATIONS_WATCH_TTL_MS = 2000;
 const MAX_CITATION_WATCH_DIRS = 128;
-const SKIP_WATCH_DIRS = new Set([".git", ".studio", ".spec-cache", ".cache", ".vibe", "node_modules", "gen", "dist", "build"]);
+const SKIP_WATCH_DIRS = new Set([
+  ".git", ".studio", ".spec-cache", ".cache", ".vibe", "node_modules", "gen", "dist", "build",
+  "target", ".venv", "venv", "__pycache__", "out", "broadcast", ".anchor", ".build", ".gradle",
+]);
 
 function collectCodeWatchDirs(root: string): string[] | undefined {
   const seen = new Set<string>();
@@ -471,10 +591,11 @@ function attachCitationWatchers(root: string, markDirty: () => void): fs.FSWatch
 
 /** Close any code-directory watchers held by a `ProjectTree`. @throws {never} */
 export function closeTreeMeta(tree: ProjectTree): void {
+  appMetaCache.delete(tree.root);
   const watchers = tree.meta?.watchers;
   if (!watchers) return;
   for (const w of watchers) {
-    try { w.close(); } catch { /* already closed */ }
+    try { w.close(); } catch { continue; }
   }
   tree.meta!.watchers = undefined;
 }
@@ -560,7 +681,15 @@ const appMetaCache = new Map<string, { stamp: string; script?: string; buildable
 
 function appMetaStamp(root: string): string {
   const appsDir = path.join(root, "apps");
-  const files = [path.join(root, "package.json"), path.join(root, "pnpm-workspace.yaml"), appsDir];
+  const files = [
+    path.join(root, "vibestack.json"),
+    path.join(root, "package.json"),
+    path.join(root, "pnpm-workspace.yaml"),
+    path.join(root, "Cargo.toml"),
+    path.join(root, "pyproject.toml"),
+    path.join(root, "foundry.toml"),
+    appsDir,
+  ];
   if (fs.existsSync(appsDir)) {
     try {
       for (const name of fs.readdirSync(appsDir)) files.push(path.join(appsDir, name, "package.json"));
@@ -586,19 +715,19 @@ export function cachedAppMeta(root: string): { script?: string; buildable: boole
  * The specs as the page shows them, and everything `accept` would record (the `review` stage), or the
  * `problem` that keeps the specs from being read as one tree. A trusted call.
  */
-export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snapshot, "specs" | "review" | "problem" | "graphs"> {
+export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snapshot, "specs" | "review" | "problem" | "graphs" | "specDir"> {
   const { root } = tree;
+  const specDir = specDirOf(root);
   const texts = specTexts(root);
-  const entries = Object.entries(texts).sort(([a], [b]) => specOrder(a, b));
+  const entries = Object.entries(texts).sort(([a], [b]) => specOrder(a, b, specDir));
   const { componentsStamp, citationsStamp, components, citations: allCitations } = ensureTreeMeta(tree);
-  const graphKey = short(`${entries.map(([f, t]) => `${f}\0${t}`).join("\0")}\0${componentsStamp}\0${citationsStamp}`);
+  const graphKey = short(`${specDir}\0${entries.map(([f, t]) => `${f}\0${t}`).join("\0")}\0${componentsStamp}\0${citationsStamp}`);
   let specs: SpecView[];
   let graphs: Record<string, SpecModelGraph>;
   if (tree.graphCache && tree.graphCache.key === graphKey) {
     specs = tree.graphCache.specs;
     graphs = tree.graphCache.graphs;
   } else {
-    const specDir = specDirOf(root);
     specs = entries
       .map(([file, text]) => ({ file, module: specName(file, specDir), hash: short(text), text, outline: outlineOf(file, text) }));
     graphs = Object.fromEntries(
@@ -620,8 +749,8 @@ export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snaps
     }
     const locks = new Map<string, Lock>();
     const citedAt = citationLookup(root, allCitations);
-    return { specs, graphs, review: [...read.flatMap((s) => pending(root, s, read, locks, citedAt).map((p) => reviewItem(p, s.file))), ...[...pendingSpecs(root, read), ...safePendingContracts(root)].map((p) => reviewItem(p))] };
-  } catch (e) { return { specs, graphs, review: [], problem: (e as Error).message }; }
+    return { specDir, specs, graphs, review: [...read.flatMap((s) => pending(root, s, read, locks, citedAt).map((p) => reviewItem(p, s.file))), ...[...pendingSpecs(root, read), ...safePendingContracts(root)].map((p) => reviewItem(p))] };
+  } catch (e) { return { specDir, specs, graphs, review: [], problem: (e as Error).message }; }
 }, [Error]);
 
 /** Build a live SpecModelGraph for an unsaved spec draft with project component and test backlinks. A trusted call. */
@@ -637,7 +766,7 @@ export async function studioPreview(root: string, allowedOrigins: readonly strin
   return ensurePreview(root, components, allowedOrigins);
 }
 
-export { closePreview, simulateModule, specDirOf };
+export { closePreview, closeSimWorker, simulateModule, specDirOf };
 
 let pageBuild: Promise<unknown> | undefined;
 
@@ -751,7 +880,8 @@ export async function buildPage(): Promise<void> {
  * each source path from the project root; undefined when there are none. A trusted call.
  */
 export const componentsOf = trusted(function componentsOf(root: string): ComponentIndex | undefined {
-  const dirs = [".", ...["apps", "packages"].flatMap((d) => (fs.existsSync(path.join(root, d)) ? fs.readdirSync(path.join(root, d)).map((n) => `${d}/${n}`) : []))];
+  if (!hasReactOwner(root)) return undefined;
+  const dirs = catalogDirs(root);
   const found = dirs.flatMap((dir) => {
     const index = readJson<ComponentIndex>(path.join(root, dir, "generated/stories/catalog.json"));
     return index ? [{ dir, index }] : [];
@@ -781,6 +911,7 @@ export interface Check { results: Result[]; ok?: boolean; next?: string; finishe
 /** Everything the page (./page/) shows for a project, as ./server.vibe answers `GET /api/project`. */
 export interface Snapshot {
   project: { id: string; name: string; root: string };
+  specDir: string;
   session: Session;
   heard: boolean;
   specs: SpecView[];
@@ -813,7 +944,17 @@ export type Plan =
  * Check a publish against the project, and work out the manifest it leaves: the baseline the agent last synced, and
  * where each story and rule came from. A trusted call. */
 export const planPublish = trusted(function planPublish(root: string, body: Publish): Plan {
-  // Nothing but a spec is written or deleted, whatever the page sends.
+  if (!body || !Array.isArray(body.files) || !Array.isArray(body.origins)) {
+    return { status: 400, body: { error: "files and origins arrays are required" } };
+  }
+  const malformedFile = body.files.find((f) => !f || typeof f !== "object" || typeof f.file !== "string" || (f.text !== null && typeof f.text !== "string") || (f.base !== null && typeof f.base !== "string"));
+  if (malformedFile !== undefined) {
+    return { status: 400, body: { error: "each file entry must have file, base, and text" } };
+  }
+  const malformedOrigin = body.origins.find((o) => !Array.isArray(o) || o.length !== 2 || typeof o[0] !== "string" || (o[1] !== null && typeof o[1] !== "string"));
+  if (malformedOrigin !== undefined) {
+    return { status: 400, body: { error: "origins must be [id, origin] pairs" } };
+  }
   const dir = specDirOf(root);
   const inTree = new RegExp(`^${escapeRegex(dir)}/.+\\.md$`);
   const outside = body.files.find((f) => typeof f.file !== "string" || !inTree.test(f.file));
@@ -830,12 +971,11 @@ export const planPublish = trusted(function planPublish(root: string, body: Publ
         target = path.join(target, segment);
         if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${f.file}: spec paths may not be symlinks`);
       }
-      if (f.text !== null) parseSpec(root, f.file, f.text);
+      if (f.text !== null) parseSpec(root, f.file, f.text, dir);
     } catch (e) { return { status: 400, body: { error: (e as Error).message } }; }
     if (f.text === null) delete next[f.file];
     else next[f.file] = f.text;
   }
-  // Every heading the page meant to write is a heading of the text: a prose line that starts with ## would not be.
   const origins = new Map(body.origins);
   for (const f of body.files) if (f.text !== null) {
     const stray = nodesOf(f.file, f.text).find((n) => !origins.has(n.id));

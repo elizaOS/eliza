@@ -144,16 +144,28 @@ export const OVERFLOW_CHECK_SCRIPT = `(() => {
       : "";
     return tag + id + cls;
   };
+  const scrollerCache = new WeakMap();
   const insideHorizontalScroller = (el) => {
+    const chain = [];
     let cur = el.parentElement;
+    let found = false;
     while (cur && cur !== document.documentElement) {
+      const cached = scrollerCache.get(cur);
+      if (cached !== undefined) {
+        found = cached;
+        break;
+      }
       const style = window.getComputedStyle(cur);
       if ((style.overflowX === "auto" || style.overflowX === "scroll") && cur.scrollWidth > cur.clientWidth + 1) {
-        return true;
+        scrollerCache.set(cur, true);
+        found = true;
+        break;
       }
+      chain.push(cur);
       cur = cur.parentElement;
     }
-    return false;
+    for (const node of chain) scrollerCache.set(node, found);
+    return found;
   };
   const skipTags = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "PATH", "META", "LINK", "HEAD"]);
   const elements = document.querySelectorAll("body *");
@@ -292,9 +304,11 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
       }
     }
 
+    let capturedScreenshotPath: string | undefined;
     if (collectOptions.screenshotPath && page.screenshot) {
       try {
         await page.screenshot({ path: collectOptions.screenshotPath, fullPage: true });
+        capturedScreenshotPath = collectOptions.screenshotPath;
       } catch (error) {
         notes.push(`screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -341,7 +355,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
       ?? (consoleErrors.length || pageErrors.length || failedRequests.length || overflowFindings.length ? "fail" : "pass");
     const pageUrl = page.url?.();
 
-    return {
+    const bundle: QaEvidenceBundle = {
       storyId: collectOptions.storyId ?? "unknown",
       status: inferredStatus,
       timestamp: new Date().toISOString(),
@@ -352,9 +366,10 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
       overflowFindings,
       ...(ariaSnapshot !== undefined ? { ariaSnapshot } : {}),
       ...(emulatorRequests ? { emulatorRequests } : {}),
-      ...(collectOptions.screenshotPath ? { screenshotPath: collectOptions.screenshotPath } : {}),
+      ...(capturedScreenshotPath ? { screenshotPath: capturedScreenshotPath } : {}),
       ...(notes.length ? { notes } : {}),
     };
+    return redactPayload(bundle);
   };
 
   return {

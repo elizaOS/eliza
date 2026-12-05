@@ -95,16 +95,55 @@ const keepSaid = () => {
   }
 };
 const hookExit = () => { if (!exitHooked) { exitHooked = true; process.once("exit", keepSaid); } };
+
+export function isRestoredCiCache(): boolean {
+  return process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+}
+
+export function stampsMatchRestored(recorded: string, current: string): boolean {
+  if (recorded === current) return true;
+  if (!isRestoredCiCache()) return false;
+  const recLines = recorded.split(/[\n ]/);
+  const curLines = current.split(/[\n ]/);
+  if (recLines.length !== curLines.length) return false;
+  for (let i = 0; i < recLines.length; i++) {
+    if (recLines[i] === curLines[i]) continue;
+    const r = recLines[i].split(":");
+    const c = curLines[i].split(":");
+    if (r.length !== 5 || c.length !== 5) return false;
+    if (r[0] === c[0] && r[1] === c[1]) return false;
+    if (r[2] !== c[2]) return false;
+    if (r[3] !== c[3]) {
+      try {
+        const rm = BigInt(r[3]);
+        const cm = BigInt(c[3]);
+        const secMatch = (cm % 1_000_000_000n === 0n && cm === (rm / 1_000_000_000n) * 1_000_000_000n)
+          || (rm % 1_000_000_000n === 0n && rm === (cm / 1_000_000_000n) * 1_000_000_000n);
+        if (!secMatch) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function lasting(key: string, files: string[], now = stamp(files)) {
   if (!said) {
     said = readSaid(true);
     if (needsCompact) hookExit();
   }
   const known = said[key];
-  const hit = known?.stamp === now;
+  const exact = known?.stamp === now;
+  const restored = !exact && known !== undefined && stampsMatchRestored(known.stamp, now);
+  const hit = exact || restored;
   if (hit) {
     const ts = Date.now();
-    if ((known.at ?? 0) < ts - TOUCH_FLUSH_AGE_MS) {
+    if (restored) {
+      known.stamp = now;
+      learned[key] = known;
+      hookExit();
+    } else if ((known.at ?? 0) < ts - TOUCH_FLUSH_AGE_MS) {
       needsCompact = true;
       hookExit();
     }

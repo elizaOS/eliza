@@ -47,8 +47,14 @@ layer(OrderBookMemory, { buildPerTest: true })((it) => {
     }
     try posted(at("addItem"), { qty: 2 }, signedIn("Shopper"))
     const submitted = (try posted(at("submit"), {}, signedIn("Shopper"))).status
-    const tried = [try refused(at("hold"), {}, "Shopper"), try refused(at("addItem"), { qty: "two" }, "Shopper"), try refused(at("ship"), {}, "Staff")]
+    const tried = [
+      try refused(at("hold"), {}, "Shopper"),
+      try refused(at("addItem"), { qty: "two" }, "Shopper"),
+      try refused(at("hold"), "bogus", "Staff"),
+      try refused(at("hold"), [], "Staff"),
+      try refused(at("ship"), {}, "Staff"),
+    ]
     const held = (try posted(at("hold"), undefined, signedIn("Staff"))).status
-    try Effect.try(() => assert.deepStrictEqual([submitted, tried, held], ["Pending", ["NotThisSender", "NotAnEvent", "NoRoute"], "OnHold"]))
+    try Effect.try(() => assert.deepStrictEqual([submitted, tried, held], ["Pending", ["NotThisSender", "NotAnEvent", "NotAnEvent", "NotAnEvent", "NoRoute"], "OnHold"]))
   })
 })
