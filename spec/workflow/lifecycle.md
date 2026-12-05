@@ -168,8 +168,10 @@ conversation it was asked in. A yes counts only for that exact change and
 the same kind, ID, name and revision, in that conversation, within ten
 minutes of the question, and only as the owner's
 whole answer: a yes that also says no, not, don't, cancel, stop, wait or
-never, or that runs past eight words, is not one. A done change forgets
-the question. Every other operation acts as the planner read it.
+never, or that runs past eight words, is not one. Refusing the question
+forgets it even if the reply names the workflow. A yes without a question
+changes nothing. An accepted yes is used once. Every other operation acts
+as the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes

@@ -27,7 +27,9 @@ module edge {
   /** @throws {never} */
   export function confirmationAnswer(words: string): "none" | "yes" | "declined" {
     const said = spokenName(words).split(" ").filter((word) => word !== "")
-    if (!/^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(said[0] ?? "")) return "none"
+    const first = said[0] ?? ""
+    if (/^(?:no|not|dont|don|never)$/u.test(first) || (first === "do" && said[1] === "not")) return "declined"
+    if (!/^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(first)) return "none"
     return said.length <= 8 && !said.some((word) => /^(?:no|not|dont|don|cancel|stop|wait|never)$/u.test(word)) ? "yes" : "declined"
   }
 

@@ -849,6 +849,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   try sync(() => switchTo("prompt-1", true))
   const staleApproval = try act(injected, requestingRoom.id, "Yes")
   const instructionAfterStale = prompts.map(({ instructions }) => instructions)
+  const declined = try act(injected, requestingRoom.id, "No, don't change Daily summary")
+  const delayed = try act(injected, requestingRoom.id, "Yes")
+  const instructionAfterDeclined = prompts.map(({ instructions }) => instructions)
+  const renewed = try act(injected, requestingRoom.id, "Change what my wrap-up does")
   const rewriteYes = try act(injected, requestingRoom.id, "Yes")
   const instructionAfterYes = prompts.map(({ instructions }) => instructions)
   const taskMoved = try act({ action: "modify", workflowName: "Morning check-in", cron: "0 7 * * *" }, requestingRoom.id, "Move the morning check-in to 7am")
@@ -903,6 +907,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     switchedOn: [code(onUnsaid), offAfterUnsaid, switchedOn.success, switchedOn.effectReceipts?.length, code(onAgain)],
     rewritten: [code(rewriteUnsaid), rewriteUnsaid.userFacingText, instructionUnsaid, rewriteYes.success, instructionAfterYes],
     unmatchedApproval: [code(movedWithoutReview), code(changedProposal), changedProposal.userFacingText?.includes("0 19 * * *"), beforeExactReview, code(reviewedAgain), code(staleApproval), instructionAfterStale],
+    declinedApproval: [code(declined), code(delayed), instructionAfterDeclined, code(renewed)],
     edited: [moved.success, code(taskMoved), code(renameUnsaid), renamedPrompt.success, editedState],
     read: [read.success, (read.text ?? "").startsWith("Evening digest (scheduled prompt, on; cron \"0 21 * * *\" on Asia/Tokyo time"), history.text, (taskHistory.text ?? "").startsWith("“Morning check-in” last ran ")],
     paraphrased: [code(paraphrased), paraphrased.userFacingText, code(yesElsewhere), keptAfterParaphrase],
@@ -934,6 +939,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", true,
       [{ instructions: recapInstruction, timing: { kind: "cron", expression: "0 21 * * *" } }], "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction],
     ],
+    declinedApproval: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction], "WORKFLOW_CONFIRM_TARGET"],
     edited: [true, "AUTOMATION_CHANGE_IN_VIEW", "WORKFLOW_CONFIRM_TARGET", true, [{ displayName: "Evening digest", enabled: true, revision: 8, timing: { kind: "cron", expression: "0 21 * * *" } }]],
     read: [true, true, "“Evening digest” has not run yet.", true],
     paraphrased: ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Evening digest”? I left it unchanged. Say yes or its name and I'll remove it.", "WORKFLOW_CONFIRM_TARGET", 1],
