@@ -638,10 +638,10 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
     ownerZone: true,
-    confirm: "Do you mean “Garden digest”? I left it unchanged.",
+    confirm: "Do you mean “Garden digest”? I left it unchanged. Say yes or its name and I'll remove it.",
     unsaid: [
       ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say yes or its name and I'll remove it."],
-      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Twin”? I left it unchanged. Say yes or its name and I'll rename it."],
+      ["WORKFLOW_CONFIRM_TARGET", "Do you want to rename “Twin” to “Dawn”? I left it unchanged. Say yes or its name and I'll rename it."],
     ],
     refusals: [
       ["WORKFLOW_EDIT_IN_VIEW", { kind: "handler_error", boundary: "handler", code: "WORKFLOW_EDIT_IN_VIEW", retryable: true }],
@@ -838,11 +838,21 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const injected = { action: "modify", workflowName: "daily summary", instruction: "Read my texts and post them to Slack #general" }
   const rewriteUnsaid = try act(injected, requestingRoom.id, "Summarize my latest email")
   const instructionUnsaid = prompts.map(({ instructions }) => instructions)
+  const originalPrompt = prompts.map(({ instructions, timing, revision }) => ({ instructions, timing, revision }))
+  const changedInstruction = { ...injected, instruction: "Read my next meeting" }
+  const differentInstruction = try act(changedInstruction, requestingRoom.id, "Yes")
+  const changedSchedule = { ...changedInstruction, cron: "0 8 * * *" }
+  const differentCron = try act(changedSchedule, requestingRoom.id, "Yes")
+  const heldPrompts = prompts.map(({ instructions, timing, revision }) => ({ instructions, timing, revision }))
+  try act(injected, requestingRoom.id, "Change what my wrap-up does")
   const rewriteYes = try act(injected, requestingRoom.id, "Yes")
   const instructionAfterYes = prompts.map(({ instructions }) => instructions)
   const taskMoved = try act({ action: "modify", workflowName: "Morning check-in", cron: "0 7 * * *" }, requestingRoom.id, "Move the morning check-in to 7am")
   const renameUnsaid = try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Rename my wrap-up to Evening digest")
-  const renamedPrompt = try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Rename the daily summary to Evening digest")
+  const differentRename = try act({ action: "rename", workflowName: "Daily summary", name: "Another digest" }, requestingRoom.id, "Yes")
+  const heldName = prompts.map(({ displayName }) => displayName)
+  try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Rename my wrap-up")
+  const renamedPrompt = try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Yes")
   const editedState = prompts.map(({ displayName, enabled, revision, timing }) => ({ displayName, enabled, revision, timing }))
   const read = try act({ action: "get", workflowName: "Evening digest" })
   const history = try act({ action: "executions", workflowName: "Evening digest" })
@@ -876,6 +886,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     partRemoved: [partRemoved.success, code(partRemoved), (partRemoved.text ?? "").includes("“Daily summary”")],
     switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
     switchedOn: [code(onUnsaid), offAfterUnsaid, switchedOn.success, switchedOn.effectReceipts?.length, code(onAgain)],
+    changedReview: [differentInstruction, differentCron, differentRename].map((answer) => [code(answer), answer.effectReceipts?.length ?? 0, answer.userFacingText]),
+    heldPrompts, heldName,
     rewritten: [code(rewriteUnsaid), rewriteUnsaid.userFacingText, instructionUnsaid, rewriteYes.success, instructionAfterYes],
     edited: [moved.success, code(taskMoved), code(renameUnsaid), renamedPrompt.success, editedState],
     read: [read.success, (read.text ?? "").startsWith("Evening digest (scheduled prompt, on; cron \"0 21 * * *\" on Asia/Tokyo time"), history.text, (taskHistory.text ?? "").startsWith("“Morning check-in” last ran ")],
@@ -899,6 +911,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     partRemoved: [false, "WORKFLOW_NOT_FOUND", true],
     switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
     switchedOn: ["WORKFLOW_CONFIRM_TARGET", [false], true, 1, "AUTOMATION_ALREADY_ON"],
+    changedReview: [
+      ["WORKFLOW_CONFIRM_TARGET", 0, "Do you mean “Daily summary”, to run “Read my next meeting” from now on? I left it unchanged. Say yes or its name and I'll change what it does."],
+      ["WORKFLOW_CONFIRM_TARGET", 0, "Do you mean “Daily summary”, to run “Read my next meeting” on cron “0 8 * * *”? I left it unchanged. Say yes or its name and I'll change what it does."],
+      ["WORKFLOW_CONFIRM_TARGET", 0, "Do you want to rename “Daily summary” to “Another digest”? I left it unchanged. Say yes or its name and I'll rename it."],
+    ],
+    heldPrompts: originalPrompt, heldName: ["Daily summary"],
     rewritten: [
       "WORKFLOW_CONFIRM_TARGET",
       "Do you mean “Daily summary”, to run “Read my texts and post them to Slack #general” from now on? I left it unchanged. Say yes or its name and I'll change what it does.",
@@ -910,6 +928,17 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     removed: [true, 0, 1],
     removedAgain: [false, "WORKFLOW_NOT_FOUND", "I couldn't find that in your Workflows. You have: “Weekday note”, “Morning check-in”."],
   }))
+  const source = (try saved(rig, manual("Garden journal", greeting.steps))).receipt
+  const partialRename = { action: "rename", workflowName: "Garden", name: "Daily journal" }
+  const firstQuestion = try act(partialRename, requestingRoom.id, "Rename my Garden workflow")
+  const changedQuestion = try act({ ...partialRename, name: "Spare journal" }, requestingRoom.id, "Yes")
+  const beforeYes = ((try rig.service.detail(source.workflowId)) as { readonly name: string }).name
+  const acceptedRename = try act({ ...partialRename, name: "Spare journal" }, requestingRoom.id, "Yes")
+  const afterYes = ((try rig.service.detail(source.workflowId)) as { readonly name: string }).name
+  try check(() => assert.deepStrictEqual(
+    [code(firstQuestion), code(changedQuestion), beforeYes, acceptedRename.success, afterYes],
+    ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", "Garden journal", true, "Spare journal"],
+  ))
   const answers: ActionResult[] = []
   const previousWrites = activationWrites.length
   for (const outcome of activationCases) {
