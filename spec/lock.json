@@ -2839,7 +2839,7 @@
     },
     "spec/agent/schedule/scheduledTasks.md": {
       "@document": [
-        "d3bb9ca55d8d"
+        "29f951103241"
       ],
       "## Story: Keep a recurring task exact through retries, races and restarts": [
         "11958572ea40"
@@ -2849,17 +2849,22 @@
         "38969f00e08f"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / An occurrence is delivered at most once": [
-        "a73592c1ddf9",
-        "fd418182eccd",
+        "3bc5a1573b95",
+        "397521dcf556",
         "b0942aa865b6"
+      ],
+      "Story: Keep a recurring task exact through retries, races and restarts / The owner's run delivers once more and leaves the schedule as it was": [
+        "26f752f36637",
+        "def09b4a906d",
+        "efc3934c4b5c"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / A delivery that cannot happen now is retried at most three times, then the occurrence fails": [
         "02a3bc7df047",
         "6d388959bcf9",
-        "2d8574e8d2f6"
+        "efc3934c4b5c"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs": [
-        "6f0fe916e4c1",
+        "7299b650d6e5",
         "061b51b44318",
         "bac2cb6d8766"
       ],
@@ -2891,10 +2896,10 @@
         "d7b5c17294a2",
         "33bb034f8bb0"
       ],
-      "Story: Answer a scheduled task from my list / Fire now reports fired, skipped, deferred, failed or raced": [
-        "8dba4f0be28b",
-        "098ba11e2f36",
-        "2d8574e8d2f6"
+      "Story: Answer a scheduled task from my list / Fire now reports fired, skipped, failed or raced": [
+        "0e5e76fe51b9",
+        "5870fd78f300",
+        "e850c8ec32ab"
       ]
     },
     "spec/agent/schedule/triggers.md": {
@@ -2962,6 +2967,11 @@
       "Story: Deliver a prompt only to the conversation I chose / A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing": [
         "7845bc0ae9f9",
         "5b8f5602422d"
+      ],
+      "Story: Deliver a prompt only to the conversation I chose / A run that stored a reply leaves the owner one notice that opens its conversation": [
+        "b59955c39393",
+        "641c187accea",
+        "3382747f5220"
       ]
     },
     "spec/core/atomicPublication.md": {
@@ -25661,12 +25671,12 @@
       "Story: Automatically run an eligible task without consuming its anchor during a manual run / An automatic claim must match both revisions and the waiting occurrence": [
         "e3b0c44298fc",
         "60899872a8b5",
-        "2d8574e8d2f6"
+        "efc3934c4b5c"
       ],
       "Story: Automatically run an eligible task without consuming its anchor during a manual run / A claimed anchor advances its revision without changing task or occurrence": [
         "01fc0b880319",
         "3c7330de65b5",
-        "4959e1607560"
+        "e17a51d79370"
       ]
     },
     "spec/slack/accounts.md": {
@@ -26811,15 +26821,19 @@
         "bb5266f81e1d"
       ],
       "## Story: Change the workflow I named in my own words": [
-        "925e0a4d1976"
+        "fbcbe438d3d3"
       ],
       "Story: Change the workflow I named in my own words / A workflow change runs as the planner proposed it, which is the model's reading of the owner's request": [
-        "574ea11020d5",
+        "0c9dbbb290df",
         "583c20d21dfb"
       ],
       "Story: Change the workflow I named in my own words / A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name": [
         "8c945c370197",
         "7811b5db40fe"
+      ],
+      "Story: Change the workflow I named in my own words / A remove or rename acts only on what the owner's own words name": [
+        "6718a3816e44",
+        "0c1d0a6569da"
       ],
       "Story: Change the workflow I named in my own words / A workflow the owner names never shares its name": [
         "2703af9c08b7",
@@ -26833,7 +26847,11 @@
         "4debc2d21061"
       ],
       "## Story: Hear, run and schedule from chat everything my Workflows list holds": [
-        "18d64aabff6f"
+        "9c826c2baf68"
+      ],
+      "Story: Hear, run and schedule from chat everything my Workflows list holds / The day summary uses the full set of matching schedules and names unread sources": [
+        "017f7c3351a8",
+        "05345f3ba3a9"
       ],
       "Story: Hear, run and schedule from chat everything my Workflows list holds / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
         "efdc2e7e83d1",
