@@ -682,13 +682,26 @@ export class AcpService extends Service {
         reason: `Prompt failed for session ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`,
       }),
     }) catch effect (failure) => {
-      this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
-      this.runtime?.reportError("AcpService.sendPrompt", failure, { sessionId })
-      this.emitSessionEvent(sessionId, "error", { reason: failure.reason })
-      if (existing.slotClass === "worker") try tryPromise({ try: () => this.releaseWorkerAndPromote(), catch: () => failure })
+      const current = this.store.get(sessionId)
+      if (!current || !isSessionTerminal(current.status)) {
+        this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
+        this.runtime?.reportError("AcpService.sendPrompt", failure, { sessionId })
+        this.emitSessionEvent(sessionId, "error", { reason: failure.reason })
+        if (existing.slotClass === "worker") try tryPromise({ try: () => this.releaseWorkerAndPromote(), catch: () => failure })
+      }
       throw failure
     }
     this.appendOutput(sessionId, result.output)
+    const settled = this.store.get(sessionId)
+    if (settled && isSessionTerminal(settled.status)) {
+      return {
+        sessionId,
+        status: settled.status,
+        output: result.output,
+        stopReason: result.stopReason,
+        durationMs: Date.now() - startedAt,
+      }
+    }
     this.store.update(sessionId, { status: "ready", lastActivityAt: Date.now() })
     this.emitSessionEvent(sessionId, "message", { text: result.output })
     if (turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted") {

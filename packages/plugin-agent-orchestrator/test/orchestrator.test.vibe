@@ -879,3 +879,43 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
   })
 })
+
+it.effect('Cancelling a running coding session keeps it cancelled when its in-flight turn ends (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
+  const turn: { release?: (value: { readonly output: string, readonly stopReason: string }) => void, fail?: (cause: Error) => void } = {}
+  const gatedTransport = {
+    id: "gated",
+    spawn() { return { ok: true } },
+    prompt() {
+      return new Promise<{ readonly output: string, readonly stopReason: string }>((resolve, reject) => {
+        turn.release = resolve
+        turn.fail = reject
+      })
+    },
+    async cancel() { return },
+    async close() { return },
+  }
+  const acp = new AcpService(undefined, { transport: gatedTransport })
+  const ada = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Ada" })
+  const adaSend = try Effect.try(() => acp.sendPrompt(ada.sessionId, "long task"))
+  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "busy")
+  const adaCancelled = try tryPromise(() => acp.cancelSession(ada.sessionId))
+  assert.strictEqual(adaCancelled, true)
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
+  turn.release?.({ output: "late output", stopReason: "cancelled" })
+  const adaSent = try tryPromise(() => adaSend)
+  assert.strictEqual(adaSent.status, "cancelled")
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  const bob = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Bob" })
+  turn.release = undefined
+  const bobSend = try Effect.try(() => acp.sendPrompt(bob.sessionId, "long task"))
+  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  assert.strictEqual(acp.getSession(bob.sessionId)?.status, "busy")
+  const bobCancelled = try tryPromise(() => acp.cancelSession(bob.sessionId))
+  assert.strictEqual(bobCancelled, true)
+  turn.fail?.(new Error("agent exited after cancel"))
+  try tryPromise(() => bobSend.catch(() => undefined))
+  assert.strictEqual(acp.getSession(bob.sessionId)?.status, "cancelled")
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+})
