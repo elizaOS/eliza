@@ -898,15 +898,10 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   let shownLines = bounded.shownLines
   if (bounded.truncated) {
     const footer = (shown: number) => `[Truncated: ${shown}/${bounded.totalLines} lines shown. Narrow path/glob or raise head_limit.]`
-    if (headLimit <= 1) {
-      shownLines = 0
-      text = footer(0)
-    } else {
-      const reservedLineLimit = Math.min(headLimit - 1, HARD_OUTPUT_MAX_LINES - 1)
-      const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(bounded.totalLines).length - 1)
-      shownLines = reserved.shownLines
-      text = `${reserved.text}\n${footer(reserved.shownLines)}`
-    }
+    const reservedLineLimit = Math.min(headLimit, HARD_OUTPUT_MAX_LINES - 1)
+    const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(bounded.totalLines).length - 1)
+    shownLines = reserved.shownLines
+    text = `${reserved.text}\n${footer(reserved.shownLines)}`
   }
   const data: ProviderDataRecord = {
     path: root.resolved,
