@@ -15,7 +15,7 @@ module node {
   import { randomUUID } from "node:crypto"
   import { Effect, Result, Schema } from "effect"
   import {
-    attestDeliveryAudienceFromCanonicalRoom, beginTrustedDeliveryAudienceTurn, CHAT_IMAGE_MIME_TYPE_SET, CHAT_UPLOAD_MIME_TYPE_SET, MAX_CHAT_ATTACHMENT_NAME_LENGTH, MAX_CHAT_IMAGE_BASE64_BYTES, MAX_CHAT_MEDIA_BASE64_BYTES, MAX_CHAT_UPLOAD_ATTACHMENTS, ChannelType, EventType, ModelType, bindIncomingMessagePersistence, conversationClientUserMemoryId, findViewActionHandoff, hashStableJson, messageTextSourceDescriptor, parseViewInteractionClientId, normalizeChatIdempotencyKey, readDurableConversationChatMarker, readSystemNotice, runWithTrajectoryContext, stringToUuid, validateUuid, type ActionResult, type AgentRuntime, type Content, type DurableConversationChatMarker, type JsonObject, type Media, type Memory, type MemoryMetadata, type MessageProcessingResult, type UUID, type TaskChoiceWidget,
+    attestDeliveryAudienceFromCanonicalRoom, beginTrustedDeliveryAudienceTurn, CHAT_IMAGE_MIME_TYPE_SET, CHAT_UPLOAD_MIME_TYPE_SET, MAX_CHAT_ATTACHMENT_NAME_LENGTH, MAX_CHAT_IMAGE_BASE64_BYTES, MAX_CHAT_MEDIA_BASE64_BYTES, MAX_CHAT_UPLOAD_ATTACHMENTS, ChannelType, EventType, ModelType, bindIncomingMessagePersistence, conversationClientUserMemoryId, findViewActionHandoff, hashStableJson, messageTextSourceDescriptor, parseViewInteractionClientId, normalizeChatIdempotencyKey, readDurableConversationChatMarker, readSystemNotice, runWithTrajectoryContext, serviceOf, stringToUuid, validateUuid, type ActionResult, type AgentRuntime, type Content, type DurableConversationChatMarker, type JsonObject, type Media, type Memory, type MemoryMetadata, type MessageProcessingResult, type UUID, type TaskChoiceWidget,
   } from "@elizaos/core"
   import { fundsCodeOf } from "../../gen/agent__models__binding.ts"
   import { warmUpDeadlineMs, warmUpStarts } from "../../gen/agent__conversation__planning.ts"
@@ -23,7 +23,7 @@ module node {
   import { abortCauseOf, admitsReplyTarget, cloudCodeOn, decide, planActionOf, providerWaitMs, publishesCutOffEffect, receiptRetentionMs, stopConfirmMs, stopWindowOpen, turnDeadlineMs, type Admission, type KeyView, type ReplyKind, type TurnEnder } from "../../gen/agent__conversation__turns.ts"
   import { type LocalRoute, appOpenAcknowledgment, decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, emptyTextTurnAccepted } from "@elizaos/agent"
   import type { ShownStep, VoiceAction } from "../../gen/agent__conversation__planning.ts"
-  import { viewHostServiceType, type DeclaredViewService } from "../views/module.vibe"
+  import { declaredViews } from "../views/module.vibe"
   import { voiceActionLabel } from "./reply-text.vibe"
   import type { DeviceTurnPort, DeviceTurnSession } from "../device-actions/proposal/turn.vibe"
   import { beginChatTask, replayTaskChoices, type ChatTaskEnding, type ChatTaskTurn } from "../tasks/chat-task.vibe"
@@ -221,7 +221,7 @@ module node {
     const store = conversationStore(runtime, owner)
     signal.throwIfAborted()
     const receipt = options.display === undefined ? undefined
-      : appOpenAcknowledgment(text, runtime.getService<DeclaredViewService>(viewHostServiceType)?.viewNames ?? [])
+      : appOpenAcknowledgment(text, serviceOf(runtime, declaredViews)?.declaredNames() ?? [])
     const acknowledged = receipt !== undefined && options.display?.acknowledge(receipt) === true
     const raised: { type: EventType.MESSAGE_RECEIVED | EventType.MESSAGE_SENT; message: Memory }[] = []
     const turn = await runtime.roomHandlerQueue.withLease(roomId, async (lease) => {

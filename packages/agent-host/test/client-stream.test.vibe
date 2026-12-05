@@ -642,6 +642,7 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const { id, roomId } = try conversation(agent)
   const agenda = { name: "AGENDA_READ", arguments: { cue: "" } }
   const sentNote = "was already sent to the person as progress"
+  const heardNote = (cue: string) => `Note from the agent host, not the person: ${JSON.stringify(cue)} ${sentNote}. Do not repeat or paraphrase it. Go straight to the result, any blocker, or the question you need answered. The cue is not evidence that any work succeeded.`
   const planned = (before: number) => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").slice(before)
     .map(({ body }) => (body as { messages: { role: string; content?: unknown; tool_calls?: unknown }[] }).messages)
   const transcript = (calls: readonly (readonly { role: string; content?: unknown; tool_calls?: unknown }[])[]) => {
@@ -670,7 +671,7 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const quiet = try turn("Check my availability without a cue", true)
   try Effect.sync(() => cloud.script(toolCalls("Your agenda is open.", agenda), text("Your agenda is open.")))
   const notACue = try turn("Open my agenda", true)
-  try Effect.sync(() => cloud.script(toolCalls("", { ...agenda, arguments: { cue: "" } }), toolCalls("", cued("Let me check.", agenda)), text("Nothing booked.")))
+  try Effect.sync(() => cloud.script(toolCalls("", agenda), toolCalls("", cued("Let me check.", agenda)), text("Nothing booked.")))
   const laterStep = try turn("What is on my agenda this week?", true)
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked on Sunday.")))
   const refusedFrom = cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
@@ -681,15 +682,16 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const reportedNothing = try host("a turn whose display reports nothing about its cue", () => unheardCueTurn(agent.agent.runtime, roomId, "What do I have on Saturday?", undefined))
   const unreported = { offered: reportedNothing, ...transcript(planned(unreportedFrom)) }
 
+  const fallback = "I'll check Agenda."
   try Effect.try(() => assert.deepStrictEqual({ delivered, unstreamed, quiet, notACue, laterStep, refused, unreported }, {
     delivered: {
       heard: ["acknowledgment:Let me check your calendar."], stepText: ["Let me check your calendar."],
-      notes: [`Note from the agent host, not the person: "Let me check your calendar." ${sentNote}. Do not repeat or paraphrase it. Go straight to the result, any blocker, or the question you need answered. The cue is not evidence that any work succeeded.`],
+      notes: [heardNote("Let me check your calendar.")],
     },
     unstreamed: { heard: [], stepText: [null], notes: [] },
     quiet: { heard: [], stepText: [null], notes: [] },
     notACue: { heard: [], stepText: [null], notes: [] },
-    laterStep: { heard: [], stepText: [null, null], notes: [] },
+    laterStep: { heard: [`acknowledgment:${fallback}`], stepText: [fallback, null], notes: [heardNote(fallback)] },
     refused: { offered: ["Let me check your calendar."], stepText: [null], notes: [] },
     unreported: { offered: ["Let me check your calendar."], stepText: [null], notes: [] },
   }))
