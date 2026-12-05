@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -6,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type * as TS from "typescript";
-import { activePeerCount, bin, exec, writeWhole } from "./run.ts";
+import { activePeerCount, bin, exec, startAttached, writeWhole } from "./run.ts";
 
 type GenerationLayout = { kind: "ordinary" | "proof-directory"; owners: [string, string | null][]; dirs: string[] } | { kind: "invalid" };
 const inProofDirectory = (file: string) => file.includes(".proof.dfy/");
@@ -100,7 +99,7 @@ function matchingTaskKeys(taskMap: Record<string, unknown>, spec: string, contex
   return Object.keys(taskMap).filter((key) => key === spec || key.endsWith(`#${spec}`));
 }
 
-function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly string[], env: NodeJS.ProcessEnv): TaskNeeds {
+function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly string[], env: NodeJS.ProcessEnv, readJson = readJsonObject): TaskNeeds {
   const conservative: TaskNeeds = { toolchain: true, evaluator: true, reachesGen: true };
   const boundary = args.indexOf("--");
   const options = boundary < 0 ? args : args.slice(0, boundary);
@@ -112,7 +111,7 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
     ? ["turbo.json", "turbo.jsonc"].map((name) => path.join(root, name)).filter((file) => fs.existsSync(file))
     : [path.resolve(root, selected)];
   if (files.length !== 1) return conservative;
-  const config = readJsonObject(files[0]);
+  const config = readJson(files[0]);
   if (!config || !isRecordObject(config.tasks)) return conservative;
   const taskMap = config.tasks;
   const globalToolchain = Array.isArray(config.globalDependencies)
@@ -325,10 +324,10 @@ function configProperty(ts: typeof TS, node: TS.Expression | undefined, name: st
   if (matches.length === 1) return matches[0].initializer;
 }
 
-async function declaredRemoteApiUrl(root: string): Promise<string | undefined> {
+async function declaredRemoteApiUrl(root: string, readJson = readJsonObject): Promise<string | undefined> {
   for (const name of ["turbo.json", "turbo.jsonc"]) {
     const file = path.join(root, name);
-    const parsed = readJsonObject(file);
+    const parsed = readJson(file);
     if (parsed) {
       const remoteCache = parsed.remoteCache;
       if (remoteCache && typeof remoteCache === "object" && "apiUrl" in remoteCache && typeof remoteCache.apiUrl === "string") {
@@ -434,41 +433,66 @@ function withDynamicConcurrency(options: string[], env: NodeJS.ProcessEnv): stri
   return boundary < 0 ? [...options, flag] : options.toSpliced(boundary, 0, flag);
 }
 
+function resolveTurboBinary(turboPackage: string): { exe: string; prefixArgs: string[] } {
+  const pkgDir = path.dirname(turboPackage);
+  const turboEntry = path.resolve(pkgDir, JSON.parse(fs.readFileSync(turboPackage, "utf8")).bin.turbo);
+  if (process.platform !== "win32") {
+    const explicit = process.env.TURBO_BINARY_PATH;
+    if (explicit && fs.existsSync(explicit)) return { exe: explicit, prefixArgs: [] };
+    const platform = process.platform === "android" ? "linux" : process.platform;
+    const arch = process.arch === "x64" ? "64" : process.arch;
+    const req = createRequire(turboPackage);
+    for (const candidate of [`@turbo/${platform}-${arch}/bin/turbo`, `turbo-${platform}-${arch}/bin/turbo`]) {
+      try {
+        const resolved = req.resolve(candidate);
+        if (fs.existsSync(resolved)) return { exe: resolved, prefixArgs: [] };
+      } catch { /* try next candidate */ }
+    }
+  }
+  return { exe: process.execPath, prefixArgs: [turboEntry] };
+}
+
 export async function runTasks(root: string, args: string[]): Promise<number | null> {
   const tasks = invokedTasks(args);
   let env: NodeJS.ProcessEnv = { ...process.env, TURBO_TELEMETRY_DISABLED: "1" };
-  const needs = resolveTaskNeeds(root, args, tasks, env);
+  const turboJsonCache = new Map<string, Record<string, unknown> | undefined>();
+  const cachedJson = (file: string) => {
+    if (!turboJsonCache.has(file)) turboJsonCache.set(file, readJsonObject(file));
+    return turboJsonCache.get(file);
+  };
+  const needs = resolveTaskNeeds(root, args, tasks, env, cachedJson);
   if (needs.toolchain || needs.evaluator) {
     const [toolchainMod, installedMod] = await Promise.all([
       needs.toolchain ? import("./toolchain.ts") : Promise.resolve(undefined),
       needs.evaluator ? import("./installed.ts") : Promise.resolve(undefined),
     ]);
-    if (toolchainMod) {
-      const fingerprint = path.join(root, ".cache", "toolchain.json");
-      const text = JSON.stringify(await toolchainMod.toolchainFingerprint()) + "\n";
-      if (!fs.existsSync(fingerprint) || fs.readFileSync(fingerprint, "utf8") !== text) writeWhole(fingerprint, text);
-    }
+    const toolchainPromise = toolchainMod ? toolchainMod.toolchainFingerprint() : undefined;
     if (installedMod) {
       env.VIBESTACK_QUINT_EVALUATOR = installedMod.evaluatorIdentity(root) ?? randomUUID();
+    }
+    if (toolchainPromise) {
+      const fingerprint = path.join(root, ".cache", "toolchain.json");
+      const text = JSON.stringify(await toolchainPromise) + "\n";
+      if (!fs.existsSync(fingerprint) || fs.readFileSync(fingerprint, "utf8") !== text) writeWhole(fingerprint, text);
     }
   }
   const credentials = path.join(os.homedir(), ".config", "vibestack", "turbo-cache.json");
   if (env.TURBO_TOKEN === undefined && fs.existsSync(credentials)) {
     const [{ cacheCredentials }, declared] = await Promise.all([
       import("./toolchain.ts"),
-      declaredRemoteApiUrl(root),
+      declaredRemoteApiUrl(root, cachedJson),
     ]);
     const cache = JSON.parse(fs.readFileSync(credentials, "utf8"));
     env = cacheCredentials(env, args, declared, cache);
   }
   const turboPackage = createRequire(bin("turbo", root)).resolve("turbo/package.json");
-  const turboEntry = path.resolve(path.dirname(turboPackage), JSON.parse(fs.readFileSync(turboPackage, "utf8")).bin.turbo);
+  const turboBin = resolveTurboBinary(turboPackage);
   const legacy = await legacyGenerationConfig(root, args, env, needs.reachesGen);
   try {
     const config = legacy ? undefined : await generationConfig(root, args, env);
     const baseOptions = legacy?.args ?? (config ? args.toSpliced(config.index, config.count, "--root-turbo-json", config.path) : args);
     const options = withDynamicConcurrency(baseOptions, env);
-    const child = spawn(process.execPath, [turboEntry, "run", ...options], { cwd: root, env, stdio: "inherit" });
+    const child = startAttached(turboBin.exe, [...turboBin.prefixArgs, "run", ...options], root, "inherit", env);
     return await new Promise((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", resolve);

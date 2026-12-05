@@ -17,9 +17,10 @@ const TRUST_STORE = 'new ZipFile("/system/etc/security/otacerts.zip")';
 const STORAGE = "ai.eliza.systemupdater.StorageReplay";
 const SCRATCH = "ai.eliza.systemupdater.ScratchReplay";
 const HELD = "ai.eliza.systemupdater.HeldVerificationReplay";
+const VERIFIER = "ai.eliza.systemupdater.PackageVerifierReplay";
 
-type SystemUpdateHost = "runner-failure" | "held-verification";
-export const SYSTEM_UPDATE_HOSTS: readonly SystemUpdateHost[] = ["runner-failure", "held-verification"];
+type SystemUpdateHost = "runner-failure" | "held-verification" | "package-verifier";
+export const SYSTEM_UPDATE_HOSTS: readonly SystemUpdateHost[] = ["runner-failure", "held-verification", "package-verifier"];
 
 interface Assembly {
   readonly generated: Readonly<Record<string, string>>;
@@ -143,7 +144,29 @@ ${members(engine, read(engine), ["static int observeStatus("])}
   };
 }
 
-const assemble = (host: SystemUpdateHost): Assembly => host === "runner-failure" ? runnerFailure() : heldVerification();
+function packageVerifier(): Assembly {
+  const verifier = shaped(production("PackageVerifier"), read(production("PackageVerifier")), [
+    TRUST_STORE,
+    "requireCompatibleBuildFlavor(Build.FINGERPRINT, Build.TYPE, Build.TAGS, expectedFingerprint);",
+  ]);
+  const fixtures = [fixture("ai/eliza/systemupdater/PackageVerifierReplay")];
+  return {
+    generated: {
+      "PackageVerifier.java": verifier.replace(TRUST_STORE, 'new ZipFile(System.getProperty("fixture.otacerts"))'),
+    },
+    sources: [...PORTS, production("VerifiedPayload"), ...fixtures],
+    fixtures,
+    orgJson: false,
+  };
+}
+
+const assemble = (host: SystemUpdateHost): Assembly => {
+  switch (host) {
+    case "runner-failure": return runnerFailure();
+    case "held-verification": return heldVerification();
+    case "package-verifier": return packageVerifier();
+  }
+};
 
 interface CompiledHost {
   readonly classpath: string;
@@ -395,5 +418,31 @@ export function replayHeldVerification(orgJson: () => Promise<string>): Promise<
   return withWork("system-update-held-", async (work) => {
     const { classpath } = await compileSystemUpdateHost("held-verification", work, orgJson);
     return lines(HELD, java(classpath, HELD, [fresh(work, "held"), certificate(work, "fixture"), certificate(work, "rotation")]), parseHeldOutcome);
+  });
+}
+
+interface PackageVerifierOutcome {
+  readonly case: string;
+  readonly admitted: boolean;
+  readonly payloadExtracted: boolean;
+  readonly scratchClean: boolean;
+  readonly error: string;
+}
+
+function parsePackageVerifierOutcome(main: string, line: string): PackageVerifierOutcome {
+  const fields = row(main, line, ["case", "admitted", "payloadExtracted", "scratchClean", "error"]);
+  return {
+    case: text(main, fields, "case"),
+    admitted: flag(main, fields, "admitted"),
+    payloadExtracted: flag(main, fields, "payloadExtracted"),
+    scratchClean: flag(main, fields, "scratchClean"),
+    error: text(main, fields, "error"),
+  };
+}
+
+export function replayPackageVerifier(orgJson: () => Promise<string>): Promise<readonly PackageVerifierOutcome[]> {
+  return withWork("system-update-verifier-", async (work) => {
+    const { classpath } = await compileSystemUpdateHost("package-verifier", work, orgJson);
+    return lines(VERIFIER, java(classpath, VERIFIER, [fresh(work, "verifier"), certificate(work, "releasekey")]), parsePackageVerifierOutcome);
   });
 }

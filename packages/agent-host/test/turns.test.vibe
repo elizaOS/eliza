@@ -6,7 +6,7 @@ import type { ActionResult, Memory, UUID } from "@elizaos/core"
 import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
-import { turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
+import { repeatedPhoneAnswer, turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
 import { reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
@@ -526,7 +526,7 @@ it.live('A reply quotes only the selected message in its own conversation and re
   })
 })
 
-it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a failed turn keeps its kind and names its fix, live wait and Cloud's own code, a turn that failed for no named cause is a provider issue I can retry, a failure after the reply is stored adds no second message, and a restart replays or answers a cut turn once (spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"; spec/agent/conversation/turns.md, "A turn that failed before any reply, for no cause the binding named, is stored as a provider issue"; spec/agent/conversation/turns.md, "A room runs one turn at a time, and only an admitted or recovered message changes anything"; spec/agent/conversation/turns.md, "Every turn ends once, storing its reply with its kind, or answering that no reply exists"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/conversation/turns.md, "After a restart a repeat replays the stored reply, and a turn the restart cut is never run again"; spec/agent/conversation/conversations.md, "A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply"; spec/agent/conversation/conversations.md, "Messages and model-call log rows arrive only in a published conversation"; spec/agent/conversation/turns.md, "A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none"; spec/agent/conversation/turns.md, "An aborted reply records what ended its turn, and never in its text"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/turns.md, "A rate-limited reply stores who set the limit, and every other reply stores none"; spec/agent/conversation/turns.md, "A re-send the binding refuses for the limit its turn met keeps who set that limit")`, effect () => {
+it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a failed turn keeps its kind and names its fix, live wait and Cloud's own code, a turn that failed for no named cause is a provider issue I can retry, a turn through an outage retries once at the time the outage names, a failure after the reply is stored adds no second message, and a restart replays or answers a cut turn once (spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"; spec/agent/conversation/turns.md, "A turn that failed before any reply, for no cause the binding named, is stored as a provider issue"; spec/agent/conversation/turns.md, "A room runs one turn at a time, and only an admitted or recovered message changes anything"; spec/agent/conversation/turns.md, "Every turn ends once, storing its reply with its kind, or answering that no reply exists"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/conversation/turns.md, "After a restart a repeat replays the stored reply, and a turn the restart cut is never run again"; spec/agent/conversation/conversations.md, "A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply"; spec/agent/conversation/conversations.md, "Messages and model-call log rows arrive only in a published conversation"; spec/agent/conversation/turns.md, "A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none"; spec/agent/conversation/turns.md, "An aborted reply records what ended its turn, and never in its text"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/turns.md, "A rate-limited reply stores who set the limit, and every other reply stores none"; spec/agent/conversation/turns.md, "A re-send the binding refuses for the limit its turn met keeps who set that limit"; spec/agent/models/binding.md, "The retry after an outage waits for the time the outage names, at least one second and at most five")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const state = try scratch("turns")
   const first = try cloudAgent(cloud, state)
@@ -558,6 +558,7 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     .map(({ message, context }) => ({ message, errorName: context?.errorName, failureKind: context?.failureKind, diagnosticOnly: context?.diagnosticOnly })).at(-1)
 
   try Effect.sync(() => cloud.script(unavailable(1), text("Recovered answer.")))
+  const outageFrom = cloud.calls.length
   const regain = try Effect.sync(() => loseRoomOwnershipOnceAfterReply(first.agent.runtime))
   const lateRuns = try Effect.sync(() => watchRunEnds(first.agent.runtime))
   const lateFailure = try send(first, id, { text: "Answer after the outage." })
@@ -567,6 +568,7 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
   const lateEnds = try runEndsOf(lateRuns.ends, lateAsked?.id)
   try Effect.sync(lateRuns.stop)
   const lateRows = lateRoom.filter((memory: Memory) => memory.entityId === first.agent.runtime.agentId && lateAsked !== undefined && memory.content.inReplyTo === lateAsked.id)
+  const [outageRefused, outageRetried] = cloud.calls.slice(outageFrom).filter(({ path }) => path.endsWith("/chat/completions"))
 
   try Effect.sync(() => cloud.script(insufficientCredits()))
   const unfunded = try send(first, id, { text: "Answer me.", clientMessageId: "m-3" })
@@ -631,7 +633,8 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     assert.deepStrictEqual({
       status: lateFailure.status, text: replyOf(lateFailure).text, failureKind: replyOf(lateFailure).failureKind,
       rows: lateRows.map((memory: Memory) => [memory.id === replyOf(lateFailure).messageId, memory.content.text, memory.content.failureKind]), ended: lateEnds,
-    }, { status: 200, text: "Recovered answer.", failureKind: undefined, rows: [[true, "Recovered answer.", undefined]], ended: ["completed"] })
+      retriedAtTheOutageTime: outageRetried !== undefined && outageRefused !== undefined && outageRetried.receivedAt - outageRefused.receivedAt >= 1000,
+    }, { status: 200, text: "Recovered answer.", failureKind: undefined, rows: [[true, "Recovered answer.", undefined]], ended: ["completed"], retriedAtTheOutageTime: true })
     assert.deepStrictEqual({
       status: unfunded.status, failureKind: replyOf(unfunded).failureKind, cloudCode: replyOf(unfunded).cloudCode, planAction: replyOf(unfunded).planAction,
       replayed: [replyOf(unfundedAgain).messageId === replyOf(unfunded).messageId, replyOf(unfundedAgain).cloudCode],
@@ -838,7 +841,7 @@ it.live(`An allowed action runs as a tool whatever the message, its result groun
   try send(agent, id, { text: "Show me home.", metadata: { viewDelivery: "completed-action", viewClientId: "renderer-1" } })
   const rendered = completionsSent().at(-1)
 
-  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { action: "show", view: "home" } }), text("I can't switch screens from this chat."), text(`[answer] I can't switch screens from this chat, so home isn't showing.\n[reported 1: "I can't switch screens from this chat, so home isn't showing."]`)))
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "home" } }), text("I can't switch screens from this chat."), text(`[answer] I can't switch screens from this chat, so home isn't showing.\n[reported 1: "I can't switch screens from this chat, so home isn't showing."]`)))
   const { answer: unrendered, calls: unrenderedCalls } = try callsFor({ text: "Show me home here." })
   const declined = completionsSent().at(-1)?.messages.findLast(({ role }) => role === "tool")?.content
   const unrenderedAsked = reasked()
@@ -1450,8 +1453,8 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
     toldFirstPartly: { text: "The text to Alice did not send.\n\nThe standup event did not change.", calls: 3, laterRunNote: false },
     unwordedQuoted: { text: "The text to Alice did not send.\n\n25:70 isn't a real time, so nothing was added.", calls: 3, laterRunNote: false },
     besideACard: { text: `${nearestCafes}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
-    besideAProposal: { text: `${reviewText("Bob")}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
-    declaredBesideAProposal: { text: `${reviewText("Bob")}\n\nThe text to Alice did not send.`, calls: 3, laterRunNote: false },
+    besideAProposal: { text: `The text to Alice did not send.\n\n${reviewText("Bob")}`, calls: 3, laterRunNote: false },
+    declaredBesideAProposal: { text: `The text to Alice didn't go through.\n\n${reviewText("Bob")}`, calls: 2, laterRunNote: false },
     unshownNoted: true,
     sentThenCue: { text: "Sam has your text.", calls: 4, laterRunNote: false },
     afterWorkNote: true,
@@ -1544,7 +1547,7 @@ it.live(`A second answer that repeats the agent host's notes, its label in any c
   }))
 }, 120_000)
 
-it.live(`A recognized card a tool verified reaches the owner unfenced with the grounded prose after it, while other multi-line tool output is fenced (${planning}, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other")`, effect () => {
+it.live(`A recognized card a tool verified reaches the owner unfenced with the grounded prose after it, while other multi-line tool output is fenced (${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
     launch: {
@@ -1567,13 +1570,13 @@ it.live(`A recognized card a tool verified reaches the owner unfenced with the g
   }))
 }, 120_000)
 
-it.effect(`Only a card block with its own markers around one JSON object is a card (${planning}, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other")`, effect () => {
+it.effect(`Only a card block with its own markers around one JSON object is a card (${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
   const prose = "Here it is."
   const cards = ['[CHECKLIST]\n{"items":[]}\n[/CHECKLIST]', '[WORKFLOW]\n{"steps":[]}\n[/WORKFLOW]', 'Your list:\n[MAPSCARD]\n{"kind":"place"}\n[/MAPSCARD]']
   const notCards = ['[MAPSCARD]\n{"kind":"place"}', '[MAPSCARD]\n{"kind":"place"}\n[/CHECKLIST]', "[MAPSCARD]\n{not json}\n[/MAPSCARD]", "[NOTE]\n[1,2]\n[/NOTE]"]
   try Effect.try(() => assert.deepStrictEqual({
-    cards: cards.map((tool) => composeReply(tool, prose, false, false)),
-    notCards: notCards.map((tool) => composeReply(tool, prose, false, false)),
+    cards: cards.map((tool) => composeReply(tool, prose, { ownCopy: false, alone: false, besides: false })),
+    notCards: notCards.map((tool) => composeReply(tool, prose, { ownCopy: false, alone: false, besides: false })),
   }, {
     cards: cards.map((tool) => `${tool}\n\n${prose}`),
     notCards: notCards.map((tool) => `\`\`\`\n${tool}\n\`\`\`\n\n${prose}`),
@@ -2395,6 +2398,30 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
   ], [own, own, own, own, own, own, own, own]))
 })
 
+it.effect(`A reply that copies the phone's earlier answer while this message's request waits for the phone gives way to the request's own words (spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort")`, effect () => {
+  const earlier = "Your phone's calendar has 2 events on Wednesday, December 2:\n• “Standup”, 1:00 PM – 2:00 PM\n• “Lunch”, 2:00 PM – 3:00 PM"
+  const waiting = (state: string, directRequest = true, words = true): ActionResult => ({
+    success: true, text: "pending", ...(words ? { userFacingText: "Checking your phone's calendar." } : {}),
+    data: { proposalId: "p1", state, executed: false, awaitingDeviceExecution: true, directRequest },
+  })
+  const reply = (said: string, results: readonly ActionResult[], answers = [earlier]) => repeatedPhoneAnswer(said, results, answers)?.fixed ?? said
+  try Effect.try(() => assert.deepStrictEqual([
+    reply(earlier, [waiting("pending")]),
+    reply(`Here's your day.\n${earlier}`, [waiting("pending", true, false)]),
+    reply("I'm checking your calendar for today.", [waiting("pending")]),
+    reply("Your phone's calendar has 2 events on Wednesday, December 2.", [waiting("pending")]),
+    reply(earlier, [waiting("done")]),
+    reply(earlier, [waiting("pending", false)]),
+    reply(earlier, [waiting("pending")], []),
+  ], [
+    "Checking your phone's calendar.",
+    "Your phone is checking that now.",
+    "I'm checking your calendar for today.",
+    "Your phone's calendar has 2 events on Wednesday, December 2.",
+    earlier, earlier, earlier,
+  ]))
+})
+
 it.live(`A reply that misstates the time a calendar change got is asked for once more, a right second answer is kept and a still-wrong one gives way to the change's own words (${planning}, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const startOwner = (origin: string, title?: string) => startInProcess({
@@ -2493,7 +2520,7 @@ it.live(`A calendar move refused without a receipt and then made by the model's 
     frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName),
   })
   const { id } = try conversation(agent)
-  const showCalendar = { name: "VIEWS", arguments: { action: "show", view: "calendar" } }
+  const showCalendar = { name: "VIEWS", arguments: { view: "calendar" } }
   const misread = { name: "MOVE_EVENT", arguments: { at: "8am" } }
   const move = { name: "MOVE_EVENT", arguments: { at: "9am" } }
   const turn = effect (refused: readonly ("Misread" | "Refused")[], said: () => readonly CloudReply[], reports: readonly string[] = [wrapExternalContent(unsaidMove, { source: "unknown" })]) => {

@@ -92,6 +92,29 @@ pure val accountIdValues = Set("", "owner", "other")
 pure val originIdValues = Set("", "cloud", "outside")
 ```
 
+### CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability
+
+`CLOUD_ACCOUNT_STATUS` is offered in the general context to members, and its
+handler answers the configured owner alone. It takes nothing, reads the
+account, its funding and the model catalog through the current connection,
+and files nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+type CloudAccountStatusInput = | ShowAccountStatus
+pure val cloudAccountStatus: Action = { name: "CLOUD_ACCOUNT_STATUS", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+```
+
+### Whether Cloud is connected is offered to anyone in the general context
+
+The `cloud-status` provider says whether the agent has an authenticated Cloud
+link, and nothing of the account, so it is offered to guests in the general
+context.
+
+```quint
+pure val cloudStatusProvider: Provider = { name: "cloud-status", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
 ### Funding links are scoped to the current account and approved destination
 
 The UI may display balance, account status, and provider funding options.

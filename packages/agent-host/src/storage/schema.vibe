@@ -85,4 +85,14 @@ export const migrations: readonly Migration[] = [
   { kind: "Additive", sql: `ALTER TABLE device_requests ADD COLUMN provider_receipt jsonb
     CHECK (provider_receipt IS NULL OR jsonb_typeof(provider_receipt) = 'object');` },
   { kind: "Additive", sql: `ALTER TABLE device_requests ADD COLUMN reviewed boolean NOT NULL DEFAULT false;` },
+  { kind: "Additive", sql: `CREATE TABLE schedule_messages_grants (
+    trigger_id text PRIMARY KEY REFERENCES schedule_triggers (id) ON DELETE CASCADE,
+    data jsonb NOT NULL
+  );
+  CREATE TABLE schedule_messages_review_receipts (
+    id uuid PRIMARY KEY,
+    expires_at bigint NOT NULL CHECK (expires_at > 0)
+  );` },
+  { kind: "Additive", sql: `ALTER TABLE device_enrollment ADD COLUMN incarnation uuid;
+  UPDATE device_enrollment SET incarnation = gen_random_uuid() WHERE state->'enrollment'->>'tag' = 'Enrolled';` },
 ]

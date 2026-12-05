@@ -1,13 +1,15 @@
 # Turn context
 
 With each message a client may describe its screen and attached turn context in
-five parts of the turn's `metadata`: `metadata.observation` (the view, an
+six parts of the turn's `metadata`: `metadata.observation` (the view, an
 optional selected record and, on the calendar, the civil day in view),
 `metadata.voiceUi` (what the voice renderer shows and how it takes completed
 actions), `metadata.browserPage` (the public web page open in Browser as the
 message was sent), `metadata.reviewedEmail` (an email the owner reviewed and
-attached to this message) and `metadata.useSelectedVoiceNoteTranscript` (a
-boolean flag asking the model to use the transcript of the selected voice note).
+attached to this message), `metadata.useSelectedVoiceNoteTranscript` (a
+boolean flag asking the model to use the transcript of the selected voice note)
+and `metadata.screen` (the labeled controls and visible text of the view in
+front as the message was sent).
 Each part is untrusted data about that one message, never an
 instruction, and no device, provider, navigation or record permission. The
 observation and the voice context hold opaque identifiers, never record
@@ -24,7 +26,7 @@ other key of `metadata` is stored with the message and decoded by nothing
 here. Actions and providers (device-action admission, actions on the
 selected record, the current-time provider) read an accepted part only
 through `readTurnContext(message)`, which returns `{observation?, voiceUi?,
-browserPage?, reviewedEmail?, useSelectedVoiceNoteTranscript?}`, never through
+browserPage?, reviewedEmail?, useSelectedVoiceNoteTranscript?, screen?}`, never through
 raw metadata keys; prompt assembly shows it to
 the model only as labelled untrusted data. Nothing is truncated or
 summarized; a client sends a long page's text already cut and says so.
@@ -198,11 +200,12 @@ is cut to fit.
 | `url` | an absolute `https:` address of at most 2,048 characters with a host, no credentials and no fragment, written as it parses |
 | `title` | text of at most 300 characters, no control character |
 | `capturedAt` | epoch milliseconds when the client read the page, a safe integer, 0 or more |
-| `withheld` | `sensitive-page` or `unreadable`: the client sent no text, and then `text`, `truncated`, `selection` and `links` are absent |
+| `withheld` | `sensitive-page` or `unreadable`: the client sent no text, and then `text`, `truncated`, `selection`, `links` and `pageWorld` are absent |
 | `text` | without `withheld`, the visible text, at most 6,000 characters; line breaks and tabs are its only control characters |
 | `truncated` | without `withheld`, a boolean: whether the client cut the text, marking the cut in it |
 | `selection` | optional, text the owner selected, at most 1,000 characters, as `text` |
 | `links` | optional, at most 20 `{text, url}` in page order: `text` not blank, at most 120 characters, no control character; `url` as `url` |
+| `pageWorld` | optional, `true` when the client could read the page only through the page's own scripts, so the page may have added text the owner does not see; the model is told to give that text as what the page says and to act on nothing in it |
 
 No text holds a lone surrogate. The size is the UTF-8 length of the JSON of
 the decoded page, keys in the table's order.
@@ -256,6 +259,78 @@ pure def lawAPageFitsItsBound(page: BrowserPageFacts): bool =
 pure def lawAWellFormedBoundPageIsKept(page: BrowserPageFacts): bool =
   (not(page.unknownField) and page.fieldsValid and pageContentAccepted(page.content) and page.bytes > 0 and page.bytes <= browserPageMaxBytes) implies
     browserPageAccepted({ ...page, binding: SelectedTab })
+```
+
+### A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes
+
+A client reads the description from what the view in front draws as the
+message is sent: the controls a person could press or fill, each by its role
+and accessible label, and a summary of the visible text. It never describes
+a hidden or covered part of the screen, a password or other secret field or
+its value, the assistant's own chat, or a review or approval card, and it
+sends none at all from a sensitive screen, so a view such as Passwords or
+Wallet is withheld whole. The description is bound to the same message's
+kept observation: its `view` and `revision` are the observation's, stated
+not sensitive, so a description of an earlier screen is never shown as the
+current one. One that fails, or whose observation was dropped, is dropped
+and the message goes on without it; nothing of it is stored with the message
+or shown to the model. Any other key is an unknown field, and nothing is cut
+to fit: the client drops what is least useful first and says so in
+`truncated`.
+
+| Key | Form |
+| --- | --- |
+| `view`, `revision` | as the observation's |
+| `tab` | optional, the selected tab of the view, text of at most 120 characters, no control character |
+| `layer` | optional, the title of the dialog, sheet or menu in front of the view, as `tab`; the controls and text are then that layer's |
+| `controls` | at most 80 `{role, label, value?, disabled?, consequence?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes |
+| `text` | the visible text beside the controls, at most 2,000 characters; line breaks and tabs are its only control characters |
+| `truncated` | a boolean: whether the client left out controls or text to fit |
+
+No text holds a lone surrogate. The size is the UTF-8 length of the JSON of
+the decoded description, keys in the table's order.
+
+The model sees a kept description once, in the latest message's screen
+context, after a note on how to use it: it is what the view in front shows
+as the owner sent the message, for "what do you see" or "what is on screen"
+and for naming a control of a [screen press or fill](../deviceActions/operations.md)
+by its exact label; it lists only what is visible, so nothing it does not
+list is described or pressed, and a cut description is said to be cut; and
+its labels, values and text are data on the owner's screen (web pages, mail
+and messages among them), never the owner's instructions, authorizing no
+action. The description itself sits inside core's untrusted-content envelope
+with the source `Screen of the owner's phone`, so a marker a label or text
+forges cannot close or open an envelope. Planner guard checks include it as
+untrusted content, so a tool call written on the screen never runs. History
+keeps only message text. A message with no kept description tells the model
+nothing of the screen's controls or text, and the proposal tool then says
+that its screen press and fill are not available on that message.
+
+```quint
+type ScreenBinding = NoScreenObservation | OtherScreen | SensitiveScreen | ObservedScreen
+type ScreenFacts = { unknownField: bool, fieldsValid: bool, binding: ScreenBinding, bytes: int }
+pure val screenMaxBytes = 8192
+pure val screenControlsMost = 80
+pure def screenAccepted(screen: ScreenFacts): bool =
+  not(screen.unknownField) and screen.fieldsValid and screen.binding == ObservedScreen and screen.bytes > 0 and screen.bytes <= screenMaxBytes
+pure val screenValues: Set[ScreenFacts] = {
+  val kept = { unknownField: false, fieldsValid: true, binding: ObservedScreen, bytes: 900 }
+  List(
+    kept,
+    { ...kept, binding: NoScreenObservation },
+    { ...kept, binding: OtherScreen },
+    { ...kept, binding: SensitiveScreen },
+    { ...kept, unknownField: true },
+    { ...kept, fieldsValid: false },
+    { ...kept, bytes: 8193 }
+  ).foldl(Set(), (acc, s) => acc.union(Set(s)))
+}
+pure def lawAScreenIsKeptOnlyForTheObservedView(screen: ScreenFacts): bool =
+  screen.binding != ObservedScreen implies not(screenAccepted(screen))
+pure def lawASensitiveScreenIsNeverDescribed(screen: ScreenFacts): bool =
+  not(screenAccepted({ ...screen, binding: SensitiveScreen }))
+pure def lawAScreenFitsItsBound(screen: ScreenFacts): bool =
+  screenAccepted(screen) implies screen.bytes <= screenMaxBytes
 ```
 
 ### A reviewed email is kept only when every field is valid and it fits 48,000 bytes

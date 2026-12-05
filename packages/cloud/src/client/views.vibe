@@ -83,7 +83,8 @@ const billingSnapshotSchema = Schema.Struct({
   allowance: Schema.NullOr(snapshotAllowanceSchema),
   funding: Schema.Struct({ inference: wireFundingLaneSchema, speech: wireFundingLaneSchema, maps: wireFundingLaneSchema }),
   complimentaryCompute: Schema.optionalKey(Schema.Struct({ priceMicros: Schema.Literal(0), effectiveUntil: Schema.Null })),
-  sponsoredInference: Schema.optionalKey(Schema.Literal(true))
+  sponsoredInference: Schema.optionalKey(Schema.Literal(true)),
+  sponsoredMaps: Schema.optionalKey(Schema.Literal(true))
 })
 
 export type SnapshotPlan = typeof snapshotPlanSchema.Type

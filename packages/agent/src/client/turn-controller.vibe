@@ -1,13 +1,18 @@
 // spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Story: Get the reply to my message even when the stream drops"; spec/agent/client/turns.md, "A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain"; spec/agent/client/turns.md, "Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it"; spec/agent/client/turns.md, "An uncertain Stop refuses the next send once and unbinds only the stopped conversation"; spec/agent/client/turns.md, "Binding another conversation or resetting starts a new generation with no open or stopped turn"; spec/agent/client/turns.md, "A stream that drops before its terminal frame is resent once without streaming under the same clientMessageId"; spec/agent/client/turns.md, "A conversation the agent no longer has ends the turn as a conversation failure and unbinds it"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/client/runtimeClient.md, "A request carries only device headers and the client id, a bounded few"
+// spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written"
 import {
   Machine, boundConversation, boundRoom, enabled, heldConversation, machine, stopConfirmedBy, stopReason, stopTurn, turnId,
   type Attempt, type ClientCall, type ClientStep, type Event, type StopReceipt, type StreamEnd, type TurnClient,
 } from "../../gen/agent__client__turns.effect.vibe"
+import { mayNarrateHandoff } from "../../gen/agent__conversation__replyStream.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { RuntimeRequestHeaders, RuntimeStream } from "./index.vibe"
 import type { Presentation } from "../../gen/agent__tasks.ts"
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- the schema declarations below read these schemas as values
 import { ActionResultFrame, CloudFundsCode, PlanAction, ProviderWait } from "./reply-frame.schema.vibe"
-import { readReplyStream, RefusedRequest, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
+import { asksForQuietActions } from "../conversation/action-receipt.vibe"
+import type { ShownStep } from "./reply-frame.schema.vibe"
+import { actionIntent, readReplyStream, RefusedRequest, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
 import { newClientMessageId, type ClientMessageId } from "./stopped-turn.vibe"
 
 export type TaskPresentation = Omit<Extract<Presentation, { tag: "Presented" }>, "tag">
@@ -41,7 +46,11 @@ export interface TurnMessage {
   readonly task?: { readonly taskId: TaskPresentation["taskId"]; readonly expectedEpoch: TaskPresentation["epoch"] }
 }
 
-export interface TurnOptions { readonly stream?: ReplyStreamHooks; readonly headers?: RuntimeRequestHeaders }
+interface TurnStreamHooks extends ReplyStreamHooks {
+  readonly onNarration?: (text: string) => void
+}
+
+export interface TurnOptions { readonly stream?: TurnStreamHooks; readonly headers?: RuntimeRequestHeaders }
 
 export interface TurnTransport {
   request(path: string, body?: unknown, headers?: RuntimeRequestHeaders): Promise<unknown>
@@ -121,7 +130,9 @@ function intern(session: Session, record: ConversationRecord) {
   return { conversation, room }
 }
 
-export effect function advanceTurns(session: Session, event: Event) {
+type Stepped = Proven<ClientStep, "agent__client__turns", Event>
+
+export effect function advanceTurns(session: Session, event: Event): (Stepped | undefined)!! {
   if (!enabled(try session.machine.get(), event)) return undefined
   return try orDie(session.machine.send(event))
 }
@@ -138,40 +149,61 @@ function receiptOf(session: Session, answer: unknown): StopReceipt {
   return { tag: "Receipt", room: session.roomIds.get(roomId) ?? 0, reason, outcome: stopOutcome[outcome] }
 }
 
-effect function postStop(session: Session, turn: number, room: number) {
+effect function postStop(session: Session, step: Stepped, call: Extract<ClientCall, { tag: "PostStop" }>) {
+  const { turn, room } = call
   const roomId = encodeURIComponent(session.rooms.get(room) ?? "")
   const answer = tryPromise(() => session.transport.request(`/api/turns/${roomId}/abort`, { reason: stopReason })) catch () => undefined
+  if (answer !== undefined) fileReceipt("agent__client__turns", call.tag, step)
   const receipt = receiptOf(session, answer)
   try advanceTurns(session, { type: "observeStop", turn, receipt })
   return (stopConfirmedBy(receipt, room) ? { kind: "Stopped" } : { kind: "Uncertain" }) satisfies StopResult
 }
 
-function settle(session: Session, step: ClientStep | undefined): Promise<StopResult> {
+function settle(session: Session, step: Stepped | undefined): Promise<StopResult> {
   const live = session.live
   if (step !== undefined && live !== undefined && turnId(step.state.turn) !== live.turn) {
     live.abort.abort(new Error("Stopped"))
     session.live = undefined
   }
   for (const call of step?.out ?? []) {
-    if (call.tag === "PostStop") session.stopping = runPromise(postStop(session, call.turn, call.room))
+    if (step !== undefined && call.tag === "PostStop") session.stopping = runPromise(postStop(session, step, call))
   }
   const posted = step?.out.some((call) => call.tag === "PostStop") === true
   const waiting = posted || stopTurn(Effect.runSync(session.machine.get()).stop) > 0
   return waiting && session.stopping !== undefined ? session.stopping : Promise.resolve(idle)
 }
 
-function guarded(hooks: ReplyStreamHooks, signal: AbortSignal): ReplyStreamHooks {
+export function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean, intent?: string): string | undefined {
+  const next = steps.at(-1)
+  const previous = steps.at(-2)
+  if (next === undefined || previous === undefined || !mayNarrateHandoff(quiet, previousCount, steps.map((step) => step.status === "running"))) return undefined
+  const outcome = previous.status === "not_done" ? "That step didn’t finish."
+    : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
+    : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
+  return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
+}
+
+function guarded(hooks: TurnStreamHooks, signal: AbortSignal, quiet: boolean): ReplyStreamHooks {
   const live = <A extends unknown[]>(hook: ((...args: A) => void) | undefined) =>
     hook === undefined ? undefined : (...args: A) => { if (!signal.aborted) hook(...args) }
   const preview = live(hooks.onPreview)
   const acknowledgment = live(hooks.onAcknowledgment)
   const status = live(hooks.onStatus)
   const tool = live(hooks.onTool)
+  const showSteps = live(hooks.onSteps)
+  const narrate = live(hooks.onNarration)
+  let lastStepCount = 0
+  const steps = narrate === undefined ? showSteps : (snapshot: readonly ShownStep[]) => {
+    showSteps?.(snapshot)
+    const words = stepNarration(snapshot, lastStepCount, quiet)
+    lastStepCount = snapshot.length
+    if (words !== undefined) narrate(words)
+  }
   const ready = live(hooks.onReady)
   return {
     ...(preview === undefined ? {} : { onPreview: preview }), ...(acknowledgment === undefined ? {} : { onAcknowledgment: acknowledgment }),
     ...(status === undefined ? {} : { onStatus: status }),
-    ...(tool === undefined ? {} : { onTool: tool }), ...(ready === undefined ? {} : { onReady: ready }),
+    ...(tool === undefined ? {} : { onTool: tool }), ...(steps === undefined ? {} : { onSteps: steps }), ...(ready === undefined ? {} : { onReady: ready }),
   }
 }
 
@@ -207,13 +239,13 @@ function failed(error: unknown): Posted {
   return why === "AccountChanged" ? { ending: "ConversationGone" } : unsent.has(why) ? { ending: "NotDispatched" } : { ending: "Dropped" }
 }
 
-async function post(session: Session, record: ConversationRecord, body: object, attempt: Attempt, options: TurnOptions, signal: AbortSignal): Promise<Posted> {
+async function post(session: Session, record: ConversationRecord, body: TurnMessage & { readonly clientMessageId: ClientMessageId }, attempt: Attempt, options: TurnOptions, signal: AbortSignal): Promise<Posted> {
   const path = `/api/conversations/${encodeURIComponent(record.id)}/messages`
   try {
     if (attempt !== "Streamed") return buffered(await session.transport.request(path, body, options.headers))
     const opened = await session.transport.stream(`${path}/stream`, body, signal, options.headers)
     if (opened.status < 200 || opened.status > 299) return refusal(opened.status, refusedStream, refusedStream)
-    return streamed(await readReplyStream(opened.body, guarded(options.stream ?? {}, signal), signal))
+    return streamed(await readReplyStream(opened.body, guarded(options.stream ?? {}, signal, asksForQuietActions(body.text)), signal))
   } catch (error) {
     return failed(error)
   }
@@ -257,23 +289,22 @@ effect function sendTurn(session: Session, message: TurnMessage, options: TurnOp
   if (!(try owns(session, turn))) return stopped
   const record = bound === undefined ? undefined : session.records.get(bound.conversation)
   let posted: Posted = { ending: "NotDispatched" }
-  let calls: readonly ClientCall[] = []
+  let stepped: Stepped | undefined
   if (bound !== undefined && record !== undefined) {
-    const sent = try advanceTurns(session, { type: "dispatch", turn, conversation: bound.conversation, room: bound.room, streaming: options.stream !== undefined })
-    if (sent === undefined) return stopped
-    calls = sent.out
+    stepped = try advanceTurns(session, { type: "dispatch", turn, conversation: bound.conversation, room: bound.room, streaming: options.stream !== undefined })
+    if (stepped === undefined) return stopped
   }
   const body = { ...message, clientMessageId }
   for (;;) {
-    const call = calls.find((each) => each.tag === "PostMessage")
-    if (call !== undefined && record !== undefined) {
+    const call = stepped?.out.find((each) => each.tag === "PostMessage")
+    if (stepped !== undefined && call !== undefined && record !== undefined) {
       posted = try promise(() => post(session, record, body, call.attempt, options, abort.signal))
+      fileReceipt("agent__client__turns", call.tag, stepped)
       if (!(try owns(session, turn))) return stopped
     }
-    const finished = try advanceTurns(session, { type: "finishTurn", turn, ending: posted.ending })
-    if (finished === undefined) return stopped
-    calls = finished.out
-    if (!calls.some((each) => each.tag === "PostMessage")) break
+    stepped = try advanceTurns(session, { type: "finishTurn", turn, ending: posted.ending })
+    if (stepped === undefined) return stopped
+    if (!stepped.out.some((each) => each.tag === "PostMessage")) break
   }
   if (session.live?.turn === turn) session.live = undefined
   return resultOf(posted, clientMessageId)

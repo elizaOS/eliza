@@ -173,7 +173,11 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     for (const conversation of try polled(accountId)) {
       const key = `${accountId}:${conversation.id}`
       const from = seen.get(key) ?? since.get(accountId) ?? 0
-      const messages = try ports.workspaces.rawSince(accountId, conversation.id, slackTsOf(from), 20)
+      const messages = ports.workspaces.rawSince(accountId, conversation.id, slackTsOf(from), 20) catch effect (failure) => {
+        if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+        try logWarning("Slack refused to read a conversation's new messages", failure.code)
+        return []
+      }
       for (const message of [...messages].reverse()) try arrived(accountId, owner, { ...message, channel: conversation.id })
     }
   }

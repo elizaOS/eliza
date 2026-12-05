@@ -1,0 +1,92 @@
+name: Identify the serving Eliza Cloud database endpoint
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  identify:
+    if: github.repository == 'elizaOS/eliza' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: ${{ github.ref == 'refs/heads/staging' && 'eliza-cloud-v4-staging' || 'eliza-cloud-v4-production' }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - name: Verify the serving database binding and fingerprint its provider endpoint
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { createHash } from "node:crypto"
+          import { appendFile } from "node:fs/promises"
+          import { isIP } from "node:net"
+          const { GITHUB_REF: ref, CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, DATABASE_IDENTITY: identity } = process.env
+          const targets = {
+            "refs/heads/staging": ["staging", "eliza-cloud-api-staging", "328267e25f574e6a8c210804769b39e7"],
+            "refs/heads/main": ["production", "eliza-cloud-v4-api-prod", "32b979608df74c76a1dc9d838b34ff1b"],
+          }
+          let phase = "checking the protected stage"
+          try {
+            if (!Object.hasOwn(targets, ref) || !token || !/^[0-9a-f]{32}$/.test(account) || !/^[0-9a-f]{64}$/.test(identity)) throw new Error()
+            const [stage, worker, binding] = targets[ref]
+            const base = "https://api.cloudflare.com/client/v4/accounts/" + account
+            const script = "/workers/scripts/" + worker
+            async function get(path) {
+              const response = await fetch(base + path, { headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(12000) })
+              if (!response.ok) throw new Error()
+              const body = await response.json()
+              if (body.success !== true || !body.result) throw new Error()
+              return body.result
+            }
+            async function servingVersion() {
+              const { deployments } = await get(script + "/deployments")
+              const versions = deployments.sort((a,b) => b.created_on.localeCompare(a.created_on))[0]?.versions
+              if (versions?.length !== 1 || versions[0].percentage !== 100 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(versions[0].version_id)) throw new Error()
+              return versions[0].version_id
+            }
+            phase = "reading the sole serving Worker version"
+            const version = await servingVersion()
+            phase = "matching its deployment identity and Hyperdrive binding"
+            const deployed = await get(script + "/versions/" + version)
+            if (deployed.id !== version) throw new Error()
+            for (const [name, type, key, value] of [["CLOUD_ENVIRONMENT", "plain_text", "text", stage], ["CLOUD_IDENTITY_DIGEST", "plain_text", "text", identity], ["HYPERDRIVE", "hyperdrive", "id", binding]]) {
+              const found = deployed.resources.bindings.filter(b => b.name === name)
+              if (found.length !== 1 || found[0].type !== type || found[0][key] !== value) throw new Error()
+            }
+            phase = "reading the verified Hyperdrive origin"
+            const config = await get("/hyperdrive/configs/" + binding)
+            const origin = config.origin
+            if (config.id !== binding || !["postgres", "postgresql"].includes(origin.scheme)) throw new Error()
+            let endpoint
+            let provider = "unclassified"
+            if ("service_id" in origin) {
+              if ("host" in origin || typeof origin.service_id !== "string" || !origin.service_id.length) throw new Error()
+              endpoint = ["workers-vpc", origin.service_id]
+            } else {
+              const host = origin.host.toLowerCase().replace(/\.$/, "")
+              if (!isIP(host) && !/^(?:[a-z0-9-]+\.)*[a-z0-9-]+$/.test(host)) throw new Error()
+              if ("access_client_id" in origin) {
+                endpoint = ["cloudflare-access", host]
+              } else {
+                const port = origin.port ?? 5432
+                if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error()
+                endpoint = ["tcp", host, port]
+                if (host.endsWith(".proxy.rlwy.net")) provider = "railway"
+                if (config.integration?.provider === "planetscale") provider = "planetscale"
+              }
+            }
+            phase = "rechecking the serving version"
+            if (await servingVersion() !== version) throw new Error()
+            const endpointSha256 = createHash("sha256").update(JSON.stringify(endpoint)).digest("hex")
+            const receipt = { stage, worker, version, binding, network: endpoint[0], provider, endpointSha256 }
+            await appendFile(process.env.GITHUB_STEP_SUMMARY, "Verified database endpoint\n\n```json\n" + JSON.stringify(receipt, null, 2) + "\n```\n")
+          } catch {
+            process.stderr.write("Database origin audit failed while " + phase + ".\n")
+            process.exitCode = 1
+          }
+          JS

@@ -371,8 +371,16 @@ it.effect('A Qwen call on a Cerebras route reads a tool call written as text as 
   const tools: NonNullable<GenerateTextParams["tools"]> = [
     { name: "MAPS_SEARCH", description: "Places.", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" }, open: { type: "boolean" } }, required: ["query"] } },
     { name: "CALCULATE", description: "Arithmetic.", parameters: { type: "object", properties: { expression: { type: "string" } }, required: ["expression"] } },
+    {
+      name: "DEVICE_OP", description: "Device op.",
+      parameters: {
+        type: "object", required: ["operation"],
+        properties: { operation: { anyOf: [{ type: "object", properties: { type: { type: "string" } } }, { type: "object", properties: { id: { type: "string" } } }] } },
+      },
+    },
   ]
   const xml = "Let me check.\n<tool_call>\n<function=MAPS_SEARCH>\n<parameter=query>\ncoffee near me\n</parameter>\n<parameter=limit>\n5\n</parameter>\n<parameter=open>\ntrue\n</parameter>\n</function>\n</tool_call>"
+  const xmlUnion = '<tool_call>\n<function=DEVICE_OP>\n<parameter=operation>\n{"type":"sms_compose","target":{"kind":"contact","query":"Maya"}}\n</parameter>\n</function>\n</tool_call>'
   const json = "<tool_call>\n{\"name\": \"CALCULATE\", \"arguments\": {\"expression\": \"2 + 2\"}}\n</tool_call>\n<tool_call>\n<function=CALCULATE>\n<parameter=expression>\n3 * 3\n</parameter>\n</function>\n</tool_call>"
   const unoffered = "Sure, one sec.\n<tool_call>\n<function=phone_agent_tool_12() {}\n</function>\n</tool_call>"
   const mixed = `${json}\n<tool_call>\n<function=SEND_TEXT>\n</function>\n</tool_call>`
@@ -389,6 +397,7 @@ it.effect('A Qwen call on a Cerebras route reads a tool call written as text as 
   }
   const results = {
     xml: try ask(qwen, xml),
+    xmlUnion: try ask(qwen, xmlUnion),
     json: try ask(qwen, json),
     unoffered: try ask(qwen, unoffered),
     mixed: try ask(qwen, mixed),
@@ -398,6 +407,7 @@ it.effect('A Qwen call on a Cerebras route reads a tool call written as text as 
   }
   assert.deepStrictEqual(results, {
     xml: { text: "Let me check.", calls: [{ fresh: true, name: "MAPS_SEARCH", arguments: { query: "coffee near me", limit: 5, open: true } }] },
+    xmlUnion: { text: "", calls: [{ fresh: true, name: "DEVICE_OP", arguments: { operation: { type: "sms_compose", target: { kind: "contact", query: "Maya" } } } }] },
     json: { text: "", calls: [{ fresh: true, name: "CALCULATE", arguments: { expression: "2 + 2" } }, { fresh: true, name: "CALCULATE", arguments: { expression: "3 * 3" } }] },
     unoffered: { text: unoffered, calls: [] },
     mixed: { text: mixed, calls: [] },
@@ -426,6 +436,7 @@ it.effect('A tool is offered without its pattern constraints, meta-schema, redun
       open: { type: "object", additionalProperties: true, properties: {} },
       codes: { type: "array", items: { type: "string", pattern: "^[0-9]+$" } },
       either: { anyOf: [{ type: "string", pattern: "^x" }, { type: "number" }] },
+      operation: { description: "  Operation.  ", anyOf: [{ type: "object", properties: { type: { type: "string" } } }, { type: "object", properties: { id: { type: "string" } } }] },
       example: { type: "string", default: "x", examples: [{ pattern: "kept as data", $schema: "kept", required: [] }] },
     },
   }
@@ -444,18 +455,22 @@ it.effect('A tool is offered without its pattern constraints, meta-schema, redun
       open: { type: "object", properties: {} },
       codes: { type: "array", items: { type: "string" } },
       either: { anyOf: [{ type: "string" }, { type: "number" }] },
+      operation: { type: "object", description: "Operation.", anyOf: [{ type: "object", properties: { type: { type: "string" } } }, { type: "object", properties: { id: { type: "string" } } }] },
       example: { type: "string", default: "x", examples: [{ pattern: "kept as data", $schema: "kept", required: [] }] },
     },
   })
   assert.strictEqual(placeId.pattern, handle)
   try host("strict tool keeps empty required", () => runtime.useModel(ModelType.TEXT_LARGE, {
-    tools: [{ name: "EMPTY_STRICT", description: "No args.", strict: true, parameters: { type: "object", additionalProperties: false, required: [], properties: {} } }],
+    tools: [{ name: "EMPTY_STRICT", description: "No args.", strict: true, parameters: { type: "object", additionalProperties: false, required: [], properties: { op: { anyOf: [{ type: "object", properties: { a: { type: "string" } } }] } } } }],
     toolChoice: "auto",
     messages: [{ role: "user", content: "Ping." }],
   }))
   const strictSent = cloud.calls.at(-1)?.body as { tools: Array<{ function: { strict?: boolean; parameters: unknown } }> }
   assert.strictEqual(strictSent.tools[0]?.function.strict, true)
-  assert.deepStrictEqual(strictSent.tools[0]?.function.parameters, { type: "object", additionalProperties: false, required: [], properties: {} })
+  assert.deepStrictEqual(strictSent.tools[0]?.function.parameters, {
+    type: "object", additionalProperties: false, required: [],
+    properties: { op: { anyOf: [{ type: "object", properties: { a: { type: "string" } } }] } },
+  })
 })
 
 it.effect('A Cerebras own-key call, or a Cloud call for a model Cloud serves on Cerebras, sends its tools strict only when every tool is, and any other call sends each tool as declared (spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {

@@ -110,8 +110,12 @@ from its name and signature:
 | `pure def leadsToPaid(o: Order, later: Order): bool` | a liveness rule: from every reachable state `o`, every fair run reaches a state `later` that it relates to `o` (`o` itself counts) | a search of simulated traces for a fair run that breaks it ("Liveness", below) |
 | `pure def lawTotalIsNotNegative(xs: List[int]): bool` | a law: true for every value of its parameters | a function proved to return `true`, and sampled by the simulator |
 | `const hash: (str) => int` | an opaque function: a type and no body. The laws in its rule are assumed of it | see [Opaque functions](#opaque-functions) |
-| `type SecretCard = str` | a secret: a type named `Secret…` | nothing new; `check` keeps its values out of every other place ([Secrets](#secrets)) |
-| `pure def declassifyLast4(c: SecretCard): str` | the one way out for a secret | a function whose result is public; review names it |
+| `type NoteId = str` | a name for a string or an integer | `type NoteId`, which a bare string is and gives, and which no other named string is: in what an event carries, a `SessionId` is not sent for a `NoteId` |
+| `pure def isOpen(p: Phase): bool = p == Draft or p == Open` | a predicate on one plain sum | `isOpen`; and, where it holds of some variants and not of others, the type of those, `OpenPhase` (the predicate's name without `is`, then the sum's). In the Effect adapter `isOpen(p)` narrows `p` to it |
+| `pure def validGeometry(g: Geometry): bool` | a check: a predicate named `valid…` on one value of a type that is not a plain sum | `validGeometry`, a type guard to `ValidGeometry`, the values it holds of, which no other value passes for ([Checked values](#checked-values)) |
+| `pure val holdRoute: Endpoint = { …, machine: reflected }` | an instance of a kind the spec imports | a constant of `gen/<name>.ts`, once it meets every rule of its kind ([Kinds and instances](#kinds-and-instances)) |
+| `type SecretCard = str` | a secret: a type named `Secret…` | `type SecretCard`, a brand the program can hold but not read; `check` keeps its values out of every other place ([Secrets](#secrets)) |
+| `pure def declassifyLast4(c: SecretCard): str` | the one way out for a secret | a function that takes the brand and returns a public value; review names it |
 | `pure val idValues = Set(1, 2, 3)` | what the simulator tries for a parameter named `id`. It must be a set whose elements match the parameter type; any supported Quint is allowed in it | nothing: it never reaches TypeScript |
 | `pure val weight_pay = 5` | how often the simulator tries `pay`: a whole number from 1 to 100, times as often as an event of weight 1 (the default). For deep interleavings, such as a message lost, repeated and reordered | nothing |
 | `pure val eval_witness_sometimesPaid = (("authorize", 8), ("pay", 8), "finish")` | an example path from `initial` to the named `sometimes` rule | nothing |
@@ -178,7 +182,7 @@ with the generated TypeScript, and the proof checks each such step rule.
 
 Refused, each with a message saying why: the generated and harness names
 (`init`, `step`, `inv`, `enabled`, `parseEvent`, `parseState`, `Event`,
-`current`, `event`, `state`, …) and `ProofLib`; JavaScript globals and
+`Secret`, `Plain`, `Checked`, `current`, `event`, `state`, …) and `ProofLib`; JavaScript globals and
 keywords (`Number`, `delete`, …); Quint built-ins (`to`, `next`, `all`,
 `size`, …); a parameter named like a variant; a variant field called `tag`;
 two record types with the same fields; a field `__proto__`; names beginning
@@ -334,8 +338,178 @@ public. Review marks a rule that defines one, whenever it is new or changed,
 `and declassifies a secret through <name>`; confirm that what it lets out may
 be public. `vibestack/fixtures/card.md` in the vibestack repository is the
 example, and `vibestack/examples/assistant` keeps a saved card out of speech
-this way. The check reads the spec only: the shell must keep secrets out of
-its own logs.
+this way.
+
+A secret the outside world must receive whole, such as a key for an
+`Authorization` header or a signer, goes out through a definition named
+`declassifyTo<Sink>`, which names that one sink:
+`pure def declassifyToAuthorization(k: SecretApiKey): str = k`. What it
+returns is public only to the model; the lint (`machine/egress`) holds it to
+a call in an egress module, and review reads that the call is its sink. Only
+a module named `*.egress.ts` or `*.egress.vibe`, which review reads as it
+reads a `*.auth.*` module, may name one, and there what it returns, directly
+or through a `const`, goes into the argument of the call that sends it,
+inside a template, a record or a list if it must: it is never kept
+elsewhere, returned (by `return` or `Effect.succeed…`), exported, thrown or
+`yield*`ed in a `new` error, nor given, even through another call, to
+`console`, `Console`, `Effect.log…`, `Effect.fail…`, `Effect.die…`,
+`Effect.annotate…`, `String`, `JSON.stringify` or an `…Error`, under a
+`const` of another name too. A function
+the module declares, with `function` or as a `const`, is followed into:
+what it returns of its argument is held as the argument was.
+It is imported under its own name, and passed bare only as an argument, a
+`release` function another function calls: what that call returns is held
+as the release itself is.
+
+In `gen/<name>.ts` a secret is a brand, `Secret<"<module>.<Type>", <what it
+holds>>` of `gen/_machine.ts`: `type SecretCard = Secret<"index.SecretCard",
+string>`. The program holds it, keeps it in a state and sends it in an
+event, but the compiler refuses to read it as what it holds: it is not a
+`string`, cannot be compared with one, returned or passed where one is
+wanted, has no `toString` or `valueOf` of its own to call, and no `string`
+becomes one. Generated code alone makes one, from
+what `parseEvent`, `parseState` and the adapter's `decodeEvent`,
+`decodeState`, `receive` and `Schemas.<Type>` decoded, and alone reads one,
+inside the definitions the spec wrote: the `declassify…` functions return
+what they read as public values, and a rule returns only `true` or `false`.
+A definition returns a secret or a plain value as its declared type says,
+whatever its body returns: `declassifyToAuthorization(k: SecretApiKey):
+string`, though its body returns the key, and `pure def typed(s: str):
+SecretCard = s` returns the brand.
+`Schemas.SecretCard` decodes a `string` into the brand and encodes the brand
+into itself, never into a `string`, so the shell takes a secret in through
+it: `try Schema.decodeUnknownEffect(Schemas.SecretCard)(typed)`. The lint
+(`machine/casts`) refuses an `as`, or a type guard, that names a secret type
+outside `gen/`, by its own name or by another the file gives it; where the
+file has the program's types, as a TypeScript module of `vibestackConfig`
+does, it also refuses an `as` of a value, or to a type, that holds a secret
+in a field or a list, and such a value in a template, beside a `+`, given to
+`console`, `Console`, `Effect.log…` or `String`, or made text by its
+`join`, `toString` or `toLocaleString`. A `.vibe` file has no such types:
+there the compiler refuses only what it refuses everywhere, and a secret in
+a template or beside a `+` is the shell's to keep out. Anything else that takes
+`unknown`, such as `JSON.stringify`, takes a secret as its text: keep the
+state that holds one where it belongs.
+
+### Checked values
+
+A predicate named `valid<Name>` that takes one value and returns a `bool`,
+where the value's type cannot be listed as a plain sum's can (a record, a
+number, a string, a list, a sum whose variants carry data), names the values
+it holds of. `validGeometry(g: Geometry)` names `ValidGeometry`, a brand in
+`gen/<name>.ts`: `Checked<"<module>.validGeometry", Geometry>` of
+`gen/_machine.ts`. It is still a `Geometry` to code that wants one, and
+read-only (a list apart), but no `Geometry` passes for it. Two things alone
+make one: the generated `validGeometry`, a type guard (`g is
+ValidGeometry`), and `Schemas.ValidGeometry` of the adapter, which decodes a
+fresh `Geometry` and refuses one the predicate does not hold of. Code that
+must not take an unchecked value asks for the brand, as a service whose
+terminal must not be resized beyond what it shows asks for a
+`ValidGeometry`, and then cannot skip the spec's own predicate:
+
+```ts
+declare function resize(session: string, to: ValidGeometry): void
+if (validGeometry(wanted)) resize(session, wanted) // resize(session, wanted) alone does not compile
+```
+
+On a plain sum the predicate's subset says the same in variants (`isOpen`
+above). A spec that already names something `Valid<Name>` is refused, as is
+a type named `Checked`. The lint (`machine/casts`) refuses an `as`, or a type
+guard, that names such a type outside `gen/`, as a generated module or the
+runtime exports it or by another name the file gives it; where the file has
+the program's types, it also refuses one to a type that holds a check in a
+field. The predicate is checked when it runs, never proved of the program:
+what the brand adds is that no path to it skips the predicate, but for `any`
+and a merge TypeScript types as an intersection: `Object.assign({}, g, { cols: 0 })`,
+or a generic `<A, B>(a: A, b: B) => ({ ...a, ...b })`, keeps the brand of
+what it copied, as it keeps a proof's, and neither the compiler nor the lint
+sees it. The values a predicate rarely holds of are seldom drawn at random,
+so the generated property tests draw none for its Schema, which is the
+type's own tested Schema and the predicate.
+
+### Kinds and instances
+
+A *kind* is an abstraction an application defines once, such as a route of its
+HTTP interface or an action of its agent, together with what every use of it
+must get right about the machine it drives. An *instance* is one use of it.
+Both live in specs, so they are type-checked, reviewed and cited like any rule,
+and gen checks every instance against its kind before it generates anything.
+
+| Where | What | Example |
+|---|---|---|
+| `spec/kinds/<kind>.md`, or the tools' `std/kinds/<kind>.md` | the kind: a library spec with a record type and its rules | `vibestack/std/kinds/endpoint.md`: a route's method (`Get`, `Post`, `Put`, `Patch` or `Delete`) and path, where a `Get` drives no step and has no sender, and each other method drives one |
+| the spec of the machine it binds, under a rule of its own | the instance: `pure val <name>: <Type> = { …, machine: reflected }`, after `import <kind>.* from "./kinds/<kind>"` | `holdRoute` in `vibestack/examples/order/spec/index.md` |
+| `src/kinds/<kind>.vibe` | the kind's lowering: the one function that turns an instance into what the program runs | `route()` in `vibestack/examples/order/src/kinds/endpoint.vibe` |
+
+A kind's rules are named as the other rules are, by what they do:
+
+| Rule | Is |
+|---|---|
+| `pure def wf<Rule>(x: K): Set[…]` | what is wrong with one instance, as a set of problems; empty where there is none. A `bool` is allowed, `true` where it holds |
+| `pure def wfAll<Rule>(xs: List[K]): Set[…]` | what is wrong with every instance declaration of `K` in the project taken together, including declarations with equal values |
+| `pure def derived<Name>(x: K): T` | a field gen adds to each instance, `name`, computed from it |
+
+`std/machine.md` says what a machine is to a kind. An instance names its own
+machine as `reflected`, which gen writes for the spec that holds it:
+
+```quint
+type MachineRef = { spec: str, steps: Set[str], senders: Set[str], admits: Set[(str, str)] }
+type Binding = Step(str) | Unmodeled(str)
+```
+
+`steps` holds a name for each transition, `senders` one for each variant of
+the sender type, and `admits` each pair of a step and a sender its guard can
+admit, as `admits` in `gen/<name>.ts` lists them
+([Proofs, receipts and senders](#proofs-receipts-and-senders)).
+`senderName(Staff)` is `"Staff"`. `Binding` is for a kind whose instances
+name what they do: a step of the machine, or something the spec does not
+model, with why, which is a debt the program files as one (`fileDebt`).
+
+- **A kind is not translated.** Quint evaluates its rules on the instances, so
+  a kind may use Quint a spec may not, such as tuples and sets of records. A
+  kind is never simulated or proved, and nothing of it is generated but its
+  module beside the specs that import it.
+- **An instance is checked, then generated.** Gen writes
+  `gen/<name>.reflect.qnt`: each instance on its own line of the spec, beside
+  `reflected` and `senderName`. It type-checks that module and evaluates every
+  rule of every instance, then every `wfAll` rule on the project's instances.
+  A problem fails the `model` stage at the instance's line, with the rule, its
+  heading and its line in the kind:
+  `spec/index.md:339: holdRoute breaks wfSenderAdmitted, "An endpoint's sender is one its step's guard admits, or none where it is a GET or its machine names no sender" (std/kinds/endpoint.md:31): ("hold", "Shopper")`.
+  Nothing of that spec is then written, and its last modules stay.
+- **A guard the table cannot read is refused.** An instance that names a step
+  whose guard says something of `by` together with the state or another
+  parameter (`by == Owner or o.open`) fails, since `admits` cannot then say
+  who the step admits and no rule on it can be trusted. Write what depends on
+  `by` alone as a conjunct of its own.
+- **What the program reads.** `gen/<name>.ts` exports each valid instance as
+  a constant, of an interface named after it (`holdRoute: HoldRoute`) whose
+  fields are its values exactly, with the fields its kind derives and, of its
+  machine, its name alone; and `instances`, every instance of the spec by its
+  type's name (`instances.Endpoint`). The Effect adapter exports each bound
+  for the kind's lowering, as `Bound<HoldRoute, Input, Event, "index">` of
+  `gen/_machine.ts`: the instance, the Schema of a type the spec names
+  `<Name>Input` (`HoldRouteInput`) where it declares one, its machine's
+  events, and `receipt(effect, proof)` and `debt(effect)`, which are
+  `fileReceipt` and `fileDebt` of the package whose `gen/` exports it, for
+  that machine. A lowering in another package, which may not import that
+  package's runtime, files that package's receipts through them: it takes
+  the bound by its shape, never naming another package's `Receipt`, and the
+  receipts as what `receipt` and `debt` return, so that a receipt written as
+  a plain object, filed from another machine's proof or by another package's
+  runtime does not fit. `Bound<I, In, Ev>`, with any machine's name, still
+  takes the bounds of its own package.
+- **Review.** An instance relies on every rule of its kind, so a change to any
+  of them re-opens the review of every instance of it, as `model changed
+  through` it. A kind from `std/` is never reviewed itself.
+- **Names.** Quint reserves `List`, `action` and `module`; each machine's
+  adapter reserves `Machine` and `machine`, so a kind names its own reference
+  to one otherwise (`MachineRef`). No spec may bind `reflected`,
+  `senderName` or `instances`, which gen writes beside instances.
+- **A kind of the tools, or the project's own.** `import endpoint.* from
+  "./kinds/endpoint"` takes `spec/kinds/endpoint.md` where the project has
+  one, else the tools' `std/kinds/endpoint.md`. A kind a second application
+  needs moves there; each application still writes its own lowering.
 
 ### Refinement
 
@@ -583,8 +757,10 @@ package imports no other package for it and publishes it with its `gen/`:
   `Order & Accepted<"index", { type: "hold" }>`: still an `Order` to code that
   wants one. `fileReceipt("index", "notice", held)` then has the type
   `Receipt<"index", "notice", "hold">`, and a function that wants the receipt
-  of `pay` refuses it. A copy of a proof, by a spread or through JSON, keeps
-  the type and is not the proof: `fileReceipt` throws on it.
+  of `pay` refuses it. A copy of a proof, by a spread or through JSON, is not
+  the proof and does not have its type; where a cast gives it one,
+  `fileReceipt` throws on it. `fileReceipt` names its machine first, and
+  takes no other machine's proof.
 - **A state that is a number, a boolean or a string carries no proof**, and
   comes back as it is. Keep the state in a record where a receipt is wanted.
 - **A sender is made in one place.** `apply`, `send` and `receive` take the
@@ -594,19 +770,44 @@ package imports no other package for it and publishes it with its `gen/`:
   reads that module to see how the program knows who is asking.
   `parseSender` and `decodeSender` return the bare sender type, for replaying
   a stored log through `step`; what they return is not a `Sender`.
+- **A sender is one the guard can admit.** Where the sender type is a plain
+  sum, `gen/<name>.ts` exports `admits`: for each transition, the senders
+  that its guard's conditions on `by` alone do not refuse, read off the guard's
+  top-level `and`. `canHold(o, by) = by == Staff and o.status == Pending`
+  gives `hold: ["Staff"]`, and `send({ type: "hold" }, by)` then takes a
+  `Sender<"Staff">` and no other. A condition that also reads the state or
+  another parameter, such as `by == Owner or o.open`, refuses nobody in the
+  table, since some state may satisfy it: `admits` says who can never send an
+  event, and `enabled` still decides who may now. A sender known only when
+  the program runs, read from a session or a stored log, is one of any, and
+  goes with its event through `receive`, which takes every signed-in sender. Write what depends on the
+  sender alone as its own conjunct, or as a definition of `by` alone
+  (`mayDrive(by) and …`), for the table to see it. `SentBy<Event, typeof
+  admits, "Person">` of `gen/_machine.ts` is the events one sender can
+  send, and `Bare<…>` the names of those that carry nothing more.
 - **The lint holds what types cannot.** `vibestackConfig` of
-  `vibestack/eslint.ts` refuses an import of `prove` outside `gen/`
+  `vibestack/eslint.ts`, or `machineRules(files)` in a config written by hand,
+  refuses an import of `prove` outside `gen/`
   (`machine/proofs`), an import of `authenticated` outside a `*.auth.*` module
-  (`machine/senders`), an `as` to a proof, a receipt or a sender
-  (`machine/casts`), and `parseSender` or `decodeSender` on what a request
+  (`machine/senders`), an `as` to a proof, a receipt, a sender, a secret or a check
+  (`machine/casts`, which also holds secrets to [Secrets](#secrets) and
+  checks to [Checked values](#checked-values)), a
+  `declassifyTo…` function outside a `*.egress.*` module or its result
+  anywhere but its sink (`machine/egress`, [Secrets](#secrets)), and `parseSender` or `decodeSender` on what a request
   carried, read by the names `request`, `req`, `body`, `payload`, `params`,
   `query`, `headers`, `form` and `input` and by `.json()`, `.formData()` and
   `.text()` (`machine/requests`).
+- **Traces compare receipts.** A driver that reports the receipts its shell
+  filed has each compared with the event the spec accepted, and, where its
+  options say so, every accepted event of a transition made to file its
+  receipts ([Receipts in traces](#receipts-in-traces)).
 - **A proof or a sender belongs to its package.** Each package's copy of the
   runtime is its own, so a proof or a sender made through one package's
   `gen/` does not fit another's types, and `fileReceipt` throws on another's
   proof. The lint refuses an import of a `_machine.ts` from any `gen/` but
-  the importing package's own (`machine/own`).
+  the importing package's own (`machine/own`), under any spelling of it. A
+  kind's lowering in another package files through the instance's `Bound`
+  ([Kinds and instances](#kinds-and-instances)).
 - **`Schemas.<Type>`** of the adapter is an Effect Schema for each type the
   spec declares and for `Event`, typed by the generated type: what the
   parsers accept of a value of that type, to decode, encode or generate one
@@ -626,8 +827,8 @@ spec, in the package whose code it is, with the events the simulator found.
 | | Is | Runs |
 |---|---|---|
 | `test/drivers/<name>.ts` | exports `driver` and, if it chooses, `options`, typed by `gen/<name>.conformance.ts`; imports `gen/` as types only | in a Node of its own that runs VibeLang: the saved counterexamples, a journey to each `sometimes` rule, deterministic model-based paths covering reachable modes and accepted/refused transitions, malformed inputs, then random walks |
-| `test/traces/<name>.jsonl` | recorded lines: `{state}` starts, `{event, by?, state?, out?}` steps; at least one state observed | compared line by line |
-| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?}` line | on deterministic model-based paths and the simulated traces |
+| `test/traces/<name>.jsonl` | recorded lines: `{state}` starts, `{event, by?, state?, out?, receipts?}` steps; at least one state observed | compared line by line |
+| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?, receipts?}` line | on deterministic model-based paths and the simulated traces |
 
 `<name>` is the module's name in the root's `gen/`, and the paths are the
 package's own: an owner of `spec/agent/cart.md` writes
@@ -639,7 +840,9 @@ Run conformance standalone with `pnpm exec spec conformance [<module>] [--nightl
 
 A `Driver` has `reset`, `dispatch` (sends an event through the
 application's own entry point and returns `"accepted"` or `"refused"`),
-`observe` and, for a spec that emits effects, `observeOutput`. With
+`observe`, for a spec that emits effects, `observeOutput`, and, for a
+shell that files receipts, `observeReceipts` (the receipts it filed for the
+event it was last sent, [below](#receipts-in-traces)). With
 `receive(key, raw, by?)`, which sends an untrusted value through the
 decoding `dispatch` skips, the check also sends each kind of event with an
 unknown type, a field of `1.5` or `2^53`, or a field missing, each of which
@@ -649,7 +852,9 @@ are `view` (what of the state `observe` shows), `keys` (the entities walks
 interleave), `walks` (at most this many; `0` for a slow driver, which still runs
 the journeys and deterministic model-based paths), `steps`, `paths` (`"transitions"`
 by default, `"shortest"`, `"simple"`, or `false` to skip generated model paths) and
-`stateKey` (an optional state abstraction for path planning).
+`stateKey` (an optional state abstraction for path planning) and `receipts`
+(for a transition, the effects whose receipts each event of it the spec
+accepts files, [below](#receipts-in-traces)).
 The walks use the fixed normal or nightly profile
 ([budgets](CONTRIBUTING.md#seeds-and-budgets)). The passing summary reports how
 many transitions the real application accepted and refused.
@@ -666,6 +871,27 @@ many transitions the real application accepted and refused.
   until its `reset`, `dispatch` and `observe` are filled in. It never
   replaces a driver. A shell on the generated `machine()` needs none.
 
+#### Receipts in traces
+
+A receipt says an effect happened for an event the machine accepted, and
+carries that event ([Proofs, receipts and
+senders](#proofs-receipts-and-senders)); `traces` compares the receipts the
+application files with what the spec did with each event it was sent. A
+driver's `observeReceipts(key)` returns what `fileReceipt` and `fileDebt`
+made for the last `dispatch` or `receive` for `key`, and a recorded line or
+a `driver:` program's answer may carry them as `receipts`. Each must be of
+the machine checked, and either a debt or the receipt of the event just
+sent, which the spec accepted: a receipt for an event the spec refuses, from
+the proof of an earlier event unlike this one (a receipt carries the event,
+not when it was sent), or of another machine departs from the spec. Where
+a driver's `options.receipts` names the effects of a transition, as
+`{ hold: ["notice"] }`, every event of it the spec accepts files exactly
+those receipts, once each, so a mutating path that files none, or files one
+twice, departs too; the names of `options.receipts` are the spec's
+transitions, which the compiler and the check hold them to. A debt is never
+compared with the spec, which does not model it, and what a receipt claims
+happened in the world, as an email sent, is the application's word.
+
 ### Exploring the page
 
 The `explore` stage drives a package's page in a real browser with
@@ -678,8 +904,8 @@ under `src/`.
   `dev` when that is not the studio, and explores the first
   `http://localhost` or `127.0.0.1` address it prints within 300 s. A page
   with neither script fails.
-- **In Chromium.** Playwright's Chromium (`pnpm exec playwright install
-  chromium`), or the browser `CHROME` names. Bombadil runs on Linux x64 and
+- **In Chromium.** Playwright's Chromium (`pnpm exec vibestack doctor
+  --install` installs it), or the browser `CHROME` names. Bombadil runs on Linux x64 and
   arm64 and on Apple silicon; elsewhere the stage prints a `-` line and CI
   explores the page.
 - **For a fixed time, from no seed.** The fixed profile's seconds, Chrome's
