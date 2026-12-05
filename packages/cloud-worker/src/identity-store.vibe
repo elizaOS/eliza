@@ -4,6 +4,7 @@ import { foreign, toInt, type Tx } from "./store/connection.vibe"
 import { SecureRandom } from "effect/crypto"
 import { opensBrowserSession } from "../gen/cloud.effect.vibe"
 import { apply, decodeState, initial, accepts, canRefresh, canLogout, type Family } from "../gen/cloud__identity__sessions.effect.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
 import { landAccount } from "./identity/accounts.vibe"
 import { accountFactors } from "./identity/second-factor.vibe"
 import { Refused } from "./http/refusal.vibe"
@@ -236,6 +237,7 @@ export effect function renewBrowserSession(request: Request, db: Client) {
       const revoked = changed.out[0]
       if (!revoked || revoked.tag !== "RevokePersonSessions") throw new StorageUnavailable()
       try authQuery(db, "UPDATE accounts SET sessions_revoked_before = $2, updated_at = $3 WHERE key = $1", [account.id, revoked.toEpoch, now])
+      fileReceipt("cloud__identity__sessions", revoked.tag, changed)
       try authQuery(db, "UPDATE sessions SET state = $2, revision = revision + 1, live = false, updated_at = $3 WHERE key = $1", [row.key, after, now])
       return null
     }

@@ -5,6 +5,8 @@ import { referenceAnswer, resolveWorkflow, searchKeeps, searchScore, type Refere
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
 module edge {
+  import { spokenName } from "./when.ts"
+
   /** @throws {never} */
   export function normalizeWorkflowName(value: string): string {
     return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
@@ -17,8 +19,8 @@ module edge {
 
   /** @throws {never} */
   export function nameMatchTier(stored: string, reference: string): "exact" | "bare" | "partial" | undefined {
-    const name = normalizeWorkflowName(stored)
-    const given = normalizeWorkflowName(reference)
+    const name = spokenName(stored)
+    const given = spokenName(reference)
     if (!name || !given) return undefined
     if (name === given) return "exact"
     const query = withoutFiller(given)
@@ -93,7 +95,11 @@ export effect function ownerWords(message: Memory): string!! {
 }
 
 export function searchWorkflows(workflows: readonly WorkflowView[], query: string): WorkflowView[] {
-  const terms = query.toLowerCase().split(/\s+/).filter((term) => term !== "")
+  const terms = query
+    .toLowerCase()
+    .split(/\s+/)
+    .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((term) => term !== "")
   return workflows
     .map((workflow) => {
       const haystack = `${workflow.name} ${workflow.description}`.toLowerCase()

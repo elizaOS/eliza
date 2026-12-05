@@ -1,0 +1,5 @@
+// spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const host: Sender<"NetworkHost"> = authenticated("NetworkHost")
+export const service: Sender<"NetworkService"> = authenticated("NetworkService")

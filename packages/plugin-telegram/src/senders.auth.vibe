@@ -1,0 +1,7 @@
+// spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const owner: Sender<"Owner"> = authenticated("Owner")
+export const agent: Sender<"Agent"> = authenticated("Agent")
+export const network: Sender<"Network"> = authenticated("Network")
+export const host: Sender<"TelegramHost"> = authenticated("TelegramHost")

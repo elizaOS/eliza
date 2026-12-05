@@ -3,11 +3,12 @@
 import { SENDER, type Opaque, type Param, type Roles, type Transition } from "./classify.ts";
 import type { Printer } from "./print.ts";
 import type { Json, Types } from "./types.ts";
+import { sealedSig } from "./secrecy.ts";
 
 /** The names a module defines beside the spec's, and the locals of what it defines (TAKEN in gen.ts). */
-export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "initialHolds", "current", "event", "raw"];
+export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "admits", "initialHolds", "current", "event", "raw", "Secret", "Plain", "Checked"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
-export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "typed\\d+", "snapshot", "local"];
+export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "reveal", "conceal", "lookup\\d+", "nthOr\\d+", "removeAt\\d+", "typed\\d+", "snapshot", "adapter", "local"];
 
 export interface Source {
   /** The line that opens the file, and one import line per spec this one imports. */
@@ -23,10 +24,14 @@ export interface Source {
   local: (name: string) => string;
   /** The spec's file, for messages. */
   source: string;
+  /** The generated module's name, which a brand of its own names. */
+  module: string;
 }
 
-export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, local: L, source }: Source, roles: Roles, types: Types, print: Printer, helper: (which: string) => string): string {
+export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, local: L, source, module }: Source, roles: Roles, types: Types, print: Printer, helper: (which: string) => string): string {
   const { tsType, declaration, parsers } = types;
+  // The module Node runs marks its sets, for the Schemas read off it (gen/vibe.ts); the prover's is spelled as it was.
+  const carriedType = print.proof ? tsType : (t: Json) => types.declared(t, true);
   const { transitions, always, steps, laws, opaques, sender, output, refines } = roles;
   const state = roles.stateType && tsType(roles.stateType);
   // Where some transition has output, `step` returns it beside the state, and a transition without output outputs nothing.
@@ -44,12 +49,17 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   // Who sent an event is never part of it: the program passes it to `enabled` and `step` from what it trusts.
   const carried = (t: Transition) => t.params.filter((p) => p.name !== SENDER);
   const by = sender ? `, ${SENDER}: ${tsType(sender)}` : "";
-  const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d))];
+  const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d, !print.proof))];
+  // Only in the code Node runs: what a predicate on a sum narrows to, for the shell to name.
+  if (!print.proof) out.push(...roles.subsets.map((s) => `${doc(s.predicate)}export type ${s.name} = Extract<${tsType(s.of)}, ${s.held.map((v) => JSON.stringify(v)).join(" | ")}>;`));
+  // Only in the code Node runs: the values a predicate `valid<Name>` held of, which it narrows to as a type guard.
+  const checked = (name: string) => (print.proof ? undefined : roles.checks.find((c) => c.predicate === name));
+  if (!print.proof) out.push(...roles.checks.map((c) => `${doc(c.predicate)}export type ${c.name} = Checked<${JSON.stringify(`${module}.${c.predicate}`)}, ${types.declared(c.of)}>;`));
   if (state) out.push(
     ``,
     `/** One variant per transition in the spec${sender ? `, without \`${SENDER}\`: who sent it is passed beside it` : ""}. */`,
     `export type ${L("Event")} =`,
-    ...transitions.map((t) => `  | { type: ${JSON.stringify(t.name)}${carried(t).map((p) => `; ${p.name}: ${tsType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
+    ...transitions.map((t) => `  | { type: ${JSON.stringify(t.name)}${carried(t).map((p) => `; ${p.name}: ${carriedType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
   );
   // The program gives each opaque function, and replay the table a trace chose (simulate.ts, `standIn`). The proof
   // knows one only by its type and the laws assumed of it: LemmaScript declares an extern without its body.
@@ -80,7 +90,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `}`,
   );
   for (const d of funs) {
-    const { params, result } = sig(d);
+    const { params, result } = print.proof ? sig(d) : sealedSig(d, sig, types);
     const t = transitions.find((t) => t.name === d.name);
     // One `ensures` per rule, so a failed proof names the rule that the transition breaks. The transition has no
     // precondition: its guarantees are conditional instead, so that a guard may itself look at the transition's result.
@@ -94,7 +104,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     out.push(
       ``,
       `${doc(d.name)}//@ pure`,
-      `export function ${L(d.name)}(${params.map((p) => `${p.name}: ${tsType(p.type)}`).join(", ")}): ${tsType(result)} {`,
+      `export function ${L(d.name)}(${params.map((p) => `${p.name}: ${tsType(p.type)}`).join(", ")}): ${checked(d.name) ? `${params[0].name} is ${checked(d.name)!.name}` : tsType(result)} {`,
       ...contract,
       ...print.body(d.expr.expr, d.expr.params).map((l) => `  ${l}`),
       `}`,
@@ -119,9 +129,11 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     });
     return `    if (type === ${JSON.stringify(t.name)}) { ${steps.join(" ")} return { ${[`type: ${JSON.stringify(t.name)}`, ...ps.map((p, i) => `${p.name}: p${i}`)].join(", ")} }; }`;
   });
+  // As the spec declares the type, whose fields keep the names of their types, a secret's too: an inferred type may not.
   const whole = (t: Json) => {
     const exactly = parsers(true);
-    const expr = exactly.parse("x", t);
+    const d = types.named(t);
+    const expr = exactly.parse("x", d ? { kind: "const", name: d.name } : t);
     return { lines: exactly.lines().map((l) => `  ${l}`), expr };
   };
   const stateParser = state ? whole(roles.stateType) : undefined;
@@ -192,6 +204,12 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `  return ${L("initial")};`,
     `}`,
   );
+  // Only in the code Node runs: the prover has the guards themselves.
+  if (roles.admits && !print.proof) out.push(
+    ``,
+    `/** Who each transition's guard can admit: the senders that its conditions on \`${SENDER}\` alone do not refuse. */`,
+    `export const ${L("admits")}: { ${roles.admits.steps.map((s) => `readonly ${s.name}: readonly [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join("; ")} } = { ${roles.admits.steps.map((s) => `${s.name}: [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join(", ")} };`,
+  );
   if (sender) out.push(
     ``,
     `/** Validate and copy the trusted sender supplied beside an event. */`,
@@ -206,6 +224,14 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `}`,
   );
   // The helpers come last: which are needed is known only once every definition has been printed.
+  emitHelpers(print, helper, out);
+  // A secret's brand, what generated code reads one as, and a check's brand are types of the machine runtime beside the module.
+  const runtime = ["Checked", "Plain", "Secret"].filter((n) => out.some((line) => new RegExp(`\\b${n}<`).test(line)));
+  if (runtime.length) out.splice(header.length, 0, `import type { ${runtime.join(", ")} } from "./_machine.ts";`);
+  return [...out, ``].join("\n");
+}
+
+function emitHelpers(print: Printer, helper: (which: string) => string, out: string[]) {
   print.lookups.forEach(({ map, key, of, stored }, i) => out.push(
     ``,
     `/** What a map holds for a key, or \`otherwise\` if it holds nothing for it. */`,
@@ -213,6 +239,22 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `export function ${helper(`lookup${i}`)}(m: ${map}, k: ${key}, otherwise: ${of}): ${of} {`,
     `  const key = ${stored};`,
     `  return key in m ? m[key] : otherwise;`,
+    `}`,
+  ));
+  print.nthOrs.forEach((elem, i) => out.push(
+    ``,
+    `/** The element at index \`i\`, or \`otherwise\` if outside the list. */`,
+    `//@ pure`,
+    `export function ${helper(`nthOr${i}`)}(xs: ${elem}[], i: number, otherwise: ${elem}): ${elem} {`,
+    `  return 0 <= i && i < xs.length ? xs[i] : otherwise;`,
+    `}`,
+  ));
+  print.removeAts.forEach((elem, i) => out.push(
+    ``,
+    `/** The list without the element at index \`i\`, or unchanged if outside the list. */`,
+    `//@ pure`,
+    `export function ${helper(`removeAt${i}`)}(xs: ${elem}[], i: number): ${elem}[] {`,
+    `  return 0 <= i && i < xs.length ? xs.slice(0, i).concat(xs.slice(i + 1)) : xs;`,
     `}`,
   ));
   // Only in the prover's code, which states a type where LemmaScript would not know it (Expected in print.ts).
@@ -237,10 +279,32 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     ``,
     `/** Equality by structure, as Quint and the proof compare records, lists, maps and variants (none holds a set). */`,
     `export function ${helper("equal")}(a: unknown, b: unknown): boolean {`,
-    `  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a === b;`,
+    `  if (a === b) return true;`,
+    `  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;`,
+    `  if (Array.isArray(a)) {`,
+    `    if (!Array.isArray(b) || a.length !== b.length) return false;`,
+    `    for (let i = 0; i < a.length; i++) if (!${helper("equal")}(a[i], b[i])) return false;`,
+    `    return true;`,
+    `  }`,
+    `  if (Array.isArray(b)) return false;`,
     `  const keys = Object.keys(a);`,
-    `  return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length`,
+    `  return keys.length === Object.keys(b).length`,
     `    && keys.every((k) => Object.hasOwn(b, k) && ${helper("equal")}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));`,
+    `}`,
+  );
+  // Only in the code Node runs, where a secret is a brand that generated code alone reads and makes (Scope.sealing in print.ts).
+  if (print.helpers.has("reveal")) out.push(
+    ``,
+    `/** What a secret holds, for an operator, or for a place a rule reads it into. */`,
+    `function ${helper("reveal")}<T>(x: T): Plain<T> {`,
+    `  return x as unknown as Plain<T>;`,
+    `}`,
+  );
+  if (print.helpers.has("conceal")) out.push(
+    ``,
+    `/** A plain value, put where its secret type is wanted. */`,
+    `function ${helper("conceal")}<T>(x: NoInfer<T> | NoInfer<Plain<T>>): T {`,
+    `  return x as T;`,
     `}`,
   );
   if (print.helpers.has("nth")) out.push(
@@ -278,5 +342,4 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `  return a - b * ${helper("quotient")}(a, b);`,
     `}`,
   );
-  return [...out, ``].join("\n");
 }

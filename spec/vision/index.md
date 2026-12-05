@@ -85,6 +85,25 @@ pure def lawScreenImageIsOptIn(s: VisionState, revision: int): bool =
   s.purpose == ReadControls and not(s.includeImage) implies not(releaseVisionImage(s, revision))
 ```
 
+### VISION captures a still, reads the screen or describes a scene
+
+`VISION` is offered in the general context to members, and its handler
+serves the configured owner alone. It takes a camera still, reads the screen
+as OCR text with grounded coordinates, or describes the scene from the
+camera, or from the screen when asked. A screen read or a description
+releases its image only when asked; a description takes an optional prompt.
+None of them changes anything outside the capture.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type VisionView = Camera | Screen
+type MaybeView = NoView | SomeView({ given: VisionView })
+type VisionActionInput = Capture | GetScreen({ includeImage: O::MaybeFlag })
+  | Describe({ source: MaybeView, prompt: O::MaybeText, includeImage: O::MaybeFlag })
+pure val visionAction: Action = { name: "VISION", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+```
+
 ## Story: Name and track an observed subject with current evidence
 
 > As the owner, I want a name or ongoing tracking attached to a subject

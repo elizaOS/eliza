@@ -20,7 +20,8 @@ pnpm demo    # generates gen/, and a scripted model pays a bill, then tries what
 | Confirming submits the bill's amount, once, on the biller's own page | `confirm` returns `Submitted`; `stepSubmittedWhenCharged` |
 | Only the person saves the card | `canSaveCard`, `stepCardOnlySaved` |
 | Card details and payment go only to the biller's own page | `stepFilledOnlyGenuine`, `stepPaidOnlyOnGenuine` |
-| The model cannot have the card read aloud | `SecretCard`: no secret reaches what is said |
+| The model cannot have the card read aloud | `SecretCard`: no secret reaches what is said, and the program cannot read one |
+| The page shows only whether a card is saved | `declassifyCardSaved` |
 | The program carries out what each choice outputs | `choose` returns `{ state, out }` |
 
 | Need | How |

@@ -11,7 +11,7 @@ import { keyedDigest } from "../shared/sealing.vibe"
 import { Store, toText, type Tx } from "../store/connection.vibe"
 import { loadRow, outputRows, RowCorrupt, stepRow } from "../store/rows.vibe"
 import { closePeriods, openGrantMonths } from "./allowance.vibe"
-import { normalizeSubscriptionCode, writeGrantCodeUnits } from "@elizaos/cloud"
+import { grantCodeFromDraws, normalizeSubscriptionCode } from "@elizaos/cloud"
 import { wirePlanKey } from "./plans.vibe"
 import { planSummary, readPolicy } from "./policy.vibe"
 import { readSubscription } from "./subscriptions.vibe"
@@ -114,9 +114,8 @@ export effect function mintGrantCodes(tx: Tx, request: MintGrantBatch, now: numb
   const state = try mintedState({ type: "mint", ...terms, expiry: expiresAt === undefined ? { tag: "NeverExpires" } : { tag: "ExpiresAt", at: expiresAt } })
   const minted: string[] = []
   while (minted.length < count) {
-    const code = writeGrantCodeUnits(Codes.encodeGrantCodeDraws(randomOctets(Codes.grantCodeLength)))
-    const key = try codeKey(code)
-    if (try insertCode(tx, key, state, now, sponsored, null)) minted.push(code)
+    const code = grantCodeFromDraws(randomOctets(Codes.grantCodeLength))
+    if (code !== null && try insertCode(tx, try codeKey(code), state, now, sponsored, null)) minted.push(code)
   }
   return minted
 }

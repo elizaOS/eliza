@@ -1,17 +1,17 @@
 // spec/agent/deviceActions/execution.md, "Story: Approve a device operation on the screen that reviewed it"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"
 import { assert, it } from "@effect/vitest"
 import type { ReviewOutcome } from "../gen/agent__deviceActions.effect.vibe"
-import type { SessionOwner } from "../gen/core__sessions.effect.vibe"
 import {
   DeviceExecution, NOT_DISPATCHED, type DeviceReceipt, type DeviceAgent, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReview, type ExecutorCall, type JournalIdentity, type ScreenCheck, readOperation, receiptOutcome, type DeviceOperation,
 } from "@elizaos/agent"
 import { changeEnrollment, offerRequest, openRequest, recordRequestDecision, recordRequestClaim, recordRequestReceipt, type RequestTerms } from "../src/device-actions/store.vibe"
+import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
 import { openDeviceStorage } from "../src/storage/index.vibe"
 import { fileJournal, type FileJournal } from "./support/device-journal.ts"
 import { host, scratch } from "./support/kernel.vibe"
 
 const capability = "create_note"
-const owner: SessionOwner = { agentId: "agent-1", actorId: "owner-1", connector: "agent-1" }
+const owner = deviceOwner("agent-1", "owner-1")
 const identity: JournalIdentity = { ownerId: "owner-1", agentId: "agent-1", origin: "http://127.0.0.1:31337", installationId: "agent-1", enrollmentId: "enrollment-1" }
 const note = { type: "create_note", title: "Groceries", body: "Milk and bread" }
 const reviewed: ScreenCheck = { live: true, nonsensitive: true, exact: true, forceReview: true, requestEligible: true, reviewed: true }

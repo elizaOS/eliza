@@ -9,6 +9,7 @@ import {
   agentFilterFiles, agentOpenFile, agentReadFiles, approvedFileAction, fileAction, fileHandles, filesAccessReported, filesAnswers,
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
+import * as From from "../src/screen/senders.auth.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -181,22 +182,22 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, b
         if (fx.tag === "Read") {
           const spot = try (try FileHandles).spot(fx.item)
           const selected = Option.isSome(spot) ? (storageCall("storageSelect", (plugin) => plugin.storageSelect(spot.value)) catch () => undefined) : undefined
-          try ignore(viewer.send({ type: "contentRead", ticket: fx.ticket, ok: selected?.status === "selected", pages: 1, why: "Fine", secret: false }, "Phone"))
+          try ignore(viewer.send({ type: "contentRead", ticket: fx.ticket, ok: selected?.status === "selected", pages: 1, why: "Fine", secret: false }, From.phone))
         }
-        if (fx.tag === "Draw") try ignore(viewer.send({ type: "drawn", ticket: fx.ticket, ok: true, isolated: true, readOnly: true }, "Phone"))
+        if (fx.tag === "Draw") try ignore(viewer.send({ type: "drawn", ticket: fx.ticket, ok: true, isolated: true, readOnly: true }, From.phone))
       }
     }
 
     effect function taken(items: ReadonlyArray<number>): void!!Device {
-      for (const item of items) try ignore(viewer.send({ type: "gone", file: item }, "Phone"))
+      for (const item of items) try ignore(viewer.send({ type: "gone", file: item }, From.phone))
     }
 
     effect function carryBrowsing(out: ReadonlyArray<FilesBrowsing.Effect>): void!!Device {
       for (const fx of out) {
         const job = filesJob(fx)
-        if (job?.kind === "answer") try ignore(browsing.send(try job.answered, "Phone"))
+        if (job?.kind === "answer") try ignore(browsing.send(try job.answered, From.phone))
         else if (job?.kind === "run") try job.work
-        else if (fx.tag === "Show") try ignore(viewer.send({ type: "show", file: fx.item.id, kind: previewKinds[fx.item.kind], revision: fx.item.revision, siblings: fx.siblings }, "Phone"))
+        else if (fx.tag === "Show") try ignore(viewer.send({ type: "show", file: fx.item.id, kind: previewKinds[fx.item.kind], revision: fx.item.revision, siblings: fx.siblings }, From.phone))
         else if (fx.tag === "Taken") try taken(fx.items)
       }
     }
@@ -206,11 +207,11 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, b
         const job = trashJob(fx)
         if (job?.kind === "answer") {
           const answered = try job.answered
-          try ignore(bin.send("now" in answered ? { ...answered, now: day } : answered, "Phone"))
+          try ignore(bin.send("now" in answered ? { ...answered, now: day } : answered, From.phone))
         } else if (job?.kind === "run") try job.work
         else if (fx.tag === "Binned") {
           try taken(fx.items)
-          try ignore(browsing.send({ type: "refresh" }, "Phone"))
+          try ignore(browsing.send({ type: "refresh" }, From.phone))
         }
       }
     }
@@ -224,7 +225,7 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, b
       filesShown: () => sync(() => screen.files),
       showFiles: () => effect {
         screen.files = true
-        try ignore(browsing.send({ type: "enter" }, "Phone"))
+        try ignore(browsing.send({ type: "enter" }, From.phone))
         return true
       },
       copyText: () => sync(() => false),
@@ -274,10 +275,10 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const viewer = try FilesPreview.Machine
     const now = () => files.get()
     const numbered = try FileHandles
-    try files.send({ type: "enter" }, "Phone")
-    try files.send(try filesAccessReported(false), "Phone")
-    try files.send({ type: "openVolume", target: try numbered.of({ volume: "primary", path: "" }) }, "Owner")
-    try files.send({ type: "openFolder", target: try numbered.of({ volume: "primary", path: "Download" }) }, "Owner")
+    try files.send({ type: "enter" }, From.phone)
+    try files.send(try filesAccessReported(false), From.phone)
+    try files.send({ type: "openVolume", target: try numbered.of({ volume: "primary", path: "" }) }, From.owner)
+    try files.send({ type: "openFolder", target: try numbered.of({ volume: "primary", path: "Download" }) }, From.owner)
     const downloads = (try now()).trail.at(-1) ?? 0
     assert.deepEqual((try now()).items.map((item) => item.name), ["beach.jpg", "lease.pdf"])
 
@@ -316,7 +317,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     assert.isTrue((try agentOpenFile(4, beach, false)).ok)
     assert.equal((try viewer.get()).item, beach.id)
     assert.isFalse((try agentOpenFile(5, beach, false)).ok)
-    try viewer.send({ type: "close" }, "Owner")
+    try viewer.send({ type: "close" }, From.owner)
     const path = "Download/beach.jpg"
     const contents = storage.files.get(path)
     if (contents === undefined) throw new Missing({ what: "beach.jpg is not stored" })
@@ -324,18 +325,18 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const missing = try agentOpenFile(6, beach, false)
     storage.files.set(path, contents)
     assert.deepEqual([missing, (try viewer.get()).content.status], [{ ok: false, items: [], complete: false }, "Failed"])
-    try viewer.send({ type: "close" }, "Owner")
-    try files.send({ type: "clearFilter" }, "Owner")
+    try viewer.send({ type: "close" }, From.owner)
+    try files.send({ type: "clearFilter" }, From.owner)
 
     // spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"; spec/files/screen/index.md, "An approved request acts on its own item alone, in the folder showing, and never while Files is away"
     const lease = (try now()).items.find((item) => item.name === "lease.pdf")
     if (lease === undefined) throw new Missing({ what: "lease.pdf is not listed" })
     // spec/files/screen/recent.md, "A file Files moved or the Trash took leaves the list, with the access no viewer holds"; spec/files/screen/recent.md, "Opening a row again asks the phone first: it opens, moves to the front and is the document open, or its access has ended and it must be selected again, or its provider cannot be reached and it stays"
     const recent = try FilesRecent.Machine
-    try files.send({ type: "view", file: lease }, "Owner")
+    try files.send({ type: "view", file: lease }, From.owner)
     assert.isTrue(FilesPreview.loaded(try viewer.get()))
-    try recent.send({ type: "remember", key: lease.id }, "Phone")
-    try viewer.send({ type: "close" }, "Owner")
+    try recent.send({ type: "remember", key: lease.id }, From.phone)
+    try viewer.send({ type: "close" }, From.owner)
     const renamed = "Download/lease 2026.pdf"
     const oldDestination = try numbered.of({ volume: "primary", path: renamed })
     const nowhere = { folder: 0, path: [], names: [] }
@@ -362,7 +363,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf"))
     const row = (try recent.get()).rows[0]
     if (row === undefined) throw new Missing({ what: "the lease is not in Recent" })
-    const reopening = try recent.send({ type: "reopen", row }, "Owner")
+    const reopening = try recent.send({ type: "reopen", row }, From.owner)
     const reaching = reopening.out.find((intent) => intent.tag === "Reach")
     if (reaching === undefined) throw new Missing({ what: "Recent did not look for the lease" })
     const store = try KeyValueStore.KeyValueStore
@@ -375,7 +376,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     }
     const spot = restored.spot
     const selected = Option.isSome(spot) ? (storageCall("storageSelect", (plugin) => plugin.storageSelect(spot.value)) catch () => undefined) : undefined
-    const openedAgain = try recent.send({ type: "reached", ticket: reaching.ticket, ok: selected?.status === "selected", ended: selected?.status === "missing" }, "Phone")
+    const openedAgain = try recent.send({ type: "reached", ticket: reaching.ticket, ok: selected?.status === "selected", ended: selected?.status === "missing" }, From.phone)
     assert.deepEqual([(try now()).items.find((item) => item.name === "lease 2026.pdf")?.id, selected?.status, openedAgain.out, restored.retired, restored.other],
       [lease.id, "selected", [{ tag: "Open", key: row.key, grant: row.grant }], Option.none(), Option.some(otherSpot)])
     const listedLease = (try now()).items.find((item) => item.id === lease.id)
@@ -396,13 +397,13 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     }
     const late = try queuedRename(12, "late.pdf", effect {
       screen.files = false
-      try files.send({ type: "leave" }, "Phone")
+      try files.send({ type: "leave" }, From.phone)
     })
     assert.deepEqual([late, storage.renames, storage.files.has(renamed)], [{ ran: true, outcome: "Refused" }, 1, true])
     screen.files = true
-    try files.send({ type: "enter" }, "Phone")
+    try files.send({ type: "enter" }, From.phone)
     storage.refusedListings.add("Download")
-    try files.send({ type: "renameShown", file: shown, name: "unreadable.pdf", siblings: [] }, "Owner")
+    try files.send({ type: "renameShown", file: shown, name: "unreadable.pdf", siblings: [] }, From.owner)
     const refusedRename = (try now()).change
     assert.deepEqual([refusedRename.attempt.outcome, refusedRename.unsure, storage.renames], ["Refused", [], 1])
     const changed = storage.files.get(renamed)
@@ -412,7 +413,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
     const before = (try reviewed()).reviewed ?? []
     changed.modified = 77
-    try files.send({ type: "refresh" }, "Phone")
+    try files.send({ type: "refresh" }, From.phone)
     assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf" && item.revision === 77))
     assert.deepEqual(try fileAction(try decodeFilesOperation({ type: "files_trash", paths: [renamed], reviewed: before }), call("delete-lease")), { kind: "refused", code: "FILES_UNCHANGED" })
     assert.isTrue(storage.files.has(renamed))
@@ -432,7 +433,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     assert.deepEqual(try fileAction(elsewhere.operation, call("open-notes"), elsewhere.review), { kind: "applied" })
     const opened = try viewer.get()
     assert.deepEqual([FilesPreview.loaded(opened), opened.kind, (try now()).trail.at(-1)], [true, "Text", downloads])
-    try viewer.send({ type: "close" }, "Owner")
+    try viewer.send({ type: "close" }, From.owner)
 
     const documents = try ask({ type: "files_open", path: "Documents" })
     assert.deepEqual(try fileAction(documents.operation, call("open-documents"), documents.review), { kind: "applied" })
@@ -441,9 +442,9 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const position = try ask({ type: "files_open", shown: 1 })
     assert.deepEqual(try fileAction(position.operation, call("open-shown"), position.review), { kind: "applied" })
     assert.equal((try now()).trail.length, 3)
-    try files.send({ type: "clearFilter" }, "Owner")
-    try files.send({ type: "openCrumb", depth: 1 }, "Owner")
-    try files.send({ type: "openFolder", target: downloads }, "Owner")
+    try files.send({ type: "clearFilter" }, From.owner)
+    try files.send({ type: "openCrumb", depth: 1 }, From.owner)
+    try files.send({ type: "openFolder", target: downloads }, From.owner)
     assert.equal((try now()).trail.at(-1), downloads)
 
     // spec/files/screen/index.md, "A reviewed batch runs once for the paths shown in the review, as one move, Trash job or Android share"
@@ -480,34 +481,34 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     // spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
     storage.unreadableTrash.add("damaged-record")
     const bin = try FilesTrash.Machine
-    try bin.send({ type: "enter", allowed: true }, "Phone")
+    try bin.send({ type: "enter", allowed: true }, From.phone)
     const listed = try bin.get()
     assert.equal(FilesTrash.view(listed), "Listing")
     const [readable] = listed.entries
     const unreadable = listed.entries.find((entry) => entry.name === "damaged-record")
     if (readable === undefined || unreadable === undefined) throw new Missing({ what: "Trash did not keep both readable and unreadable records" })
     assert.deepEqual([listed.entries.length, unreadable.unreadable, FilesTrash.canRestore(listed, unreadable, day, "Owner")], [4, true, false])
-    try bin.send({ type: "mark", entry: unreadable }, "Owner")
+    try bin.send({ type: "mark", entry: unreadable }, From.owner)
     assert.isFalse(FilesTrash.canRestoreMarked(try bin.get(), day, "Owner"))
-    try bin.send({ type: "mark", entry: readable }, "Owner")
-    try bin.send({ type: "restoreMarked", now: day }, "Owner")
+    try bin.send({ type: "mark", entry: readable }, From.owner)
+    try bin.send({ type: "restoreMarked", now: day }, From.owner)
     assert.deepEqual(storage.restored, [["trashed-1"]])
     assert.isTrue(storage.files.has(renamed))
     const stillListed = try bin.get()
     assert.isTrue(stillListed.entries.some((entry) => entry.mark === unreadable.mark && entry.unreadable))
-    try bin.send({ type: "askToErase", entry: unreadable }, "Owner")
+    try bin.send({ type: "askToErase", entry: unreadable }, From.owner)
     assert.deepEqual(storage.erased, [])
-    try bin.send({ type: "erase" }, "Owner")
+    try bin.send({ type: "erase" }, From.owner)
     assert.deepEqual(storage.erased, [["damaged-record"]])
     assert.deepEqual((try bin.get()).entries.map((entry) => entry.name).sort(), ["during.pdf", "earlier.pdf"])
 
     screen.files = false
-    try files.send({ type: "leave" }, "Phone")
+    try files.send({ type: "leave" }, From.phone)
     assert.deepEqual(try approvedFileAction({ ticket: 10, act: "Deleting", file: beach, folder: downloads, name: "", dest: nowhere }, false), { ran: false, outcome: "Refused" })
     assert.deepEqual(paths().filter((path) => path.startsWith("Download/")), ["Download/beach.jpg", "Download/lease 2026.pdf", "Download/plain.pdf"])
 
     screen.files = true
-    try files.send({ type: "enter" }, "Phone")
+    try files.send({ type: "enter" }, From.phone)
     const plain = (try now()).items.find((item) => item.name === "plain.pdf")
     if (plain === undefined) throw new Missing({ what: "plain.pdf is not listed" })
     refuse = true

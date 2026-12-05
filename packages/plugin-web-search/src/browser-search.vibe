@@ -46,9 +46,9 @@ module node {
   }
 
   /** @throws {never} */
-  export function parseUrlSafe(input: string): URL | undefined {
+  export function parseUrlSafe(input: string, base?: string): URL | undefined {
     try {
-      return new URL(input)
+      return base === undefined ? new URL(input) : new URL(input, base)
     } catch {
       return undefined
     }
@@ -177,8 +177,9 @@ function isGoogleHost(hostname: string): boolean {
 function extractResultLinks(page: PageFrame): Array<{ title: string; url: string }> {
   const links = new Map<string, { title: string; url: string }>()
   for (const element of page.elements) {
-    if (!element.href || !element.heading?.trim()) continue
-    let url = parseUrlSafe(element.href)
+    const heading = element.heading?.trim()
+    if (!element.href || !heading) continue
+    let url = parseUrlSafe(element.href, page.url)
     if (!url) continue
     if ((url.protocol === "https:" || url.protocol === "http:") && isGoogleHost(url.hostname) && url.pathname === "/url") {
       const destination = url.searchParams.get("q") ?? url.searchParams.get("url")
@@ -188,7 +189,7 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
     }
     const ok = usableCitation({
       destination: url.href,
-      heading: element.heading.trim(),
+      heading,
       isWeb: url.protocol === "https:" || url.protocol === "http:",
       hasCredentials: url.username !== "" || url.password !== "",
       isSearchControl:
@@ -197,7 +198,7 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
       destinationPublic: !isBlockedHostname(url.hostname) && !isPrivateIpAddress(url.hostname),
     })
     if (!ok) continue
-    links.set(url.href, { title: element.heading, url: url.href })
+    if (!links.has(url.href)) links.set(url.href, { title: heading, url: url.href })
   }
   return [...links.values()]
 }

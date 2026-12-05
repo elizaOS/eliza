@@ -1,9 +1,9 @@
 // spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
-import type { SlackConversationKind, SlackConversationView, SlackConversationsPage, SlackMessageView, SlackMessagesPage, SlackSearchPage, SlackSectionName, SlackSendOutcome, SlackUserView } from "@elizaos/plugin-slack-client"
+import type { SlackConversationKind, SlackConversationView, SlackConversationsPage, SlackMessageView, SlackMessagesPage, SlackSearchPage, SlackSectionName, SlackSendOutcome, SlackUploadedFileView, SlackUserView } from "@elizaos/plugin-slack-client"
 import { slackInSection, slackMentionsOf, slackUnreadOf, type SlackChannelKind, type SlackSection, type SlackSeen } from "../../gen/slack__activity.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { decodeSlackText } from "../text.vibe"
-import { slackMethod, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { SlackLost, slackMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 export const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Channel = Schema.Struct({
@@ -42,9 +42,27 @@ schema Opened {
 schema Done {
   readonly ok: true
 }
+schema UploadUrlExternal {
+  readonly upload_url: string
+  readonly file_id: string
+}
+schema CompletedFile {
+  readonly id: string
+  readonly name?: string | null
+  readonly title?: string | null
+  readonly mimetype?: string | null
+  readonly permalink?: string | null
+  readonly shares?: {
+    readonly public?: Readonly<Record<string, readonly { readonly ts?: string | null }[]>> | null
+    readonly private?: Readonly<Record<string, readonly { readonly ts?: string | null }[]>> | null
+  } | null
+}
+schema CompleteUploadExternal {
+  readonly files: readonly CompletedFile[]
+}
 const Found = Schema.Struct({
   messages: Schema.Struct({
-    total: Schema.Number,
+    total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     matches: Schema.Array(Schema.Struct({
       ts: Schema.String, user: OptString, username: OptString, text: OptString,
       channel: Schema.Struct({ id: Schema.String, name: OptString }), permalink: OptString, thread_ts: Schema.optionalKey(Schema.String),
@@ -291,6 +309,14 @@ const cursorPage = (cursor: string | undefined) => {
   return Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
 }
 
+export interface SlackUploadFileInput {
+  readonly bytes: Uint8Array
+  readonly fileName: string
+  readonly mimeType: string
+  readonly comment?: string
+  readonly threadTs?: string
+}
+
 export interface SlackWorkspaces {
   conversations(accountId: string, section: SlackSectionName, query: string, cursor?: string): SlackConversationsPage!(SlackFailure | SlackNoAccount)
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
@@ -309,11 +335,12 @@ export interface SlackWorkspaces {
   userName(accountId: string, user: string): string!!
   openDirect(accountId: string, user: string): string!(SlackFailure | SlackNoAccount)
   send(accountId: string, channel: string, text: string, threadTs?: string, broadcast?: boolean): SlackSendOutcome!SlackNoAccount
+  uploadFile(accountId: string, channelId: string, input: SlackUploadFileInput): SlackUploadedFileView!(SlackFailure | SlackNoAccount)
   findPosted(accountId: string, channel: string, text: string, since: number, threadTs?: string): (string | undefined)!(SlackFailure | SlackNoAccount)
   edit(accountId: string, channel: string, ts: string, text: string): void!(SlackFailure | SlackNoAccount)
   remove(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
   react(accountId: string, channel: string, ts: string, name: string, add: boolean): void!(SlackFailure | SlackNoAccount)
-  search(accountId: string, query: string, page?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
+  search(accountId: string, query: string, page?: number, connection?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
   forget(accountId: string): void!!
 }
 
@@ -358,6 +385,54 @@ function conversationSelector(
   }
 }
 
+effect function everyPage<A>(page: (cursor: string | undefined) => { readonly items: readonly A[]; readonly next: string | undefined }!SlackFailure): { readonly complete: boolean; readonly items: readonly A[] }!SlackFailure {
+  const items: A[] = []
+  let cursor: string | undefined
+  for (let index = 0; index < listPages; index++) {
+    const answer = try page(cursor)
+    items.push(...answer.items)
+    cursor = answer.next
+    if (cursor === undefined || cursor === "") break
+  }
+  return { complete: cursor === undefined || cursor === "", items }
+}
+
+effect function uploadWorkspaceFile(
+  web: SlackWeb,
+  accounts: SlackUserAccounts,
+  accountId: string,
+  channelId: string,
+  input: SlackUploadFileInput,
+): SlackUploadedFileView!(SlackFailure | SlackNoAccount) {
+  return try accounts.withToken(accountId, effect (account) => {
+    const prepared = try slackMethod(web, "files.getUploadURLExternal", { filename: input.fileName, length: input.bytes.byteLength }, account.token, UploadUrlExternal)
+    if (prepared.upload_url.trim() === "" || prepared.file_id.trim() === "") throw new SlackLost({ stage: "files.getUploadURLExternal answer" })
+    try slackUploadBytes(web, prepared.upload_url, input.bytes, input.mimeType)
+    const completed = try slackMethod(web, "files.completeUploadExternal", {
+      files: JSON.stringify([{ id: prepared.file_id, title: input.fileName }]),
+      channel_id: channelId,
+      ...(input.comment === undefined ? {} : { initial_comment: input.comment }),
+      ...(input.threadTs === undefined ? {} : { thread_ts: input.threadTs }),
+    }, account.token, CompleteUploadExternal)
+    const file = completed.files.find((entry) => entry.id === prepared.file_id)
+    if (file === undefined) throw new SlackLost({ stage: "files.completeUploadExternal answer" })
+    const permalink = typeof file.permalink === "string" && file.permalink !== "" ? file.permalink : undefined
+    const sharedTs = file.shares?.public?.[channelId]?.[0]?.ts ?? file.shares?.private?.[channelId]?.[0]?.ts
+    const postedTs = typeof sharedTs === "string" && sharedTs !== "" ? sharedTs : undefined
+    return {
+      ok: true as const,
+      fileId: file.id,
+      fileName: input.fileName,
+      mimeType: input.mimeType,
+      size: input.bytes.byteLength,
+      channelId,
+      ...(input.threadTs === undefined ? {} : { threadTs: input.threadTs }),
+      ...(permalink === undefined ? {} : { permalink }),
+      ...(postedTs === undefined ? {} : { ts: postedTs }),
+    }
+  })
+}
+
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const caches = new Map<string, Cache>()
   const counting = new Map<string, Semaphore.Semaphore>()
@@ -377,15 +452,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const known = cache.conversations
     if (known !== undefined && at - known.at < listLife && (userId === undefined || known.userId === userId)) return known
     const inventory = try accounts.withToken(accountId, effect (account) => {
-      const found: SlackConversation[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < listPages; page++) {
-        const answer = try call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage)
-        found.push(...answer.channels.map(conversationOf))
-        cursor = answer.response_metadata?.next_cursor ?? undefined
-        if (cursor === undefined || cursor === "") break
-      }
-      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: found }
+      const pages = try everyPage((cursor) => Effect.map(
+        call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
+        (answer) => ({ items: answer.channels.map(conversationOf), next: answer.response_metadata?.next_cursor ?? undefined })))
+      return { at, userId: account.userId, complete: pages.complete, value: pages.items }
     })
     cache.conversations = inventory
     return inventory
@@ -397,15 +467,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const known = cache.users
     if (known !== undefined && at - known.at < usersLife && (userId === undefined || known.userId === userId)) return known
     const people = try accounts.withToken(accountId, effect (account) => {
-      const found: DirectoryUser[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < listPages; page++) {
-        const answer = try call(account, "users.list", { limit: 200, cursor }, UsersPage)
-        for (const user of answer.members) found.push(directoryEntry(user))
-        cursor = answer.response_metadata?.next_cursor ?? undefined
-        if (cursor === undefined || cursor === "") break
-      }
-      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: indexUsers(found) }
+      const pages = try everyPage((cursor) => Effect.map(
+        call(account, "users.list", { limit: 200, cursor }, UsersPage),
+        (answer) => ({ items: answer.members.map((user) => directoryEntry(user)), next: answer.response_metadata?.next_cursor ?? undefined })))
+      return { at, userId: account.userId, complete: pages.complete, value: indexUsers(pages.items) }
     })
     cache.users = people
     return people
@@ -443,9 +508,9 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const counted = try accounts.withToken(accountId, effect (account) => {
       const info = try call(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
       const lastRead = info.channel.last_read ?? "0"
-      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastRead, limit: countWindow }, MessagesPage)
-      const seen = page.messages.map((message) => seenOf(message, account.userId))
       const lastReadAt = slackTsMicros(lastRead)
+      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastReadAt > 0 ? lastRead : undefined, limit: countWindow }, MessagesPage)
+      const seen = page.messages.map((message) => seenOf(message, account.userId))
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
         latestTs: newerTs(newerTs(observed?.latestTs ?? "", lastRead), page.messages[0]?.ts ?? ""), dirty: false, at: try Clock.currentTimeMillis,
@@ -466,8 +531,16 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
       .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
     const waiting = [...unsettled, ...stale].slice(0, limit)
-    for (const conversation of waiting) try count(accountId, conversation)
-    return waiting.length
+    let counted = 0
+    for (const conversation of waiting) {
+      const refused = Effect.as(count(accountId, conversation), false) catch effect (failure) => {
+        if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+        try logWarning("Slack refused to count a conversation, which stays uncounted", failure.code)
+        return true
+      }
+      if (!refused) counted += 1
+    }
+    return counted
   }
 
   effect function countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
@@ -588,6 +661,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       (account) => Effect.map(call(account, "chat.postMessage", { channel, text, thread_ts: threadTs, reply_broadcast: threadTs === undefined ? undefined : broadcast === true }, Posted), (posted) => posted.ts),
       accountId,
     ),
+    uploadFile: (accountId, channelId, input) => uploadWorkspaceFile(web, accounts, accountId, channelId, input),
     findPosted: (accountId, channel, text, since, threadTs) => accounts.withToken(accountId, (account) => Effect.map(
       call(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
       (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
@@ -600,12 +674,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         throw failure
       }
     },
-    search: effect (accountId, query, page) => {
+    search: effect (accountId, query, page, connection) => {
       if (query.trim() === "") {
         try accounts.get(accountId)
         return { matches: [], total: 0 }
       }
-      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found))
+      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found), connection)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
       const channels = try channelMap(accountId)

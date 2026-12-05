@@ -56,7 +56,12 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
   const listedRows = try Ref.make(new Map<string, ManagedCalendarSource>())
   const mine = (account: CalendarAccount) => account.accountId === owner.accountId && account.agentId === owner.agentId
   const rowKey = (grantId: string, calendarId: string) => `${grantId}\n${calendarId}`
-  const owned = (account: CalendarAccount, event: CalendarEvent): CalendarEvent => ({ ...event, connectorAccountId: account.accountId })
+  const owned = (account: CalendarAccount, event: CalendarEvent, row?: ManagedCalendarSource): CalendarEvent => ({
+    ...event,
+    connectorAccountId: account.accountId,
+    ...(row?.accountEmail ? { accountEmail: row.accountEmail } : {}),
+    ...(row?.summary ? { calendarSummary: row.summary } : {}),
+  })
   const unavailable = (reason: string) => new CalendarSourceUnavailable({ provider: "google", reason })
   const notAccepted = (code: string, message: string, retryable: boolean) => new CalendarWriteNotAccepted({ failure: { code, message, retryable } })
 
@@ -74,15 +79,15 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
   effect function kept(account: CalendarAccount, row: ManagedCalendarSource, timeMin: number, timeMax: number): readonly CalendarEvent[]!! {
     const scope = { provider: row.provider, side: row.side, grantId: row.grantId, connectorAccountId: row.connectorAccountId }
     const rows = cache.eventsFor(scope) catch () => []
-    return rows.filter((event) => event.calendarId === row.calendarId && eventInWindow(event, timeMin, timeMax)).map((event) => owned(account, event))
+    return rows.filter((event) => event.calendarId === row.calendarId && eventInWindow(event, timeMin, timeMax)).map((event) => owned(account, event, row))
   }
 
-  effect function writable(source: CalendarSourceKey): ManagedCalendarTarget!CalendarWriteNotAccepted {
+  effect function writable(source: CalendarSourceKey): { readonly target: ManagedCalendarTarget; readonly row: ManagedCalendarSource }!CalendarWriteNotAccepted {
     const row = try mapError(brokerRow(source), () => notAccepted("CALENDAR_MANAGED_WRITE_UNAVAILABLE", "Calendar write access could not be verified. Nothing was changed.", true))
     if (row === undefined || (row.accessRole !== "owner" && row.accessRole !== "writer")) {
       throw notAccepted("CALENDAR_SOURCE_NOT_WRITABLE", "That calendar is not one this account can write.", false)
     }
-    return { grantId: row.grantId, calendarId: row.calendarId, googleAccountId: row.googleAccountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true }
+    return { row, target: { grantId: row.grantId, calendarId: row.calendarId, googleAccountId: row.googleAccountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true } }
   }
 
   return {
@@ -100,7 +105,7 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       const window = { timeMin: new Date(timeMin).toISOString(), timeMax: new Date(timeMax).toISOString(), timeZone: row.timeZone ?? "UTC" }
       const fed = feed.read(row, window) catch () => undefined
       if (fed === undefined) return { events: try kept(account, row, timeMin, timeMax), complete: false }
-      return { events: fed.events.map((event) => owned(account, event)).filter((event) => eventInWindow(event, timeMin, timeMax)), complete: fed.state === "complete" }
+      return { events: fed.events.map((event) => owned(account, event, row)).filter((event) => eventInWindow(event, timeMin, timeMax)), complete: fed.state === "complete" }
     },
     effect get(account, source, eventId) {
       const externalId = managedExternalId(source, eventId)
@@ -108,14 +113,14 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       const row = try brokerRow(source)
       if (row === undefined) throw unavailable("That managed Google calendar is no longer listed")
       const event = try mapError(broker.event(row, externalId, account.agentId), () => unavailable("The managed Google event could not be read"))
-      return event === undefined ? undefined : owned(account, event)
+      return event === undefined ? undefined : owned(account, event, row)
     },
     effect create(account, source, fields, recurrence, idempotencyKey) {
-      const target = try writable(source)
+      const { target, row } = try writable(source)
       if (!managedChangeAllowed("ManagedCreate", recurrence === null, target.recurrenceLines)) {
         throw notAccepted("CALENDAR_RECURRENCE_UNSUPPORTED", "That calendar's provider can't save a repeating event, so it was not created.", false)
       }
-      return owned(account, try broker.create(target, fields, recurrence, idempotencyKey, account.agentId))
+      return owned(account, try broker.create(target, fields, recurrence, idempotencyKey, account.agentId), row)
     },
     effect update(account, source, eventId, scope, fields, expectedVersion) {
       if (!managedChangeAllowed("ManagedEdit", scope === "instance", false)) {
@@ -123,8 +128,8 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       }
       const externalId = managedExternalId(source, eventId)
       if (externalId === undefined) throw notAccepted("CALENDAR_EVENT_NOT_FOUND", "That event is no longer in the calendar.", false)
-      const target = try writable(source)
-      return owned(account, try broker.change(target, externalId, expectedVersion, fields, account.agentId))
+      const { target, row } = try writable(source)
+      return owned(account, try broker.change(target, externalId, expectedVersion, fields, account.agentId), row)
     },
   }
 }

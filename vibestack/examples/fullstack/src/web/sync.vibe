@@ -1,12 +1,20 @@
-// spec/system.md, "Only a tab's oldest queued edit can be on its way unanswered"; spec/client.md, "Story: Hear back from the server"
+// spec/system.md, "Only a tab's oldest queued edit can be on its way unanswered"; spec/client.md, "Story: Hear back from the server"; spec/server.md, "Story: Reach the server over HTTP"
 // Shared by main.tsx, test/app.test.vibe and test/drivers/client.ts.
+import type * as Duration from "effect/Duration"
 import { type Client, type Event, type Pending, Machine, NotAnEvent, Rejected, machine } from "../../gen/client.effect.vibe"
+import { eventsRoute, snapshotRoute, streamRoute } from "../../gen/server.ts"
 import type { Op } from "../../gen/todo.ts"
 import type { Request } from "../protocol.vibe"
 
 /** How long a tab waits before it tries the network again. */
-const RETRY = "2 seconds"
-const RESPONSE_TIMEOUT = "10 seconds"
+const RETRY: Duration.Input = "2 seconds"
+const RESPONSE_TIMEOUT: Duration.Input = "10 seconds"
+const MAX_SSE_BUFFER = 262_144
+
+export interface SyncOptions {
+  readonly retry?: Duration.Input
+  readonly responseTimeout?: Duration.Input
+}
 
 /** The server did not answer, or said something that is no answer. */
 export error Unanswered { cause: unknown }
@@ -38,12 +46,14 @@ export function newId(name: string, c: Client): string {
 schema Verdict { readonly ok: boolean; readonly seq: number }
 
 /** A new tab called `name`, over the client `Machine` it is given, talking to the server at `base`. */
-export effect function open(base: string, name: string) {
+export effect function open(base: string, name: string, options?: SyncOptions) {
+  const retry = options?.retry ?? RETRY
+  const responseTimeout = options?.responseTimeout ?? RESPONSE_TIMEOUT
   const client = HttpClient.mapRequest(HttpClient.filterStatusOk(try HttpClient.HttpClient), HttpClientRequest.prependUrl(base))
   const held = try Machine
   const sending = try Semaphore.make(1)
   const get = () => held.get()
-  const asked = <A, E>(answer: A!E) => mapError(timeout(answer, RESPONSE_TIMEOUT), (cause) => new Unanswered({ cause }))
+  const asked = <A, E>(answer: A!E) => mapError(timeout(answer, responseTimeout), (cause) => new Unanswered({ cause }))
 
   effect function dispatch(event: Event) {
     // The machine fails with Rejected, and changes nothing, where the rules do not allow the event.
@@ -62,14 +72,14 @@ export effect function open(base: string, name: string) {
 
   effect function send(p: Pending) {
     const request: Request = { type: "request", client: name, seq: p.seq, op: p.op }
-    const said = try (try client.execute(try HttpClientRequest.bodyJson(HttpClientRequest.post("/api/events"), request))).json
+    const said = try (try client.execute(try HttpClientRequest.bodyJson(HttpClientRequest.post(eventsRoute.path), request))).json
     const { ok, seq } = try Schema.decodeUnknownEffect(Verdict)(said)
     if (seq !== request.seq) throw new NotAnEvent({ input: said })
     try hear(ok ? "receiveAck" : "receiveRefusal", said)
   }
 
   effect function refresh() {
-    try hear("receiveSnapshot", try (try client.get("/api/snapshot")).json)
+    try hear("receiveSnapshot", try (try client.get(snapshotRoute.path)).json)
   }
 
   // Oldest first, one request at a time, for as long as the tab is online:
@@ -78,15 +88,17 @@ export effect function open(base: string, name: string) {
     while (true) {
       const { online, pending: [oldest] } = try get()
       if (!online || oldest === undefined) return
-      asked(send(oldest)) catch effect () => { try sleep(RETRY) }
+      asked(send(oldest)) catch effect () => { try sleep(retry) }
     }
   })
 
   effect function pushes() {
-    const response = try client.get("/api/stream")
+    const response = try client.get(streamRoute.path)
     let buffered = ""
     for try (const read of Stream.decodeText(response.stream)) {
-      const frames = (buffered + read).split("\n\n")
+      const combined = buffered + read
+      if (combined.length > MAX_SSE_BUFFER) throw new Unanswered({ cause: "SSE frame exceeded limit" })
+      const frames = combined.split(/\r?\n\r?\n/)
       buffered = frames.pop() ?? ""
       for (const frame of frames) {
         if (!frame.startsWith("data: ")) continue
@@ -112,9 +124,13 @@ export effect function open(base: string, name: string) {
     },
     effect listen() {
       while (true) {
+        if (!(try get()).online) {
+          try Stream.runHead(Stream.filter(held.changes, (c) => c.online))
+          continue
+        }
         // The stream ended or the server went away: server.vibe sends the current list first on the next connection.
         pushes() catch () => undefined
-        try sleep(RETRY)
+        if ((try get()).online) try sleep(retry)
       }
     }
   }

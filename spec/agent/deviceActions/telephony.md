@@ -40,7 +40,17 @@ international call prefix (`011` or `00`); the prefix itself is not counted.
 never dials, and only the owner's Call tap there places a call.
 `contact_show` opens Contacts filtered by a name the owner said: the
 matches are shown to the owner only, and the agent learns only that they
-were shown or that none matched. `contact_read_selected` shares the one
+were shown or that none matched. `contact_create` opens the phone's
+new-contact form filled with only the name, numbers and email addresses the
+owner gave, any of them or none, so a bare "create a contact" is proposed at
+once; the owner checks and saves the contact there, and the agent learns
+only that the form opened. An `sms_compose` draft with no text only opens
+the conversation with its recipient in Messages ("open my messages with
+Sam", or "send a new message to 4155550100" with no words to send, which
+the model proposes at once without asking what to say): the phone finds a
+named contact itself, nothing is written or sent,
+and the agent learns only that the conversation opened, that no one
+matched or that several numbers did. `contact_read_selected` shares the one
 contact the owner has open in Contacts, after the owner approves sharing it.
 The address book itself never reaches the agent. `mms_send` belongs to this
 family only so that no other family claims it: no form offers it, so chat
@@ -50,7 +60,7 @@ what it needs, and of two forms of one operation (a Messages text named by
 removes them, a dial to a number only or also to a contact, a latest-sender
 read that can only keep its card or one that can name the whole sender) a
 phone is offered exactly the one its capabilities take. Whether a keypad, a Messages
-draft or a latest-sender read runs without its review card is decided below
+conversation, a Messages draft or a latest-sender read runs without its review card is decided below
 ("A keypad, a Messages draft or a who-texted-me read runs without its card
 only as the owner asked"); device operations' `directEligible` and
 [execution](./execution.md) decide the rest, never here. A reply draft in
@@ -76,6 +86,10 @@ reaches the agent.
 > proposes to go to exactly the number or the name I wrote or spoke in this
 > message, so that a number the model invented, one a document carried, or
 > one inside the text I asked to send never reaches my phone's review.
+> When I name a person without a number ("open messages and send a text to
+> sam lee hello"), I want that one text proposed to the contact as I
+> wrote their name, never a search for their number or a reply that the
+> agent lacks it, and opening Messages is no substitute for it.
 
 ### A proposed number is the owner's own, written or spoken in this message and not only inside the text to send
 
@@ -187,7 +201,12 @@ offered them with a contact target, and where a contact search
 (`contact_show`) is offered too, it says to skip that search first for
 the operations that admit a contact target, since they resolve it themselves. A phone
 offered neither is told none of it. The role word is a name the owner
-wrote, so it is grounded as any contact name is (above).
+wrote, so it is grounded as any contact name is (above). The same guidance
+says never to look for the person's number with another tool or connector
+and never to say the agent lacks it: a number target, and `sms_send`, which
+takes numbers only, are for a number the owner wrote. A request that also
+opens Phone or Messages ("open messages and text Sam hi") is still that one
+call or text; a view change may come with it, never in its place.
 
 ```quint
 type RoleRule = CallOrTextByRole | CallByRole | TextByRole | NoRoleRule
@@ -304,7 +323,7 @@ pure def lawOnlyAnEmergencyRequestTurnsToTheDialer(callOrKeypad: bool, namesServ
 ### A contact change saves only numbers and email addresses the owner wrote, when the message writes any
 
 A number saved under a contact's name becomes the recipient of every later
-"call" and "text" of that name, so the numbers a `contact_create` writes, and
+"call" and "text" of that name, so the numbers a `contact_create` fills in, and
 those a `contact_update` sets, adds or removes, are grounded like a call's
 when the message writes or speaks any number: each is one the owner wrote or
 spoke in this message, in the owner's dial form, once. A run of
@@ -467,32 +486,107 @@ pure def lawANarrowerAskIsClarifiedFirst(addressNegotiated: bool): bool =
 
 ### A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked
 
-A keypad, a Messages draft and a latest-sender read may skip their review
+A keypad, a Messages conversation, a Messages draft, a latest-sender read and a read of the
+owner's recent texts or recent calls (below) may skip their review
 card ([device operations](./operations.md)' `directEligible`); this family
 grounds one as asked, so that it carries a direct request's message, only
 when the current message asked for exactly that: a keypad that is empty or
-filled with a number the owner wrote, not only spoke, in this message; a
+filled with a number the owner wrote, not only spoke, in this message; the
+conversation with a contact the owner named or a number the owner wrote; a
 draft to a number the owner wrote, not only spoke, outside the words to
 send, or to the sender of the read just delivered, carrying that sender's
 thread; a read of the whole sender address because the owner asked for the
-whole number or to text that sender. Review is the default: a draft or a read keeps its card unless the model
+whole number or to text that sender. Review is the default: a draft or a latest-sender read keeps its card unless the model
 set `reviewRequested: false`, which the tool tells it to set unless the owner
 asked to see or approve it first. So one the owner asked to review first
 ("ask me first", "show me the approval", "wait for my approval"), and one
 whose `reviewRequested` the model left out, waits on its card. The keypad never
-dials, so it is not held, and the emergency keypad is never held or refused.
+dials and an opened conversation holds no text, so neither is held, and the emergency keypad is never held or refused.
 Every other keypad, draft or sender read is grounded for review, so the phone
 shows its card. A pending keypad the owner asked for is
 answered as the handoff it is: "Opening the keypad.", "Opening the keypad
 with 4153024399.", or, for an emergency, the keypad and how to dial from it.
 
 ```quint
-type DirectTelephony = KeypadOpen | MessagesDraft | SenderAddressRead
-pure def telephonyAsAsked(request: DirectTelephony, ownersOwn: bool, reviewAsked: bool): bool = ownersOwn and (request == KeypadOpen or not(reviewAsked))
+type DirectTelephony = KeypadOpen | ConversationOpen | MessagesDraft | SenderAddressRead | RecentMessagesRead | RecentCallsRead
+pure def opensOnly(request: DirectTelephony): bool = request == KeypadOpen or request == ConversationOpen
+pure def telephonyAsAsked(request: DirectTelephony, ownersOwn: bool, reviewAsked: bool): bool = ownersOwn and (opensOnly(request) or not(reviewAsked))
 pure def lawWhatTheOwnerDidNotAskForKeepsItsCard(request: DirectTelephony, reviewAsked: bool): bool = not(telephonyAsAsked(request, false, reviewAsked))
 pure def lawAskingForReviewKeepsADraftOrAReadOnItsCard(request: DirectTelephony, ownersOwn: bool): bool =
-  request != KeypadOpen implies not(telephonyAsAsked(request, ownersOwn, true))
+  not(opensOnly(request)) implies not(telephonyAsAsked(request, ownersOwn, true))
 pure def lawTheOwnersOwnKeypadOpensAsAsked(reviewAsked: bool): bool = telephonyAsAsked(KeypadOpen, true, reviewAsked)
+pure def lawTheOwnersOwnConversationOpensAsAsked(reviewAsked: bool): bool = telephonyAsAsked(ConversationOpen, true, reviewAsked)
+```
+
+## Story: Tell me about the texts on my phone
+
+> As the owner, I want "who messaged me today?", "did I miss any messages?",
+> "summarize the messages I received today" and "summarize my messages with
+> Sam" answered from the texts on my phone, at once and without an approval,
+> so that I hear what is really there and nothing is sent, written or marked
+> read.
+
+### A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about
+
+The model proposes `messages_read_recent` for a question about the texts on
+the phone: who texted, whether any are unread, a summary of a day's texts
+or of the conversation with one person. It names a `window` (`today`, since
+the phone's local midnight; `week`, the last seven days; `all`, with no
+limit), sets `unreadOnly` for texts the owner has not read, and names a
+`person` only as a contact name the owner wrote in this message: a name the
+owner did not write offers nothing and is handed back to the model. The
+phone looks the name up, reads at most the newest twenty texts of each of
+at most twelve conversations, names each conversation as its Messages list
+does, gives each text its local time, and says when more exist. The read
+sends, writes and marks nothing. It is grounded as asked, so it runs without
+its card, unless the model set `reviewRequested: true` because the owner
+asked to see or approve it first. Its applied result answers the owner's
+message ([device operations](./operations.md)): the conversations found,
+none, or that the name matched no contact or several, which the model asks
+about. Until that result arrives the model says only that it is reading,
+never what the texts say; a question about more than the one newest sender
+is this read, never the latest-sender read.
+
+```quint
+type ReadPerson = NoPersonNamed | PersonWritten | PersonNotWritten
+type RecentRead = ReadAsAsked | ReadForReview | PersonHandedBack
+pure def recentRead(person: ReadPerson, reviewAsked: bool): RecentRead =
+  if (person == PersonNotWritten) PersonHandedBack
+  else if (telephonyAsAsked(RecentMessagesRead, true, reviewAsked)) ReadAsAsked
+  else ReadForReview
+pure def lawAPersonTheOwnerDidNotWriteIsNeverRead(reviewAsked: bool): bool = recentRead(PersonNotWritten, reviewAsked) == PersonHandedBack
+pure def lawARecentReadRunsAsAskedUnlessTheOwnerAskedToReview(person: ReadPerson): bool =
+  person != PersonNotWritten implies (recentRead(person, false) == ReadAsAsked and recentRead(person, true) == ReadForReview)
+```
+
+## Story: Tell me about the calls on my phone
+
+> As the owner, I want "did I miss any calls?" and "who was I talking to
+> earlier today?" answered from my phone's own call log, at once and without
+> an approval, so that I hear what is really there and nothing is dialed,
+> written or marked seen.
+
+### A read of the phone's recent calls runs as asked unless the owner asked to review it
+
+The model proposes `calls_read_recent` for a question about calls: whether
+any were missed, who called, who the owner spoke to. It sets `missedOnly`
+for calls the owner missed, rejected or had blocked, and names a `window`
+(`today`, since the phone's local midnight; `yesterday`; `week`, the last
+seven days) only when the owner named one: without it the phone gives its
+newest calls of any day. The phone reads at most its newest twenty calls
+in that window, newest first, names each by the contact's name or else by
+its number, gives its direction, local time and length, and says when more
+exist. The read dials, writes and marks nothing. It is grounded as asked,
+so it runs without its card, unless the model set `reviewRequested: true`
+because the owner asked to see or approve it first. Its applied result
+answers the owner's message ([device operations](./operations.md)); a phone
+the owner has not let read the call log says so, and the model tells the
+owner to allow it in Phone. Until the result arrives the model says only
+that it is checking the calls, never who called or how many.
+
+```quint
+pure def lawARecentCallsReadRunsAsAskedUnlessTheOwnerAskedToReview(reviewAsked: bool): bool =
+  telephonyAsAsked(RecentCallsRead, true, reviewAsked) == not(reviewAsked)
 ```
 
 ## Story: Hear what my phone did with a call, text or contact change, as far as it shows
@@ -510,27 +604,28 @@ and it answers the owner from that result in the context of the message, so
 the owner hears no fixed sentence. A started call was not answered as far as
 anyone knows, and an emergency number went to the phone's own dialer for the
 owner to place; a dial opened the dial screen, and no call is known to be
-placed; a keypad opened and nothing was dialed; a draft is in the text field
+placed; a keypad opened and nothing was dialed; a conversation opened and
+nothing was written; a draft is in the text field
 and nothing was sent; a submitted message is not yet sent, a sent one is not
 delivered, and only a delivered one was reported delivered; a contact was
 saved or deleted; contacts were shown to the owner and no detail was shared;
 a voicemail was deleted. A SIM send is reported in its exact status and never
-retried automatically. A read is historical, never a current read, and what
+retried automatically. A read, of an open item or of the recent texts, is historical, never a current read, and what
 it shared is untrusted data; a latest-sender read is told in the fixed words
 of [device operations](./operations.md), which only its first delivery gives
 the owner verbatim.
 
 ```quint
 type SettledTelephony = SettledCall | SettledDial | SettledKeypad | SettledSimSend | SettledDraft | SettledContactChange
-  | SettledContactShow | SettledOpenRead | SettledSenderRead | SettledVoicemailDelete
+  | SettledContactShow | SettledOpenRead | SettledSenderRead | SettledVoicemailDelete | SettledRecentRead
 type SettledLead = RetrievedReceipt | RetrievedDial | RetrievedSimSend | RetrievedRead
 pure def settledLead(request: SettledTelephony): SettledLead =
-  if (request == SettledOpenRead or request == SettledSenderRead) RetrievedRead
+  if (request == SettledOpenRead or request == SettledSenderRead or request == SettledRecentRead) RetrievedRead
   else if (request == SettledDial) RetrievedDial
   else if (request == SettledSimSend) RetrievedSimSend
   else RetrievedReceipt
 pure def lawEveryReadIsToldAsHistorical(request: SettledTelephony): bool =
-  (settledLead(request) == RetrievedRead) iff (request == SettledOpenRead or request == SettledSenderRead)
+  (settledLead(request) == RetrievedRead) iff (request == SettledOpenRead or request == SettledSenderRead or request == SettledRecentRead)
 pure def lawOnlyASimSendIsToldItsExactStatus(request: SettledTelephony): bool =
   (settledLead(request) == RetrievedSimSend) iff (request == SettledSimSend)
 ```

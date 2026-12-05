@@ -199,7 +199,7 @@ export function localVolume(root: string, name = "Internal storage") {
       },
       effect category(category) {
         if (category === "downloads") {
-          if (!(try exists(at(DOWNLOAD_FOLDER))) || (try escaped(DOWNLOAD_FOLDER))) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
+          if ((try escaped(DOWNLOAD_FOLDER)) || (try entry(DOWNLOAD_FOLDER))?.directory !== true) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
           const { entries, known } = try children(DOWNLOAD_FOLDER)
           return { ...downloadsListing("DownloadFolderListed", entries, { metadataKnown: known, partial: false }), count: entries.length }
         }
@@ -261,8 +261,9 @@ export function localVolume(root: string, name = "Internal storage") {
             continue
           }
           const origin = parentOf(kept.origin)
-          const folder = validPath(origin, true) !== undefined && origin.split("/")[0] !== TRASH && !(try escaped(origin)) ? origin : ""
-          fs.makeDirectory(at(folder), { recursive: true }) catch () => undefined
+          const preferred = validPath(origin, true) !== undefined && origin.split("/")[0] !== TRASH && !(try escaped(origin)) ? origin : ""
+          if (preferred !== "") fs.makeDirectory(at(preferred), { recursive: true }) catch () => undefined
+          const folder = preferred !== "" && (try entry(preferred))?.directory === true ? preferred : ""
           const target = (placed(folder, kept.name, kept.directory) catch () => undefined)
           const moved = target !== undefined && (try succeeded(fs.rename(trashFile(id), at(target))))
           if (moved) (fs.remove(trashInfo(id)) catch () => undefined)

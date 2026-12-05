@@ -1,0 +1,10 @@
+{
+  "vibestack-worktrees": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "f=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/vibestack-hook\"; [ -x \"$f\" ] && \"$f\" worktrees hook session-start --host antigravity || true"
+      }
+    ]
+  }
+}

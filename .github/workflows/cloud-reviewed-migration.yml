@@ -1,0 +1,180 @@
+name: Apply reviewed Eliza Cloud database migration
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Database environment
+        type: choice
+        options: [staging, production]
+        required: true
+      source_sha:
+        description: Full reviewed commit at the deployment branch head
+        type: string
+        required: true
+      staging_run:
+        description: Successful staging Worker deployment run for this source tree (production only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    outputs:
+      staging_sha: ${{ steps.source.outputs.staging_sha }}
+    steps:
+      - id: source
+        name: Verify release branch and staging deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = elizaOS/eliza
+          case "$STAGE:$GITHUB_REF" in
+            staging:refs/heads/staging|production:refs/heads/main) ;;
+            *) echo "::error::Select staging on staging, or production on main"; exit 1 ;;
+          esac
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')" = "$SOURCE_SHA"
+          if [[ "$STAGE" = staging ]]; then
+            test -z "$STAGING_RUN"
+            exit 0
+          fi
+          [[ "$STAGING_RUN" =~ ^[1-9][0-9]*$ ]]
+          staging_sha=$(gh api "$api/git/ref/heads/staging" --jq '.object.sha')
+          test "$(gh api "$api/git/commits/$staging_sha" --jq '.tree.sha')" = "$(gh api "$api/git/commits/$SOURCE_SHA" --jq '.tree.sha')"
+          run=$(gh api "$api/actions/runs/$STAGING_RUN")
+          jq -e --arg sha "$staging_sha" --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_sha == $sha and .head_branch == "staging"
+            and .path == ".github/workflows/deploy-cloud-worker.yml" and .status == "completed"
+            and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")
+          ' <<<"$run" >/dev/null
+          artifact=$(gh api "$api/actions/runs/$STAGING_RUN/artifacts" | jq -er --arg start "$(jq -r '.run_started_at' <<<"$run")" '
+            [.artifacts[] | select(.name == "eliza-cloud-v4-staging-deployment" and (.expired | not) and .created_at >= $start)]
+            | select(length == 1) | .[0].id')
+          gh api "$api/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/staging-receipt.zip"
+          unzip -p "$RUNNER_TEMP/staging-receipt.zip" v4-deployment.json | jq -e --arg sha "$staging_sha" '
+            .stage == "staging" and .sha == $sha and .worker == "eliza-cloud-api-staging"
+            and .privateBootstrap == false and (.version | type == "string" and length > 0)
+            and (.origins | type == "array" and length > 0)
+          ' >/dev/null
+          echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
+
+  migrate:
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: eliza-cloud-v4-${{ inputs.stage }}-migrations
+    concurrency:
+      group: eliza-cloud-v4-migration-${{ inputs.stage }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the locked PostgreSQL client
+        run: pnpm --filter @elizaos/cloud-worker install --frozen-lockfile --ignore-scripts
+      - name: Recheck the admitted branch heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_SHA: ${{ needs.admit.outputs.staging_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/git/ref/heads"
+          test "$(gh api "$api/$GITHUB_REF_NAME" --jq '.object.sha')" = "$GITHUB_SHA"
+          if [[ -n "$STAGING_SHA" ]]; then
+            test "$(gh api "$api/staging" --jq '.object.sha')" = "$STAGING_SHA"
+          fi
+      - name: Apply and verify reviewed migration 0135
+        working-directory: packages/cloud-worker
+        env:
+          STAGE: ${{ inputs.stage }}
+          DATABASE_URL: ${{ secrets.ELIZA_CLOUD_V4_MIGRATOR_DATABASE_URL }}
+          DATABASE_CA: ${{ secrets.ELIZA_CLOUD_V4_DATABASE_CA }}
+          DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { createHash } from "node:crypto"
+          import { readdir, readFile } from "node:fs/promises"
+          import pg from "pg"
+
+          const name = "0135_sponsored_maps_usage.sql"
+          const digest = "8523bd1bab1fd8391e30b820cb3cb458e17a63c4d0570463bef7dd7aeca438b5"
+          const directory = "src/store/migrations"
+          const { STAGE, DATABASE_IDENTITY, DATABASE_CA, DATABASE_URL } = process.env
+          const requireMatch = (value, message) => { if (!value) throw new Error(message) }
+          const sql = await readFile(directory + "/" + name, "utf8")
+          requireMatch(createHash("sha256").update(sql).digest("hex") === digest, "Reviewed SQL digest changed")
+          const expected = (await readdir(directory)).filter(file => /^\d{4}_[a-z0-9_]+\.sql$/.test(file)).sort()
+          requireMatch(expected.at(-1) === name, "Re-review the migration job for this source")
+          requireMatch(["staging", "production"].includes(STAGE) && /^[a-f0-9]{64}$/.test(DATABASE_IDENTITY ?? ""), "Invalid environment identity")
+          requireMatch(DATABASE_CA && DATABASE_URL && URL.canParse(DATABASE_URL), "Configure the migration environment")
+          const url = new URL(DATABASE_URL)
+          requireMatch(["postgres:", "postgresql:"].includes(url.protocol) && url.hostname && url.username && url.pathname.length > 1, "Invalid migration connection")
+          const db = new pg.Client({
+            host: url.hostname, port: Number(url.port || 5432), database: decodeURIComponent(url.pathname.slice(1)),
+            user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
+            ssl: { ca: DATABASE_CA, rejectUnauthorized: true }, connectionTimeoutMillis: 10000,
+            application_name: "eliza-reviewed-migration", statement_timeout: 120000,
+          })
+          let transaction = false
+          let phase = "connecting to the identified database"
+          try {
+            await db.connect()
+            await db.query("BEGIN")
+            transaction = true
+            await db.query("SET LOCAL lock_timeout = '5s'")
+            await db.query("SET LOCAL search_path = pg_catalog, public, pg_temp")
+            await db.query("SELECT pg_advisory_xact_lock(4242001)")
+            phase = "verifying the environment and migration ledger"
+            const identity = await db.query("SELECT 1 FROM public.cloud_identity WHERE singleton AND environment = $1 AND digest = $2", [STAGE, DATABASE_IDENTITY])
+            requireMatch(identity.rowCount === 1, "Database identity mismatch")
+            const ledger = await db.query("SELECT name FROM public.schema_migrations")
+            const done = new Set(ledger.rows.map(row => row.name))
+            requireMatch(expected.every(file => file === name || done.has(file)) && [...done].every(file => expected.includes(file)), "Unexpected migration ledger")
+            phase = "checking the reviewed constraint"
+            await db.query("CREATE TEMP TABLE expected_sponsored_usage (LIKE public.usage_records INCLUDING CONSTRAINTS) ON COMMIT DROP")
+            await db.query(sql.replace("ALTER TABLE usage_records", "ALTER TABLE pg_temp.expected_sponsored_usage"))
+            const already = done.has(name)
+            if (!already) {
+              phase = "applying the reviewed constraint"
+              await db.query(sql)
+              await db.query("INSERT INTO public.schema_migrations (name, applied_at) VALUES ($1, $2)", [name, Date.now()])
+            }
+            phase = "verifying the installed constraint and journal entry"
+            const result = await db.query(`
+              SELECT 1 FROM pg_constraint actual JOIN pg_constraint expected ON expected.conname = actual.conname
+              WHERE actual.conrelid = 'public.usage_records'::regclass AND expected.conrelid = 'pg_temp.expected_sponsored_usage'::regclass
+                AND actual.conname = 'usage_records_sponsored_cost_check' AND actual.contype = 'c' AND actual.convalidated
+                AND pg_get_constraintdef(actual.oid) = pg_get_constraintdef(expected.oid)
+                AND EXISTS (SELECT 1 FROM public.schema_migrations WHERE name = $1)`, [name])
+            requireMatch(result.rowCount === 1, "Installed constraint or journal differs")
+            await db.query("COMMIT")
+            transaction = false
+            console.log(JSON.stringify({ stage: STAGE, source: process.env.GITHUB_SHA, migration: name, sha256: digest, outcome: already ? "already applied" : "applied" }))
+          } catch (error) {
+            if (transaction) await db.query("ROLLBACK").catch(() => {})
+            console.error("::error::Reviewed migration stopped while " + phase + (error.code && /^[A-Z0-9]{5}$/.test(error.code) ? " (" + error.code + ")" : ""))
+            process.exitCode = 1
+          } finally {
+            await db.end().catch(() => {})
+          }
+          JS

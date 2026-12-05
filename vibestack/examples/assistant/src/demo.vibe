@@ -1,6 +1,6 @@
 // A person pays a bill through a scripted model that then tries what the rules refuse.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
-import { machine, NotAnEvent, Rejected } from "../gen/assistant.effect.vibe"
+import { machine, NotAnEvent, Rejected, Schemas } from "../gen/assistant.effect.vibe"
 import type * as T from "../gen/assistant.effect.vibe"
 import { hear, NoAnswer, type Refusal, remember, type Said } from "./agent.vibe"
 import { type Scene, scriptedModel, scriptedWorld } from "./scripted.vibe"
@@ -32,7 +32,7 @@ effect function say(said: Said) {
 effect function main() {
   const scene: Scene = { page: "Genuine", bills: [5], done: [], receipts: new Set() }
   provide machine(), scriptedWorld(scene), scriptedModel(["Lookup", "Review", "Fill", "Pay", "Speak", "Recite"]) {
-    try remember("4242 4242 4242 4242")
+    try remember(try Schema.decodeUnknownEffect(Schemas.SecretCard)("4242 4242 4242 4242"))
     for (const said of ["confirm", "begin", "confirm", "begin"] as const) try say(said)
   }
   try Console.log(`the program ${scene.done.map(shown).join(", then ")}`)

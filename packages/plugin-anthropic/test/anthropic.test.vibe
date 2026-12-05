@@ -15,6 +15,9 @@ import {
   type GenerateTextResult,
   type IAgentRuntime,
   type TextStreamResult,
+  readSecretSetting,
+  type SecretSettingInput,
+  type SettingInstance,
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
 import {
@@ -196,6 +199,7 @@ function makeRuntime(
   return {
     character: { name: "Ada", bio: [] },
     getSetting: (key: string) => settings[key] ?? null,
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     emitEvent: async (type: string, payload: unknown) => {
       events?.push({ type, payload })
     },

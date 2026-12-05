@@ -111,31 +111,51 @@ export function listener(
     for (const [file, before] of watchedStamps) {
       if (fileStamp(file) !== before) return true;
     }
+    for (const path of absent) {
+      if (existsSync(path)) return true;
+    }
     return false;
   };
-  const syncAbsentTimer = () => {
+  const ABSENT_BACKOFF_MS = [200, 400, 800, 1500, 2000] as const;
+  let absentStep = 0;
+  const syncAbsentTimer = (resetBackoff = false) => {
     if (closed || absent.size === 0) {
       if (absentTimer) {
-        clearInterval(absentTimer);
+        clearTimeout(absentTimer);
         absentTimer = undefined;
       }
+      absentStep = 0;
       return;
     }
-    if (absentTimer) return;
-    absentTimer = setInterval(() => {
-      if (closed) return;
-      for (const path of absent) {
-        if (existsSync(path)) {
-          schedule();
-          return;
-        }
+    if (resetBackoff) {
+      if (absentTimer) {
+        clearTimeout(absentTimer);
+        absentTimer = undefined;
       }
-    }, 200);
-    absentTimer.unref();
+      absentStep = 0;
+    }
+    if (absentTimer) return;
+    const arm = () => {
+      const delay = ABSENT_BACKOFF_MS[Math.min(absentStep, ABSENT_BACKOFF_MS.length - 1)];
+      absentStep = Math.min(absentStep + 1, ABSENT_BACKOFF_MS.length - 1);
+      absentTimer = setTimeout(() => {
+        absentTimer = undefined;
+        if (closed || absent.size === 0) return;
+        for (const path of absent) {
+          if (existsSync(path)) {
+            schedule();
+            return;
+          }
+        }
+        arm();
+      }, delay);
+      absentTimer.unref();
+    };
+    arm();
   };
   const armSettleChecks = () => {
     clearSettle();
-    for (const delay of [0, 50]) {
+    for (const delay of [0, 50, 250]) {
       const handle = setTimeout(() => {
         settleTimers.delete(handle);
         if (!closed && stampsDrifted()) schedule();
@@ -246,7 +266,7 @@ export function listener(
       }
     }
     absent = nextAbsent;
-    syncAbsentTimer();
+    syncAbsentTimer(true);
     if (stampsDrifted()) {
       schedule();
     } else if (attached) {
@@ -264,7 +284,7 @@ export function listener(
       closed = true;
       clearTimeout(timer);
       if (absentTimer) {
-        clearInterval(absentTimer);
+        clearTimeout(absentTimer);
         absentTimer = undefined;
       }
       clearSettle();
@@ -372,6 +392,32 @@ const browser = (files: string[], preview: string | undefined) =>
     ],
   );
 
+function stripUndefinedValue(value: unknown): unknown {
+  if (value && typeof value === "object") {
+    const toJson = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") return stripUndefinedValue(toJson.call(value));
+  }
+  if (value === undefined || typeof value === "symbol" || typeof value === "function") return undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      const next = stripUndefinedValue(item);
+      return next === undefined ? null : next;
+    });
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      const next = stripUndefinedValue(v);
+      if (next !== undefined) out[k] = next;
+    }
+    return out;
+  }
+  return value;
+}
+
+const stripUndefined = <T>(value: T): T => stripUndefinedValue(value) as T;
+
 /** A generator for one project. Each call brings the output up to date and says what it changed. */
 export function generator({ root, out = outOf(root), cap = 12 }: Options): (observe?: (file: string) => void) => Result {
   root = resolve(root);
@@ -379,7 +425,7 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
   let configured = new Map<string, string | undefined>();
   let configLookups: Lookup[] = [];
   let build: ReturnType<typeof programs>;
-  let previous: { manifest: string; catalog: string; smoke: string; browser: string; preview?: string } | undefined;
+  let previous: { manifest: string; known: Record<string, Entry>; catalog: string; smoke: string; browser: string; preview?: string } | undefined;
   let built: ReturnType<ReturnType<typeof programs>> | undefined;
   const rel = (file: string) => relative(root, file).replaceAll("\\", "/");
   const from = (file: string) => JSON.stringify(relative(out, file).replaceAll("\\", "/").replace(/^(?!\.)/, "./"));
@@ -429,11 +475,15 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
     const saved = existsSync(manifest) ? readFileSync(manifest, "utf8") : undefined;
     let known: Record<string, Entry> = {};
     if (saved !== undefined) {
-      try {
-        const parsed = JSON.parse(saved) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) known = parsed as Record<string, Entry>;
-      } catch {
-        known = {};
+      if (previous && saved === previous.manifest) {
+        known = previous.known;
+      } else {
+        try {
+          const parsed = JSON.parse(saved) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) known = parsed as Record<string, Entry>;
+        } catch {
+          known = {};
+        }
       }
     }
     const written: string[] = [];
@@ -485,7 +535,7 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
         build = programs(root, configs, configLookups);
         configured = configs;
       }
-      built = build(files, reset, read);
+      built = build(files, reset, read, valid);
     }
     const entries: Record<string, Entry> = {};
     for (const file of files) {
@@ -503,7 +553,7 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
         outputs: found.filter(({ p }) => p.stories.length).map(({ p }) => `${p.id}.stories.tsx`),
         manual: [...new Set(found.flatMap(({ c }) => c.manual ? [rel(c.manual.file)] : []))].sort(compare),
         // As the manifest will give them back: without what JSON cannot hold.
-        components: JSON.parse(JSON.stringify(found.map(({ c, p }) => ({
+        components: stripUndefined(found.map(({ c, p }) => ({
           id: p.id,
           name: c.name,
           package: c.package,
@@ -519,7 +569,7 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
           ...(c.citations?.length ? { citations: c.citations } : {}),
           ...(c.uses?.length ? { uses: c.uses } : {}),
           diagnostics: p.diagnostics,
-        })))),
+        }))),
       };
     }
 
@@ -536,7 +586,7 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
     });
     if (!previous || previous.manifest !== saved || stale.length || files.length !== Object.keys(known).length || previous.preview !== preview) {
       previous = {
-        manifest: `${JSON.stringify(entries)}\n`, catalog: `${JSON.stringify(index, null, 2)}\n`,
+        manifest: `${JSON.stringify(entries)}\n`, known: entries, catalog: `${JSON.stringify(index, null, 2)}\n`,
         smoke: smoke(tested), browser: browser(tested, preview && from(preview)), preview,
       };
     }

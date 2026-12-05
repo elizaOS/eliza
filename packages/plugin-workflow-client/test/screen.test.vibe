@@ -1,6 +1,7 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import type { Accepted } from "../gen/_machine.ts"
 import {
   WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowCalendarRead, workflowHttpError, workflowNotesRead, workflowRemindersRead, workflowSha,
   type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,
@@ -213,11 +214,11 @@ type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | Workf
 type Machines = WorkflowsList.Machine | WorkflowsScreen.Machine | WorkflowsRuns.Machine | WorkflowsSheet.Machine | WorkflowsApprovals.Machine
 type Needs = Services | Machines
 
-interface Steps<S, Ev, Moved, Refused, Undecoded> {
+interface Steps<S, Ev extends { readonly type: string }, Moved, Spec extends string, Refused, Undecoded> {
   readonly changes: Stream.Stream<S>
   get(): S!!
-  send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused
-  receive(input: unknown): Moved!Undecoded
+  send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused
+  receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded
 }
 
 function carrying(): Layer.Layer<Machines, never, Services> {
@@ -226,9 +227,9 @@ function carrying(): Layer.Layer<Machines, never, Services> {
     let everything: Context.Context<Needs> | undefined
     const within = <A>(work: A!!Needs): A!! => Effect.suspend(() => everything === undefined ? Effect.die("not running") : Effect.provideContext(work, everything))
 
-    function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
-      inner: Steps<S, Ev, Moved, Refused, Undecoded>, jobOf: (fx: Fx) => WorkflowsJob<Ev, Needs>,
-    ): Steps<S, Ev, Moved, Refused, Undecoded> {
+    function reacting<S, Ev extends { readonly type: string }, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Spec extends string, Refused, Undecoded>(
+      inner: Steps<S, Ev, Moved, Spec, Refused, Undecoded>, jobOf: (fx: Fx) => WorkflowsJob<Ev, Needs>,
+    ): Steps<S, Ev, Moved, Spec, Refused, Undecoded> {
       effect function carried(moved: Moved): void!! {
         for (const fx of moved.out) {
           const job = jobOf(fx)
@@ -236,12 +237,12 @@ function carrying(): Layer.Layer<Machines, never, Services> {
           else try ignore(send(try within(job.answered)))
         }
       }
-      effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+      effect function send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused {
         const moved = try inner.send(event, isCurrent)
         try carried(moved)
         return moved
       }
-      effect function receive(input: unknown): Moved!Undecoded {
+      effect function receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded {
         const moved = try inner.receive(input)
         try carried(moved)
         return moved

@@ -2,17 +2,18 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { type Client, machine, view } from "../gen/client.effect.vibe"
-import { type Event, Machine, initial } from "../gen/server.effect.vibe"
+import { type Event, Machine, initial, snapshotRoute } from "../gen/server.effect.vibe"
 import type { Op } from "../gen/todo.ts"
 import { NotAStateFile } from "../src/server.vibe"
-import { type Tab, newId, open } from "../src/web/sync.vibe"
+import { type SyncOptions, type Tab, newId, open } from "../src/web/sync.vibe"
 import { Served, dropConnections, post, send, served, stallNextEvent } from "./served.vibe"
 
 const request = (client: string, seq: number, op: Op) => ({ type: "request", client, seq, op })
 const create = (id: string, title: string): Op => ({ tag: "Create", id, title })
 
 /** A tab of the page, over a client machine of its own. */
-const openTab = (name: string) => Effect.provide(open("", name), machine())
+const openTab = (name: string, options: SyncOptions = {}) =>
+  Effect.provide(open("", name, { retry: "25 millis", responseTimeout: "5 seconds", ...options }), machine())
 
 effect function until(tab: Tab.Shape, ok: (c: Client) => boolean) {
   try timeout(Stream.runHead(Stream.filter(tab.changes, ok)), "5 seconds")
@@ -62,7 +63,7 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
         const notSentAsJson = try send(JSON.stringify(request("zed", 1, { tag: "Remove", id: "eve-1" })), "text/plain")
         const after = (try store.get()).version
 
-        const s = (try (try HttpClient.get("/api/snapshot")).json) as { version: number; todos: unknown[] }
+        const s = (try (try HttpClient.get(snapshotRoute.instance.path)).json) as { version: number; todos: unknown[] }
 
         // The page names the script Vite built for it; nothing outside the build is served.
         const index = try (try HttpClient.get("/")).text
@@ -218,7 +219,7 @@ it.live("two tabs, one of them offline for a while, end up with the server's lis
 // spec/system.md, "Story: Editing alone is never refused"
 it.live("a lone user's queued edits reach the server in order, and none is refused", () => effect {
   provide Served {
-    const a = try openTab("a")
+    const a = try openTab("a", { responseTimeout: "250 millis" })
     const borrowed = try a.get()
     try Effect.try(() => assert.throws(() => { borrowed.online = false }, TypeError))
     const retained = try a.get()

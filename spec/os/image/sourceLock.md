@@ -233,9 +233,11 @@ pure def sometimesSyncRetiredVerdict(s: SourceVerdict): bool = s.verdict == Unve
 ### A product is admitted only from a matched source, named for the descriptor brand and one of the profile's targets
 
 A composition target is not looked up in a fixed product list. The shell
-splits it at its first underscore into a brand token and a target
-(`<brand>_cf_x86_64_phone`, `<brand>_stallion`); the token must be the
-descriptor brand, lowercased, and the target one the profile lists.
+splits it at its first underscore into a brand token and a product suffix.
+[Product composition](./product.md) maps the Pixel phone suffix `stallion_phone`
+to the same source target as `stallion`. The Cuttlefish suffix is
+`cf_x86_64_phone`. The parsed brand must equal the lowercased descriptor
+brand, and the target must be one the profile lists.
 
 ```quint
 pure def canAdmitProduct(s: SourceVerdict, brand: str, product: ProductName, purpose: BuildPurpose): bool =

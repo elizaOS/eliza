@@ -1,7 +1,7 @@
 // What the page draws from text: icons, the Markdown specs use, Quint with its keywords marked, and a status dot.
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Button, cn, focusRing } from "@repo/ui";
-import { S, select } from "./studio.ts";
+import { S, select, structureVersion, useStudioSelector } from "./studio.ts";
 
 const ICONS = {
   grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
@@ -168,11 +168,13 @@ function inline(s: string, file: string): ReactNode[] {
 
 /** Inline Markdown rendered as a span, for descriptions and labels outside full Markdown blocks. */
 export function InlineMarkdown({ text, file = "", className }: { text: string; file?: string; className?: string }) {
+  useStudioSelector(structureVersion);
   return <span className={className}>{inline(text, file)}</span>;
 }
 
 /** Markdown, as far as specs use it: paragraphs, quotes, lists, code and tables kept as written. */
-export function Markdown({ text, file, className }: { text: string; file: string; className?: string }) {
+export const Markdown = memo(function Markdown({ text, file, className }: { text: string; file: string; className?: string }) {
+  useStudioSelector(structureVersion);
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       {[...text.trim().matchAll(/(?:.|\n(?!\s*\n))+/g)].map(({ 0: block, index: at }) =>
@@ -183,12 +185,12 @@ export function Markdown({ text, file, className }: { text: string; file: string
         : <p key={at}>{inline(block, file)}</p>)}
     </div>
   );
-}
+});
 
 const KEYWORDS = /^(pure|def|val|const|type|import|from|if|else|match|and|or|not|implies|iff|all|any|Set|List|Map|int|bool|str|true|false|module|as)$/;
 const KIND = { com: "text-muted-foreground italic", str: "text-ok", num: "text-warn", kw: "text-primary", def: "font-semibold" };
 /** Quint, marked: keywords, the names a block defines, strings, numbers and comments. */
-export function Quint({ code }: { code: string }) {
+export const Quint = memo(function Quint({ code }: { code: string }) {
   const out: ReactNode[] = [];
   let end = 0;
   for (const match of code.matchAll(/(\/\/.*)|("(?:[^"\\\n]|\\.)*")|\b(\d+)\b|\b([A-Za-z_]\w*)\b/g)) {
@@ -200,7 +202,7 @@ export function Quint({ code }: { code: string }) {
     end = match.index + text.length;
   }
   return <Code>{[...out, code.slice(end)]}</Code>;
-}
+});
 
 export const Code = ({ children, className }: { children: ReactNode; className?: string }) => (
   <pre className={cn("m-0 overflow-x-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap", className)}>{children}</pre>

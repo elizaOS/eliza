@@ -34,6 +34,24 @@ pure def sometimesXCursorAdvances(s: XCursor): bool = s.cursor == List(2)
 pure val eval_witness_sometimesXCursorAdvances = (("bindX", XAdapter, sampleXSession), ("seedXCursor", XAdapter, sampleXSession, List(1)), ("advanceXCursor", XAdapter, sampleXSession, List(2), true))
 ```
 
+### The app and account credentials leave only to the X client the connector opens
+
+`TWITTER_API_KEY`, `TWITTER_API_SECRET_KEY`, `TWITTER_ACCESS_TOKEN` and
+`TWITTER_ACCESS_TOKEN_SECRET` are secret settings the plugin owns. The runtime
+never reads one as text; the connector takes each in through
+`SecretXCredential` and lets it out only to the `TwitterApi` client it opens
+for the selected account, through `declassifyToXClient`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretXCredential = str
+pure val xAppKey: Setting = { key: "TWITTER_API_KEY", aliases: [], secret: true, fromProcess: false }
+pure val xAppSecret: Setting = { key: "TWITTER_API_SECRET_KEY", aliases: [], secret: true, fromProcess: false }
+pure val xAccessToken: Setting = { key: "TWITTER_ACCESS_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure val xAccessSecret: Setting = { key: "TWITTER_ACCESS_TOKEN_SECRET", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToXClient(c: SecretXCredential): str = c
+```
+
 ## Story: Respect the X account's direct-message and autonomous publishing policy
 
 > As an X account owner, I want unknown senders, automation and dry runs treated according to the policy I selected.

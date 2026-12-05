@@ -1,10 +1,12 @@
 // spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
-import { type NotAState, type Rejected, apply, initial, canReceiveReply, canResolve, conflictRefusal, connectorOf, decodeState, elapse, isConflict, isUnknown, mayFollowWith, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
-import type { ProviderKey, ProviderKind } from "../../gen/cloud__shared__types.ts"
+import { type NotAState, type Rejected, apply, initial, canReceiveReply, canResolve, conflictRefusal, decodeState, elapse, isConflict, isUnknown, mayFollowWith, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
+import type { ProviderKey } from "../../gen/cloud__shared__types.ts"
 import type { SessionOwner } from "../../gen/core__sessions.ts"
+import type { Sender } from "../../gen/_machine.ts"
 import { Refused, wireName } from "../http/refusal.vibe"
 import { Store, type StoreFailure, type Tx } from "../store/connection.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
+import { recordedOwner } from "./receipt-owner.auth.vibe"
 import { sha256Hex } from "./sealing.vibe"
 
 export type { LookupResult, ProviderKey, Receipt, ReceiptStatus, SessionOwner }
@@ -57,10 +59,6 @@ export effect function resolveUnknown<A, E, R>(steps: ResolveSteps<A, E, R>): Pr
   return seen
 }
 
-export function receiptOwner(organizationId: string, userId: string, providerKind: ProviderKind): SessionOwner {
-  return { agentId: organizationId, actorId: userId, connector: connectorOf(providerKind) }
-}
-
 function receiptAt(receipt: Receipt, now: number): Receipt {
   return now > receipt.session.now ? elapse(receipt, now - receipt.session.now) : receipt
 }
@@ -98,7 +96,7 @@ type ReceiptFailure = StoreFailure | RowCorrupt | RowConflict | Rejected
 
 export interface ReceiptSent {
   readonly event: Event
-  readonly by: SessionOwner
+  readonly by: Sender<SessionOwner>
   readonly now: number
 }
 
@@ -141,7 +139,7 @@ export effect function receiptStep<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corr
   return (try stepRow(tx, receiptMachineRows(rows), key, sent, (state) => rows.columns(state, sent.now))).state
 }
 
-export effect function prepareReceipt<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: SessionOwner, terms: ReceiptTerms, now: number) {
+export effect function prepareReceipt<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: Sender<SessionOwner>, terms: ReceiptTerms, now: number) {
   const loaded = try loadReceipt(tx, rows, key)
   const receipt = rows.receiptOf(loaded.state)
   if (receipt.session.phase !== "Absent") {
@@ -152,12 +150,12 @@ export effect function prepareReceipt<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, C
   return { state, replayed: false } satisfies Prepared<S>
 }
 
-effect function claimReceipt<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: SessionOwner, now: number) {
+effect function claimReceipt<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: Sender<SessionOwner>, now: number) {
   const claimed = try receiptStep(tx, rows, key, { event: { type: "claim" }, by, now })
   return try receiptStep(tx, rows, key, { event: { type: "send", claimToken: rows.receiptOf(claimed).session.currentClaim }, by, now })
 }
 
-effect function recordReply<S, Corrupt, A>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: SessionOwner, reply: ProviderReply<A>, now: number) {
+effect function recordReply<S, Corrupt, A>(tx: Tx, rows: ReceiptRows<S, Corrupt>, key: string, by: Sender<SessionOwner>, reply: ProviderReply<A>, now: number) {
   const loaded = try loadReceipt(tx, rows, key)
   const verdict = replyOf(reply)
   if (!canReceiveReply(receiptAt(rows.receiptOf(loaded.state), now), verdict)) return loaded.state
@@ -168,7 +166,7 @@ effect function recordLookup<S, Corrupt>(tx: Tx, rows: ReceiptRows<S, Corrupt>, 
   const loaded = try loadReceipt(tx, rows, key)
   const receipt = rows.receiptOf(loaded.state)
   if (!canResolve(receiptAt(receipt, now), lookup)) return loaded.state
-  return try receiptStep(tx, rows, key, { event: { type: "resolve", lookup }, by: receipt.session.owner, now })
+  return try receiptStep(tx, rows, key, { event: { type: "resolve", lookup }, by: recordedOwner(receipt), now })
 }
 
 export effect function bounded<A, E, R>(call: ProviderReply<A>!E!R, within: number): ProviderReply<A>!E!R {
@@ -178,7 +176,7 @@ export effect function bounded<A, E, R>(call: ProviderReply<A>!E!R, within: numb
   })
 }
 
-export effect function dispatchReceipt<S, Corrupt, A, E, R>(rows: ReceiptRows<S, Corrupt>, key: string, by: SessionOwner, send: (providerKey: string, deadline: number) => ProviderReply<A>!E!R) {
+export effect function dispatchReceipt<S, Corrupt, A, E, R>(rows: ReceiptRows<S, Corrupt>, key: string, by: Sender<SessionOwner>, send: (providerKey: string, deadline: number) => ProviderReply<A>!E!R) {
   const store = try Store
   const now = try Clock.currentTimeMillis
   const claimed = try store.transaction((tx) => claimReceipt(tx, rows, key, by, now))

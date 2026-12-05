@@ -25,17 +25,25 @@ export function safeMailLink(value: unknown): GmailLink | null {
 }
 
 function trimmed(raw: string): string {
-  let open = 0
-  let close = 0
+  let roundOpen = 0
+  let roundClose = 0
+  let squareOpen = 0
+  let squareClose = 0
   for (const char of raw) {
-    if (char === "(") open++
-    else if (char === ")") close++
+    if (char === "(") roundOpen++
+    else if (char === ")") roundClose++
+    else if (char === "[") squareOpen++
+    else if (char === "]") squareClose++
   }
   let end = raw.length
   while (end > 0 && closing.includes(raw[end - 1] ?? "")) {
-    if (raw[end - 1] === ")") {
-      if (open >= close) break
-      close--
+    const last = raw[end - 1]
+    if (last === ")") {
+      if (roundOpen >= roundClose) break
+      roundClose--
+    } else if (last === "]") {
+      if (squareOpen >= squareClose) break
+      squareClose--
     }
     end--
   }

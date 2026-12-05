@@ -62,7 +62,7 @@ function detailOf(fields: ReviewedFields, where: "phone" | "chosen" | "open"): s
 
 export function calendarOperationWords(op: CalendarOperation): { readonly title: string; readonly detail: string } {
   switch (op.type) {
-    case "calendar_create_local": return { title: "Add an event to this phone’s calendar", detail: detailOf(op.fields, "phone") }
+    case "calendar_create_local": return { title: "Open a new event in Calendar", detail: op.fields.title ?? "New event" }
     case "calendar_read_next": return { title: "Share your next Calendar event", detail: "The phone reads its own calendar and shows you the event before it is shared." }
     case "calendar_create": return { title: "Add an event to the calendar you chose", detail: detailOf(op.fields, "chosen") }
     case "calendar_read_selected": return { title: "Share the event you have open", detail: "Only the open event is shared, after you review it." }

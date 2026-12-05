@@ -1,6 +1,6 @@
 # Ops
 
-Every operator a spec may use (AGENTS.md, "Supported Quint"), each at least
+Every operator a spec may use (SPEC.md, "Supported Quint"), each at least
 once: the selftest holds this file to the translator's own list.
 
 ## Numbers and truth

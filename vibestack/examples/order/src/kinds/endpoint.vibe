@@ -1,0 +1,53 @@
+// spec/index.md, "Story: Reach the shop over HTTP"
+import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
+
+/** An instance of the Endpoint kind, as gen writes one into gen/<name>.ts. */
+export interface Endpoint {
+  readonly method: "Get" | "Post" | "Put" | "Patch" | "Delete"
+  readonly path: string
+  readonly does: string
+  readonly as: string
+  readonly machine: { readonly spec: string }
+}
+
+/** The caller is signed in as someone other than the one this route is sent as. */
+export error NotThisSender { path: string; as: string }
+
+/** The event an endpoint sends: the one of its machine's that its step names. */
+type Sends<I extends Endpoint, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+/** A route of the program: an endpoint of the spec, and what a request to it does. */
+export interface Route<I extends Endpoint, Proof, Failure, Needs> {
+  readonly endpoint: I
+  /** The body as the endpoint's event, sent as the caller where that is who the endpoint is sent as. */
+  readonly answer: (id: string, body: unknown, by: Sender<string>) => Proof!(Failure | NotThisSender)!Needs
+}
+
+/**
+ * The route of one endpoint. `send` is given only that endpoint's event and a sender of the endpoint's own, and must
+ * return the proof that its step was taken: a route cannot answer with the proof of another step, nor send as another.
+ */
+export function route<I extends Endpoint, In, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Undecoded, Refused, Needs>(
+  bound: Bound<I, In, Ev>,
+  decode: (input: unknown) => Ev!Undecoded,
+  send: (id: string, event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Refused!Needs,
+): Route<I, Proof, Undecoded | Refused, Needs> {
+  const endpoint = bound.instance
+  const sends = (event: Ev): event is Sends<I, Ev> => event.type === endpoint.does
+  const sentAs = (by: Sender<string>): by is Sender<I["as"]> => by === endpoint.as
+  return {
+    endpoint,
+    effect answer(id, body, by) {
+      if (!sentAs(by)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
+      const event = try decode({ ...(typeof body === "object" ? body : undefined), type: endpoint.does })
+      return sends(event) ? try send(id, event, by) : try die(`${endpoint.path} decoded another event than ${endpoint.does}`)
+    },
+  }
+}
+
+/** The order a path names on an endpoint's path, or undefined where it is not on it. */
+export function idOn(endpoint: Endpoint, pathname: string): string | undefined {
+  const [before, after] = endpoint.path.split(":id")
+  const id = pathname.startsWith(before) && pathname.endsWith(after) ? pathname.slice(before.length, pathname.length - after.length) : ""
+  return id && !id.includes("/") ? id : undefined
+}

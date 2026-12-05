@@ -96,10 +96,10 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(webSearchEdgePlugin.actions).toEqual([webSearchEdgeAction])
     expect(webSearchPlugin.actions).toEqual([webSearchAction])
     expect(webSearchEdgeAction.roleGate).toEqual({ minRole: "GUEST" })
-    expect(webSearchEdgeAction.contexts).toEqual(["general", "research", "web", "code"])
-    expect(webSearchEdgeAction.contextGate).toEqual({ anyOf: ["general", "research", "web", "code"] })
+    expect([...(webSearchEdgeAction.contexts ?? [])].sort()).toEqual(["code", "general", "research", "web"])
+    expect([...(webSearchEdgeAction.contextGate?.anyOf ?? [])].sort()).toEqual(["code", "general", "research", "web"])
     expect(webSearchAction.override).toBe(true)
-    expect(webSearchAction.contextGate).toEqual({ anyOf: ["general", "research", "web", "code"] })
+    expect([...(webSearchAction.contextGate?.anyOf ?? [])].sort()).toEqual(["code", "general", "research", "web"])
     expect(webSearchEdgeAction.toolSchemaStrict).toBe(true)
     expect(webSearchEdgeAction.cacheStable).toBe(true)
     expect(webSearchEdgeAction.descriptionCompressed?.length).toBeLessThan(80)
@@ -498,6 +498,22 @@ describe("Authorized browser-first web search", () => {
 
     const edgeLen2048 = await searchAuthorizedBrowser(runtime, ` ${"🤖".repeat(2048)} `).catch((err) => err)
     expect((edgeLen2048 as { message?: string })?.message).toContain("navigated away")
+
+    snapshotLinks = [
+      { href: "/url?q=https%3A%2F%2Frail.example%2Fmap&sa=U", heading: "  Official Rail Map  " },
+      { href: "https://rail.example/map", heading: "Cached" },
+      { href: "/search?q=rail+map+pdf", heading: "More results" },
+      { href: "/url?q=http%3A%2F%2F127.0.0.1%2Fadmin", heading: "Loopback" },
+      { href: "/url?q=%2Fadmin", heading: "Relative Target" },
+    ]
+    const relativeResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
+      parameters: { query: "train schedules" },
+    })
+    expect(relativeResult.success).toBe(true)
+    const relativeParsed = JSON.parse(relativeResult.text ?? "{}") as { results: Array<{ title: string; url: string }> }
+    expect(relativeParsed.results.map(({ title, url }) => ({ title, url }))).toEqual([
+      { title: "Official Rail Map", url: "https://rail.example/map" },
+    ])
 
     snapshotLinks = []
     await expect(searchBrowserFirstWeb(runtime, "train schedules")).rejects.toMatchObject({

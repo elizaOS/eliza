@@ -15,12 +15,22 @@ export interface Hierarchy {
   partsOf: Map<string, Component[]>;
 }
 
-/** Which component and story the view shows, for as long as the page is open. */
-export const catalog = ManagedRuntime.make(machine());
+const createCatalogRuntime = () => ManagedRuntime.make(machine());
+type CatalogRuntime = ReturnType<typeof createCatalogRuntime>;
+
+let catalogRuntime: CatalogRuntime | undefined;
+
+/** Which component and story the view shows, lazily created on first Components view mount. */
+export function getCatalog(): CatalogRuntime {
+  return (catalogRuntime ??= createCatalogRuntime());
+}
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    void catalog.dispose();
+    if (catalogRuntime) {
+      void catalogRuntime.dispose();
+      catalogRuntime = undefined;
+    }
   });
 }
 

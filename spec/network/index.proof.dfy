@@ -33,3 +33,56 @@ lemma lawABareWeekdayComesWithinAWeek_ensures(today: int, weekday: int)
     }
   }
 }
+
+lemma NetworkRemainderOfNatural(a: int, b: int)
+  requires a >= 0 && b > 0
+  ensures remainder_network(a, b) == a % b
+{
+  assert quotient_network(a, b) == a / b;
+}
+
+lemma NetworkLeapYearOfNatural(year: int)
+  requires year >= 0
+  ensures networkLeapYear(year) == ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)
+{
+  NetworkRemainderOfNatural(year, 4);
+  NetworkRemainderOfNatural(year, 100);
+  NetworkRemainderOfNatural(year, 400);
+}
+
+lemma NetworkLeapYearFromIsTheFirst(year: int)
+  requires year >= 0
+  ensures year <= networkLeapYearFrom(year) <= year + 7 && networkLeapYear(networkLeapYearFrom(year))
+  ensures forall between :: year <= between < networkLeapYearFrom(year) ==> !networkLeapYear(between)
+{
+  NetworkRemainderOfNatural(year, 4);
+  NetworkRemainderOfNatural(4 - year % 4, 4);
+  var fourth := year + (4 - year % 4) % 4;
+  NetworkLeapYearOfNatural(fourth);
+  NetworkLeapYearOfNatural(fourth + 4);
+  forall between | year <= between < networkLeapYearFrom(year)
+    ensures !networkLeapYear(between)
+  {
+    NetworkLeapYearOfNatural(between);
+  }
+}
+
+lemma lawANamedMonthDayIsItsNextOccurrence_ensures(now: NetworkCivilDay, dayOfMonth: int, namedMonth: int)
+  ensures (lawANamedMonthDayIsItsNextOccurrence(now, dayOfMonth, namedMonth) == true)
+{
+  if networkCivilDate(now) && now.year >= 0 && 1 <= namedMonth <= 12 && 1 <= dayOfMonth <= networkLongestMonth(namedMonth) {
+    var year := if namedMonth > now.month || (namedMonth == now.month && dayOfMonth >= now.day) then now.year else now.year + 1;
+    var stated := nextNetworkDayOfMonth(now, dayOfMonth, InMonth(namedMonth));
+    if namedMonth == 2 && dayOfMonth == 29 {
+      NetworkLeapYearFromIsTheFirst(year);
+      assert stated == NetworkCivilDay(networkLeapYearFrom(year), 2, 29);
+    } else {
+      assert stated == NetworkCivilDay(year, namedMonth, dayOfMonth);
+    }
+    assert networkCivilDate(stated);
+    forall sooner | sooner in [1, 2, 3, 4, 5, 6, 7, 8]
+      ensures (stated.year - sooner < now.year) || !networkCivilDate(NetworkCivilDay(stated.year - sooner, namedMonth, dayOfMonth)) || networkCivilBefore(NetworkCivilDay(stated.year - sooner, namedMonth, dayOfMonth), now)
+    {
+    }
+  }
+}

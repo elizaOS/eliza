@@ -14,7 +14,7 @@ import { filesProposalFamily } from "../src/device-proposals.vibe"
 module node {
   import { Effect } from "effect"
   import { AgentRuntime, stringToUuid } from "@elizaos/core"
-  import { negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
+  import { deviceOwner, negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
   import { readOperation } from "@elizaos/agent"
   import { filesProposalFamily } from "../src/device-proposals.vibe"
 
@@ -31,7 +31,7 @@ module node {
   function chatTurn(runtime: AgentRuntime, capabilities: readonly string[], screen: Screen): DeviceTurn {
     const id = stringToUuid(`files-chat:${capabilities.join(",")}`)
     return negotiatedOwnerTurn(capabilities, {
-      runtime, by: { agentId: runtime.agentId, actorId: "owner", connector: runtime.agentId },
+      runtime, by: deviceOwner(runtime.agentId, "owner"),
       message: { id, entityId: id, roomId: id, content: { text: asked, ...(screen.direct === undefined ? {} : { metadata: { voiceUi: { viewDelivery: "completed-action", uiClientId: "renderer-1", agentActionMode: screen.direct } } }) } }, ownerText: asked,
       observation: screen.observation, completedActionNavigation: screen.direct !== undefined, completesReads: false,
       conversationId: "files-chat", requestId: "files-chat-1", startedAt: 0, timeZone: undefined,
@@ -270,6 +270,28 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
         assert.deepEqual({ complete: unknown.complete, empty: unknown.empty }, { complete: false, empty: false })
         assert.deepEqual({ complete: filtered.complete, empty: filtered.empty, rows: filtered.entries.length }, { complete: false, empty: false, rows: 0 })
       })
+    })
+  }
+})
+
+it.effect('A non-directory Download path is treated as an absent Downloads folder, and restore falls back to root when its original folder is replaced by a file (spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ Download: "not a folder", "Archive/report.txt": "q1" })
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const downloads = try volume.category("downloads")
+        const [trashed] = try volume.trash({ paths: ["Archive/report.txt"] })
+        try fs.remove(at("Archive"), { recursive: true })
+        try fs.writeFileString(at("Archive"), "now a file")
+        const restored = try volume.restore([trashed.to ?? ""])
+        const body = try fs.readFileString(at("report.txt"))
+        try check(() => {
+          assert.deepEqual({ complete: downloads.complete, empty: downloads.empty, count: downloads.count }, { complete: true, empty: true, count: 0 })
+          assert.deepEqual(restored, [{ path: trashed.to ?? "", status: "restored", to: "report.txt" }])
+          assert.equal(body, "q1")
+        })
+      }
     })
   }
 })

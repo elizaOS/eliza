@@ -1,0 +1,8 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const device: Sender<"device"> = authenticated("device")
+export const scheduler: Sender<"scheduler"> = authenticated("scheduler")
+export function owner(signedIn: string): Sender<string> {
+  return authenticated(signedIn)
+}

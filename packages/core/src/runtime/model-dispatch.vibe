@@ -869,6 +869,10 @@ function modelCallRequestSizes(request: unknown): { tools?: ModelLogTool[]; maxT
   }
 }
 
+function heardWhileSpeaking(modelType: string, modelParams: unknown): boolean {
+  return modelType === ModelType.TRANSCRIPTION && isPlainObject(modelParams) && modelParams.transcriptionPurpose === "interim"
+}
+
 export function logModelCall(
   core: DispatchCore,
   modelType: string,
@@ -913,7 +917,7 @@ export function logModelCall(
         timestamp: Date.now(),
         executionTime: elapsedTime,
         provider: resolvedProvider,
-        response: responseValue,
+        response: heardWhileSpeaking(modelType, modelParams) ? undefined : responseValue,
         ...modelCallRequestSizes(modelParams),
         usage: readTokenUsageFromResponse(response),
       },
@@ -1614,10 +1618,11 @@ effect function protectModelParams(
     const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
     systemPrompt = postHookSystemPrompt === undefined ? undefined : stream.pii.substituteText(postHookSystemPrompt)
   }
-  const currentPromptText = stream.secret === null ? "" : try collectPiiPromptText(modelParams, systemPrompt)
+  const { tools: _tools, responseSchema: _responseSchema, ...conversation } = isPlainObject(modelParams) ? modelParams : {}
+  const conversationText = stream.secret === null ? "" : try collectPiiPromptText(conversation, systemPrompt)
   const contactReferences = stream.secret?.entries.filter((entry) =>
     entry.placeholder.startsWith("__ELIZA_CONTACT_") && (entry.kind === "phone" || entry.kind === "email")
-    && currentPromptText.includes(entry.placeholder)) ?? []
+    && conversationText.includes(entry.placeholder)) ?? []
   const kindsFollowMessages = stream.secret?.stable === true && isPlainObject(modelParams) && latestUserMessageIndex(modelParams) >= 0
   if (
     (contactReferences.length > 0 || kindsFollowMessages)
@@ -2289,7 +2294,7 @@ effect function trajectoryLogger(core: DispatchCore) {
 
 export effect function recordUseModelTrajectory(core: DispatchCore, args: UseModelTrajectory) {
   if (core.host.initializationPending()) return
-  if (args.providerRecorded) return
+  if (args.providerRecorded || heardWhileSpeaking(args.modelType, args.modelParams)) return
   effect {
     activateDeferredChildStep()
     const trajCtx = getTrajectoryContext()

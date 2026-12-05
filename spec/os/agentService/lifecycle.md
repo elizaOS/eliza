@@ -31,9 +31,10 @@ epoch. A failed save reports `Runtime` and publishes no check.
 The agent channel is shared by every runner in the process, and opens only
 an epoch above the newest it has opened. A launch therefore takes the next
 epoch above both its own last one and the newest epoch another runner
-opened the channel with while this service had no child (`channelLast`), so
-its agent is served once it answers ready. A new process starts a new
-channel.
+opened the channel with while this service was stopped or failed and its
+last launch epoch was saved (`channelLast`); the model assumes no other
+runner opens the channel while a launch is checking or has a child, so its
+agent is served once it answers ready. A new process starts a new channel.
 
 ```quint
 import health as H from "./health"
@@ -41,7 +42,7 @@ import launch as L from "../../agent/host/launch"
 import credential as C from "../signIn/credential"
 type StartStep = Checking | Spawned
 type FailureCause = Payload | Storage | Config | Credential | Agent | Runtime
-type AfterExit = ToStopped | ToStart | ToRestart | ToCredentialFailure
+type AfterExit = ToStopped | ToStart | ToRestart | ToCredentialFailure | ToRuntimeFailure
 type ServicePhase = Stopped | Starting({ step: StartStep }) | Running | Stopping({ onExit: AfterExit }) | Failed({ cause: FailureCause })
 type Child = NoChild | Owned({ ownedEpoch: int }) | Stale({ staleEpoch: int })
 type KeyView = NoKey | Key({ version: int, account: C::Account })
@@ -191,6 +192,34 @@ pure def leadsToReadinessWaitSettles(s: AgentService, later: AgentService): bool
   s.phase == Starting({ step: Spawned }) implies not(later.phase == Starting({ step: Spawned }) and later.epoch == s.epoch)
 ```
 
+### A failure no check names fails a checking launch as Runtime at once, and a spawned or running one after its child exits
+
+The shell reports a failure that no check names (`failUnclassified`), such
+as an earlier child that cannot be ended, a device key or task storage key
+that cannot be read for the launch, a key that changed before the spawn, or
+an agent channel that refuses the launch's epoch when the agent answers
+ready. A checking launch fails as `Runtime` at once.
+A starting or running child is killed first, so a launch the channel
+refused is never seen running, and `Runtime` follows its exit unless a
+later stop or start changes what follows it.
+
+```quint
+pure def canFailUnclassified(s: AgentService): bool =
+  s.phase == Starting({ step: Checking }) or (childPhase(s.phase) and not(isStopping(s.phase)))
+pure def failUnclassified(s: AgentService): ServiceStep =
+  if (s.phase == Starting({ step: Checking })) emit(List(), enter(Failed({ cause: Runtime }), s))
+  else emit(List(KillChild), enter(Stopping({ onExit: ToRuntimeFailure }), s))
+pure def stepUnclassifiedFailureNeverRuns(before: AgentService, via: str, after: AgentService, out: List[ServiceEffect]): bool =
+  via == "failUnclassified" implies
+    (after.epoch == before.epoch and after.attempt == before.attempt and after.key == before.key
+      and (if (childOwned(before.child)) after.phase == Stopping({ onExit: ToRuntimeFailure }) and out == List(KillChild)
+        else after.phase == Failed({ cause: Runtime }) and out == List()))
+pure def sometimesRuntimeFailurePendingOnExit(s: AgentService): bool = s.phase == Stopping({ onExit: ToRuntimeFailure })
+pure val eval_witness_sometimesRuntimeFailurePendingOnExit = (
+  ("credentialArrived", 1, { userId: "u1", organizationId: "o1" }), "start", ("spawn", true), "failUnclassified"
+)
+```
+
 ### A stop before the spawn spawns nothing, and a stop of a live child waits for its exit
 
 A later start or stop only changes what follows the exit. A stop of a
@@ -205,7 +234,8 @@ pure def stop(s: AgentService): ServiceStep =
 pure def canObserveExit(s: AgentService, code: int): bool = childOwned(s.child)
 pure def afterExit(onExit: AfterExit, s: AgentService): ServiceStep =
   if (onExit == ToStopped) emit(List(), enter(Stopped, s)) else if (onExit == ToStart) launch(0, 0, s)
-  else if (onExit == ToRestart) restartAfterCrash(s.attempt, s) else emit(List(), enter(Failed({ cause: Credential }), s))
+  else if (onExit == ToRestart) restartAfterCrash(s.attempt, s)
+  else emit(List(), enter(Failed({ cause: if (onExit == ToRuntimeFailure) Runtime else Credential }), s))
 pure def observeExit(s: AgentService, code: int): ServiceStep = {
   val gone = { ...s, child: NoChild }
   val p = s.phase
@@ -287,8 +317,8 @@ pure def alwaysStatusTellsTheTruth(s: AgentService): bool = ((statusOf(s).failur
 
 The service keeps one notice for the agent and moves it between two
 channels as the phase changes, with the host file's status or failure words
-(`./config.md`). A planned stop, and the stop before a credential failure,
-stay on the status channel; only the failure itself alerts. A stopped agent
+(`./config.md`). A planned stop, and the stop before a credential or runtime
+failure, stay on the status channel; only the failure itself alerts. A stopped agent
 shows no notice.
 
 ```quint
@@ -358,7 +388,9 @@ pure def sometimesKilledAsUnhealthy(s: AgentService): bool = s.phase == Stopping
 
 ### Five minutes of running reset the restart delay
 
-The shell sends `stableRun` after `H::stableRunMs` in `Running`.
+The shell sends `stableRun` after `H::stableRunMs` in `Running`. Only this
+and a launch that is not a crash restart lower the delay, and either sets
+it back to the first.
 
 ```quint
 pure def canStableRun(s: AgentService): bool = s.phase == Running and s.attempt > 0
@@ -377,8 +409,8 @@ pure def stepRestartDelayResetOnlyByStartOrStableRun(before: AgentService, via: 
 
 The credential's `SignedOutNotice` and `ExpiredNotice` withdraw the key.
 A live child is killed first and the credential failure follows its exit.
-A pending stop keeps its result. The Android shell also preserves a runtime
-failure already pending on that exit. A stopped service stays stopped and
+A stop or a runtime failure already pending on that exit keeps its result.
+A stopped service stays stopped and
 a storage failure stays a storage failure; a pending check or any other
 failure becomes `Failed(Credential)`. The next `Announce` starts an agent
 failed as `Credential` with no restart delay, or, while an update holds it,
@@ -409,7 +441,8 @@ pure def canCredentialWithdrawn(s: AgentService): bool = s.key != NoKey
 pure def credentialWithdrawn(s: AgentService): ServiceStep = {
   val keyless = { ...s, key: NoKey }
   if (childPhase(s.phase) and not(isStopping(s.phase))) emit(List(KillChild), enter(Stopping({ onExit: ToCredentialFailure }), keyless))
-  else if (isStopping(s.phase)) emit(List(), { ...keyless, phase: if (s.phase == Stopping({ onExit: ToStopped })) s.phase else Stopping({ onExit: ToCredentialFailure }) })
+  else if (isStopping(s.phase)) emit(List(), { ...keyless, phase:
+    if (s.phase == Stopping({ onExit: ToStopped }) or s.phase == Stopping({ onExit: ToRuntimeFailure })) s.phase else Stopping({ onExit: ToCredentialFailure }) })
   else if (s.phase == Stopped or storageFailed(s)) emit(List(), keyless)
   else emit(List(), enter(Failed({ cause: Credential }), keyless))
 }
@@ -420,6 +453,10 @@ pure def alwaysLaunchCarriesTheNewestKey(s: AgentService): bool = s.delivered >=
   and (childPhase(s.phase) and not(isStopping(s.phase)) implies (s.key != NoKey and keyAccount(s.key) == s.launched and s.delivered <= keyVersion(s.key)))
   and (s.phase == Running implies s.delivered == keyVersion(s.key))
 pure def sometimesWaitingForSignIn(s: AgentService): bool = s.phase == Failed({ cause: Credential }) and s.newestVersion >= 1
+pure def sometimesSignOutKeepsAPendingRuntimeFailure(s: AgentService): bool = s.phase == Stopping({ onExit: ToRuntimeFailure }) and s.key == NoKey
+pure val eval_witness_sometimesSignOutKeepsAPendingRuntimeFailure = (
+  ("credentialArrived", 1, { userId: "u1", organizationId: "o1" }), "start", ("spawn", true), "failUnclassified", "credentialWithdrawn"
+)
 pure def sometimesStartedBySignIn(s: AgentService): bool = s.phase == Running and s.newestVersion >= 2 and s.attempt == 0 and s.epoch >= 2
 pure val weight_credentialArrived = 18
 ```
@@ -451,7 +488,7 @@ When the consumer registers another mail broker while a launch holds the
 old one ([config](./config.md)), a starting or running child is killed and
 a new launch follows its exit, so that launch is handed the new broker;
 this is not counted as a crash. A stopping child is left alone: a stop, a
-start, a restart or a credential failure pending on its exit still
+start, a restart, or a credential or runtime failure pending on its exit still
 decides what follows, and any launch after it is handed the new broker.
 
 ```quint
@@ -500,9 +537,11 @@ pure def sometimesKeyPushedWithoutRestart(s: AgentService): bool = s.phase == Ru
 A review needs `Failed(Storage)`, no child left and a focused foreground
 screen; its token is bound to the epoch and replaces any earlier one, and
 any change of phase drops it. Archiving moves the account's state
-directory aside and preserves its files. While the move is in progress, the
-service stays `Failed(Storage)` and refuses another review, start, or stop.
-For this account and service run, only a successful result for that token
+directory aside and preserves its files. Until the move's result arrives,
+the service stays `Failed(Storage)` and refuses another review, start, or
+stop, unless another account's key, a sign-in after a withdrawal or a
+service restart drops the review first; the result for a dropped review is
+refused. For this account and service run, only a successful result for that token
 clears the failure. If the move or directory sync fails, the service
 consumes the review and keeps the failure so the owner can review and try
 again. Selecting another account or signing in after a withdrawal drops

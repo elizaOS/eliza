@@ -18,6 +18,7 @@ import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type 
 import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
 import { OperationOutcome, OperationReservation, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
 import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./keystore.vibe"
+import * as From from "./senders.auth.vibe"
 import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
@@ -205,6 +206,7 @@ effect function walletCustody(host: WalletHost) {
 
   effect function present() {
     if (!(try reach(host.ownerPresent))) throw new WalletRefused({ reason: "The wallet answers only its authenticated owner." })
+    return From.owner
   }
 
   effect function serving() {
@@ -257,25 +259,25 @@ effect function walletCustody(host: WalletHost) {
 
   effect function create() {
     return try turn(effect {
-      try present()
+      const owner = try present()
       const state = try custody.get()
       if (state.held) return try statusOf(state)
       if (!keystore.seals) throw new WalletRefused({ reason: "This device gave no storage key to seal a wallet under." })
       const keys = try reach(async () => (await keystore.read()) ?? keystore.keep({ evmKey: newEvmKey(), solanaSeed: newSolanaSeed() }))
       const accounts = try accountsFor(keys)
-      return try statusOf(try allowed(custody.send({ type: "adopt", ...accounts, sealed: true }, "Owner"), "This wallet was already made."))
+      return try statusOf(try allowed(custody.send({ type: "adopt", ...accounts, sealed: true }, owner), "This wallet was already made."))
     })
   }
 
   effect function switchTo(wanted: boolean) {
     return try turn(effect {
-      try present()
+      const owner = try present()
       const state = try custody.get()
       if (!state.held) throw new WalletRefused({ reason: "There is no wallet on this device yet." })
       if (state.on === wanted) return try statusOf(state)
       reviews.clear()
       read.holdings = undefined
-      return try statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, "Owner"), "Only the owner switches the wallet."))
+      return try statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, owner), "Only the owner switches the wallet."))
     })
   }
 
@@ -501,12 +503,13 @@ function walletTerms(host: WalletHost) {
       const held = (try reach(() => chain.tokenHoldings([token]))).find((holding) => holding.address === token)?.atomicUnits ?? "0"
       if (!(try covered(held, [atomicUnits]))) throw new WalletRefused({ reason: `This wallet holds less ${terms.facts.symbol} than the transfer sends.` })
     }
+    const tooLittle = `This wallet holds too little ${net.nativeSymbol} for the transfer and its network fee.`
+    const native = try reach(() => chain.nativeBalance())
+    if (token === undefined && !(try covered(native, [atomicUnits]))) throw new WalletRefused({ reason: tooLittle })
     const quoted = try reach(() => chain.quote(terms.transfer))
     if (!policyAllows(net, terms.transfer, quoted)) throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
     const spent = token === undefined ? [atomicUnits, quoted.maximumFee] : [quoted.maximumFee]
-    if (!(try covered(try reach(() => chain.nativeBalance()), spent))) {
-      throw new WalletRefused({ reason: `This wallet holds too little ${net.nativeSymbol} for the transfer and its network fee.` })
-    }
+    if (!(try covered(native, spent))) throw new WalletRefused({ reason: tooLittle })
     return quoted
   }
 
@@ -539,7 +542,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
-    return rowOf(kept, state)
+    return { request: rowOf(kept, state), accepted: after }
   }
 
   effect function intentOf(request: TransferRequest, chainId: string) {

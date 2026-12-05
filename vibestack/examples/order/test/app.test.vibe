@@ -1,9 +1,11 @@
 import { assert, it, layer } from "@effect/vitest"
 import { type Role } from "../gen/index.effect.vibe"
 import { OrderBook, OrderBookMemory } from "../src/app.vibe"
+import { posted } from "../src/routes.vibe"
+import { signedIn } from "../src/sign-in.auth.vibe"
 
 /** Sends `input` from `by` to order A1 of the journey's book. */
-effect function send(input: unknown, by: Role = "Shopper") { return try (try OrderBook).dispatch("A1", input, by) }
+effect function send(input: unknown, by: Role = "Shopper") { return try (try OrderBook).dispatch("A1", input, signedIn(by)) }
 /** The failure the book answers `input` from `by` with, or "accepted". */
 effect function refusal(input: unknown, by: Role = "Shopper") {
   return effect { try send(input, by); return "accepted" } catch (error) => error._tag
@@ -35,5 +37,18 @@ layer(OrderBookMemory, { buildPerTest: true })((it) => {
       [{ status: "Cancelled", units: 2, due: 10, paid: 0 }, { status: "Draft", units: 2, due: 10, paid: 0 }],
       ["Pending", 6, "Paid", 0],
     ]))
+  })
+
+  // spec/index.md, "Story: Reach the shop over HTTP"; spec/index.md, "Story: Put an order on hold"
+  it.effect("an order is filled and submitted at the shopper's routes, and held at staff's alone", () => effect {
+    const at = (step: string) => `/api/orders/A1/${step}`
+    effect function refused(path: string, body: unknown, by: Role) {
+      return effect { try posted(path, body, signedIn(by)); return "accepted" } catch (error) => error._tag
+    }
+    try posted(at("addItem"), { qty: 2 }, signedIn("Shopper"))
+    const submitted = (try posted(at("submit"), {}, signedIn("Shopper"))).status
+    const tried = [try refused(at("hold"), {}, "Shopper"), try refused(at("addItem"), { qty: "two" }, "Shopper"), try refused(at("ship"), {}, "Staff")]
+    const held = (try posted(at("hold"), undefined, signedIn("Staff"))).status
+    try Effect.try(() => assert.deepStrictEqual([submitted, tried, held], ["Pending", ["NotThisSender", "NotAnEvent", "NoRoute"], "OnHold"]))
   })
 })
