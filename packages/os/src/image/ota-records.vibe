@@ -62,21 +62,28 @@ export effect function projectRelease(record: ReleaseRecord) {
   return observed
 }
 
-export effect function loadUpdate(channelFile: string, installed: string, candidate: string) {
+export effect function loadCandidate(channelFile: string, candidate: string) {
   const channelDocument = try readSigningJson(channelFile)
   const { model: channel } = try releaseChannel(channelDocument.value)
-  const from = try loadReleaseRecord(installed, channel, "history")
   const to = try loadReleaseRecord(candidate, channel, "release")
-  const fromRelease = try projectRelease(from.record)
   const toRelease = try projectRelease(to.record)
+  if (!recordAdmitted(channel, toRelease)) throw new OtaRefused({ reason: "The candidate release record does not belong to the enrolled channel" })
+  return { channel, channelSha256: channelDocument.sha256, to, toRelease }
+}
+
+export effect function loadUpdate(channelFile: string, installed: string, candidate: string) {
+  const admitted = try loadCandidate(channelFile, candidate)
+  const { channel, toRelease } = admitted
+  const from = try loadReleaseRecord(installed, channel, "history")
+  const fromRelease = try projectRelease(from.record)
   if (!updateAdmitted(channel, fromRelease, toRelease)) {
-    const reason = !recordAdmitted(channel, fromRelease) || !recordAdmitted(channel, toRelease) ? "The release records do not belong to the enrolled channel" :
+    const reason = !recordAdmitted(channel, fromRelease) ? "The release records do not belong to the enrolled channel" :
       !rollbackNotLower(fromRelease, toRelease) ? "A rollback index decreased or disappeared" :
       !startsFromInstalled(fromRelease, toRelease) ? "The incremental OTA starts from different signed target files or a different build" :
       "The candidate is not a newer compatible release of the channel"
     throw new OtaRefused({ reason })
   }
-  return { channel, channelSha256: channelDocument.sha256, from, to, fromRelease, toRelease }
+  return { ...admitted, from, fromRelease }
 }
 
 export effect function verifyCandidateOta(file: string, candidate: ReleaseRecord) {

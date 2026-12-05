@@ -278,9 +278,9 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "
   return problems
 }
 
-export effect function releaseRecordProblems(value: unknown, channel: ReleaseChannel, use: "history" | "release" = "history") {
+export effect function releaseRecordProblems(value: unknown, channel: ReleaseChannel) {
   const decoded = try Effect.result(decodeRecord(value))
-  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel, use)
+  return decoded._tag === "Failure" ? ["The release record is missing, invalid, or makes an evidence claim"] : recordProblems(decoded.success, channel, "history")
 }
 
 export effect function loadReleaseRecord(file: string, channel: ReleaseChannel, use: "history" | "release") {
