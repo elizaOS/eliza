@@ -21,7 +21,8 @@ agent or a plugin wrote. When the agent comes up, the console shows it as
 serving, with its instance, epoch and plugins, and its count of exits in a
 row goes back to zero. The console takes a report of a swap, or of a plugin
 that did not load, only while the agent is serving. The page can focus only
-on a plugin that the serving agent loaded.
+on a plugin that the serving agent loaded. When a new agent starts serving,
+the page clears a selection for a plugin it did not load.
 
 ```quint
 import profile as P from "../agent/plugins/profile"
@@ -52,7 +53,11 @@ pure def isDown(l: AgentLink): bool = match l { | Down(d) => true | _ => false }
 pure def isRestarting(l: AgentLink): bool = match l { | Restarting(r) => true | _ => false }
 pure def servedPlugins(l: AgentLink): List[str] = match l { | Serving(s) => s.plugins | _ => List() }
 pure def agentUp(c: Console, instance: str, epoch: int, plugins: List[str]): Console =
-  { ...c, link: Serving({ instance: instance, epoch: epoch, plugins: plugins }), failures: 0, log: logged(c.log, AgentUp({ instance: instance, epoch: epoch, plugins: plugins })) }
+  {
+    link: Serving({ instance: instance, epoch: epoch, plugins: plugins }),
+    failures: 0, log: logged(c.log, AgentUp({ instance: instance, epoch: epoch, plugins: plugins })),
+    focus: if (plugins.includes(c.focus)) c.focus else ""
+  }
 pure def canSwapDone(c: Console, name: str): bool = isServing(c.link)
 pure def swapDone(c: Console, name: str, verdict: P::SwapOutcome, ms: int, handles: int): Console =
   { ...c, log: logged(c.log, SwapDone({ name: name, outcome: verdict, ms: ms, handles: handles })) }

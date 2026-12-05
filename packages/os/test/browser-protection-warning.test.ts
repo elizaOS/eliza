@@ -155,6 +155,12 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     await stale.warmup();
     await expect(stale("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(stale("https://unlisted.example.test/")).resolves.toEqual({ status: "unavailable", reason: "feed-stale" });
+    const futureDated = createWebsiteReputation({ feeds, cacheDir, now: () => now + 9 * day, fetchImpl: fromFeeds("1 Jan 2030 00:00 UTC") });
+    await futureDated.warmup();
+    await expect(futureDated("https://unlisted.example.test/")).resolves.toMatchObject({ status: "no-known-threat" });
+    const futureStale = createWebsiteReputation({ feeds, cacheDir, now: () => now + 17 * day, fetchImpl: offlineFetch([]) });
+    await futureStale.warmup();
+    await expect(futureStale("https://unlisted.example.test/")).resolves.toEqual({ status: "unavailable", reason: "feed-stale" });
     const loadedAt = Date.now();
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt, publishedAt: loadedAt - day, ruleCount: 2 })).toBeNull();
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt, publishedAt: loadedAt - 8 * day, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });

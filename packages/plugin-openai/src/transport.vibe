@@ -146,10 +146,6 @@ export effect function openAiJsonPost(options: PostOptions) {
   })
 }
 
-export function hasCerebrasKey(runtime: IAgentRuntime): boolean {
-  return getCerebrasApiKey(runtime) !== undefined
-}
-
 export effect function cerebrasChatCompletion(runtime: IAgentRuntime, body: object, timeoutMs: number) {
   return try openAiJsonPost({ baseURL: getCerebrasBaseURL(runtime), path: "/chat/completions", apiKey: getCerebrasApiKey(runtime), body, timeoutMs })
 }

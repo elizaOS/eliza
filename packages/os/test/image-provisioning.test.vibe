@@ -300,12 +300,15 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
     const path = try Path.Path
     const files = try FileSystem.FileSystem
     const OWN = `${PACKAGE}.permission.OWN`
+    const MODERN = `${PACKAGE}.permission.MODERN`
     const CAMERA = "android.permission.CAMERA"
     const PRIVILEGED = "android.permission.READ_PRIVILEGED_PHONE_STATE"
     const OVERLAY = "android.permission.SYSTEM_ALERT_WINDOW"
     const listen = `    <service android:name=".Listen" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">\n      <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>\n    </service>`
     const requests = [CAMERA, PRIVILEGED, ALL_FILES, OVERLAY, "android.permission.INTERNET", "android.permission.ACCESS_NOTIFICATION_POLICY", OWN]
-    const built = try Effect.try(() => buildApk(tools, { directory: path.join(k.work, "apks"), manifest: launcher([home(), assist(false), autofill(AUTOFILL), listen], requests), signer: null, name: "held" }))
+    const manifest = launcher([home(), assist(false), autofill(AUTOFILL), listen], requests)
+      .replace("</manifest>", `    <uses-permission-sdk-23 android:name="${MODERN}" android:maxSdkVersion="35" />\n</manifest>`)
+    const built = try Effect.try(() => buildApk(tools, { directory: path.join(k.work, "apks"), manifest, signer: null, name: "held" }))
     const tree = try aaptManifestTree(built.apk, { aapt: tools.aapt })
     const staged = try k.product("held")
     const levels: Readonly<Record<string, string>> = { [CAMERA]: "dangerous", [PRIVILEGED]: "signature|privileged", [ALL_FILES]: "signature|appop|preinstalled",
@@ -328,7 +331,7 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
     try writeImageCapability(staged, PACKAGE)
     const required: LauncherHeld[] = ["HomeHeld", "AssistantHeld", "AutofillHeld", "ListenerAccessHeld", "DndAccessHeld", "PowerSaveHeld", "ImageFeatureHeld"]
     const aospSource = try source("held")
-    const check = (from: string, policy: HoldingPolicy = { ownersChoices: [], required }) => launcherHoldings({ staged, apk: built.apk, aospSource: from, packageName: PACKAGE, imageSdk: 36, policy, aapt: tools.aapt })
+    const check = (from: string, policy: HoldingPolicy = { ownersChoices: [], required }, imageSdk = 36) => launcherHoldings({ staged, apk: built.apk, aospSource: from, packageName: PACKAGE, imageSdk, policy, aapt: tools.aapt })
     const held = try check(aospSource)
     assert.deepStrictEqual({ ...held, requested: [] }, { packageName: PACKAGE, productPrivApp: true, allowList: [PRIVILEGED], grants: [CAMERA], access: required, requested: [], problems: [] })
     assert.deepStrictEqual(Object.fromEntries(held.requested.map((permission) => [permission.name, permission.way])), {
@@ -337,6 +340,9 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
     })
     assert.deepStrictEqual((try check(try source("own-dangerous", { [OWN]: "dangerous" }))).problems, ["DangerousNotGranted"])
     assert.deepStrictEqual((try check(try source("own-privileged", { [OWN]: "signature|privileged" }))).problems, ["PrivilegeUnlisted"])
+    assert.deepStrictEqual((try check(try source("own-signature", { [OWN]: "signature" }))).problems, ["FrameworkPermissionUnverified"])
+    const requestedFor = effect (sdk: number) => (try check(aospSource, undefined, sdk)).requested.map((permission) => permission.name).includes(MODERN)
+    assert.deepStrictEqual([try requestedFor(22), try requestedFor(23), try requestedFor(35), try requestedFor(36)], [false, true, true, false])
     const appOp = try source("own-app-op", { [OWN]: "signature|appop" })
     assert.deepStrictEqual((try check(appOp)).problems, ["AppOpWithoutAWay"])
     assert.deepStrictEqual((try check(appOp, { ownersChoices: [OWN], required })).problems, [])
@@ -369,6 +375,10 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
       ],
       problems: [{ tag: "DefaultLost", held: "ListenerAccessHeld" }],
     })
+    const wrongOwner = "product/overlay/wrong-owner.apk"
+    try place(try overlay("wrong", 'android:isStatic="true" android:priority="9"', { config_defaultAssistant: `com.other:${PACKAGE}` }), wrongOwner)
+    assert.deepStrictEqual((try builtCheck("ExampleHome")).problems, [{ tag: "DefaultLost", held: "AssistantHeld" }, { tag: "DefaultLost", held: "ListenerAccessHeld" }])
+    try files.remove(path.join(out, wrongOwner))
     try writeTree(out, { "product/overlay/config/config.xml": "<config />\n" })
     assert.deepStrictEqual((try builtCheck("OtherHome")).problems, [{ tag: "LauncherNotInstalled" }, { tag: "OverlayOrderUnread" }, { tag: "DefaultLost", held: "ListenerAccessHeld" }])
   }

@@ -293,3 +293,15 @@ pure def retryAllowed(report: FailureReport): bool = report != ReconcileFirst
 pure def lawOnlyAChangeThatMayHaveCommittedIsNotRetried(read: bool, beforeWrite: bool): bool =
   retryAllowed(failureReport(read, beforeWrite)) iff (read or beforeWrite)
 ```
+
+### The workflow status and the active workflows are offered to administrators
+
+The current workflows with their last run are offered in the automation and
+connectors contexts, and the active workflows that match the turn in the
+general, automation, tasks and connectors contexts, each to administrators.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val workflowStatusProvider: Provider = { name: "workflow_status", contexts: Set(C::Automation, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val activeWorkflowsProvider: Provider = { name: "ACTIVE_WORKFLOWS", contexts: Set(C::General, C::Automation, C::Tasks, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+```

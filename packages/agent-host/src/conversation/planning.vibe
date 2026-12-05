@@ -9,7 +9,7 @@
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
   type AgentContext, type HistorySource, type Memory, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
-  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
+  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity,
@@ -329,7 +329,9 @@ function elsewhereOf(runtime: IAgentRuntime, message: Memory, action: Action | u
   }
 }
 
-function forTurn(runtime: AgentRuntime, message: Memory, action: Action): Action {
+type ToolForm = Parameters<typeof buildPlannerToolsFromActions>[0][number]
+
+function forTurn(runtime: AgentRuntime, message: Memory, action: Action): ToolForm {
   const form = turnToolForms.get(action)?.(runtime, message)
   if (form === undefined) return action
   const registered = action.parameters ?? []
@@ -607,7 +609,9 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   const failed = failedOpen(plan)
   const delivered = steps.filter(({ outcomes }) => outcomes.some(({ outcome }) => outcome === "Applied" || outcome === "Proposed" || outcome === "NoEffect"))
   const toolText = [...new Set(delivered.flatMap(({ shown }) => shown))].join("\n\n")
-  const ownCopy = open.some(({ outcome }) => outcome === "Proposed")
+  const interactions = new Set(delivered.filter(({ shown }) => parseInteractionBlocks(shown.join("\n\n")).blocks.length > 0))
+  const ownCopy = interactions.size > 0 || open.some(({ outcome }) => outcome === "Proposed")
+  const besides = steps.some((step) => !interactions.has(step) && !step.outcomes.some(({ outcome }) => outcome === "Proposed"))
   const alone = delivered.some(({ result }) => safetyCopyOf(result))
   const failedKeys = new Set(failed.map(entryKey))
   const notices = new Map<string, FailureNotice>()
@@ -627,7 +631,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   }
   return {
     notices: [...notices.values()],
-    compose: (prose) => composeReply(toolText || undefined, prose, ownCopy, alone),
+    compose: (prose) => composeReply(toolText || undefined, prose, { ownCopy, alone, besides }),
   }
 }
 
@@ -648,10 +652,10 @@ const readOnlyActionNames = new Set([
 
 const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; readonly values: ReadonlySet<string | undefined> }>> = {
   BRIEF: { field: "action", values: new Set([undefined, "compose_morning", "compose_evening", "compose_weekly"]) },
-  CLOCK_ALARM: { field: "action", values: new Set(["list"]) },
-  CLOCK_TIMER: { field: "action", values: new Set(["list"]) },
-  CLOCK_WORLD: { field: "action", values: new Set(["list", "time_in"]) },
-  REMINDERS_MANAGE: { field: "op", values: new Set(["list", "query"]) },
+  CLOCK_ALARM: { field: "action", values: new Set(["list_alarms"]) },
+  CLOCK_TIMER: { field: "action", values: new Set(["list_timers"]) },
+  CLOCK_WORLD: { field: "action", values: new Set(["list_cities", "time_in"]) },
+  REMINDERS_MANAGE: { field: "action", values: new Set(["list_reminders", "query"]) },
   CALENDAR: { field: "action", values: new Set(["list", "get", "free_time", "list_calendars"]) },
   OWNER_REMINDERS: { field: "action", values: new Set(["list"]) },
   OWNER_GOALS: { field: "action", values: new Set(["list"]) },
