@@ -7,9 +7,10 @@ import {
   toWellFormedUnicode,
   type Action,
   type ActionResult,
+  type IAgentRuntime,
   type ProviderDataRecord,
 } from "@elizaos/core"
-import { codingWebSearch, publicWebFetch, webFetch, type WebFetchInput } from "../../gen/codingTools__fileSession.effect.vibe"
+import { codingWebSearch, codingWebSearchOffered, publicWebFetch, webFetch, type WebFetchInput } from "../../gen/codingTools__fileSession.effect.vibe"
 import { mayFetchPublicWeb } from "../../gen/codingTools__webGuard.effect.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
@@ -462,6 +463,15 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
   return { text: parsed.text, provider: "parallel" }
 }
 
+const WEB_SEARCH_PLUGIN_ACTION = "WEB_SEARCH"
+
+export function codingWebSearchAvailable(runtime: IAgentRuntime): boolean {
+  return codingWebSearchOffered({
+    searchEnabled: isCodingWebSearchEnabled(),
+    webSearchRegistered: runtime.actions.some(({ name }) => name === WEB_SEARCH_PLUGIN_ACTION),
+  })
+}
+
 export const webSearchAction: Action = defineAction(codingWebSearch, {
   ...WEB_TOOL,
   similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
@@ -470,7 +480,7 @@ export const webSearchAction: Action = defineAction(codingWebSearch, {
   describe: {
     query: "Query",
   },
-  validate: async () => isCodingWebSearchEnabled(),
+  validate: async (runtime) => codingWebSearchAvailable(runtime),
   summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
   handle: {
     SearchWeb: async (search) => settled(await searchWeb(search.query)),

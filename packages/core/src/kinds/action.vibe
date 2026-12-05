@@ -50,12 +50,12 @@ type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
 
 type Advertised<T> = T extends string | number | boolean ? true
   : T extends readonly (infer U)[] ? Advertised<U>
-  : T extends { readonly tag: string; readonly given: infer G } ? Advertised<G>
-  : T extends { readonly tag: string } ? true
   : T extends (...args: never[]) => unknown ? false
+  : T extends { readonly tag: string } ? Tagged<Omit<T, "tag">>
   : T extends object ? Fields<T>
   : false
 type Fields<T> = [keyof T] extends [never] ? false : false extends { [K in keyof T]-?: Advertised<T[K]> }[keyof T] ? false : true
+type Tagged<T> = [keyof T] extends [never] ? true : Fields<T>
 export type Plain<In> = In extends unknown ? { [K in FieldOf<In>]: Advertised<In[K & keyof In]> }[FieldOf<In>] : never
 
 type Stepped<B> = B extends { receipt(...args: never[]): infer R } ? R : never
