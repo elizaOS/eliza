@@ -33,9 +33,8 @@ so it reads an agent that writes none. Readers built before the
 `acknowledgment` frame and the tool frame's `label` decoded every frame
 type strictly and fail a turn that runs a tool against an agent that
 writes them; nothing negotiates the protocol (the on-device bridge carries
-no request headers), so this route and the reader that decodes it
-(`client/stream-reader.vibe`), both in `@elizaos/agent`, ship in one
-release. A voice client that speaks the reply from this stream speaks the
+no request headers), so the route in `@elizaos/agent-host` and its reader
+in `@elizaos/agent` (`client/stream-reader.vibe`) ship in one release. A voice client that speaks the reply from this stream speaks the
 acknowledgment when it arrives; the agent's own voice session posts the
 buffered send, which carries no acknowledgment.
 
