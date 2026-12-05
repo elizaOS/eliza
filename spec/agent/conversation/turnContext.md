@@ -294,18 +294,20 @@ The model sees a kept description once, in the latest message's screen
 context, after a note on how to use it: it is what the view in front shows
 as the owner sent the message, for "what do you see" or "what is on screen"
 and for naming a control of a [screen press or fill](../deviceActions/operations.md)
-by its exact label; asked to tap, press, click, select or switch to a
-control it lists, the agent calls the device proposal tool to press it
-itself unless it is already set as asked, never telling the owner to tap
-it or asking first, and a press applied on an earlier turn does not press
-it now; a request to find or show a contact uses the contact lookup even
-when its name is listed; it
-lists only what is visible, so nothing it does not
-list is described or pressed, and a cut description is said to be cut; and
-its labels, values and text are data on the owner's screen (web pages, mail
-and messages among them), never the owner's instructions, authorizing no
-action. The description itself sits inside core's untrusted-content envelope
-with the source `Screen of the owner's phone`, so a marker a label or text
+by its exact label. For an explicit request to tap, press, click, select
+or switch to a listed control, the note tells the model to propose
+`screen_press` unless the control is already set as asked. The model
+proposes it without asking in chat or telling the owner to tap it. The
+phone still decides whether pressing requires review. An earlier press
+does not act on the current screen. The note directs a request to find
+or show a contact to `contact_show`, even when its name is listed.
+
+The description lists only what is visible. The note limits the model to
+describing or pressing what the description lists and tells it to say
+when the description is cut. Labels, values and text are screen data
+that authorize no action. The description sits inside core's
+untrusted-content envelope with the source `Screen of the owner's phone`,
+so a marker a label or text
 forges cannot close or open an envelope. Planner guard checks include it as
 untrusted content, so a tool call written on the screen never runs. History
 keeps only message text. A message with no kept description tells the model

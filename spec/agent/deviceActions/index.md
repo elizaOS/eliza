@@ -420,12 +420,14 @@ wire type may first prepare it, as telephony restores the digits of a
 number the owner wrote with separators and Notes sets aside the intent the
 model gave a lookup, which stays with the agent, and the operation must then match
 one of the offered forms exactly, not only by its type, and be available
-on this message. One that matches no offered form is refused before the
-family grounds it as coaching for the planner
-([planning](../conversation/planning.md)): the model reads that nothing
-was created, so it may correct it or answer without it, and the family of
-its wire type may say how to correct it, as Photos does for an item named
-by its label on screen ([surfaces](./surfaces.md)). It is no step
+on this message. An operation that cannot be decoded or matches no
+offered form is refused before grounding, as coaching for the planner
+([planning](../conversation/planning.md)). The model reads that nothing
+was created, so it may correct the operation or answer without it. If
+decoding fails, the family of the named wire type may supply more specific
+coaching. On a Photos screen with `screen_press` available, Photos can
+redirect a label used as a library ID to its matching listed control
+([surfaces](./surfaces.md)). The refusal is no step
 of the turn, so a corrected proposal is reported alone and the owner hears
 no failure for the attempt the model corrected. One whose form this
 message does not allow is a call the message serves in
@@ -735,11 +737,12 @@ only, that an applied screen press or fill acted once on the screen then in
 front and says nothing of a control with that label described now, that a
 completed request is never replayed, and that earlier pending
 dialogue proves nothing is still pending; a turn with no outcome to report
-then sends no such note. A note that lists a screen press or fill still
-follows its lines with that reading of it, as one listing an SMS follows
-them with how to read its transport status, so the model meets it beside
-the line that names the same label as a control on screen now. A device turn whose negotiation was refused or
-offers no form has no device tool to describe this, so its note says it:
+then sends no such note. Even when the tool is offered, a note that lists
+a screen press or fill repeats the guidance about historical screens
+after the outcome lines. A note listing an applied SMS with a validated
+transport status explains how to read that status. A device turn whose
+negotiation was refused or offers no form has no device tool to describe
+this, so its note says it:
 after the outcomes it names, how to read them, and with none, that earlier
 pending dialogue proves nothing is still pending. It looks at the fifty
 newest requests of this conversation that settled. It is a historical receipt, never a current read or authority for
