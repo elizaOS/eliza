@@ -132,8 +132,9 @@ Declaring a setting secret seals its key and every alias for the runtime.
 The ordinary `getSetting` refuses a sealed key with `SecretSettingRefused`,
 naming the key, instead of reading it as text; every other key reads as
 before. A public declaration never unseals a key another package declared
-secret, so the order in which packages register cannot unseal one. The
-values held under sealed keys are in the runtime's redaction set.
+secret, so the order in which packages register cannot unseal one. For each
+sealed name, core adds the trimmed, non-empty stored text to its redaction
+set, using the process value when no stored string is available.
 
 ```quint
 type PublicRead = RefusedSecret | Read({ value: Value })
@@ -150,14 +151,14 @@ pure def lawUnsealedKeyReadsAsBefore(key: str, layers: SettingLayers): bool = pu
 
 ### A sealed key reaches its owner only through the owner's Schema
 
-`getSecret` resolves a sealed key through the same layers as any other key,
-then its aliases in order, then the process environment where the setting
-says the process may supply it. Text that is empty once trimmed is absent.
-The resolved text is held as a `SecretSettingText` and leaves core only
-through `declassifyToOwner`, straight into the decode of the owner's own
-input Schema, and the owner receives it wrapped in `Redacted`, which logs and
-stringifies as `<redacted>`. The owner lets it out to its sink only through
-its own `declassifyTo<Sink>` functions in an egress module.
+A sealed key's text is held as a `SecretSettingText` and leaves core only
+through `declassifyToOwner`, which hands the text over unchanged, straight
+into the decode of the owner's own input Schema. In the shell, `getSecret`
+finds that text through the key's layers, its aliases and, where the
+setting allows, the process environment. The owner receives it wrapped in
+`Redacted`, which logs and stringifies as `<redacted>`, and lets it out to
+its sink only through its own `declassifyTo<Sink>` functions in an egress
+module.
 
 ```quint
 type SecretSettingText = str

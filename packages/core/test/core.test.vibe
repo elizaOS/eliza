@@ -311,7 +311,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
   const sealedSetting = { key: "J01_SEALED_KEY", aliases: ["J01_SEALED_ALIAS"], secret: true, fromProcess: true } as const
   runtime.setSetting("J01_SEALED_ALIAS", "  sealed-credential  ", true)
-  try host(() => runtime.registerPlugin({ name: "j01-sealed", description: "j01", settings: [sealedSetting, { key: "J01_SEALED_ALIAS", aliases: [], secret: false, fromProcess: false }] }))
+  try host(() => runtime.registerPlugin({ name: "j01-sealed", description: "j01", settings: [sealedSetting, { key: "J01_SEALED_ALIAS", aliases: [], secret: false, fromProcess: false }, { key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: true }] }))
   const held = try Effect.try(() => runtime.getSecret(sealedSetting, SettingsSchemas.SecretSettingText))
   try withEnv({ J01_PROCESS_SEALED: "from-process" })
   const sealed = {
@@ -320,6 +320,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     fromProcess: String(try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: true }, SettingsSchemas.SecretSettingText))),
     notFromProcess: (try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: false }, SettingsSchemas.SecretSettingText))) === undefined,
     redacted: runtime.redactSecrets("key sealed-credential here").includes("sealed-credential"),
+    processRedacted: runtime.redactSecrets("key from-process here").includes("from-process"),
   }
 
   // spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"
@@ -434,7 +435,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   try Effect.try(() => assert.deepStrictEqual(
     { registered, keptFirst, stored, resolved, rotated, cleared, sealed, connected, fresh, modelFailure, shutdown, restart, failure },
     {
-      sealed: { refused: ["refused", "refused"], held: "<redacted>", fromProcess: "<redacted>", notFromProcess: true, redacted: false },
+      sealed: { refused: ["refused", "refused"], held: "<redacted>", fromProcess: "<redacted>", notFromProcess: true, redacted: false, processRedacted: false },
       registered: true,
       keptFirst: true,
       stored: { agents: ["Eliza"], entities: [["Eliza"]], lifecycle: "running", waiterStates: ["running", "running"] },

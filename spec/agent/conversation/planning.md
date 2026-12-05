@@ -85,9 +85,9 @@ import agent.* from "../../kinds/agent"
 type ReplyActionInput = | SendReply({ text: str })
 type IgnoreActionInput = | CloseTurn
 type NoneActionInput = | RequestNothing
-pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Every offered action's parameters name the fields the action reads
@@ -1622,6 +1622,61 @@ pure def lawADeviceCallIsNamedOnlyByItsFamilysApp(deviceFamily: DeviceFamilyApp,
   toolActivity(deviceCallReach(deviceFamily).size(), labelled) == UsingApp implies deviceFamily != NoFamilyApp
 ```
 
+### The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done
+
+So the owner can follow a request of several parts, the turn keeps the
+list of the calls it ran, in the order they started, and hands the whole
+list to the reply stream when a call starts and again when its result is
+recorded. A call shows when it starts, under the action's name and the
+same label as its progress (above), and runs until its result is
+recorded: it was not done when any outcome of the result failed or was
+rejected, or the result did not succeed; else proposed when the result
+waits for the owner's approval; else done. A call refused before it runs
+never starts and is never shown, and a call whose result is coaching for
+the model alone is taken off the list, since the reply never tells it and
+the model's next try shows as a step of its own. Each step keeps the
+number it started under, one past the highest on the list, so a result
+changes only the step it belongs to however many calls run beside it. The
+list reports each call's name, label and status. The reply says what they
+found.
+
+```quint
+type ShownOutcome = StepRunning | StepDone | StepProposed | StepNotDone
+type ShownStep = { at: int, name: str, label: str, ended: ShownOutcome }
+pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcome =
+  if (not(succeeded) or outcomes.some(o => o == Failed or o == Rejected)) StepNotDone
+  else if (outcomes.some(o => o == Proposed)) StepProposed
+  else StepDone
+pure def nextShownAt(shownSteps: List[ShownStep]): int = shownSteps.foldl(0, (n, x) => if (x.at >= n) x.at + 1 else n)
+pure def startShown(shownSteps: List[ShownStep], name: str, label: str): List[ShownStep] =
+  shownSteps.append({ at: nextShownAt(shownSteps), name: name, label: label, ended: StepRunning })
+pure def settleOne(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): ShownStep =
+  if (shownStep.at == shownAt and shownStep.ended == StepRunning) { ...shownStep, ended: settledAs } else shownStep
+pure def settleShown(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): List[ShownStep] =
+  shownSteps.foldl(List(), (acc, x) => acc.append(settleOne(x, shownAt, settledAs)))
+pure def withdrawShown(shownSteps: List[ShownStep], shownAt: int): List[ShownStep] = shownSteps.select(x => x.at != shownAt)
+pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }),
+  List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepDone }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }),
+  List({ at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }, { at: 2, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }))
+pure val shownStepValues = Set({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepDone })
+pure val shownAtValues = Set(-1, 0, 1, 2)
+pure val settledAsValues = Set(StepDone, StepProposed, StepNotDone)
+pure val succeededValues = Set(true, false)
+pure def lawAFailedResultIsNeverShownDone(stepOutcomes: List[StepOutcome]): bool =
+  shownOutcome(false, stepOutcomes) == StepNotDone and (stepOutcomes.some(o => o == Failed) implies shownOutcome(true, stepOutcomes) == StepNotDone)
+pure def lawASettledStepIsNeverShownRunning(succeeded: bool, stepOutcomes: List[StepOutcome]): bool = shownOutcome(succeeded, stepOutcomes) != StepRunning
+pure def lawAStartedStepRunsLastUnderANewNumber(shownSteps: List[ShownStep]): bool =
+  startShown(shownSteps, "NOTES_LIST", "Using Notes").length() == shownSteps.length() + 1
+    and startShown(shownSteps, "NOTES_LIST", "Using Notes").nth(shownSteps.length()).ended == StepRunning
+    and shownSteps.select(x => x.at == nextShownAt(shownSteps)).length() == 0
+pure def lawAResultChangesOnlyItsOwnStep(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.at != shownAt implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawASettledStepStaysSettled(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.ended != StepRunning implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int): bool =
+  withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
+```
+
 ### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
 
 A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
@@ -1632,26 +1687,33 @@ reply, and prose it already holds adds nothing. A result that marks no words
 for the owner tells the model, in its tool message, that the owner sees
 none of that tool text, so the reply says what the call did or found. What
 the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
-or reasoning marker is never shown. An open confirmation proposal or an
-interaction block (`[CHOICE]`, `[FORM]`) is the action's own copy. It and
-the emergency keypad's safety copy are delivered without model prose.
+or reasoning marker is never shown. An open confirmation proposal, a phone
+read the phone has yet to answer, or an interaction block (`[CHOICE]`,
+`[FORM]`) is the action's own copy, kept whole and never fenced. When no
+other step of the turn settled, it is the whole reply. When another did, the
+model's prose comes first and the copy after it, since that prose is the only
+report of the other steps: a request of several parts never loses its other
+parts to one that waits. The emergency keypad's safety copy is always
+delivered without model prose.
 
 ```quint
-type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse
-type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool }
+type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse | ProseThenTool
+type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool, besides: bool }
 pure def compose(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): Composition =
   if (not(tool.present)) (if (prose) ProseOnly else NoText)
-  else if (not(prose) or tool.ownCopy or tool.alone or toolHoldsProse) ToolOnly
+  else if (not(prose) or tool.alone or toolHoldsProse or (tool.ownCopy and not(tool.besides))) ToolOnly
   else if (proseHoldsTool) ProseOnly
+  else if (tool.ownCopy) ProseThenTool
   else if (tool.multiline and not(tool.card) and not(tool.fenced)) FencedToolThenProse
   else ToolThenProse
 pure val toolValues = Set(
-  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true },
-  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false })
+  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true, besides: true },
+  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false, besides: false })
 pure def lawACardIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
   tool.card implies compose(tool, prose, proseHoldsTool, toolHoldsProse) != FencedToolThenProse
 pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
@@ -1659,7 +1721,10 @@ pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsToo
 pure def lawGroundedProseIsKept(tool: ToolTextShape, proseHoldsTool: bool): bool =
   (tool.present and not(tool.ownCopy) and not(tool.alone)) implies compose(tool, true, proseHoldsTool, false) != ToolOnly
 pure def lawProposalAndSafetyCopyStandAlone(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
-  (tool.present and (tool.ownCopy or tool.alone)) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+  (tool.present and (tool.alone or (tool.ownCopy and not(tool.besides)))) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+pure def lawOwnCopyFollowsTheReportOfTheOtherSteps(tool: ToolTextShape, proseHoldsTool: bool): bool =
+  (tool.present and tool.ownCopy and tool.besides and not(tool.alone))
+    implies compose(tool, true, proseHoldsTool, false) == (if (proseHoldsTool) ProseOnly else ProseThenTool)
 pure def lawToolTextIsNeverDropped(tool: ToolTextShape, prose: bool, toolHoldsProse: bool): bool =
   tool.present implies compose(tool, prose, false, toolHoldsProse) != ProseOnly and compose(tool, prose, false, toolHoldsProse) != NoText
 ```

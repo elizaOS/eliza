@@ -171,3 +171,21 @@ pure def sometimesUnreadableAssignmentsKept(s: LocalModels): bool = not(s.assign
 pure def sometimesCandidateInstalled(s: LocalModels): bool = installed(s, "model1") and not(modelOf(s, "model1").evalsPassed)
 pure def sometimesModelUnreadable(s: LocalModels): bool = modelOf(s, "model2").install == Unreadable and installed(s, "model1")
 ```
+
+### Each change to the local models has a route of its own that sends its step, and the models are read over one more
+
+The owner's client reads the models with a GET that sends nothing, and each
+other route sends the one step it names. Assigning a slot sends either of two
+steps, and scoring the end of a spoken turn sends none, so those two routes
+are not declared here.
+
+```quint
+import endpoint.* from "../kinds/endpoint"
+pure val modelsRoute: Endpoint = { method: Get, path: "/api/local-inference/models", does: "", as: "", machine: reflected }
+pure val downloadRoute: Endpoint = { method: Post, path: "/api/local-inference/downloads", does: "startDownload", as: "", machine: reflected }
+pure val cancelDownloadRoute: Endpoint = { method: Delete, path: "/api/local-inference/downloads/{modelId}", does: "cancelDownload", as: "", machine: reflected }
+pure val repairRoute: Endpoint = { method: Post, path: "/api/local-inference/assignments/repair", does: "assignmentsRepaired", as: "", machine: reflected }
+pure val activateRoute: Endpoint = { method: Post, path: "/api/local-inference/active", does: "activateModel", as: "", machine: reflected }
+pure val deactivateRoute: Endpoint = { method: Delete, path: "/api/local-inference/active", does: "deactivateModel", as: "", machine: reflected }
+pure val uninstallRoute: Endpoint = { method: Delete, path: "/api/local-inference/installed/{modelId}", does: "uninstallModel", as: "", machine: reflected }
+```

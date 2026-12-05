@@ -150,3 +150,31 @@ pure val keepEntriesValues = Set(0, 1, 2)
 pure val eval_witness_sometimesDeduplicatedSavedTokens = (("recordChangedFrame", true, 0), ("recordUnchangedFrame", 5))
 pure val eval_witness_sometimesCompactedWindow = (("recordChangedFrame", true, 0), ("recordChangedFrame", false, 5), ("compactWindow", 1))
 ```
+
+### A pointer acts at a point or along a path of display coordinates, and scrolls one way
+
+A point is a list of display pixel coordinates, read as `[x, y]`, and a drag
+may follow a path of such points; the model does not bound their length. A point or path the model leaves out is absent,
+never the origin. A scroll goes up, down, left or right.
+
+```quint
+type MaybePoint = NoPoint | SomePoint({ given: List[int] })
+type MaybePath = NoPath | SomePath({ given: List[List[int]] })
+type ScrollDirection = Up | Down | Left | Right
+type MaybeScrollDirection = NoScrollDirection | SomeScrollDirection({ given: ScrollDirection })
+```
+
+### The capability catalog, the live state and the desktop scene are offered to the owner alone
+
+The platform's capability catalog and the live computer state, its screens,
+sessions, approvals and recent actions, are offered in the admin, automation,
+browser, files and terminal contexts. The redacted desktop scene is offered
+in the admin, automation and screen-time contexts. Each is offered to the
+owner alone.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val computerCapabilitiesProvider: Provider = { name: "computerCapabilities", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
+pure val computerStateProvider: Provider = { name: "computerState", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
+pure val sceneProvider: Provider = { name: "scene", contexts: Set(C::Admin, C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
+```
