@@ -37,7 +37,7 @@ const MAC_DEEP_LINKS: Record<PermissionId, string> = {
 }
 
 export function getMacPermissionDeepLink(id: PermissionId): string {
-  return MAC_DEEP_LINKS[id] ?? ROOT_PRIVACY
+  return Object.hasOwn(MAC_DEEP_LINKS, id) ? MAC_DEEP_LINKS[id] : ROOT_PRIVACY
 }
 
 module node {
@@ -47,9 +47,14 @@ module node {
   export function detectPlatform(): Platform {
     const p = (globalThis as { process?: { platform?: unknown } }).process?.platform
     if (p === "darwin" || p === "win32" || p === "linux") return p
+    if (typeof p === "string" && p.length > 0) return "unknown"
     if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
       const ua = navigator.userAgent
-      if (/Mac/.test(ua)) return "darwin"
+      if (/iPhone|iPad|iPod|Android/i.test(ua)) return "unknown"
+      const maxTouchPoints = (navigator as { maxTouchPoints?: unknown }).maxTouchPoints
+      if (/Mac/.test(ua)) {
+        return typeof maxTouchPoints === "number" && maxTouchPoints > 1 ? "unknown" : "darwin"
+      }
       if (/Win/.test(ua)) return "win32"
       if (/Linux/.test(ua)) return "linux"
     }
