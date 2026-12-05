@@ -890,6 +890,8 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(plainNoExtract.success, true)
         assert.equal(plainNoExtract.text, JSON.stringify({ market: { btc: { usd: 95000 } } }))
         assert.equal(htmlExtract.success, false)
+        assert.match(htmlExtract.text ?? "", /invalid_param/)
+        assert.match(htmlExtract.text ?? "", /extract requires a JSON response/)
         assert.deepStrictEqual(
           [arrayItem.success, arrayItem.text, emptySegment.success, objectName.success, objectName.text, nestedItem.success, nestedItem.text, malformedObjectPaths],
           [true, "7", false, true, "Ada", true, "7", [false, false, false, false]],
