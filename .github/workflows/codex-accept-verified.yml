@@ -11,10 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pr: '41490'
-            source: '034b7bc1d32d5baf845235b9e321755a348c3d53'
           - pr: '41491'
-            source: '7c69cd2acace2ca952f3210e3819c9a8881ffd26'
+            source: '3e637c16a90abf2b01986f697d9e4238d86802db'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
