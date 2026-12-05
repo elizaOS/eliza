@@ -1025,7 +1025,9 @@ pure def lawOrdinaryRefusalsRemainOutcomes(internal: bool): bool =
 
 ### A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole
 
-Every offered tool except `RESTORE_CONTEXT` carries a required `cue` field,
+Every offered work tool carries a required `cue` field. The terminal
+decisions `REPLY`, `IGNORE` and `NONE`, and `RESTORE_CONTEXT`, carry none.
+For work tools the field is
 first among its parameters and the same on every call, whose short
 description only points at the system prompt's cue rule, so the field adds
 little to the prompt. The rule asks the model to write in
@@ -1223,8 +1225,9 @@ the first admitted tool batch can announce its intent just before dispatch.
 A quiet request from the owner suppresses the acknowledgment. The model
 supplies its own words in the first admitted call’s `cue`. When that field
 is empty or missing, the host supplies an intent when the response has no
-accompanying text and no sibling has an invalid cue. This fallback names
-only a registered app label, a tool discovery or work in general. A refused sibling’s words
+accompanying text and no sibling has an invalid cue. This fallback describes
+the admitted action using its configured intent, a registered app label,
+tool discovery or work in general. A refused sibling’s words
 never describe the admitted call. An unavailable tool returns its lookup failure
 to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
 is the model's own word that the text only promises what it will do and claims no effect, as the v119
