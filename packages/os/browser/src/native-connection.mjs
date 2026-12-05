@@ -190,7 +190,12 @@ export class NativeConnection {
           if (state.sender.acceptAcknowledgement(frame)) return;
           const message = assembler.accept(frame);
           acknowledgeNativeChunk(frame, (ack) => this.post(state, ack));
-          if (frame.__chunk === true && message === null) return;
+          if (
+            frame.type === "chunk" &&
+            frame.index + 1 < frame.count &&
+            message === null
+          )
+            return;
           if (!message || typeof message !== "object" || Array.isArray(message))
             throw new BridgeError(
               "INVALID_REQUEST",

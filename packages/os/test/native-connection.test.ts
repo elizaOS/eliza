@@ -1,6 +1,7 @@
 // spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity"
 import { describe, expect, it } from "vitest";
 import { NativeConnection } from "../browser/src/native-connection.mjs";
+import { encodeNativeMessage } from "../browser/src/native-wire.mjs";
 import { BridgeError } from "../browser/src/protocol.mjs";
 
 function makeConnectionHarness() {
@@ -121,5 +122,61 @@ describe('native connection frame validation and lifecycle guards (spec/os/brows
     harness.connection.stop();
     expect(harness.alarmListeners.size).toBe(0);
     expect(harness.connection.current).toBeNull();
+  });
+
+  it("reassembles multi-chunk native messages produced by encodeNativeMessage without closing the transport", async () => {
+    const harness = makeConnectionHarness();
+    await harness.connection.connect();
+    harness.emitFrame({
+      type: "hello-ack",
+      nonce: "nonce-1",
+      profileId: "prof-1",
+    });
+
+    const largeCommand = {
+      type: "command",
+      id: "cmd-chunked-1",
+      command: {
+        subaction: "fill",
+        id: "1",
+        selector: "#body",
+        text: "a".repeat(50 * 1024),
+      },
+    };
+    const frames = encodeNativeMessage(largeCommand);
+    expect(frames.length).toBeGreaterThan(1);
+
+    for (const frame of frames) harness.emitFrame(frame);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(harness.getDisconnected()).toBe(0);
+    expect(harness.connection.current?.ready).toBe(true);
+    expect(harness.diagnostics).toEqual([]);
+    expect(harness.commands).toEqual([largeCommand]);
+  });
+
+  it("rejects a completed chunk transfer whose decoded JSON is null", async () => {
+    const harness = makeConnectionHarness();
+    await harness.connection.connect();
+    harness.emitFrame({
+      type: "hello-ack",
+      nonce: "nonce-1",
+      profileId: "prof-1",
+    });
+
+    harness.emitFrame({
+      type: "chunk",
+      id: "null-transfer",
+      index: 0,
+      count: 1,
+      data: btoa("null"),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(harness.commands).toEqual([]);
+    expect(harness.connection.current).toBeNull();
+    expect(harness.getDisconnected()).toBe(1);
+    expect(harness.diagnostics.at(-1)).toBeInstanceOf(BridgeError);
+    expect((harness.diagnostics.at(-1) as BridgeError).kind).toBe("INVALID_REQUEST");
   });
 });
