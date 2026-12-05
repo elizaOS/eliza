@@ -245,9 +245,9 @@ The turn client may narrate the handoff when the list grows, its last step
 is running and all preceding steps have settled. It describes the preceding
 step as completed, proposed for review or unfinished. The next step uses
 the action's wording and may name an app from that wording or from the
-registered context label. A quiet request, overlapping steps and a
-repeated snapshot stay silent. This display narration never enters the
-final answer or history.
+registered context label. A quiet request, repeated snapshot or snapshot
+with multiple running steps stays silent. Narration stays out of the
+final answer and history.
 
 ```quint
 pure def mayNarrateHandoff(quiet: bool, previousCount: int, running: List[bool]): bool =
