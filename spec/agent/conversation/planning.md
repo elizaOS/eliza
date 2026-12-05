@@ -1045,7 +1045,8 @@ for review), so a cue never describes the work as done or in progress
 people, items, places, days, times, numbers or outcome, never asks anything,
 never repeats the request, and never opens with assent after a question. For a
 multi-step request the cue states the intended approach in a few words.
-An app-open request also gets a brief acknowledgment before work. A
+An app-open request also gets a brief acknowledgment before work, and
+its `[answer]` after the tool result names the app as opening. A
 navigation the tool prepared for the renderer is described as prepared
 until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
@@ -1100,7 +1101,8 @@ Blank text is `Silent`.
 
 The model says itself what its text is. The cue rule asks it to begin
 all text it writes with one tag the person never sees: `[promise]` when the
-text only says it heard the request or will do something, or `[answer]` when the text is its complete reply, and to use only
+text only says it heard the request or will do something itself, or `[answer]` when the text is its complete reply, as its text after the tool results is even
+when it tells what a step they prepared does next, and to use only
 those two. A tag after nothing but JSON objects or
 bracketed calls counts too, and what came before it is no part of the reply
 (`{"query": "speed of light"}[answer] Light travels…` is delivered as
@@ -1176,7 +1178,9 @@ that nothing can be done, opened, sent or looked up in the turn, that the
 model answers such a question now in its own words, and that otherwise it
 tells the person plainly that it can't and writes no tool call as text. After a step was recorded, it says
 the tool results are what the turn did and that the model answers from
-them, in its own words. A turn asks this at most once before it records a
+them, in its own words, beginning with `[answer]`, since text after the
+tool results is the reply even when it tells what a step they prepared does
+next; when every step was refused, it says nothing ran instead (below). A turn asks this at most once before it records a
 step and at most once after, so a turn that recovered from a promise by
 running a tool can still be asked to report what that tool did. When the response
 after a note is again a cue or a blank with no tool call, or steps run out,
