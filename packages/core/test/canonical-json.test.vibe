@@ -1,0 +1,46 @@
+// spec/core/canonicalJson.md, "Object invisibles are omitted while array invisibles become null"
+import { assert, it } from "@effect/vitest"
+import {
+  canonicalJsonString,
+  failCanonicalJsonUnbounded,
+  type CanonicalJsonOptions,
+} from "../src/canonical-json.vibe"
+
+const omitHoles: CanonicalJsonOptions = {
+  maxDepth: 8,
+  maxNodes: 64,
+  sparseArrayHoles: "omit",
+  onUnbounded: failCanonicalJsonUnbounded,
+}
+
+const nullHoles: CanonicalJsonOptions = {
+  ...omitHoles,
+  sparseArrayHoles: "null",
+}
+
+it.effect("canonical JSON omits sparse array holes without stray commas (spec/core/canonicalJson.md, \"Object invisibles are omitted while array invisibles become null\")", effect () => {
+  const leading: unknown[] = new Array(2)
+  leading[1] = 1
+  const middle: unknown[] = new Array(3)
+  middle[0] = 1
+  middle[2] = 3
+  const trailing: unknown[] = new Array(2)
+  trailing[0] = 1
+  const onlyHoles: unknown[] = new Array(2)
+
+  assert.deepStrictEqual({
+    leading: canonicalJsonString(leading, omitHoles),
+    middle: canonicalJsonString(middle, omitHoles),
+    trailing: canonicalJsonString(trailing, omitHoles),
+    onlyHoles: canonicalJsonString(onlyHoles, omitHoles),
+    leadingNull: canonicalJsonString(leading, nullHoles),
+    middleNull: canonicalJsonString(middle, nullHoles),
+  }, {
+    leading: "[1]",
+    middle: "[1,3]",
+    trailing: "[1]",
+    onlyHoles: "[]",
+    leadingNull: "[null,1]",
+    middleNull: "[1,null,3]",
+  })
+})
