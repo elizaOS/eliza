@@ -181,7 +181,7 @@ module node {
       pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it, even when no other operation does that work: a press does only what its control does on the phone, such as opening an editor or going back; the phone decides whether it needs review."),
       reviewAsked: offered(cloud, 1).description.includes("your screen_press proposal in this turn is what puts that card before them"),
       marks: ['- button "Call" (outward)\n', '- button "Delete event" (destructive)\n'].map((line) => sent(cloud, line)),
-      screenNote: ["propose screen_press of its whole label yourself, unless it is already set as asked: never tell them to tap it or ask first", "A request to find or show a contact or message is not a question about the screen"].map((line) => sent(cloud, line)),
+      screenNote: ["call PROPOSE_DEVICE_ACTION with screen_press of its whole label yourself, unless it is already set as asked. Never tell the owner to tap it and never ask first.", "A request to find or show a contact uses contact_show"].map((line) => sent(cloud, line)),
       refusals: refusals.slice(),
     }
     const title = 'Edit the email title to be "test input"'
@@ -459,7 +459,7 @@ module node {
 
   /** @throws {never} */
   export async function oneConversation(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = [...negotiated, "camera.capture-lens.v1"]
+    const capabilities = [...negotiated, "camera.capture-lens.v1", "screen.control.v1"]
     const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
     await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
@@ -501,10 +501,10 @@ module node {
       toolCalls("", propose({ type: "maps_read_selected", target: place })), answer("Okay."))
     const guessedId = await send("Open my latest photo", undefined, toolCalls("", propose({ type: "photos_open", id: "lib:i:99:1" })), answer("Okay."))
     const library = { observation: { view: "photos", revision: 8, sensitive: false }, screen: { view: "photos", revision: 8, controls: [{ role: "button", label: "Park.jpg" }, { role: "button", label: "Camera.jpg" }], text: "Photos", truncated: false } }
-    const listedLabel = await send("Open the first photo in my library", library, toolCalls("", propose({ type: "photos_open", id: "Park.jpg" })), answer("Okay."))
+    const listedLabel = await send("Open the first photo in my library", library, toolCalls("", propose({ type: "photos_open", id: "park.jpg" })), answer("Okay."))
     const taken = await settle(client, selfie.fresh[0], { outcome: "applied", operationId: savedPhoto.operationId, result: savedPhoto })
     const cards = (seen: { readonly fresh: readonly Proposal[] }) => seen.fresh.map(({ payload, state }) => ({ operation: payload.operation, bound: payload.requestMessageId !== undefined, state }))
-    const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId]
+    const turns = [notes, maps, sensitive, photo, selfie, selfieAndSend, wrongLens, rear, reviewed, conflicting, plain, noteElsewhere, noSelection, guessedId, listedLabel]
     const everyTurn = ["Device approval outcomes can change after an earlier reply", "ordinary navigation does not need a phone approval"]
     return {
       sameTools: new Set(turns.map(({ tools }) => tools)).size,

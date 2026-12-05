@@ -1507,8 +1507,8 @@ it was already sent to the owner as progress: the reply does not repeat or
 paraphrase it, goes straight to the result, any blocker or the question the
 turn needs answered, and the cue is not evidence that any work succeeded.
 When every one of those calls was coaching the planner corrects itself, the
-note says to correct the call as the tool result says in place of going
-straight to the result. A turn that delivered no cue is told nothing about one.
+note says to correct the call as the tool result says, and that nothing
+has run yet, in place of going straight to the result. A turn that delivered no cue is told nothing about one.
 
 ```quint
 pure def cueDelivered(draft: Draft, calls: int, earlierCalls: int, streamTook: bool): bool =

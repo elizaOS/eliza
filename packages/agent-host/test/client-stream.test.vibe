@@ -645,7 +645,7 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
     },
     coached: {
       heard: ["acknowledgment:Let me find it."], stepText: ["Let me find it.", null],
-      notes: [`Note from the agent host, not the person: "Let me find it." ${sentNote}. Do not repeat or paraphrase it. Correct the call as the tool result says. The cue is not evidence that any work succeeded.`],
+      notes: [`Note from the agent host, not the person: "Let me find it." ${sentNote}. Do not repeat or paraphrase it. Correct the call as the tool result says; nothing has run yet. The cue is not evidence that any work succeeded.`],
     },
     unstreamed: { heard: [], stepText: [null], notes: [] },
     quiet: { heard: [], stepText: [null], notes: [] },

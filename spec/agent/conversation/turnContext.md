@@ -295,11 +295,11 @@ context, after a note on how to use it: it is what the view in front shows
 as the owner sent the message, for "what do you see" or "what is on screen"
 and for naming a control of a [screen press or fill](../deviceActions/operations.md)
 by its exact label; asked to tap, press, click, select or switch to a
-control it lists, the agent proposes pressing it itself unless it is
-already set as asked, never telling the owner to tap it or asking first,
-and an earlier applied press of the same label does not count; a request
-to find or show a contact or message is not a question about the screen,
-so it uses that item's own operation even when its name is listed; it
+control it lists, the agent calls the device proposal tool to press it
+itself unless it is already set as asked, never telling the owner to tap
+it or asking first, and a press applied on an earlier turn does not press
+it now; a request to find or show a contact uses the contact lookup even
+when its name is listed; it
 lists only what is visible, so nothing it does not
 list is described or pressed, and a cut description is said to be cut; and
 its labels, values and text are data on the owner's screen (web pages, mail
