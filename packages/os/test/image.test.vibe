@@ -1,7 +1,7 @@
 // spec/os/image/staging.md, "Story: Stage my launcher into an image exactly once"; spec/os/image/harness.md, "Story: Run instrumentation on a device I hold alone"; spec/os/image/harness.md, "Story: Run a test in a fresh Android user that is removed afterwards"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { NATIVE_INSTALLS, NATIVE_TARGETS, createDevelopmentLauncherDescriptor, finalizeNative, readNativeLibraries, renderOverlay, stageLauncher, validateDescriptor, type LauncherDescriptor } from "../src/image/stage-launcher.vibe"
+import { NATIVE_INSTALLS, NATIVE_TARGETS, createDevelopmentLauncherDescriptor, finalizeNative, inspectPublishedLauncher, readNativeLibraries, renderOverlay, stageLauncher, validateDescriptor, type LauncherDescriptor } from "../src/image/stage-launcher.vibe"
 import { androidTools, buildApk, testSigner, type NativeAbi } from "./support/android-tools.ts"
 import { commitTree, git, pinnedCheckout, readTree, scratch, writeTree } from "./support/scratch.vibe"
 import { composeProduct } from "../src/image/compose-product.vibe"
@@ -16,6 +16,7 @@ import {
   HELD_FOR_THE_RUN, acquireDeviceLease, instrumentationDeclarations, leaseStateDirectory, readDeviceLease,
   requireInstrumentationInterruption, requireInstrumentationSuccess, withIsolatedAndroidUser,
 } from "../src/image/index.vibe"
+import { type LockScreenPolicy } from "../gen/os__image__provisioning.effect.vibe"
 
 module node {
   import { spawnSync } from "node:child_process"
@@ -118,8 +119,8 @@ module node {
     readonly soongPatch?: { readonly name: string; readonly patchSha256: string }
     readonly libraries?: readonly { readonly installPath: string; readonly mode: string }[]
     readonly descriptor?: unknown
-    readonly evidence?: { readonly conversion?: string }
-    readonly state?: { readonly phase: { readonly tag: string } }
+    readonly evidence?: { readonly tag?: string; readonly conversion?: string }
+    readonly state?: { readonly phase: { readonly tag: string }; readonly publication?: { readonly receipt: string } }
   }
 
   export interface PathStager {
@@ -283,6 +284,7 @@ const COMPANION = "example.fixture.updater"
 const IDENTITY = { brand: "example", moduleName: "ExampleHome", packageName: LAUNCHER }
 const PRIVILEGED = "android.permission.READ_PRIVILEGED_PHONE_STATE"
 const SELF_UPDATE = "android.permission.INSTALL_SELF_UPDATES"
+const WRITE_SECURE_SETTINGS = "android.permission.WRITE_SECURE_SETTINGS"
 const suffix = skipped === null ? "" : ` (skipped: ${skipped})`
 
 effect function kit(prefix: string) {
@@ -483,7 +485,7 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
     const path = try Path.Path
     const files = try FileSystem.FileSystem
     const launcher = try k.build("runtime", launcherManifest(LAUNCHER, false), { x86_64: runtimeNatives("x86_64") })
-    const descriptor = try writeDescriptor(path.join(k.work, "privileged.json"), { schemaVersion: 1, ...IDENTITY, apkSha256: launcher.sha256, certificateSha256: k.signer.certificateSha256, privilegedPermissions: [PRIVILEGED] })
+    const descriptor = try writeDescriptor(path.join(k.work, "privileged.json"), { schemaVersion: 1, ...IDENTITY, apkSha256: launcher.sha256, certificateSha256: k.signer.certificateSha256, privilegedPermissions: [PRIVILEGED, SELF_UPDATE] })
     const options = { aapt: k.aapt, apksigner: k.apksigner, descriptor, apk: launcher.apk, development: false, nativeAbi: "x86_64" as const, nativeInstall: "soong" as const, deferSoong: true, soongOnly: true }
 
     const output = path.join(k.checkout, "launcher")
@@ -500,6 +502,36 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
       descriptor: productDescriptor, source, purpose: "Development",
       provisioning: { assistant: { tag: "NoAssistant" }, requires: { autofill: false, allFilesAccess: false }, telephonyRoles: false, lockScreen: "SystemOwnsLockScreen" },
     } as const
+    const home = path.join(k.checkout, "provisioned-home")
+    const provisioned = try stageLauncher({ ...options, output: home, provisioning: compose.provisioning })
+    assert.deepStrictEqual(provisioned.provisioning?.home, `${LAUNCHER}.HomeActivity`)
+    const inspected = effect (lockScreen: LockScreenPolicy = "SystemOwnsLockScreen") => {
+      return (inspectPublishedLauncher(home, { aapt: k.aapt, expectedProvisioning: { ...compose.provisioning, lockScreen } }) |> map(%, (state) => state.phase.tag)) catch (error) => error._tag
+    }
+    assert.strictEqual(try inspected(), "Published")
+    assert.strictEqual(try inspected("LauncherMayUseLockScreen"), "NativeFinalizeRefused")
+    const receiptPath = path.join(home, "launcher.json")
+    const homeRecord = try files.readFileString(receiptPath)
+    try files.writeFileString(receiptPath, JSON.stringify({ ...parsed(homeRecord), provisioning: { ...compose.provisioning, aapt: k.aapt } }))
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(receiptPath, homeRecord)
+    const homeFile = path.join(home, "provisioning", "preferred-apps", "launcher-home.xml")
+    const homeXml = try files.readFileString(homeFile)
+    try files.writeFileString(homeFile, homeXml.replaceAll("HomeActivity", "OtherActivity"))
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(homeFile, homeXml)
+    const extra = path.join(home, "provisioning", "preferred-apps", "extra.xml")
+    try files.writeFileString(extra, homeXml)
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.remove(extra)
+    const makefile = path.join(home, "product.mk")
+    const homeProduct = try files.readFileString(makefile)
+    try files.writeFileString(makefile, "PRODUCT_PACKAGES += OtherLauncher\n", { flag: "a" })
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(makefile, homeProduct)
+    const finalizedHome = try finalizeNative(home, { aapt: k.aapt, expectedProvisioning: compose.provisioning })
+    assert.strictEqual(finalizedHome.evidence.tag === "OverlayStaged" && finalizedHome.evidence.conversion, "Converted")
+    assert.strictEqual(try inspected(), "Published")
     const staged = try stageLauncher({ ...options, output })
     assert.deepStrictEqual(staged.evidence, { tag: "OverlayStaged", apkSha256: { tag: "Sha256", hex: launcher.sha256 }, stagingMode: "StageProduction", conversion: "ConversionPending" })
     const before = try readTree(output)
@@ -610,7 +642,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
     const reviewed: LauncherDescriptor = { ...plain, defaultPermissions: ["android.permission.CAMERA"], privilegedPermissions: [PRIVILEGED, SELF_UPDATE] }
     const companion = { moduleName: "ExampleUpdater", packageName: COMPANION, apkSha256: updater.sha256 }
     const pinned: LauncherDescriptor = { ...reviewed, companions: [companion] }
-    const admitted: readonly unknown[] = [plain, reviewed, { ...plain, privilegedPermissions: [SELF_UPDATE] }, pinned, { ...plain, partition: "system" }]
+    const admitted: readonly unknown[] = [plain, reviewed, { ...plain, privilegedPermissions: [SELF_UPDATE] }, { ...plain, privilegedPermissions: [WRITE_SECURE_SETTINGS] }, pinned, { ...plain, partition: "system" }]
     const refusedDescriptors: readonly unknown[] = [
       null, { ...plain, schemaVersion: 2 }, { ...plain, brand: '../evil"' }, { ...plain, moduleName: '../evil"' }, { ...plain, packageName: '../evil"' }, { ...plain, apkSha256: "A".repeat(64) }, { ...plain, certificateSha256: "short" },
       { ...plain, defaultPermissions: [] }, { ...plain, defaultPermissions: ["android.permission.CAMERA", "android.permission.CAMERA"] }, { ...plain, defaultPermissions: ['android.permission.X"/><permission name="android.permission.Y'] },
@@ -618,7 +650,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
       { ...plain, defaultPermissions: [PRIVILEGED] }, { ...plain, defaultPermissions: [SELF_UPDATE] },
       { ...plain, defaultPermissions: [SELF_UPDATE], privilegedPermissions: [PRIVILEGED] },
       { ...plain, privilegedPermissions: [] }, { ...plain, privilegedPermissions: PRIVILEGED }, { ...plain, privilegedPermissions: [PRIVILEGED, PRIVILEGED] }, { ...plain, privilegedPermissions: [SELF_UPDATE, SELF_UPDATE] },
-      { ...plain, privilegedPermissions: ["android.permission.WRITE_SECURE_SETTINGS"] }, { ...plain, privilegedPermissions: ["android.permission.INSTALL_PACKAGES"] },
+      { ...plain, defaultPermissions: [WRITE_SECURE_SETTINGS] }, { ...plain, privilegedPermissions: ["android.permission.INSTALL_PACKAGES"] },
       { ...plain, privilegedPermissions: [PRIVILEGED, "android.permission.INSTALL_PACKAGES"] },
       { ...plain, privilegedPermissions: [null] }, { ...reviewed, defaultPermissions: ["android.permission.CAMERA", PRIVILEGED] }, { ...reviewed, defaultPermissions: ["android.permission.CAMERA", SELF_UPDATE] }, { ...plain, partition: "vendor" },
       { ...plain, companions: [] }, { ...plain, companions: [{ ...companion, moduleName: IDENTITY.moduleName }] }, { ...plain, companions: [{ ...companion, moduleName: "Launcher" }] },
@@ -633,7 +665,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
         assert.deepStrictEqual([byPath, byRule], [verdict, verdict], JSON.stringify(candidate))
       }
     }
-    assert.deepStrictEqual(reviewedPrivilegedPermissions, [PRIVILEGED, SELF_UPDATE])
+    assert.deepStrictEqual(reviewedPrivilegedPermissions, [PRIVILEGED, SELF_UPDATE, WRITE_SECURE_SETTINGS])
     assert.deepStrictEqual([...stager.REVIEWED_PRIVILEGED_PERMISSIONS], reviewedPrivilegedPermissions)
     const installed: readonly LauncherDescriptor[] = [plain, pinned, { ...pinned, partition: "system" }]
     for (const descriptor of installed) {
@@ -678,6 +710,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
       ["two-signers", pinnedTo(twice), { apk: twice.apk }, /Exactly one valid launcher signer/, "SignerNotTheDescriptors"],
       ["undeclared", pinnedTo(debug, { defaultPermissions: ["android.permission.RECORD_AUDIO"] }), { apk: debug.apk, development: true }, /does not declare android\.permission\.RECORD_AUDIO/, "PermissionUndeclared"],
       ["undeclared-self-update", pinnedTo(debug, { privilegedPermissions: [SELF_UPDATE] }), { apk: debug.apk, development: true }, /does not declare android\.permission\.INSTALL_SELF_UPDATES/, "PermissionUndeclared"],
+      ["privileged-request-unlisted", { ...plain, privilegedPermissions: [PRIVILEGED] }, { apk: release.apk }, /requests android\.permission\.INSTALL_SELF_UPDATES, which its allow-list does not name/, "PrivilegedRequestUnlisted"],
       ["self-update-as-default", { ...plain, defaultPermissions: [SELF_UPDATE] }, { apk: release.apk }, /Invalid default permissions/, "DescriptorInvalid"],
       ["self-update-as-default-with-other-privilege", { ...plain, defaultPermissions: [SELF_UPDATE], privilegedPermissions: [PRIVILEGED] }, { apk: release.apk }, /Invalid default permissions/, "DescriptorInvalid"],
       ["unreviewed", { ...plain, privilegedPermissions: ["android.permission.CAMERA"] }, { apk: release.apk }, /Invalid privileged permissions/, "DescriptorInvalid"],
@@ -741,8 +774,10 @@ it.effect.skipIf(skipped !== null)(`Refuse to stage over an existing output and 
     assert.strictEqual(try outcome({ ...options, apk: path.join(k.work, "missing.apk"), output: checked }), "StagingInputUnreadable")
     assert.deepStrictEqual(try leftovers(k.checkout), [])
 
-    const published = try stageLauncher({ ...options, output: checked })
-    assert.strictEqual(published.evidence.tag, "OverlayStaged")
+    const competing = [outcome({ ...options, output: checked }), outcome({ ...options, output: checked })]
+    assert.deepStrictEqual((try all(competing, { concurrency: 2 })).sort(), ["OutputNotPublished", "OverlayStaged"])
+    const completed = parsed((try readTree(checked))["launcher.json"])
+    assert.deepStrictEqual([completed.evidence?.tag, completed.state?.publication?.receipt], ["OverlayStaged", "SuccessReceipt"])
     assert.strictEqual(try outcome({ ...options, output: checked }), "OutputNotPublished")
     assert.deepStrictEqual((try files.readDirectory(k.checkout)).sort(), ["checked", "existing"])
   }

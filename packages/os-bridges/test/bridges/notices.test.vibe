@@ -90,7 +90,7 @@ import { phone, plugin } from android
 const SCOPE = "a".repeat(64)
 
 function signedIn(userId: string, version: number): DeviceCredential {
-  return { ...signedOut, generation: version, lastVersion: version, custody: { tag: "Active", version, credentialId: `c${version}`, account: { userId, organizationId: "org-1" }, keyExpiresAt: 100 } }
+  return { ...signedOut, generation: version, lastVersion: version, custody: { tag: "Active", version, credentialId: `c${version}`, account: { userId, organizationId: "org-1" }, keyExpiresAt: 100, ownerGeneration: version } }
 }
 
 function routeFor(owner: NoticeOwnerIdentity | null, versionId: string): WorkflowNoticeRoute {

@@ -45,6 +45,7 @@ export interface Step {
 interface ModelLookup {
   transitions: Map<string, Model["transitions"][number]>;
   evals: Map<string, Model["evals"][number]>;
+  evalsByName: Map<string, Model["evals"][number]>;
   refusalEvals: Map<string, Model["evals"][number]>;
   laws: Map<string, Model["laws"][number]>;
 }
@@ -54,14 +55,16 @@ function lookupFor(model: Model): ModelLookup {
   if (!found) {
     const transitions = new Map(model.transitions.map((t) => [t.name, t]));
     const evals = new Map<string, Model["evals"][number]>();
+    const evalsByName = new Map<string, Model["evals"][number]>();
     const refusalEvals = new Map<string, Model["evals"][number]>();
     for (const v of model.evals) {
       evals.set(`eval_${v.name}`, v);
       evals.set(positiveGuardEvaluation(v.name), v);
+      evalsByName.set(v.name, v);
       refusalEvals.set(refusalEvaluation(v.name), v);
     }
     const laws = new Map(model.laws.map((l) => [l.name, l]));
-    modelLookups.set(model, found = { transitions, evals, refusalEvals, laws });
+    modelLookups.set(model, found = { transitions, evals, evalsByName, refusalEvals, laws });
   }
   return found;
 }
@@ -106,8 +109,17 @@ function readTrace(itf: string, model: Model, witness: boolean, refusal: boolean
 
 /** Make the generated code's opaque functions answer as the trace's tables do (`opaque` in gen/typescript.ts); returns the domain. */
 function standIn(domain: any, trace: Step[]) {
-  for (const [name, { rows, otherwise }] of Object.entries(trace[0]?.tables ?? {}))
-    domain.opaque[name] = (...args: unknown[]) => { const row = rows.find(([k]) => isDeepStrictEqual(k, args)); return row ? row[1] : otherwise; };
+  const tables = trace[0]?.tables;
+  if (!tables) return domain;
+  for (const [name, { rows, otherwise }] of Object.entries(tables)) {
+    if (rows.length > 0 && rows.every(([k]) => k.length === 1 && (k[0] === null || typeof k[0] !== "object"))) {
+      const lookup = new Map<unknown, unknown>();
+      for (const [k, v] of rows) if (!lookup.has(k[0])) lookup.set(k[0], v);
+      domain.opaque[name] = (arg: unknown) => (lookup.has(arg) ? lookup.get(arg) : otherwise);
+    } else {
+      domain.opaque[name] = (...args: unknown[]) => { const row = rows.find(([k]) => isDeepStrictEqual(k, args)); return row ? row[1] : otherwise; };
+    }
+  }
   return domain;
 }
 
@@ -253,7 +265,7 @@ const SEARCHED = `${WITNESS_SAMPLES} traces of ${STEPS} events and longer ones u
 export function replay(domain: any, trace: Step[], model?: Model) {
   const differ = (what: string) => new Error(`TypeScript and Quint disagree ${what}`);
   const canon = (type: any, value: unknown) => (model ? model.canon(type, value) : value);
-  const evalsByName = model ? new Map(model.evals.map((v) => [v.name, v])) : undefined;
+  const evalsByName = model ? lookupFor(model).evalsByName : undefined;
   standIn(domain, trace);
   let s = domain.initial;
   let before = s;
@@ -446,10 +458,12 @@ async function inTurn<T>(go: (waited: boolean) => Promise<T>): Promise<T> {
  * rule at the line it is on now, so prose that moves the rules simulates nothing again. Only a simulator that could
  * not run is tried again.
  */
-export function simulation(memory: Memory, spec: Spec, specs: Spec[], model: Model, domain: any, seed: number): Promise<Simulation> {
+export function simulation(memory: Memory, spec: Spec, specs: Spec[], model: Model, domainOrLoad: any, seed: number): Promise<Simulation> {
   const citation = (rule: Rule) => `"${rule.key}" (${spec.file}:\0${rule.key}\0)`;
+  const ruleByDef = new Map<string, Rule>();
+  for (const r of spec.rules) for (const d of r.defs) if (!ruleByDef.has(d)) ruleByDef.set(d, r);
   const cite = (def: string) => {
-    const rule = spec.rules.find((r) => r.defs.includes(def));
+    const rule = ruleByDef.get(def);
     return rule ? citation(rule) : def;
   };
   const simulationSteps = STEPS + Math.max(0, ...model.within.values());
@@ -472,6 +486,7 @@ export function simulation(memory: Memory, spec: Spec, specs: Spec[], model: Mod
     profile: String([SAMPLES, WITNESS_SAMPLES, WITNESS_PREFLIGHT_SAMPLES, COMPARED_SAMPLES, REPLAYED, LASSO_TRACES, simulationSteps, ...DEPTHS, seed]),
   };
   return remembered<Simulation>(memory, entry(memory.root, "simulate", spec.name, key), async (memory) => {
+    const domain = typeof domainOrLoad === "function" ? await domainOrLoad() : domainOrLoad;
     const mainInput = await project();
     const harness: Harness = mainInput ? { memory, model, files: { ...files, [modelFile]: mainInput }, reproduceIn } : { memory, model, files };
     const guided = model.witness && { memory, model, files: harnessFiles(spec, specs, model, model.witness), main: witnessFile(model.name) } satisfies Harness;

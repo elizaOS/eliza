@@ -1,0 +1,11 @@
+// spec/telegram/account.md, "Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble"
+import { declassifyToTelegramPasswordCheck, declassifyToTelegramSignIn, type SecretCode, type SecretPassword } from "../../gen/telegram__account.effect.vibe"
+import type { SignInAnswer, TelegramUserApi } from "./api.vibe"
+
+export function signInWithCode(api: TelegramUserApi, code: SecretCode, signal: AbortSignal): Promise<SignInAnswer> {
+  return api.signIn(declassifyToTelegramSignIn(code), signal)
+}
+
+export function checkCloudPassword(api: TelegramUserApi, password: SecretPassword, signal: AbortSignal): Promise<SignInAnswer> {
+  return api.checkPassword(declassifyToTelegramPasswordCheck(password), signal)
+}

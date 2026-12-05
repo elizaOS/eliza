@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseSpec, readSpecs, specName, type Spec } from "../../parse.ts";
 import { dependencies } from "../../review.ts";
 import { codeDirs, danglingCitations, filesUnder } from "../../util.ts";
+import { specDirOf } from "./graph.ts";
 import { edits, itemsOf, nodeId, nodesOfOutline, outlineOf, SIGN } from "./markdown.ts";
 
 // --- identity: which node of the baseline a node of the current specs is -----------------------------
@@ -74,6 +75,7 @@ const specsOf = (root: string, texts: Record<string, string>): Spec[] => {
 
 /** What changed between the specs as the agent last synced them and as they are now, with what each change asks for. */
 export function manifestOf(root: string, baseline: Record<string, string>, current: Record<string, string>, ids: Ids): Manifest {
+  const specDir = specDirOf(root);
   const before = Object.entries(baseline).flatMap(([f, t]) => nodesOf(f, t));
   const after = Object.entries(current).flatMap(([f, t]) => nodesOf(f, t));
   const was = new Map(before.map((n) => [n.id, n]));
@@ -82,7 +84,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
   const add = (c: Omit<Change, "todo">, todo: string[]) => changes.push({ ...c, todo });
 
   for (const f of Object.keys(current)) if (!(f in baseline)) add({ action: "added", kind: "spec", spec: f, key: f, what: [] }, ["A new spec: its stories and rules are listed below"]);
-  for (const f of Object.keys(baseline)) if (!(f in current)) add({ action: "deleted", kind: "spec", spec: f, key: f, what: [] }, ["The spec and proof file are gone: review its removal and code in src/ and tests that import gen/" + specName(f) + ".ts or cite it"]);
+  for (const f of Object.keys(baseline)) if (!(f in current)) add({ action: "deleted", kind: "spec", spec: f, key: f, what: [] }, ["The spec and proof file are gone: review its removal and code in src/ and tests that import gen/" + specName(f, specDir) + ".ts or cite it"]);
   for (const [file, text] of Object.entries(current)) if (file in baseline && text !== baseline[file]) {
     const was = outlineOf(file, baseline[file]);
     const now = outlineOf(file, text);
@@ -157,7 +159,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
     for (const s of specs) if (s.imports.includes(spec.name)) visit(s, `imports ${spec.name}`);
   };
   for (const s of specs) if (edited.includes(s.file)) visit(s, "edited");
-  const modules = new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map((f) => specName(f))));
+  const modules = new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map((f) => specName(f, specDir))));
   const code = codeDirs(root).flatMap((dir) => [`${dir}src`, `${dir}test`]).flatMap((dir) => filesUnder(root, dir))
     .filter((f) => {
       if (!/\.(?:[cm]?tsx?|vibe)$/.test(f)) return false;

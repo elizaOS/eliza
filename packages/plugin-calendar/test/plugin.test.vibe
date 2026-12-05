@@ -812,6 +812,8 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, ["2030-03-08T16:00:00.000Z", "2030-03-09T01:00:00.000Z"], ["2030-03-07T08:00:00.000Z", "2030-03-07T09:00:00.000Z"], "CALENDAR_WALL_TIME_UNRESOLVED", "CALENDAR_TIME_INVALID",
       ["2030-03-11T00:00:00.000Z", "2030-03-12T00:00:00.000Z"], ["2030-03-06T00:00:00.000Z", "2030-03-06T01:00:00.000Z"], ["2030-03-06T20:00:00.000Z", "2030-03-06T21:00:00.000Z"], ["2030-03-06T15:00:00.000Z", "2030-03-06T16:00:00.000Z"], "CALENDAR_WALL_TIME_ZONE_UNSAID", "CALENDAR_WALL_TIME_ZONE_UNSAID"])
   assert.deepStrictEqual([titleZoneUnsaid.success, at(titleZoneUnsaid.data, "code")], [false, "CALENDAR_WALL_TIME_ZONE_UNSAID"])
+  assert.deepStrictEqual([tokyo.text?.replace(/\s/gu, " ").startsWith("Created Tokyo sync, Mar 6, 2030, 9:00 AM."), at(tokyo.data, "event", "timezone")], [true, "Asia/Tokyo"])
+  assert.strictEqual(easternShort.text?.replace(/\s/gu, " ").startsWith("Created ET sync, Mar 6, 2030, 3:00 PM."), true)
   const undeclared = (id: string, text: string, parameters: Record<string, unknown>) => runCalendarAction(host, { ...ask, id, text }, { reviewBeforeCreate: false, ...parameters })
   const silentMisread = try undeclared("slot-4p", taco, { subaction: "create_event", title: "Taco Night lab check", startAt: "2030-03-02T22:10", endAt: "2030-03-02T22:30" })
   const silentAfternoon = try undeclared("slot-4q", "Block an hour for the lab tomorrow afternoon", { subaction: "create_event", title: "Lab block, again", startAt: "2030-03-02T17:00", endAt: "2030-03-02T18:00" })
@@ -1109,6 +1111,8 @@ it.effect(`Put an event on my phone's own calendar through the phone's review (s
   const noPhone = try runCalendarAction(host, { ...ask, id: "phone-2" }, { ...lunch, phoneCalendar: true })
   const unasked = try runCalendarAction(host, { ...ask, id: "phone-3", text: "Add lunch with Ana Saturday at noon", phoneCalendar: true }, { ...lunch, startAt: "2030-03-09T12:00" })
   assert.deepStrictEqual([noPhone.success, at(noPhone.data, "event", "startAt"), unasked.success, try lunches()], [true, "2030-03-08T20:00:00.000Z", true, 2])
+  const formed = try runCalendarAction(host, { ...ask, id: "phone-4", text: "Add lunch with Ana Sunday at noon", calendarDraft: true }, { ...lunch, startAt: "2030-03-10T12:00" })
+  assert.deepStrictEqual([formed.success, at(formed.data, "code"), formed.effectReceipts?.length ?? 0, try lunches()], [false, "CALENDAR_PHONE_FORM", 0, 2])
 })
 
 it.effect(`Attendees hear of a change only when the owner asked and the calendar can tell them (spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {

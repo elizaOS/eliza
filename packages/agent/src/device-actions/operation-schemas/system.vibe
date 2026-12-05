@@ -1,0 +1,79 @@
+// spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"
+import {
+  systemTextPercentLeast, systemTextPercentMost, systemTextSizeAsk, systemVolumeAsk, systemVolumePercentMost, systemVolumeReadback,
+} from "../../../gen/agent__deviceActions__operations.effect.vibe"
+import type { Evidence, FamilySchemas, OperationSchema } from "./family.vibe"
+
+const applied: Evidence = { shows: "ReportsApplied", nothingSubmitted: false }
+const percent = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
+const oneLine = (value: string) => value.isWellFormed() && value.trim() !== "" && !/[\p{Cc}\u2028\u2029‪-‮⁦-⁩]/u.test(value)
+
+export const systemVolumeStreams = ["media", "ring", "alarm"] as const
+export const systemVolumeSteps = ["max", "up", "down", "mute", "unmute"] as const
+export const systemThemes = ["light", "dark", "system"] as const
+export const systemTextSteps = ["larger", "smaller"] as const
+
+const VolumeStream = Schema.Literals(systemVolumeStreams)
+const Theme = Schema.Literals(systemThemes)
+const VolumePercent = percent(0, systemVolumePercentMost)
+const TextPercent = percent(systemTextPercentLeast, systemTextPercentMost)
+
+const SystemVolume = Schema.Struct({
+  type: Schema.Literal("system_volume"), stream: VolumeStream,
+  change: Schema.optionalKey(Schema.Literals(systemVolumeSteps)), percent: Schema.optionalKey(VolumePercent),
+}).check(Schema.makeFilter(({ change, percent: level }) => systemVolumeAsk(change !== undefined, level !== undefined, level ?? 0)))
+const SystemAppearance = Schema.Struct({ type: Schema.Literal("system_appearance"), theme: Theme })
+const SystemTextSize = Schema.Struct({
+  type: Schema.Literal("system_text_size"),
+  change: Schema.optionalKey(Schema.Literals(systemTextSteps)), percent: Schema.optionalKey(TextPercent),
+}).check(Schema.makeFilter(({ change, percent: size }) => systemTextSizeAsk(change !== undefined, size !== undefined, size ?? systemTextPercentLeast)))
+
+const SystemVolumeResult = Schema.Struct({ kind: Schema.Literal("system_volume"), stream: VolumeStream, percent: VolumePercent, muted: Schema.Boolean })
+const SystemAppearanceResult = Schema.Struct({ kind: Schema.Literal("system_appearance"), theme: Theme })
+const SystemTextSizeResult = Schema.Struct({ kind: Schema.Literal("system_text_size"), percent: TextPercent })
+
+export type SystemVolumeResult = typeof SystemVolumeResult.Type
+export type SystemAppearanceResult = typeof SystemAppearanceResult.Type
+export type SystemTextSizeResult = typeof SystemTextSizeResult.Type
+
+export const systemOperations = {
+  system_volume: {
+    operation: SystemVolume, result: SystemVolumeResult,
+    classify: () => ({ opType: "SystemVolume", versionTwo: false }),
+    evidence: (result, operation) => result.stream === operation.stream && systemVolumeReadback(result.percent) ? applied : undefined,
+  } satisfies OperationSchema<typeof SystemVolume.Type, SystemVolumeResult>,
+  system_appearance: {
+    operation: SystemAppearance, result: SystemAppearanceResult,
+    classify: () => ({ opType: "SystemAppearance", versionTwo: false }),
+    evidence: (result, operation) => result.theme === operation.theme ? applied : undefined,
+  } satisfies OperationSchema<typeof SystemAppearance.Type, SystemAppearanceResult>,
+  system_text_size: {
+    operation: SystemTextSize, result: SystemTextSizeResult,
+    classify: () => ({ opType: "SystemTextSize", versionTwo: false }),
+    evidence: () => applied,
+  } satisfies OperationSchema<typeof SystemTextSize.Type, SystemTextSizeResult>,
+} satisfies FamilySchemas
+
+export const PhoneStatus = Schema.Struct({
+  battery: Schema.optionalKey(Schema.Struct({ percent: percent(0, 100), charging: Schema.optionalKey(Schema.Boolean), powerSave: Schema.optionalKey(Schema.Boolean) })),
+  volumes: Schema.optionalKey(Schema.Array(Schema.Struct({ stream: VolumeStream, percent: VolumePercent })).check(
+    Schema.isMaxLength(systemVolumeStreams.length), Schema.makeFilter((volumes) => new Set(volumes.map(({ stream }) => stream)).size === volumes.length),
+  )),
+  appearance: Schema.optionalKey(Theme),
+  textSize: Schema.optionalKey(TextPercent),
+  account: Schema.optionalKey(Schema.Union([
+    Schema.Struct({ signedIn: Schema.Literal(false) }),
+    Schema.Struct({ signedIn: Schema.Literal(true), contact: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(320), Schema.makeFilter(oneLine))) }),
+  ])),
+})
+export type PhoneStatus = typeof PhoneStatus.Type
+
+export const phoneStatusKey = "phoneStatus"
+
+const decodeStatus = Schema.decodeUnknownOption(PhoneStatus, { onExcessProperty: "error" })
+
+export function readPhoneStatus(metadata: unknown): PhoneStatus | undefined {
+  if (typeof metadata !== "object" || metadata === null) return undefined
+  const carried: unknown = Object.getOwnPropertyDescriptor(metadata, phoneStatusKey)?.value
+  return carried === undefined ? undefined : Option.getOrUndefined(decodeStatus(carried))
+}

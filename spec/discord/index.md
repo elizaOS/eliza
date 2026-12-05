@@ -68,6 +68,19 @@ pure def sometimesDiscordIngested(s: DiscordSession): bool = s.accepted > 0
 pure val eval_witness_sometimesDiscordIngested = (("connectDiscord", DiscordGateway, "discord-1"), ("admitDiscord", DiscordGateway, sampleDiscordInbound, sampleDiscordPolicy))
 ```
 
+### The bot token leaves only to Discord's gateway login
+
+`DISCORD_API_TOKEN` is a secret setting the plugin owns. The runtime never
+reads it as text; the connector takes it in through `SecretDiscordToken` and
+lets it out only to the gateway login, through `declassifyToDiscordLogin`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretDiscordToken = str
+pure val discordApiToken: Setting = { key: "DISCORD_API_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToDiscordLogin(t: SecretDiscordToken): str = t
+```
+
 ## Story: Keep Discord replies useful as the conversation moves on
 
 > As a Discord participant, I want chat batching to preserve message order and media, and stale responses to follow the channel policy.

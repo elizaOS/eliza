@@ -12,7 +12,7 @@ import tseslint from "typescript-eslint"
 import vibelang from "vibelang/eslint"
 import { designSystem } from "./vibestack/design/eslint.ts"
 import { parseTokens } from "./vibestack/design/tokens.ts"
-import { withWorkspaceBarrels } from "./vibestack/eslint.ts"
+import { machineRules, withWorkspaceBarrels } from "./vibestack/eslint.ts"
 
 const stack = 'AGENTS.md, "The stack"'
 const monorepo = 'CONTRIBUTING.md, "The monorepo"'
@@ -32,7 +32,7 @@ const tsx = ["packages/ui/**/*.{ts,tsx}", "packages/cloud-worker/src/pages/**/*.
 const design = "packages/design-system"
 const writing = 'AGENTS.md, "Writing code"'
 const citation = 'spec\\/\\S+\\.md, "(?:[^"\\\\]|\\\\["\\\\]|"(?=[^\\s"\';),`])[^"]*")+"'
-const suppressible = String.raw`(?!code\/|barrel\/|no-console\b)[\w@/-]+`
+const suppressible = String.raw`(?!code\/|barrel\/|machine\/|no-console\b)[\w@/-]+`
 const cited = new RegExp(String.raw`^\s*${citation}(?:; ${citation})*\s*$`)
 const suppression = new RegExp(String.raw`^ eslint-disable(?:-next-line|-line)? ${suppressible}(?:, ${suppressible})* -- \S`)
 const configs = [suppression, /^ eslint-enable\b/]
@@ -49,7 +49,7 @@ const guarded = (parser) => ({
   parseForESLint: (text, options) => {
     const parsed = parser.parseForESLint(text, options)
     const loose = parsed.ast.comments.find((comment) => inline.test(comment.value) && !configs.some((form) => form.test(comment.value)))
-    if (loose) throw Object.assign(new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/* or no-console, and "eslint-enable" (${writing}).`), { lineNumber: loose.loc.start.line, column: loose.loc.start.column + 1 })
+    if (loose) throw Object.assign(new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/*, machine/* or no-console, and "eslint-enable" (${writing}).`), { lineNumber: loose.loc.start.line, column: loose.loc.start.column + 1 })
     return parsed
   },
 })
@@ -99,8 +99,116 @@ const countedConsole = {
     return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, node, found, "logged") } }
   },
 }
-const code = { rules: { comments, effects, console: countedConsole } }
+const sealed = 'spec/core/settings.md, "A key declared secret never reads as text"'
+const credentialSuffixes = ["API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY", "_ACCESS_KEY", "_PASSWORD", "_PRIVATE_KEY", "_PAT", "_MNEMONIC", "_SEED_PHRASE"]
+const credentialNames = new Set(["API_TOKEN", "BOT_TOKEN", "DATABASE_URL", "POSTGRES_URL", "ENCRYPTION_KEY"])
+const credential = (key) => typeof key === "string" && /^[A-Z][A-Z0-9_]*$/.test(key) && (credentialNames.has(key) || credentialSuffixes.some((suffix) => key.endsWith(suffix)))
+const settingReader = /^(?:getSetting|get\w*Setting|resolveSetting|readEnv|rawEnv|getStr)$/
+const secretSettings = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const found = []
+    return {
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || !settingReader.test(callee.name)) return
+        for (const argument of node.arguments) if (argument.type === "Literal" && credential(argument.value)) found.push({ node: argument, message: `${argument.value} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+      },
+      "Program:exit": (node) => excess(context, node, found, "credential read"),
+    }
+  },
+}
+const lowerings = { Action: "defineAction", Provider: "defineProvider", Evaluator: "defineEvaluator", RegisteredEvaluator: "defineEvaluator" }
+const instanceOf = { defineAction: "an action", defineProvider: "a provider", defineEvaluator: "an evaluator" }
+const kindOf = (type, names) => {
+  if (type?.type !== "TSTypeReference") return undefined
+  const name = type.typeName?.type === "Identifier" ? names.get(type.typeName.name) : type.typeName?.type === "TSQualifiedName" && Object.hasOwn(lowerings, type.typeName.right.name) ? type.typeName.right.name : undefined
+  return name !== undefined && (name !== "Action" || !type.typeArguments) ? name : undefined
+}
+const kindsOf = (type, names) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation, names)
+  : type?.type === "TSArrayType" ? kindOf(type.elementType, names)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0], names)
+  : undefined
+const enclosing = (node) => {
+  let at = node.parent
+  while (at && !/Function/.test(at.type)) at = at.parent
+  return at
+}
+const asserted = ["TSAsExpression", "TSSatisfiesExpression", "TSTypeAssertion", "TSNonNullExpression"]
+const typedAs = (node) => {
+  const types = []
+  let at = node
+  while (asserted.includes(at.parent?.type) && at.parent.expression === at) {
+    at = at.parent
+    types.push(at.typeAnnotation)
+  }
+  const { parent } = at
+  if (parent?.type === "VariableDeclarator" && parent.init === at) types.push(parent.id.typeAnnotation?.typeAnnotation)
+  else if (parent?.type === "ReturnStatement") types.push(enclosing(parent)?.returnType?.typeAnnotation)
+  else if (parent?.type === "ArrowFunctionExpression" && parent.body === at) types.push(parent.returnType?.typeAnnotation)
+  return types
+}
+const keyed = (node, name) => node.properties.some((p) => p.type === "Property" && !p.computed && (p.key.type === "Identifier" ? p.key.name : p.key.value) === name)
+const bindingOf = (scope, name) => {
+  for (let at = scope; at; at = at.upper) {
+    const found = at.set.get(name)
+    if (found) return found
+  }
+  return undefined
+}
+const fromGen = (scope, name) => {
+  const def = bindingOf(scope, name)?.defs[0]
+  return def?.type === "ImportBinding" && def.node.type === "ImportSpecifier" && /(?:^|\/)gen\/[^/]+$/.test(def.parent.source.value)
+}
+const kinds = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const objects = []
+    const calls = []
+    const names = new Map(Object.keys(lowerings).map((kind) => [kind, kind]))
+    const kindIn = (node) => typedAs(node).map((type) => kindOf(type, names)).find((kind) => kind !== undefined)
+      ?? (node.parent?.type === "ArrayExpression" ? typedAs(node.parent).map((type) => kindsOf(type, names)).find((kind) => kind !== undefined) : undefined)
+      ?? (keyed(node, "handler") && keyed(node, "validate") ? "Action" : undefined)
+    return {
+      ImportSpecifier: (node) => {
+        const imported = node.imported.name ?? node.imported.value
+        if (Object.hasOwn(lowerings, imported)) names.set(node.local.name, imported)
+      },
+      ObjectExpression: (node) => objects.push(node),
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type === "Identifier" && Object.hasOwn(instanceOf, callee.name)) calls.push({ node, name: callee.name, scope: context.sourceCode.getScope(node) })
+      },
+      "Program:exit": (node) => {
+        const found = [
+          ...objects.flatMap((object) => {
+            const kind = kindIn(object)
+            return kind === undefined ? [] : [{ node: object, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` }]
+          }),
+          ...calls.filter(({ node: call, scope }) => call.arguments[0]?.type !== "Identifier" || !fromGen(scope, call.arguments[0].name)).map(({ node: call, name }) => ({ node: call.arguments[0] ?? call, message: `${name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })),
+        ]
+        excess(context, node, found, "hand-built kind")
+      },
+    }
+  },
+}
+const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
+const handBuilt = {
+  "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
+  "packages/plugin-assistant/src/brief.vibe": 1,
+  "packages/plugin-assistant/src/goals.vibe": 1,
+  "packages/plugin-assistant/src/reminders.vibe": 1,
+  "packages/plugin-assistant/src/routines.vibe": 1,
+  "packages/plugin-assistant/src/todos.vibe": 1,
+  "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+  "packages/plugin-inbox/src/agent/compose.vibe": 1,
+  "packages/plugin-maps/src/plugin.vibe": 11,
+  "packages/plugin-mcp/src/index.vibe": 1,
+  "packages/plugin-notes/src/agent.vibe": 1,
+  "packages/plugin-workflows/src/agent.vibe": 1,
+}
 const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
@@ -125,6 +233,7 @@ const scheduled = {
   "packages/core/src/utils/retry.vibe": 1,
 }
 const consoleCounts = { "packages/core/src/logger.vibe": 3 }
+const credentialReads = { "packages/core/test/core.test.vibe": 2 }
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }
@@ -133,8 +242,8 @@ const coreUnused = { ...unused, ignoreRestSiblings: true }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 
 export default withWorkspaceBarrels(defineConfig(
-  // Generated or disposable, .claude/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  // Generated or disposable, .claude/worktrees, .muse/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -268,9 +377,133 @@ export default withWorkspaceBarrels(defineConfig(
   },
   { files: own, ignores: ["**/*.{vibe,vibex}"], languageOptions: { parser: guarded(tseslint.parser) } },
   { files: ["{apps,packages}/**/*.{vibe,vibex}"], languageOptions: { parser: guarded(vibelang) } },
-  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }] } },
+  // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
+  machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
+  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
+  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  {
+    files: own,
+    ignores: ["**/test/**", "packages/core/src/kinds/service.vibe"],
+    plugins: {
+      service: {
+        rules: {
+          lookups: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const lookup = /^get(?:Service(?:LoadPromise|sByType)?|TypedService|AllServices)$/
+              const report = (node) => found.push({ node, message: "Reach another package's service with serviceOf or loadService of @elizaos/core, by the key its spec declares (spec/kinds/service.md)." })
+              return {
+                MemberExpression: (node) => {
+                  const name = node.computed ? node.property.type === "Literal" && node.property.value : node.property.name
+                  const outer = node.parent.type === "ChainExpression" ? node.parent.parent : node.parent
+                  if (typeof name === "string" && lookup.test(name) && !(outer.type === "UnaryExpression" && outer.operator === "typeof")) report(node)
+                },
+                "ObjectPattern > Property": (node) => {
+                  if (!node.computed && node.key.type === "Identifier" && lookup.test(node.key.name)) report(node)
+                },
+                "Program:exit": (node) => excess(context, node, found, "service lookup"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: {
+      "service/lookups": ["error", {
+        left: {
+          "packages/agent-host/src/approvals/module.vibe": 1,
+          "packages/agent-host/src/approvals/queue.vibe": 1,
+          "packages/agent-host/src/conversation/message-service.vibe": 1,
+          "packages/agent-host/src/host/process.vibe": 1,
+          "packages/agent-host/src/notifications/routes.vibe": 1,
+          "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
+          "packages/agent-host/src/views/show-action.vibe": 2,
+          "packages/agent-host/src/voice/live-asr.vibe": 1,
+          "packages/core/src/capabilities/router.vibe": 1,
+          "packages/core/src/connectors/account-manager.vibe": 2,
+          "packages/core/src/identity-clusters.vibe": 2,
+          "packages/core/src/messaging/interaction-host.vibe": 1,
+          "packages/core/src/roles.vibe": 2,
+          "packages/core/src/runtime.vibe": 4,
+          "packages/core/src/runtime/agent-settings.vibe": 1,
+          "packages/core/src/runtime/data-mutations.vibe": 1,
+          "packages/core/src/runtime/dispatch.vibe": 1,
+          "packages/core/src/runtime/embeddings.vibe": 1,
+          "packages/core/src/runtime/store.vibe": 1,
+          "packages/core/src/runtime/trajectory-semantic-stage-sink.vibe": 1,
+          "packages/core/src/security/pii-context-pack.vibe": 1,
+          "packages/core/src/services/agent-event-bridge.vibe": 2,
+          "packages/core/src/services/approval.vibe": 1,
+          "packages/core/src/services/notification.vibe": 3,
+          "packages/core/src/services/pairing-integration.vibe": 1,
+          "packages/core/src/services/pii-scrub.vibe": 1,
+          "packages/core/src/services/task.vibe": 1,
+          "packages/core/src/trajectory-utils.vibe": 2,
+          "packages/core/src/tunnel-service.vibe": 2,
+          "packages/core/src/types/swarm-coordinator.vibe": 1,
+          "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
+          "packages/plugin-agent-orchestrator/src/index.vibe": 3,
+          "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
+          "packages/plugin-assistant/src/host.vibe": 3,
+          "packages/plugin-assistant/src/index.vibe": 1,
+          "packages/plugin-browser/src/native-browser.vibe": 1,
+          "packages/plugin-calendar/src/index.vibe": 1,
+          "packages/plugin-calendar/src/plugin/actions.vibe": 2,
+          "packages/plugin-calendar/src/plugin/service.vibe": 2,
+          "packages/plugin-clock/src/module.vibe": 1,
+          "packages/plugin-coding-tools/src/actions/file-ops.vibe": 7,
+          "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 6,
+          "packages/plugin-coding-tools/src/index.vibe": 1,
+          "packages/plugin-coding-tools/src/providers.vibe": 1,
+          "packages/plugin-coding-tools/src/services/services.vibe": 1,
+          "packages/plugin-computeruse/src/actions.vibe": 1,
+          "packages/plugin-computeruse/src/index.vibe": 2,
+          "packages/plugin-computeruse/src/providers.vibe": 1,
+          "packages/plugin-computeruse/src/service.vibe": 2,
+          "packages/plugin-elizacloud/src/index.vibe": 1,
+          "packages/plugin-files/src/index.vibe": 1,
+          "packages/plugin-imessage/src/index.vibe": 1,
+          "packages/plugin-inbox/src/agent/cloud.vibe": 1,
+          "packages/plugin-maps/src/index.vibe": 1,
+          "packages/plugin-notes/src/service.vibe": 2,
+          "packages/plugin-pty/src/action.vibe": 1,
+          "packages/plugin-pty/src/index.vibe": 1,
+          "packages/plugin-pty/src/routes.vibe": 1,
+          "packages/plugin-reminders/src/agent.vibe": 2,
+          "packages/plugin-slack/src/user/module.vibe": 1,
+          "packages/plugin-telegram/src/account/module.vibe": 1,
+          "packages/plugin-vision/src/index.vibe": 1,
+          "packages/plugin-web-search/src/browser-search.vibe": 1,
+          "packages/plugin-workflows/src/automations.vibe": 1,
+          "packages/plugin-workflows/src/runtime.vibe": 3,
+        },
+      }],
+    },
+  },
+  {
+    files: ["packages/plugin-localinference/src/**/*.{vibe,vibex}"],
+    plugins: {
+      routes: {
+        rules: {
+          literals: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const named = (node, name) => node.properties.some((property) => property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === name)
+              return {
+                ObjectExpression: (node) => { if (["method", "path", "handler"].every((name) => named(node, name))) found.push({ node, message: "Declare a route that drives a machine as an Endpoint instance in its spec and build it with localRoute or localRead of @elizaos/agent-host (std/kinds/endpoint.md)." }) },
+                "Program:exit": (node) => excess(context, node, found, "literal route"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+  },
 ), {
   root: import.meta.dirname,
   // The Android, iOS, AOSP and browser trees os ships as files: downstream Android packaging and the iOS Swift package resolve them through these keys.
@@ -445,11 +678,23 @@ if (import.meta.main) {
         resolve({ error })
       }
     })
-    const typedPasses = async () => {
+    const runPool = async (items, maxWorkers) => {
       let status = 0
-      for (const args of typed) {
-        if (stoppingGroups) break
-        const result = await run(args, true)
+      let next = 0
+      const worker = async () => {
+        while (!stoppingGroups && next < items.length) {
+          const args = items[next++]
+          const result = await run(args, true)
+          if (result.error || result.signal) {
+            stop("SIGTERM")
+            return result
+          }
+          status = Math.max(status, result.status ?? 2)
+        }
+        return { status }
+      }
+      const results = await Promise.all(Array.from({ length: Math.min(maxWorkers, items.length) }, worker))
+      for (const result of results) {
         if (result.error || result.signal) return result
         status = Math.max(status, result.status ?? 2)
       }
@@ -457,8 +702,10 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
+      const memGb = process.availableMemory() / (1024 ** 3)
+      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
-      const rest = typedPasses()
+      const rest = runPool(typed, typedWorkers)
       const firstResult = await first
       if (firstResult.error || firstResult.signal) stop("SIGTERM")
       const typedResult = await rest
@@ -478,9 +725,8 @@ if (import.meta.main) {
     }
   }
 
-  const standalone = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && !["CI", "GITHUB_ACTIONS", "TURBO_HASH"].some((name) => name in process.env)
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 8 * 1024 ** 3
+  const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
+    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
 
-  process.exitCode = standalone ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes) : serial()
 }

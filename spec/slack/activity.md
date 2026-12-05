@@ -8,8 +8,13 @@ conversation lists, so the agent counts them itself.
 The agent reads the owner's place in a conversation, `last_read`, with
 `conversations.info`, and the newest messages after it with one bounded
 `conversations.history` call (`oldest` set to `last_read`, at most 100
-messages). A count that the page did not hold whole, including a page
+messages). A conversation the owner never read has a `last_read` of zero,
+which Slack refuses as `oldest`, so its count asks for the newest messages
+with no `oldest`. A count that the page did not hold whole, including a page
 Slack shortened under its rate limits, is shown as "at least" that many.
+A conversation Slack refuses to count or to read stays uncounted and is
+asked again in a later round; it never keeps the others from being counted
+or read.
 A conversation is counted again when the agent sees activity there, and
 otherwise once its count is five minutes old, a bounded number of
 conversations at a time: those never counted or with new activity first,
@@ -117,12 +122,15 @@ pure def lawSlackNoticesOnlyDirectMentionsAndOwnThreads(arrival: SlackArrival): 
 
 ### A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws
 
-A conversation has at most one notice up, and it opens that conversation,
-or the thread for a reply in one. It shows the first 200 characters of the
-message. A newer message that raises a notice replaces it; one that raises
-none leaves it. The owner reading the conversation, on the device or in
-another Slack client, the device opening the conversation or one of its
-threads, or the owner signing out of the workspace or Slack ending that
+A conversation has at most one notice up, and it opens that conversation, or
+the thread for a reply in one. It shows the message with each member it
+mentions written as @ and that member's name in Slack, or, when Slack does not
+know the member, as @ and the label the mention carries, or else as @member,
+never as a member ID, and then cut to its first 200 characters, so the cut
+counts the names as written. A newer message that raises a notice replaces it;
+one that raises none leaves it. The owner reading the conversation, on the
+device or in another Slack client, the device opening the conversation or one
+of its threads, or the owner signing out of the workspace or Slack ending that
 sign-in, withdraws its notice.
 
 ```quint

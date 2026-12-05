@@ -3,16 +3,18 @@
 // serves the page (./page/, as ../vite.config.ts builds it). What it reads of a project is ./project.ts.
 // README, "Studio".
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
+import * as HttpClient from "effect/http/HttpClient"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { Machine, enabled, machine } from "../gen/index.effect.vibe"
 import type { Event, Session } from "../gen/index.ts"
+import { deviceView } from "./device.ts"
 import { promptFor } from "./doc.ts"
 import {
-  PUBLIC, checkCommand, closePreview, createServer, finder, graphOfDraft, interactive, manifestFile, opener, ownedFiles, buildPage, appScript, servedAt, buildable, buildCommand, componentsOf,
-  planPublish, projectName, readTree, readManifest, servingFile, simulateModule, skillPath, specCommand, specStamp, stateFile, studioPreview, studioRoot, signsOff, verdictOf, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot,
+  PUBLIC, buildCommand, buildPage, cachedAppMeta, checkCommand, closePreview, closeTreeMeta, createServer, finder, graphOfDraft, interactive, manifestFile, markTreeCitationsDirty, openBrowser, ownedFiles,
+  planPublish, projectName, readManifest, readTree, servedAt, servingFile, signsOff, simulateModule, skillPath, specCommand, specStamp, stateFile, studioPreview, studioRoot, treeComponents, verdictOf, watchSpecTree, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot, type SpecTreeWatcher,
 } from "./project.ts"
 import {
   PROTO_NOTES_MAX_BYTES, PrototypeError, listPrototypes, mutateProtoNotes, prototypeStamps, resolvePrototypeAsset,
@@ -55,7 +57,7 @@ error Refused { status: number; message: string; conflicts?: string[] }
 function readable(line: string): string | undefined {
   let e: any
   try { e = JSON.parse(line) } catch { return line }
-  const clip = (s: string, n = 600) => (s.length > n ? s.slice(0, n) + " …" : s)
+  const clip = (s: string, n = 600) => { const chars = Array.from(s); return chars.length > n ? chars.slice(0, n).join("") + " …" : s }
   // Claude Code's stream-json
   if (e.type === "assistant") return (e.message?.content ?? []).map((c: any) =>
     c.type === "text" ? clip(c.text) : c.type === "tool_use" ? `▸ ${c.name} ${clip(String(c.input?.command ?? c.input?.file_path ?? c.input?.pattern ?? ""), 200)}` : "").filter(Boolean).join("\n") || undefined
@@ -201,17 +203,17 @@ effect function handleReadOnlyPost(tree: ProjectTree, route: string, body: any) 
 }
 
 /** Handle a request other than a POST that needs no session: the Components view's catalog (./page/Components.tsx), absent when the project has none, and the preview; any other is refused. */
-effect function handleReadOnlyGet(root: string, slot: number, method: string, route: string, allowedOrigins: readonly string[]) {
+effect function handleReadOnlyGet(tree: ProjectTree, slot: number, method: string, route: string, allowedOrigins: readonly string[]) {
   if (method === "GET" && route === "/api/components") {
-    const index = componentsOf(root)
+    const index = treeComponents(tree)
     if (!index) throw new Refused({ status: 404, message: "no component catalog: run the story generator" })
     return json(200, index)
   }
   if (method === "GET" && route === "/api/preview") {
-    return json(200, try tryPromise({ try: () => studioPreview(root, allowedOrigins), catch: (e) => new Refused({ status: 500, message: messageOf(e) }) }))
+    return json(200, try tryPromise({ try: () => studioPreview(tree.root, allowedOrigins), catch: (e) => new Refused({ status: 500, message: messageOf(e) }) }))
   }
   if (method === "GET" && route === "/api/prototypes") {
-    return json(200, try Effect.try({ try: () => listPrototypes(root, slot), catch: protoRefused }))
+    return json(200, try Effect.try({ try: () => listPrototypes(tree.root, slot), catch: protoRefused }))
   }
   throw new Refused({ status: 405, message: "method not allowed" })
 }
@@ -225,13 +227,6 @@ function appendLog(job: Job, line: string) {
 function appendAppLog(log: string[], line: string) {
   log.push(line)
   if (log.length > APP_LOG_LIMIT) log.splice(0, log.length - APP_LOG_LIMIT)
-}
-function readAppMeta(root: string) {
-  let script: string | undefined
-  let canBuild: boolean
-  try { script = appScript(root) } catch { script = undefined }
-  try { canBuild = buildable(root) } catch { canBuild = false }
-  return { script, buildable: canBuild }
 }
 const sseFrame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 const viewJobs = (jobs: Partial<Record<Kind, Job>>): Partial<Record<Kind, JobView>> =>
@@ -250,13 +245,26 @@ effect function restoreOwnedFiles(files: FileSystem.FileSystem, path: Path.Path,
   return changedFiles
 }
 
-effect function watchSpecsDir(root: string, isStale: () => boolean, onChange: () => void!unknown) {
-  const files = try FileSystem.FileSystem
-  const path = try Path.Path
-  if (!(try files.exists(path.join(root, "spec")))) return
-  const reported = Stream.retry(files.watch(path.join(root, "spec"), { recursive: true }), Schedule.spaced("1 second"))
-  const restamped = Stream.filter(Stream.tick("5 seconds"), isStale)
-  return Stream.runForEach(Stream.debounce(Stream.merge(reported, restamped), "300 millis"), onChange) catch () => undefined
+effect function writePublishedFiles(files: FileSystem.FileSystem, path: Path.Path, root: string, body: Publish, disk: Record<string, string>) {
+  for (const f of body.files) {
+    const target = path.join(root, f.file)
+    if (f.text === null) for (const ext of [".md", ".proof.dfy"]) try files.remove(target.replace(/\.md$/, ext), { force: true })
+    else if (disk[f.file] !== f.text) {
+      try files.makeDirectory(path.dirname(target), { recursive: true })
+      try files.writeFileString(target, f.text)
+    }
+  }
+}
+
+effect function watchSpecsDir(root: string, onWatcher: (handle: SpecTreeWatcher) => void, onChange: () => void!unknown) {
+  const reported = Stream.callback<void>((queue) => effect {
+    const handle = try acquireRelease(
+      Effect.sync(() => watchSpecTree(root, () => { Queue.offerUnsafe(queue, undefined) })),
+      (h) => Effect.sync(() => h.close()),
+    )
+    onWatcher(handle)
+  })
+  return Stream.runForEach(Stream.debounce(reported, "200 millis"), onChange) catch () => undefined
 }
 
 function buildEventStream(
@@ -286,7 +294,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   const path = try Path.Path
   const spawner = try ChildProcessSpawner
   const scope = try Scope.Scope
-  try Scope.addFinalizer(scope, promise(() => closePreview(root)))
+  try Scope.addFinalizer(scope, promise(() => { closeTreeMeta(tree); return closePreview(root) }))
   // spec/index.md, "A studio that starts again picks up what was waiting"
   const waiting = (effect { return readManifest(root) } catch () => undefined)?.changes.length ?? 0
   const session = Context.get(try Layer.build(machine()), Machine)
@@ -295,6 +303,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   let check: Check | undefined
   let lastHeard = specStamp(root)
   let lastNotified = lastHeard
+  let specWatcher: SpecTreeWatcher | undefined
   /** A job's progress, for the pages; the session's changes reach them by `session.changes`. */
   const ticks = try PubSub.unbounded<void>()
   /** The specs changed on disk: the pages read them again. */
@@ -324,8 +333,8 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
 
   const spawned = try makeSpawner(root)
 
-  let appMeta = readAppMeta(root)
-  const refreshAppMeta = () => { appMeta = readAppMeta(root) }
+  let appMeta = cachedAppMeta(root)
+  const refreshAppMeta = () => { appMeta = cachedAppMeta(root) }
 
   /** Run the program behind the job the session has just started; `done` hears how it ended, unless it was stopped. */
   effect function run(kind: Kind, label: string, command: [string, string[]], input: string | undefined, read: (line: string) => string | undefined, done: (job: Job, out: string) => void!unknown) {
@@ -396,6 +405,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     check = now
     lastHeard = specStamp(root)
     lastNotified = lastHeard
+    specWatcher?.sync()
     try run("check", "check", specCommand(root, ["check", "--json"]), undefined, (text) => {
       const result = parseJsonLine(text)
       if (!result?.stage) return result ? undefined : text
@@ -424,14 +434,16 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     const read: Pick<Snapshot, "manifest" | "specs" | "review" | "problem" | "graphs"> =
       effect { return { manifest: readManifest(root), ...readTree(tree) } } catch (e) => ({ problem: e.message, specs: [], review: [], graphs: {} })
     const context = { skill: skillPath(root), check: checkCommand(root) }
+    const prompt = promptFor(read.manifest, context)
+    const deeplinkPrompt = prompt.length <= DEEPLINK_LIMIT ? prompt : promptFor(read.manifest, context, DEEPLINK_LIMIT)
     const shown = []
     for (const [id, a] of Object.entries(agents)) shown.push({
       id, label: a.label, available: try onPath(a.command({ root, check: context.check })[0]),
-      link: a.link?.({ root, prompt: promptFor(read.manifest, context, DEEPLINK_LIMIT) }),
+      link: a.link?.({ root, prompt: deeplinkPrompt }),
     })
     const current = try lock.withPermits(1)(effect { return { session: try session.get(), heard: specStamp(root) === lastHeard } })
     refreshAppMeta()
-    return { project, ...current, ...read, signOff: signsOff(root), prompt: promptFor(read.manifest, context), check, jobs: viewJobs(jobs), agents: shown,
+    return { project, ...current, ...read, signOff: signsOff(root), prompt, check, jobs: viewJobs(jobs), agents: shown,
       app: { script: appMeta.script, url: app.url, log: [...app.log], buildable: appMeta.buildable } }
   }
 
@@ -440,14 +452,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     const plan = planPublish(root, body)
     if (plan.status !== 200) throw new Refused({ status: plan.status, message: plan.body.error, conflicts: plan.body.conflicts })
     if (!enabled({ ...(try session.get()), unpublished: true }, { type: "publish", changes: 0 })) throw notNow("publish")
-    for (const f of body.files) {
-      const target = path.join(root, f.file)
-      if (f.text === null) for (const ext of [".md", ".proof.dfy"]) try files.remove(target.replace(/\.md$/, ext), { force: true })
-      else if (plan.disk[f.file] !== f.text) {
-        try files.makeDirectory(path.dirname(target), { recursive: true })
-        try files.writeFileString(target, f.text)
-      }
-    }
+    try writePublishedFiles(files, path, root, body, plan.disk)
     const { manifest } = plan
     if (!manifest.changes.length) try clearManifest
     else {
@@ -457,6 +462,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     }
     try act({ type: "edit" })
     try act({ type: "publish", changes: manifest.changes.length })
+    markTreeCitationsDirty(tree)
     try runCheck()
     return { manifest: manifest.changes.length ? manifest : undefined }
   }
@@ -475,6 +481,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
       // Whatever happens here, the sync ends (spec/index.md, "A sync that ends well leaves nothing waiting and checks again").
       effect {
         const changedFiles = try restoreOwnedFiles(files, path, root, owned, ownedFiles(root, signOff))
+        specWatcher?.sync()
         if (changedFiles.length) { job.status = "failed"; appendLog(job, `✗ the agent changed, and Studio put back, ${changedFiles.join(", ")}: not marked synced`) }
         if (job.status === "passed") try clearManifest
       } catch (e) => failed(job, e)
@@ -541,7 +548,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   // Changes to the specs reach every page, whoever made them, once they stop for a moment; when no job but a check runs
   // they are checked, a running check starting again, so gen/ follows them (spec/index.md, "A change to the specs on
   // disk is checked when no job runs and nothing is unpublished").
-  try Effect.forkIn(watchSpecsDir(root, () => specStamp(root) !== lastHeard, () => lock.withPermits(1)(effect {
+  try Effect.forkIn(watchSpecsDir(root, (handle) => { specWatcher = handle }, () => lock.withPermits(1)(effect {
     const stamp = specStamp(root)
     if (stamp === lastHeard) return
     const notify = stamp !== lastNotified
@@ -565,7 +572,8 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     handle: effect (method: string, route: string, request: HttpServerRequest.HttpServerRequest, allowedOrigins: readonly string[]) => {
       if (route === "/api/events") return HttpServerResponse.stream(events, { contentType: "text/event-stream", headers: { "cache-control": "no-store", connection: "keep-alive" } })
       if (method === "GET" && route === "/api/project") return json(200, try snapshot())
-      if (method !== "POST") return try handleReadOnlyGet(root, slot, method, route, allowedOrigins)
+      if (method === "GET" && route === "/api/device") return json(200, try tryPromise({ try: () => deviceView(root, app.url), catch: (e) => new Refused({ status: 500, message: messageOf(e) }) }))
+      if (method !== "POST") return try handleReadOnlyGet(tree, slot, method, route, allowedOrigins)
       if (route === "/api/prototypes/notes") {
         const body = try parseJsonBody(request, PROTO_NOTES_MAX_BYTES)
         return try protoLock.withPermits(1)(handlePrototypeNotePost(root, slot, body, protoTouched))
@@ -578,6 +586,9 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   }
 }
 
+/** A Host header naming this machine itself, at any port. */
+const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/
+
 /** The studio's HTTP server on 127.0.0.1, at `port` or the next free one after it. `open` is the project shown first. */
 export effect function startStudio({ projects, open = projects[0].id, port = 4321, agents = AGENTS }: { projects: Project[]; open?: string; port?: number; agents?: Record<string, Agent> }) {
   const lives = new Map<string, Effect.Success<ReturnType<typeof studio>>>()
@@ -586,6 +597,11 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
   const path = try Path.Path
   try tryPromise({ try: () => buildPage(), catch: (e) => new Refused({ status: 500, message: `the page did not build: ${messageOf(e)}` }) })
   const publicRoot = try files.realPath(PUBLIC)
+  const assetCache = new Map<string, { bytes: Uint8Array; contentType: string; etag: string; cache: string; mtimeMs: number }>()
+  const serveAsset = (entry: { bytes: Uint8Array; contentType: string; etag: string; cache: string }, ifNoneMatch?: string) =>
+    ifNoneMatch === entry.etag
+      ? HttpServerResponse.empty({ status: 304, headers: { etag: entry.etag, "cache-control": entry.cache } })
+      : HttpServerResponse.uint8Array(entry.bytes, { contentType: entry.contentType, headers: { etag: entry.etag, "cache-control": entry.cache } })
 
   let server: Effect.Success<ReturnType<typeof NodeHttpServer.make>> | undefined
   for (let p = port; !server; p++) {
@@ -595,13 +611,12 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
     }
   }
   const at = "port" in server.address ? server.address.port : port
-  const hosts = [`localhost:${at}`, `127.0.0.1:${at}`]
-  const allowedOrigins = hosts.map((h) => `http://${h}`)
+  const allowedOrigins = [`http://localhost:${at}`, `http://127.0.0.1:${at}`]
 
   const app = effect {
     const request = try HttpServerRequest.HttpServerRequest
     const host = request.headers.host?.toLowerCase()
-    if (!host || !hosts.includes(host)) return HttpServerResponse.setHeaders(json(403, { error: "use the local studio address" }), STUDIO_SECURITY_HEADERS)
+    if (!host || !LOOPBACK_HOST.test(host)) return HttpServerResponse.setHeaders(json(403, { error: "use the local studio address" }), STUDIO_SECURITY_HEADERS)
     const url = Effect.try({ try: () => new URL(request.url, `http://${host}`), catch: () => new Refused({ status: 400, message: "invalid request URL" }) }) catch () => undefined
     if (!url) return HttpServerResponse.setHeaders(json(400, { error: "invalid request URL" }), STUDIO_SECURITY_HEADERS)
     if (url.pathname.startsWith("/prototypes/")) {
@@ -616,17 +631,32 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
       if (origin !== undefined && origin !== `http://${host}`) throw new Refused({ status: 403, message: "cross-origin requests are not allowed" })
       if (request.headers["sec-fetch-site"] === "cross-site") throw new Refused({ status: 403, message: "cross-site requests are not allowed" })
       if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
-        const file = path.join(publicRoot, url.pathname === "/" ? "index.html" : path.normalize(url.pathname).replace(/^([/\\])+/, ""))
+        const relPath = url.pathname === "/" ? "index.html" : path.normalize(url.pathname).replace(/^([/\\])+/, "")
+        const immutable = url.pathname.startsWith("/assets/")
+        const ifNoneMatch = request.headers["if-none-match"]
+        const cached = assetCache.get(relPath)
+        if (cached && immutable) return serveAsset(cached, ifNoneMatch)
+        const file = path.join(publicRoot, relPath)
         const resolved = files.realPath(file) catch () => undefined
         const kind = resolved ? (files.stat(resolved) catch () => undefined) : undefined
         if (!resolved || !resolved.startsWith(publicRoot + path.sep) || kind?.type !== "File") throw new Refused({ status: 404, message: "not found" })
-        const cache = url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store"
-        return HttpServerResponse.uint8Array(try files.readFile(resolved), { contentType: TYPES[path.extname(resolved)] ?? "application/octet-stream", headers: { "cache-control": cache } })
+        const mtimeMs = Option.getOrUndefined(kind.mtime)?.getTime() ?? 0
+        if (cached && cached.mtimeMs === mtimeMs) return serveAsset(cached, ifNoneMatch)
+        const bytes = try files.readFile(resolved)
+        const entry = {
+          bytes,
+          etag: `"${bytes.byteLength.toString(36)}-${Math.trunc(mtimeMs).toString(36)}"`,
+          contentType: TYPES[path.extname(resolved)] ?? "application/octet-stream",
+          cache: immutable ? "public, max-age=31536000, immutable" : "no-store",
+          mtimeMs,
+        }
+        assetCache.set(relPath, entry)
+        return serveAsset(entry, ifNoneMatch)
       }
       if (url.pathname === "/api/projects") return json(200, { projects: projects.map(({ id, name }) => ({ id, name })), open })
       const live = lives.get(url.searchParams.get("project") ?? open)
       if (!live) throw new Refused({ status: 404, message: "no such project" })
-      return try live.handle(request.method, url.pathname, request, allowedOrigins)
+      return try live.handle(request.method, url.pathname, request, [...new Set([...allowedOrigins, `http://${host}`])])
     } catch (e) => json(e instanceof Refused ? e.status : 400, e instanceof Refused && e.conflicts ? { error: e.message, conflicts: e.conflicts } : { error: messageOf(e) })
     return HttpServerResponse.setHeaders(response, STUDIO_SECURITY_HEADERS)
   }
@@ -634,10 +664,25 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
   return { url: `http://localhost:${at}` }
 }
 
+/** `.studio/serving.json` names no Studio of the project that answers. */
+error NotServing { cause: unknown }
+
+/** The address `.studio/serving.json` names, when the Studio there answers for `root`. */
+effect function servingAt(root: string) {
+  const files = try FileSystem.FileSystem
+  const http = try HttpClient.HttpClient
+  const recorded = try files.readFileString(servingFile(root))
+  const url: string = try Effect.try({ try: () => JSON.parse(recorded).url, catch: (cause) => new NotServing({ cause }) })
+  const api = try Effect.try({ try: () => Object.assign(new URL("/api/project?project=.", url), { hostname: "127.0.0.1" }).href, catch: (cause) => new NotServing({ cause }) })
+  const shown: any = try Effect.timeout(effect { return try (try http.get(api)).json }, "2 seconds")
+  return shown?.project?.root === root ? url : undefined
+}
+
 /**
  * `spec studio [<directory>] [--port <n>] [--open]`: the selected project's spec tree, open until the program is stopped,
  * its address in `.studio/serving.json` while it serves; opened in the browser from a terminal, or with `--open`
- * (`pnpm dev` under Turborepo).
+ * (`pnpm dev` under Turborepo). When that file names a Studio of the project that answers, its address is shown and
+ * opened, and no second one starts.
  */
 export effect function serve(cwd: string, argv: string[]) {
   const opens = argv.includes("--open") || interactive()
@@ -647,12 +692,12 @@ export effect function serve(cwd: string, argv: string[]) {
   if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) throw new Refused({ status: 400, message: `--port ${args[at + 1]}: not a port` })
   const dirArg = args.find((a, i) => a !== "--port" && (at < 0 || i !== at + 1)) ?? "."
   const root = studioRoot(cwd, dirArg)
-  const studio = try startStudio({ projects: [{ id: ".", name: projectName(root), root }], port })
-  const url = `${studio.url}/?project=.`
+  const running = servingAt(root) catch () => undefined
+  const url = running ?? `${(try startStudio({ projects: [{ id: ".", name: projectName(root), root }], port })).url}/?project=.`
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const serving = JSON.stringify({ url }) + "\n"
-  effect {
+  if (!running) effect {
     try files.makeDirectory(path.dirname(servingFile(root)), { recursive: true })
     writeServingFile(root, serving)
     try Scope.addFinalizer(try Scope.Scope, Effect.ignore(effect {
@@ -660,9 +705,7 @@ export effect function serve(cwd: string, argv: string[]) {
     }))
   } catch () => undefined
   try Console.log(`studio: ${url}`)
-  if (opens) scoped(effect {
-    const browser = try (try ChildProcessSpawner).spawn(ChildProcess.make(opener(), [url], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" }))
-    try browser.unref
-  }) catch () => undefined
-  return try Effect.never
+  if (running) try Console.log("studio: already serving this project; no second Studio starts")
+  if (opens) openBrowser(url)
+  if (!running) try Effect.never
 }

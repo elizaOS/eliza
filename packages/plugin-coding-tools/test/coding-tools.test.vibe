@@ -131,6 +131,7 @@ async function createTestRuntime(settings: Record<string, string>): Promise<{
   const runtime = {
     agentId: "00000000-0000-0000-0000-000000000001" as UUID,
     getSetting: (key: string) => settings[key],
+    redactSecrets: (text: string) => text,
     getService: (type: string) => services.get(type) ?? null,
     getRoom: async () => null,
     reportError: () => undefined,
@@ -607,7 +608,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -898,7 +899,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -916,7 +917,7 @@ it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGua
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
         const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "" }))
         assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }
@@ -939,6 +940,10 @@ it.effect("Shell argument tokenization keeps PowerShell backslashes and honors P
     [splitShellArgs(raw), splitShellArgs(raw, "posix"), splitShellArgs(raw, "powershell")],
     [posix, posix, powershell],
   )
+  assert.deepStrictEqual(splitShellArgs("echo '' x"), ["echo", "", "x"])
+  assert.deepStrictEqual(splitShellArgs('echo "" x'), ["echo", "", "x"])
+  assert.deepStrictEqual(splitShellArgs("''"), [""])
+  assert.deepStrictEqual(splitShellArgs("echo a''b"), ["echo", "ab"])
 })
 
 it.effect('The forbidden-command list matches tokens through quoting, operators, subshells and wrappers, and power commands need confirmation (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {

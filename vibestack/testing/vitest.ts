@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import vibelang from "vibelang-vite";
 import { defineConfig, type ViteUserConfigFnPromise } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
-import { testInputs, testReceipt, writeWhole } from "../util.ts";
+import { withCheckMemo } from "../installed.ts";
+import { escapeRegex } from "../run.ts";
+import { manifest, packageFiles, testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
 
 export interface Project {
   root: string;
@@ -28,6 +29,35 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
       const value = arg.slice(arg.indexOf("=") + 1);
       if (value && value !== "node" && value !== "!browser") return true;
     }
+  }
+  return false;
+}
+
+const CONDITIONS = new Set(["node", "import", "require", "module-sync", "module", "development", "default"]);
+/** The files a package's `exports`, or its `main` and `module`, name under the conditions Node and Vite resolve a test's imports by. */
+const entries = (route: unknown): string[] => typeof route === "string" ? [route]
+  : Object.entries(route ?? {}).flatMap(([key, target]) => Array.isArray(route) || key.startsWith(".") || CONDITIONS.has(key) ? entries(target) : []);
+/** Whether every entry of a workspace package, but its static assets, is JavaScript built into its `dist/`. */
+const built = (directory: string) => {
+  const pkg = manifest(directory);
+  return entries(pkg.exports ?? [pkg.main ?? "index.js", pkg.module]).every((file) => /^(?:\.\/)?dist\/.*\.[cm]?js$|\.(?!(?:[cm]?[jt]sx?|vibex?)$)\w+$/.test(file));
+};
+
+/**
+ * The built JavaScript of each workspace package `root` depends on, for Node to load as it does an installed package's.
+ * None of a package that reaches, by the dependencies its built code may import, a workspace package not `built`:
+ * Node would load that one's source beside the copy Vite loads for the tests.
+ */
+const builtDependencies = (root: string) => workspacePackages(root).slice(1)
+  .filter(({ directory }) => workspacePackages(directory, undefined, ["peerDependencies", "dependencies", "optionalDependencies"]).every((loaded) => built(loaded.directory)))
+  .map(({ directory }) => new RegExp(`^${escapeRegex(directory.split(path.sep).join("/"))}/dist/.*\\.[cm]?js$`));
+
+function usesVibe(root: string): boolean {
+  const isVibe = (file: string) => /\.vibex?$/.test(file);
+  for (const { directory } of workspacePackages(root)) {
+    if (packageFiles(directory, isVibe).length > 0) return true;
+    const genDir = path.join(directory, "gen");
+    if (fs.existsSync(genDir) && fs.readdirSync(genDir).some(isVibe)) return true;
   }
   return false;
 }
@@ -57,7 +87,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
         fs.rmSync(receipt, { force: true });
         if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
           || config.testNamePattern || config.related?.length || config.changed || config.shard || config.cliExclude?.length || config.tagsFilter?.length) return;
-        fingerprint = testInputs(root, selected);
+        fingerprint = withCheckMemo(() => testInputs(root, selected));
       },
       onTestRunStart(specifications) {
         scheduled.clear();
@@ -67,23 +97,29 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
       },
       onTestRunEnd(modules, errors, reason) {
         if (!complete || reason !== "passed" || errors.length || modules.length !== scheduled.size
-          || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId)) || fingerprint !== testInputs(root, selected)) return;
+          || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId))
+          || fingerprint !== withCheckMemo(() => testInputs(root, selected))) return;
         writeWhole(receipt, JSON.stringify({ fingerprint }));
       },
     };
     const generatedTests = {
       name: "vibestack-generated-tests",
       async configureVitest() {
-        if (fs.existsSync(path.join(root, GENERATED)) || fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root }).some((file) => !/(?:^|\/)test\/fixtures?\//.test(file.split(path.sep).join("/"))))
-          await (await import("./generate.ts")).main(root);
+        const sources = fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root })
+          .map((file) => file.split(path.sep).join("/"))
+          .filter((file) => !/(?:^|\/)test\/fixtures?\//.test(file))
+          .sort();
+        if (fs.existsSync(path.join(root, GENERATED)) || sources.length > 0 || fs.globSync("gen/*.effect.vibe", { cwd: root }).length > 0)
+          await (await import("./generate.ts")).main(root, sources);
       },
     };
+    const vibePlugins: PluginOption[] = usesVibe(root) ? [(await import("vibelang-vite")).default()] : [];
     return {
       root,
-      plugins: [vibelang(), ...plugins],
+      plugins: [...vibePlugins, ...plugins],
       resolve: { dedupe: ["vitest"] },
       test: {
-        server: { deps: { inline: ["@effect/vitest"] } },
+        server: { deps: { inline: ["@effect/vitest"], external: builtDependencies(root) } },
         reporters: ["default", record],
         allowOnly: false,
         passWithNoTests: true,

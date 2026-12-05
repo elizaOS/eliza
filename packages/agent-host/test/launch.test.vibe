@@ -8,6 +8,8 @@ import { account, launchDocument, launchFrame, writeLaunch, type LaunchOptions }
 const cloudBackend = { kind: "cloud" as const, origin: "https://cloud.example" }
 const ownKeyBackend = { kind: "ownKey" as const, baseUrl: "https://own.example/v1", smallModel: "small", largeModel: "large" }
 const keyed = { credential: { version: 1, value: "credential-value-1" } }
+const reviewFrame = { storageKey: "storage-key-material-1", nativeMessagesReviewKey: "E".repeat(43), nativeMessagesReviewOwnerGeneration: 2 }
+const nativeScheduledMessages = { port: 4000, token: "I".repeat(43) }
 
 effect function refusal(document: Record<string, unknown>, frame: unknown = launchFrame(keyed)) {
   const failed = try Effect.flip(parseLaunch(JSON.stringify(document), JSON.stringify(frame)))
@@ -16,12 +18,13 @@ effect function refusal(document: Record<string, unknown>, frame: unknown = laun
 
 const mutate = (options: LaunchOptions, change: (document: Record<string, unknown>) => Record<string, unknown>) => change(launchDocument(options))
 
-it.effect('A whole document is admitted and secrets stay Redacted (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {
-  const frame = { ...launchFrame(keyed), nativeWalletKey: "A".repeat(43) }
+it.effect('A whole document is admitted and secrets stay Redacted (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key")', effect () => {
+  const frame = { ...launchFrame({ ...keyed, ...reviewFrame, nativeScheduledMessages }), nativeWalletKey: "A".repeat(43) }
   const parsed = try parseLaunch(JSON.stringify(launchDocument({ backend: cloudBackend, callerRole: "owner", productPlugin: "@product/plugin", load: ["a", "b"], hostContextRevision: 3 })), JSON.stringify(frame))
   try Effect.try(() => assert.deepStrictEqual(
-    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value), String(parsed.authority.nativeWalletKey)],
-    ["owner", "@product/plugin", 3, "<redacted>", "<redacted>"]))
+    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value), String(parsed.authority.nativeWalletKey), String(parsed.authority.nativeMessagesReviewKey), parsed.authority.nativeMessagesReviewOwnerGeneration,
+      parsed.authority.nativeScheduledMessages?.port, String(parsed.authority.nativeScheduledMessages?.token)],
+    ["owner", "@product/plugin", 3, "<redacted>", "<redacted>", "<redacted>", 2, 4000, "<redacted>"]))
 })
 
 it.effect('A document with any bad part is refused whole (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {
@@ -89,7 +92,7 @@ it.effect('View declarations are exactly {id, label, path, aliases?} within thei
     [{ ...view, label: "x".repeat(81) }], [{ ...view, label: "No\u0007tes" }], [{ ...view, path: "notes" }], [{ ...view, path: "/notes/" }],
     [{ ...view, path: `/${"p".repeat(256)}` }], [{ ...view, aliases: [] }], [{ ...view, aliases: ["a", "b", "c", "d", "e"] }],
     [{ ...view, aliases: ["Memo"] }], [{ ...view, aliases: ["memo "] }], [{ ...view, viewType: "gui" }],
-    Array.from({ length: 33 }, (_, at) => ({ id: `v${at}`, label: `V${at}`, path: `/v${at}` })),
+    Array.from({ length: 49 }, (_, at) => ({ id: `v${at}`, label: `V${at}`, path: `/v${at}` })),
     Array.from({ length: 32 }, (_, at) => ({ id: `v${at}`.padEnd(64, "v"), label: `${at}${"語".repeat(78)}`, path: `/${"p".repeat(255)}`, aliases: ["a", "b", "c", "d"] })),
   ].map(withViews), (document) => refusal(document))
   try Effect.try(() => assert.deepStrictEqual([accepted.launch.views?.map((declared) => declared.id), refused],
@@ -102,7 +105,17 @@ it.effect('A malformed frame, version 2 or epoch 0 is a Config refusal whatever 
     JSON.stringify({ ...launchFrame(keyed), token: "" }), JSON.stringify({ ...launchFrame(), credential: { version: 0, value: "k" } }),
     JSON.stringify({ ...launchFrame(keyed), extra: 1 }),
     JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: "A".repeat(42) }),
-    JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: `${"A".repeat(42)}B` })]
+    JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: `${"A".repeat(42)}B` }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "A".repeat(42), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: `${"E".repeat(42)}B`, nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: "A".repeat(43), nativeMessagesReviewKey: "A".repeat(43), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "E".repeat(43) }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "E".repeat(43), nativeMessagesReviewOwnerGeneration: 0 }),
+    JSON.stringify(launchFrame({ ...keyed, nativeScheduledMessages })),
+    JSON.stringify(launchFrame({ ...keyed, ...reviewFrame, storageKey: undefined, nativeScheduledMessages })),
+    JSON.stringify(launchFrame({ ...keyed, ...reviewFrame, nativeScheduledMessages: { ...nativeScheduledMessages, port: 65536 } })),
+    JSON.stringify(launchFrame({ ...keyed, ...reviewFrame, nativeScheduledMessages: { ...nativeScheduledMessages, token: reviewFrame.nativeMessagesReviewKey } }))]
   const refused = try Effect.forEach(frames, (frame) => Effect.map(Effect.flip(parseLaunch(document, frame)), (failed) => failed._tag))
   try Effect.try(() => assert.deepStrictEqual(refused, frames.map(() => "LaunchFrameRejected")))
 })
@@ -153,14 +166,18 @@ it.effect('The argv is exactly serve --launch --state and one endpoint (spec/age
 }, 180_000)
 
 it.effect('A launch with a declared view serves health without leaking the token or storage key (spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "Only the epoch and the credential version of a frame may be shown, never the token, the credential or the storage key")', effect () => {
-  const booted = try boot({ launch: { views: [{ id: "notes", label: "Notes", path: "/notes" }] }, frame: { storageKey: "storage-key-material-1", epoch: 7 } })
+  const booted = try boot({
+    launch: { backend: cloudBackend, callerRole: "owner", views: [{ id: "notes", label: "Notes", path: "/notes" }] },
+    frame: { ...keyed, ...reviewFrame, epoch: 7, nativeScheduledMessages },
+  })
   const health = try ready(booted)
   const status = try host("status", () => booted.child.health())
-  const secrets = [booted.frame.token, "storage-key-material-1"]
+  const secrets = [booted.frame.token, reviewFrame.storageKey, reviewFrame.nativeMessagesReviewKey, nativeScheduledMessages.token]
   const surfaces = [JSON.stringify(health), JSON.stringify(status), booted.child.output().stdout, booted.child.output().stderr]
   const exited = try host("stop", () => booted.child.stop())
   try Effect.try(() => assert.deepStrictEqual(
-    [surfaces.concat([exited.stdout, exited.stderr]).some((text) => secrets.some((secret) => text.includes(secret))), health.status],
+    [surfaces.concat([exited.stdout, exited.stderr]).some((text) => /nativeMessagesReviewOwnerGeneration|nativeScheduledMessages/.test(text)
+      || secrets.some((secret) => text.includes(secret))), health.status],
     [false, 200]))
 }, 180_000)
 

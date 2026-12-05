@@ -1,0 +1,33 @@
+// spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"; spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
+import { stringToUuid, type TaskOwner } from "@elizaos/core"
+import type { Owner } from "../../gen/core__interactiveTask.effect.vibe"
+import type { ModuleContext } from "../host/module.vibe"
+
+export function taskOwner(context: ModuleContext): TaskOwner | undefined {
+  const { account, callerRole } = context.launch
+  if (account === undefined || callerRole !== "owner") return undefined
+  return {
+    agentId: context.runtime.agentId,
+    actorId: context.ownerEntityId,
+    connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", account.organizationId, account.userId])) },
+  }
+}
+
+export function modelOwner(owner: TaskOwner): Owner {
+  return { agentId: owner.agentId, actorId: owner.actorId, connector: `${owner.connector.source}:${owner.connector.accountId}` }
+}
+
+export function launchedBy(owner: TaskOwner): Sender<Owner> {
+  return authenticated(modelOwner(owner))
+}
+
+export function holder(custody: { readonly owner: Owner }): Sender<Owner> {
+  return authenticated(custody.owner)
+}
+
+export function launchAccount(owner: TaskOwner): Sender<string> {
+  return authenticated(owner.connector.accountId)
+}
+
+export const noAccount: Sender<string> = authenticated("")

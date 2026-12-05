@@ -7,7 +7,7 @@ import path from "node:path";
 import type * as TS from "typescript";
 import { isExcludedSpecPath, loadConfig, type ResolvedVibestackConfig } from "./config.ts";
 import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
-import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs } from "./installed.ts";
+import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs, lasting } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
 import { REGISTRY } from "./skill-links.ts";
@@ -42,9 +42,14 @@ export const filesUnder = (root: string, dir: string) => !fs.existsSync(path.joi
 const sidecarSource = /^(.*?)(?:\.vibex?\.[^./]+\.d\.ts|\.d\.vibex?\.tsx?|\.d\.ts)$/;
 
 const FILE_DIGEST_CACHE_LIMIT = 16_384;
-/** What a file is known to be while its stamp holds: its digest, and, once asked, whether it imports gen/ and the names it writes (`namesIn`). */
-interface Stamped { stamp: string; sha: string; genImport?: boolean; names?: Names; shelled?: string[] }
+const NAMES_CACHE_LIMIT = 2_048;
+const CITATIONS_CACHE_LIMIT = 4_096;
+const FORMAL_TOOL_REF = /(?:vibestack\/(?:src|dist|bin|formal)|@informalsystems\/quint|\blemmascript\b|\bspec\.(?:ts|js)\b|node:child_process|["']child_process["']|\bChildProcess\b)/;
+/** What a file is known to be while its stamp holds: its digest and lightweight boolean flags. */
+interface Stamped { stamp: string | undefined; sha: string; genImport?: boolean; hasContract?: boolean; mayRunTools?: boolean; shelled?: string[] }
 const fileDigestCache = new Map<string, Stamped>();
+const namesCache = new Map<string, { stamp: string; names: Names }>();
+const citationsCache = new Map<string, { stamp: string; items: Citation[] }>();
 
 function extractNamesFromText(text: string): Names {
   const stems = new Set<string>();
@@ -57,19 +62,42 @@ function extractNamesFromText(text: string): Names {
   return { stems: [...stems], prefixes: [...prefixes] };
 }
 
-function putDigestCache(file: string, entry: Stamped): void {
-  if (fileDigestCache.has(file)) fileDigestCache.delete(file);
-  else if (fileDigestCache.size >= FILE_DIGEST_CACHE_LIMIT) {
-    const oldest = fileDigestCache.keys().next().value;
-    if (oldest !== undefined) fileDigestCache.delete(oldest);
+function putBounded<V>(map: Map<string, V>, limit: number, key: string, value: V): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
-  fileDigestCache.set(file, entry);
+  map.set(key, value);
+}
+
+/** Remembers an entry only under a held stamp, so that no stat taken while its file was still settling finds it. */
+function putDigestCache(file: string, entry: Stamped): void {
+  if (entry.stamp === undefined) fileDigestCache.delete(file);
+  else putBounded(fileDigestCache, FILE_DIGEST_CACHE_LIMIT, file, entry);
+}
+
+/**
+ * How long after a file's last modification or change its stamp is trusted to name its bytes. A write in the same
+ * timestamp tick as the one before it, of the same size, keeps the stamp: FAT keeps modification times to 2 s, HFS+ and
+ * ext3 to 1 s, and Linux stamps ext4 and XFS from a clock that lags by up to a scheduler tick, so 3 s covers them all.
+ */
+const SETTLE_NS = 3_000_000_000n;
+
+/**
+ * A file's stamp (device, inode, size, modification and change time) when a later write is sure to change it, or nothing
+ * while the file changed within `SETTLE_NS` of now: git's "racily clean" rule. Take it before reading the bytes it is to
+ * name; a cache keeps nothing read under no stamp, so a file still settling is read again each time.
+ */
+function heldStamp(stat: fs.BigIntStats): string | undefined {
+  const changed = stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs;
+  return changed < BigInt(Date.now()) * 1_000_000n - SETTLE_NS ? formatStamp(stat) : undefined;
 }
 
 function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames = false): Stamped | undefined {
   const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   if (!stat) return undefined;
-  const at = formatStamp(stat);
+  const at = heldStamp(stat);
   const cached = fileDigestCache.get(file);
   if (cached && cached.stamp === at) {
     putDigestCache(file, cached);
@@ -80,17 +108,90 @@ function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames
   const entry: Stamped = {
     stamp: at,
     sha: createHash("sha256").update(bytes).digest("hex"),
+    hasContract: bytes.includes("//@"),
     ...(checkGen ? { genImport: checkGen(text!) } : {}),
-    ...(wantNames ? { names: extractNamesFromText(text!) } : {}),
+    ...(text !== undefined ? { mayRunTools: FORMAL_TOOL_REF.test(text) } : {}),
   };
+  if (wantNames && text !== undefined && at !== undefined) putBounded(namesCache, NAMES_CACHE_LIMIT, file, { stamp: at, names: extractNamesFromText(text) });
   putDigestCache(file, entry);
   return entry;
+}
+
+/** A file's text and the SHA-256 hex digest of the same bytes, the digest remembered while its `heldStamp` holds. */
+export function readFileWithDigest(file: string): { sha: string; text: string } {
+  const at = heldStamp(fs.statSync(file, { bigint: true }));
+  const cached = fileDigestCache.get(file);
+  const bytes = fs.readFileSync(file);
+  const text = bytes.toString("utf8");
+  if (cached && cached.stamp === at && heldStamp(fs.statSync(file, { bigint: true })) === at) {
+    if (cached.mayRunTools === undefined) cached.mayRunTools = FORMAL_TOOL_REF.test(text);
+    if (cached.hasContract === undefined) cached.hasContract = bytes.includes("//@");
+    putDigestCache(file, cached);
+    return { sha: cached.sha, text };
+  }
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  putDigestCache(file, { stamp: at, sha, hasContract: bytes.includes("//@"), mayRunTools: FORMAL_TOOL_REF.test(text) });
+  return { sha, text };
+}
+
+/** The file's `heldStamp`, or nothing while it is missing or still settling. */
+export function fileStampText(file: string): string | undefined {
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat ? heldStamp(stat) : undefined;
+}
+
+export function fileMayRunFormalTools(file: string): boolean {
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return false;
+  const at = heldStamp(stat);
+  const cached = fileDigestCache.get(file);
+  if (cached && cached.stamp === at && cached.mayRunTools !== undefined) {
+    putDigestCache(file, cached);
+    return cached.mayRunTools;
+  }
+  const bytes = fs.readFileSync(file);
+  const text = bytes.toString("utf8");
+  const mayRun = FORMAL_TOOL_REF.test(text);
+  if (cached && cached.stamp === at) {
+    cached.mayRunTools = mayRun;
+    putDigestCache(file, cached);
+  } else {
+    putDigestCache(file, {
+      stamp: at,
+      sha: createHash("sha256").update(bytes).digest("hex"),
+      hasContract: bytes.includes("//@"),
+      mayRunTools: mayRun,
+    });
+  }
+  return mayRun;
+}
+
+const PLAIN_TEST_SCRIPT_FORBIDDEN = /\b(?:spec(?:\.ts|\.js)?|vibestack|quint|dafny|lsc|lemmascript|node|sh|bash|zsh|tsx|ts-node)\b/;
+const FORMAL_DEP_NAMES = ["vibestack", "@informalsystems/quint", "lemmascript"] as const;
+
+export function packageRunsFormalTools(root: string, stage: "tests" | "traces"): boolean {
+  const pkg = manifest(root);
+  const scripts = pkg.scripts ?? {};
+  if (stage === "tests") {
+    const testScript = typeof scripts.test === "string" ? scripts.test : "";
+    if (testScript && (!/\bvitest\b/.test(testScript) || PLAIN_TEST_SCRIPT_FORBIDDEN.test(testScript))) return true;
+  } else if (Object.keys(scripts).some((name) => name.startsWith("driver:"))) {
+    return true;
+  }
+  for (const { directory } of workspacePackages(root)) {
+    const depPkg = directory === root ? pkg : manifest(directory);
+    if (depPkg.dependencies && FORMAL_DEP_NAMES.some((dep) => dep in depPkg.dependencies)) return true;
+    for (const file of packageCode(directory)) {
+      if (fileMayRunFormalTools(path.join(directory, file))) return true;
+    }
+  }
+  return false;
 }
 
 export function cachedFileData<T>(file: string, key: "shelled", compute: (bytes: Buffer) => T): T {
   const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   if (!stat) throw new Error(`ENOENT: no such file or directory, open '${file}'`);
-  const at = formatStamp(stat);
+  const at = heldStamp(stat);
   const cached = fileDigestCache.get(file);
   if (cached && cached.stamp === at && cached[key] !== undefined) {
     putDigestCache(file, cached);
@@ -111,7 +212,7 @@ export function cachedFileData<T>(file: string, key: "shelled", compute: (bytes:
   return computed;
 }
 
-/** SHA-256 hex digest of a file, cached in memory while its stat stamp (dev, ino, size, mtimeNs, ctimeNs) is unchanged. */
+/** SHA-256 hex digest of a file, remembered while its `heldStamp` holds. */
 export function fileDigest(file: string): string {
   const entry = statEntry(file);
   if (!entry) throw new Error(`ENOENT: no such file or directory, open '${file}'`);
@@ -441,8 +542,24 @@ export function readSrc(root: string): SrcFile[] {
   const files = codeDirs(root).flatMap((dir) => filesUnder(root, `${dir}src`)).filter((f) => /\.(?:[mc]?ts|tsx|[mc]?jsx?|vibex?)$/.test(f) && !SIDECAR.test(f));
   const out: SrcFile[] = [];
   for (const f of files) {
-    const buf = fs.readFileSync(path.join(root, f));
-    if (!buf.includes("//@")) continue;
+    const full = path.join(root, f);
+    const stat = fs.statSync(full, { bigint: true, throwIfNoEntry: false });
+    if (!stat) continue;
+    const at = heldStamp(stat);
+    const cached = fileDigestCache.get(full);
+    if (cached && cached.stamp === at && cached.hasContract === false) {
+      putDigestCache(full, cached);
+      continue;
+    }
+    const buf = fs.readFileSync(full);
+    const hasContract = buf.includes("//@");
+    if (cached && cached.stamp === at) {
+      cached.hasContract = hasContract;
+      putDigestCache(full, cached);
+    } else {
+      putDigestCache(full, { stamp: at, sha: createHash("sha256").update(buf).digest("hex"), hasContract });
+    }
+    if (!hasContract) continue;
     out.push({ file: f, code: buf.toString("utf8"), ts: /\.ts$/.test(f) });
   }
   return out;
@@ -462,16 +579,13 @@ export function manifest(dir: string) {
     manifestCache.delete(file);
     return {};
   }
-  const at = formatStamp(stat);
+  const at = heldStamp(stat);
   const cached = manifestCache.get(file);
   if (cached && cached.stamp === at) return cached.value;
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, any>;
-    if (!manifestCache.has(file) && manifestCache.size >= MANIFEST_CACHE_LIMIT) {
-      const oldest = manifestCache.keys().next().value;
-      if (oldest !== undefined) manifestCache.delete(oldest);
-    }
-    manifestCache.set(file, { stamp: at, value });
+    if (at === undefined) manifestCache.delete(file);
+    else putBounded(manifestCache, MANIFEST_CACHE_LIMIT, file, { stamp: at, value });
     return value;
   } catch (e) {
     throw new Error(`${file}: ${(e as Error).message}`, { cause: e });
@@ -657,23 +771,30 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
 export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string[]): string {
   const fullSha = fileDigest(lockFile);
   if (path.basename(lockFile) !== "pnpm-lock.yaml") return fullSha;
-  const parsed = parsePnpmLock(lockFile, fullSha);
-  if (!parsed) return fullSha;
   const lockDir = fs.realpathSync(path.dirname(lockFile));
-  const selectedImporters = new Set<string>();
-  if (parsed.importers.has(".")) selectedImporters.add(".");
+  const relSet = new Set<string>();
   for (const dir of workspaceDirs) {
     let realDir: string;
     try { realDir = fs.realpathSync(dir); } catch { return fullSha; }
     const rel = path.relative(lockDir, realDir).split(path.sep).join("/") || ".";
     if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return fullSha;
-    if (!parsed.importers.has(rel)) return fullSha;
+    relSet.add(rel);
+  }
+  const relKey = [...relSet].sort().join("\0");
+  const { value: persisted, keep: persistSlice } = lasting(`lock-slice ${lockFile}\0${relKey}`, [lockFile], fullSha);
+  if (persisted !== undefined) return persisted;
+  const parsed = parsePnpmLock(lockFile, fullSha);
+  if (!parsed) return persistSlice(fullSha);
+  const selectedImporters = new Set<string>();
+  if (parsed.importers.has(".")) selectedImporters.add(".");
+  for (const rel of relSet) {
+    if (!parsed.importers.has(rel)) return persistSlice(fullSha);
     selectedImporters.add(rel);
   }
   const initialImporters = [...selectedImporters].sort();
   const sliceKey = initialImporters.join("\0");
   const cached = parsed.sliceDigests.get(sliceKey);
-  if (cached) return cached;
+  if (cached) return persistSlice(cached);
 
   const importerQueue = [...initialImporters];
   const seenSnaps = new Set<string>();
@@ -729,7 +850,7 @@ export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string
   for (const pkgKey of [...seenPkgs].sort()) hash.update(`\0P:${pkgKey}\0`).update(parsed.packages.get(pkgKey)!);
   const result = hash.digest("hex");
   parsed.sliceDigests.set(sliceKey, result);
-  return result;
+  return persistSlice(result);
 }
 
 const prosePatterns = new Map<string, RegExp>();
@@ -743,8 +864,8 @@ const prosePattern = (specDir: string) => {
   return pattern;
 };
 
-/** A package and the workspace packages it depends on, and theirs, each once: by its real directory and the name it is depended on by. */
-export function workspacePackages(root: string, observe?: (directory: string) => void): { directory: string; name: string }[] {
+/** A package and the workspace packages it depends on by `fields`, and theirs, each once: by its real directory and the name it is depended on by. */
+export function workspacePackages(root: string, observe?: (directory: string) => void, fields = ["peerDependencies", "devDependencies", "dependencies", "optionalDependencies"]): { directory: string; name: string }[] {
   const found = new Map<string, string>();
   const pending = [{ directory: root, name: "." }];
   for (const { directory, name } of pending) {
@@ -753,7 +874,7 @@ export function workspacePackages(root: string, observe?: (directory: string) =>
     found.set(from, name);
     observe?.(from);
     const pkg = manifest(from);
-    for (const [dependency, version] of Object.entries({ ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies, ...pkg.optionalDependencies }).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [dependency, version] of Object.entries<unknown>(Object.assign({}, ...fields.map((field) => pkg[field]))).sort(([a], [b]) => a.localeCompare(b))) {
       const at = path.join(from, "node_modules", dependency);
       if (String(version).startsWith("workspace:") && fs.existsSync(at)) pending.push({ directory: at, name: dependency });
     }
@@ -779,8 +900,9 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
   const served = (file: string) => !isTestFile(file) && ![DRIVERS, TRACES, COUNTEREXAMPLES].some((dir) => file.startsWith(`${dir}/`));
   const update = (from: string, file: string, checkGenImport: boolean): boolean => {
     const full = path.join(from, file);
-    const hasGenImport = (text: string) => text.includes("gen/") && tsApi().preProcessFile(text, true, true).importedFiles
-      .some(({ fileName }) => /^\.\.?\//.test(fileName) && path.posix.join(path.posix.dirname(file), fileName).startsWith("gen/"));
+    const hasGenImport = (text: string) => /(?:import|export|from|require)[\s\S]{0,80}gen\//.test(text)
+      && tsApi().preProcessFile(text, true, true).importedFiles
+        .some(({ fileName }) => /^\.\.?\//.test(fileName) && path.posix.join(path.posix.dirname(file), fileName).startsWith("gen/"));
     const entry = statEntry(full, checkGenImport ? hasGenImport : undefined);
     if (!entry) throw new Error(`ENOENT: no such file or directory, open '${full}'`);
     hash.update(`${file}\0${entry.sha}\0`);
@@ -872,11 +994,27 @@ export function fileCitations(file: string, text: string, specDir = specDirConte
   }
   return out;
 }
+export function cachedFileCitations(displayFile: string, absFile: string, specDir = specDirContext.getStore() ?? "spec"): Citation[] {
+  const stat = fs.statSync(absFile, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return [];
+  const at = heldStamp(stat);
+  const cacheKey = `${absFile}\0${specDir}\0${displayFile}`;
+  const cached = citationsCache.get(cacheKey);
+  if (cached && cached.stamp === at) {
+    putBounded(citationsCache, CITATIONS_CACHE_LIMIT, cacheKey, cached);
+    return cached.items;
+  }
+  const { text } = readFileWithDigest(absFile);
+  const items = fileCitations(displayFile, text, specDir);
+  if (at !== undefined) putBounded(citationsCache, CITATIONS_CACHE_LIMIT, cacheKey, { stamp: at, items });
+  return items;
+}
+
 /** Every citation in the code of `dirs`, which are `codeDirs` (all of them unless given): an owner cites as the root does. */
 export const citations = (root: string, dirs = codeDirs(root)): Citation[] => {
   const specDir = loadConfig(root).spec.dir;
   return dirs.flatMap((dir) => packageCode(path.join(root, dir))
-    .flatMap((f) => fileCitations(dir + f, fs.readFileSync(path.join(root, dir, f), "utf8"), specDir)));
+    .flatMap((f) => cachedFileCitations(dir + f, path.join(root, dir, f), specDir)));
 };
 
 export function missingCitations(specs: Spec[], found: Citation[]): string[] {
@@ -920,17 +1058,62 @@ export function packageFiles(root: string, keep: (file: string) => boolean,
 }
 export const packageCode = (root: string) => packageFiles(root, (file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file) && !SIDECAR.test(file));
 
+function findGitTopLevel(root: string): string | undefined {
+  let dir: string;
+  try { dir = fs.realpathSync(path.resolve(root)); } catch { dir = path.resolve(root); }
+  for (;;) {
+    if (fs.lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false })) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
 /** What git ignores and does not track in a package, as paths from it, a directory's ending in "/": nothing outside a repository. */
 function gitIgnored(root: string): Set<string> {
   const memo = currentCheckMemo();
-  const key = memo ? path.resolve(root) : undefined;
-  if (key) {
-    const cached = memo!.gitIgnored.get(key);
+  const resolved = path.resolve(root);
+  if (memo) {
+    const cached = memo.gitIgnored.get(resolved);
     if (cached) return cached;
+  }
+  const gitTop = findGitTopLevel(resolved);
+  if (!gitTop) {
+    const empty = new Set<string>();
+    memo?.gitIgnored.set(resolved, empty);
+    return empty;
+  }
+  if (memo) {
+    let realRoot: string;
+    try { realRoot = fs.realpathSync(resolved); } catch { realRoot = resolved; }
+    const rel = path.relative(gitTop, realRoot).split(path.sep).join("/");
+    let repoMap = memo.gitRepoIgnored.get(gitTop);
+    if (!repoMap) {
+      const listed = spawnSync("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: gitTop, encoding: "utf8", maxBuffer: 1 << 28 });
+      const entries = listed.status === 0 ? listed.stdout.split("\0").filter((entry) => entry && entry !== "./" && !entry.startsWith("../")) : [];
+      repoMap = new Map([["", entries]]);
+      memo.gitRepoIgnored.set(gitTop, repoMap);
+    }
+    const allEntries = repoMap.get("")!;
+    if (!rel) {
+      const result = new Set(allEntries);
+      memo.gitIgnored.set(resolved, result);
+      return result;
+    }
+    const prefix = `${rel}/`;
+    const ancestorCollapsed = allEntries.some((entry) => entry.endsWith("/") && (prefix === entry || prefix.startsWith(entry)));
+    if (!ancestorCollapsed) {
+      const scoped = new Set<string>();
+      for (const entry of allEntries) {
+        if (entry.startsWith(prefix)) scoped.add(entry.slice(prefix.length));
+      }
+      memo.gitIgnored.set(resolved, scoped);
+      return scoped;
+    }
   }
   const listed = spawnSync("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
   const ignored = new Set(listed.status === 0 ? listed.stdout.split("\0").filter((entry) => entry && entry !== "./" && !entry.startsWith("../")) : []);
-  if (key) memo!.gitIgnored.set(key, ignored);
+  memo?.gitIgnored.set(resolved, ignored);
   return ignored;
 }
 
@@ -945,14 +1128,18 @@ interface Names { stems: string[]; prefixes: string[] }
 
 /** The names a file writes, remembered while it holds the bytes they were read from. */
 function namesIn(file: string): Names {
-  const entry = statEntry(file, undefined, true);
-  if (entry?.names) return entry.names;
-  const text = fs.readFileSync(file, "utf8");
-  const names = extractNamesFromText(text);
-  if (entry) {
-    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-    if (stat && formatStamp(stat) === entry.stamp) entry.names = names;
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  const at = stat ? heldStamp(stat) : undefined;
+  if (at !== undefined) {
+    const cached = namesCache.get(file);
+    if (cached && cached.stamp === at) {
+      putBounded(namesCache, NAMES_CACHE_LIMIT, file, cached);
+      return cached.names;
+    }
   }
+  const { text } = readFileWithDigest(file);
+  const names = extractNamesFromText(text);
+  if (at !== undefined) putBounded(namesCache, NAMES_CACHE_LIMIT, file, { stamp: at, names });
   return names;
 }
 

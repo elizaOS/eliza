@@ -29,7 +29,6 @@ function findBin(name: string) {
   return exe;
 }
 
-fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 fs.mkdirSync(scratchDir, { recursive: true });
 
@@ -48,6 +47,11 @@ function pruneStaleCompiled(dir: string, rootDir: string, sourceExts: string[]) 
       fs.rmSync(abs, { force: true });
     }
   }
+}
+
+function copyStdSpecs(srcDir: string, destDir: string) {
+  fs.rmSync(destDir, { recursive: true, force: true });
+  fs.cpSync(srcDir, destDir, { recursive: true });
 }
 
 pruneStaleCompiled(compiledOutDir, compiledOutDir, [".ts", ".tsx", ".vibe", ".vibex"]);
@@ -82,27 +86,31 @@ if (!fs.existsSync(buildTsconfig) || fs.readFileSync(buildTsconfig, "utf8") !== 
   fs.writeFileSync(buildTsconfig, tsconfigText);
 }
 
+const { stdout, stderr } = await execFileAsync(findBin("vibelang"), ["-p", buildTsconfig], {
+  cwd: studioDir,
+  maxBuffer: 16 * 1024 * 1024,
+});
+if (stdout) process.stdout.write(stdout);
+if (stderr) process.stderr.write(stderr);
+
+const mainEntry = path.join(compiledOutDir, "studio", "src", "main.js");
+if (!fs.existsSync(mainEntry)) {
+  throw new Error(`Expected compiled Studio entry at ${mainEntry}`);
+}
+
+process.env.STUDIO_VIBE_OUT = compiledOutDir;
+
 const buildPageTask = async () => {
   await viteBuild({ configFile: path.join(studioDir, "vite.config.ts") });
   verifyPageFiles(pageDir);
 };
 
 const buildServerTask = async () => {
-  const { stdout, stderr } = await execFileAsync(findBin("vibelang"), ["-p", buildTsconfig], {
-    cwd: studioDir,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (stdout) process.stdout.write(stdout);
-  if (stderr) process.stderr.write(stderr);
-
-  const mainEntry = path.join(compiledOutDir, "studio", "src", "main.js");
-  if (!fs.existsSync(mainEntry)) {
-    throw new Error(`Expected compiled Studio entry at ${mainEntry}`);
-  }
-
   await esbuild({
     entryPoints: [mainEntry],
     bundle: true,
+    minify: true,
+    keepNames: true,
     platform: "node",
     format: "esm",
     target: "node26",
@@ -124,5 +132,5 @@ const buildServerTask = async () => {
 await Promise.all([buildPageTask(), buildServerTask()]);
 const stdSource = path.join(packagesDir, "std");
 if (fs.existsSync(stdSource)) {
-  fs.cpSync(stdSource, path.join(distDir, "std"), { recursive: true });
+  copyStdSpecs(stdSource, path.join(distDir, "std"));
 }

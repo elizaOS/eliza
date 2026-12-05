@@ -5,6 +5,7 @@ import type { CloudContext, Sweep } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { expireCheckoutSession, findCheckoutSession, providerReply, retrieveCheckoutSession, type StripeCheckoutSession } from "../providers/stripe.vibe"
 import { Store, toText, type Tx } from "../store/connection.vibe"
+import { recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
 import { applyCheckoutEvent, checkoutAt, loadCheckout, pinnedCustomer, providerTimeout, stepCheckout, type StoredCheckout } from "./checkout.vibe"
 
@@ -122,7 +123,7 @@ effect function settleLookup(tx: Tx, organizationId: string, commandId: string, 
   const stored = try loadCheckout(tx, commandId)
   if (stored === undefined) return undefined
   if (canResolve(checkoutAt(stored.state, now), { tag: "NothingSeen" }, "")) {
-    return try stepCheckout(tx, organizationId, commandId, { event: { type: "resolve", lookup: { tag: "NothingSeen" }, sessionId: "" }, by: stored.state.receipt.session.owner, now })
+    return try stepCheckout(tx, organizationId, commandId, { event: { type: "resolve", lookup: { tag: "NothingSeen" }, sessionId: "" }, by: recordedOwner(stored.state.receipt), now })
   }
 }
 
@@ -158,7 +159,7 @@ effect function readBackOpen(organizationId: string, commandId: string, state: C
     if (seen === undefined) return
     const after = try applyCheckoutEvent(tx, seen, now)
     if (after !== undefined && canReadBackOpen(checkoutAt(after, now))) {
-      try stepCheckout(tx, organizationId, commandId, { event: { type: "readBackOpen" }, by: after.receipt.session.owner, now })
+      try stepCheckout(tx, organizationId, commandId, { event: { type: "readBackOpen" }, by: recordedOwner(after.receipt), now })
     }
   })
 }

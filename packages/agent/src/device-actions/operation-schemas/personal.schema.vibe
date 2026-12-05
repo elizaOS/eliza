@@ -110,10 +110,18 @@ const CalendarFields = sampledSchema(
   Schema.Struct({ ...calendarText, ...CalendarSpan.fields }),
   ({ title, description, location, ...span }) => ({ title, description, location, ...calendarRange(span) }),
 )
+const draftText = { title: Schema.optionalKey(calendarText.title), description: Schema.optionalKey(calendarText.description), location: Schema.optionalKey(calendarText.location) }
+const draftSpan = { start: Schema.optionalKey(Instant), end: Schema.optionalKey(Instant), timeZone: Schema.optionalKey(ZoneName) }
+const CalendarDraftFields = sampledSchema(
+  Schema.Struct({ ...draftText, ...draftSpan }).check(Schema.makeFilter(({ start, end, timeZone }) =>
+    start === undefined && end === undefined ? true : start !== undefined && end !== undefined && timeZone !== undefined && eventSpanAdmitted(Date.parse(start), Date.parse(end)))),
+  Schema.Struct({ ...draftText, span: Schema.optionalKey(CalendarSpan) }),
+  ({ span, ...text }) => ({ ...text, ...(span === undefined ? {} : calendarRange(span)) }),
+)
 export const CalendarSource = Schema.Struct({ sourceId: Identifier, sourceRevision: Revision })
 const CalendarTarget = Schema.Struct({ sourceId: Identifier, sourceRevision: Revision, eventId: Identifier, revision: Revision })
 
-const CalendarCreateLocal = Schema.Struct({ type: Schema.Literal("calendar_create_local"), fields: CalendarFields })
+const CalendarCreateLocal = Schema.Struct({ type: Schema.Literal("calendar_create_local"), fields: CalendarDraftFields })
 const CalendarReadNext = Schema.Struct({ type: Schema.Literal("calendar_read_next") })
 const CalendarCreate = Schema.Struct({ type: Schema.Literal("calendar_create"), source: CalendarSource, fields: CalendarFields })
 const CalendarReadSelected = Schema.Struct({ type: Schema.Literal("calendar_read_selected"), target: CalendarTarget })
@@ -121,13 +129,52 @@ const CalendarUpdate = Schema.Struct({ type: Schema.Literal("calendar_update"), 
 const CalendarDelete = Schema.Struct({ type: Schema.Literal("calendar_delete"), target: CalendarTarget })
 export const CalendarOperation = Schema.Union([CalendarCreateLocal, CalendarReadNext, CalendarCreate, CalendarReadSelected, CalendarUpdate, CalendarDelete])
 
+const ClockTime = Schema.String.check(Schema.isPattern(/^(?:[01]\d|2[0-3]):[0-5]\d$/))
+const EventAsked = Schema.Struct({ title: Schema.optionalKey(calendarText.title), date: Schema.optionalKey(CivilDate), time: Schema.optionalKey(ClockTime) })
+const EventChange = Schema.Struct({
+  title: Schema.optionalKey(calendarText.title), date: Schema.optionalKey(CivilDate), time: Schema.optionalKey(ClockTime),
+  durationMinutes: Schema.optionalKey(between(1, Math.floor(longestEventMs / 60_000))),
+  location: Schema.optionalKey(calendarText.location), description: Schema.optionalKey(calendarText.description),
+})
+export const CalendarEditLocal = Schema.Struct({ type: Schema.Literal("calendar_edit_local"), event: EventAsked, change: EventChange })
+export const CalendarReadDay = Schema.Struct({ type: Schema.Literal("calendar_read_day"), date: CivilDate, days: Schema.optionalKey(between(1, 31)) })
+const DayEvent = Schema.Struct({ title: BlankText(1_000), start: Instant, end: Instant, allDay: Schema.Boolean })
+export const CalendarEditLocalResult = Schema.Struct({
+  version, kind: Schema.Literal("calendar_edit_local"),
+  status: Schema.Literals(["opened", "no-match", "several", "read-only", "draft-open", "permission-required"]),
+  timeZone: ZoneName, events: Schema.Array(DayEvent).check(Schema.isMaxLength(5)), shown: Schema.optionalKey(DayEvent),
+})
+export const CalendarDayResult = Schema.Struct({
+  version, kind: Schema.Literal("calendar_read_day"), status: Schema.Literals(["read", "permission-required"]),
+  date: CivilDate, days: between(1, 31), timeZone: ZoneName, complete: Schema.Boolean, events: Schema.Array(DayEvent).check(Schema.isMaxLength(200)),
+})
+export type CalendarEditLocal = typeof CalendarEditLocal.Type
+export type CalendarReadDay = typeof CalendarReadDay.Type
+export type CalendarEditLocalResult = typeof CalendarEditLocalResult.Type
+export type CalendarDayResult = typeof CalendarDayResult.Type
+
+function editDraftShows(result: CalendarEditLocalResult): boolean {
+  switch (result.status) {
+    case "opened": return result.events.length === 1 && result.shown !== undefined
+    case "read-only": return result.events.length === 1 && result.shown === undefined
+    case "several": return result.events.length > 1 && result.shown === undefined
+    case "no-match":
+    case "draft-open":
+    case "permission-required": return result.events.length === 0 && result.shown === undefined
+  }
+}
+
+function dayReadShows(result: CalendarDayResult, op: CalendarReadDay): boolean {
+  return result.date === op.date && result.days === (op.days ?? 1) && (result.status === "read" || (result.events.length === 0 && !result.complete))
+}
+
 const calendarRecord = <K extends string>(kind: K) => Schema.Struct({ version, kind: Schema.Literal(kind), sourceId: Identifier, eventId: Identifier, revision: Revision })
-const CalendarCreateLocalResult = calendarRecord("calendar_create_local")
+const CalendarDrafted = Schema.Struct({ kind: Schema.Literal("calendar-draft"), status: Schema.Literals(["opened", "draft-open", "unavailable"]) })
 const CalendarCreateResult = calendarRecord("calendar_create")
 const CalendarReadSelectedResult = Schema.Struct({ ...calendarRecord("calendar_read_selected").fields, fields: CalendarFields })
 const CalendarUpdateResult = calendarRecord("calendar_update")
 const CalendarDeleteResult = calendarRecord("calendar_delete")
-export const CalendarRecordResult = Schema.Union([CalendarCreateLocalResult, CalendarCreateResult, CalendarReadSelectedResult, CalendarUpdateResult, CalendarDeleteResult])
+export const CalendarRecordResult = Schema.Union([CalendarCreateResult, CalendarReadSelectedResult, CalendarUpdateResult, CalendarDeleteResult])
 
 const CalendarWindow = Schema.Struct({ start: Instant, end: Instant, timeZone: ZoneName })
   .check(Schema.makeFilter(({ start, end }) => interval(start, end, 31 * day)))
@@ -178,12 +225,11 @@ export const CalendarNextResult = sampledSchema(
 export type CalendarOperation = typeof CalendarOperation.Type
 export type CalendarRecordResult = typeof CalendarRecordResult.Type
 export type CalendarNextResult = typeof CalendarNextResult.Type
-type CalendarRecordOperation = Exclude<CalendarOperation, { readonly type: "calendar_read_next" }>
+type CalendarRecordOperation = Exclude<CalendarOperation, { readonly type: "calendar_read_next" | "calendar_create_local" }>
 
 function calendarRecordMatches(result: CalendarRecordResult, op: CalendarRecordOperation) {
   if (result.kind !== op.type) return false
   switch (op.type) {
-    case "calendar_create_local": return true
     case "calendar_create": return result.sourceId === op.source.sourceId
     case "calendar_update": return result.sourceId === op.target.sourceId && result.eventId === op.target.eventId
     case "calendar_read_selected":
@@ -545,6 +591,7 @@ function clockShows(result: ClockHandoffResult, op: ClockHandoff): Evidence | un
 }
 
 const applied: Evidence = { shows: "ReportsApplied", nothingSubmitted: false }
+const drafted = ({ status }: typeof CalendarDrafted.Type): Evidence => status === "unavailable" ? { shows: "ReportsFailed", nothingSubmitted: false } : applied
 const as = (opType: OperationType, versionTwo = false): Classification => ({ opType, versionTwo })
 
 function reads<Op extends WireOperation, R>(
@@ -562,7 +609,9 @@ const reminderReads = <Op extends ReminderOperation, R extends ReminderResult>(o
   reads(operation, result, opType, reminderMatches, reminderVersionTwo)
 
 export const personalFamilies = {
-  calendar_create_local: reads(CalendarCreateLocal, CalendarCreateLocalResult, "CalendarCreateLocal", calendarRecordMatches),
+  calendar_create_local: { operation: CalendarCreateLocal, result: CalendarDrafted, classify: () => as("CalendarCreateLocal"), evidence: drafted },
+  calendar_edit_local: reads(CalendarEditLocal, CalendarEditLocalResult, "CalendarEditLocal", editDraftShows),
+  calendar_read_day: reads(CalendarReadDay, CalendarDayResult, "CalendarReadDay", dayReadShows),
   calendar_read_next: reads(CalendarReadNext, CalendarNextResult, "CalendarReadNext", () => true),
   calendar_create: reads(CalendarCreate, CalendarCreateResult, "CalendarCreate", calendarRecordMatches),
   calendar_read_selected: reads(CalendarReadSelected, CalendarReadSelectedResult, "CalendarReadSelected", calendarRecordMatches),

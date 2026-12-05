@@ -20,8 +20,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class CredentialReplay {
   private static final String AUTHORITY = DeviceCredentialStore.authorityDigest("https://cloud.test");
@@ -30,12 +32,18 @@ public final class CredentialReplay {
 
   private static final class MemorySlots implements DeviceCredentialStore.Slots {
     final Map<String, String> held = new HashMap<>();
+    final Set<String> unconfirmed = new HashSet<>();
     KeyWrite next = KeyWrite.WRITE;
 
     private static boolean key(String slot) { return slot.contains(":key:") || slot.contains(":lease:"); }
 
+    void settle() {
+      next = KeyWrite.WRITE;
+      unconfirmed.clear();
+    }
+
     @Override public String read(String slot) throws IOException {
-      if (key(slot) && next == KeyWrite.UNREADABLE) throw new IOException("unreadable");
+      if (unconfirmed.contains(slot)) throw new IOException("unreadable");
       return held.get(slot);
     }
 
@@ -45,6 +53,7 @@ public final class CredentialReplay {
         throw new IOException("lost");
       }
       held.put(slot, value);
+      if (key(slot) && next == KeyWrite.UNREADABLE) unconfirmed.add(slot);
     }
 
     @Override public void remove(String slot) { held.remove(slot); }
@@ -130,7 +139,7 @@ public final class CredentialReplay {
           yield store.tokenAnswered(CredentialJson.small(e, "attempt"),
             new Token(credentialId, "key-" + credentialId + "-" + account.userId(), account, CredentialJson.whole(e, "keyExpiresAt"), lease)) != Kept.REFUSED;
         } finally {
-          slots.next = KeyWrite.WRITE;
+          slots.settle();
         }
       }
       case "beginRenewal" -> store.beginRenewal() != null;
@@ -150,7 +159,7 @@ public final class CredentialReplay {
               yield store.leaseRotated(version, secret("eliza_lease_refresh_", 54, now + 1),
                 CredentialJson.whole(rotation, "accessExpiresAt"), CredentialJson.whole(rotation, "refreshExpiresAt")) != Kept.REFUSED;
             } finally {
-              slots.next = KeyWrite.WRITE;
+              slots.settle();
             }
           }
           default -> throw new CredentialJson.Malformed("rotation");

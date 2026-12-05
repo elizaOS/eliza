@@ -4,7 +4,9 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
+import { loadConfig } from "../config.ts";
+import { currentCheckMemo, withCheckMemo } from "../installed.ts";
+import { areaDirs, dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
 import type * as PropertiesModule from "./properties.ts";
 
 export const VERSION = 1;
@@ -28,9 +30,35 @@ function resolveTestingSpecifier(root: string): string | undefined {
   }
 }
 
-function generationFingerprint(root: string, testingPackage: string | undefined, testingEntry: string): { hash?: string; hasVibe: boolean } {
+/**
+ * The spec tree a package's gen/ is generated from: its own, or else the nearest above it in its workspace or
+ * repository, whose generation mirrors into it the modules of the areas it owns (units.ts, `mirrorGen`).
+ */
+function specTree(dir: string): string | undefined {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, loadConfig(at).spec.dir))) return at;
+    if (["pnpm-workspace.yaml", ".git"].some((f) => fs.existsSync(path.join(at, f))) || at === path.dirname(at)) return undefined;
+  }
+}
+
+/**
+ * Whether the package in `root` tests the adapter generated from `source`: the package its spec's area belongs to does,
+ * as its owner or a companion (util.ts, `areaDirs`), and the spec tree's root tests those of no owner. A copy in any
+ * other gen/, as the root's of each owner's area, is that package's to test.
+ */
+function ownsAdapter(root: string): (source: string) => boolean {
+  const tree = specTree(root);
+  if (!tree) return () => true;
+  const at = posix(path.relative(tree, root));
+  return (source) => {
+    const dirs = areaDirs(tree, source);
+    return (dirs.length ? dirs : [""]).includes(at);
+  };
+}
+
+function generationFingerprint(root: string, testingPackage: string | undefined, testingEntry: string, adapters: readonly string[]): { hash?: string; hasVibe: boolean } {
   const hash = createHash("sha256").update(JSON.stringify([
-    "gen-tests-v2", VERSION, process.versions.node, testingPackage ?? testingEntry,
+    "gen-tests-v3", VERSION, process.versions.node, testingPackage ?? testingEntry, adapters,
   ]));
   let hasVibe = false;
   let linkFound = false;
@@ -106,12 +134,25 @@ function pruneEmptySubdirs(rootDir: string, current: string) {
   }
 }
 
-export async function generateTests(packageDir: string): Promise<Generated> {
+export async function generateTests(packageDir: string, preGlobbedSources?: readonly string[]): Promise<Generated> {
   const root = path.resolve(packageDir), out = path.join(root, OUT);
   const manifestFile = path.join(out, "manifest.json");
   const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
-  const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
-  if (!sources.length) {
+  const sources = preGlobbedSources ? [...preGlobbedSources] : glob("src/**/*.{schema,contract}.{ts,vibe}");
+  // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them,
+  // of each adapter this package owns, its spec read off the line that names it.
+  const owns = ownsAdapter(root);
+  const adapters = glob("gen/*.effect.vibe").flatMap((file) => {
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    const listed = text.match(/^export const Schemas = \{ (.+) \}$/m);
+    const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
+    // A check's Schema is that of the type it checks, tested under its own name, and its predicate on decoding, which
+    // values drawn at random seldom pass: none is drawn for it (SPEC.md, "Checked values").
+    const typed = path.join(root, file.replace(/\.effect\.vibe$/, ".ts"));
+    const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => found[1]) : []);
+    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))).filter((name) => !checks.has(name)) }] : [];
+  });
+  if (!sources.length && !adapters.length) {
     const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
     if (fs.existsSync(out)) {
       for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
@@ -127,7 +168,10 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   }
   const testingPackage = resolveTestingSpecifier(root);
   const testingEntry = path.join(import.meta.dirname, `index${path.extname(import.meta.filename)}`);
-  const { hash: inputHash, hasVibe } = generationFingerprint(root, testingPackage, testingEntry);
+  const owned = adapters.map((adapter) => adapter.file);
+  const { hash: inputHash, hasVibe } = currentCheckMemo()
+    ? generationFingerprint(root, testingPackage, testingEntry, owned)
+    : withCheckMemo(() => generationFingerprint(root, testingPackage, testingEntry, owned));
   const cached = readCachedResult(out, manifestFile, inputHash);
   if (cached) return cached;
 
@@ -213,6 +257,11 @@ export async function generateTests(packageDir: string): Promise<Generated> {
     }
   }
 
+  for (const { file, schemas } of adapters) emit(`${file.replace(/\.vibe$/, "")}.test.ts`, file, fileDigest(path.join(root, file)).slice(0, 16), schemas.length * 2, (from) => [
+    `import { describe } from "vitest";`, importingTesting(from, "{ schemaTests }"), importing(from, "{ Schemas }", path.join(root, file)), "",
+    `describe(${JSON.stringify(file)}, () => {`, ...schemas.map((name) => `  schemaTests(${JSON.stringify(name)}, Schemas[${JSON.stringify(name)}]);`), "});",
+  ]);
+
   if (fs.existsSync(out)) for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
     if (files.has(file)) continue;
     const full = path.join(out, file);
@@ -226,8 +275,8 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   return result;
 }
 
-export async function main(packageDir = ".") {
-  const { written, unchanged, removed, skipped } = await generateTests(packageDir);
+export async function main(packageDir = ".", preGlobbedSources?: readonly string[]) {
+  const { written, unchanged, removed, skipped } = await generateTests(packageDir, preGlobbedSources);
   const said = (s: Skipped) => `  ${s.file}${s.export === "*" ? "" : `, ${s.export}`}: ${s.reason}`;
   const modules = skipped.filter((s) => s.export === "*"), exports = skipped.filter((s) => s.export !== "*");
   if (modules.length) throw new Error(`generated tests: ${modules.length} ${modules.length === 1 ? "module gets" : "modules get"} no test; make each declare what can be tested, or rename it:\n${modules.concat(exports).map(said).join("\n")}`);

@@ -1,0 +1,10 @@
+<resources>
+ <string name="eliza_messages_review_approve_title">Include Phone Messages in this recap?</string>
+ <string name="eliza_messages_review_revoke_title">Remove Phone Messages access?</string>
+ <string name="eliza_messages_review_approve">Allow recap access</string>
+ <string name="eliza_messages_review_revoke">Remove access</string>
+ <string name="eliza_messages_review_daily">Every day at %1$s</string>
+ <string name="eliza_messages_review_cron">Schedule (cron) %1$s</string>
+ <string name="eliza_messages_review_approve_details">%1$s\n%2$s (%3$s)\n\nRecap chat: %4$s (%5$s)\nAccess expires: %6$s\n\nYour configured AI uses the text of sent and received phone SMS and MMS from local midnight up to the scheduled time to write the recap. The recap goes to the chat above.</string>
+ <string name="eliza_messages_review_revoke_details">%1$s\n%2$s (%3$s)\n\nRecap chat: %4$s (%5$s)\nAccess expires: %6$s\n\nFuture recaps will lose access to sent and received phone SMS and MMS. While access is active, your configured AI uses message text from local midnight up to the scheduled time to write the recap for the chat above.</string>
+</resources>

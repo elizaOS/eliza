@@ -3,6 +3,7 @@ import {
   Machine, boundConversation, boundRoom, enabled, heldConversation, machine, stopConfirmedBy, stopReason, stopTurn, turnId,
   type Attempt, type ClientCall, type ClientStep, type Event, type StopReceipt, type StreamEnd, type TurnClient,
 } from "../../gen/agent__client__turns.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { RuntimeRequestHeaders, RuntimeStream } from "./index.vibe"
 import type { Presentation } from "../../gen/agent__tasks.ts"
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- the schema declarations below read these schemas as values
@@ -121,7 +122,9 @@ function intern(session: Session, record: ConversationRecord) {
   return { conversation, room }
 }
 
-export effect function advanceTurns(session: Session, event: Event) {
+type Stepped = Proven<ClientStep, "agent__client__turns", Event>
+
+export effect function advanceTurns(session: Session, event: Event): (Stepped | undefined)!! {
   if (!enabled(try session.machine.get(), event)) return undefined
   return try orDie(session.machine.send(event))
 }
@@ -138,22 +141,24 @@ function receiptOf(session: Session, answer: unknown): StopReceipt {
   return { tag: "Receipt", room: session.roomIds.get(roomId) ?? 0, reason, outcome: stopOutcome[outcome] }
 }
 
-effect function postStop(session: Session, turn: number, room: number) {
+effect function postStop(session: Session, step: Stepped, call: Extract<ClientCall, { tag: "PostStop" }>) {
+  const { turn, room } = call
   const roomId = encodeURIComponent(session.rooms.get(room) ?? "")
   const answer = tryPromise(() => session.transport.request(`/api/turns/${roomId}/abort`, { reason: stopReason })) catch () => undefined
+  if (answer !== undefined) fileReceipt("agent__client__turns", call.tag, step)
   const receipt = receiptOf(session, answer)
   try advanceTurns(session, { type: "observeStop", turn, receipt })
   return (stopConfirmedBy(receipt, room) ? { kind: "Stopped" } : { kind: "Uncertain" }) satisfies StopResult
 }
 
-function settle(session: Session, step: ClientStep | undefined): Promise<StopResult> {
+function settle(session: Session, step: Stepped | undefined): Promise<StopResult> {
   const live = session.live
   if (step !== undefined && live !== undefined && turnId(step.state.turn) !== live.turn) {
     live.abort.abort(new Error("Stopped"))
     session.live = undefined
   }
   for (const call of step?.out ?? []) {
-    if (call.tag === "PostStop") session.stopping = runPromise(postStop(session, call.turn, call.room))
+    if (step !== undefined && call.tag === "PostStop") session.stopping = runPromise(postStop(session, step, call))
   }
   const posted = step?.out.some((call) => call.tag === "PostStop") === true
   const waiting = posted || stopTurn(Effect.runSync(session.machine.get()).stop) > 0
@@ -167,11 +172,12 @@ function guarded(hooks: ReplyStreamHooks, signal: AbortSignal): ReplyStreamHooks
   const acknowledgment = live(hooks.onAcknowledgment)
   const status = live(hooks.onStatus)
   const tool = live(hooks.onTool)
+  const steps = live(hooks.onSteps)
   const ready = live(hooks.onReady)
   return {
     ...(preview === undefined ? {} : { onPreview: preview }), ...(acknowledgment === undefined ? {} : { onAcknowledgment: acknowledgment }),
     ...(status === undefined ? {} : { onStatus: status }),
-    ...(tool === undefined ? {} : { onTool: tool }), ...(ready === undefined ? {} : { onReady: ready }),
+    ...(tool === undefined ? {} : { onTool: tool }), ...(steps === undefined ? {} : { onSteps: steps }), ...(ready === undefined ? {} : { onReady: ready }),
   }
 }
 
@@ -257,23 +263,22 @@ effect function sendTurn(session: Session, message: TurnMessage, options: TurnOp
   if (!(try owns(session, turn))) return stopped
   const record = bound === undefined ? undefined : session.records.get(bound.conversation)
   let posted: Posted = { ending: "NotDispatched" }
-  let calls: readonly ClientCall[] = []
+  let stepped: Stepped | undefined
   if (bound !== undefined && record !== undefined) {
-    const sent = try advanceTurns(session, { type: "dispatch", turn, conversation: bound.conversation, room: bound.room, streaming: options.stream !== undefined })
-    if (sent === undefined) return stopped
-    calls = sent.out
+    stepped = try advanceTurns(session, { type: "dispatch", turn, conversation: bound.conversation, room: bound.room, streaming: options.stream !== undefined })
+    if (stepped === undefined) return stopped
   }
   const body = { ...message, clientMessageId }
   for (;;) {
-    const call = calls.find((each) => each.tag === "PostMessage")
-    if (call !== undefined && record !== undefined) {
+    const call = stepped?.out.find((each) => each.tag === "PostMessage")
+    if (stepped !== undefined && call !== undefined && record !== undefined) {
       posted = try promise(() => post(session, record, body, call.attempt, options, abort.signal))
+      fileReceipt("agent__client__turns", call.tag, stepped)
       if (!(try owns(session, turn))) return stopped
     }
-    const finished = try advanceTurns(session, { type: "finishTurn", turn, ending: posted.ending })
-    if (finished === undefined) return stopped
-    calls = finished.out
-    if (!calls.some((each) => each.tag === "PostMessage")) break
+    stepped = try advanceTurns(session, { type: "finishTurn", turn, ending: posted.ending })
+    if (stepped === undefined) return stopped
+    if (!stepped.out.some((each) => each.tag === "PostMessage")) break
   }
   if (session.live?.turn === turn) session.live = undefined
   return resultOf(posted, clientMessageId)

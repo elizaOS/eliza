@@ -319,6 +319,10 @@ turn's reply is stored, a later failure that is not a Stop stores no
 second message, even one the binding named (a provider issue a retry got
 past earlier in the turn): the turn answers with the reply it stored and
 ends completed, so what reads how the run ended agrees with that reply.
+Every failure that is not a Stop is also reported to the host's
+diagnostics, never to the owner, with its name, code, status and the
+room and message it ended, so a provider issue the binding never named
+can still be traced to its cause.
 
 ```quint
 pure def storedFailureName(named: str, replied: bool): str =

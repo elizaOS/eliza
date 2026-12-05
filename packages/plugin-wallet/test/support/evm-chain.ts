@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Interface, Transaction, Wallet, id, keccak256, toQuantity } from "ethers";
+import { Interface, Transaction, Wallet, encodeBytes32String, id, keccak256, toQuantity } from "ethers";
 
 export type Gateway = "pass" | "lost" | "refused" | "gatewayError" | "secondCopy" | "missingHash" | "nullHash" | "malformedHash" | "otherHash" | "uppercaseHash";
 
@@ -19,6 +19,7 @@ export interface Chain {
   readonly token: string;
   gateway: Gateway;
   automine: boolean;
+  symbolEncoding: "string" | "bytes32";
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -132,7 +133,12 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     const fundedToken = to.toLowerCase() === token.toLowerCase();
     if (!fundedToken && chainId !== 1n) return { result: "0x" };
     const method = erc20.getFunction(data.slice(0, 10))?.name;
-    if (method === "symbol") return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
+    if (method === "symbol") {
+      if (state.symbolEncoding === "bytes32") {
+        return { result: encodeBytes32String("MKR") };
+      }
+      return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
+    }
     if (method === "decimals") return { result: erc20.encodeFunctionResult("decimals", [6]) };
     if (method === "balanceOf") {
       const [account] = erc20.decodeFunctionData("balanceOf", data);
@@ -148,7 +154,10 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
       case "eth_getBlockByNumber": return { result: block(first) };
       case "eth_getBalance": return { result: toQuantity(balance(String(first))) };
       case "eth_getTransactionCount": return { result: toQuantity(second === "pending" ? pendingNonce(String(first)) : minedNonce(String(first))) };
-      case "eth_estimateGas": return { result: toQuantity(transferGas) };
+      case "eth_estimateGas": {
+        const asked = typeof first === "object" && first !== null && "from" in first && "value" in first ? { from: String(first.from), value: BigInt(String(first.value)) } : undefined;
+        return asked !== undefined && balance(asked.from) < asked.value ? { error: { code: -32003, message: "EVM error: OutOfFunds" } } : { result: toQuantity(transferGas) };
+      }
       case "eth_gasPrice": return { result: toQuantity(baseFee + tip) };
       case "eth_maxPriorityFeePerGas": return { result: toQuantity(tip) };
       case "eth_getTransactionReceipt": return { result: receipt(first) };
@@ -199,6 +208,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     token,
     gateway: "pass",
     automine: true,
+    symbolEncoding: "string",
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },

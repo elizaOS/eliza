@@ -1,7 +1,9 @@
 // The program around spec/assistant.md: it knows who sent each event from the service the event came
 // through, never from what was said (spec/assistant.md, "Who sends an event").
-import { canAcknowledge, Machine, type NotAnEvent, type Rejected, seen } from "../gen/assistant.effect.vibe"
+import type { Bare, SentBy } from "../gen/_machine.ts"
+import { type admits, canAcknowledge, Machine, type NotAnEvent, type Rejected, seen } from "../gen/assistant.effect.vibe"
 import type * as T from "../gen/assistant.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export error NoAnswer { from: T.Actor }
 
@@ -22,7 +24,8 @@ export service World {
   perform(delivery: number, carried: T.Effect): void!NoAnswer
 }
 
-export type Said = "begin" | "confirm" | "decline"
+/** What the person can say with a word: the events the spec lets the Person send that carry nothing more. */
+export type Said = Bare<SentBy<T.Event, typeof admits, "Person">>
 export type Refusal = Rejected | NotAnEvent | NoAnswer
 
 /** Where a turn stopped, and each answer of the model that ended it instead of becoming a choice. */
@@ -42,14 +45,14 @@ export effect function deliver(): void!(NoAnswer | Rejected)!(Machine | World) {
     // spec/assistant.md, "Card details go only into the biller's own page"
     // spec/assistant.md, "A bill is paid only on the biller's own page"
     // A fill or payment waits for that page, judged by the page the world shows now.
-    if (first.tag !== "Said") state = (try machine.send({ type: "load", page: try world.page() }, "World")).state
+    if (first.tag !== "Said") state = (try machine.send({ type: "load", page: try world.page() }, sentBy("World"))).state
     const carried = state.pending[0]
     if (carried === undefined) return
     const delivery = state.delivered + 1
     if (!canAcknowledge(state, delivery, "World")) return
     try world.perform(delivery, carried)
     // Another delivery worker may already have acknowledged this same id.
-    machine.send({ type: "acknowledge", delivery }, "World") catch () => undefined
+    machine.send({ type: "acknowledge", delivery }, sentBy("World")) catch () => undefined
   }
 }
 
@@ -57,17 +60,17 @@ export effect function deliver(): void!(NoAnswer | Rejected)!(Machine | World) {
 effect function observe() {
   const machine = try Machine
   const world = try World
-  const loaded = (try machine.send({ type: "load", page: try world.page() }, "World")).state
+  const loaded = (try machine.send({ type: "load", page: try world.page() }, sentBy("World"))).state
   if (!loaded.waiting) return loaded
   // spec/assistant.md, "Only the world replies, and only to the request still waiting": no answer, or one refused, changes nothing.
   return effect {
-    return (try machine.receive({ type: "reply", request: loaded.request, amount: try world.bill(loaded.request) }, "World")).state
+    return (try machine.receive({ type: "reply", request: loaded.request, amount: try world.bill(loaded.request) }, sentBy("World"))).state
   } catch () => loaded
 }
 
 /** The card the person saves, sent as the Person (spec/assistant.md, "Only the person saves a card"). */
 export effect function remember(card: T.SecretCard): void!Rejected!Machine {
-  try (try Machine).send({ type: "saveCard", card }, "Person")
+  try (try Machine).send({ type: "saveCard", card }, sentBy("Person"))
 }
 
 /**
@@ -80,7 +83,7 @@ export effect function hear(said: Said): Turn!(Rejected | NoAnswer)!(Machine | M
   const refused: Refusal[] = []
   try deliver()
   try observe()
-  try machine.send({ type: said }, "Person")
+  try machine.send({ type: said }, sentBy("Person"))
   // spec/assistant.md, "What the program carries out": a confirmation submits the payment.
   try deliver()
   let state = try machine.get()
@@ -89,10 +92,10 @@ export effect function hear(said: Said): Turn!(Rejected | NoAnswer)!(Machine | M
     // The model's answer can only become the Agent's choice. Any other answer finishes the turn, which
     // spec/assistant.md, "A turn's budget stays within bounds, and a turn being planned has some left" allows.
     state = effect {
-      return (try machine.receive({ type: "choose", choice: try model.choose(seen(state)) }, "Agent")).state
+      return (try machine.receive({ type: "choose", choice: try model.choose(seen(state)) }, sentBy("Agent"))).state
     } catch effect (error) => {
       refused.push(error)
-      return (try machine.send({ type: "choose", choice: "Finish" }, "Agent")).state
+      return (try machine.send({ type: "choose", choice: "Finish" }, sentBy("Agent"))).state
     }
     // spec/assistant.md, "What the program carries out": what this choice returned beside the state.
     try deliver()

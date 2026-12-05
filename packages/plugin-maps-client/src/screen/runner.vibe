@@ -1,4 +1,5 @@
 // spec/maps/screen/index.md, "What the phone is asked to do outside"; spec/core/read.md, "Only the newest ticket's answer is taken, once"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/index.md, "A finger held still on the map for half a second drops a pin there, never during guidance"; spec/maps/screen/index.md, "Cloud's wait holds the screen's requests until it ends, and its end lets them go again"
+import type { Accepted } from "../../gen/_machine.ts"
 import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
 import * as Credits from "../../gen/maps__screen__credits.effect.vibe"
@@ -11,11 +12,11 @@ import type { MapsReads } from "./reads.vibe"
 export type MapsScreenServices = MapsScreenHost | MapsScreenLocation | MapsGuidance | MapsReads | MapsHandoff | Atlas | KeyValueStore.KeyValueStore
 type Running = MapsScreenServices | Screen.Machine | Credits.Machine
 
-interface Steps<S, Ev, Moved, Refused, Undecoded> {
+interface Steps<S, Ev extends { readonly type: string }, Moved, Spec extends string, Refused, Undecoded> {
   readonly changes: Stream.Stream<S>
   get(): S!!
-  send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused
-  receive(input: unknown): Moved!Undecoded
+  send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused
+  receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded
 }
 
 interface Reacting<S, Ev, Fx> {
@@ -36,9 +37,9 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
   let everything: Context.Context<Running> | undefined
   const within = <A>(work: A!!Running): A!! => Effect.suspend(() => everything === undefined ? Effect.die("Maps is not running yet") : Effect.provideContext(work, everything))
 
-  effect function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
-    inner: Steps<S, Ev, Moved, Refused, Undecoded>, { scope, jobOf, timersOf }: Reacting<S, Ev, Fx>,
-  ): Steps<S, Ev, Moved, Refused, Undecoded>!! {
+  effect function reacting<S, Ev extends { readonly type: string }, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Spec extends string, Refused, Undecoded>(
+    inner: Steps<S, Ev, Moved, Spec, Refused, Undecoded>, { scope, jobOf, timersOf }: Reacting<S, Ev, Fx>,
+  ): Steps<S, Ev, Moved, Spec, Refused, Undecoded>!! {
     const turn = try Semaphore.make(1)
     const armed = new Map<string, string>()
 
@@ -91,7 +92,7 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
         try FiberMap.run(running, name, waited, { startImmediately: false })
       }
     }
-    effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+    effect function send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused {
       return try Semaphore.withPermit(turn, effect {
         uninterruptible {
           const moved = try inner.send(stamped(event, try Clock.currentTimeMillis), isCurrent)
@@ -100,7 +101,7 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
         }
       })
     }
-    effect function receive(input: unknown): Moved!Undecoded {
+    effect function receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded {
       return try Semaphore.withPermit(turn, effect {
         uninterruptible {
           const moved = try inner.receive(stamped(input, try Clock.currentTimeMillis))
