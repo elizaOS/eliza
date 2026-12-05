@@ -356,7 +356,7 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
         ? value.split(",").map((entry) => entry.trim())
         : []
     } else {
-      defineOwnValue(result, key, value)
+      result[key] = value
     }
   }
 
