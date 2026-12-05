@@ -14,7 +14,7 @@ module mtproto {
   import type { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
   import type {
-    ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMediaData, TelegramMediaMime, TelegramMeProfile, TelegramMessage, TelegramMessageMedia, TelegramPeerProfile, TelegramProfileMember,
+    ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramMediaData, TelegramMediaMime, TelegramMeProfile, TelegramMessage, TelegramMessageMedia, TelegramPeerProfile, TelegramProfileMember, TelegramWebApp,
   } from "@elizaos/plugin-telegram-client"
   import { telegramMediaMaxBytes, telegramPhotoMaxBytes } from "@elizaos/plugin-telegram-client"
   import type { Redacted } from "effect"
@@ -24,7 +24,10 @@ module mtproto {
     decodeValidatedMedia, decodeValidatedProfilePhoto, defaultUploadFileName, detectImageMediaMime, isAllowedMediaMime, isJpegBytes, isMimeAllowedForKind, sanitizeUploadFileName, validMediaPayloadBytes,
   } from "./media-validation.vibe"
   import {
-    troubleOf, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
+    extractBotCommands, extractEntities, extractReplyMarkup, extractWebPage, validateHttpsUrl, validateSafeLinkUrl,
+  } from "./rich-content.vibe"
+  import {
+    troubleOf, type BotCallbackRequest, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type QrAnswer, type RequestWebAppRequest, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
   } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
@@ -267,6 +270,19 @@ module mtproto {
     kept.media.set(key, entry)
   }
 
+  function extractPhotoMedia(photo: tl.RawPhoto, chat: string, messageId: number, kept?: ClientCache): TelegramMessageMedia | undefined {
+    const chosen = choosePhotoSize(photo.sizes)
+    if (chosen === undefined) return undefined
+    const id = photo.id.toString()
+    if (chosen.size <= telegramMediaMaxBytes) {
+      rememberMedia(kept, chat, messageId, {
+        id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), dcId: photo.dcId,
+        location: { _: "inputPhotoFileLocation", id: photo.id, accessHash: photo.accessHash, fileReference: photo.fileReference, thumbSize: chosen.type },
+      })
+    }
+    return { kind: "photo", id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), width: chosen.w, height: chosen.h }
+  }
+
   function extractMedia(raw: tl.RawMessage, chat: string, kept?: ClientCache): TelegramMessageMedia | undefined {
     const media = raw.media
     if (media === undefined || chat === serviceAccount) return undefined
@@ -274,16 +290,7 @@ module mtproto {
       if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
       const photo = media.photo
       if (photo === undefined || photo._ !== "photo") return undefined
-      const chosen = choosePhotoSize(photo.sizes)
-      if (chosen === undefined) return undefined
-      const id = photo.id.toString()
-      if (chosen.size <= telegramMediaMaxBytes) {
-        rememberMedia(kept, chat, raw.id, {
-          id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), dcId: photo.dcId,
-          location: { _: "inputPhotoFileLocation", id: photo.id, accessHash: photo.accessHash, fileReference: photo.fileReference, thumbSize: chosen.type },
-        })
-      }
-      return { kind: "photo", id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), width: chosen.w, height: chosen.h }
+      return extractPhotoMedia(photo, chat, raw.id, kept)
     }
     if (media._ === "messageMediaDocument") {
       if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
@@ -342,6 +349,12 @@ module mtproto {
     const sender = keyOf(from)
     const info = senders?.get(sender)
     const media = raw._ === "message" ? extractMedia(raw, chat, kept) : undefined
+    const isService = chat === serviceAccount || sender === serviceAccount
+    const entities = raw._ === "message" && !isService ? extractEntities(raw) : undefined
+    const webPage = raw._ === "message" && !isService
+      ? extractWebPage(raw.media, (photo) => extractPhotoMedia(photo, chat, raw.id, kept))
+      : undefined
+    const replyMarkup = raw._ === "message" && !isService ? extractReplyMarkup(raw.replyMarkup) : undefined
     return {
       id: raw.id, chat, from: sender,
       ...(info === undefined ? {} : { fromName: info.name }),
@@ -353,6 +366,9 @@ module mtproto {
       ...(raw._ === "message" && raw.editDate !== undefined ? { editDate: raw.editDate } : {}),
       reactions: raw.reactions?.results.flatMap(({ reaction, count, chosenOrder }) => reaction._ === "reactionEmoji" ? [{ emoji: reaction.emoticon, count, chosen: chosenOrder !== undefined }] : []) ?? [],
       ...(media === undefined ? {} : { media }),
+      ...(entities === undefined ? {} : { entities }),
+      ...(webPage === undefined ? {} : { webPage }),
+      ...(replyMarkup === undefined ? {} : { replyMarkup }),
     }
   }
 
@@ -590,6 +606,7 @@ module mtproto {
     const [found] = await client.getMessages(peerOf(chat), message)
     if (found === null || found === undefined || found.raw._ !== "message") return undefined
     extractMedia(found.raw, chat, kept)
+    if (chat !== serviceAccount) extractWebPage(found.raw.media, (photo) => extractPhotoMedia(photo, chat, found.raw.id, kept))
     return kept.media.get(mediaCacheKey(chat, message))
   }
 
@@ -784,6 +801,53 @@ module mtproto {
     }
   }
 
+  async function callBotCallback(c: TelegramClient, request: BotCallbackRequest, signal: AbortSignal): Promise<TelegramBotCallbackAnswer> {
+    signal.throwIfAborted()
+    const peer = await c.resolvePeer(peerOf(request.chat))
+    signal.throwIfAborted()
+    const answer = await c.call({ _: "messages.getBotCallbackAnswer", peer, msgId: request.message, data: request.data }, { abortSignal: signal })
+    const message = answer.message?.trim() ?? ""
+    const url = validateSafeLinkUrl(answer.url)
+    return {
+      ...(message === "" ? {} : { message }),
+      alert: answer.alert === true,
+      ...(url === undefined ? {} : { url }),
+    }
+  }
+
+  async function readBotCommands(c: TelegramClient, chat: string, signal: AbortSignal): Promise<TelegramBotCommands> {
+    signal.throwIfAborted()
+    const target = peerOf(chat)
+    if (target._ === "peerUser") {
+      const full = await c.getFullUser(target)
+      signal.throwIfAborted()
+      return { commands: extractBotCommands(full.full.botInfo === undefined ? [] : [full.full.botInfo]) }
+    }
+    const full = await c.getFullChat(target)
+    signal.throwIfAborted()
+    const infos = full.full._ === "chatFull" || full.full._ === "channelFull" ? (full.full.botInfo ?? []) : []
+    return { commands: extractBotCommands(infos) }
+  }
+
+  async function callRequestWebApp(c: TelegramClient, request: RequestWebAppRequest, signal: AbortSignal): Promise<TelegramWebApp> {
+    signal.throwIfAborted()
+    const requestedUrl = request.url === undefined ? undefined : validateHttpsUrl(request.url)
+    if (request.url !== undefined && requestedUrl === undefined) throw new MtArgumentError("Mini App URL must use https")
+    if (request.simple && requestedUrl === undefined) throw new MtArgumentError("Simple Mini App requires an https URL")
+    const botTarget = peerOf(request.bot)
+    if (botTarget._ !== "peerUser") throw new MtArgumentError("Mini App bot must be a user peer")
+    const resolvedBot = await c.resolvePeer(botTarget)
+    signal.throwIfAborted()
+    if (resolvedBot._ !== "inputPeerUser") throw new tl.RpcError(400, "USER_ID_INVALID")
+    const bot: tl.RawInputUser = { _: "inputUser", userId: resolvedBot.userId, accessHash: resolvedBot.accessHash }
+    const result = request.simple
+      ? await c.call({ _: "messages.requestSimpleWebView", bot, ...(requestedUrl === undefined ? {} : { url: requestedUrl }), platform: "android" }, { abortSignal: signal })
+      : await c.call({ _: "messages.requestWebView", peer: await c.resolvePeer(peerOf(request.chat)), bot, ...(requestedUrl === undefined ? {} : { url: requestedUrl }), platform: "android" }, { abortSignal: signal })
+    const validated = validateHttpsUrl(result.url)
+    if (validated === undefined) throw new tl.RpcError(400, "WEB_APP_URL_INVALID")
+    return { url: validated }
+  }
+
   type AccountReads = Omit<TelegramUserApi, "sendCode" | "resendCode" | "signIn" | "checkPassword" | "qr" | "cancelLogin" | "restore" | "logOut" | "close" | "forget" | "trouble">
 
   function accountReads(signed: () => TelegramClient, cacheOf: (c: TelegramClient) => ClientCache): AccountReads {
@@ -962,6 +1026,9 @@ module mtproto {
         }
         await c.pinMessage({ chatId, message: request.message, notify: !request.silent, bothSides: request.bothSides })
       },
+      botCallback: (request, signal) => callBotCallback(signed(), request, signal),
+      botCommands: (chat, signal) => readBotCommands(signed(), chat, signal),
+      requestWebApp: (request, signal) => callRequestWebApp(signed(), request, signal),
       sendMedia(request, signal) {
         const c = signed()
         return sendUploadedMedia(c, cacheOf(c), request, signal)
