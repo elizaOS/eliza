@@ -40,7 +40,7 @@ function verdictOf(data: unknown) {
   return { type, name, verdict };
 }
 
-function scratchConsole(trapSigterm = false): string {
+function scratchConsole(): string {
   mkdirSync(join(consoleRoot, ".cache"), { recursive: true });
   const scratch = mkdtempSync(join(consoleRoot, ".cache", "console-"));
   for (const entry of ["index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
@@ -49,7 +49,7 @@ function scratchConsole(trapSigterm = false): string {
   for (const entry of ["package.json", "tokens.json", "generated"]) cpSync(join(consoleRoot, "../../packages/design-system", entry), join(scratch, "packages/design-system", entry), { recursive: true });
   mkdirSync(join(scratch, "fixture"));
   writeFileSync(join(scratch, "fixture/package.json"), JSON.stringify({ name: fixtureName, private: true, type: "module", exports: "./index.js" }));
-  writeFileSync(join(scratch, "fixture/index.js"), trapSigterm ? `import { writeFileSync } from "node:fs";\nimport { fileURLToPath } from "node:url";\nprocess.on("SIGTERM", () => { setTimeout(() => { writeFileSync(fileURLToPath(new URL("../marker.txt", import.meta.url)), ""); process.exit(0); }, 15_000); });\n${fixturePlugin(1)}` : fixturePlugin(1));
+  writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(1));
   mkdirSync(join(scratch, "node_modules/@repo"), { recursive: true });
   symlinkSync("../fixture", join(scratch, "node_modules", fixtureName));
   symlinkSync("../../packages/design-system", join(scratch, "node_modules/@repo/design-system"));
@@ -276,26 +276,35 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
 }, 180_000);
 
 it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
-  const scratch = scratchConsole(true);
+  const scratch = scratchConsole();
+  const ready = join(scratch, "runner-ready");
   const marker = join(scratch, "marker.txt");
+  writeFileSync(join(scratch, "src/dev/runner.vibe"), 'import "./shutdown-fixture.ts"\n');
+  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { writeFileSync } from "node:fs"
+import { Duration, Effect } from "effect"
+process.on("SIGTERM", () => {
+  void Effect.runPromise(Effect.sleep(Duration.seconds(15))).then(() => {
+    writeFileSync(${JSON.stringify(marker)}, "")
+    process.exit(0)
+  })
+})
+process.on("message", () => {})
+process.stdin.resume()
+writeFileSync(${JSON.stringify(ready)}, "")
+`);
   const port = await freePort();
   const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
-  const hmr = hmrMessages(`http://localhost:${port}/`, server.config.webSocketToken);
-  let closed = false;
+  let shutdown: Promise<void> | undefined;
   try {
-    await hmr.next(hmr.agent("agentUp"));
-    closed = await Promise.race([
-      server.close().then(() => true),
-      Effect.runPromise(Effect.sleep(Duration.seconds(60))).then(() => false),
-    ]);
-    expect(closed).toBe(true);
+    await expect.poll(() => existsSync(ready), { interval: 100, timeout: 60_000 }).toBe(true);
+    const closing = server.close();
+    shutdown = closing;
+    await Effect.runPromise(Effect.timeout(Effect.promise(() => closing), Duration.seconds(60)));
     expect(existsSync(directory)).toBe(false);
     expect(existsSync(marker)).toBe(false);
   } finally {
-    hmr.close();
-    if (!closed) {
-      await Promise.race([server.close().catch(() => undefined), Effect.runPromise(Effect.sleep(Duration.seconds(65))).then(() => undefined)]);
-    }
+    const closing = shutdown ?? server.close();
+    await Effect.runPromise(Effect.timeoutOption(Effect.promise(() => closing.catch(() => undefined)), Duration.seconds(65)));
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
