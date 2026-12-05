@@ -478,6 +478,29 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   })
 })
 
+it.effect('A queued coding task attaches to its task document when a freed slot promotes it under production plugin wiring (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const services: Record<string, unknown> = {}
+  const runtime = makeMockRuntime(services)
+  const plugin = createAgentOrchestratorPlugin()
+  try tryPromise(async () => { await plugin.init!({}, runtime) })
+  const acp = new AcpService(runtime, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService(runtime)
+  services[ACP_SUBPROCESS_SERVICE_TYPE] = acp
+  services[ORCHESTRATOR_TASK_SERVICE_TYPE] = tasks
+  const doc = tasks.createTask({ title: "Queued docs", goal: "Write the queued docs", acceptanceCriteria: ["docs written"] })
+  const s1 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Ada", task: "lint" })
+  const _s2 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Bob", task: "test" })
+  const s3 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/q3", label: "Cora", task: "docs", taskId: doc.task.id })
+  try tryPromise(() => acp.stopSession(s1.sessionId))
+  const after = tasks.getTask(doc.task.id)
+  const detailRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("show task"), undefined, { parameters: { action: "history", metric: "detail", taskId: doc.task.id } }))
+  try Effect.try(() => {
+    assert.strictEqual(s3.queued, true)
+    assert.ok(after?.sessions.some((s) => s.label === "Cora"))
+    assert.ok((detailRes.text ?? "").includes("Cora:"))
+  })
+})
+
 it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
   const dir = makeTempDir("orch-acp-agent-")
   const command = writeFakeAcpAgent(dir)
