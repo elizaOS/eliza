@@ -491,7 +491,7 @@ export const shellAction: Action = defineAction(shellTool, {
       if (!bgSvc) return refusedBy(NO_BACKGROUND)
       const admitted = await admitCommand({ runtime, message, callback, conversationId, command: start.command, cwd: given(start.cwd), confirmation: start })
       if (!admitted.ok) return refusedBy(admitted.result)
-      const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd })
+      const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd, history: historyOf(runtime) })
       if (!started.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: started.message }))
       const snap = started.snapshot
       const summary: ProviderDataRecord = { handle: snap.handle, status: snap.status, cwd: snap.cwd, stdout_offset: 0, stderr_offset: 0 }
