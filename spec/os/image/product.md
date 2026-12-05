@@ -145,11 +145,11 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
-The shell reads build-setting declarations in the makefiles it will stage,
-including every prepared contribution fragment, and in the consumer makefiles
-reached from the inherited launcher and contribution. The inspection includes
-conditional declarations. Composition refuses settings that differ from the
-required values.
+The shell reads literal platform-setting assignments and the
+`androidboot.selinux` flag in the staged `.mk` files and the consumer
+makefiles reached from the inherited launcher and contribution. This scan
+also reads declarations inside conditionals. Composition refuses a build
+when the settings read by this check differ from the required values.
 
 Only reachable consumer makefiles count toward the DeskClock requirement.
 Consumer paths refer to the staged vendor overlay relative to the AOSP root.
