@@ -12,7 +12,7 @@ import { deliverGoalCheckin, goalCheckinKind, ownerGoalsAction, ownerGoalsProvid
 import { Facts, Scheduler, onAgent, isAgentScheduledTasks, scheduledTasksServiceType, type AssistantPorts, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { deliverReminder, ownerRemindersAction, ownerRemindersProvider, reminderKind, remindersContext } from "./reminders.vibe"
 import { deliverRoutine, deliverRoutineNudge, ownerRoutinesAction, ownerRoutinesProvider, routineKind, routineNudgeKind, routineRoutes } from "./routines.vibe"
-import { ownerCalendarZone, ownerClockAt, stateOwnerZone } from "./timezone.vibe"
+import { isOwnerFactTurn, ownerCalendarZone, ownerClockAt, stateOwnerZone } from "./timezone.vibe"
 import { currentTodosProvider, todosAction } from "./todos.vibe"
 import { ownerClockProvider as ownerClockInstance, ownerTimezoneEvaluator as ownerTimezoneInstance } from "../gen/assistant__travel.effect.vibe"
 import { ownerTravelEvaluator } from "./travel.vibe"
@@ -136,16 +136,18 @@ function zonePrompt(text: string): string {
 const ownerTimezoneEvaluator = defineEvaluator(ownerTimezoneInstance, {
   description: "Keeps the time zone the owner states, such as \"my timezone is America/New_York\", for reminders, check-ins, routines and the calendar, and reschedules them on it.",
   inputScope: "current_message",
-  shouldRun: async ({ runtime, message }) => message.entityId !== runtime.agentId && typeof message.content.text === "string" && message.content.text.trim() !== "",
+  shouldRun: isOwnerFactTurn,
   prompt: ({ message }) => zonePrompt(message.content.text ?? ""),
   keep: {
-    ReadsZone: async ({ zone }, { runtime, message }) => {
+    ReadsZone: async ({ zone }, context) => {
+      const { runtime, message } = context
       const named = zone.trim().slice(0, 64)
-      if (named === "") return undefined
+      if (named === "" || !(await isOwnerFactTurn(context))) return undefined
       const kept = await onAgent(runtime, stateOwnerZone(named))
-      const followed = kept.changed ? await onAgent(runtime, Effect.orElseSucceed(Effect.as(followOwnerClock(`zone:${message.id ?? kept.zone}`), true), () => false)) : false
+      if (!kept.changed) return undefined
+      const followed = await onAgent(runtime, Effect.orElseSucceed(Effect.as(followOwnerClock(`zone:${message.id ?? kept.zone}`), true), () => false))
       return {
-        text: `Owner time zone is ${kept.zone}${kept.changed && !followed ? "; what fires on it moves over when the assistant next starts" : ""}.`,
+        text: `Owner time zone is ${kept.zone}${followed ? "" : "; what fires on it moves over when the assistant next starts"}.`,
         data: { zone: kept.zone, changed: kept.changed, rescheduled: followed },
         filed: [ownerTimezoneInstance.debt("assistant.zone")],
         resourceId: String(message.entityId),

@@ -164,8 +164,9 @@ pure def wfAllProviderNamesUnique(xs: List[Provider]): Set[str] =
 ### An evaluator reads a finished turn into its input, and does what its effects name
 
 After a turn, the model reads the turn into the evaluator's `<Name>Input`,
-which is what the evaluator asks the model for and refuses where the answer
-is anything else. Each effect names the variant of that input that performs
+which is what the evaluator asks the model for. The evaluator reads only
+the fields of the selected variant and requires their declared types and
+exact wire choices. Each effect names the variant of that input that performs
 it, the resource it acts on, the step of the machine it drives or why the
 spec does not model it, and how far it is committed once it is filed.
 

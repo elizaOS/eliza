@@ -100,13 +100,16 @@ pure def lawAPassedDayWithItsYearIsNotKept(r: StatedReturn, today: int, now: int
 
 ### After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused
 
-The model answers the trip as a word, `away`, `back` or `none`, and the
+The assistant checks that the message comes from its owner before asking
+the model and again before keeping a fact. The model answers the trip as a
+word, `away`, `back` or `none`, and the
 return day as written, empty when none was named; and the zone as written,
 empty when the message states none. An answer with another field, a word
 that is none of these or a value that is not text is refused, and nothing is
-kept. A trip the owner states is kept as an owner fact, and so is the zone,
-through the time zone's own step, in a spec that holds no instance: neither
-is a step of a machine here, so each is filed as what the spec does not model.
+kept. The assistant keeps a trip the owner states and files its receipt.
+It files a zone receipt only when the time zone’s own step changes the
+saved zone. Neither write is a step of this machine, so both receipts name
+the effect outside it.
 
 ```quint
 import agent.* from "../kinds/agent"
