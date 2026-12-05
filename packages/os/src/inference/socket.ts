@@ -26,12 +26,16 @@ export function exchange(socket: string, request: object, signal?: AbortSignal):
     const head = Buffer.alloc(4);
     head.writeInt32BE(body.length);
     const connection = connect({ path: socketPath(socket) });
+    const responseHeader = Buffer.alloc(4);
     const parts: Buffer[] = [];
+    let headerBytes = 0;
+    let responseLength: number | undefined;
     let received = 0;
     let settled = false;
     const done = (fail: Error | undefined, value?: unknown) => {
       if (settled) return;
       settled = true;
+      parts.length = 0;
       signal?.removeEventListener("abort", abort);
       connection.destroy();
       if (fail === undefined) resolve(value);
@@ -44,16 +48,24 @@ export function exchange(socket: string, request: object, signal?: AbortSignal):
     });
     connection.on("data", (chunk: Buffer) => {
       if (settled) return;
-      parts.push(chunk);
-      received += chunk.length;
-      if (received < 4) return;
-      const all = parts.length === 1 ? parts[0] : Buffer.concat(parts, received);
-      const length = all.readInt32BE(0);
-      if (length <= 0) return done(new HostUnreachable("the host answered an empty frame"));
-      if (length > MAX_FRAME_BYTES) return done(new HostUnreachable("the host answered an oversized frame"));
-      if (all.length < 4 + length) return;
+      let offset = 0;
+      if (responseLength === undefined) {
+        offset = Math.min(responseHeader.length - headerBytes, chunk.length);
+        headerBytes += chunk.copy(responseHeader, headerBytes, 0, offset);
+        if (headerBytes < responseHeader.length) return;
+        responseLength = responseHeader.readInt32BE(0);
+        if (responseLength <= 0) return done(new HostUnreachable("the host answered an empty frame"));
+        if (responseLength > MAX_FRAME_BYTES) return done(new HostUnreachable("the host answered an oversized frame"));
+      }
+      const part = chunk.subarray(offset, offset + responseLength - received);
+      if (part.length > 0) {
+        parts.push(part);
+        received += part.length;
+      }
+      if (received < responseLength) return;
+      const payload = parts.length === 1 ? parts[0] : Buffer.concat(parts, responseLength);
       try {
-        done(undefined, JSON.parse(all.subarray(4, 4 + length).toString("utf8")));
+        done(undefined, JSON.parse(payload.toString("utf8")));
       } catch {
         done(new HostUnreachable("the host answered a frame that is not JSON"));
       }
