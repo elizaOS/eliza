@@ -11,10 +11,10 @@ The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c1
 
 ### Action names are unique in the registry
 
-A plugin registers an action under a name, with the subactions its umbrella handler dispatches and the lowest caller [role](./authorization.md) allowed to run it, ranked as authorization ranks the caller's resolved role. A second registration of the same name is refused, so a planned call names exactly one declaration.
+A plugin registers an action under a name, with the subactions its umbrella handler dispatches and the lowest caller role allowed to run it, compared by [rank](./roles.md) with the caller's resolved role. A second registration of the same name is refused, so a planned call names exactly one declaration.
 
 ```quint
-import authorization as Z from "./authorization"
+import roles as Z from "./roles"
 type ActionDecl = { name: str, subactions: List[str], minRole: Z::Role }
 type CallPhase = Planned | Validated | Rejected | Invoked | Succeeded | Failed
 type RejectReason = NotRejected | UnknownAction | UnknownSubaction | NotPermitted | InvalidArguments

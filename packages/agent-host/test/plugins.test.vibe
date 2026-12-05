@@ -92,7 +92,20 @@ it.effect(`A bundled package whose plugin has another name is refused, and one t
   ))
 })
 
-it.effect(`A malformed product route refuses the whole list, then a corrected launch serves its action and route (spec/agent/plugins/profile.md, "Story: Register my product's own actions and routes"; spec/agent/access/routes.md, "A list is loaded whole or not at all")`, effect () => {
+const productV2 = {
+  ...productPlugin,
+  routes: [{ ...productPlugin.routes[0], handler: () => Promise.resolve({ status: 200, body: { pong: 2 } }) }],
+} satisfies AgentPlugin
+
+const swapAttempts: ReadonlyArray<readonly [string, unknown]> = [
+  ["route claim", { ...productV2, routes: [{ ...productV2.routes[0], path: "/api/conversations/product" }] }],
+  ["action claim", { ...productV2, actions: [...productV2.actions, { ...productV2.actions[0], name: "REPLY" }] }],
+  ["register throws", { ...productV2, init: () => Promise.reject(new Error("v3 init failed")) }],
+  ["not a plugin", { name: productPlugin.name }],
+  ["renamed", { ...productV2, name: "renamed-product-fixture" }],
+]
+
+it.effect(`A malformed product route refuses the whole list, then a corrected launch serves its action and route, and swapping its code keeps the agent (spec/agent/plugins/profile.md, "Story: Register my product's own actions and routes"; spec/agent/access/routes.md, "A list is loaded whole or not at all"; spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"; spec/agent/plugins/profile.md, "A swap that claims another owner's route or action, or leaves the allowlist stale, restores the plugin it replaced")`, effect () => {
   const state = try scratch("plan-state")
   const launch = { persistMemory: true, productPlugin: productPlugin.name, allowed: ["REPLY", "IGNORE", "NONE", productActionName] }
   const invalid = try launched(state, {
@@ -106,18 +119,63 @@ it.effect(`A malformed product route refuses the whole list, then a corrected la
   const running = try acquireRelease(startAgent(input), (agent) => orDie(host("retire agent", () => agent.stop())))
   const ping = try host("product route", () => request(socket, { method: "GET", path: "/api/product/ping", token: frame.token }))
   const anonymous = try host("product route without the token", () => request(socket, { method: "GET", path: "/api/product/ping" }))
+  const before = { runtime: running.runtime, status: running.status }
+  const swapped = try host("swap to v2", () => running.swap({ packageName: productPlugin.name, plugin: productV2 }))
+  const attempts: Array<readonly [string, unknown]> = []
+  for (const [step, plugin] of swapAttempts) {
+    const report = try host(step, () => running.swap({ packageName: productPlugin.name, plugin }))
+    attempts.push([step, report.kind === "settled" ? report.outcome : report.kind === "notLoaded" ? { kind: report.kind, cause: report.cause } : { kind: report.kind }])
+  }
+  const pingV2 = try host("v2 route", () => request(socket, { method: "GET", path: "/api/product/ping", token: frame.token }))
+  const anonymousV2 = try host("v2 route without the token", () => request(socket, { method: "GET", path: "/api/product/ping" }))
+  const answer = (said: Awaited<ReturnType<typeof request>>) => "json" in said ? { status: said.status, body: said.json } : said
   try Effect.try(() => assert.deepStrictEqual({
     ready: running.status.ready,
     actions: running.status.actions,
-    ping: "json" in ping ? { status: ping.status, body: ping.json } : ping,
+    ping: answer(ping),
     anonymous: "status" in anonymous ? anonymous.status : anonymous,
+    swapped: swapped.kind === "settled" ? swapped.outcome : swapped,
+    attempts,
+    kept: running.runtime === before.runtime && running.status === before.status,
+    served: running.runtime.actions.map((action) => action.name).filter((name) => name === productActionName),
+    pingV2: answer(pingV2),
+    anonymousV2: "status" in anonymousV2 ? anonymousV2.status : anonymousV2,
   }, {
     ready: true,
     actions: ["IGNORE", "NONE", productActionName, "REPLY"],
     ping: { status: 200, body: { pong: true } },
     anonymous: 401,
+    swapped: { tag: "Swapped", name: productPlugin.name, generation: 2 },
+    attempts: [
+      ["route claim", { tag: "Restored", name: productPlugin.name, cause: "RouteClaimed" }],
+      ["action claim", { tag: "Restored", name: productPlugin.name, cause: "ActionClaimed" }],
+      ["register throws", { tag: "Unregistered", name: productPlugin.name }],
+      ["not a plugin", { kind: "notLoaded", cause: "NotAPlugin" }],
+      ["renamed", { kind: "notLoaded", cause: "Renamed" }],
+    ],
+    kept: true,
+    served: [productActionName],
+    pingV2: { status: 200, body: { pong: 2 } },
+    anonymousV2: 401,
   }))
-}, 120_000)
+  let predecessorAvailable = true
+  const predecessor = { ...productV2, init: () => predecessorAvailable ? Promise.resolve() : Promise.reject(new Error("The predecessor cannot register again")) }
+  const installed = try host("install the predecessor", () => running.swap({ packageName: productPlugin.name, plugin: predecessor }))
+  predecessorAvailable = false
+  const unusable = { ...productV2, init: () => Promise.reject(new Error("The replacement cannot register")) }
+  const retired = try host("replace a plugin that can no longer be restored", () => running.swap({ packageName: productPlugin.name, plugin: unusable }))
+  try Effect.try(() => assert.deepStrictEqual({
+    installed: installed.kind === "settled" ? installed.outcome : installed.kind,
+    recovery: retired.kind === "restart" ? retired.cause : retired.kind,
+    outcome: running.phase().outcome,
+  }, {
+    installed: { tag: "Swapped", name: productPlugin.name, generation: 3 },
+    recovery: "AgentCrashed", outcome: { tag: "ExitedWith", code: 0 },
+  }))
+  const refusedConnection = try Effect.flip(host("contact the retired agent", () => request(socket, { method: "GET", path: "/api/product/ping", token: frame.token })))
+  const cause = refusedConnection.cause
+  try Effect.try(() => assert.strictEqual(typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined, "ENOENT"))
+}, 180_000)
 
 const childRefusals: ReadonlyArray<readonly [string, string, LaunchOptions]> = [
   ["An unknown plugin name", `spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"`, { load: ["@elizaos/plugin-wallet"] }],

@@ -1,8 +1,9 @@
 // Spec results shared between boxes. A pack is a framed archive of spec entry
 // files stored on the Turbo remote cache under the sha256 of its own bytes.
-// Sixteen writer slots per repository and platform class list the packs; a
-// reader unions them and imports the packs it lacks, admitting each entry only
-// when it decompresses to a well-formed spec result. Box side: Node built-ins only.
+// Sixteen writer slots per repository, platform class and entry format list
+// the packs; a reader unions the slots of the formats its worktrees read and
+// imports the packs it lacks, admitting each entry only when it decompresses
+// to a well-formed spec result of that format. Box side: Node built-ins only.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,13 +14,29 @@ export interface PackRemote { readonly apiUrl: string; readonly token: string; r
 /** A published pack: its key, size, entry count and when it was published. */
 export interface PackRef { readonly sha256: string; readonly bytes: number; readonly entries: number; readonly at: string }
 /**
- * Per repo, per box: packs settled (sha256 -> when: imported, refused, gone, or this box's own once merged or aged out),
- * packs this box published, and "<slug>/<name>" entries not yet published. A published pack settled after its `at` is
- * no longer this box's. exchange() returns the whole of `imported` and `published`: a caller stores them as returned
- * and merges only `fresh`.
+ * How a spec entry file holds its result, by the cache.ts that wrote it: "keyed" is a line of JSON saying how it was
+ * keyed and then the JSON of the result; "plain" is the JSON of the result alone, which older checkouts still write.
+ * A reader of one deletes an entry of the other, so they are never mixed in a pack or a slot.
  */
-export interface Ledger { readonly imported: Readonly<Record<string, string>>; readonly published: readonly PackRef[]; readonly fresh: readonly string[] }
-export const emptyLedger: Ledger = { imported: {}, published: [], fresh: [] };
+export type EntryFormat = "keyed" | "plain";
+export const ENTRY_FORMATS: readonly EntryFormat[] = ["keyed", "plain"];
+/** A pack this box published, and the format of every entry in it. */
+export interface Published extends PackRef { readonly format: EntryFormat }
+/**
+ * Per repo, per box: the box it belongs to, packs settled (sha256 -> when: imported, refused, gone, or this box's own
+ * once merged or aged out), packs this box published, "<slug>/<name>" entries not yet published, and per slug the
+ * format its worktrees last wrote. A published pack settled after its `at` is no longer this box's, and a ledger of
+ * another `box` (the image this box was made from) owns none. exchange() returns the whole of `box`, `imported` and
+ * `published`: a caller stores them as returned and merges only `fresh`; `reads` is the caller's.
+ */
+export interface Ledger {
+  readonly box: string;
+  readonly imported: Readonly<Record<string, string>>;
+  readonly published: readonly Published[];
+  readonly fresh: readonly string[];
+  readonly reads: Readonly<Record<string, EntryFormat>>;
+}
+export const emptyLedger: Ledger = { box: "", imported: {}, published: [], fresh: [], reads: {} };
 /** One file in a pack: `name` is "<slug>/<entry name>". */
 export interface PackEntry { readonly name: string; readonly bytes: Uint8Array }
 /** The machine's cache credentials as a box holds them: the box token when the machine has one, else its write token. */
@@ -33,8 +50,14 @@ export interface Exchanged {
   /** Packs of results published and their bytes; a merge of packs already published is not counted. */
   readonly pushed: number;
   readonly pushedBytes: number;
-  /** Entries refused, plus packs whose bytes did not match their key or did not parse. */
+  /** Entries refused, coming in or going out, plus packs whose bytes did not match their key or did not parse. */
   readonly rejected: number;
+  /** Entries the pulled packs added to the pool. */
+  readonly landed: number;
+  /** Small packs of this box replaced by one. */
+  readonly merged: number;
+  /** Why the round did less than it could (a failed request, a refused token, its deadline), or null. */
+  readonly trouble: string | null;
 }
 
 const MAGIC = Buffer.from("vspack1");
@@ -48,20 +71,23 @@ const KEEP_MS = 30 * 24 * 60 * 60_000;
 const HOT_MS = 7 * 24 * 60 * 60_000;
 const MERGE_AT = 8;
 const MERGE_BELOW = [512 * 1024, 4 * 1024 * 1024];
-const PUTS_AT_ONCE = 2;
 const GETS_AT_ONCE = 6;
+/** Packs held in memory at once while importing: each is up to PACK_BYTES. */
+const PACKS_AT_ONCE = 2;
 const TRIES = 3;
 const BACKOFF_MS = 1_000;
 const REQUEST_MS = 120_000;
 const PROBE_MS = 10_000;
 const MAX_ENTRY_TEXT = 256 * 1024 * 1024;
+/** A result longer than this is checked by its ends alone: parsing it would hold several times its size in the owner. */
+const PARSED_TEXT = 16 * 1024 * 1024;
+const WHY_TEXT = 1024 * 1024;
 const NAME_BYTES = 255;
 const ENTRY_FILE = /^([a-z]{1,32})-(?:[!-.0-~]*-)?[0-9a-f]{24}\.json\.(zst|gz)$/;
 const SPEC_CACHE = ".spec-cache";
 const SLUG_BYTES = 200;
 const SLUG_PARTS = 8;
 const SLUG_PART = /^[A-Za-z0-9._@+-]{1,64}$/;
-const NEVER_A_PART = new Set([".", "..", "node_modules", ".git"]);
 const SHA256 = /^[0-9a-f]{64}$/;
 const INCOMING = ".incoming-";
 const CLEARS_UP = new Set(["ENOSPC", "EDQUOT", "EIO", "EMFILE", "ENFILE", "ENOMEM", "EROFS"]);
@@ -69,6 +95,8 @@ const CLEARS_UP = new Set(["ENOSPC", "EDQUOT", "EIO", "EMFILE", "ENFILE", "ENOME
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Lets the owner's other work (its client's link, its timers) run between two entries. */
+const breathe = () => new Promise((resolve) => setImmediate(resolve));
 const u32 = (value: number) => { const out = Buffer.alloc(4); out.writeUInt32BE(value); return out; };
 const framed = (name: string, bytes: number) => 8 + Buffer.byteLength(name) + bytes;
 const endpoint = (apiUrl: string, target: string) => `${apiUrl.replace(/\/+$/, "")}/v8/artifacts${target}?slug=vibestack`;
@@ -100,25 +128,44 @@ export function unpack(bytes: Uint8Array): PackEntry[] {
   return entries;
 }
 
-/**
- * The boundary check for an entry file that came from another box: the name is a spec entry's (printable ASCII, at most
- * 255 bytes), the bytes decompress, the first line is JSON whose `stage` is the name's prefix and whose `parts` is an
- * object, and the rest parses as JSON: what cache.ts's reader asks of an entry before it keeps it.
- */
-export function admit(name: string, bytes: Uint8Array): boolean {
-  const match = name.length <= NAME_BYTES ? ENTRY_FILE.exec(name) : null;
-  if (!match) return false;
+function isJson(text: Buffer): boolean {
+  if (text.length <= PARSED_TEXT) { JSON.parse(text.toString("utf8")); return true; }
+  const first = text[0], last = text[text.length - 1];
+  return (first === 123 && last === 125) || (first === 91 && last === 93);
+}
+
+function isWhy(line: Buffer, stage: string): boolean {
+  if (line.length > WHY_TEXT) return false;
   try {
-    const text = match[2] === "zst" ? zstdDecompressSync(bytes, { maxOutputLength: MAX_ENTRY_TEXT }) : gunzipSync(bytes, { maxOutputLength: MAX_ENTRY_TEXT });
-    const end = text.indexOf(10);
-    if (end < 0) return false;
-    const why: unknown = JSON.parse(text.subarray(0, end).toString("utf8"));
-    JSON.parse(text.subarray(end + 1).toString("utf8"));
-    return isRecord(why) && why.stage === match[1] && isRecord(why.parts);
+    const why: unknown = JSON.parse(line.toString("utf8"));
+    return isRecord(why) && why.stage === stage && isRecord(why.parts);
   } catch {
     return false;
   }
 }
+
+/**
+ * The format of an entry file, or null for anything a cache.ts would delete on read: the name is a spec entry's
+ * (printable ASCII, at most 255 bytes) and the bytes decompress, to a first line of JSON whose `stage` is the name's
+ * prefix and whose `parts` is an object followed by JSON ("keyed"), or to one JSON value ("plain"). A result past
+ * 16 MiB is not parsed: it must open and close as an object or an array, and decompressing it whole has already
+ * shown it was not cut short.
+ */
+export function entryFormat(name: string, bytes: Uint8Array): EntryFormat | null {
+  const match = name.length <= NAME_BYTES ? ENTRY_FILE.exec(name) : null;
+  if (!match) return null;
+  try {
+    const text = match[2] === "zst" ? zstdDecompressSync(bytes, { maxOutputLength: MAX_ENTRY_TEXT }) : gunzipSync(bytes, { maxOutputLength: MAX_ENTRY_TEXT });
+    const end = text.indexOf(10);
+    if (end >= 0 && isWhy(text.subarray(0, end), match[1]!)) return isJson(text.subarray(end + 1)) ? "keyed" : null;
+    return isJson(text) ? "plain" : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The boundary check for an entry file that came from another box, or goes to one: it is what a cache.ts reading `format` keeps. */
+export const admit = (name: string, bytes: Uint8Array, format: EntryFormat): boolean => entryFormat(name, bytes) === format;
 
 /**
  * Boxes share spec results only within one class: OS release, CPU architecture and the exact Node version the
@@ -130,23 +177,29 @@ export function platformClass(node: string): string {
   return sha256(["vs-platform-v1", field("ID"), field("VERSION_ID"), process.arch, node.replace(/^v/, "")].join("\0")).slice(0, 16);
 }
 
+/** What names this box among the boxes of its machine: boat's id for the sandbox, else the host's name. */
+export const boxId = (): string => process.env.BOAT_ID || os.hostname();
+
 /** The writer slot a box with this id publishes to. */
 export const slotOf = (id: string): number => createHash("sha256").update(id).digest().readUInt32BE(0) % SLOTS;
 
-/** The remote key of one writer slot's index. */
-export const slotKey = (repoKey: string, platform: string, slot: number): string =>
-  sha256(`vs-spec-slot-v1\0${repoKey}\0${platform}\0${slot}`);
+/** The remote key of one writer slot's index: the packs of one entry format. */
+export const slotKey = (repoKey: string, platform: string, format: EntryFormat, slot: number): string =>
+  sha256(`vs-spec-slot-v2\0${repoKey}\0${platform}\0${format}\0${slot}`);
+
+/** Whether a directory name may lie on the way to a spec cache directory: never node_modules, and nothing hidden but `.spec-cache` itself. */
+export const specPathPart = (part: string): boolean => part === SPEC_CACHE || (part !== "node_modules" && !part.startsWith("."));
 
 /**
  * Where "<slug>/<name>" belongs in a pool, or null. A slug is a worktree-relative spec cache directory with "/" as
- * "~": at most 8 parts of letters, digits and "._@+-", one of them ".spec-cache", none of them ".", "..",
- * "node_modules" or ".git". Seeding turns a slug back into a directory, so nothing else may name one.
+ * "~": at most 8 parts of letters, digits and "._@+-", one of them ".spec-cache", none of them "node_modules" or
+ * another hidden name (".", "..", ".git", ".cache"). Seeding turns a slug back into a directory, so nothing else may name one.
  */
 export function poolPath(item: string): { slug: string; name: string } | null {
   const [slug, name, extra] = item.split("/");
   if (slug === undefined || name === undefined || extra !== undefined || slug.length > SLUG_BYTES || name.length > NAME_BYTES || !ENTRY_FILE.test(name)) return null;
   const parts = slug.split("~");
-  return parts.length <= SLUG_PARTS && parts.includes(SPEC_CACHE) && parts.every((part) => SLUG_PART.test(part) && !NEVER_A_PART.has(part)) ? { slug, name } : null;
+  return parts.length <= SLUG_PARTS && parts.includes(SPEC_CACHE) && parts.every((part) => SLUG_PART.test(part) && specPathPart(part)) ? { slug, name } : null;
 }
 
 /** What a box's copy of turbo-cache.json grants: its box token when it has one, never the write token beside it. */
@@ -176,7 +229,7 @@ function isPackRef(value: unknown): value is PackRef {
     && typeof value.at === "string" && Number.isFinite(Date.parse(value.at));
 }
 
-const oldestFirst = (refs: readonly PackRef[]) => [...refs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.sha256 < b.sha256 ? -1 : 1));
+const oldestFirst = <R extends PackRef>(refs: readonly R[]): R[] => [...refs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.sha256 < b.sha256 ? -1 : 1));
 
 /** A slot's packs, the newest SLOT_REFS of them; [] for a body that is not a slot. */
 function parseSlot(body: Buffer): PackRef[] {
@@ -253,29 +306,42 @@ async function send(round: Round, method: "GET" | "PUT" | "POST", target: string
   return null;
 }
 
-/** Packs `fresh` from the pool and PUTs each pack; returns the published refs and the items still to publish. */
-async function publish(round: Round, pool: string, fresh: readonly string[]): Promise<{ refs: PackRef[]; left: string[] }> {
-  const batches: { items: string[]; size: number }[] = [];
-  for (const item of fresh) {
+/**
+ * Packs `fresh` from the pool, one pack per format at a time, and PUTs each: an entry no cache.ts would keep is
+ * dropped and counted, one that is gone or too large for a pack is dropped. Returns the published refs, the items
+ * still to publish and the count refused.
+ */
+async function publish(round: Round, pool: string, fresh: readonly string[]): Promise<{ refs: Published[]; left: string[]; refused: number }> {
+  const refs: Published[] = [], left: string[] = [];
+  const open = new Map<EntryFormat, { entries: PackEntry[]; size: number }>();
+  let refused = 0;
+  const close = async (format: EntryFormat) => {
+    const batch = open.get(format);
+    open.delete(format);
+    if (!batch) return;
+    const ref = over(round) ? null : await store(round, batch.entries);
+    if (ref) refs.push({ ...ref, format });
+    else left.push(...batch.entries.map(({ name }) => name));
+  };
+  for (const [at, item] of fresh.entries()) {
+    if (over(round)) { left.push(...fresh.slice(at)); break; }
     const where = poolPath(item);
-    let bytes: number;
-    try { bytes = where ? fs.statSync(path.join(pool, where.slug, where.name)).size : -1; } catch { continue; }
-    const size = framed(item, bytes);
-    if (bytes < 0 || MAGIC.length + size > PACK_BYTES) continue;
-    const last = batches.at(-1);
-    if (last && last.size + size <= PACK_BYTES) { last.items.push(item); last.size += size; }
-    else batches.push({ items: [item], size: MAGIC.length + size });
+    if (!where) continue;
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(path.join(pool, where.slug, where.name)); } catch { continue; }
+    const size = framed(item, bytes.length);
+    if (MAGIC.length + size > PACK_BYTES) continue;
+    const format = entryFormat(where.name, bytes);
+    await breathe();
+    if (!format) { refused++; continue; }
+    if ((open.get(format)?.size ?? 0) + size > PACK_BYTES) await close(format);
+    const batch = open.get(format) ?? { entries: [], size: MAGIC.length };
+    batch.entries.push({ name: item, bytes });
+    batch.size += size;
+    open.set(format, batch);
   }
-  const refs: PackRef[] = [], left: string[] = [];
-  await each(batches, PUTS_AT_ONCE, async ({ items }) => {
-    if (over(round)) { left.push(...items); return; }
-    const entries = items.flatMap((name) => { try { return [{ name, bytes: fs.readFileSync(path.join(pool, name)) }]; } catch { return []; } });
-    if (entries.length === 0) return;
-    const ref = await store(round, entries);
-    if (ref) refs.push(ref);
-    else left.push(...entries.map(({ name }) => name));
-  });
-  return { refs, left };
+  for (const format of ENTRY_FORMATS) await close(format);
+  return { refs, left, refused };
 }
 
 /** PUTs `entries` as one pack under the sha256 of its bytes; null when the store did not take it. */
@@ -304,20 +370,20 @@ async function fetchPack(round: Round, ref: PackRef): Promise<Fetched | null> {
   }
 }
 
-/** Reads this box's own packs back: the entries of those the store still has, and the refs that were read or are gone for good. */
-async function recall(round: Round, refs: readonly PackRef[]): Promise<{ entries: PackEntry[]; settled: PackRef[] }> {
-  const entries: PackEntry[] = [], settled: PackRef[] = [];
-  await each(refs, GETS_AT_ONCE, async (ref) => {
+/** Reads this box's own packs back, two at a time: hands the entries of each the store still has to `take`, and returns the refs that were read or are gone for good. */
+async function recall<R extends PackRef>(round: Round, refs: readonly R[], take: (entries: readonly PackEntry[]) => void): Promise<R[]> {
+  const settled: R[] = [];
+  await each(refs, PACKS_AT_ONCE, async (ref) => {
     const fetched = await fetchPack(round, ref);
     if (!fetched) return;
     settled.push(ref);
-    if (fetched.kind === "entries") entries.push(...fetched.entries);
+    if (fetched.kind === "entries") take(fetched.entries);
   });
-  return { entries, settled };
+  return settled;
 }
 
 /** The oldest MERGE_AT of this box's packs in one small size class, once a class holds that many: merged, the slot lists one pack in their place. */
-function mergeable(published: readonly PackRef[]): PackRef[] {
+function mergeable<R extends PackRef>(published: readonly R[]): R[] {
   for (const [tier, below] of MERGE_BELOW.entries()) {
     const small = published.filter((ref) => ref.bytes < below && ref.bytes >= (MERGE_BELOW[tier - 1] ?? 0));
     if (small.length >= MERGE_AT) return small.slice(0, MERGE_AT);
@@ -390,75 +456,67 @@ function place(pool: string, scratch: string, slug: string, name: string, bytes:
 
 const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
 
+/** What rounds with the shared store did, as the parts of one line; [] when they did nothing worth a line. */
+export function shareParts(did: Pick<Exchanged, "pulled" | "pulledBytes" | "landed" | "pushed" | "pushedBytes" | "merged" | "rejected" | "trouble">): string[] {
+  return [
+    did.pulled > 0 ? `pulled ${did.pulled} pack(s) (${mb(did.pulledBytes)} MB, ${did.landed} new results)` : "",
+    did.pushed > 0 ? `pushed ${did.pushed} pack(s) (${mb(did.pushedBytes)} MB)` : "",
+    did.merged > 0 ? `merged ${did.merged} small packs into one` : "",
+    did.rejected > 0 ? `${did.rejected} rejected` : "",
+    did.trouble ?? "",
+  ].filter(Boolean);
+}
+
 /**
- * One round with the shared store for one repository. Mode "rw": republish the entries still in use of this box's
- * packs that aged out, publish `fresh` as packs, merge this box's small packs once there are eight of a size, and
- * list the result in this box's slot. Both modes: import the packs this box lacks into `pool`; mode "r" publishes
- * nothing and returns no `fresh`. Never throws: a refused entry or pack counts as rejected, a failed request leaves
- * its work for the next round, and anything notable is one "[remote]" line through `say`. Past `deadline` (epoch
- * ms) no request starts and those in flight are cut off, so a caller waiting on an exit is held no longer.
+ * One round with the shared store for one repository. Both modes: import the packs this box lacks, of the formats
+ * its worktrees read (every format while none is known), into `pool`; an entry for a slug that reads another format
+ * is left out. Mode "rw", after that: republish the entries still in use of this box's packs that aged out, publish
+ * `fresh` as packs per format without the entries the imported packs already hold, merge this box's small packs
+ * once there are eight of a size, and list the result in this box's slot of each format. Mode "r" publishes nothing
+ * and returns no `fresh`. A ledger of another box hands over what it settled and nothing it published. Never throws
+ * and prints nothing: a refused entry or pack counts as rejected, a failed request leaves its work for the next
+ * round, and what went wrong is `trouble`. Past `deadline` (epoch ms) no request starts and those in flight are cut
+ * off, so a caller waiting on an exit is held no longer.
  */
 export async function exchange(
-  remote: PackRemote, repo: { readonly key: string; readonly platformClass: string; readonly pool: string }, ledger: Ledger, say: (line: string) => void, deadline?: number,
+  remote: PackRemote, repo: { readonly key: string; readonly platformClass: string; readonly pool: string }, ledger: Ledger, deadline?: number,
 ): Promise<Exchanged> {
-  const own = slotOf(process.env.BOAT_ID || os.hostname());
+  const box = boxId();
+  const own = slotOf(box);
   const round: Round = { remote, deadline: deadline ?? Infinity, failures: [], halted: null };
   const now = Date.now();
   const aged = (ref: PackRef) => now - Date.parse(ref.at) >= KEEP_MS;
   const imported: Record<string, string> = Object.fromEntries(Object.entries(ledger.imported).filter(([, at]) => now - Date.parse(at) < KEEP_MS));
   const settle = (refs: readonly PackRef[]) => { for (const ref of refs) imported[ref.sha256] = new Date().toISOString(); };
   const settledSince = (ref: PackRef) => Date.parse(imported[ref.sha256] ?? "") >= Date.parse(ref.at);
-  const owned = new Map(ledger.published.filter((ref) => !settledSince(ref)).map((ref) => [ref.sha256, ref]));
-  let published = oldestFirst([...owned.values()]).filter((ref) => remote.mode === "rw" || !aged(ref));
+  if (ledger.box !== box) settle(ledger.published);
+  let published = oldestFirst(ledger.published.filter((ref) => !settledSince(ref))).filter((ref) => remote.mode === "rw" || !aged(ref));
   let fresh = remote.mode === "rw" ? [...new Set(ledger.fresh)] : [];
   const retired = new Set<string>();
   let pushed = 0, pushedBytes = 0, pulled = 0, pulledBytes = 0, landed = 0, rejected = 0, merged = 0;
   let scratch: string | null = null;
-  if (now >= round.deadline) return { ledger: { imported, published, fresh }, pulled, pulledBytes, pushed, pushedBytes, rejected };
+  const result = (): Exchanged => ({
+    ledger: { box, imported, published, fresh, reads: ledger.reads }, pulled, pulledBytes, pushed, pushedBytes, rejected, landed, merged,
+    trouble: round.failures.length > 0 ? `${round.failures.length} request(s) failed (${round.failures[0]}); the next round retries` : round.halted,
+  });
+  if (now >= round.deadline) return result();
   try {
-    if (remote.mode === "rw") {
-      const old = published.filter(aged);
-      if (old.length > 0) {
-        const { entries, settled } = await recall(round, old);
-        const hot = entries.map(({ name }) => name).filter((name) => poolPath(name) !== null && usedSince(path.join(repo.pool, name), now - HOT_MS));
-        fresh = [...new Set([...fresh, ...hot])];
-        settle(settled);
-        for (const ref of settled) retired.add(ref.sha256);
-        published = published.filter((ref) => !settled.includes(ref));
-      }
-      if (fresh.length > 0) {
-        const done = await publish(round, repo.pool, fresh);
-        published = oldestFirst([...published, ...done.refs.filter((ref) => !published.some((held) => held.sha256 === ref.sha256))]);
-        fresh = done.left;
-        pushed = done.refs.length;
-        pushedBytes = done.refs.reduce((sum, ref) => sum + ref.bytes, 0);
-      }
-      const small = mergeable(published.filter((ref) => !aged(ref)));
-      if (small.length > 0 && !over(round)) {
-        const { entries, settled } = await recall(round, small);
-        const byName = new Map(entries.map((entry) => [entry.name, entry]));
-        const whole = settled.length === small.length && byName.size > 0
-          ? await store(round, [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) : null;
-        if (whole || settled.length === small.length && byName.size === 0) {
-          const gone = small.filter((ref) => ref.sha256 !== whole?.sha256);
-          settle(gone);
-          for (const ref of gone) retired.add(ref.sha256);
-          published = oldestFirst([...published.filter((ref) => !small.includes(ref) && ref.sha256 !== whole?.sha256), ...whole ? [whole] : []]);
-          merged = whole ? gone.length : 0;
-        }
-      }
-    }
-    const keys = Array.from({ length: SLOTS }, (_, slot) => slotKey(repo.key, repo.platformClass, slot));
-    const slots = await readSlots(round, keys);
+    const keys = ENTRY_FORMATS.flatMap((format) => Array.from({ length: SLOTS }, (_, slot) => ({ format, slot, key: slotKey(repo.key, repo.platformClass, format, slot) })));
+    const slots = await readSlots(round, keys.map(({ key }) => key));
     if (slots) {
-      const listed = slots[own];
-      if (remote.mode === "rw" && listed) await list(round, keys[own]!, listed, published, retired, now);
+      const listedIn = (format: EntryFormat) => keys.flatMap((key, at) => (key.format === format ? [slots[at]!] : []));
+      const written = new Set(Object.values(ledger.reads));
+      const reading = written.size > 0 ? ENTRY_FORMATS.filter((format) => written.has(format)) : ENTRY_FORMATS;
       const mine = new Set(published.map((ref) => ref.sha256));
-      const wanted = union(slots.filter((slot): slot is PackRef[] => slot !== null), now).filter((ref) => !mine.has(ref.sha256) && !(ref.sha256 in imported)).reverse();
+      const wanted = reading
+        .flatMap((format) => union(listedIn(format).filter((slot) => slot !== null), now).map((ref) => ({ ref, format })))
+        .filter(({ ref }) => !mine.has(ref.sha256) && !(ref.sha256 in imported))
+        .sort((a, b) => Date.parse(b.ref.at) - Date.parse(a.ref.at));
+      const elsewhere = new Set<string>();
       if (wanted.length > 0 && !over(round)) {
         fs.mkdirSync(repo.pool, { recursive: true });
         const incoming = scratch = fs.mkdtempSync(path.join(repo.pool, INCOMING));
-        await each(wanted, GETS_AT_ONCE, async (ref) => {
+        await each(wanted, PACKS_AT_ONCE, async ({ ref, format }) => {
           const fetched = await fetchPack(round, ref);
           if (!fetched) return;
           if (fetched.kind !== "entries") {
@@ -469,9 +527,12 @@ export async function exchange(
           let unplaced: string | null = null;
           for (const entry of fetched.entries) {
             const where = poolPath(entry.name);
-            if (!where || !admit(where.name, entry.bytes)) { rejected++; continue; }
+            if (where && (ledger.reads[where.slug] ?? format) !== format) continue;
+            await breathe();
+            if (!where || !admit(where.name, entry.bytes, format)) { rejected++; continue; }
             try {
               if (place(repo.pool, incoming, where.slug, where.name, entry.bytes)) landed++;
+              elsewhere.add(entry.name);
             } catch (error) {
               if (CLEARS_UP.has((error as NodeJS.ErrnoException).code ?? "")) { unplaced = (error as Error).message; break; }
               rejected++;
@@ -483,20 +544,52 @@ export async function exchange(
           pulledBytes += fetched.bytes;
         });
       }
+      if (remote.mode === "rw") {
+        fresh = fresh.filter((item) => !elsewhere.has(item));
+        const old = published.filter(aged);
+        if (old.length > 0 && !over(round)) {
+          const hot = new Set<string>();
+          const settled = await recall(round, old, (entries) => {
+            for (const { name } of entries) if (poolPath(name) !== null && usedSince(path.join(repo.pool, name), now - HOT_MS)) hot.add(name);
+          });
+          fresh = [...new Set([...fresh, ...hot])];
+          settle(settled);
+          for (const ref of settled) retired.add(ref.sha256);
+          published = published.filter((ref) => !settled.includes(ref));
+        }
+        if (fresh.length > 0) {
+          const done = await publish(round, repo.pool, fresh);
+          published = oldestFirst([...published, ...done.refs.filter((ref) => !published.some((held) => held.sha256 === ref.sha256))]);
+          fresh = done.left;
+          rejected += done.refused;
+          pushed = done.refs.length;
+          pushedBytes = done.refs.reduce((sum, ref) => sum + ref.bytes, 0);
+        }
+        for (const format of ENTRY_FORMATS) {
+          const small = mergeable(published.filter((ref) => ref.format === format && !aged(ref)));
+          if (small.length > 0 && !over(round)) {
+            const byName = new Map<string, PackEntry>();
+            const settled = await recall(round, small, (entries) => { for (const entry of entries) byName.set(entry.name, entry); });
+            const whole = settled.length === small.length && byName.size > 0
+              ? await store(round, [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) : null;
+            if (whole || settled.length === small.length && byName.size === 0) {
+              const gone = small.filter((ref) => ref.sha256 !== whole?.sha256);
+              settle(gone);
+              for (const ref of gone) retired.add(ref.sha256);
+              published = oldestFirst([...published.filter((ref) => !small.includes(ref) && ref.sha256 !== whole?.sha256), ...whole ? [{ ...whole, format }] : []]);
+              merged += whole ? gone.length : 0;
+            }
+          }
+          const at = keys.findIndex((key) => key.format === format && key.slot === own);
+          const listed = slots[at];
+          if (listed) await list(round, keys[at]!.key, listed, published.filter((ref) => ref.format === format).map(({ sha256, bytes, entries, at }) => ({ sha256, bytes, entries, at })), retired, now);
+        }
+      }
     }
   } catch (error) {
     round.failures.push((error as Error).message);
   } finally {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
-  const parts = [
-    pulled > 0 ? `pulled ${pulled} pack(s) (${mb(pulledBytes)} MB, ${landed} new results)` : "",
-    pushed > 0 ? `pushed ${pushed} pack(s) (${mb(pushedBytes)} MB)` : "",
-    merged > 0 ? `merged ${merged} small packs into one` : "",
-    rejected > 0 ? `${rejected} rejected` : "",
-    round.failures.length > 0 ? `${round.failures.length} request(s) failed (${round.failures[0]}); the next round retries` : "",
-    round.halted ?? "",
-  ].filter(Boolean);
-  if (parts.length > 0) say(`[remote] shared spec results: ${parts.join("; ")}\n`);
-  return { ledger: { imported, published, fresh }, pulled, pulledBytes, pushed, pushedBytes, rejected };
+  return result();
 }

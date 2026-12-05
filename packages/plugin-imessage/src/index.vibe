@@ -1,28 +1,19 @@
-// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"; spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
+// spec/imessage/index.md, "The Blooio key and webhook secret leave only to Blooio's API and the signature check"; spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"; spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
 import { ChannelType, Service, checkPairingAllowed, createUniqueUuid, type Content, type IAgentRuntime, type Media, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { initial, machineOver, imessageBatchValid, imessageCanDispatchWebhook, imessageDisposition, imessageReceiptDecision, type IMessagePolicy, type IMessageReceipt } from "../gen/imessage.effect.vibe"
+import { blooioApiKey, blooioWebhookSecret, initial, instances as imessageSettings, machineOver, imessageBatchValid, Schemas, imessageCanDispatchWebhook, imessageDisposition, imessageReceiptDecision, type IMessagePolicy, type IMessageReceipt, type SecretBlooioCredential } from "../gen/imessage.effect.vibe"
 
 module node {
   import { execFile } from "node:child_process"
-  import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto"
+  import { createHash, randomUUID } from "node:crypto"
   import { homedir, platform } from "node:os"
   import { join } from "node:path"
   import { DatabaseSync } from "node:sqlite"
-  import { Buffer } from "node:buffer"
 
   export const WebResponse = globalThis.Response
   export function nativeMessagesAvailable(): boolean { return platform() === "darwin" }
   export function newEffectId(): string { return randomUUID() }
   export function receiptKey(channelId: string, messageId: string): string { return `imessage:blooio-receipt:v1:${createHash("sha256").update(channelId).update("\0").update(messageId).digest("hex")}` }
-  export function verifyBlooioBody(secret: string, signature: string, raw: string, nowSeconds: number): boolean {
-    const parts = signature.split(",").map(item => item.trim())
-    const time = parts.find(item => /^t=\d+$/.test(item))?.slice(2)
-    const mac = parts.find(item => /^v1=[a-f\d]{64}$/i.test(item))?.slice(3)
-    const timestamp = Number(time)
-    if (!secret || !mac || !Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false
-    return timingSafeEqual(Buffer.from(mac, "hex"), createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest())
-  }
   export function readNativeMessages(file: string | undefined, previousRow: number): unknown {
     const database = new DatabaseSync(file ?? join(homedir(), "Library", "Messages", "chat.db"), { readOnly: true })
     try {
@@ -47,11 +38,12 @@ end run`
     return new Promise((resolve, reject) => execFile("/usr/bin/osascript", ["-e", script, "--", group ? to.slice(8) : to, text, group ? "yes" : "no"], { signal, timeout: 30000 }, error => error ? reject(error) : resolve(`imessage-effect:${randomUUID()}`)))
   }
 }
-import { WebResponse, nativeMessagesAvailable, newEffectId, readNativeMessages, receiptKey, sendNativeMessages, verifyBlooioBody } from node
+import { WebResponse, nativeMessagesAvailable, newEffectId, readNativeMessages, receiptKey, sendNativeMessages } from node
+import { blooioAuthorized, verifyBlooioBody } from "./blooio.egress.vibe"
 
 export error IMessageUnavailable { stage: string }
 
-export type IMessageTransport = { readonly kind: "native"; readonly database?: string } | { readonly kind: "blooio"; readonly channelId: string; readonly from: string; readonly apiKey: Redacted.Redacted<string>; readonly webhookSecret: Redacted.Redacted<string> }
+export type IMessageTransport = { readonly kind: "native"; readonly database?: string } | { readonly kind: "blooio"; readonly channelId: string; readonly from: string; readonly apiKey: Redacted.Redacted<SecretBlooioCredential>; readonly webhookSecret: Redacted.Redacted<SecretBlooioCredential> }
 export interface IMessageAccount { readonly accountId: string; readonly transport: IMessageTransport; readonly policy: IMessagePolicy; readonly directSenders: ReadonlySet<string>; readonly groupSenders: ReadonlySet<string> }
 
 const nullableText = Schema.optionalKey(Schema.NullOr(Schema.String))
@@ -94,7 +86,7 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
     if (blooio !== undefined) {
       const chat = to.startsWith("chat_id:") ? to.slice(8) : ""
       const url = chat === "" ? "https://api.blooio.com/v4/messages" : `https://api.blooio.com/v4/chats/${encodeURIComponent(chat)}/messages`
-      const request = HttpClientRequest.post(url).pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(blooio.apiKey)}`, "Idempotency-Key": idempotencyKey ?? `imessage-${effectId}` }), HttpClientRequest.bodyText(JSON.stringify(chat === "" ? { to, from: blooio.from, text } : { text }), "application/json"))
+      const request = blooioAuthorized(HttpClientRequest.post(url).pipe(HttpClientRequest.setHeaders({ "Idempotency-Key": idempotencyKey ?? `imessage-${effectId}` }), HttpClientRequest.bodyText(JSON.stringify(chat === "" ? { to, from: blooio.from, text } : { text }), "application/json")), blooio.apiKey)
       const response = timeout(Effect.provide(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), FetchHttpClient.layer), "30 seconds") catch effect () => { throw new IMessageUnavailable({ stage: "delivery-unknown" }) }
       if (response.status < 200 || response.status >= 300) throw new IMessageUnavailable({ stage: "rejected" })
       const receiptBody = response.json catch effect () => { throw new IMessageUnavailable({ stage: "delivery-unknown" }) }
@@ -133,7 +125,7 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
   effect function readBlooio(raw: string, signature: string) {
     if (blooio === undefined || !(try Ref.get(active))) return "ignored" as const
     const now = try Clock.currentTimeMillis
-    const verified = try Effect.try(() => verifyBlooioBody(Redacted.value(blooio.webhookSecret), signature, raw, Math.floor(now / 1000)))
+    const verified = try Effect.try(() => verifyBlooioBody(blooio.webhookSecret, signature, raw, Math.floor(now / 1000)))
     if (!verified) return "unauthorized" as const
     const payload = Schema.decodeUnknownEffect(BlooioRequest)(raw) catch () => undefined
     if (payload === undefined || payload.type !== "message.received" || payload.data.channel_id !== blooio.channelId) return "ignored" as const
@@ -215,12 +207,12 @@ export class IMessageService extends Service {
     if (runtime.getSetting("IMESSAGE_ENABLED") === "false") return new IMessageService(runtime)
     let transport: IMessageTransport
     if (runtime.getSetting("IMESSAGE_TRANSPORT") === "blooio") {
-      const key = runtime.getSetting("IMESSAGE_BLOOIO_API_KEY")
-      const secret = runtime.getSetting("IMESSAGE_BLOOIO_WEBHOOK_SECRET")
+      const key = runtime.getSecret(blooioApiKey.instance, Schemas.SecretBlooioCredential)
+      const secret = runtime.getSecret(blooioWebhookSecret.instance, Schemas.SecretBlooioCredential)
       const channelId = runtime.getSetting("IMESSAGE_BLOOIO_CHANNEL_ID")
       const from = runtime.getSetting("IMESSAGE_BLOOIO_FROM_NUMBER")
-      if (typeof key !== "string" || !key || typeof secret !== "string" || !secret || typeof channelId !== "string" || !channelId) return new IMessageService(runtime)
-      transport = { kind: "blooio", apiKey: Redacted.make(key), webhookSecret: Redacted.make(secret), channelId, from: channelId || (typeof from === "string" ? from : "") }
+      if (key === undefined || secret === undefined || typeof channelId !== "string" || !channelId) return new IMessageService(runtime)
+      transport = { kind: "blooio", apiKey: key, webhookSecret: secret, channelId, from: channelId || (typeof from === "string" ? from : "") }
     } else {
       if (!nativeMessagesAvailable()) return new IMessageService(runtime)
       const database = runtime.getSetting("IMESSAGE_DB_PATH")
@@ -236,7 +228,7 @@ export class IMessageService extends Service {
   override stop(): Promise<void> { return this.close() }
 }
 
-export const imessagePlugin: Plugin = { name: "@elizaos/plugin-imessage", description: "Native Messages or signed Blooio connector", services: [IMessageService] }
+export const imessagePlugin: Plugin = { name: "@elizaos/plugin-imessage", description: "Native Messages or signed Blooio connector", services: [IMessageService], settings: imessageSettings.Setting }
 export default imessagePlugin
 
 export async function handleBlooioRequest(runtime: IAgentRuntime, request: Request): Promise<globalThis.Response> {

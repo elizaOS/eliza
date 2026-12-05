@@ -284,6 +284,49 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
     try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T11:00:00Z" }), try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T12:00:00" })],
     [{ type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, { type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, "DEVICE_OPERATION_INVALID"])
 
+  const timeZone = "America/New_York"
+  const afterFive = {
+    ...turn('Create a new event for 5pm "test event" today', { ...onHome, timeZone }),
+    startedAt: Date.parse("2026-12-02T23:06:00.000Z"),
+  }
+  const draft = { type: "calendar_create_local", fields: { title: "test event", timeZone, start: "2026-12-02T17:00", end: "2026-12-02T18:00" } }
+  const gap = { ...draft, fields: { ...draft.fields, start: "2026-03-08T02:30", end: "2026-03-08T03:30" } }
+  const fold = { ...draft, fields: { ...draft.fields, start: "2026-11-01T01:30", end: "2026-11-01T02:30" } }
+  const normalizedDraft = try grounded(draft, afterFive)
+  assert.deepStrictEqual([
+    normalizedDraft, try grounded(draft, { ...afterFive, timeZone: undefined }),
+    try grounded({ ...draft, fields: { ...draft.fields, timeZone: "Europe/Berlin" } }, afterFive),
+    try grounded(gap, { ...afterFive, ownerText: 'Create "test event" at 2:30am on March 8, 2026' }),
+    try grounded(fold, { ...afterFive, ownerText: 'Create "test event" at 1:30am on November 1, 2026' }),
+  ], [
+    { ...draft, fields: { ...draft.fields, start: "2026-12-02T22:00:00.000Z", end: "2026-12-02T23:00:00.000Z" } },
+    "CALENDAR_ZONE_UNAVAILABLE", "CALENDAR_OTHER_ZONE_NAMED", "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID",
+  ])
+  assert.notStrictEqual(afterFive.admit(normalizedDraft), undefined)
+
+  const fall = { type: "calendar_create_local", fields: { title: "test event", timeZone, start: "2026-11-01T00:30" } }
+  const spring = { ...fall, fields: { ...fall.fields, start: "2027-03-14T01:30" } }
+  const timedFall = { ...afterFive, ownerText: 'Create "test event" at 12:30am for two hours on November 1, 2026' }
+  const springTurn = { ...afterFive, ownerText: 'Create "test event" at 1:30am on March 14, 2027' }
+  assert.deepStrictEqual([
+    try grounded({ ...fall, fields: { ...fall.fields, durationMinutes: 120 } }, timedFall),
+    try grounded(fall, { ...timedFall, ownerText: 'Create "test event" at 12:30am on November 1, 2026' }),
+    try grounded({ ...fall, fields: { ...fall.fields, end: "2026-11-01T02:30" } }, { ...timedFall, ownerText: 'Create "test event" from 12:30am to 2:30am on November 1, 2026' }),
+    try grounded(spring, springTurn),
+    try grounded({ ...fall, fields: { ...fall.fields, durationMinutes: 0 } }, timedFall),
+    try grounded({ ...fall, fields: { ...fall.fields, end: "2026-11-01T01:30" } }, timedFall),
+    try grounded({ ...fall, fields: { timeZone, durationMinutes: 120 } }, timedFall),
+  ], [
+    { ...fall, fields: { ...fall.fields, start: "2026-11-01T04:30:00.000Z", end: "2026-11-01T06:30:00.000Z" } },
+    { ...fall, fields: { ...fall.fields, start: "2026-11-01T04:30:00.000Z", end: "2026-11-01T05:30:00.000Z" } },
+    { ...fall, fields: { ...fall.fields, start: "2026-11-01T04:30:00.000Z", end: "2026-11-01T07:30:00.000Z" } },
+    { ...spring, fields: { ...spring.fields, start: "2027-03-14T06:30:00.000Z", end: "2027-03-14T07:30:00.000Z" } },
+    "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID",
+  ])
+
+  const wrongClock = readOperation({ ...draft, fields: { ...draft.fields, start: "2026-12-03T00:00:00.000Z", end: "2026-12-03T01:00:00.000Z" } })!
+  assert.include(try family.ground(wrongClock, afterFive), { kind: "Coached", code: "CALENDAR_CLOCK_UNSAID" })
+
   const window = { type: "calendar_availability", start: "2026-11-23T14:00:00.000Z", end: "2026-11-23T15:00:00.000Z", timeZone: "Europe/Berlin" }
   const morning = { ...window, start: "2026-11-22T23:00:00.000Z", end: "2026-11-23T11:00:00.000Z" }
   const free = (words: string, proposed: typeof window = window, observation: DeviceTurn["observation"] = onHome) => grounded(proposed, turn(words, observation))
@@ -317,16 +360,21 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
   const fiveToSix = turn("Change the 5pm calendar event today to be at 6pm")
   const named = turn("Change the “test event” time to be at 7pm")
   assert.deepStrictEqual([
-    try grounded(byTime, fiveToSix), try grounded(byTitle, named),
+    try grounded(byTime, fiveToSix), try grounded(byTitle, named), try grounded({ ...byTime, event: { ...byTime.event, title: "test event" } }, fiveToSix),
     try grounded({ ...byTitle, change: { time: "19:00", location: "Room 4", title: "test event" } }, named),
     try grounded({ ...byTime, change: { time: "19:00" } }, fiveToSix), try grounded({ ...byTime, event: { time: "16:00" } }, fiveToSix),
     try grounded({ ...byTitle, event: { title: "standup" } }, named), try grounded({ ...byTitle, event: {} }, named),
     try grounded({ ...byTitle, change: {} }, named), try grounded({ ...byTitle, change: { title: "Party" } }, named),
     try grounded({ ...byTime, change: { time: "6pm" } }, fiveToSix),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" } }, named),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" } }, turn("Change the “test event” from 2pm to 7pm")),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" }, change: { title: "Retro" } }, turn("Rename the 4pm “test event” to Retro")),
   ], [
-    byTime, byTitle, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
+    byTime, byTitle, byTime, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
     "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID", "CALENDAR_NAMED_NOT_REQUESTED", "CALENDAR_EVENT_NOT_POINTED_AT",
     "CALENDAR_CHANGE_NOT_STATED", "CALENDAR_TITLE_NOT_STATED", "DEVICE_OPERATION_INVALID",
+    { ...byTitle, event: { title: "test event", date: "2026-11-22" } },
+    "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID",
   ])
   const lunch = { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z" } }
   assert.deepStrictEqual([try grounded(lunch, turn("Add lunch with Sam today at noon")), try grounded(lunch, turn("Add lunch with Sam at noon"))], [lunch, "CALENDAR_CREATE_PAST_START"])
@@ -338,19 +386,27 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
   const editResult = { version: 1, kind: "calendar_edit_local", timeZone: "Europe/Berlin" }
   assert.deepStrictEqual([
     try after(today, { ...dayResult, events: [event] }), try after(today, { ...dayResult, events: [] }),
+    try after(today, { ...dayResult, complete: false, events: [] }),
+    try after(today, { ...dayResult, complete: false, events: [event] }),
     try after(today, { ...dayResult, status: "permission-required", complete: false, events: [] }),
     try after(byTime, { ...editResult, status: "opened", events: [event], shown: moved }),
     try after(byTime, { ...editResult, status: "no-match", events: [] }),
     try after(byTime, { ...editResult, status: "several", events: [event, { ...event, title: "Pickup" }] }),
     try after(byTime, { ...editResult, status: "draft-open", events: [] }),
+    try after(lunch, { kind: "calendar-draft", status: "opened" }),
+    try after(lunch, { kind: "calendar-draft", status: "draft-open" }),
   ], [
     "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM",
     "Nothing is on your phone's calendar on Sunday, November 22.",
+    "Your phone found no events on Sunday, November 22 in the calendars it could read. There may be more.",
+    "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM Your phone could not read every calendar, so there may be more.",
     "Calendar can't read your phone's calendar yet. Open Calendar on your phone and allow calendar access, then ask again.",
     "I found “test event”, 5:00 PM – 6:00 PM on Sunday, November 22 and opened it in Calendar as “test event”, 6:00 PM – 7:00 PM on Sunday, November 22. Check it and tap Save there; nothing has changed yet.",
     "I couldn't find that event on your phone's calendar. Nothing was changed.",
     "More than one event on your phone's calendar matches:\n• “test event”, 5:00 PM – 6:00 PM on Sunday, November 22\n• “Pickup”, 5:00 PM – 6:00 PM on Sunday, November 22\nTell me which one, by its title or its time. Nothing was changed.",
     "Calendar has an unsaved event open on your phone. Save or discard it there, then ask again. Nothing was changed.",
+    `“${proposedFields.title}” is open in Calendar on your phone. Check it there and tap Save to keep it.`,
+    "Calendar is still holding another event you haven't finished. Save or discard it there, then ask again; no new event opened.",
   ])
   assert.deepStrictEqual(asked, [])
 })

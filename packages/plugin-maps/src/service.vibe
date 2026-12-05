@@ -1,4 +1,4 @@
-// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/cloud/services/maps.md, "Every operation except capabilities and viewport needs an idempotency key and runs over one hold of the calling credential"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/phonePosition.md, "A search around a point asks Cloud for the closest places whenever Cloud ranks by distance"
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/cloud/services/maps.md, "Every metered operation runs over one hold of its own, and every one but a tile needs an idempotency key"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/phonePosition.md, "A search around a point asks Cloud for the closest places whenever Cloud ranks by distance"
 import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
 import { readCloudError } from "@elizaos/cloud"
 import { asksForClosest } from "../gen/maps__phonePosition.effect.vibe"
@@ -94,6 +94,8 @@ export function agentPlace(found: Place): AgentPlaceRef {
 
 const unreachable = () => new MapsFailure({ code: "offline", message: "Cloud Maps is unreachable. Check the connection." })
 const unusable = () => new MapsFailure({ code: "invalid-response", message: unusableMapsAnswer })
+const offerCacheTtlMs = 5 * 60_000
+const offerCache = new WeakMap<MapsCloudLink, { readonly offer: MapsOffer; readonly expiresAt: number }>()
 
 export function mapsService(link: MapsCloudLink) {
   effect function call<A>(request: Omit<CloudLinkRequest, "signal" | "idempotencyKey">, schema: Schema.Codec<A>, metered: boolean): A!MapsFailure {
@@ -115,10 +117,19 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function offer(): (MapsOffer | undefined)!MapsFailure {
-    const answer = try call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false)
-    if (!answer.available) return undefined
+    const now = try Clock.currentTimeMillis
+    const cached = offerCache.get(link)
+    if (cached !== undefined && now < cached.expiresAt) return cached.offer
+    const answer = call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false) catch effect (failure) => {
+      offerCache.delete(link)
+      throw failure
+    }
+    if (!answer.available) {
+      offerCache.delete(link)
+      return undefined
+    }
     const { modes, alternatives, traffic, reverseGeocode, distanceRank, transit, offline } = answer.capabilities
-    return {
+    const offered: MapsOffer = {
       providerId: answer.providerId, attribution: answer.attribution, modes, alternatives,
       ...(answer.revision === undefined ? {} : { revision: answer.revision }),
       regions: (answer.regions ?? []).map((region) => region.name),
@@ -129,6 +140,8 @@ export function mapsService(link: MapsCloudLink) {
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
       recipients: answer.disclosure?.recipients ?? [],
     }
+    offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
+    return offered
   }
 
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {

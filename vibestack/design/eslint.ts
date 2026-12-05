@@ -6,6 +6,7 @@ const functional = "(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color|color-mix|light
 const named = "(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgr[ae]y|darkgreen|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategr[ae]y|darkturquoise|darkviolet|deeppink|deepskyblue|dimgr[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgr[ae]y|lightgreen|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategr[ae]y|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)"
 // In a style, a color anywhere in a value; elsewhere a whole hex or a color function, so "#orders" and "Order #1042" pass.
 const inStyle = new RegExp(`(?<![\\w&-])(?:${hex}\\b|${functional}|${named}(?![\\w-]))`, "i")
+const namedOnly = new RegExp(`(?<![\\w&-])(?:${named})(?![\\w-])`, "i")
 const anywhere = new RegExp(`^${hex}$|(?<![\\w&[/-])${functional}`, "i")
 // A style object's property that holds a color, wherever the object is declared.
 const colored = /color$|^(?:background|border|outline|boxShadow|textShadow|textDecoration|columnRule|fill|stroke)/i
@@ -32,12 +33,16 @@ const noLiteralColors = {
     const report = (node: DesignNode, value: unknown) => {
       if (typeof value !== "string") return
       const trimmed = value.trim()
-      if (!trimmed) return
+      if (trimmed.length < 3) return
+      const hasHexOrFn = trimmed.includes("#") || trimmed.includes("(")
+      if (!hasHexOrFn && !namedOnly.test(trimmed)) return
       const within = attribute(node)
       if (names.test(within ?? "")) return
       const holder = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent
       const style = within === "style" || holder?.type === "Property" && colored.test(holder.key?.name ?? "")
-      if ((style ? inStyle : anywhere).test(trimmed)) context.report({ node, messageId: "literal", data: { value } })
+      if (style ? (hasHexOrFn ? inStyle.test(trimmed) : true) : (hasHexOrFn && anywhere.test(trimmed))) {
+        context.report({ node, messageId: "literal", data: { value } })
+      }
     }
     return {
       Program() {

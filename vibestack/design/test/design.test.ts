@@ -1,6 +1,6 @@
 // Runs against packages/design-system: its tokens.json, design.md and installed Tailwind and ESLint.
 import { execFileSync } from "node:child_process"
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -209,6 +209,10 @@ test("a build rewrites only what changed and returns those files, and the ESLint
   expect(buildTokenProject(copy, applyChanges(tokens, [primary]).tokens)).toEqual([join(copy, "generated/tokens.css"), join(copy, "design.md")])
   expect(buildTokenProject(copy)).toEqual([join(copy, "generated/tokens.css"), join(copy, "design.md")])
   expect(snapshot().map(({ text }) => text)).toEqual(published.map(({ text }) => text))
+  mkdirSync(join(copy, "bare"))
+  cpSync(join(dir, "tokens.json"), join(copy, "bare/tokens.json"))
+  expect(buildTokenProject(join(copy, "bare"))).toEqual([join(copy, "bare/generated/tokens.css"), join(copy, "bare/generated/theme.css")])
+  expect(existsSync(join(copy, "bare/design.md"))).toBe(false)
   const [{ ESLint }, { default: tailwind }, { parser }] = await Promise.all(["eslint", "eslint-plugin-better-tailwindcss", "typescript-eslint"].map(load))
   const linter = (name: string, json: string) => {
     mkdirSync(join(copy, name))

@@ -208,8 +208,8 @@ module node {
         return {
           success: true, effectReceipts,
           ...(handoff ? {
-            text: withPhoneWords(told?.forModel ?? "Durable device proposal state: pending. The requesting phone may run this request right after this reply, without its review card. It has not run yet: never claim that it finished, what it found or what it shows.", told),
-            ...ownerCopy(told),
+            text: told?.forModel ?? "Durable device proposal state: pending. The requesting phone may run this request right after this reply, without its review card. It has not run yet: never claim that it finished, what it found or what it shows, and never repeat what an earlier message said of it, which may be out of date; what the phone finds now comes after your reply.",
+            ...(told?.forOwner === undefined ? {} : { userFacingText: told.forOwner, verifiedUserFacing: true }),
           } : {
             text: told?.forModel ?? "Durable device proposal state: pending. This tool performed no device operation; the owner reviews it on the phone. Do not report it as done.",
             userFacingText: told?.forOwner ?? reviewText, verifiedUserFacing: true,

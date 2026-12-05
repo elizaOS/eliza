@@ -1,10 +1,11 @@
 // spec/agent/access/auth.md, "Story: Admit only the supervising host"
 import { assert, it } from "@effect/vitest"
-import { authRoutes, nativeWalletAuthorizations } from "../src/access/auth.vibe"
+import { authRoutes, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
 import { createRouter } from "../src/access/router.vibe"
 import type { LocalRoute } from "@elizaos/agent"
 import { boot, call as reach, host, ready, startInProcess } from "./support/kernel.vibe"
 import { request, type LocalAnswer, type Refusal } from "./support/socket-client.ts"
+import { signMessagesPreparation, signMessagesReview } from "./support/scratch.ts"
 
 module node {
   import { createHmac } from "node:crypto"
@@ -39,6 +40,52 @@ const pluginRoutes: LocalRoute[] = [
 ]
 
 const router = createRouter({ token: Redacted.make(launchToken), epoch: 1, instanceId: "instance-1", routes: [...authRoutes(agentId), ...pluginRoutes] })
+
+it('A scheduled Messages signature confirms only the review shown in the current launch (spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")', () => {
+  const terms: NativeMessagesReviewTerms = {
+    id: "b9faa1ab-338f-49f4-a9b4-3615880a290f", ownerId: "owner", organizationId: "org",
+    deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 2, triggerId: "daily",
+    revision: 3, conversationId: "origin", digest: "a".repeat(64), decision: "authorize", grantExpiresAt: 80_000, expiresAt: 35_000,
+  }
+  const epoch = 4
+  const { key, proof } = signMessagesReview(terms, epoch)
+  const verifier = (forEpoch: number, boundKey = key) =>
+    nativeMessagesReviewAuthorizations(Redacted.make(boundKey), forEpoch, terms.ownerId, terms.organizationId, terms.ownerGeneration)
+  const reviews = verifier(epoch)
+  assert.ok(reviews)
+  const verify = reviews.commit
+  const oldOwner = { ...terms, ownerGeneration: 1 }
+  const changed: NativeMessagesReviewTerms[] = [
+    { ...terms, organizationId: "foreign" }, { ...terms, ownerId: "foreign" }, { ...terms, deviceId: "foreign" },
+    { ...terms, enrollmentId: "replaced" }, { ...terms, ownerGeneration: 3 }, { ...terms, revision: 4 },
+    { ...terms, conversationId: "other" }, { ...terms, triggerId: "other" }, { ...terms, decision: "revoke" },
+    { ...terms, digest: "b".repeat(64) }, { ...terms, expiresAt: 35_001 }, { ...terms, grantExpiresAt: 80_001 },
+    { ...terms, id: "971f52e1-6308-4d76-9de3-8c8679972e60" },
+  ]
+  assert.deepStrictEqual({
+    tooFresh: verify(terms, proof, 4_999),
+    changed: changed.map((other) => verify(other, proof, 5_000)),
+    wrongPurposeKey: verifier(epoch, approveWalletExport().key)?.commit(terms, proof, 5_000),
+    wrongEpoch: verifier(epoch + 1)?.commit(terms, proof, 5_000),
+    signedOldOwner: verify(oldOwner, signMessagesReview(oldOwner, epoch).proof, 5_000),
+    malformedKey: verifier(epoch, launchToken),
+    malformedSignature: verify(terms, "xyz", 5_000),
+    valid: verify(terms, proof, 5_000),
+    expired: verify(terms, proof, 35_000),
+    rolledBack: verify(terms, proof, 5_000),
+  }, {
+    tooFresh: undefined, changed: changed.map(() => undefined), wrongPurposeKey: undefined, wrongEpoch: undefined, signedOldOwner: undefined,
+    malformedKey: undefined, malformedSignature: undefined, valid: terms, expired: undefined, rolledBack: undefined,
+  })
+  const preparation = verifier(epoch)?.prepare
+  assert.ok(preparation)
+  const preparedProof = signMessagesPreparation(terms, epoch)
+  const prepared = preparation(terms, preparedProof, 5_000)
+  assert.strictEqual(prepared?.id, terms.id)
+  assert.strictEqual(prepared?.grantExpiresAt, terms.grantExpiresAt)
+  assert.strictEqual(preparation(terms, proof, 5_000), undefined)
+  assert.strictEqual(verifier(epoch)?.commit(terms, preparedProof, 5_000), undefined)
+})
 
 it('Only the native supervisor can authorize one exact Wallet key export in this launch (spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval")', () => {
   const { key, wrongKey, epoch, userId, organizationId, claim, preview } = approveWalletExport()

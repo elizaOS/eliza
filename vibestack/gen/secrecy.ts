@@ -6,7 +6,6 @@
 import { fail, type Json, type Types } from "./types.ts";
 import type { Param, Roles } from "./classify.ts";
 
-const SECRET = /^Secret[A-Z0-9_]/;
 export const DECLASSIFY = /^declassify[A-Z]/;
 
 interface Flow {
@@ -20,10 +19,18 @@ interface Flow {
 }
 
 /** Fails with every place a secret reaches that is not secret. */
-export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { typedef, resolve, fields, payload, ownerOf, named }: Types) {
+export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { isSecret, typedef, resolve, fields, payload, ownerOf, named }: Types) {
   /** A type that is secret itself, directly or as an alias of one, or a list, set or map of such: what is read from it is secret. */
-  const secret = (t: Json | undefined): boolean => (t?.kind === "const" ? SECRET.test(t.name.split("::").pop()) || SECRET.test(typedef(t.name).base ?? "") || secret(typedef(t.name).type)
-    : t?.kind === "list" || t?.kind === "set" ? secret(t.elem) : t?.kind === "fun" && secret(t.res));
+  const secretCache = new WeakMap<object, boolean>();
+  const secret = (t: Json | undefined): boolean => {
+    if (!t || typeof t !== "object") return false;
+    const cached = secretCache.get(t);
+    if (cached !== undefined) return cached;
+    const result = t.kind === "const" ? isSecret(t) || secret(typedef(t.name).type)
+      : t.kind === "list" || t.kind === "set" ? secret(t.elem) : t.kind === "fun" && secret(t.res);
+    secretCache.set(t, result);
+    return result;
+  };
   const name = (t: Json) => (t.kind === "const" ? t.name : t.kind);
   const byName = new Map(funs.map((d) => [d.name as string, d]));
   const valsByName = new Map(vals.map((d) => [d.name as string, d]));
@@ -116,3 +123,155 @@ export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flo
       found.add(`${where(d.name)}: what it returns depends on a secret, but its type ${name(result(d))} is not secret: give it a Secret type, or decide by something public`);
   if (found.size) fail([...found].join("\n"));
 }
+
+/** What an operator reads its operands as: a plain value, never a place of any type. */
+const OPERAND = { kind: "operand" };
+const OPERATORS = new Set(["iadd", "isub", "imul", "ilt", "ilte", "igt", "igte", "eq", "neq", "iuminus", "idiv", "imod", "not", "and", "or", "implies", "iff"]);
+/** Builtins whose value is made afresh, a list, a set, a record or a primitive: never a secret's brand, whatever it holds. */
+const MADE = new Set([...OPERATORS, "Rec", "with", "List", "Set", "Map", "Tup", "append", "concat", "tail", "slice", "select", "range", "indices", "replaceAt",
+  "keys", "put", "set", "setBy", "mapBy", "setToMap", "union", "intersect", "exclude", "filter", "map", "flatten", "powerset", "size", "length", "exists",
+  "forall", "contains", "in", "subseteq", "isFinite"]);
+const SET_PAIRS = new Set(["union", "intersect", "exclude", "subseteq"]);
+const ELEMENT = /^(?:nth|head|get|std_(?:getOr|nthOr)_.*)$/;
+
+/**
+ * A definition's signature as the module Node runs spells it: where the type the spec writes holds a secret, what the
+ * spec writes, which the inferred type may have lost, as the result of a `declassify…` function may name a plain type
+ * that the inferred one names secret, or a list of secrets be inferred a list of what they hold.
+ */
+export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields, payload }: Types) {
+  const mentions = (t: Json | undefined, depth = 0): boolean => {
+    if (!t || depth > 8) return false;
+    if (isSecret(t)) return true;
+    const r = resolve(t);
+    if (r.kind === "list" || r.kind === "set") return mentions(r.elem, depth + 1);
+    if (r.kind === "fun") return mentions(r.arg, depth + 1) || mentions(r.res, depth + 1);
+    if (r.kind === "rec") return fields(r).some((f: Json) => mentions(f.fieldType, depth + 1));
+    return r.kind === "sum" && fields(r).some((f: Json) => mentions(payload(f), depth + 1));
+  };
+  const { params, result } = sig(d);
+  const pick = (inferred: Json, written: Json | undefined) => (written && (mentions(written) || mentions(inferred)) ? written : inferred);
+  return { params: params.map((p, i) => ({ ...p, type: pick(p.type, d.expr.params[i]?.typeAnnotation) })), result: pick(result, d.typeAnnotation?.res) };
+}
+
+/**
+ * Where the module Node runs, in which a secret is a brand only generated code reads or makes (types.ts, `sealed`),
+ * changes the type of a value: a secret an operator or a builtin reads, or one put where a plain value is wanted, as a
+ * rule may, is revealed; a plain value put where a secret is wanted is concealed, and a list or a set whose elements
+ * are secret, put where they are wanted plain, or the other way, each element. Each is an expression's id, which
+ * the printer wraps. A lambda over a list or a set of secrets takes the element's brand (`params`), a literal list
+ * or set of them is spelled as one (`literals`), and a fold into a secret names its accumulator (`folds`).
+ */
+export function sealing({ funs, vals, sig, inferred, variants }: Omit<Flow, "where">, types: Types) {
+  const { isSecret, typedef, resolve, fields, payload, ownerOf, named } = types;
+  const reveal = new Set<number>(), conceal = new Set<number>(), revealEach = new Set<number>(), concealEach = new Map<number, Json>();
+  const params = new Map<number, Json>(), literals = new Map<number, Json>(), folds = new Map<number, Json>();
+  const byName = new Map(funs.map((d) => [d.name as string, d]));
+  const signature = (d: Json) => sealedSig(d, sig, types);
+  /** A record as the module spells it, by the declared type of that structure (types.ts, `tsType`), which may be a secret's. */
+  const spelledAs = (t: Json | undefined): Json | undefined => {
+    if (t?.kind !== "rec") return t;
+    try {
+      const d = named(t, "rec");
+      return d ? { kind: "const", name: d.name } : t;
+    } catch {
+      return t;
+    }
+  };
+  const field = (t: Json | undefined, f: string): Json | undefined => {
+    const r = t && t !== OPERAND && resolve(spelledAs(t));
+    return r?.kind === "rec" ? spelledAs(fields(r).find((x: Json) => x.fieldName === f)?.fieldType) : undefined;
+  };
+  const elem = (t: Json | undefined): Json | undefined => {
+    const r = t && t !== OPERAND && resolve(t);
+    return spelledAs(r?.kind === "list" || r?.kind === "set" ? r.elem : r?.kind === "fun" ? r.res : undefined);
+  };
+  const record = (e: Json, slot: Json | undefined) => {
+    const r = spelledAs(slot && slot !== OPERAND ? slot : inferred(e.id));
+    return r && resolve(r).kind === "rec" ? r : named(inferred(e.id) ?? { kind: "none" }, "rec")?.type ?? inferred(e.id);
+  };
+  /** What a secret holds: what a value revealed into a local is to the code after it. */
+  const plain = (t: Json | undefined): Json | undefined => (t && isSecret(t) ? plain(typedef(t.name).type) : t);
+  let scope = new Map<string, Json | undefined>();
+  const within = <T>(names: [string, Json | undefined][], run: () => T): T => {
+    const outer = scope;
+    scope = new Map([...outer, ...names]);
+    try { return run(); } finally { scope = outer; }
+  };
+  /** An expression's type as the module Node runs spells it: a field, a parameter, a local and a call keep the names their declarations give. */
+  const spelled = (e: Json): Json | undefined => {
+    if (e.kind === "name") return scope.has(e.name) ? scope.get(e.name) : spelledAs(inferred(e.id));
+    if (e.kind !== "app") return inferred(e.id);
+    if (e.opcode === "field") return field(spelled(e.args[0]), e.args[1].value) ?? spelledAs(inferred(e.id));
+    const own = byName.get(e.opcode);
+    if (own) return spelledAs(signature(own).result);
+    if (ELEMENT.test(e.opcode)) return elem(spelled(e.args[0])) ?? spelledAs(inferred(e.id));
+    return MADE.has(e.opcode) ? plain(spelledAs(inferred(e.id))) : spelledAs(inferred(e.id));
+  };
+  /** A lambda over the elements of `host`: a secret element is what its parameter is spelled as (print.ts, `arrow`). */
+  const over = (lambda: Json, host: Json | undefined, at: number, slot?: Json) => {
+    const item = elem(host);
+    const p = lambda.params[at];
+    if (p && item && isSecret(item)) params.set(p.id, item);
+    within(lambda.params.map((q: Json) => [q.name, q === p && item ? item : spelledAs(inferred(q.id))]), () => visit(lambda.expr, slot));
+  };
+  const visit = (e: Json, slot?: Json): void => {
+    const through = e.kind === "let" || (e.kind === "app" && (e.opcode === "ite" || e.opcode === "matchVariant"));
+    if (slot && !through) {
+      const held = isSecret(spelled(e)), wanted = slot !== OPERAND && isSecret(slot);
+      if (held && !wanted) reveal.add(e.id);
+      if (!held && wanted) conceal.add(e.id);
+      const [heldItem, wantedItem] = [elem(plain(spelled(e))), slot !== OPERAND ? elem(plain(slot)) : undefined];
+      if (heldItem && wantedItem && isSecret(heldItem) && !isSecret(wantedItem)) revealEach.add(e.id);
+      if (heldItem && wantedItem && !isSecret(heldItem) && isSecret(wantedItem) && !(e.kind === "app" && (e.opcode === "List" || e.opcode === "Set"))) concealEach.set(e.id, wantedItem);
+    }
+    if (e.kind === "let") {
+      const annotated = spelledAs(inferred(e.opdef.expr.id));
+      const kept = annotated?.kind === "const" && resolve(annotated).kind === "rec" ? annotated : undefined;
+      visit(e.opdef.expr, kept ?? OPERAND);
+      return within([[e.opdef.name, kept ?? plain(spelled(e.opdef.expr))]], () => visit(e.expr, slot));
+    }
+    if (e.kind === "lambda") return within(e.params.map((q: Json) => [q.name, spelledAs(inferred(q.id))]), () => visit(e.expr));
+    if (e.kind !== "app") return;
+    const a: Json[] = e.args;
+    const op: string = e.opcode;
+    const own = byName.get(op);
+    const kept = slot && slot !== OPERAND ? slot : spelled(e);
+    if (OPERATORS.has(op) || op === "field") return visit(a[0], OPERAND), a.slice(1).forEach((x) => visit(x, op === "field" ? undefined : OPERAND));
+    if (op === "ite") return visit(a[0], OPERAND), visit(a[1], slot), visit(a[2], slot);
+    if (op === "Rec") return a.forEach((x, i) => i % 2 && visit(x, field(record(e, slot), a[i - 1].value)));
+    if (op === "with") {
+      const held = plain(record(e, slot));
+      return visit(a[0], held), visit(a[2], field(held, a[1].value));
+    }
+    if (op === "List" || op === "Set") {
+      const item = elem(kept);
+      if (item && isSecret(item)) literals.set(e.id, item);
+      return a.forEach((x) => visit(x, item));
+    }
+    if (op === "append" || op === "concat" || SET_PAIRS.has(op)) {
+      const host = plain(spelled(a[0])) ?? (kept === OPERAND ? undefined : plain(kept));
+      const item = elem(host);
+      return visit(a[0], OPERAND), op === "append" ? visit(a[1], item) : visit(a[1], item && { kind: op === "concat" ? "list" : "set", elem: item });
+    }
+    if (op === "put" || op === "set") return visit(a[0], slot), a.slice(1).forEach((x, i) => visit(x, i === a.length - 2 ? elem(kept) : undefined));
+    if (op === "Map") return a.forEach((pair) => (visit(pair.args[0]), visit(pair.args[1], elem(kept))));
+    if (op === "contains" || op === "in") { const [set, x] = op === "in" ? [a[1], a[0]] : a; return visit(set, OPERAND), visit(x, elem(plain(spelled(set)))); }
+    if (/^std_(getOr|nthOr)_/.test(op)) return visit(a[0], OPERAND), visit(a[1], OPERAND), visit(a[2], elem(plain(spelled(a[0]))));
+    if (op === "matchVariant") return visit(a[0]), a.forEach((x, i) => i % 2 === 0 && i && visit(x.expr, slot));
+    if (variants.has(op)) return a.forEach((x) => visit(x, payload(fields(ownerOf(op).type).find((f: Json) => f.fieldName === op.split("::").pop()))));
+    if (own) return a.forEach((x, i) => visit(x, signature(own).params[i]?.type));
+    if (op === "foldl") {
+      if (kept && kept !== OPERAND && isSecret(kept)) folds.set(e.id, kept);
+      return visit(a[0], OPERAND), visit(a[1], kept), a[2].kind === "lambda" ? over(a[2], plain(spelled(a[0])), 1, kept) : visit(a[2]);
+    }
+    a.forEach((x) => (x.kind === "lambda" ? over(x, plain(spelled(a[0])), 0) : visit(x, OPERAND)));
+  };
+  for (const d of funs) {
+    const { params: types, result } = signature(d);
+    within(d.expr.params.map((p: Json, i: number) => [p.name, spelledAs(types[i]?.type)]), () => visit(d.expr.expr, result));
+  }
+  for (const v of vals) visit(v.expr, v.typeAnnotation ?? inferred(v.id));
+  return { reveal, conceal, revealEach, concealEach, params, literals, folds };
+}
+export type Sealing = ReturnType<typeof sealing>;

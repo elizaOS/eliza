@@ -1,8 +1,11 @@
 // spec/agent/client/runtimeClient.md, "Story: Call the runtime for my current account"; spec/agent/client/runtimeClient.md, "Story: Reach a runtime that is not running yet"; spec/agent/client/runtimeClient.md, "Story: Understand why the runtime refused"; spec/agent/client/runtimeClient.md, "A stream is sent at most once and only in its generation"
 import {
   enabled, initial, machineOver,
-  type BridgeCall, type Event, type Stage, type StatusReport,
+  type BridgeCall, type ClientStep, type Event, type Stage, type StatusReport,
 } from "../../gen/agent__client__runtimeClient.effect.vibe"
+import type { Proven } from "../../gen/_machine.ts"
+
+export type ClientStepped = Proven<ClientStep, "agent__client__runtimeClient", Event>
 
 type Command = BridgeCall
   | { readonly tag: "Probe"; readonly id: number; readonly generation: number }
@@ -16,7 +19,7 @@ export effect function createRuntimeCoordinator() {
   effect function advance(event: Event) {
     const previous = try machine.get()
     if (!enabled(previous, event)) return undefined
-    const update = try machine.send(event)
+    const update: ClientStepped = try machine.send(event)
     const commands: Command[] = [...update.out]
     for (const request of update.state.requests) {
       const before = previous.requests.find((entry) => entry.id === request.id)?.stage.tag
@@ -34,7 +37,7 @@ export effect function createRuntimeCoordinator() {
           try machine.send({ type: "release", id: request.id })
       }
     }
-    return { state: update.state, commands }
+    return { state: update.state, commands, step: update }
   }
 
   return { current: machine.get, advance }

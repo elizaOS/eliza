@@ -86,10 +86,14 @@ module network {
         asked.push({ path, body })
         const reply = replyOf(path, body) ?? { status: 404, body: { error: "not_found" } }
         if (reply.hangs === true) {
-          await new Promise((_, reject) => request.signal.addEventListener("abort", () => {
-            asked.push({ path: `aborted ${path}`, body })
-            reject(request.signal.reason)
-          }))
+          await new Promise((_, reject) => {
+            const abort = () => {
+              asked.push({ path: `aborted ${path}`, body })
+              reject(request.signal.reason)
+            }
+            if (request.signal.aborted) abort()
+            else request.signal.addEventListener("abort", abort, { once: true })
+          })
         }
         if (reply.wait !== undefined) await reply.wait
         return Response.json(reply.body, { status: reply.status, ...(reply.headers === undefined ? {} : { headers: reply.headers }) })
@@ -231,6 +235,7 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
       try until((s) => s.query === "slow" && s.search.status === "Loading")
       try sent({ type: "typeQuery", query: "ferry building", chars: 14, now: 0 })
       const typed = try until((s) => s.query === "ferry building" && s.search.status === "Loaded")
+      try eventually(() => asks(phone, "aborted /api/v1/maps/places/search") === 1)
       try checked(
         [typed.results, typed.recent.slice(0, 2), phone.asked.filter((a) => a.path.endsWith("/api/v1/maps/places/search")).map((a) => [a.path, (a.body as { readonly query?: unknown }).query]).sort()],
         [1, ["ferry building", "slow"], [

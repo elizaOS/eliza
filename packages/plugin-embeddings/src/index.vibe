@@ -11,6 +11,7 @@ import {
   validateEmbeddingDimension,
 } from "./config.vibe"
 import { handleBatchTextEmbedding, handleTextEmbedding } from "./embedding.vibe"
+import { instances as embeddingSettings } from "../gen/embeddings.effect.vibe"
 
 export const embeddingsPlugin: Plugin = {
   name: "@elizaos/plugin-embeddings",
@@ -22,6 +23,7 @@ export const embeddingsPlugin: Plugin = {
   },
   priority: 1,
   config: readInitialPluginConfig(),
+  settings: embeddingSettings.Setting,
   async init(_config, runtime: IAgentRuntime) {
     if (!hasEmbeddingConfig(runtime)) {
       logger.warn(
@@ -61,7 +63,6 @@ export default embeddingsPlugin
 export {
   DEFAULT_EMBEDDING_DIMENSIONS,
   DEFAULT_EMBEDDING_MODEL,
-  getAuthHeader,
   getBooleanSetting,
   getEmbeddingApiKey,
   getEmbeddingBaseURL,
@@ -70,7 +71,6 @@ export {
   getEmbeddingFallbackBaseURL,
   getEmbeddingFallbackModel,
   getEmbeddingModel,
-  getEndpointAuthHeader,
   getNumericSetting,
   getSetting,
   hasEmbeddingConfig,

@@ -1,4 +1,5 @@
 // spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"; spec/workflow/sourcePublication.md, "Only the reservation owner can publish or release an incomplete write"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"
+import { Schemas } from "../../gen/workflow__generated.effect.vibe"
 export const WorkerResult = Schema.Struct({ id: Schema.String, status: Schema.Literals(["completed", "skipped"]), text: Schema.String })
 export const DraftBatchItem = Schema.Struct({
   stepId: Schema.String,
@@ -24,7 +25,7 @@ export const ParentLine = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("startGenerated"), runId: Schema.String, js: Schema.String, jsDigest: Schema.String, input: Schema.Unknown,
     journal: Schema.Array(Schema.Struct({
-      call: Schema.String, digest: Schema.String, kind: Schema.Literals(["StepCall", "EffectCall", "ApprovalCall", "SignalCall", "TimerCall"]), value: Schema.Unknown,
+      call: Schema.String, digest: Schema.String, kind: Schemas.CallKind, value: Schema.Unknown,
     })),
   }),
   Schema.Struct({ type: Schema.Literal("effect"), call: Schema.String, text: Schema.String }),

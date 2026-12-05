@@ -54,7 +54,7 @@ function StoryToc({ spec }: { spec: Working }) {
     const id = ui(spec.file, storyId);
     S.open.add(id);
     redraw();
-    setTimeout(() => document.querySelector(`[data-uid="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 0);
+    requestAnimationFrame(() => document.querySelector(`[data-uid="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   return (
     <div className="mt-1 ml-3 flex flex-col gap-0.5 border-l border-border pl-2">

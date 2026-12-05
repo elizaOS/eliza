@@ -1,4 +1,4 @@
-// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
   ModelType,
@@ -23,9 +23,9 @@ import {
   getEmbeddingFallbackBaseURL,
   getEmbeddingFallbackModel,
   getEmbeddingModel,
-  getEndpointAuthHeader,
   hasExplicitDimensions,
   resolveEmbeddingDimension,
+  type EmbeddingApiKey,
   type VectorDimension,
 } from "./config.vibe"
 import { EmbeddingProviderFailed, providerFailure } from "./errors.vibe"
@@ -54,7 +54,7 @@ const decodeReply = Schema.decodeUnknownEffect(EmbeddingReplyWire)
 interface EndpointConfig {
   readonly role: "primary" | "fallback"
   readonly baseUrl: string
-  readonly apiKey: string | undefined
+  readonly apiKey: EmbeddingApiKey | undefined
   readonly model: string
 }
 
@@ -69,39 +69,6 @@ type EmbedRequest =
   | { readonly kind: "EmbedBatch"; readonly texts: readonly string[] }
 
 module node {
-  import { fetchWithConfidentialInference } from "@elizaos/core"
-
-  /** @throws {never} */
-  export function requestEmbedding(
-    url: string,
-    model: string,
-    headers: Record<string, string>,
-    input: string | readonly string[],
-    width: number | undefined,
-    signal: AbortSignal,
-    callerSignal: AbortSignal | undefined,
-    timeoutMs: number,
-  ): Promise<Response> {
-    const signals = callerSignal === undefined
-      ? [signal, AbortSignal.timeout(timeoutMs)]
-      : [signal, callerSignal, AbortSignal.timeout(timeoutMs)]
-    return fetchWithConfidentialInference(
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({
-          model,
-          input,
-          ...(width === undefined ? {} : { dimensions: width }),
-        }),
-        redirect: "error",
-        signal: AbortSignal.any(signals),
-      },
-      globalThis.fetch,
-    )
-  }
-
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
     const out: Record<string, string> = {}
@@ -141,7 +108,8 @@ module node {
     return { message, code, status }
   }
 }
-import { extractErrorInfo, readResponseHeaders, requestEmbedding } from node
+import { extractErrorInfo, readResponseHeaders } from node
+import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
@@ -199,7 +167,7 @@ effect function requestEndpoint(
       requestEmbedding(
         url,
         endpoint.model,
-        getEndpointAuthHeader(endpoint.apiKey),
+        endpoint.apiKey,
         wireInput,
         explicitWidth ? width : undefined,
         signal,

@@ -9,9 +9,14 @@ public interface AgentCredentials {
     }
   }
 
-  record Active(long version, String value, long expiresAt, Account account) {
+  record Active(long version, String value, long expiresAt, Account account, long ownerGeneration) {
+    public Active(long version, String value, long expiresAt, Account account) {
+      this(version, value, expiresAt, account, 0);
+    }
+
     public Active {
-      if (version < 1 || value == null || value.isEmpty() || account == null) throw new IllegalArgumentException("Invalid device credential");
+      if (version < 1 || value == null || value.isEmpty() || account == null || ownerGeneration < 0 || ownerGeneration > version)
+        throw new IllegalArgumentException("Invalid device credential");
     }
     @Override public String toString() { return "AgentCredentials.Active(" + version + ")"; }
   }

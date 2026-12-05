@@ -1,30 +1,16 @@
 // spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
-import { cloudServiceType } from "@elizaos/agent-host"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { cloudServiceType, ownerApprovals } from "@elizaos/agent-host"
+import { Service, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent, type LocalDate } from "@elizaos/plugin-calendar-client"
 import { allDayDates, dayMs } from "./free-time.vibe"
-import { calendarHost, type CalendarApprovalRecord, type CalendarApprovalRow, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
+import { calendarHost, type CalendarApprovalRecord, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
 import { eventInWindow, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 
 export const calendarServiceType = "calendar"
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
-const ownerApprovalsServiceType = "owner_approvals"
-
-function filed(value: unknown): value is { readonly id: string; readonly state: string } {
-  return typeof value === "object" && value !== null && "id" in value && typeof value.id === "string" && "state" in value && typeof value.state === "string"
-}
 
 function approvalsOf(runtime: IAgentRuntime): CalendarApprovals | undefined {
-  const found: unknown = runtime.getService(ownerApprovalsServiceType)
-  if (typeof found !== "object" || found === null || !("request" in found) || typeof found.request !== "function") return undefined
-  const request = found.request.bind(found)
-  return {
-    request: async (row: CalendarApprovalRow) => {
-      const reply: unknown = await request(row)
-      if (!filed(reply)) throw new Error("The approval queue answered without a request id")
-      return reply
-    },
-  }
+  return serviceOf(runtime, ownerApprovals) ?? undefined
 }
 
 function isCloudLink(value: unknown): value is CloudCalendarLink {

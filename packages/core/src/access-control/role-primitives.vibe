@@ -1,37 +1,23 @@
-// spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+// spec/core/roles.md, "Resolved roles rank from guest to owner"; spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"; spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { gateRoleKey, gateRoleRank, gateRoles, type Role } from "../../gen/core__roles.effect.vibe"
 
-export type RoleName = "OWNER" | "ADMIN" | "USER" | "GUEST"
-export const CANONICAL_ROLE_RANK = {
-  NONE: 0,
-  GUEST: 1,
-  USER: 2,
-  MEMBER: 2,
-  ADMIN: 3,
-  OWNER: 4,
-} as const
+export type RoleName = Uppercase<Exclude<Role, "Unresolved" | "Agent" | "Runtime">>
+export type RoleGateRole = RoleName | "MEMBER" | "NONE"
 
-export const ROLE_RANK: Record<RoleName, number> = {
-  GUEST: CANONICAL_ROLE_RANK.GUEST,
-  USER: CANONICAL_ROLE_RANK.USER,
-  ADMIN: CANONICAL_ROLE_RANK.ADMIN,
-  OWNER: CANONICAL_ROLE_RANK.OWNER,
-}
+const ranked = <Name extends RoleGateRole>(names: readonly Name[]) =>
+  Object.fromEntries(names.map((name) => [name, gateRoleRank(name)])) as Record<Name, number>
+const roleNames = gateRoles.map((role) => role.toUpperCase() as RoleName)
 
-export function hasAtLeastRole(
-  role: string | undefined | null,
-  minRole: keyof typeof CANONICAL_ROLE_RANK,
-): boolean {
-  const rank = CANONICAL_ROLE_RANK[
-    (role ?? "").toUpperCase() as keyof typeof CANONICAL_ROLE_RANK
-  ] ?? 0
-  return rank >= CANONICAL_ROLE_RANK[minRole]
+export const ROLE_RANK = ranked(roleNames)
+export const CANONICAL_ROLE_RANK = ranked<RoleGateRole>(["NONE", ...roleNames.flatMap((name) => [...new Set([name, gateRoleKey(name) as RoleGateRole])])])
+
+export function hasAtLeastRole(role: string | undefined | null, minRole: RoleGateRole): boolean {
+  return gateRoleRank((role ?? "").toUpperCase()) >= gateRoleRank(minRole)
 }
 
 export function isAdminRank(role: string | undefined | null): boolean {
   return hasAtLeastRole(role, "ADMIN")
 }
-
-export type RoleGateRole = keyof typeof CANONICAL_ROLE_RANK
 
 export interface RoleGate {
   roles?: RoleGateRole[]
@@ -42,12 +28,11 @@ export interface RoleGate {
 }
 
 export function normalizeGateRole(role: RoleGateRole): RoleGateRole {
-  const normalized = String(role).trim().toUpperCase()
-  return (normalized === "USER" ? "MEMBER" : normalized) as RoleGateRole
+  return gateRoleKey(String(role).trim().toUpperCase()) as RoleGateRole
 }
 
 export function roleRank(role: RoleGateRole): number {
-  return CANONICAL_ROLE_RANK[normalizeGateRole(role)] ?? 0
+  return gateRoleRank(normalizeGateRole(role))
 }
 
 export function satisfiesRoleGate(
@@ -62,7 +47,7 @@ export function satisfiesRoleGate(
   for (const userRole of userRoles ?? []) {
     const role = normalizeGateRole(userRole)
     normalizedRoles.add(role)
-    highestRank = Math.max(highestRank, CANONICAL_ROLE_RANK[role] ?? 0)
+    highestRank = Math.max(highestRank, gateRoleRank(role))
   }
   const hasRole = (role: RoleGateRole) => normalizedRoles.has(normalizeGateRole(role))
   if (gate.noneOf?.some(hasRole)) {

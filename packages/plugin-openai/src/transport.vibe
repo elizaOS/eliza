@@ -1,32 +1,11 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"
 import { logger, providerRetryAfterMs, type IAgentRuntime } from "@elizaos/core"
-import { getBaseURL, hasCustomBaseURL } from "./config.vibe"
+import { postConfidential } from "./authorization.egress.vibe"
+import { getBaseURL, getCerebrasApiKey, getCerebrasBaseURL, hasCustomBaseURL, type OpenAiCredential } from "./config.vibe"
 import { extractErrorBodyMessage, isTransientProviderError, OpenAiFailure } from "./errors.vibe"
 
 module node {
-  import { fetchWithConfidentialInference } from "@elizaos/core"
   import { fetchRemoteMedia, type FetchMediaResult } from "@elizaos/core-node"
-
-  export function postConfidential(
-    url: string,
-    headers: Record<string, string>,
-    body: string | FormData,
-    signal: AbortSignal,
-    timeoutMs?: number,
-  ): Promise<Response> {
-    const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-    return fetchWithConfidentialInference(
-      url,
-      {
-        method: "POST",
-        redirect: "error",
-        signal: combinedSignal,
-        headers,
-        body,
-      },
-      globalThis.fetch,
-    )
-  }
 
   export function fetchAudioMedia(url: string, maxBytes: number, timeoutMs: number, maxRedirects: number, signal?: AbortSignal): Promise<FetchMediaResult> {
     return fetchRemoteMedia({ url, maxBytes, timeoutMs, maxRedirects, signal })
@@ -60,14 +39,14 @@ module node {
     return true
   }
 }
-import { collectHeaders, fetchAudioMedia, isFormDataBody, postConfidential, preconnectUrl, readErrorCode } from node
+import { collectHeaders, fetchAudioMedia, isFormDataBody, preconnectUrl, readErrorCode } from node
 
 export { fetchAudioMedia }
 
 export interface PostOptions {
   readonly baseURL: string
   readonly path: string
-  readonly apiKey: string | undefined
+  readonly apiKey: OpenAiCredential | undefined
   readonly body: object | FormData | string
   readonly timeoutMs?: number
   readonly extraHeaders?: Record<string, string>
@@ -76,8 +55,7 @@ export interface PostOptions {
 
 export effect function openAiPost(options: PostOptions) {
   const url = options.baseURL.replace(/\/+$/, "") + options.path
-  const key = options.apiKey?.trim() ?? ""
-  if (key === "" && !options.allowKeyless) {
+  if (options.apiKey === undefined && !options.allowKeyless) {
     throw new OpenAiFailure({
       reason: "No OpenAI API key is configured for the selected endpoint.",
       retryable: false,
@@ -87,7 +65,6 @@ export effect function openAiPost(options: PostOptions) {
   }
   const isFormData = isFormDataBody(options.body)
   const headers: Record<string, string> = {
-    ...(key === "" ? {} : { Authorization: `Bearer ${key}` }),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(options.extraHeaders ?? {}),
   }
@@ -103,7 +80,7 @@ export effect function openAiPost(options: PostOptions) {
       }),
     })
   const response = try tryPromise({
-    try: (signal) => postConfidential(url, headers, serialized, signal, options.timeoutMs),
+    try: (signal) => postConfidential(url, options.apiKey, headers, serialized, signal, options.timeoutMs),
     catch: (cause) => {
       const code = readErrorCode(cause)
       const detail = cause instanceof Error && cause.message ? cause.message : "The OpenAI endpoint could not be reached."
@@ -167,6 +144,10 @@ export effect function openAiJsonPost(options: PostOptions) {
       cause,
     }),
   })
+}
+
+export effect function cerebrasChatCompletion(runtime: IAgentRuntime, body: object, timeoutMs: number) {
+  return try openAiJsonPost({ baseURL: getCerebrasBaseURL(runtime), path: "/chat/completions", apiKey: getCerebrasApiKey(runtime), body, timeoutMs })
 }
 
 export function resolveAllowKeyless(_runtime: IAgentRuntime, address: string): boolean {

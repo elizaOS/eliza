@@ -4,11 +4,12 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type * as TS from "typescript";
+import { withTestsTools } from "../cache.ts";
 import { loadConfig } from "../config.ts";
 import { InstallationChanged } from "../installed.ts";
-import { heading, isStd, type Spec } from "../parse.ts";
+import { heading, isKind, isStd, type Spec } from "../parse.ts";
 import { escapeRegex, exec, relativeTo } from "../run.ts";
-import { citations, companions, fileCitations, fileDigest, fileDigestIfExists, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageScripts, testInputs, testReceipt, tokenize, tsApi, type Citation, type Remember, type Reported } from "../util.ts";
+import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readFileWithDigest, testInputs, testReceipt, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
 /** The configuration every package shares (vibestack/testing/vitest.ts): `spec init` writes it, and `check` where test/ has nothing to run it. */
@@ -164,13 +165,14 @@ export async function tests(
     const specDir = loadConfig(checking).spec.dir;
     const computeStatic = (): { said: Reported<"tests">[]; citations: Citation[] } => {
       const staticSaid: Reported<"tests">[] = [];
-      const codeEntries = codeFiles.map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")] as const);
-      const dirCitations = codeEntries.flatMap(([file, text]) => fileCitations(dir + file, text, specDir));
+      const dirCitations = codeFiles.flatMap((file) => cachedFileCitations(dir + file, path.join(root, file), specDir));
       const dangling = missingCitations(specs, dirCitations);
       if (dangling.length) staticSaid.push([false, "tests", `${dangling.length} citations name no story or rule of the spec`, indent(dangling.join("\n"))]);
-      const oracle = driverImports(root, codeEntries.filter(([file]) => file.startsWith("test/drivers/"))).map((problem) => dir + problem);
+      const driverFiles = codeFiles.filter((file) => file.startsWith("test/drivers/"));
+      const oracle = driverImportsCached(root, driverFiles).map((problem) => dir + problem);
       if (oracle.length) staticSaid.push([false, "tests", "a driver imports gen/ as types only: it reaches the application, and the spec is the oracle the traces stage compares it with", indent(oracle.join("\n"))]);
-      staticSaid.push(...testRules(checking, dir, specs, codeEntries.filter(([file]) => isTestFile(file)), dirCitations, specDir));
+      const testFiles = codeFiles.filter((file) => isTestFile(file));
+      staticSaid.push(...testRules(checking, dir, specs, testFiles, dirCitations, specDir));
       return { said: staticSaid, citations: dirCitations };
     };
     const staticKey = staticAnalysisKey(checking, dir, root, specs, codeFiles, scripts);
@@ -206,7 +208,7 @@ export async function tests(
       }
       const forwardArgs = extraArgs.length && manager.name === "npm" ? ["--", ...extraArgs] : extraArgs;
       const t = await exec(manager.name, ["run", "test", ...forwardArgs], root, { ...env, SPEC_TESTS: fs.realpathSync(checking) });
-      invalidateCheckInputs();
+      invalidateCheckInputs(root);
       const ok = t.status === 0 && !t.stopped;
       // From the runner's list of failures, Vitest's or Node's, at most 200 lines of it; else the end of what it said.
       const stdout = relativeTo(checking, stripVTControlCharacters(t.stdout)), stderr = relativeTo(checking, stripVTControlCharacters(t.stderr));
@@ -216,7 +218,9 @@ export async function tests(
         : [...lines.slice(first, first + 200), ...lines.length > first + 200 ? [`… ${lines.length - first - 200} more lines`] : []].join("\n");
       return [ok, "tests", ok ? "pass" : "fail", indent((shown + (t.stopped ? `\n${t.stopped}` : "")).trim()), `${manager.name} run test`];
     };
-    said.push(await (fingerprint === undefined ? runTests() : remember(fingerprint, runTests, ([ok]) => ok && testInputs(root, mode, "tests", { fresh: true }) === fingerprint)));
+    const runsTools = packageRunsFormalTools(root, "tests");
+    said.push(await (fingerprint === undefined ? runTests()
+      : withTestsTools(runsTools, () => remember(fingerprint, runTests, ([ok]) => ok && testInputs(root, mode, "tests", { fresh: true }) === fingerprint))));
   } catch (e) {
     if (e instanceof InstallationChanged) throw e;
     said.push([false, "tests", (e as Error).message]);
@@ -227,9 +231,9 @@ export async function tests(
 /** Set a package up to run test/ with Vitest, as `spec init` does, and say what was added. */
 function addVitest(root: string): string {
   const json = manifest(root);
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...json, scripts: { ...json.scripts, test: "vitest run" } }, null, 2) + "\n");
+  writeWhole(path.join(root, "package.json"), JSON.stringify({ ...json, scripts: { ...json.scripts, test: "vitest run" } }, null, 2) + "\n");
   const config = !fs.readdirSync(root).some((f) => /^vitest\.config\.[cm]?[jt]s$/.test(f));
-  if (config) fs.writeFileSync(path.join(root, "vitest.config.ts"), VITEST_CONFIG);
+  if (config) writeWhole(path.join(root, "vitest.config.ts"), VITEST_CONFIG);
   return `test/ had nothing to run it: added "test": "vitest run" to package.json${config ? ", and vitest.config.ts" : ""}, as \`spec init\` does`;
 }
 
@@ -470,31 +474,90 @@ function readTests(text: string, file?: string, specDir = "spec"): { generated: 
   };
 }
 
+type ReadTestsResult = ReturnType<typeof readTests>;
+const readTestsCache = new Map<string, { stamp: string; result: ReadTestsResult; lines: number }>();
+const driverImportsCache = new Map<string, { stamp: string; problems: string[] }>();
+
+function readTestsCached(absFile: string, relFile: string, specDir: string): { result: ReadTestsResult; lines: number } {
+  const st = fileStampText(absFile);
+  const key = `${absFile}\0${specDir}`;
+  if (st !== undefined) {
+    const hit = readTestsCache.get(key);
+    if (hit && hit.stamp === st) return hit;
+  }
+  const { text } = readFileWithDigest(absFile);
+  const result = readTests(text, relFile, specDir);
+  const lines = text.split("\n").length;
+  if (st !== undefined) {
+    if (readTestsCache.size >= 2_048) readTestsCache.delete(readTestsCache.keys().next().value!);
+    readTestsCache.set(key, { stamp: st, result, lines });
+  }
+  return { result, lines };
+}
+
+function driverImportsCached(root: string, driverFiles: readonly string[]): string[] {
+  if (!driverFiles.length) return [];
+  const cfgSig = JSON.stringify([tsconfigChain(root), fileDigestIfExists(path.join(root, "package.json"))]);
+  const uncached: (readonly [string, string])[] = [];
+  const results = new Map<string, string[]>();
+  const stamps = new Map<string, string>();
+  for (const file of driverFiles) {
+    const abs = path.join(root, file);
+    const st = fileStampText(abs);
+    const key = `${abs}\0${cfgSig}`;
+    const hit = st !== undefined ? driverImportsCache.get(key) : undefined;
+    if (hit && hit.stamp === st) {
+      results.set(file, hit.problems);
+    } else {
+      if (st !== undefined) stamps.set(file, st);
+      uncached.push([file, readFileWithDigest(abs).text]);
+    }
+  }
+  if (uncached.length) {
+    const found = driverImports(root, uncached);
+    const byFile = new Map<string, string[]>();
+    for (const [file] of uncached) byFile.set(file, []);
+    for (const item of found) {
+      const colon = item.indexOf(":");
+      const file = colon >= 0 ? item.slice(0, colon) : "";
+      byFile.get(file)?.push(item);
+    }
+    for (const [file, problems] of byFile) {
+      results.set(file, problems);
+      const st = stamps.get(file);
+      if (st !== undefined) {
+        if (driverImportsCache.size >= 1_024) driverImportsCache.delete(driverImportsCache.keys().next().value!);
+        driverImportsCache.set(`${path.join(root, file)}\0${cfgSig}`, { stamp: st, problems });
+      }
+    }
+  }
+  return driverFiles.flatMap((file) => results.get(file) ?? []);
+}
+
 /**
  * The rules a package's tests are held to (AGENTS.md, "Tests"): each reaches past generated code, which the spec
  * proves, and cites what it serves. Beside them, notes: test files to consolidate, and specs of this package that
  * its src/ may shell but that no test or driver checks.
  */
-function testRules(checking: string, dir: string, specs: Spec[], testEntries: readonly (readonly [string, string])[], dirCitations: readonly Citation[], specDir: string): Reported<"tests">[] {
+function testRules(checking: string, dir: string, specs: Spec[], testFiles: readonly string[], dirCitations: readonly Citation[], specDir: string): Reported<"tests">[] {
   const root = path.join(checking, dir);
   const generatedOnly: string[] = [];
   const uncited: string[] = [];
   const said: Reported<"tests">[] = [];
-  for (const [file, text] of testEntries) {
-    const read = readTests(text, file, specDir);
+  for (const file of testFiles) {
+    const { result: read, lines } = readTestsCached(path.join(root, file), file, specDir);
     if (read?.generated) generatedOnly.push(`${dir}${file}: imports nothing but gen/ and test libraries`);
     for (const t of read?.tests ?? []) {
       if (t.generatedOnly && !read!.generated) generatedOnly.push(`${dir}${file}:${t.line}`);
       if (!t.cited) uncited.push(`${dir}${file}:${t.line}`);
     }
-    const lines = text.split("\n").length;
     if (lines >= 15_000) said.push([true, "tests", `note: ${dir}${file} has ${lines} lines; at 15,000, consolidate and simplify it`]);
   }
   if (generatedOnly.length) said.push([false, "tests", `${generatedOnly.length} tests touch only generated code, which the spec proves: route each through src/, or propose deleting it`, indent(generatedOnly.join("\n"))]);
   if (uncited.length) said.push([false, "tests", `${uncited.length} tests cite no story or rule: cite the one each serves, fold it into the journey that does, or propose deleting it`, indent(uncited.join("\n"))]);
   // One file per package and runner is the norm: a browser test is another runner, a .vibe test another language.
   const groups = new Map<string, string[]>();
-  for (const [f] of testEntries) {
+  for (const f of testFiles) {
     const key = `${/\.browser\.test\./.test(f)} ${/\.vibex?$/.test(f)}`;
     groups.set(key, [...groups.get(key) ?? [], dir + f]);
   }
@@ -502,6 +565,7 @@ function testRules(checking: string, dir: string, specs: Spec[], testEntries: re
   if (fs.existsSync(path.join(root, "src"))) {
     const checked = new Set(dirCitations.filter((c) => c.at.startsWith(`${dir}test/`)).map((c) => c.spec));
     const belongs = specBelongsTo(checking, dir, specDir);
+    // A kind has no story of its own to test: what it asks is checked of its instances at gen.
     const areaPattern = new RegExp(`^${escapeRegex(specDir)}/[^/]*/`);
     // A companion's tests and drivers check its owner's specs as the owner's own do (util.ts, `specCompanionPaths`).
     const byCompanions = new Map<string, Set<string>>();
@@ -515,7 +579,7 @@ function testRules(checking: string, dir: string, specs: Spec[], testEntries: re
     };
     const driven = (s: Spec) => [dir, ...companions(checking, s.file).map((other) => `${other}/`)].some((at) => fs.existsSync(path.join(checking, at, "test/drivers", `${s.name}.ts`))
       || fs.existsSync(path.join(checking, at, "test/traces", `${s.name}.jsonl`)) || `driver:${s.name}` in packageScripts(path.join(checking, at)));
-    const unchecked = specs.filter((s) => s.stories.length && !isStd(s.file) && belongs(s.file) && !checked.has(s.file) && !checkedBesides(s.file).has(s.file)
+    const unchecked = specs.filter((s) => s.stories.length && !isStd(s.file) && !isKind(s) && belongs(s.file) && !checked.has(s.file) && !checkedBesides(s.file).has(s.file)
       && !driven(s));
     if (unchecked.length) said.push([true, "tests", `note: no test or driver checks ${unchecked.map((s) => s.file).join(", ")}; a story that leaves the verified core needs a journey that cites it`]);
   }
