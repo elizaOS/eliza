@@ -142,7 +142,14 @@ pure def writeNext(left: bool, s: ReplyStream): StreamStep = {
 }
 pure def written(out: List[Effect]): List[Frame] = out.foldl(List(), (acc, e) => match e { | Write(w) => acc.append(w.frame) | AbortTurn => acc })
 pure def canFrameFlushed(s: ReplyStream): bool = s.inFlight
-pure def frameFlushed(s: ReplyStream): StreamStep = writeNext(true, s)
+pure def successfulFinish(p: Phase): bool = match p {
+  | Finishing(x) => match x.end { | Done(d) => d.failure == "" | Errored(_) => false }
+  | _ => false
+}
+pure def frameFlushed(s: ReplyStream): StreamStep =
+  if (successfulFinish(s.phase) and ackWaiting(s.ack))
+    { state: { ...s, ack: AckSent, inFlight: true }, out: List(Write({ frame: ackFrame(s.ack) })) }
+  else writeNext(true, s)
 pure def alwaysCaughtUpWhenFree(s: ReplyStream): bool =
   (s.role == Streams and isOpen(s.phase) and not(s.inFlight)) implies
     (s.shown == s.text and s.shownHeld == s.held and not(ackWaiting(s.ack)) and s.progress == NoProgress and s.steps == NoProgress and not(readyPending(s.ready)))
@@ -263,11 +270,18 @@ pure def stepProgressNeverTouchesTheText(before: ReplyStream, via: str, after: R
 The turn hands the stream its acknowledgment once ([planning](./planning.md));
 it never changes the text, and a tool or status that follows it fills the
 progress slot, never the acknowledgment's, so the client sees both. An
-acknowledgment still waiting when the terminal comes is not written.
+accepted acknowledgment still waiting when a successful reply finishes goes
+out on the next free frame. Its final frame follows on the next flush, so
+a client applying the reply hears or sees the receipt first. A failed
+reply, an error and a dropped connection retain their immediate terminal
+behavior.
 
 ```quint
 pure def canAcknowledge(s: ReplyStream, units: List[int]): bool = s.role == Streams and isOpen(s.phase) and s.ack == Unacknowledged and units.length() > 0
 pure def acknowledge(s: ReplyStream, units: List[int]): StreamStep = writeNext(false, { ...s, ack: AckWaiting({ cue: units }) })
+pure def lawAQueuedCuePrecedesSuccessfulCompletion(s: ReplyStream): bool =
+  (successfulFinish(s.phase) and ackWaiting(s.ack)) implies
+    (frameFlushed(s).out == List(Write({ frame: ackFrame(s.ack) })) and frameFlushed(s).state.phase == s.phase and frameFlushed(s).state.ack == AckSent)
 pure def isAckFrame(f: Frame): bool = match f { | AckFrame(_) => true | _ => false }
 pure def stepAcknowledgedAtMostOnce(before: ReplyStream, after: ReplyStream, out: List[Effect]): bool =
   (before.ack == AckSent implies (after.ack == AckSent and not(written(out).some(f => isAckFrame(f))))) and

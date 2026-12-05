@@ -15,16 +15,26 @@ export interface ReplyStreamHooks {
   readonly onReady?: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
 }
 
-/** Spoken handoff when a settled step is followed by newly admitted work. Labels come from registered app contexts. */
-export function stepNarration(steps: readonly ShownStep[]): string | undefined {
+/** A short intent based only on a registered action and its public activity label. */
+export function actionIntent(name: string, label: string): string {
+  switch (name) {
+    case "VIEWS": return "check the view"
+    case "PROPOSE_DEVICE_ACTION": return "prepare the phone action"
+    case "DECIDE_PENDING_REVIEW": return "check the pending review"
+    case "DISCOVER_ACTIONS": return "check which actions I can use"
+    default: return label.startsWith("Using ") ? `work in ${label.slice(6)}` : "work on that"
+  }
+}
+
+/** Spoken handoff when settled work is followed by an admitted step. An action may supply its own registered intent. */
+export function stepNarration(steps: readonly ShownStep[], intent?: string): string | undefined {
   const next = steps.at(-1)
   const previous = steps.at(-2)
   if (next?.status !== "running" || previous === undefined || steps.slice(0, -1).some((step) => step.status === "running")) return undefined
-  const app = next.label.startsWith("Using ") ? next.label.slice(6).trim() : ""
   const outcome = previous.status === "not_done" ? "That step didn’t finish."
     : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
     : "I’ve finished that step."
-  return app ? `${outcome} Next I’ll use ${app}.` : `${outcome} I’ll start the next one.`
+  return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
 }
 
 export type StreamedReply = Omit<DoneFrame, "type" | "fullText"> & { readonly text: string }

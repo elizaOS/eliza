@@ -1054,8 +1054,8 @@ the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
 
-The shell checks only the cue's form, never its words against a list or
-the owner's words against a pattern. Text is cue-shaped when it is at most
+For a model-written cue the shell checks its form. The explicit app receipt
+and quiet requests are recognized separately. Text is cue-shaped when it is at most
 120 characters with no question mark and no data token (a digit, a clock
 time, a number word or a count). The shell reads the text without its JSON
 objects (those outside any other object), its bracketed snake_case names
@@ -1214,7 +1214,7 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
   acknowledges(draft, calls, earlierCalls) implies (calls > 0 and draft == Cue and earlierCalls == 0)
 ```
 
-### A turn acknowledges at most once, with a cue that comes with its first tool calls
+### The first admitted tool calls can acknowledge a turn that has not already sent a receipt
 
 The stream takes one acknowledgment per turn. After the direct app receipt
 below, the planner receives a note that the owner already heard it. Otherwise
