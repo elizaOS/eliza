@@ -722,6 +722,14 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     try equal([emptyClear.text, againClear.data?.outcome, againClear.text], [
       "Your to-do list is already empty.", "preview", "This clears 1 to-do. Reply yes to clear them, or anything else to keep them.",
     ])
+    const beforeRecovery = try currentTodos()
+    try writeRecord("todos", { ...beforeRecovery, clearPreviewed: true, previewIds: [] })
+    const recoveredClear = try changeTodos({ op: "clear" }, heard("c15", "clear my list"))
+    try equal([recoveredClear.data?.outcome, recoveredClear.data?.previewIds, recoveredClear.data?.awaitingUserInput], ["preview", beforeRecovery.todos.map(({ todoId }) => todoId), true])
+    try changeTodos({ op: "delete", target: "stretch" }, heard("c16", "delete stretch"))
+    try changeTodos({ op: "create", content: "walk" }, heard("c17", "add walk"))
+    const confirmedClear = try changeTodos({ op: "clear" }, heard("c18", "yes"))
+    try equal([confirmedClear.effectReceipts?.[0]?.outcome, (try currentTodos()).todos.map(({ content }) => content)], ["applied", ["walk"]])
   }
 })
 

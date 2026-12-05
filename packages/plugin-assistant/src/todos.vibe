@@ -1,6 +1,6 @@
 // spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
-import { Machine, Rejected, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance } from "../gen/assistant__todos.effect.vibe"
+import { Machine, Rejected, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance } from "../gen/assistant__todos.effect.vibe"
 import { Facts, onAgent, parametersOf, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
@@ -84,7 +84,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const event: Event = request.op === "create" ? { type: "createTodo", key, content: twin ?? content, affirmed }
       : request.op === "delete" ? { type: "deleteTodo", key, content: selector, todoId }
       : request.op === "rename" ? { type: "renameTodo", key, content: selector, todoId, renamed: request.content.trim() }
-      : request.op === "clear" ? (before.clearPreviewed ? { type: "confirmClear", key, affirmed } : { type: "previewClear", key })
+      : request.op === "clear" ? (awaitsClearConfirmation(before) ? { type: "confirmClear", key, affirmed } : { type: "previewClear", key })
       : { type: "setTodoStatus", key, content: selector, todoId, status: statusOf[request.op], at }
     const replay = before.mutations.some((mutation) => mutation.key === key)
     const after = list.send(event) catch (refused) => refused
