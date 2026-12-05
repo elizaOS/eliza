@@ -13,6 +13,14 @@ describe("unwrapWholeCodeFence compact language-label boundaries", () => {
       { formalBody: undefined, compactBody: undefined },
     )
     assert.deepStrictEqual(
+      unwrapWholeCodeFence('```json5{"ok": true}```', ["json"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
+      unwrapWholeCodeFence('```json5[1, 2]```', ["json"]),
+      { formalBody: undefined, compactBody: undefined },
+    )
+    assert.deepStrictEqual(
       unwrapWholeCodeFence('```json{"ok": true}```', ["json"]),
       {
         formalBody: undefined,
