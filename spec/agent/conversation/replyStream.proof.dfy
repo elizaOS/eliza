@@ -1424,6 +1424,17 @@ lemma acknowledge_ensures(s: ReplyStream, units: seq<int>)
   }
 }
 
+lemma lawTheHandoffToTheSecondStepRequiresTheFirstToSettle_ensures(previousRunning: bool)
+  ensures (lawTheHandoffToTheSecondStepRequiresTheFirstToSettle(previousRunning) == true)
+{
+  var running := (r: bool) => r;
+  ProofLib.FilterNil(running, []);
+  ProofLib.FilterCons(running, [true]);
+  ProofLib.FilterCons(running, [previousRunning, true]);
+  assert [true][1..] == [];
+  assert [previousRunning, true][1..] == [true];
+}
+
 lemma showSteps_ensures(s: ReplyStream, shownSteps: seq<agent__conversation__planning_ShownStep>)
   ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysOnlyAStreamingTurnCarriesText(showSteps(s, shownSteps).state))
   ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysCaughtUpWhenFree(showSteps(s, shownSteps).state))
