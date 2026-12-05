@@ -325,6 +325,13 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         path: manyMatches,
         output_mode: "content",
       }))
+      const oneMatchGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: manyMatches,
+        output_mode: "content",
+        head_limit: 1,
+      }))
       const hardCapMatches = joinFs(root, "a")
       try tryPromise(() => writeDiskFile(hardCapMatches, Array.from({ length: 2001 }, () => "x").join("\n")))
       const hardCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
@@ -400,6 +407,10 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         const truncationNotice = /\[Truncated: (\d+)\/400 lines shown/.exec(truncatedGrep.text ?? "")
         assert.ok(truncationNotice, (truncatedGrep.text ?? "").slice(-200))
         assert.equal(truncatedLines.length, Number(truncationNotice[1]) + 1)
+        assert.equal(oneMatchGrep.success, true)
+        assert.match(oneMatchGrep.text ?? "", /needle line 0/)
+        assert.match(oneMatchGrep.text ?? "", /\[Truncated: 1\/400 lines shown/)
+        assert.equal((oneMatchGrep.text ?? "").split("\n").length, 2)
         assert.equal(hardCapGrep.success, true)
         const hardCapLines = (hardCapGrep.text ?? "").split("\n")
         assert.ok(hardCapLines.length <= 2000, `returned ${hardCapLines.length} lines`)
