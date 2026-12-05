@@ -39,7 +39,8 @@ const forms: readonly ProposalForm[] = [
 
 const controlPhrases = new Map([
   ["camera", new Map([
-    ["turn on the flash", "flash on"], ["turn off the flash", "flash off"],
+    ["turn on the flash", "flash on"], ["turn off the flash", "flash off"], ["turn the flash on", "flash on"], ["turn the flash off", "flash off"],
+    ["set the flash to auto", "flash auto"], ["set flash to auto", "flash auto"], ["set the flash to on", "flash on"], ["set the flash to off", "flash off"],
     ["swap the camera to front view", "switch to front camera"], ["swap the camera to back view", "switch to back camera"],
     ["zoom to 1x", "zoom 1x"], ["zoom to 2x", "zoom 2x"], ["zoom to 5x", "zoom 5x"], ["zoom back to 1x", "zoom 1x"],
   ])],
