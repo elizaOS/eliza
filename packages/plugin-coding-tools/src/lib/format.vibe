@@ -95,6 +95,7 @@ function truncateWindow(
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)
     if (bytesUsed + pieceBytes > effectiveMaxBytes) {
+      if (lines[i].length === 0 && kept.every((line) => line.length === 0)) continue
       if (lines[i].length > 0 && kept.every((line) => line.length === 0)) {
         const sliceBudget = effectiveMaxBytes - kept.length
         if (sliceBudget > 0) {
