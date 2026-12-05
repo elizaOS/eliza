@@ -51,6 +51,142 @@ export const MessageMediaDataWire = Schema.Struct({
 })
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
+export const MessageEntityTypeWire = Schema.Literals([
+  "bold",
+  "italic",
+  "underline",
+  "strike",
+  "code",
+  "pre",
+  "spoiler",
+  "textUrl",
+  "url",
+  "email",
+  "phone",
+  "mention",
+  "mentionName",
+  "hashtag",
+  "cashtag",
+  "botCommand",
+  "blockquote",
+  "customEmoji",
+])
+
+export const MessageEntityWire = Schema.Struct({
+  type: MessageEntityTypeWire,
+  offset: Count,
+  length: Id,
+  url: Schema.optionalKey(Text),
+  language: Schema.optionalKey(Text),
+  userId: Schema.optionalKey(Id),
+  documentId: Schema.optionalKey(PhotoVersionWire),
+  collapsed: Schema.optionalKey(Schema.Boolean),
+})
+
+export const WebPageWire = Schema.Struct({
+  url: Text,
+  displayUrl: Schema.optionalKey(Text),
+  siteName: Schema.optionalKey(Text),
+  title: Schema.optionalKey(Text),
+  description: Schema.optionalKey(Text),
+  photo: Schema.optionalKey(MessageMediaWire),
+})
+
+export const InlineButtonWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
+  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
+  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
+  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
+])
+
+export const ReplyMarkupWire = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("inline"),
+    rows: Schema.Array(Schema.Array(InlineButtonWire)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("keyboard"),
+    rows: Schema.Array(Schema.Array(Text)),
+    resize: Schema.optionalKey(Schema.Boolean),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("hide"),
+    selective: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("forceReply"),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+])
+
+module urlHost {
+  /** @throws {never} */
+  export function parseUrl(raw: string): URL | undefined {
+    try {
+      return new URL(raw)
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseUrl } from urlHost
+
+export const telegramMaxUrlLength = 2048
+
+export function parseTelegramUrl(raw: string): URL | undefined {
+  return parseUrl(raw)
+}
+
+export function isHttpsUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+}
+
+export const HttpsUrlWire = Schema.String.check(
+  Schema.makeFilter(isHttpsUrl, {
+    expected: "an https URL with a hostname",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
+export const BotCallbackDataWire = Schema.String.check(
+  Schema.isMinLength(4),
+  Schema.isMaxLength(88),
+  Schema.isBase64(),
+  Schema.isTrimmed(),
+  Schema.makeFilter((data) => {
+    const size = base64Bytes(data)
+    return size >= 1 && size <= 64
+  }),
+)
+
+export const BotCallbackAnswerWire = Schema.Struct({
+  message: Schema.optionalKey(Text),
+  alert: Schema.Boolean,
+  url: Schema.optionalKey(Text),
+})
+
+export const BotCommandWire = Schema.Struct({
+  command: Text,
+  description: Text,
+})
+
+export const BotCommandsWire = Schema.Struct({
+  commands: Schema.Array(BotCommandWire),
+})
+
+export const WebAppWire = Schema.Struct({
+  url: HttpsUrlWire,
+})
+
 export const AuthWire = Schema.Struct({
   stage: AccountSchemas.Step, work: AccountSchemas.Work, ticket: Count, account: Count, credentialRev: Count,
   floodUntil: Count, resendAt: Count, qrExpiresAt: Count, clock: Count, trouble: AccountSchemas.Trouble,
@@ -81,6 +217,9 @@ export const MessageWire = Schema.Struct({
   date: Count, text: Text, out: Schema.Boolean,
   mentioned: Schema.Boolean, replyTo: Schema.optionalKey(Id), editDate: Schema.optionalKey(Count), reactions: Schema.Array(ReactionWire),
   media: Schema.optionalKey(MessageMediaWire),
+  entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
+  webPage: Schema.optionalKey(WebPageWire),
+  replyMarkup: Schema.optionalKey(ReplyMarkupWire),
 })
 
 export const ChatWire = Schema.Struct({
@@ -220,3 +359,12 @@ export type TelegramPeerProfile = typeof PeerProfileWire.Type
 export type TelegramMeProfile = typeof MeProfileWire.Type
 export type TelegramForwardResult = typeof ForwardResultWire.Type
 export type TelegramPinResult = typeof PinResultWire.Type
+export type TelegramMessageEntityType = typeof MessageEntityTypeWire.Type
+export type TelegramMessageEntity = typeof MessageEntityWire.Type
+export type TelegramWebPage = typeof WebPageWire.Type
+export type TelegramInlineButton = typeof InlineButtonWire.Type
+export type TelegramReplyMarkup = typeof ReplyMarkupWire.Type
+export type TelegramBotCallbackAnswer = typeof BotCallbackAnswerWire.Type
+export type TelegramBotCommand = typeof BotCommandWire.Type
+export type TelegramBotCommands = typeof BotCommandsWire.Type
+export type TelegramWebApp = typeof WebAppWire.Type
