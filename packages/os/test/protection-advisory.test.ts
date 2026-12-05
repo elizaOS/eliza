@@ -230,4 +230,59 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     await harness.advisory.refreshAll();
     expect((harness.drawnByTab.get(1)?.at(-1) as { marked: boolean }).marked).toBe(true);
   });
+
+  it("does not let a superseded slow tab rollback erase a concurrent same-origin acknowledgement from another tab", async () => {
+    let releaseTab1: (() => void) | null = null;
+    let holdNextTab1 = false;
+    const harness = makeAdvisoryHarness({
+      onExecuteScript: async (call) => {
+        if (call.target.tabId === 1 && holdNextTab1) {
+          holdNextTab1 = false;
+          await new Promise<void>((resolve) => {
+            releaseTab1 = resolve;
+          });
+        }
+        return [{ frameId: 0, documentId: call.target.documentIds[0] }];
+      },
+    });
+    await harness.advisory.setOwner("acct-1");
+    const tab1Initial = harness.drawnByTab.get(1)?.at(-1) as { nonce: string; marked: boolean };
+    const tab2Initial = harness.drawnByTab.get(2)?.at(-1) as { nonce: string; marked: boolean };
+    expect(tab1Initial.marked).toBe(false);
+    expect(tab2Initial.marked).toBe(false);
+
+    holdNextTab1 = true;
+    const tab1AckPromise = harness.sendMessage(
+      { type: "protection-acknowledge", nonce: tab1Initial.nonce, marked: true },
+      {
+        id: harness.extensionId,
+        frameId: 0,
+        tab: { id: 1 },
+        documentId: "doc-1",
+        url: "https://shop.example.test/",
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const tab2Reply = await harness.sendMessage(
+      { type: "protection-acknowledge", nonce: tab2Initial.nonce, marked: true },
+      {
+        id: harness.extensionId,
+        frameId: 0,
+        tab: { id: 2 },
+        documentId: "doc-2",
+        url: "https://shop.example.test/cart",
+      },
+    );
+    expect(tab2Reply).toEqual({ accepted: true });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseTab1?.();
+    const tab1Reply = await tab1AckPromise;
+    expect(tab1Reply).toEqual({ accepted: false });
+
+    await harness.advisory.refreshAll();
+    expect((harness.drawnByTab.get(1)?.at(-1) as { marked: boolean }).marked).toBe(true);
+    expect((harness.drawnByTab.get(2)?.at(-1) as { marked: boolean }).marked).toBe(true);
+  });
 });

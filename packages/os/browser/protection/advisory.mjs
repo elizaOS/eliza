@@ -144,6 +144,13 @@ export function createProtectionAdvisory(
   let owner = null;
   let epoch = 0;
   const acknowledgements = new Map();
+  const committedAcknowledgements = new Map();
+  const acknowledgementGenerations = new Map();
+  const bumpAcknowledgementGeneration = (origin) => {
+    const next = (acknowledgementGenerations.get(origin) ?? 0) + 1;
+    acknowledgementGenerations.set(origin, next);
+    return next;
+  };
   const displays = new Map();
   const tickets = new Map();
   const renders = new Map();
@@ -165,9 +172,12 @@ export function createProtectionAdvisory(
     }
     if (address.startsWith(`${api.runtime.getURL(warningPage)}#`)) {
       try {
-        acknowledgements.delete(
-          new URL(address.slice(address.indexOf("#") + 1)).origin,
-        );
+        const blockedOrigin = new URL(
+          address.slice(address.indexOf("#") + 1),
+        ).origin;
+        acknowledgements.delete(blockedOrigin);
+        committedAcknowledgements.delete(blockedOrigin);
+        bumpAcknowledgementGeneration(blockedOrigin);
       } catch {
         /* Invalid warning address has no acknowledgement. */
       }
@@ -203,8 +213,11 @@ export function createProtectionAdvisory(
     if (
       acknowledgements.has(url.origin) &&
       acknowledgements.get(url.origin) !== evidence
-    )
+    ) {
       acknowledgements.delete(url.origin);
+      committedAcknowledgements.delete(url.origin);
+      bumpAcknowledgementGeneration(url.origin);
+    }
     if (replaced()) return;
     if (revision !== epoch) return again();
     const nonce = crypto.randomUUID();
@@ -324,11 +337,16 @@ export function createProtectionAdvisory(
     }
     if (origin !== shown.origin) return;
     const revision = epoch;
-    const hadPrevious = acknowledgements.has(origin);
-    const previousEvidence = acknowledgements.get(origin);
+    const generation = bumpAcknowledgementGeneration(origin);
     const rollback = () => {
-      if (epoch !== revision) return;
-      if (hadPrevious) acknowledgements.set(origin, previousEvidence);
+      if (
+        epoch !== revision ||
+        acknowledgementGenerations.get(origin) !== generation
+      )
+        return;
+      bumpAcknowledgementGeneration(origin);
+      if (committedAcknowledgements.has(origin))
+        acknowledgements.set(origin, committedAcknowledgements.get(origin));
       else acknowledgements.delete(origin);
     };
     if (message.marked) acknowledgements.set(origin, shown.evidence);
@@ -336,7 +354,14 @@ export function createProtectionAdvisory(
     const tabId = sender.tab.id;
     void show(tabId, sender.url).then(
       (drawn) => {
-        if (drawn === true && epoch === revision) {
+        if (
+          drawn === true &&
+          epoch === revision &&
+          acknowledgementGenerations.get(origin) === generation
+        ) {
+          if (message.marked)
+            committedAcknowledgements.set(origin, shown.evidence);
+          else committedAcknowledgements.delete(origin);
           void refreshAll(tabId).catch(() => {});
           respond({ accepted: true });
           return;
@@ -367,6 +392,8 @@ export function createProtectionAdvisory(
     owner = value;
     epoch++;
     acknowledgements.clear();
+    committedAcknowledgements.clear();
+    acknowledgementGenerations.clear();
     displays.clear();
     return refreshAll();
   }
