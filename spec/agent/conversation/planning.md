@@ -1024,7 +1024,9 @@ pure def lawOrdinaryRefusalsRemainOutcomes(internal: bool): bool =
 
 ### A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole
 
-Every offered tool except `RESTORE_CONTEXT` carries a required `cue` field,
+Every offered work tool carries a required `cue` field. The terminal
+decisions `REPLY`, `IGNORE` and `NONE`, and `RESTORE_CONTEXT`, carry none.
+For work tools the field is
 first among its parameters and the same on every call, whose short
 description only points at the system prompt's cue rule, so the field adds
 little to the prompt. The rule asks the model to write in
@@ -1040,14 +1042,11 @@ for the owner's approval (a page the owner opens with a tap, a send held
 for review), so a cue never describes the work as done or in progress
 (`Opening that page.`). It never names the
 people, items, places, days, times, numbers or outcome, never asks anything,
-never repeats the request, and never opens with assent after a question. A
-message asking for several lookups or about several named people or items
-gets a general cue that names no source, and a source is named only for one
-simple lookup; the rule dictates no phrase, so every cue is worded by the
-model. A request only to open one app, with nothing to read, find or
-change there (`Open Maps.`), still calls the tool that opens it, with no
-cue: the model leaves that call's cue empty, and the reply after it
-confirms the destination (`Maps is open.`). Any question or lookup gets its
+never repeats the request, and never opens with assent after a question. For a
+multi-step request the cue states the intended approach in a few words.
+An app-open request also gets a brief acknowledgment before work. A
+navigation the tool prepared for the renderer is described as prepared
+until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
@@ -1057,8 +1056,8 @@ the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
 
-The shell checks only the cue's form, never its words against a list or
-the owner's words against a pattern. Text is cue-shaped when it is at most
+For a model-written cue the shell checks its form. The explicit app receipt
+and quiet requests are recognized separately. Text is cue-shaped when it is at most
 120 characters with no question mark and no data token (a digit, a clock
 time, a number word or a count). The shell reads the text without its JSON
 objects (those outside any other object), its bracketed snake_case names
@@ -1217,31 +1216,34 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
   acknowledges(draft, calls, earlierCalls) implies (calls > 0 and draft == Cue and earlierCalls == 0)
 ```
 
-### A turn acknowledges at most once, with a cue that comes with its first tool calls
+### The first admitted tool calls can acknowledge a turn that has not already sent a receipt
 
-The acknowledgment is delivered at most once per turn, as the [reply
-stream](./replyStream.md)'s `acknowledgment` frame, and only before work
-starts. When the owner asks for silence the model leaves the cue empty, so none is
-spoken; the shell never reads the owner's message to decide. The model says itself
-which text is its cue by writing it in the `cue` field: the turn's cue is
-the first non-empty `cue` among the first response's tool calls, in call
-order (the rule asks for it on the first call). The rule asks the model to
-tag it `[promise]` there too, and the tag is the model's own word that the
-text only promises what it will do and claims no effect, as the v119
+The stream takes one acknowledgment per turn. After the direct app receipt
+below, the planner receives a note that the owner already heard it. Otherwise
+the first admitted tool batch can announce its intent just before dispatch.
+A quiet request from the owner suppresses the acknowledgment. The model
+supplies its own words in the first admitted call’s `cue`. When that field
+is empty or missing, the host supplies an intent when the response has no
+accompanying text and no sibling has an invalid cue. This fallback describes
+the admitted action using its configured intent, a registered app label,
+tool discovery or work in general. A refused sibling’s words
+never describe the admitted call. An unavailable tool returns its lookup failure
+to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
+is the model's own word that the text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps
 no list of claim words: whether a cue claims an effect is the model's own
 declaration, checked only by the tag and the form below. A cue in a later step's calls is dropped. An empty
-cue, or one that is not cue-shaped (it is long, asks a question or carries
-data), is never spoken as acknowledgment. Text the model writes beside its
+field supplies no model words. A model cue that is long, asks a question
+or carries data is invalid and stays silent. Text the model writes beside its
 tool calls is never a cue, whatever its tag or form: such text, such as a
 claim that the work is done before it ran (`Sent.`, `Maps is open.`) or a
 `[promise]` written there instead of in the field, is dropped with the
 step's text and never spoken. The cue is spoken
-only once the response that carries it has arrived whole, its calls complete
-and admitted to run: a response cut off before its end, one stopped at the
+only once the response that carries it has arrived whole and the planner
+has admitted a call to run: a response cut off before its end, one stopped at the
 model's output limit, one that restores context and one with competing
 terminal decisions run no work, so none of them speaks a cue.
 
@@ -1284,6 +1286,13 @@ pure def lawAnAnswerOrUntaggedTextWithWorkIsNeverSpoken(shape: DraftShape, calls
   not(spokenCue(readDraft(shape, calls, toolsWaiting, Undeclared), calls, earlierCalls, Undeclared))
   and not(spokenCue(readDraft(shape, calls, toolsWaiting, DeclaredAnswer), calls, earlierCalls, DeclaredAnswer))
 type CueSource = CueField | BesideCalls
+type FirstCallCue = { supplied: bool, accompanyingText: bool, invalidCue: bool }
+pure def useHostIntent(cue: FirstCallCue): bool =
+  not(cue.supplied) and not(cue.accompanyingText) and not(cue.invalidCue)
+pure def lawAHostIntentRequiresAnUnaccompaniedEmptyCue(accompanyingText: bool, invalidCue: bool): bool =
+  not(useHostIntent({ supplied: true, accompanyingText: accompanyingText, invalidCue: invalidCue })) and
+  (useHostIntent({ supplied: false, accompanyingText: accompanyingText, invalidCue: invalidCue })
+    iff (not(accompanyingText) and not(invalidCue)))
 pure def spokenFrom(source: CueSource, draft: Draft, calls: int, earlierCalls: int, declared: Declared): bool =
   source == CueField and spokenCue(draft, calls, earlierCalls, declared)
 pure def lawTextBesideCallsIsNeverSpoken(shape: DraftShape, calls: int, earlierCalls: int, toolsWaiting: bool, declared: Declared): bool =
@@ -1309,6 +1318,23 @@ pure def lawNoCueOrOtherTextNeverAcknowledges(calls: int, earlierCalls: int, too
   not(acknowledges(readDraft(Blank, calls, toolsWaiting, Undeclared), calls, earlierCalls)) and not(acknowledges(readDraft(OtherText, calls, toolsWaiting, Undeclared), calls, earlierCalls))
 pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: int, laterDraft: Draft, laterCalls: int): bool =
   acknowledges(draft, calls, earlierCalls) implies not(acknowledges(laterDraft, laterCalls, earlierCalls + calls))
+```
+
+### A direct request to open an app gets one receipt before planning
+
+On a new, admitted streaming turn, a complete English opening command naming
+one declared view by its ID, label or alias, or explicitly asking to open
+or launch a named app, gets a short receipt before
+history, context and inference. It acknowledges the request. Only the
+planner selects the actual action, and the renderer reports the outcome.
+The screen receives no receipt on duplicate, refused, quiet or buffered
+sends. The stream's single acknowledgment slot covers both this receipt and
+a later tool cue. The model sees a delivered receipt in its turn context.
+
+```quint
+pure def acknowledgeAppRequest(named: bool, quiet: bool): bool = named and not(quiet)
+pure def lawOnlyAnExplicitAppRequestWithoutSilenceGetsAReceipt(named: bool, quiet: bool): bool =
+  acknowledgeAppRequest(named, quiet) iff (named and not(quiet))
 ```
 
 ### A tool call the model wrote as text never reaches the owner, and its step is asked again once
@@ -1677,12 +1703,15 @@ pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int)
   withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
 ```
 
-### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
+### Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports
 
 A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
-marker on its own line, one JSON object on the next and its close marker;
-any other bracketed text is ordinary output. Tool text the action marked
-verified for the owner is kept verbatim; prose that holds it is the whole
+marker on its own line, one JSON object on the next and its close marker.
+A recognized card stays unfenced. Other bracketed text is ordinary output
+unless it belongs to an interaction described below. When grounded prose
+accompanies ordinary tool output, the output comes first and gets a fence
+if it spans multiple lines and has none. Tool text the action marked
+verified for the owner is kept verbatim. Prose that holds it is the whole
 reply, and prose it already holds adds nothing. A result that marks no words
 for the owner tells the model, in its tool message, that the owner sees
 none of that tool text, so the reply says what the call did or found. What
