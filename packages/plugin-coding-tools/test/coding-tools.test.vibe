@@ -631,6 +631,15 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const queryRequests: string[] = []
       const mockFetchAction = createWebFetchAction(async (url) => {
         if (new URL(url).pathname === "/api") queryRequests.push(url)
+        if (url.endsWith("/plain-price")) {
+          return {
+            ok: true,
+            status: 200,
+            url,
+            contentType: "text/plain; charset=utf-8",
+            text: JSON.stringify({ market: { btc: { usd: 95000 } } }),
+          }
+        }
         if (url.includes("json")) {
           return {
             ok: true,
@@ -667,6 +676,17 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const jsonExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://api.example.com/json",
         extract: "market.btc.usd",
+      }))
+      const plainExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://api.example.com/plain-price",
+        extract: "market.btc.usd",
+      }))
+      const plainNoExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://api.example.com/plain-price",
+      }))
+      const htmlExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/guide",
+        extract: "title",
       }))
       const rootArray = (extract: string) => tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://api.example.com/array-json", extract }))
       const arrayItem = try rootArray("[0].id")
@@ -867,6 +887,13 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         )
         assert.equal(jsonExtract.success, true)
         assert.equal(jsonExtract.text, "95000")
+        assert.equal(plainExtract.success, true)
+        assert.equal(plainExtract.text, "95000")
+        assert.equal(plainNoExtract.success, true)
+        assert.equal(plainNoExtract.text, JSON.stringify({ market: { btc: { usd: 95000 } } }))
+        assert.equal(htmlExtract.success, false)
+        assert.match(htmlExtract.text ?? "", /invalid_param/)
+        assert.match(htmlExtract.text ?? "", /extract requires a JSON response/)
         assert.deepStrictEqual(
           [arrayItem.success, arrayItem.text, emptySegment.success, objectName.success, objectName.text, nestedItem.success, nestedItem.text, malformedObjectPaths],
           [true, "7", false, true, "Ada", true, "7", [false, false, false, false]],
