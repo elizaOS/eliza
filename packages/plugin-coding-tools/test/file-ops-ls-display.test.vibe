@@ -1,0 +1,99 @@
+// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, Service, UUID } from "@elizaos/core"
+import {
+  DEFAULT_OUTPUT_MAX_BYTES,
+  DEFAULT_OUTPUT_MAX_LINES,
+  FILE_STATE_SERVICE,
+  FileStateService,
+  SANDBOX_SERVICE,
+  SESSION_CWD_SERVICE,
+  SandboxService,
+  SessionCwdService,
+  lsHandler,
+} from "../src/index.vibe"
+
+module node {
+  import * as fs from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import * as path from "node:path"
+
+  export async function createWorkspace(): Promise<string> {
+    const raw = await fs.mkdtemp(path.join(tmpdir(), "eliza-ls-display-"))
+    return fs.realpath(raw)
+  }
+
+  export async function cleanupWorkspace(dir: string): Promise<void> {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+
+  export async function putFiles(root: string, relDir: string, names: readonly string[]): Promise<string> {
+    const dir = path.join(root, relDir)
+    await fs.mkdir(dir, { recursive: true })
+    for (const name of names) {
+      await fs.writeFile(path.join(dir, name), "x\n", "utf8")
+    }
+    return dir
+  }
+}
+
+import { cleanupWorkspace, createWorkspace, putFiles } from node
+
+async function withFileRuntime<A>(fn: (workspace: string, runtime: IAgentRuntime, message: Memory) => Promise<A>): Promise<A> {
+  const workspace = await createWorkspace()
+  const services = new Map<string, Service>()
+  const settings: Record<string, string> = {
+    CODING_TOOLS_WORKSPACE_ROOTS: workspace,
+  }
+  const runtime = {
+    agentId: "00000000-0000-0000-0000-000000000042" as UUID,
+    getSetting: (key: string) => settings[key],
+    redactSecrets: (text: string) => text,
+    getService: (type: string) => services.get(type) ?? null,
+    getRoom: async () => null,
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+  services.set(SANDBOX_SERVICE, await SandboxService.start(runtime))
+  services.set(FILE_STATE_SERVICE, await FileStateService.start(runtime))
+  services.set(SESSION_CWD_SERVICE, await SessionCwdService.start(runtime))
+  const message: Memory = {
+    id: "msg-ls-display" as UUID,
+    roomId: "room-ls-display" as UUID,
+    entityId: "owner-ls-display" as UUID,
+    content: { text: "list the directory" },
+  }
+  try {
+    return await fn(workspace, runtime, message)
+  } finally {
+    for (const svc of services.values()) await svc.stop()
+    await cleanupWorkspace(workspace)
+  }
+}
+
+it.effect('lsHandler reports how many entries a truncated listing shows (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+  try Effect.promise(() =>
+    withFileRuntime(async (workspace, runtime, message) => {
+      const manyNames = Array.from({ length: 350 }, (_, i) => `f-${String(i).padStart(3, "0")}.txt`)
+      const manyDir = await putFiles(workspace, "many", manyNames)
+      const smallDir = await putFiles(workspace, "small", ["alpha.txt", "beta.txt"])
+
+      const listed = await lsHandler(runtime, message, undefined, { path: manyDir })
+      assert.strictEqual(listed.success, true)
+      assert.strictEqual((listed.data as Record<string, unknown>).truncated, true)
+      assert.match(listed.text ?? "", /\[Showing 298\/350 entries\]/)
+      assert.strictEqual((listed.text ?? "").split("\n").length <= DEFAULT_OUTPUT_MAX_LINES, true)
+      assert.strictEqual(new TextEncoder().encode(listed.text ?? "").byteLength <= DEFAULT_OUTPUT_MAX_BYTES, true)
+      assert.strictEqual((listed.text ?? "").includes("f-000.txt"), true)
+      assert.strictEqual((listed.text ?? "").includes("f-297.txt"), true)
+      assert.strictEqual((listed.text ?? "").includes("f-298.txt"), false)
+      assert.strictEqual((listed.text ?? "").includes("f-299.txt"), false)
+
+      const small = await lsHandler(runtime, message, undefined, { path: smallDir })
+      assert.strictEqual(small.success, true)
+      assert.strictEqual((small.data as Record<string, unknown>).truncated, false)
+      assert.strictEqual((small.text ?? "").includes("[Showing"), false)
+      assert.strictEqual((small.text ?? "").includes("alpha.txt"), true)
+      assert.strictEqual((small.text ?? "").includes("beta.txt"), true)
+    }),
+  )
+})
