@@ -11,23 +11,34 @@ const ascii = (bytes: Uint8Array, at: number, text: string): boolean =>
 export function decodeWav(bytes: Uint8Array): Pcm | undefined {
   if (bytes.byteLength < 44 || !ascii(bytes, 0, "RIFF") || !ascii(bytes, 8, "WAVE")) return undefined
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const riffSize = view.getUint32(4, true)
+  const riffEnd = 8 + riffSize
+  if (riffEnd !== bytes.byteLength) return undefined
   let at = 12
-  let format: { sampleRate: number; channels: number; bits: number; encoding: number } | undefined
-  while (at + 8 <= bytes.byteLength) {
-    const size = view.getUint32(at + 4, true)
+  let sampleRate: number | undefined
+  let data: { body: number; size: number } | undefined
+  while (at < riffEnd) {
     const body = at + 8
-    if (body + size > bytes.byteLength) return undefined
-    if (ascii(bytes, at, "fmt ") && size >= 16) {
-      format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
+    if (body > riffEnd) return undefined
+    const size = view.getUint32(at + 4, true)
+    const next = body + size + (size % 2)
+    if (next > riffEnd) return undefined
+    if (ascii(bytes, at, "fmt ")) {
+      if (sampleRate !== undefined || size < 16) return undefined
+      if (view.getUint16(body, true) !== 1 || view.getUint16(body + 2, true) !== 1
+        || view.getUint16(body + 12, true) !== 2 || view.getUint16(body + 14, true) !== 16) return undefined
+      sampleRate = view.getUint32(body + 4, true)
+      if (sampleRate === 0) return undefined
     } else if (ascii(bytes, at, "data")) {
-      if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
-      const samples = new Float32Array(Math.floor(size / 2))
-      for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(body + index * 2, true) / 32768
-      return { sampleRate: format.sampleRate, samples }
+      if (sampleRate === undefined || data !== undefined || size % 2 !== 0) return undefined
+      data = { body, size }
     }
-    at = body + size + (size % 2)
+    at = next
   }
-  return undefined
+  if (sampleRate === undefined || data === undefined) return undefined
+  const samples = new Float32Array(data.size / 2)
+  for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(data.body + index * 2, true) / 32768
+  return { sampleRate, samples }
 }
 
 /** @throws {never} */
