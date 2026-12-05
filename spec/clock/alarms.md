@@ -373,9 +373,12 @@ pure val fair_autoSilence = "weak"
 
 The owner's agent offers `CLOCK_ALARM` to the owner alone, in the general
 context. It creates an alarm at an hour, and may be told its minute, repeat
-days, label and snooze length; with no days the alarm rings once. Updating,
-toggling, snoozing, dismissing and deleting each name one alarm by its id, its
-label or its time, and an update or toggle may say what changes. Listing reads
+days, label and snooze length. With no days the alarm rings once. An update
+uses the alarm's id, or the only alarm when there is one, and treats its
+label and time as the new values. To toggle, snooze, dismiss or delete,
+an id identifies the alarm. A label, a time, or both must match one alarm
+when there is no id. With none of those, it uses the only alarm, or for
+snooze and dismiss, the only ringing alarm if there is one. Listing reads
 the alarms and changes nothing. Each change files the receipt of its effect
 on the alarm. The keeper sends the change's event to this machine and keeps
 the state it leads to, but returns its snapshot, not the event's proof, so
