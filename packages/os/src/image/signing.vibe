@@ -11,7 +11,7 @@ import { readArtifact } from "./artifact.vibe"
 import { productDescriptor } from "./compose-product.vibe"
 import { captureCommand } from "./device.vibe"
 import { outsideGit, ownerDirectory, type GenerateOptions } from "./key-ceremony.vibe"
-import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, verifiedBoot } from "./signing-archive.vibe"
+import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, stallionSigningMetadata, stockBootAuthority, verifiedBoot } from "./signing-archive.vibe"
 import { keyName, loadKeyManifest, readSigningJson, SigningRefused, type KeyManifestRow } from "./signing-keys.vibe"
 import { channelDistributionProblems, compatibilityRecord, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
@@ -138,7 +138,7 @@ const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   incrementalFrom: Schema.optionalKey(pinnedFile),
 }), { onExcessProperty: "error" })
 const decodeRecordRequest = Schema.decodeUnknownEffect(Schema.Struct({
-  unsignedTargetFiles: pathText, signedTargetFiles: pathText, ota: pathText, channel: pathText, out: pathText,
+  factory: Schema.optionalKey(pathText), unsignedTargetFiles: pathText, signedTargetFiles: pathText, ota: pathText, channel: pathText, out: pathText,
   certificates: Schema.Record(Schema.String, digest),
   inputs: Schema.Struct({ unsignedTargetFilesSha256: digest, productDescriptorSha256: digest, sourceLockSha256: digest, signingMode: Schema.Literals(["managed", "key-files"]) }),
   incrementalFrom: Schema.optionalKey(pinnedFile),
@@ -155,12 +155,13 @@ export effect function writeReleaseRecord(raw: unknown) {
   const files = try FileSystem.FileSystem
   const request = try mapError(decodeRecordRequest(raw), (cause) => new SigningRefused({ reason: `Invalid release record request: ${cause.message}` }))
   const { model: channel } = try releaseChannel((try readSigningJson(request.channel)).value)
+  const authority = try stockBootAuthority(channel.device, request.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
   const record = try compatibilityRecord({
     unsignedTargetFiles: request.unsignedTargetFiles, signedTargetFiles: request.signedTargetFiles, ota: request.ota, channel,
     certificates: request.certificates, inputs: request.inputs,
     ...(request.incrementalFrom === undefined ? {} : { incrementalFrom: request.incrementalFrom }),
     ...(request.androidRelease === undefined ? {} : { androidRelease: request.androidRelease }),
-  })
+  }, authority)
   try files.writeFile(request.out, rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
   return { written: request.out, record }
 }
@@ -251,7 +252,10 @@ effect function matchingPackages(unsigned: string, signed: string, packages: rea
       if (pkg.entry === application.entry && (signer.tag !== "OneSigner" || signer.certificate.tag !== "Sha256" || signer.certificate.hex !== application.certificate)) {
         throw new SigningRefused({ reason: "Staged application certificate differs from the reviewed release descriptor" })
       }
-      if (pkg.kind === "Presigned") continue
+      if (pkg.kind === "Presigned") {
+        if (info?.kind !== "Presigned") throw new SigningRefused({ reason: "Signed target metadata no longer preserves the launcher certificate" })
+        continue
+      }
       const certificate = mapping === undefined ? undefined : certificates.get(mapping)
       let kind: PackageCheck["kind"] = { tag: "ApkPackage" }
       if (pkg.kind === "Apex") {
@@ -315,7 +319,7 @@ export effect function signRelease(options: SignReleaseOptions) {
   const channelDocument = (try readSigningJson(options.channel)).value
   const { model: channel } = try releaseChannel(channelDocument)
   const refusals = [...review.problems, ...channelSigningProblems(channel, composition, review.descriptor)]
-  if (refusals.length !== 0 || !bootChainAdmitted(descriptor.avb.algorithm, [...descriptor.avb.chainedPartitions]) ||
+  if (refusals.length !== 0 || !bootChainAdmitted(channel.device, descriptor.avb.algorithm, [...descriptor.avb.chainedPartitions]) ||
       descriptor.avb.chainedPartitions.length !== new Set(descriptor.avb.chainedPartitions).size) {
     throw new SigningRefused({ reason: refusals.length === 0 ? "The verified-boot algorithm or chain differs" : refusals.join(", ") })
   }
@@ -327,11 +331,11 @@ export effect function signRelease(options: SignReleaseOptions) {
   const launchers = packages.filter(({ name, entry }) => name === `${composition.launcherModule}.apk` && entry.endsWith(".apk"))
   const launcher = launchers[0]
   const application = review.descriptor.applicationCertificate
-  if (launchers.length !== 1 || launcher === undefined || application.tag !== "Sha256") {
+  if (launchers.length !== 1 || launcher === undefined || (channel.device === "stallion" && launcher.kind !== "Presigned") || application.tag !== "Sha256") {
     throw new SigningRefused({ reason: "Target files do not name exactly one reviewed launcher APK" })
   }
   const misc = try properties(options.targetFiles, "META/misc_info.txt")
-  if (!bootChainAdmitted(misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
+  if (!bootChainAdmitted(channel.device, misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
   const requiredApk = packages.flatMap((pkg) => pkg.kind === "Apk" ? [pkg.certificate] : [])
   const mappedApk = Object.entries(options.keyMap).filter(([source, name]) => safeSource.test(source) && keys.get(name)?.kind === "x509-pk8").map(([source]) => source)
   if (!signingPlanAdmitted(requiredApk, mappedApk)) throw new SigningRefused({ reason: `Unmapped APK keys: ${unmappedKeys(requiredApk, mappedApk).join(", ")}` })
@@ -413,6 +417,12 @@ export effect function signRelease(options: SignReleaseOptions) {
       if ((try releaseArtifact(unsigned)).sha256 !== input.sha256) throw new SigningRefused({ reason: "Target files changed while taking custody" })
     }
     const work = options.dryRun === true ? output : scratch
+    const authority = try stockBootAuthority(channel.device, options.source.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
+    if (channel.device === "stallion") {
+      const unsignedBoot = try verifiedBoot(unsigned, channel.device, undefined, descriptor.avb.algorithm, authority)
+      const root = unsignedBoot.rollbackIndexes.find((row) => row.partition === "vbmeta")
+      if (root === undefined || !stallionSigningMetadata(misc, root.index, composition.vendorDirectory)) throw new SigningRefused({ reason: "Compiler AVB arguments differ from the verified root and stock partition locations" })
+    }
     const signed = path.join(work, "signed-target_files.zip")
     const ota = path.join(work, previous === undefined ? "ota.zip" : "incremental-ota.zip")
     const otaKey = path.join(dir, "releasekey")
@@ -440,11 +450,11 @@ export effect function signRelease(options: SignReleaseOptions) {
     if (options.dryRun === true) return { ran: false, dryRun: true, commands, signingMode, distributionProblems, record: null }
     try execute(sign)
     try matchingPackages(unsigned, signed, packages, certificates, options, payloads, dir, { entry: launcher.entry, certificate: application.hex })
-    try verifiedBoot(signed, descriptor.avb.publicKeySha256, descriptor.avb.algorithm)
+    try verifiedBoot(signed, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
     try execute(pack)
     const record = try compatibilityRecord({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates),
       inputs: { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
-      androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) })
+      androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) }, authority)
     try files.writeFile(path.join(scratch, "avb_pkmd.bin"), avb, { mode: 0o600, flag: "wx" })
     try files.writeFile(path.join(scratch, "release-record.json"), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
     try files.makeDirectory(output, { mode: 0o700 })

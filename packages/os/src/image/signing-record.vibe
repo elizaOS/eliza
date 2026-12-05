@@ -8,6 +8,7 @@ import {
   knownGoodRetained,
   recordBindsOutputs,
   recordFieldsAdmitted,
+  stallionRollbackLocation,
   releaseDescriptorProblems as descriptorProblems,
   type DrillResult,
   type Drills,
@@ -22,7 +23,7 @@ import {
 } from "../../gen/os__image__signing.effect.vibe"
 import { parseDigest } from "./apk.vibe"
 import { artifactJson, hashArtifact, readArtifact } from "./artifact.vibe"
-import { archiveDigest, archiveEntries, properties, verifiedBoot } from "./signing-archive.vibe"
+import { archiveDigest, archiveEntries, properties, verifiedBoot, type BootAuthority } from "./signing-archive.vibe"
 import { keyName, readSigningJson, SigningRefused } from "./signing-keys.vibe"
 
 const releaseRecordKind = "aosp-release-compatibility"
@@ -33,7 +34,8 @@ const calendar = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
 const bytes = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 const timestamp = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,14})$/))
 const rollback = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,19})$/))
-const part = Schema.Literals(["vbmeta", "vbmeta_system", "vbmeta_vendor"])
+const part = Schema.Literals(["vbmeta", "vbmeta_system", "vbmeta_vendor", "boot", "init_boot"])
+const imageDigests = Schema.Struct({ vbmeta: hex, vbmeta_system: hex, vbmeta_vendor: hex, boot: Schema.optionalKey(hex), init_boot: Schema.optionalKey(hex) })
 const file = Schema.Struct({ file: label, sha256: hex, sizeBytes: Schema.optionalKey(bytes) })
 const nullable = Schema.optionalKey(Schema.NullOr(Schema.String))
 const keyDigests = Schema.Record(Schema.String.check(Schema.isPattern(keyName)), hex)
@@ -71,7 +73,7 @@ const record = Schema.Struct({
     algorithm: Schema.optionalKey(Schema.String),
     publicKeySha256: hex,
     chainedPartitions: Schema.optionalKey(Schema.Array(part)),
-    images: Schema.optionalKey(Schema.Record(part, hex)),
+    images: Schema.optionalKey(imageDigests),
     rollbackIndexes: Schema.Array(Schema.Struct({ partition: part, location: bytes, index: rollback })).check(Schema.isMinLength(1)),
   }),
   payload: Schema.Struct({
@@ -250,8 +252,20 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel): strin
   const avb = channel.avbPublicKey
   if (avb.tag !== "Sha256" || observed.verifiedBoot.publicKeySha256 !== avb.hex) problems.push("The verified-boot public key differs from the channel's pin")
   const boot = observed.verifiedBoot
-  if ((boot.algorithm !== undefined || boot.chainedPartitions !== undefined) && !bootChainAdmitted(boot.algorithm ?? "", [...(boot.chainedPartitions ?? [])])) {
-    problems.push("The release has a different verified-boot algorithm or chain")
+  const chains = [...(boot.chainedPartitions ?? [])]
+  const algorithm = boot.algorithm ?? ""
+  if (boot.algorithm !== undefined || boot.chainedPartitions !== undefined) {
+    const current = bootChainAdmitted(channel.device, algorithm, chains)
+    const historical = channel.device === "stallion" && bootChainAdmitted("historical", algorithm, chains)
+    if ((!current && !historical) || new Set(chains).size !== chains.length) problems.push("The release has a different verified-boot algorithm or chain")
+    if (current && channel.device === "stallion") {
+      const partitions = new Set(["vbmeta", ...chains])
+      const hashes = Object.keys(boot.images ?? {})
+      if (hashes.length !== partitions.size || hashes.some((name) => !partitions.has(name)) ||
+          boot.rollbackIndexes.length !== partitions.size || boot.rollbackIndexes.some((point) => !partitions.has(point.partition) || point.location !== stallionRollbackLocation(point.partition))) {
+        problems.push("The stallion record does not bind every image and factory rollback location")
+      }
+    }
   }
   if (new Set(boot.rollbackIndexes.map((point) => point.location)).size !== boot.rollbackIndexes.length ||
       boot.rollbackIndexes.some((point) => point.index.length === 20 && point.index > "18446744073709551615")) problems.push("The release has invalid verified-boot rollback indexes")
@@ -323,7 +337,7 @@ effect function buildFingerprint(file: string, entries: ReadonlySet<string>, sys
   return fingerprint
 }
 
-export effect function compatibilityRecord(options: CompatibilityOptions) {
+export effect function compatibilityRecord(options: CompatibilityOptions, authority: BootAuthority | undefined) {
   const path = try Path.Path
   const input = try releaseArtifact(options.unsignedTargetFiles)
   if (input.sha256 !== options.inputs.unsignedTargetFilesSha256) throw new SigningRefused({ reason: "Unsigned target files differ from the signing input" })
@@ -336,7 +350,7 @@ export effect function compatibilityRecord(options: CompatibilityOptions) {
   const misc = try properties(options.signedTargetFiles, "META/misc_info.txt")
   const avb = options.channel.avbPublicKey
   if (avb.tag !== "Sha256") throw new SigningRefused({ reason: "The release channel has no enrolled AVB key" })
-  const boot = try verifiedBoot(options.signedTargetFiles, avb.hex, misc.avb_vbmeta_algorithm ?? "")
+  const boot = try verifiedBoot(options.signedTargetFiles, options.channel.device, avb.hex, misc.avb_vbmeta_algorithm ?? "", authority)
   const payload = try archiveDigest(options.ota, "payload.bin")
   const payloadProperties = try properties(options.ota, "payload_properties.txt")
   const metadata = try properties(options.ota, "META-INF/com/android/metadata")

@@ -164,21 +164,39 @@ pure def lawAPrivateKeyFileRefusesManagedSigning(managedKeys: ManagedKeyFiles): 
   managedKeys.privateKeyFiles > 0 implies not(managedKeyFilesAdmitted(managedKeys))
 ```
 
-### Verified boot is signed with SHA256_RSA4096 and chains exactly vbmeta_system and vbmeta_vendor
+### Verified boot signs the enrolled device's complete chain with SHA256_RSA4096
 
-The release descriptor and the target files must both name this algorithm
-and exactly these two chained partitions, each signed with the consumer's
-AVB key.
+The release descriptor and target files agree on the complete chain. On stallion,
+the enrolled SHA-256 digest authenticates the recovery factory archive. Its
+verified root binds vbmeta_system, boot, vbmeta_vendor and init_boot at rollback
+locations 1 through 4 respectively. A new signed release uses the enrolled AVB
+key throughout, keeps every factory partition under its original parent,
+verifies the boot and init_boot payloads through their signed footers, and
+meets the factory rollback index at every location. Its ten boot-firmware
+images match the factory root's signed hash descriptors. The descriptor-only
+carrier includes exactly those ten hashes. The presigned product launcher's
+bytes and enrolled application certificate survive system signing. Existing
+two-child records remain readable for release history. Other devices continue
+to use the vbmeta_system and vbmeta_vendor chain.
 
 ```quint
 pure val avbAlgorithm = "SHA256_RSA4096"
 pure val chainedBootPartitions: Set[str] = Set("vbmeta_system", "vbmeta_vendor")
-pure def bootChainAdmitted(algorithm: str, chained: Set[str]): bool =
-  algorithm == avbAlgorithm and chained.subseteq(chainedBootPartitions) and chainedBootPartitions.subseteq(chained)
+pure val stallionBootPartitions: Set[str] = Set("vbmeta_system", "boot", "vbmeta_vendor", "init_boot")
+pure def stallionRollbackLocation(partition: str): int =
+  if (partition == "vbmeta") 0 else if (partition == "vbmeta_system") 1 else if (partition == "boot") 2
+  else if (partition == "vbmeta_vendor") 3 else if (partition == "init_boot") 4 else -1
+pure def bootChainAdmitted(device: str, algorithm: str, chained: Set[str]): bool = {
+  val expected = if (device == "stallion") stallionBootPartitions else chainedBootPartitions
+  algorithm == avbAlgorithm and chained.subseteq(expected) and expected.subseteq(chained)
+}
+pure val deviceValues = Set("stallion", "cuttlefish")
 pure val algorithmValues = Set("SHA256_RSA4096", "SHA256_RSA8192", "")
-pure val chainedValues = Set(Set(), Set("vbmeta_system", "vbmeta_vendor"), Set("vbmeta_system"), Set("vbmeta_system", "vbmeta_vendor", "boot"))
-pure def lawMissingOrExtraChainIsRefused(algorithm: str, chained: Set[str]): bool =
-  bootChainAdmitted(algorithm, chained) implies (chained.contains("vbmeta_system") and chained.contains("vbmeta_vendor") and chained.subseteq(Set("vbmeta_system", "vbmeta_vendor")))
+pure val chainedValues = Set(Set(), chainedBootPartitions, stallionBootPartitions, Set("vbmeta_system"), Set("vbmeta_system", "vbmeta_vendor", "boot"))
+pure def lawMissingOrExtraChainIsRefused(device: str, algorithm: str, chained: Set[str]): bool =
+  bootChainAdmitted(device, algorithm, chained) implies (algorithm == avbAlgorithm and chained.contains("vbmeta_system") and chained.contains("vbmeta_vendor") and
+    (device == "stallion" implies (chained.contains("boot") and chained.contains("init_boot"))) and
+    (device != "stallion" implies chained.subseteq(chainedBootPartitions)))
 ```
 
 ### The update package is built only after every re-signed APK and APEX verifies with a release certificate
