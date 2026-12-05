@@ -984,6 +984,18 @@ function deviceRevision(content: string): string {
   return `sha256:${sha256Hex(content)}`
 }
 
+function normalizeDevicePath(input: string, folderCall = false): string | undefined {
+  const unified = input.replace(/\\/g, "/")
+  const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
+  const absolute = unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? "")
+  if (absolute || segments.includes("..") || input.includes("\0") || (!folderCall && segments.length === 0)) return undefined
+  return segments.join("/")
+}
+
+function devicePathRefusal(input: string): ActionResult {
+  return failureToActionResult({ reason: "invalid_param", message: `device path ${input} is outside the Files workspace` }, { path: input, target: "device" })
+}
+
 function devicePathParts(targetPath: string): { readonly dir: string; readonly name: string } {
   const trimmed = targetPath.replace(/\/+$/u, "")
   const at = trimmed.lastIndexOf("/")
@@ -1012,8 +1024,10 @@ async function readDeviceFile(runtime: IAgentRuntime, message: Memory, read: Fil
   const device = deviceContext(runtime, message)
   if (!device.ok) return device.result
   const { bridge, conversationId, fileState } = device
-  const targetPath = given(read.file_path) ?? ""
-  if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  const givenPath = given(read.file_path) ?? ""
+  if (givenPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  const targetPath = normalizeDevicePath(givenPath)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
   const encoding = deviceEncoding(read.encoding)
   const fetched = await deviceCall("read", () => bridge.read(targetPath, encoding))
   if (!fetched.ok) return fetched.result
@@ -1038,9 +1052,11 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
   const device = deviceContext(runtime, message)
   if (!device.ok) return device.result
   const { bridge, conversationId, fileState } = device
-  const targetPath = write.file_path
+  const givenPath = write.file_path
   const { content } = write
-  if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  if (givenPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  const targetPath = normalizeDevicePath(givenPath)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
   const encoding = deviceEncoding(write.encoding)
   const secrets = detectSecrets(content)
   if (secrets.length > 0) {
@@ -1083,7 +1099,9 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
 async function listDeviceFiles(runtime: IAgentRuntime, message: Memory, ls: FileRequest<"Ls">): Promise<ActionResult> {
   const device = deviceContext(runtime, message)
   if (!device.ok) return device.result
-  const targetPath = given(ls.path) ?? ""
+  const givenPath = given(ls.path) ?? ""
+  const targetPath = normalizeDevicePath(givenPath, true)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
   const listed = await deviceCall("list", () => device.bridge.list(targetPath))
   if (!listed.ok) return listed.result
   const entries = listed.value
