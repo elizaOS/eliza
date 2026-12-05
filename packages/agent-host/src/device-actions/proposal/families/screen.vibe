@@ -80,7 +80,8 @@ const politeEnd = /(?:[ ,]+(?:please|thanks|thank you))+$/u
 const answerVerb = /^(?:press|tap(?: on)?|click(?: on)?|hit|push|choose|select|pick) /u
 const hedged = /\b(?:not|maybe|wait|if)\b/u
 const backOutWord = /\b(?:cancel|close|dismiss|no|nope|never ?mind|stop)\b/u
-const backOutShape = /^(cancel|close|dismiss|no|nope|never ?mind|stop)(?: (?:it|this))?$/u
+const backOutShape = /^(cancel|close|dismiss|no|nope|never ?mind|stop)( (?:it|this))?$/u
+const dedicatedLabel = /^(?:send|resend|call|dial|place call|voice call|video call)\b/u
 const quotedText = /“[^”]*”|"[^"]*"|‘[^’]*’/gu
 const fillerWords = new Set(["it", "this", "that", "them", "the", "my", "a", "an"])
 const singularWords = new Set(["it", "this", "that"])
@@ -180,7 +181,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   const unaffirmed = said.replace(affirmations, "")
   const target = unaffirmed.replace(answerVerb, "")
   const pressed = pressShape.exec(unaffirmed)?.[1]
-  const labelled = answersOf(screen).filter((answer) => sameWords(target, answer.label) || sameWords(said.replace(answerVerb, ""), answer.label))
+  const labelled = answersOf(screen).filter((answer) => sameWords(target, answer.label) || (normalized(answer.label).replace(affirmations, "") !== "" && sameWords(said.replace(answerVerb, ""), answer.label)))
   if ((labelled.length === 1 && labelled[0] === control) || (pressed !== undefined && namesControl(phraseOf(pressed), control, screen))) return "ScreenExplicit"
   if (answersOf(screen).length !== 1 || screen.truncated) return "ScreenUnclear"
   const words = keptWords(wordsOf(target))
@@ -192,8 +193,8 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   return leads.includes(words[0]) && words.every((word) => known.has(word)) ? "ScreenExplicit" : "ScreenUnclear"
 }
 
-function backedOut(word: string, screen: ScreenDescription, control: ScreenControl): boolean {
-  if (control.answers === true || ` ${wordsOf(screen.layer ?? "").join(" ")} `.includes(` ${word} `)) return false
+function backedOut(word: string, bare: boolean, reply: ReplyBefore, screen: ScreenDescription, control: ScreenControl): boolean {
+  if (control.answers === true || ` ${wordsOf(screen.layer ?? "").join(" ")} `.includes(` ${word} `) || (bare && !quotesQuestion(reply, screen.layer ?? ""))) return false
   const named = screen.controls.filter((one) => normalized(one.label) === word)
   const ways = screen.controls.filter((one) => one.role === "button" && one.answers !== true)
   return named.length > 0 ? named.length === 1 && named[0] === control : ways.length === 1 && ways[0] === control
@@ -226,10 +227,10 @@ function dismissed(word: string | undefined, label: string, screen: ScreenDescri
   return word === label || (backShape.test(label) && !labels.some((one) => one === "cancel" || one === "close" || one === "dismiss") && labels.filter((one) => backShape.test(one)).length === 1)
 }
 
-function pressRequest(press: string, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
+function pressRequest(press: string, reply: ReplyBefore, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
   const label = normalized(control.label)
-  const backOut = answersOf(screen).length === 0 ? undefined : backOutShape.exec(press)?.[1]
-  if (backOut !== undefined) return backedOut(backOut, screen, control) ? "ScreenExplicit" : "ScreenNotAsked"
+  const backOut = answersOf(screen).length === 0 ? null : backOutShape.exec(press)
+  if (backOut !== null) return backedOut(backOut[1], backOut[2] === undefined, reply, screen, control) ? "ScreenExplicit" : "ScreenNotAsked"
   const knownTargets = controlPhrases.get(screen.view)?.get(press) ?? settingTargets(press, screen)
   if (knownTargets !== undefined) return knownTargets.includes(label) ? "ScreenExplicit" : "ScreenNotAsked"
   const target = pressShape.exec(press)?.[1]
@@ -250,8 +251,9 @@ function ownerRequest(turn: Hearing, screen: ScreenDescription, control: ScreenC
   }
   const label = normalized(control.label)
   if ((callViews.has(screen.view) && /^(?:call|dial|place call|voice call|video call)\b/u.test(label))
-    || (sendViews.has(screen.view) && /^(?:send|resend)\b/u.test(label))) return "ScreenDedicated"
-  return control.answers === true ? answerRequest(turn, screen, control) : pressRequest(press, screen, control)
+    || (sendViews.has(screen.view) && /^(?:send|resend)\b/u.test(label))
+    || (control.answers === true && dedicatedLabel.test(label))) return "ScreenDedicated"
+  return control.answers === true ? answerRequest(turn, screen, control) : pressRequest(press, turn.replyBefore, screen, control)
 }
 
 function askedOf(turn: Hearing, screen: ScreenDescription): readonly string[] {

@@ -586,12 +586,11 @@ The owner's words choose an answer only when they ask nothing (no
 question mark), negate nothing (not, don't, never, without, unless, but,
 instead, then, whether, what, maybe, wait, if) and back out of nothing
 (cancel, close, dismiss, no, nope, never mind, stop). After a leading yes,
-yeah, yep, yup, ok, okay, sure, confirm, please, go ahead or do it, and
-then a leading press, tap, click, hit, push, choose, select or pick, and
-before a closing please or thanks, the words it, this, that, them, the,
-my, a and an are set aside on both sides, with letter case, punctuation
-and a plural s. The words then choose an
-answer when they are its whole label ("tap Discard", "keep both"), or
+yeah, yep, yup, ok, okay, sure, confirm, confirmed, please, go ahead or do
+it, and then a leading press, tap, click, hit, push, choose, select or
+pick, and before a closing please, thanks or thank you, the words it,
+this, that, them, the, my, a and an are set aside on both sides, with
+letter case, punctuation and a plural s. The words then choose an answer when they are its whole label ("tap Discard", "keep both"), or
 when a press verb names it as above ("tap the Discard button"). When the
 question has one answer and its description is not cut, they also choose
 it when they begin with the question's first word, or with the label's
@@ -600,18 +599,27 @@ question's and the label's ("yes, discard it" for "Discard this draft?",
 "archive it" for "Archive 1 email?", "move it to trash" for "Move to Trash
 1 email?"); or when they are only the leading words above ("yes", "do
 it") and the agent's reply just before asked no question or quoted this
-one. Words in quotes in a question, such as a list's or a file's name,
+one; an answer labeled only such words ("Yes", "OK", "Confirm") is chosen
+by them only in that way. The reply just before is the conversation's
+newest earlier message when the agent wrote it, read whole, a system
+notice set aside; when it cannot be read, those words alone choose
+nothing. Words in quotes in a question, such as a list's or a file's name,
 are not words of the question, and a question that is only quoted, or
 starts with a quote, lends none. All, both and a number choose only as
 words of the question or the label, and it, this or that never chooses an
 answer of a question that holds all or a number above one ("delete it"
-under "Delete all?" chooses nothing). A spoken message of one word never
-chooses an answer, since a recognizer can turn noise, or the phone's own
-voice, into one. On a question, cancel, close, dismiss, no, nope, never
-mind or stop, alone or with it or this, names a control labeled with that
-word, else the question's one button that is no answer, unless the
-question itself holds that word ("cancel" under "Cancel your plan?" names
-nothing).
+under "Delete all?" chooses nothing). A spoken message of one word, not
+counting a closing please, thanks or thank you, never chooses an answer,
+since a recognizer can turn noise, or the phone's own voice, into one. An
+answer whose label begins with send, resend, call, dial, place call, voice
+call or video call is never pressed, in any view: it goes only through its
+own operation. On a question, cancel, close, dismiss, no, nope, never
+mind or stop, with it or this, or alone after an agent's reply that asked
+no question or quoted this one, names a control labeled with that word,
+else the question's one button that is no answer, unless the question
+itself holds that word ("cancel" under "Cancel your plan?" names
+nothing); alone after any other reply, it names nothing, since it may
+answer that reply.
 
 ```quint
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch

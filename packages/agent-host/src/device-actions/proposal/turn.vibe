@@ -2,10 +2,11 @@
 module node {
   import { AsyncLocalStorage } from "node:async_hooks"
   import { Effect } from "effect"
-  import { extractUserText, getTrajectoryContext, readViewInteractionClientId, unwrapUserMessageText, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import { extractUserText, getTrajectoryContext, readSystemNotice, readViewInteractionClientId, unwrapUserMessageText, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
   import { capabilityName, isRefused } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { navigationCompletes } from "../../../gen/agent__deviceActions__surfaces.ts"
   import { type RouteInput, readTurnContext, capabilitiesHeader, negotiation, validate } from "@elizaos/agent"
+  import { storedText } from "../../conversation/history.vibe"
   import type { DeviceEnrollment } from "../enrollment.vibe"
   import { viewProfile } from "../store.vibe"
   import type { DeviceTurn, ReplyBefore } from "./family.vibe"
@@ -59,11 +60,12 @@ module node {
   const unread: ReplyBefore = { kind: "Unread" }
 
   async function replyBefore(runtime: AgentRuntime, message: Memory & { readonly id: UUID }, startedAt: number): Promise<ReplyBefore> {
-    const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, agentId: runtime.agentId, end: startedAt, count: 3, orderBy: "createdAt", orderDirection: "desc" })
+    const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, agentId: runtime.agentId, end: startedAt, count: 4, orderBy: "createdAt", orderDirection: "desc" })
     const [newest] = recent
       .filter((memory) => memory.id !== message.id && memory.roomId === message.roomId && typeof memory.createdAt === "number" && memory.createdAt <= startedAt)
+      .filter((memory) => memory.entityId !== runtime.agentId || readSystemNotice(memory.content.systemNotice) === undefined)
       .toSorted((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
-    return { kind: "Read", text: newest?.entityId === runtime.agentId ? newest.content.text ?? "" : "" }
+    return newest?.entityId === runtime.agentId ? { kind: "Read", text: await storedText(runtime.adapter, newest) } : { kind: "Read", text: "" }
   }
 
   export function deviceTurnFor(runtime: IAgentRuntime, message: Memory): DeviceTurn | undefined {

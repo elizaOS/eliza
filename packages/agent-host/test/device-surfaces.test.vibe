@@ -313,9 +313,10 @@ module node {
     const plan = { layer: "Cancel your plan?", controls: [button("Keep plan"), answering("Confirm cancellation")] }
     const conflict = { layer: "Name conflict", controls: [button("Back"), answering("Replace"), answering("Keep both", "outward")] }
     const list = { layer: "Delete “QA Pantry”?", controls: [button("Cancel delete list"), answering("Delete list")] }
+    const invite = { layer: "Send the invitation?", controls: [button("Not now"), answering("Send", "outward")] }
     let revision = 0
     const heard: string[] = []
-    const respond = async (words: string, question: { readonly layer?: string; readonly controls: readonly ScreenControl[] }, label: string, { spoken = false, after }: { readonly spoken?: boolean; readonly after?: string } = {}) => {
+    const respond = async (words: string, question: { readonly layer?: string; readonly controls: readonly ScreenControl[] }, label: string, { spoken = false, after, view = "inbox" }: { readonly spoken?: boolean; readonly after?: string; readonly view?: string } = {}) => {
       if (after !== undefined) {
         cloud.replaceScript(answer(after))
         await client.call("POST", path, { text: "Hello" })
@@ -324,7 +325,7 @@ module node {
       cloud.replaceScript(toolCalls("", propose({ type: "screen_press", label })), answer("Okay."), answer(retold))
       const earlier = cloud.calls.length
       revision += 1
-      const metadata = { ...direct, observation: { view: "inbox", revision, sensitive: false }, screen: { view: "inbox", revision, ...question, text: "", truncated: false } }
+      const metadata = { ...direct, observation: { view, revision, sensitive: false }, screen: { view, revision, ...question, text: "", truncated: false } }
       const reply = (await client.call("POST", path, { text: words, metadata, ...(spoken ? { channelType: "VOICE_DM" } : {}) })).json as Turn
       const told = cloud.calls.slice(earlier).flatMap(({ path: called, body }) => called.endsWith("/chat/completions") ? (body as Completion).messages ?? [] : []).map(({ content }) => typeof content === "string" ? content : "").join("\n")
       heard.push(told)
@@ -353,6 +354,12 @@ module node {
         await respond("No", archive, "No"),
         await respond("Move it to trash", trash, "Yes"),
         await respond("Trash it", trash, "Yes"),
+        await respond("Yes", trash, "Yes", { after: "Should I set a timer too?" }),
+        await respond("Yes", trash, "Yes", { after: "Okay." }),
+        await respond("No", archive, "No", { after: "Should I set a timer too?" }),
+        await respond("Cancel", discard, "Keep", { after: "Should I set a timer too?" }),
+        await respond("Cancel it", discard, "Keep", { after: "Should I set a timer too?" }),
+        await respond("Yes, send it", invite, "Send", { view: "calendar" }),
       ],
       scope: [
         await respond("Delete it", all, "Delete"),
@@ -739,7 +746,7 @@ it.live(`Answer the question in front only as my words choose, and otherwise hea
   try Effect.try(() => assert.deepStrictEqual(observed, {
     outcomes: {
       discard: ["direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits],
-      archive: ["direct", "direct", "direct", waits],
+      archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED"],
       scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct"],
     },
     notes: { line: true, held: true, relayedWhenAsked: true, quietWhenUnrelated: true, waitsTold: true },
