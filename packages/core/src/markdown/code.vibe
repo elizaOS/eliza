@@ -174,15 +174,16 @@ function compactBacktickBody(value: string, languages: readonly string[]): Compa
 
   const inner = value.slice(markerLength, end)
   const opening = inner.replace(/^[ \t]*/u, "")
-  const maxLanguageLength = languages.reduce((max, language) => Math.max(max, language.length), 0)
-  const labelStart = opening.slice(0, maxLanguageLength).toLowerCase()
-  const language = languages.find(
-    (name) =>
-      name.length > 0
-      && labelStart.startsWith(name)
-      && !/^[A-Za-z0-9_-]/u.test(opening.slice(name.length)),
-  )
-  if (language === undefined && /^[A-Za-z0-9][A-Za-z0-9_+.-]*\s/u.test(opening)) return undefined
+  const leadingWord = /^([A-Za-z0-9][A-Za-z0-9_+.-]*)\s/u.exec(opening)?.[1]?.toLowerCase()
+  let language: string | undefined
+  if (leadingWord !== undefined) {
+    if (!languages.includes(leadingWord)) return undefined
+    language = leadingWord
+  } else {
+    const maxLanguageLength = languages.reduce((max, item) => Math.max(max, item.length), 0)
+    const labelStart = opening.slice(0, maxLanguageLength).toLowerCase()
+    language = languages.find((name) => name.length > 0 && labelStart.startsWith(name))
+  }
   const rawBody = language === undefined ? inner : opening.slice(language.length)
   const body = rawBody.trim()
   if (hasInnerBacktickFence(body, markerLength)) return undefined
