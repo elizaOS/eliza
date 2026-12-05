@@ -24,7 +24,7 @@ effect function caughtUp(dossier: Dossier) {
   let state = try dossier.get()
   const clock = try readRecord(clockKey, decodeClock)
   if (clock === undefined) {
-    try writeRecord(clockKey, { offset, firedAt: state.consumedDay === 0 ? -1 : state.consumedDay * dayMinutes + state.boundary - dayMinutes - offset })
+    try writeRecord(clockKey, { offset, firedAt: state.consumedDay === 0 ? -1 : state.consumedDay * dayMinutes + state.boundary - 1 - offset })
   } else if (clock.offset !== offset) {
     const delta = offset - clock.offset
     const firedAt = clock.firedAt < 0 ? 0 : clock.firedAt + offset
