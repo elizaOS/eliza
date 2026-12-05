@@ -1064,6 +1064,37 @@ it.live(`Decide one reviewed approval once and run its device step only as revie
   try check(() => assert.deepStrictEqual(occurrences.map((found) => found.occurrence?.status), ["missed"]))
 })
 
+it.live('List an every-minute task on the requested local day (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds")', effect () => {
+  const rig = try harness()
+  const state = try acquireRelease(promise(() => scratch("workflow-civil-day-")), (made) => promise(() => made.remove()))
+  const parsed = try parseLaunch(JSON.stringify({
+    schema: 1, character: { name: "Eliza", system: "Help the owner read scheduled tasks." },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: ["@elizaos/agent/scheduled-tasks"] } },
+    model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner",
+  }), JSON.stringify({ version: 1, token: "workflow-civil-day-journey", epoch: 1 }))
+  const socket = try Effect.try(() => joinPath(state.path, "agent.sock"))
+  const agent = try acquireRelease(startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket } }), (running) => promise(() => running.stop()))
+  const runtime = agent.runtime
+  const tasks = runtime.getService<ScheduledTasksApi>(scheduledTasksServiceType)
+  if (tasks === null) return try die(new Error("The agent did not start its scheduled task service."))
+  try promise(() => tasks.stop())
+  for (const [promptInstructions, expression] of [["Every minute", "* * * * *"], ["After clock change", "0 10 8 3 *"], ["Tomorrow begins", "0 7 9 3 *"]]) {
+    try promise(() => tasks.create({ kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions, trigger: { kind: "cron", expression, tz: "UTC" } }))
+  }
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const listed = try promise(() => workflowAction.handler(runtime,
+    { content: { text: "Which workflows are scheduled March 8?", metadata: { voiceUi: { uiTimeZone: "America/Los_Angeles" } } } } as Memory,
+    undefined, { parameters: { action: "list", date: "2026-03-08" } }) as Promise<ActionResult>)
+  const schedule = listed.data?.scheduled as { readonly date: string; readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } | undefined
+  try check(() => assert.deepStrictEqual({
+    date: schedule?.date, items: schedule?.items.map(({ name, times }) => [name, times[0], times.at(-1), times.length]),
+    denseHasMore: listed.text?.includes("12:11 AM and more"),
+  }, {
+    date: "2026-03-08", items: [["After clock change", "3:00 AM", "3:00 AM", 1], ["Every minute", "12:00 AM", "12:11 AM", 12]],
+    denseHasMore: true,
+  }))
+}, 120_000)
+
 it.live('An automation runs at its reviewed local time or records why it skipped (spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/schedule.md, "An inactive schedule never queues an occurrence")', effect () => {
   const rig = try harness()
   const every = manual("Every minute", greeting.steps, { trigger: { kind: "time", localTime: "00:00", timeZone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] } })
