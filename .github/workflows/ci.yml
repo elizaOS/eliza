@@ -287,10 +287,13 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
-          verification: "false"
-          install-chromium: "true"
+          verification: "true"
           install-dafny: "true"
           install-quint: "true"
+          install-chromium: "true"
+          install-redis: "false"
+          install-android: "false"
+          install-os-json-java: "false"
       - name: Run plugin unit test suites
         env:
           VITEST_MAX_WORKERS: "2"
