@@ -247,8 +247,8 @@ and never restates their rules.
 
 A list reads current workflows, prompt triggers and owner-visible tasks
 that still wait or repeat. It shows up to the requested row limit, each
-with its kind, whether it is on, and its schedule: its cron and zone or its one
-time, the times it runs on the day asked about, and its next run, and a
+with its kind, whether it is on, and its schedule: its cron and zone or its
+one time, the times it runs on the day asked about, and its next run, and a
 task also when it last ran or that it has not run yet; a time on the day
 is when a row is scheduled, never a claim that it ran. The day
 is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
@@ -258,8 +258,8 @@ all matching rows even when the general list shows only a page. It shows
 up to the same limit of scheduled rows, reports how many scheduled rows
 it left out, and says when a row has more than twelve times. When no
 row is due, it says so only for the sources it read. An unread source is
-named as unread. The
-workflows context and the workflow status the agent reads on a turn name
+named as unread. The workflows context and the workflow status the agent
+reads on a turn name
 the prompts and tasks beside the workflows, at most twenty and without the
 reminders, which the reminders context holds, so the model never concludes
 from them that the list is empty while a prompt or a task is in it.

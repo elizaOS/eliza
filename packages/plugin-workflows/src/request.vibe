@@ -108,7 +108,7 @@ export effect function ownerWords(message: Memory): string!! {
   return bound === null ? "" : unwrapUserMessageText(bound ?? message)
 }
 
-export function searchWorkflows(workflows: readonly WorkflowView[], query: string): WorkflowView[] {
+export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
   const terms = query
     .toLowerCase()
     .split(/\s+/)

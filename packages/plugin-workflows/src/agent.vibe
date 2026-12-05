@@ -112,7 +112,7 @@ function unusedName(name: string, taken: ReadonlySet<string>): string {
   for (let n = 2; ; n++) if (!taken.has(normalizeWorkflowName(`${name} ${n}`))) return `${name} ${n}`
 }
 
-function sortedWorkflows(workflows: readonly WorkflowView[]): WorkflowView[] {
+function sortedWorkflows<View extends WorkflowView>(workflows: readonly View[]): View[] {
   return [...workflows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
@@ -388,16 +388,16 @@ effect function listWorkflows(
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
   const nextCron = service.host.nextCron
   const query = text(params.query) ?? ""
-  const workflows = (try service.list(false)) as WorkflowView[]
+  const workflows = (try service.listDefinitions(false)).map((row) => ({ ...service.definitionView(row), scheduleTrigger: row.spec.trigger }))
   const found = op === "search" ? searchWorkflows(workflows, query) : sortedWorkflows(workflows)
   const limit = Math.min(50, Math.max(1, Math.trunc(Number(params.limit)) || 20))
-  const shown = found.slice(0, limit)
+  const shown = found.slice(0, limit).map(({ scheduleTrigger: _scheduleTrigger, ...workflow }) => workflow)
   const others = try otherAutomations(runtime, zone)
   const day = askedDay(text(params.date), nowMs, zone)
   const listed: ListedRow[] = []
   for (const [index, workflow] of found.entries()) {
     if (index >= limit && !workflow.active) continue
-    const trigger = (try service.definitionOf(workflow.id)).row.spec.trigger
+    const trigger = workflow.scheduleTrigger
     listed.push({
       kind: "workflow", label: "workflow", id: workflow.id, name: workflow.name, on: workflow.active,
       schedule: trigger.kind === "time" ? { kind: "cron", expression: phoneTimeTriggerCron(trigger), timeZone: trigger.timeZone } : { kind: "manual" },

@@ -1362,9 +1362,13 @@ function workflowDefinitions(
     return { mutationId, receipt: prior?.kind === "typed" ? prior.receipt : null }
   }
 
-  effect function list(removed: boolean) {
+  effect function listDefinitions(removed: boolean) {
     const rows = try db(store.definitions(owner))
-    return rows.filter((stored) => stored.row.lifecycleState.removed === removed && stored.row.origin !== "digest").map((stored) => definitionView(stored.row))
+    return rows.map(({ row }) => row).filter((row) => row.lifecycleState.removed === removed && row.origin !== "digest")
+  }
+
+  effect function list(removed: boolean) {
+    return (try listDefinitions(removed)).map(definitionView)
   }
 
   effect function detail(id: string) {
@@ -1514,7 +1518,7 @@ function workflowDefinitions(
     }
   }
 
-  return { save, saveReceipt, list, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt, revisions, restoreRevision, evaluationSuite }
+  return { save, saveReceipt, list, listDefinitions, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt, revisions, restoreRevision, evaluationSuite }
 }
 
 function workflowConformance(
@@ -1673,7 +1677,7 @@ export effect function openWorkflows(host: WorkflowHost) {
   const schedules = workflowSchedules(host, rows, { submit, launch, wake })
   const { arm, cleanup, recordOccurrence, fire } = schedules
   const {
-    save, saveReceipt, list, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt, revisions, restoreRevision, evaluationSuite,
+    save, saveReceipt, list, listDefinitions, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt, revisions, restoreRevision, evaluationSuite,
   } = workflowDefinitions(rows, drafts, schedules)
   const {
     admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, generatedStep, generatedState, budgetStep, budgetState,
@@ -1741,7 +1745,7 @@ export effect function openWorkflows(host: WorkflowHost) {
     } catch effect (error) => try log("workflow service could not recover its runs", "start", error))
   }
   return {
-    host, store, owner, lock, now, db, status, catalog, validate, generate, draftSpec, save, saveReceipt, list, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt,
+    host, store, owner, lock, now, db, status, catalog, validate, generate, draftSpec, save, saveReceipt, list, listDefinitions, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt,
     run, submit, launch, settle, submission, executions, execution, cancel, approvals, decide, phoneReview, arm, fire, start, stop, definitionOf, writeDefinition, admitted,
     project, runOf, updateRun, executed, persist, finishApprovals, freshRun, definitionView, runView, recordOccurrence, deviceProtocol, refuse,
     admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, signal, runEvents, revisions, restoreRevision, evaluationSuite,
