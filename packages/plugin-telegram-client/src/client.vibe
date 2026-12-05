@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import {
-  AccountEventWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire,
-  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime,
+  AccountEventWire, BotCallbackAnswerWire, BotCommandsWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire, WebAppWire,
+  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
@@ -76,6 +76,19 @@ export interface SendMediaInput {
   readonly key?: string
 }
 
+export interface BotCallbackInput {
+  readonly chat: string
+  readonly message: number
+  readonly data: string
+}
+
+export interface RequestWebAppInput {
+  readonly chat: string
+  readonly bot?: string
+  readonly url?: string
+  readonly simple?: boolean
+}
+
 export interface TelegramAccountClient {
   status(): Status!TelegramAccountFailure
   sendPhone(phone: string): Status!TelegramAccountFailure
@@ -97,6 +110,9 @@ export interface TelegramAccountClient {
   react(chat: string, message: number, emoji: string): Change!TelegramAccountFailure
   forward(input: ForwardMessagesInput): TelegramForwardResult!TelegramAccountFailure
   pin(input: PinMessageInput): TelegramPinResult!TelegramAccountFailure
+  botCallback(input: BotCallbackInput): TelegramBotCallbackAnswer!TelegramAccountFailure
+  botCommands(chat: string): TelegramBotCommands!TelegramAccountFailure
+  requestWebApp(input: RequestWebAppInput): TelegramWebApp!TelegramAccountFailure
   markRead(chat: string, upTo: number): Marked!TelegramAccountFailure
   mute(chat: string, muted: boolean): Muted!TelegramAccountFailure
   profile(chat: string, offset?: number, limit?: number): TelegramPeerProfile!TelegramAccountFailure
@@ -140,6 +156,9 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
     forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
     pin: (input) => call(PinResultWire, "POST", "/pin", input),
+    botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
+    botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
+    requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
     markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
     profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
