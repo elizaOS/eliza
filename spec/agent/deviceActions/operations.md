@@ -605,7 +605,12 @@ level from 0 to 100 percent, never both; the phone turns the percentage into
 the stream's own steps. A text size names larger or smaller, or a percentage
 from 50 to 200 that the phone takes to the nearest size it has, never both.
 Each change is local and the owner can reverse it by asking again, so one the
-owner's own message asked for runs without a review.
+owner's own message explicitly asks for in a private turn runs without a
+review. The words must name that exact control, stream and requested change.
+Maximum volume and 100 percent name the same level. A separate, clear
+command can accompany a status question. Ambiguous, unsupported or
+mismatched wording goes to the owner for review. A status-only question
+creates no change proposal.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
@@ -638,6 +643,16 @@ import system as AndroidFacts from "../../os/android/system"
 pure val systemVolumePercentMost = 100
 pure val systemTextPercentLeast = 50
 pure val systemTextPercentMost = 200
+type SystemIntentEvidence = SystemCommandMatches | SystemStatusOnly | SystemIntentUnclear
+type SystemOffer = SystemOfferDirect | SystemOfferForReview | SystemOfferNone
+pure def systemOffer(intent: SystemIntentEvidence, privateTurn: bool): SystemOffer =
+  if (intent == SystemStatusOnly) SystemOfferNone
+  else if (privateTurn and intent == SystemCommandMatches) SystemOfferDirect
+  else SystemOfferForReview
+pure def lawOnlyAMatchingPrivateSystemCommandRunsDirectly(intent: SystemIntentEvidence, privateTurn: bool): bool =
+  (systemOffer(intent, privateTurn) == SystemOfferDirect) iff (intent == SystemCommandMatches and privateTurn)
+pure def lawSystemStatusCreatesNoChangeOffer(privateTurn: bool): bool =
+  systemOffer(SystemStatusOnly, privateTurn) == SystemOfferNone
 pure val percentValues = Set(-1, 0, 49, 50, 100, 101, 200, 201)
 pure def systemVolumeAsk(namesStep: bool, namesPercent: bool, percent: int): bool =
   namesStep != namesPercent and (not(namesPercent) or (percent >= 0 and percent <= systemVolumePercentMost))
