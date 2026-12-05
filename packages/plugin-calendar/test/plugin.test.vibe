@@ -981,6 +981,12 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Audit competing", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
     [true, "Audit clock", "2030-03-05T23:00:00.000Z", "2030-03-05T23:15:00.000Z"],
   ])
+  const rangeTodayNextYear = try rangeSaid("slot-20al", "Rename the 9 June next year audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit next year" })
+  const rangeTodayNextYearMonthFirst = try rangeSaid("slot-20am", "Rename the June 9 next year digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest next year" })
+  assert.deepStrictEqual([rangeTodayNextYear, rangeTodayNextYearMonthFirst].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit next year", "2031-06-09T22:00:00.000Z", "2031-06-09T22:15:00.000Z"],
+    [true, "Digest next year", "2031-06-09T23:00:00.000Z", "2031-06-09T23:15:00.000Z"],
+  ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
