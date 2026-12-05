@@ -159,7 +159,9 @@ pure def alwaysCompletionTimeMatchesStatus(s: Todos): bool = s.todos.every(t => 
 A clear asked for by the agent first records a preview of the items it
 would remove. Only a reply to that preview that the same reader takes
 for a yes removes them; any other reply, a refusal after an opening yes
-included, cancels the clear. Items added after the preview stay.
+included, cancels the clear. Items added after the preview stay. A
+clear of an empty list previews nothing and awaits no reply, so a
+later clear previews the items then on the list.
 
 ```quint
 pure val previewRequest: TodoRequest = { op: PreviewClearOp, requestContent: "", requestStatus: TodoPending, affirmed: false, requestRenamed: "" }
@@ -167,7 +169,7 @@ pure def confirmRequest(affirmed: bool): TodoRequest = { op: ConfirmClearOp, req
 pure def canPreviewClear(s: Todos, key: str): bool = keyAdmits(s, key, previewRequest)
 pure def previewClear(s: Todos, key: str): Todos =
   if (replayed(s, key)) s
-  else recordMutation(key, previewRequest, { ...s, clearPreviewed: true, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
+  else recordMutation(key, previewRequest, { ...s, clearPreviewed: s.todos.length() > 0, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
 pure def canConfirmClear(s: Todos, key: str, affirmed: bool): bool = s.clearPreviewed and keyAdmits(s, key, confirmRequest(affirmed))
 pure def confirmClear(s: Todos, key: str, affirmed: bool): Todos =
   if (replayed(s, key)) s

@@ -714,6 +714,14 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     try equal([replies.map(outcomeOf).map(({ outcome }) => outcome ?? "added"), outcomeOf(kept).outcome, (try currentTodos()).todos.length], [
       ["duplicate", "duplicate", "duplicate", "duplicate", "added", "duplicate", "added"], "cancelled", 3,
     ])
+    try changeTodos({ op: "clear" }, heard("c10", "clear my list"))
+    try changeTodos({ op: "clear" }, heard("c11", "yes"))
+    const emptyClear = try changeTodos({ op: "clear" }, heard("c12", "clear my list"))
+    try changeTodos({ op: "create", content: "stretch" }, heard("c13", "add stretch"))
+    const againClear = try changeTodos({ op: "clear" }, heard("c14", "clear my list"))
+    try equal([emptyClear.text, againClear.data?.outcome, againClear.text], [
+      "Your to-do list is already empty.", "preview", "This clears 1 to-do. Reply yes to clear them, or anything else to keep them.",
+    ])
   }
 })
 
