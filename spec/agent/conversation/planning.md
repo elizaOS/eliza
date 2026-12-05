@@ -1010,8 +1010,9 @@ pure def lawAFailedOrRefusedCallAnswersNothing(sameAction: bool, ownerWords: boo
 A tool can ask the planner to correct its call. An unsuccessful result
 marked as internal coaching and carrying no effect receipt goes back to
 the planner and does not appear among the owner's action outcomes.
-The call still uses a planning step. A result that records an effect
-remains an action outcome.
+Its tool message asks for a corrected call, not a report: it does not tell
+the model that the owner sees none of the tool text. The call still uses a
+planning step. A result that records an effect remains an action outcome.
 
 ```quint
 pure def plannerOnlyCoaching(internal: bool, coaching: bool, success: bool, hasReceipt: bool): bool =
@@ -1531,8 +1532,10 @@ did not receive as said. After the tool calls that came
 with a delivered cue have all run and planning goes on, the model is told once, quoting the cue, that
 it was already sent to the owner as progress: the reply does not repeat or
 paraphrase it, goes straight to the result, any blocker or the question the
-turn needs answered, and the cue is not evidence that any work succeeded. A
-turn that delivered no cue is told nothing about one.
+turn needs answered, and the cue is not evidence that any work succeeded.
+When every one of those calls was coaching the planner corrects itself, the
+note says to correct the call as the tool result says, and that nothing
+has run yet, in place of going straight to the result. A turn that delivered no cue is told nothing about one.
 
 ```quint
 pure def cueDelivered(draft: Draft, calls: int, earlierCalls: int, streamTook: bool): bool =
@@ -1714,8 +1717,9 @@ accompanies ordinary tool output, the output comes first and gets a fence
 if it spans multiple lines and has none. Tool text the action marked
 verified for the owner is kept verbatim. Prose that holds it is the whole
 reply, and prose it already holds adds nothing. A result that marks no words
-for the owner tells the model, in its tool message, that the owner sees
-none of that tool text, so the reply says what the call did or found. What
+for the owner, other than coaching the planner corrects itself, tells the
+model, in its tool message, that the owner sees none of that tool text, so
+the reply says what the call did or found. What
 the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
 or reasoning marker is never shown. An open confirmation proposal, a phone
 read the phone has yet to answer, or a recognized interaction block such as

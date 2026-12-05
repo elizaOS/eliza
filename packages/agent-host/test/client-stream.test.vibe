@@ -692,10 +692,10 @@ it.live(`Hear the cue the model wrote in its tool call's cue field, whatever its
   }))
 }, 120_000)
 
-it.live(`Hear the result after the cue, never the cue again, and only a cue I heard counts (${planning}, "A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence"; ${planning}, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt")`, effect () => {
+it.live(`Hear the result after the cue, never the cue again, and only a cue I heard counts (${planning}, "A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence"; ${planning}, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt"; ${planning}, "A coaching response stays in the planner transcript")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
+    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ", "AGENDA_FIND"] },
     frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
   })
   const { id, roomId } = try conversation(agent)
@@ -724,6 +724,8 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
 
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked tomorrow.")))
   const delivered = try turn("What do I have tomorrow?", true)
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Let me find it.", { name: "AGENDA_FIND", arguments: {} })), toolCalls("", { name: "AGENDA_FIND", arguments: { name: "dentist" } }), text("Your dentist visit is Thursday.")))
+  const coached = try turn("When is my dentist visit?", true)
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked tomorrow.")))
   const unstreamed = try turn("What do I have on Friday?", false)
   try Effect.sync(() => cloud.script(toolCalls("", agenda), text("Friday is open.")))
@@ -742,10 +744,14 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const unreported = { offered: reportedNothing, ...transcript(planned(unreportedFrom)) }
 
   const fallback = "I'll check Agenda."
-  try Effect.try(() => assert.deepStrictEqual({ delivered, unstreamed, quiet, notACue, laterStep, refused, unreported }, {
+  try Effect.try(() => assert.deepStrictEqual({ delivered, coached, unstreamed, quiet, notACue, laterStep, refused, unreported }, {
     delivered: {
       heard: ["acknowledgment:Let me check your calendar."], stepText: ["Let me check your calendar."],
       notes: [heardNote("Let me check your calendar.")],
+    },
+    coached: {
+      heard: ["acknowledgment:Let me find it."], stepText: ["Let me find it.", null],
+      notes: [`Note from the agent host, not the person: "Let me find it." ${sentNote}. Do not repeat or paraphrase it. Correct the call as the tool result says; nothing has run yet. The cue is not evidence that any work succeeded.`],
     },
     unstreamed: { heard: [], stepText: [null], notes: [] },
     quiet: { heard: [], stepText: [null], notes: [] },

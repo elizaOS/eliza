@@ -236,8 +236,10 @@ pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), ownCo
 The show action's description names every declared view by its label,
 with its aliases, and says that a view is a screen of the app on the
 owner's device: going to a view by its name, such as going home, is
-showing that view, and only directions, a route or travel to a place
-belong to Maps. On a turn bound to a renderer, its
+showing that view, only directions, a route or travel to a place
+belong to Maps, and tapping, pressing or clicking a control the screen
+description lists is a [screen press](./deviceActions/operations.md) the
+device proposal makes, not VIEWS. On a turn bound to a renderer, its
 turn note names the declared view the turn's observation says the screen
 showed as the message was sent, as the only view showing now; a turn whose
 observation names no declared view gets no such line. So the model picks a
