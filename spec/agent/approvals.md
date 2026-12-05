@@ -58,6 +58,17 @@ pure def alwaysListedIdsAreKnown(s: Queue): bool = s.newestFirst.every(id => id 
 pure def stepOnlyResolveLeavesAnOpenPhase(before: Queue, via: str, after: Queue): bool = before.newestFirst.every(id => (isOpen(rowAt(before, id).phase) and rowAt(after, id).phase != rowAt(before, id).phase) implies via == "resolve")
 ```
 
+### Other packages file and follow requests through the owner_approvals service, and never decide them
+
+The queue runs under the key `owner_approvals`. Another package may file a
+request, which drives the `request` step, and read what became of the
+requests it follows. Listing and resolving stay with the owner's routes.
+
+```quint
+import service.* from "../kinds/service"
+pure val ownerApprovalQueue: Service = { key: "owner_approvals", allowsMultiple: false, drives: Map("request" -> "request"), reads: Set("observeFollowups"), machine: reflected }
+```
+
 ### A decision applies only to an open calendar request whose revision is the one reviewed
 
 An unknown request, or one that is not a calendar change, is not found

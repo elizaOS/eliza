@@ -5,13 +5,13 @@ import { LaunchDocument } from "@elizaos/agent"
 import type { LocalRoute } from "@elizaos/agent-host"
 import { AgentRuntime, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType } from "@elizaos/core"
 import { HttpClient } from "effect/http"
-import { modelOf } from "../gen/localInference__models.effect.vibe"
+import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
 import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe"
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
-import { localInferenceRoutes } from "../src/routes.vibe"
+import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import {
   bootstrapStreamedSpeech, cancelReply, publishReply, speechOutput,
   type BootstrapRequest, type Connection, type MisroutedSpeech, type Playback, type PlaybackSlot,
@@ -19,6 +19,7 @@ import {
   speechLimitChanged, speechRouting, type SpeechFailure, type SpeechRoute,
 } from "@elizaos/plugin-local-inference-client"
 import { decodeWav, encodeWav } from "../src/wav.ts"
+import { misuseCompiled } from "./support/endpoints.vibe"
 import { digestOf, hub } from "./support/hub.ts"
 
 const textWeights = "chat model text weights"
@@ -193,6 +194,12 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     assert.strictEqual(removed?.status, 200)
     assert.isFalse(try fs.exists(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf")))
     assert.deepStrictEqual((try unreadable.view()).models[1], { name: "bge-small-en-v1.5", role: "embedding", install: "absent", evalsPassed: false, active: false, slots: [] })
+    published.stall("https://hub.test/bge-small-en-v1.5-f16.gguf")
+    assert.strictEqual((try call(routes, "POST", "/api/local-inference/downloads", { body: { modelId: "bge-small-en-v1.5" } }))?.status, 202)
+    assert.strictEqual((try unreadable.view()).models[1].install, "downloading")
+    assert.deepStrictEqual(try call(routes, "DELETE", "/api/local-inference/downloads/{modelId}", { parameters: { modelId: "bge-small-en-v1.5" } }), { status: 200, body: try unreadable.view() })
+    assert.strictEqual((try unreadable.view()).models[1].install, "absent")
+    published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", embeddingWeights)
     assert.deepStrictEqual(try call(routes, "POST", "/api/asr/local-inference/end-of-turn", { body: { transcript: " Water the plants. " } }), { status: 200, body: { available: true, complete: true, probability: 0.9 } })
     try unreadable.close()
 
@@ -400,3 +407,22 @@ it.effect(`Hear each reply on its admitted route, on this phone when the network
     assert.strictEqual(try speakOnRoute(speaks), "DirectRoute")
   }
 })
+
+it.effect('Serve each route the models spec declares, the two it leaves to hand-written code, and nothing else (spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more")', effect () => {
+  const { engine } = fakeEngine()
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, hub().client), InferenceEngine = engine {
+    const { state } = try modelState("local-inference-endpoints-")
+    const models = try openLocalModels(state, testCatalog)
+    const served = localInferenceRoutes(models, engine).map((route) => `${route.method} ${route.path}`).sort()
+    const declared = instances.Endpoint.map((endpoint) => `${endpoint.method.toUpperCase()} ${endpoint.path}`)
+    assert.deepStrictEqual(served, [...declared, "POST /api/local-inference/assignments", `POST ${endOfTurnPath}`].sort())
+    try models.close()
+  }
+})
+
+it.effect('Compile no route built against anything but its declaration (spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more")', effect () => {
+  provide NodeServices.layer {
+    const { refused, misuses, said } = try misuseCompiled()
+    assert.deepStrictEqual([misuses.length, refused], [9, misuses], said)
+  }
+}, 600_000)

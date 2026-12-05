@@ -204,6 +204,20 @@ pure def lawASilentRendererKeepsEveryView(stated: bool): bool =
   not(stated) implies screenCanShow(stated, List(), "messages")
 ```
 
+### VIEWS shows one of the owner's views by its name and files nothing
+
+`VIEWS` is offered in the general context to the owner. It takes the name
+of the view to show and, for the saved Notes editor alone, the note to open,
+which may be left out. It prepares a navigation as above and files nothing,
+since a prepared navigation proves no switch.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ViewsActionInput = | Show({ view: str, note: O::MaybeText })
+pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### The model is told every declared view by its names, and on a bound turn the view the owner's screen showed
 
 The show action's description names every declared view by its label,
@@ -272,13 +286,13 @@ pure def savedNoteResultAllowed(expected: str, refused: bool, shown: str): bool 
 A request is answered only after its claim, and a claim never changes.
 
 ```quint
-type Binding = { requestId: str, clientId: str, viewId: str, installationId: str }
-pure def boundTo(w: Waiter, binding: Binding): bool = V::canDeliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId)
-pure def canClaimRequest(h: ViewHost, binding: Binding, claimId: str): bool = {
+type RequestBinding = { requestId: str, clientId: str, viewId: str, installationId: str }
+pure def boundTo(w: Waiter, binding: RequestBinding): bool = V::canDeliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId)
+pure def canClaimRequest(h: ViewHost, binding: RequestBinding, claimId: str): bool = {
   val w = waiterAt(h, binding.requestId)
   h.phase == Serving and known(h, binding.requestId) and boundTo(w, binding) and not(isClaimed(w.claim)) and claimId != ""
 }
-pure def claimRequest(h: ViewHost, binding: Binding, claimId: str): ViewHost =
+pure def claimRequest(h: ViewHost, binding: RequestBinding, claimId: str): ViewHost =
   withWaiter(binding.requestId, { ...waiterAt(h, binding.requestId), claim: Claimed({ claimId: claimId }) }, h)
 pure def stepClaimIsFinal(before: ViewHost, after: ViewHost): bool =
   before.requestIds.every(id => isClaimed(waiterAt(before, id).claim) implies waiterAt(after, id).claim == waiterAt(before, id).claim)
@@ -299,11 +313,11 @@ The shell decodes a navigation's `{success, result: {switched}}` into
 type Reply = Switched | NotSwitched | Answered
 pure def replyFits(kind: WaiterKind, reply: Reply): bool = (kind == Navigation) iff (reply != Answered)
 pure def claimIdOf(c: Claim): str = match c { | Claimed(x) => x.claimId | Unclaimed => "" }
-pure def canAnswerRequest(h: ViewHost, binding: Binding, claimId: str, reply: Reply): bool = {
+pure def canAnswerRequest(h: ViewHost, binding: RequestBinding, claimId: str, reply: Reply): bool = {
   val w = waiterAt(h, binding.requestId)
   h.phase == Serving and known(h, binding.requestId) and boundTo(w, binding) and isClaimed(w.claim) and claimIdOf(w.claim) == claimId and replyFits(w.kind, reply)
 }
-pure def answerRequest(h: ViewHost, binding: Binding, claimId: str, reply: Reply): ViewHost = {
+pure def answerRequest(h: ViewHost, binding: RequestBinding, claimId: str, reply: Reply): ViewHost = {
   val w = waiterAt(h, binding.requestId)
   withWaiter(binding.requestId, { ...w, req: V::deliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId), outcome: Replied }, h)
 }

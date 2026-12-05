@@ -17,6 +17,10 @@ public final class FirstRunReplay {
     private FirstRunPolicy.State state = FirstRunPolicy.INITIAL;
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--settlement")) {
+            System.out.println(settlement());
+            return;
+        }
         FirstRunReplay replay = new FirstRunReplay();
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream output = new PrintStream(System.out, true, StandardCharsets.UTF_8);
@@ -25,6 +29,39 @@ public final class FirstRunReplay {
             try { output.println(replay.answer(line)); }
             catch (RuntimeException failure) { output.println("{\"error\":" + quote(String.valueOf(failure)) + "}"); }
         }
+    }
+
+    private static String settlement() {
+        String launcher = "com.example.product";
+        FirstRunPolicy.Descriptor desc = FirstRunPolicy.descriptor(true, List.of("home=" + launcher));
+        class Device implements FirstRunPolicy.Port {
+            private FirstRunPolicy.State stored = FirstRunPolicy.INITIAL;
+            private List<String> holders = List.of();
+            private int saves;
+            private int assignments;
+            @Override public FirstRunPolicy.Device device() { return new FirstRunPolicy.Device(true, true, false, false, false); }
+            @Override public boolean available(FirstRunPolicy.Role role) { return true; }
+            @Override public List<String> holders(FirstRunPolicy.Role role) { return holders; }
+            @Override public boolean shippedByImage(String name) { return launcher.equals(name); }
+            @Override public boolean enabledInImage(String name) { return shippedByImage(name); }
+            @Override public FirstRunPolicy.State load() { return stored; }
+            @Override public boolean save(FirstRunPolicy.State next) {
+                if (++saves == 2) return false;
+                stored = next;
+                return true;
+            }
+            @Override public boolean assign(FirstRunPolicy.Role role, String name) {
+                assignments++;
+                holders = List.of(name);
+                return true;
+            }
+        }
+        Device device = new Device();
+        FirstRunPolicy.Result interrupted = FirstRunPolicy.attempt(desc, device);
+        FirstRunPolicy.Result retried = FirstRunPolicy.attempt(desc, device);
+        FirstRunPolicy.Result finalBoot = FirstRunPolicy.attempt(desc, device);
+        return String.join(" ", interrupted.attempt().name(), interrupted.state().phase().name(),
+                retried.state().phase().name(), finalBoot.attempt().name(), Integer.toString(device.assignments));
     }
 
     private String answer(String line) {

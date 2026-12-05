@@ -1,7 +1,7 @@
 // spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held"; spec/assistant/goals.md, "A goal's check-ins are reconciled with its status and cadence on every change"; spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { ModelType, ServiceType, type IAgentRuntime, type Memory, type NotificationService, type ReminderPresentation, type Service, type UUID } from "@elizaos/core"
-import type { ScheduledTasksApi } from "@elizaos/agent-host"
+import { ModelType, ServiceType, serviceOf, type IAgentRuntime, type Memory, type NotificationService, type ReminderPresentation, type Service, type UUID } from "@elizaos/core"
+import { ownerApprovals, type ScheduledTasksApi } from "@elizaos/agent-host"
 import type { CalendarEventFacts, CalendarService } from "@elizaos/plugin-calendar"
 import { sentAgain, type DeliveryEnd } from "../gen/assistant__reminderEscalation.effect.vibe"
 
@@ -274,19 +274,11 @@ function runtimeFacts(runtime: IAgentRuntime): Facts.Shape {
   }
 }
 
-const ownerApprovalsServiceType = "owner_approvals"
-
-interface OwnerApprovals extends Service {
-  observeFollowups(trackedIds: readonly string[]): Promise<readonly ApprovalView[]>
-}
-
-const isOwnerApprovals = (service: Service | null): service is OwnerApprovals => service !== null && typeof Reflect.get(service, "observeFollowups") === "function"
-
 function runtimeApprovals(runtime: IAgentRuntime): Approvals.Shape {
   return {
     effect observeFollowups(trackedIds) {
-      const queue = runtime.getService<Service>(ownerApprovalsServiceType)
-      if (!isOwnerApprovals(queue)) throw new ApprovalsUnavailable({ reason: "The agent has no owner approval queue" })
+      const queue = serviceOf(runtime, ownerApprovals)
+      if (queue === null) throw new ApprovalsUnavailable({ reason: "The agent has no owner approval queue" })
       return try tryPromise({ try: () => queue.observeFollowups(trackedIds), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
     },
   }

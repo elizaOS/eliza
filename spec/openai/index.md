@@ -205,8 +205,12 @@ Each key the plugin reads is a secret setting it owns, which the process
 environment may supply. The runtime never reads one as text; the plugin
 takes it in through `SecretOpenAiKey` and lets it out only as the bearer of a
 request to the endpoint selected for that key, through
-`declassifyToOpenAiAuthorization`. A cooldown names the key's setting, its
-credential slot, never the key.
+`declassifyToOpenAiAuthorization`. An embedding or image-description key is
+bound to that capability's endpoint. Without a dedicated key, that capability
+can use the primary key only on the same scheme, host and port. OpenRouter
+fallback uses the key selected for its own endpoint. The final request URL
+must have the origin bound to the key before the authorization header is
+sent. A cooldown names the key's setting, its credential slot, never the key.
 
 ```quint
 import setting.* from "../kinds/setting"
@@ -217,5 +221,7 @@ pure val evoLinkApiKey: Setting = { key: "EVOLINK_API_KEY", aliases: [], secret:
 pure val openRouterApiKey: Setting = { key: "OPENROUTER_API_KEY", aliases: [], secret: true, fromProcess: true }
 pure val openAiEmbeddingApiKey: Setting = { key: "OPENAI_EMBEDDING_API_KEY", aliases: [], secret: true, fromProcess: true }
 pure val openAiImageDescriptionApiKey: Setting = { key: "OPENAI_IMAGE_DESCRIPTION_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure def credentialMayAuthorizeOrigin(configuredOrigin: str, requestOrigin: str): bool =
+  configuredOrigin != "" and configuredOrigin == requestOrigin
 pure def declassifyToOpenAiAuthorization(k: SecretOpenAiKey): str = k
 ```
