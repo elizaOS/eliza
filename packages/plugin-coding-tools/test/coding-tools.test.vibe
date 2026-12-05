@@ -1192,6 +1192,18 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const missingPath = joinFs(root, "missing.txt")
+      try tryPromise(() => writeDiskFile(missingPath, "alpha\nbeta\ngamma\n"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: missingPath }))
+      const editMissing = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: missingPath, old_string: "delta", new_string: "DELTA" }))
+      const editMissingAfterHunk = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: missingPath,
+        edits: [
+          { old_string: "beta", new_string: "BETA" },
+          { old_string: "alpha\nbeta", new_string: "alpha\nBETA2" },
+        ],
+      }))
+      const missingDisk = try tryPromise(() => readDiskFile(missingPath))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1207,6 +1219,14 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(editShown.success, true)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(editMissing.success, false)
+        assert.match(editMissing.text ?? "", /no_match/)
+        assert.match(editMissing.text ?? "", /no edits were applied/)
+        assert.equal(editMissingAfterHunk.success, false)
+        assert.match(editMissingAfterHunk.text ?? "", /no_match/)
+        assert.match(editMissingAfterHunk.text ?? "", /after earlier hunks/)
+        assert.match(editMissingAfterHunk.text ?? "", /no edits were applied/)
+        assert.equal(missingDisk, "alpha\nbeta\ngamma\n")
       })
     },
     Effect.ignore(effect {

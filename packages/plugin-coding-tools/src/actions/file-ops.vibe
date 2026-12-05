@@ -810,7 +810,11 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
     }
     const count = countOccurrences(working, hunk.old_string)
     if (count === 0) {
-      return failureToActionResult({ reason: "no_match", message: `old_string not found in ${resolved} (hunk ${i})` }, { path: resolved })
+      const searched = i === 0 ? `in ${resolved}` : `in ${resolved} after earlier hunks`
+      return failureToActionResult(
+        { reason: "no_match", message: `old_string not found ${searched} (hunk ${i}); no edits were applied` },
+        { path: resolved, hunk: i },
+      )
     }
     if (!hunk.replace_all && count > 1) {
       return failureToActionResult(
