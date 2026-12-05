@@ -86,8 +86,14 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
   } }
 }
 
-function travelModeOf(value: unknown): TravelMode | undefined {
-  return Schema.is(TravelMode)(value) ? value : undefined
+function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
+  if (value === undefined) return undefined
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
+  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+}
+
+function refuseTravelMode(): ActionResult {
+  return reply(false, "Maps can use driving, walking, cycling, or transit. Which travel mode do you want?", { code: "unsupported" })
 }
 
 function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
@@ -401,6 +407,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const originQuery = text(params.origin)
   const destinationQuery = text(params.destination)
   const named = travelModeOf(params.travelMode)
+  if (named === "invalid") return refuseTravelMode()
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
@@ -498,7 +505,9 @@ effect function startNavigation(service: MapsService, navigation: MapsDeviceNavi
 
 effect function planStart(service: MapsService, navigation: MapsDeviceNavigation | undefined, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
   const query = text(params.destination) ?? text(params.query)
-  const travelMode = travelModeOf(params.travelMode) ?? "drive"
+  const named = travelModeOf(params.travelMode)
+  if (named === "invalid") return refuseTravelMode()
+  const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, startKeys, query)
   const nearMe = given === undefined && params.useCurrentLocation === true
   const near = nearMe ? try nearHere(message) : undefined
@@ -655,6 +664,7 @@ const ownerOnly = { minRole: "OWNER" as const }
 const modeParameter = {
   name: "travelMode", required: false,
   description: "Default drive; transit only if in MAPS_COVERAGE.",
+  caseInsensitiveEnum: true,
   schema: { type: "string" as const, enum: [...travelModes] },
 }
 
