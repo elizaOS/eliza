@@ -203,6 +203,8 @@ interface ConfirmTarget {
   readonly revision: string
 }
 
+type WorkflowMatch = Pick<WorkflowView, "id" | "name" | "active">
+
 const strictWords: Readonly<Record<StrictVerb, { readonly done: string; readonly does: string }>> = {
   remove: { done: "removed", does: "remove it" },
   rename: { done: "renamed", does: "rename it" },
@@ -256,13 +258,13 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
   return (tryPromise(() => cache.compareAndSetCache(key, pending, null)) catch () => false)
 }
 
-effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange): (ActionResult | undefined)!! {
-  if (ownerConfirmed(true, ask.answer === "none" && namedInWords(target.name, ask.words), false)) return undefined
+effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
+  if (ownerConfirmed(true, matches === undefined && ask.answer === "none" && namedInWords(target.name, ask.words), false)) return undefined
   const pending = ask.pending
-  if (ask.answer === "declined" || (ask.answer === "yes" && pending === undefined)) return unconfirmedChange()
+  if (ask.answer === "declined" || (ask.answer === "yes" && pending === undefined)) return unconfirmedChange(matches)
   const fingerprint = try workflowSha({ target, change })
   if (ask.answer === "yes" && pending !== undefined && currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) {
-    return (try consumeConfirmation(ask)) ? undefined : unconfirmedChange()
+    return (try consumeConfirmation(ask)) ? undefined : unconfirmedChange(matches)
   }
   const { key } = ask
   const cache = cacheOf(ask.runtime)
@@ -276,22 +278,30 @@ effect function confirmChange(ask: Asking, target: ConfirmTarget, change: Strict
   const reply = kept ? "yes or its name" : "its name"
   return notApplied("WORKFLOW_CONFIRM_TARGET",
     `This change to “${name}” needs the owner's confirmation. Nothing was changed. It is ${done} only once they say ${reply}. Do not retry in this turn.`,
-    `${asked} I left it unchanged. Say ${reply} and I'll ${does}.`, { retryable: false, target: { id: target.id, name } })
+    `${asked} I left it unchanged. Say ${reply} and I'll ${does}.`, {
+      retryable: false, target: { id: target.id, name }, ...(matches === undefined ? {} : { matches }),
+    })
 }
 
-effect function askedOnPart(ask: Asking, service: WorkflowService, refused: WorkflowRefused | WorkflowReferenceRefused, change: StrictChange): (ActionResult | undefined)!! {
-  if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_CONFIRM_TARGET") return
-  if (ask.answer === "declined" || (ask.answer === "yes" && ask.pending === undefined)) return unconfirmedChange()
+effect function resolveWorkflowChange(service: WorkflowService, params: Bag, op: "rename" | "remove" | "restore_removed", reading: Reading):
+  { readonly workflow: WorkflowView; readonly matches?: readonly WorkflowMatch[] }!(WorkflowRefused | WorkflowReferenceRefused) {
+  const resolved = try Effect.result(resolve(service, params, op, reading))
+  if (Result.isSuccess(resolved)) return { workflow: resolved.success }
+  const refused = resolved.failure
+  if (op === "restore_removed" || refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_CONFIRM_TARGET") throw refused
   const matches = refused.data.matches
   const [only] = Array.isArray(matches) && matches.length === 1 ? matches : []
-  const id: unknown = typeof only === "object" && only !== null ? Reflect.get(only, "id") : undefined
-  if (typeof id !== "string") return
-  const current = (service.detail(id) catch () => undefined) as WorkflowView | undefined
-  if (current !== undefined && !current.removed) return try confirmChange({ ...ask, words: "", answer: "none" }, workflowTarget(current), change)
+  if (typeof only !== "object" || only === null) throw refused
+  const id: unknown = Reflect.get(only, "id")
+  const name: unknown = Reflect.get(only, "name")
+  if (typeof id !== "string" || typeof name !== "string") throw refused
+  const workflow = (service.detail(id) catch () => undefined) as WorkflowView | undefined
+  if (workflow === undefined || workflow.removed || workflow.name !== name) throw refused
+  return { workflow, matches: [{ id, name, active: workflow.active }] }
 }
 
-function unconfirmedChange(): ActionResult {
-  return notApplied("WORKFLOW_CONFIRM_TARGET", "That reply did not confirm this change. Nothing was changed. Ask the owner to name the workflow and the exact change.", "I left Workflows unchanged. Please name the workflow and the change you want.", { retryable: false })
+function unconfirmedChange(matches?: readonly WorkflowMatch[]): ActionResult {
+  return notApplied("WORKFLOW_CONFIRM_TARGET", "That reply did not confirm this change. Nothing was changed. Ask the owner to name the workflow and the exact change.", "I left Workflows unchanged. Please name the workflow and the change you want.", { retryable: false, ...(matches === undefined ? {} : { matches }) })
 }
 
 const besideChange: Readonly<Record<"remove" | "deactivate" | "activate", AutomationChangeKind>> = { remove: "remove", deactivate: "switchOff", activate: "switchOn" }
@@ -439,18 +449,12 @@ effect function listWorkflows(
 effect function renameWorkflow(
   runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, at: string, ask: Asking,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
-  const resolved = try Effect.result(resolve(service, params, "rename", { timeZone: zone }))
+  const resolved = try Effect.result(resolveWorkflowChange(service, params, "rename", { timeZone: zone }))
   const name = text(params.name)
-  if (Result.isFailure(resolved)) {
-    if (name !== undefined && name.length <= 200) {
-      const confirmation = try askedOnPart(ask, service, resolved.failure, { verb: "rename", name })
-      if (confirmation !== undefined) return confirmation
-    }
-    return try editBeside(runtime, service, params, zone, resolved.failure, "rename", at, ask)
-  }
-  const current = resolved.success
+  if (Result.isFailure(resolved)) return try editBeside(runtime, service, params, zone, resolved.failure, "rename", at, ask)
+  const { workflow: current, matches } = resolved.success
   if (name === undefined || name.length > 200) return notApplied("WORKFLOW_NAME_INVALID", "name is required for rename (1 to 200 characters).")
-  const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "rename", name })
+  const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "rename", name }, matches)
   if (confirmation !== undefined) return confirmation
   if (name === current.name) return notApplied("WORKFLOW_NAME_UNCHANGED", `${current.name} already has that name. Nothing was changed.`, `${current.name} already has that name.`)
   const clash = ((try service.list(false)) as WorkflowView[]).find((workflow) => workflow.id !== current.id && normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
@@ -461,7 +465,7 @@ effect function renameWorkflow(
   const changedVersion = row.origin === "generated"
     ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
     : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
-  try consumeConfirmation(ask)
+  if (ask.answer === "none") try consumeConfirmation(ask)
   const workflow = (try readBack(service.detail(current.id))) as WorkflowView
   return {
     success: true, text: `Renamed ${current.name} to “${workflow.name}”.${current.active && !workflow.active ? " Its schedule is now paused. Turn it on again in Workflows." : ""}`,
@@ -472,21 +476,20 @@ effect function renameWorkflow(
 effect function changeWorkflowLifecycle(
   runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, op: "remove" | "restore_removed", at: string, ask: Asking,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
-  const resolved = try Effect.result(resolve(service, params, op, { timeZone: zone }))
+  const resolved = try Effect.result(resolveWorkflowChange(service, params, op, { timeZone: zone }))
   if (Result.isFailure(resolved)) {
     if (op !== "remove") throw resolved.failure
-    const confirmation = try askedOnPart(ask, service, resolved.failure, { verb: "remove" })
-    return confirmation ?? (try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask))
+    return try changeBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
   }
-  const current = resolved.success
+  const { workflow: current, matches } = resolved.success
   if (op === "remove") {
-    const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "remove" })
+    const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "remove" }, matches)
     if (confirmation !== undefined) return confirmation
   }
   const operation = op === "remove" ? "remove" : "restore"
   const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
   if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
-  if (op === "remove") try consumeConfirmation(ask)
+  if (op === "remove" && ask.answer === "none") try consumeConfirmation(ask)
   const versionId = String((receipt as Bag).versionId)
   return {
     success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
