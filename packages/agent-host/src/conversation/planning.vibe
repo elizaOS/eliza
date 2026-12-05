@@ -12,7 +12,7 @@ import {
   buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
 } from "@elizaos/core"
 import {
-  actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity,
+  actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity, useHostIntent,
   admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
 } from "../../gen/agent__conversation__planning.ts"
 import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
@@ -978,9 +978,11 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
           return spokenFrom("CueField", draft, work.length, steps.length, declared) ? withoutWrittenCalls(text.trim()) : undefined
         }
         const own = cueByCall.get(call)
-        const cue = own !== undefined ? spokenCue(own)
-          : !answered.text.trim() && writtenCues.every((written) => written === undefined || spokenCue(written) !== undefined)
-            ? `I'll ${actionIntent(isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name, label)}.` : undefined
+        const modelCue = own === undefined ? undefined : spokenCue(own)
+        const cue = modelCue ?? (useHostIntent({
+          supplied: own !== undefined, accompanyingText: answered.text.trim() !== "",
+          invalidCue: writtenCues.some((written) => written !== undefined && spokenCue(written) === undefined),
+        }) ? `I'll ${actionIntent(isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name, label)}.` : undefined)
         if (cue !== undefined && cueDelivered("Cue", work.length, steps.length, (await input.onPlanningAcknowledgment?.(cue)) === true)) batch.content = cue
       })
       if (typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content) })

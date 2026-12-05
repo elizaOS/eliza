@@ -4,6 +4,7 @@ import {
   Machine, boundConversation, boundRoom, enabled, heldConversation, machine, stopConfirmedBy, stopReason, stopTurn, turnId,
   type Attempt, type ClientCall, type ClientStep, type Event, type StopReceipt, type StreamEnd, type TurnClient,
 } from "../../gen/agent__client__turns.effect.vibe"
+import { mayNarrateHandoff } from "../../gen/agent__conversation__replyStream.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { RuntimeRequestHeaders, RuntimeStream } from "./index.vibe"
 import type { Presentation } from "../../gen/agent__tasks.ts"
@@ -172,10 +173,10 @@ function settle(session: Session, step: Stepped | undefined): Promise<StopResult
   return waiting && session.stopping !== undefined ? session.stopping : Promise.resolve(idle)
 }
 
-function stepNarration(steps: readonly ShownStep[]): string | undefined {
+function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean): string | undefined {
   const next = steps.at(-1)
   const previous = steps.at(-2)
-  if (next?.status !== "running" || previous === undefined || steps.slice(0, -1).some((step) => step.status === "running")) return undefined
+  if (next === undefined || previous === undefined || !mayNarrateHandoff(quiet, previousCount, steps.map((step) => step.status === "running"))) return undefined
   const outcome = previous.status === "not_done" ? "That step didn’t finish."
     : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
     : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
@@ -190,11 +191,11 @@ function guarded(hooks: TurnStreamHooks, signal: AbortSignal, quiet: boolean): R
   const status = live(hooks.onStatus)
   const tool = live(hooks.onTool)
   const showSteps = live(hooks.onSteps)
-  const narrate = quiet ? undefined : live(hooks.onNarration)
+  const narrate = live(hooks.onNarration)
   let lastStepCount = 0
   const steps = narrate === undefined ? showSteps : (snapshot: readonly ShownStep[]) => {
     showSteps?.(snapshot)
-    const words = snapshot.length > lastStepCount ? stepNarration(snapshot) : undefined
+    const words = stepNarration(snapshot, lastStepCount, quiet)
     lastStepCount = snapshot.length
     if (words !== undefined) narrate(words)
   }

@@ -241,14 +241,21 @@ waiting with them, so a steps frame never replaces a status or tool frame.
 Each steps frame carries the planner's current list. A newer frame can
 replace an unsent one and still report each call the planner kept, with its
 latest status. The client holds the list from the last steps frame it read.
-When a new running step follows settled work, the turn client can narrate
-that change from the received steps snapshot. It distinguishes a completed
-tool step, a proposal waiting for review and a step that did not finish. The
-next step names the app only when the registered context supplies it. A
-quiet request, overlapping reads and a repeated snapshot stay silent.
-This display narration never enters the final answer or history.
+The turn client may narrate the handoff when the list grows, its last step
+is running and all preceding steps have settled. It describes the preceding
+step as completed, proposed for review or unfinished. The next step names
+the app only when the registered context supplies it. A quiet request,
+overlapping reads and a repeated snapshot stay silent. This display
+narration never enters the final answer or history.
 
 ```quint
+pure def mayNarrateHandoff(quiet: bool, previousCount: int, running: List[bool]): bool =
+  not(quiet) and running.length() > previousCount and running.length() > 1 and
+  running.nthOr(running.length() - 1, false) and running.select(r => r).length() == 1
+pure def lawTheHandoffToTheSecondStepRequiresTheFirstToSettle(previousRunning: bool): bool =
+  mayNarrateHandoff(false, 1, List(previousRunning, true)) iff not(previousRunning)
+pure def lawQuietOrRepeatedStepsHaveNoHandoff(previousCount: int, running: List[bool]): bool =
+  not(mayNarrateHandoff(true, previousCount, running)) and not(mayNarrateHandoff(false, running.length(), running))
 pure def canShowProgress(s: ReplyStream, progress: Progress): bool = s.role == Streams and isOpen(s.phase) and progress != NoProgress
 pure def showProgress(s: ReplyStream, progress: Progress): StreamStep = writeNext(false, { ...s, progress: progress })
 pure def canShowSteps(s: ReplyStream, shownSteps: List[P::ShownStep]): bool = s.role == Streams and isOpen(s.phase)
@@ -322,10 +329,13 @@ pure def sometimesReadyThenDone(s: ReplyStream): bool = s.ready != NotReady and 
 
 A stored reply ends with `done`, its failure kind included (account
 failure, `timeout` or `aborted`); a turn that left no reply ends with
-`error` (`ASSISTANT_RESPONSE_UNAVAILABLE`, or a server failure). The
-terminal takes precedence over any text and display updates still waiting,
-and the response ends once it has left. The client returns the failure as
-soon as it reads a complete `error` event, even if the transport has yet to close. After
+`error` (`ASSISTANT_RESPONSE_UNAVAILABLE`, or a server failure). A
+successful `done` waits for an accepted acknowledgment that has yet to go
+out. It then takes precedence over pending text, early replies, status and
+steps. A failed `done` or an `error` takes precedence over every waiting
+frame. The response ends when the terminal leaves. The client returns the
+failure as soon as it reads a complete `error` event, even if the transport
+has yet to close. After
 `done` it still checks that no further events arrive before EOF.
 
 ```quint

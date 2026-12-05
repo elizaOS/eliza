@@ -1219,24 +1219,21 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
 The stream takes one acknowledgment per turn. After the direct app receipt
 below, the planner receives a note that the owner already heard it. Otherwise
 the first admitted tool batch can announce its intent just before dispatch.
-An empty or missing cue field in a response with no accompanying prose falls
-back to an intent naming only a registered app label, a tool discovery, or
-work in general. An explicit request for quiet from the owner suppresses
-the acknowledgment. The model supplies its own cue through the first
-admitted call’s `cue`. A cue attached to a refused sibling never announces
-different work. The host supplies the fallback only when the admitted
-call supplied no cue text and no sibling supplied an invalid cue. The rule
-asks the model to
-tag it `[promise]` there too, and the tag is the model's own word that the
-text only promises what it will do and claims no effect, as the v119
+A quiet request from the owner suppresses the acknowledgment. The model
+supplies its own words in the first admitted call’s `cue`. When that field
+is empty or missing, the host supplies an intent when the response has no
+accompanying text and no sibling has an invalid cue. This fallback names
+only a registered app label, a tool discovery or work in general. A refused sibling’s words
+never describe the admitted call. The model tags its cue `[promise]`. The tag
+is the model's own word that the text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps
 no list of claim words: whether a cue claims an effect is the model's own
 declaration, checked only by the tag and the form below. A cue in a later step's calls is dropped. An empty
-cue, or one that is not cue-shaped (it is long, asks a question or carries
-data), is never spoken as acknowledgment. Text the model writes beside its
+field supplies no model words. A model cue that is long, asks a question
+or carries data is invalid and stays silent. Text the model writes beside its
 tool calls is never a cue, whatever its tag or form: such text, such as a
 claim that the work is done before it ran (`Sent.`, `Maps is open.`) or a
 `[promise]` written there instead of in the field, is dropped with the
@@ -1285,6 +1282,13 @@ pure def lawAnAnswerOrUntaggedTextWithWorkIsNeverSpoken(shape: DraftShape, calls
   not(spokenCue(readDraft(shape, calls, toolsWaiting, Undeclared), calls, earlierCalls, Undeclared))
   and not(spokenCue(readDraft(shape, calls, toolsWaiting, DeclaredAnswer), calls, earlierCalls, DeclaredAnswer))
 type CueSource = CueField | BesideCalls
+type FirstCallCue = { supplied: bool, accompanyingText: bool, invalidCue: bool }
+pure def useHostIntent(cue: FirstCallCue): bool =
+  not(cue.supplied) and not(cue.accompanyingText) and not(cue.invalidCue)
+pure def lawAHostIntentRequiresAnUnaccompaniedEmptyCue(accompanyingText: bool, invalidCue: bool): bool =
+  not(useHostIntent({ supplied: true, accompanyingText: accompanyingText, invalidCue: invalidCue })) and
+  (useHostIntent({ supplied: false, accompanyingText: accompanyingText, invalidCue: invalidCue })
+    iff (not(accompanyingText) and not(invalidCue)))
 pure def spokenFrom(source: CueSource, draft: Draft, calls: int, earlierCalls: int, declared: Declared): bool =
   source == CueField and spokenCue(draft, calls, earlierCalls, declared)
 pure def lawTextBesideCallsIsNeverSpoken(shape: DraftShape, calls: int, earlierCalls: int, toolsWaiting: bool, declared: Declared): bool =
