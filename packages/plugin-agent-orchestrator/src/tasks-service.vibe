@@ -112,6 +112,7 @@ import {
   type OrchestratorTaskStatus,
   type OrchestratorTaskUsage,
   type SessionInfo,
+  type SessionStatus,
   type TaskCompletionRole,
   type TaskListFilter,
   type TaskMessageDirection,
@@ -394,6 +395,20 @@ export class OrchestratorTaskService extends Service {
 
   getTaskForSession(sessionId: string): OrchestratorTaskDocument | undefined {
     return this.store.listDocuments().find((doc) => doc.sessions.some((s) => s.sessionId === sessionId))
+  }
+
+  syncSessionStatus(sessionId: string, status: SessionStatus): boolean {
+    const doc = this.getTaskForSession(sessionId)
+    if (!doc) return false
+    const entry = doc.sessions.find((s) => s.sessionId === sessionId)
+    if (!entry || entry.status === status) return false
+    const updatedAt = new Date().toISOString()
+    this.store.saveDocument({
+      ...doc,
+      sessions: doc.sessions.map((s) => (s.sessionId === sessionId ? { ...s, status, updatedAt } : s)),
+    })
+    this.notifyChange(doc.task.id)
+    return true
   }
 
   listTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
