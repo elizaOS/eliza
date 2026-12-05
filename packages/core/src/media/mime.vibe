@@ -47,15 +47,24 @@ function normalizeHeaderMime(mime?: string | null): string | undefined {
 export function getFileExtension(filePath?: string | null): string | undefined {
   if (!filePath) return undefined
   let candidate = filePath
+  const isHttpUrl = /^https?:\/\//i.test(filePath)
   try {
-    if (/^https?:\/\//i.test(filePath)) candidate = new URL(filePath).pathname
-  } catch {}
+    if (isHttpUrl) candidate = new URL(filePath).pathname
+  } catch {
+    candidate = filePath.split(/[?#]/, 1)[0] ?? ""
+  }
 
-  const withoutQueryOrHash = candidate.split(/[?#]/, 1)[0] ?? ""
-  const base = withoutQueryOrHash.split(/[\\/]/).pop() ?? ""
+  let base = candidate.split(/[\\/]/).pop() ?? ""
+  if (/[?#]/.test(base)) {
+    const beforeSuffix = base.split(/[?#]/, 1)[0] ?? ""
+    const prefixDot = beforeSuffix.lastIndexOf(".")
+    if (prefixDot > 0 && prefixDot < beforeSuffix.length - 1) {
+      base = beforeSuffix
+    }
+  }
   const dotIndex = base.lastIndexOf(".")
   if (dotIndex <= 0) return undefined
-  const ext = base.slice(dotIndex + 1).toLowerCase()
+  const ext = (base.slice(dotIndex + 1).split(/[?#]/, 1)[0] ?? "").toLowerCase()
   return ext ? `.${ext}` : undefined
 }
 

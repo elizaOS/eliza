@@ -17,6 +17,9 @@ it("MIME lookup guards prototype properties, strips header parameters, and handl
   assert.strictEqual(getFileExtension("/path/to/.config.json"), ".json")
   assert.strictEqual(getFileExtension("/uploads/photo.png?token=abc#frag"), ".png")
   assert.strictEqual(getFileExtension("archive.tar.gz#section"), ".gz")
+  assert.strictEqual(getFileExtension("/uploads/photo#1.png"), ".png")
+  assert.strictEqual(getFileExtension("/uploads/report?draft.pdf"), ".pdf")
+  assert.strictEqual(getFileExtension("/uploads/photo.png?v=1.2"), ".png")
 
   const detected = await detectMimePromise({ filePath: "/uploads/photo.png?v=1" })
   assert.strictEqual(detected, "image/png")
