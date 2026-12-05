@@ -22,7 +22,7 @@ import {
   type ReadToolInput,
   type WriteToolInput,
 } from "../../gen/codingTools__fileSession.effect.vibe"
-import { publishFileReadReference, resolveFileReadReference } from "../lib/artifacts.vibe"
+import { persistShellOutputArtifact, publishFileReadReference, resolveFileReadReference } from "../lib/artifacts.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
@@ -898,10 +898,13 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   const bounded = truncateHead(combined, headLimit, DEFAULT_OUTPUT_MAX_BYTES)
   const totalLines = bounded.totalLines + extraTotal
   const truncated = bounded.truncated || extraTotal > 0
+  const artifact = truncated
+    ? await persistShellOutputArtifact({ conversationId: root.conversationId, stdout: combined, stderr: "" })
+    : undefined
   let text = bounded.text
   let shownLines = bounded.shownLines
-  if (truncated) {
-    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. Narrow path/glob or raise head_limit.]`
+  if (truncated && artifact) {
+    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. Full output spilled: handle=${artifact.handle}. Use SHELL action=read_output_artifact. Narrow path/glob or raise head_limit.]`
     const reserved = headLimit === 1 ? undefined : truncateHead(combined, headLimit - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
     shownLines = reserved?.shownLines ?? 0
     text = reserved === undefined ? footer(shownLines) : `${reserved.text}\n${footer(shownLines)}`
@@ -913,6 +916,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
     truncated,
     shownLines,
     totalLines,
+    ...(artifact ? { output_artifact_handle: artifact.handle, output_artifact_revision: artifact.contentRevision } : {}),
   }
   return successActionResult(text, data, data)
 }

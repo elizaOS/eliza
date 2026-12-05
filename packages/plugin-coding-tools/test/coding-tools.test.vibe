@@ -355,6 +355,27 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         output_mode: "content",
         head_limit: 5000,
       }))
+      const grepArtifactHandle = String((truncatedGrep.data as Record<string, unknown>).output_artifact_handle)
+      let grepArtifactText = ""
+      let grepArtifactOffset = 0
+      let grepArtifactPagesOk = true
+      for (let page = 0; page < 10; page += 1) {
+        const grepPage = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+          action: "read_output_artifact",
+          handle: grepArtifactHandle,
+          artifact_stream: "stdout",
+          artifact_offset: grepArtifactOffset,
+          artifact_limit: 20000,
+        }))
+        if (grepPage.success !== true) {
+          grepArtifactPagesOk = false
+          break
+        }
+        grepArtifactText += grepPage.text ?? ""
+        const grepPageData = grepPage.data as Record<string, unknown>
+        if (grepPageData.has_more !== true) break
+        grepArtifactOffset = Number(grepPageData.next_offset)
+      }
       try tryPromise(() => Promise.all(Array.from({ length: 5001 }, (_, i) => writeDiskFile(joinFs(root, "many", `m-${i}.txt`), ""))))
       const cappedGlob = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "glob",
@@ -441,6 +462,12 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         const hardCapNotice = /\[Truncated: (\d+)\/2001 lines shown/.exec(hardCapGrep.text ?? "")
         assert.ok(hardCapNotice, (hardCapGrep.text ?? "").slice(-200))
         assert.equal(hardCapLines.length, Number(hardCapNotice[1]) + 1)
+        assert.equal((grepRes.data as Record<string, unknown>).output_artifact_handle, undefined)
+        assert.ok(grepArtifactHandle.startsWith("shell_"), grepArtifactHandle)
+        assert.match(truncatedGrep.text ?? "", new RegExp(`handle=${grepArtifactHandle}`))
+        assert.notMatch(truncatedGrep.text ?? "", /needle line 399/)
+        assert.equal(grepArtifactPagesOk, true)
+        assert.match(grepArtifactText, /needle line 399/)
         assert.equal(globRes.success, true)
         assert.match(globRes.text ?? "", /gamma\.ts/)
         assert.equal(lsRes.success, true)

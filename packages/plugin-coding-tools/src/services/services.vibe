@@ -241,10 +241,8 @@ module node {
     const linesOut: string[] = []
     let matchCount = 0
     let filesMatched = 0
-    let extraLines = 0
     const emit = (line: string) => {
-      if (linesOut.length < params.headLimit) linesOut.push(line)
-      else extraLines += 1
+      linesOut.push(line)
     }
 
     const matchGlob = (name: string, pattern: string): boolean => {
@@ -315,7 +313,7 @@ module node {
     }
 
     await walk(params.root)
-    return { stdout: linesOut.join("\n"), matchCount, filesMatched, totalLines: linesOut.length + extraLines }
+    return { stdout: linesOut.join("\n"), matchCount, filesMatched, totalLines: linesOut.length }
   }
 
   export async function readJsonFileSafeNode(filePath: string): Promise<string | undefined> {
