@@ -1129,10 +1129,20 @@ lemma frameFlushed_ensures(s: ReplyStream)
     reveal alwaysSnapshotCadence();
     var result := frameFlushed(s);
     var free := s.(inFlight := false);
-    if s.phase.Open? && ackWaiting(s.ack) {
+    if (s.phase.Open? || successfulFinish(s.phase)) && ackWaiting(s.ack) {
+      reveal successfulFinish();
       assert s.inFlight by { reveal canFrameFlushed(); }
       assert !s.ack.AckSent? by { reveal ackWaiting(); }
-      ReplyStreamFlushedAckShape(s);
+      if s.phase.Open? {
+        ReplyStreamFlushedAckShape(s);
+      } else {
+        assert result == StreamStep(s.(ack := AckSent), [Write(AckFrame(s.ack.cue))]) by {
+          reveal frameFlushed();
+          reveal successfulFinish();
+          reveal ackFrame();
+          reveal ackWaiting();
+        }
+      }
       assert s.role.Streams? by {
         reveal alwaysOnlyAStreamingTurnCarriesText();
         reveal ackWaiting();
@@ -1157,6 +1167,7 @@ lemma frameFlushed_ensures(s: ReplyStream)
       var end := s.phase.end;
       assert result == writeNext(false, free) by {
         reveal frameFlushed();
+        reveal successfulFinish();
         reveal writeNext();
       }
       ReplyStreamTerminalWrite(free, end);
@@ -1237,6 +1248,7 @@ lemma {:induction false} ReplyStreamFlushedTextShape(s: ReplyStream, base: Reply
   assert inv(base) && canRestartText(base);
 
   reveal frameFlushed();
+  reveal successfulFinish();
   reveal restartText();
   reveal writeNext();
   reveal textPending();
@@ -1258,6 +1270,7 @@ lemma {:induction false} ReplyStreamFlushedControlShape(s: ReplyStream)
 {
   hide *;
   reveal frameFlushed();
+  reveal successfulFinish();
   reveal writeNext();
   reveal textPending();
   reveal isOpen();
@@ -1274,6 +1287,7 @@ lemma {:induction false} ReplyStreamFlushedAckShape(s: ReplyStream)
 {
   hide *;
   reveal frameFlushed();
+  reveal successfulFinish();
   ReplyStreamWriteNextAck(true, s);
   assert s.(inFlight := true, ack := AckSent) == s.(ack := AckSent);
 }
@@ -1282,7 +1296,7 @@ lemma {:induction false} ReplyStreamAckFrameStep(before: ReplyStream, via: strin
   requires out == [Write(AckFrame(cue))]
   requires after == before.(inFlight := true, ack := AckSent)
   requires !before.ack.AckSent?
-  requires before.role.Streams? && before.phase.Open?
+  requires before.role.Streams? && (before.phase.Open? || (before.phase.Finishing? && alwaysAnAnnouncedReplyEndsAnswered(before)))
   requires !before.inFlight || via == "frameFlushed"
   requires via != "clientLeft"
   requires alwaysSnapshotCadence(before)
@@ -1408,6 +1422,17 @@ lemma acknowledge_ensures(s: ReplyStream, units: seq<int>)
       ReplyStreamAckFrameStep(s, "acknowledge", result.state, result.out, units);
     }
   }
+}
+
+lemma lawTheHandoffToTheSecondStepRequiresTheFirstToSettle_ensures(previousRunning: bool)
+  ensures (lawTheHandoffToTheSecondStepRequiresTheFirstToSettle(previousRunning) == true)
+{
+  var running := (r: bool) => r;
+  ProofLib.FilterNil(running, []);
+  ProofLib.FilterCons(running, [true]);
+  ProofLib.FilterCons(running, [previousRunning, true]);
+  assert [true][1..] == [];
+  assert [previousRunning, true][1..] == [true];
 }
 
 lemma showSteps_ensures(s: ReplyStream, shownSteps: seq<agent__conversation__planning_ShownStep>)

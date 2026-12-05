@@ -102,6 +102,19 @@ pure def alwaysRequestsAreListed(h: ViewHost): bool = h.requestIds.every(id => h
 pure def alwaysWaitersNameDeclaredViews(h: ViewHost): bool = h.requestIds.every(id => namesDeclaredView(h.views, id, waiterAt(h, id)))
 ```
 
+### The views service reads the names declared for its running agent
+
+The view service exposes the IDs, labels and aliases of its own declared
+views while serving. Before boot and after closing it returns no names.
+Reading the names changes nothing.
+
+```quint
+import service.* from "../kinds/service"
+pure val declaredViewsService: Service = { key: "agent_view_host", allowsMultiple: false, drives: Map(), reads: Set("declaredNames"), machine: reflected }
+pure def declaredNamesOf(h: ViewHost): List[str] =
+  if (h.phase == Serving) h.views.foldl(List(), (names, view) => names.concat(namesOf(view))) else List()
+```
+
 ## Story: Switch to the view the agent named
 
 > As the owner, I want my screen to switch to the view the agent named
