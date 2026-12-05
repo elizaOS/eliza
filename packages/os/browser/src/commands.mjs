@@ -197,6 +197,7 @@ export async function executeCommand(
       await read(() => api.webNavigation.getAllFrames({ tabId })),
     );
     if (
+      !Array.isArray(frames) ||
       !after ||
       before.length !== after.length ||
       frames.length !== before.length ||
@@ -209,8 +210,8 @@ export async function executeCommand(
           ) ||
           !frames.some(
             (read) =>
-              read.frameId === frame.frameId &&
-              read.documentId === frame.documentId,
+              read?.frameId === frame.frameId &&
+              read?.documentId === frame.documentId,
           ),
       )
     )

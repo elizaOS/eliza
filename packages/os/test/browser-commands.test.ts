@@ -63,4 +63,24 @@ describe('browser command policy and effect-receipt handling (spec/os/browser/ch
       "UNCERTAIN_OUTCOME",
     );
   });
+
+  it("classifies missing snapshot executeScript array results as BridgeError INCOMPLETE_SNAPSHOT instead of raw TypeError", async () => {
+    const api = {
+      tabs: {
+        get: async () => ({ id: 4, url: "https://example.com/form", status: "complete" }),
+      },
+      webNavigation: {
+        getAllFrames: async () => [
+          { frameId: 0, documentId: "doc-1", documentLifecycle: "active", errorOccurred: false },
+        ],
+      },
+      scripting: {
+        executeScript: async () => undefined,
+      },
+    };
+    await expectBridgeError(
+      executeCommand(api, { subaction: "snapshot", id: "4" }),
+      "INCOMPLETE_SNAPSHOT",
+    );
+  });
 });
