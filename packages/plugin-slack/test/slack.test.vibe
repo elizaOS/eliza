@@ -1079,6 +1079,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         }])
         const bots = await run(agent.users("T1", "Deploy Bot"))
         assert.deepEqual(bots, [{ id: "UBOT1", name: "Deploy Bot", realName: "Deploy Bot", isBot: true }])
+        assert.deepEqual(await run(agent.users("T1", "deploybot")), bots)
+        assert.deepEqual(await run(agent.users("T1", "@deploybot")), bots)
 
         const conversations = await run(agent.conversations("T1", "all", ""))
         const dmBob = conversations.conversations.find((item) => item.id === "DBOB")
