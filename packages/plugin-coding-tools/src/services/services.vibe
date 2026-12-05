@@ -953,19 +953,19 @@ function appendBounded(current: string, chunk: string): { readonly buf: string; 
   return { buf: current + chunk.slice(0, room), dropped: Math.max(0, chunk.length - room) }
 }
 
-const shellServiceByRuntime = new WeakMap<IAgentRuntime, ShellService>()
-
 export class BackgroundShellService extends Service {
   static override serviceType = BACKGROUND_SHELL_SERVICE
   override capabilityDescription = "Manages bounded per-conversation background shell sessions with incremental output polling."
 
   private sessions = new Map<string, InternalBgSession>()
+  private stopped = false
 
   static override async start(runtime: IAgentRuntime): Promise<BackgroundShellService> {
     return new BackgroundShellService(runtime)
   }
 
   override async stop(): Promise<void> {
+    this.stopped = true
     for (const session of this.sessions.values()) {
       if (session.status === "running") {
         session.child.kill("SIGTERM")
@@ -979,7 +979,9 @@ export class BackgroundShellService extends Service {
     readonly conversationId: string
     readonly command: string
     readonly cwd: string
+    readonly history?: Pick<ShellService, "recordHistory"> | null
   }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
+    if (this.stopped) return { ok: false, message: "background shell service stopped" }
     this.evictEnded(Date.now())
     const running = [...this.sessions.values()].filter((s) => s.status === "running").length
     if (running >= MAX_BG_SESSIONS_GLOBAL) {
@@ -1037,10 +1039,9 @@ export class BackgroundShellService extends Service {
           session.endedAt = Date.now()
           session.exitCode = code
           session.signal = sig
-          if (!session.historyRecorded) {
+          if (!this.stopped && !session.historyRecorded) {
             session.historyRecorded = true
-            const shellSvc = shellServiceByRuntime.get(this.runtime) ?? null
-            shellSvc?.recordHistory(session.conversationId, {
+            args.history?.recordHistory(session.conversationId, {
               command: session.command,
               cwd: session.cwd,
               exitCode: code ?? -1,
@@ -1267,21 +1268,20 @@ export class ShellService extends Service {
   static override serviceType = SHELL_SERVICE
   override capabilityDescription = "Executes shell commands and records per-conversation redacted command history."
 
-  private history = new Map<string, CommandHistoryEntry[]>()
+  private history: Map<string, CommandHistoryEntry[]> | undefined = new Map()
 
   static override async start(runtime: IAgentRuntime): Promise<ShellService> {
-    const service = new ShellService(runtime)
-    shellServiceByRuntime.set(runtime, service)
-    return service
+    return new ShellService(runtime)
   }
 
   override async stop(): Promise<void> {
-    shellServiceByRuntime.delete(this.runtime)
-    this.history.clear()
+    this.history = undefined
   }
 
   recordHistory(conversationId: string, entry: CommandHistoryEntry): void {
-    const list = this.history.get(conversationId) ?? []
+    const history = this.history
+    if (history === undefined) return
+    const list = history.get(conversationId) ?? []
     list.push({
       ...entry,
       command: redactShellText(this.runtime, entry.command),
@@ -1289,17 +1289,17 @@ export class ShellService extends Service {
       stdoutPreview: redactShellText(this.runtime, entry.stdoutPreview).slice(0, 400),
     })
     if (list.length > 50) list.splice(0, list.length - 50)
-    this.history.set(conversationId, list)
+    history.set(conversationId, list)
   }
 
   getHistory(conversationId: string, limit?: number): readonly CommandHistoryEntry[] {
-    const list = this.history.get(conversationId) ?? []
+    const list = this.history?.get(conversationId) ?? []
     if (limit !== undefined && limit > 0) return list.slice(-limit)
     return list.slice()
   }
 
   clearHistory(conversationId: string): void {
-    this.history.delete(conversationId)
+    this.history?.delete(conversationId)
   }
 
   async execute(command: string, cwd: string, timeoutMs = 120_000): Promise<ExecProcessOutput> {

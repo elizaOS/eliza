@@ -42,6 +42,7 @@ import {
   splitShellArgs,
   truncateHead,
   truncateTail,
+  type CommandHistoryEntry,
   webFetchAction,
   webSearchAction,
   worktreeAction,
@@ -489,9 +490,11 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
       const bgList = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "list_background" }))
       const bgKill = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "kill_background", handle: bgHandle }))
+      const floodPadding = 175
+      const floodCommand = `node -e "console.log('x'.repeat(${floodPadding}) + ' gh' + 'p_' + 'A'.repeat(36)); for (let i = 1; i <= 450; i++) console.log('bg-line-' + i)"`
       const bgFlood = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
-        command: "node -e \"for (let i = 1; i <= 450; i++) console.log('bg-line-' + i)\"",
+        command: floodCommand,
       }))
       const floodHandle = String((bgFlood.data as Record<string, unknown>).handle)
       let floodFirst = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: floodHandle, stdout_offset: 0 }))
@@ -507,20 +510,9 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         stdout_offset: Number(floodFirstData.stdout_offset),
       }))
 
-      const bgSecret = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
-        action: "start_background",
-        command: "node -e \"process.stdout.write('x'.repeat(178) + 'sk-' + 'A'.repeat(30))\"",
-      }))
-      const secretHandle = String((bgSecret.data as Record<string, unknown>).handle)
-      let secretPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: secretHandle, stdout_offset: 0 }))
-      let secretData = secretPoll.data as Record<string, unknown>
-      for (let attempt = 0; attempt < 40 && secretData.status === "running"; attempt++) {
-        try tryPromise(() => waitBriefly(150))
-        secretPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: secretHandle, stdout_offset: 0 }))
-        secretData = secretPoll.data as Record<string, unknown>
-      }
-
       const historyView = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "view_history" }))
+      const otherRoom = makeMessage("room-shell-elsewhere", "owner-1", "msg-shell-other")
+      const otherHistoryView = try tryPromise(() => shellAction.handler(env.runtime, otherRoom, emptyState, { action: "view_history" }))
       const historyProviderRes = try tryPromise(() => shellHistoryProvider.get(env.runtime, msg, emptyState))
       const historyClear = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "clear_history" }))
 
@@ -560,14 +552,13 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal(bgKill.success, true)
         assert.equal(historyView.success, true)
         assert.match(historyView.text ?? "", /head -n 1/)
-        assert.match(historyView.text ?? "", /console\.log\('bg-line-' \+ i\)/)
-        assert.equal((historyView.data as Record<string, unknown>).count, 6)
-        assert.equal(bgSecret.success, true)
-        const historyEntries = (historyView.data as Record<string, unknown>).entries as Array<Record<string, unknown>>
-        const secretEntry = historyEntries.find((entry) => String(entry.command).includes("repeat(178)"))
-        assert.equal(secretEntry?.exitCode, 0)
-        assert.match(String(secretEntry?.stdoutPreview ?? ""), /\[REDACTED:openai_key\]/)
-        assert.equal(String(secretEntry?.stdoutPreview ?? "").includes("sk-AAAA"), false)
+        const history = historyView.data as { readonly count: number; readonly entries: readonly CommandHistoryEntry[] }
+        assert.equal(history.count, 5)
+        assert.deepEqual(history.entries.filter((entry) => entry.command === floodCommand).map((entry) => entry.stdoutPreview), [
+          `${"x".repeat(floodPadding)} [REDACTED:github_token]\n`,
+        ])
+        assert.equal(otherHistoryView.success, true)
+        assert.equal((otherHistoryView.data as Record<string, unknown>).count, 0)
         assert.equal(historyProviderRes.referenceBodyDeferred, true)
         assert.match(historyProviderRes.discoveryText ?? "", /Shell history:/)
         assert.match(historyProviderRes.text ?? "", /head -n 1/)
