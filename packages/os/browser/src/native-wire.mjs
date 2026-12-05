@@ -12,6 +12,11 @@ export class BridgeError extends Error {
 }
 export function serializeCompleteMessage(value) {
   const json = JSON.stringify(value);
+  if (typeof json !== "string")
+    throw new BridgeError(
+      "INVALID_REQUEST",
+      "Native message must be JSON-serializable.",
+    );
   if (new TextEncoder().encode(json).byteLength > MAX_NATIVE_BYTES)
     throw new BridgeError(
       "PAYLOAD_TOO_LARGE",
@@ -110,7 +115,13 @@ export function parseCommand(value) {
 }
 
 export function encodeNativeMessage(message) {
-  const bytes = new TextEncoder().encode(JSON.stringify(message));
+  const json = JSON.stringify(message);
+  if (typeof json !== "string")
+    throw new BridgeError(
+      "INVALID_REQUEST",
+      "Native message must be JSON-serializable.",
+    );
+  const bytes = new TextEncoder().encode(json);
   if (bytes.byteLength <= MAX_NATIVE_BYTES) return [message];
   const id = crypto.randomUUID();
   const count = Math.ceil(bytes.byteLength / (16 * 1024));
@@ -159,9 +170,15 @@ export class NativeMessageAssembler {
         "Native chunks arrived out of order.",
       );
     }
-    const part = Uint8Array.from(atob(frame.data), (value) =>
-      value.charCodeAt(0),
-    );
+    let part;
+    try {
+      part = Uint8Array.from(atob(frame.data), (value) =>
+        value.charCodeAt(0),
+      );
+    } catch {
+      this.pending.delete(frame.id);
+      throw new BridgeError("INVALID_REQUEST", "Invalid native chunk payload.");
+    }
     transfer.parts.push(part);
     transfer.length += part.length;
     if (transfer.parts.length !== transfer.count) return null;
@@ -172,7 +189,14 @@ export class NativeMessageAssembler {
       bytes.set(part, offset);
       offset += part.length;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    try {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new BridgeError(
+        "INVALID_REQUEST",
+        "Invalid reassembled native message.",
+      );
+    }
   }
 }
 
