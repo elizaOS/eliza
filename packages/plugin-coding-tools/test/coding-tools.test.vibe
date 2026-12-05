@@ -469,6 +469,12 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         artifact_offset: 0,
         artifact_limit: 500,
       }))
+      const exactLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"for (let i = 1; i <= 300; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
+      }))
+      const overLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"for (let i = 1; i <= 301; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
+      }))
 
       const bgStart = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
@@ -534,6 +540,17 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.ok(artifactHandle.startsWith("shell_"))
         assert.equal(page1.success, true)
         assert.match(page1.text ?? "", /line-1-/)
+        assert.equal(exactLines.success, true)
+        assert.match(exactLines.text ?? "", /row-1\n/)
+        assert.match(exactLines.text ?? "", /row-300/)
+        assert.equal((exactLines.text ?? "").includes("Output spilled"), false)
+        assert.equal((exactLines.data as Record<string, unknown>).output_truncated, false)
+        assert.equal(overLines.success, true)
+        assert.equal((overLines.text ?? "").includes("row-1\n"), false)
+        assert.match(overLines.text ?? "", /row-2\n/)
+        assert.match(overLines.text ?? "", /row-301/)
+        assert.match(overLines.text ?? "", /stdout=301L\//)
+        assert.equal((overLines.data as Record<string, unknown>).output_truncated, true)
         assert.equal(bgStart.success, true)
         assert.equal(bgWrite.success, true)
         assert.equal(bgPoll.success, true)
@@ -816,6 +833,12 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const fileTool = try Effect.try(() => actionToTool(fileAction))
       const editItems = (editTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
       const fileEditItems = (fileTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
+      const exactTail = truncateTail(Array.from({ length: 300 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overTail = truncateTail(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overHead = truncateHead(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const emptyRowHead = truncateHead("a\n", 2, 16_384)
+      const longTail = truncateTail("a".repeat(200) + "\n", 10, 64)
+      const longLastLine = truncateTail("ok\n" + "x".repeat(200) + "\n", 10, 64)
 
       try check(() => {
         assert.deepEqual(Object.keys(editItems?.properties ?? {}).sort(), ["new_string", "old_string", "replace_all"])
@@ -890,6 +913,14 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
+        assert.deepEqual([exactTail.truncated, exactTail.totalLines, exactTail.shownLines, exactTail.startLine, exactTail.endLine], [false, 300, 300, 1, 300])
+        assert.deepEqual([overTail.truncated, overTail.totalLines, overTail.shownLines, overTail.startLine, overTail.endLine], [true, 301, 300, 2, 301])
+        assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 302, 300, 1, 300])
+        assert.deepEqual([emptyRowHead.truncated, emptyRowHead.totalLines, emptyRowHead.shownLines, emptyRowHead.startLine, emptyRowHead.endLine], [false, 2, 2, 1, 2])
+        assert.equal(longTail.text, "a".repeat(63) + "\n")
+        assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
+        assert.equal(longLastLine.text, "x".repeat(63) + "\n")
+        assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)

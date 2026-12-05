@@ -52,17 +52,19 @@ function truncateWindow(
   const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
   const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
-  const projection = projectOutput(lines.length, totalBytes, effectiveMaxLines, effectiveMaxBytes)
+  const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0
+  const lineCount = lines.length - terminalNewline
+  const projection = projectOutput(lineCount, totalBytes, effectiveMaxLines, effectiveMaxBytes)
   if (!projection.truncated) {
     return {
       text: input,
       truncated: false,
-      totalLines: lines.length,
+      totalLines: lineCount,
       totalBytes,
-      shownLines: lines.length,
+      shownLines: lineCount,
       shownBytes: totalBytes,
-      startLine: lines.length === 0 ? 0 : 1,
-      endLine: lines.length,
+      startLine: lineCount === 0 ? 0 : 1,
+      endLine: lineCount,
     }
   }
   const kept: string[] = []
@@ -82,7 +84,7 @@ function truncateWindow(
     return {
       text,
       truncated: true,
-      totalLines: lines.length,
+      totalLines: lineCount,
       totalBytes,
       shownLines: kept.length,
       shownBytes: utf8ByteLength(text),
@@ -90,28 +92,30 @@ function truncateWindow(
       endLine: kept.length,
     }
   }
-  const floor = Math.max(0, lines.length - effectiveMaxLines)
-  for (let i = lines.length - 1; i >= floor; i -= 1) {
+  const floor = Math.max(0, lineCount - effectiveMaxLines)
+  const lineBudget = effectiveMaxBytes - terminalNewline
+  for (let i = lineCount - 1; i >= floor; i -= 1) {
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)
-    if (bytesUsed + pieceBytes > effectiveMaxBytes) {
-      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], effectiveMaxBytes))
+    if (bytesUsed + pieceBytes > lineBudget) {
+      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], lineBudget))
       break
     }
     kept.push(lines[i])
     bytesUsed += pieceBytes
   }
   kept.reverse()
-  const text = kept.join("\n")
-  const endLine = lines.length
+  const text = kept.join("\n") + (terminalNewline === 1 && kept.length > 0 ? "\n" : "")
+  const endLine = lineCount
+  const shownLines = kept.length
   return {
     text,
     truncated: true,
-    totalLines: lines.length,
+    totalLines: lineCount,
     totalBytes,
-    shownLines: kept.length,
+    shownLines,
     shownBytes: utf8ByteLength(text),
-    startLine: Math.max(1, endLine - kept.length + 1),
+    startLine: shownLines === 0 ? 0 : endLine - shownLines + 1,
     endLine,
   }
 }
