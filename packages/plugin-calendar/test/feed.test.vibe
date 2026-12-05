@@ -174,7 +174,7 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
     const body = call.body as Record<string, unknown>
     if (call.method === "POST") {
       const made = card("work", `made${writes.length}`, {}, { title: body.title, startAt: body.startAt, endAt: body.endAt, etag: "\"1\"", organizer: self,
-        ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
+        isAllDay: body.isAllDay === true, ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
       held.set(made.externalId, made)
       return answered({ event: made }, 201)
     }
@@ -257,6 +257,12 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
       title: "Private lesson", startAt: "2030-03-04T19:00:00Z", endAt: "2030-03-04T20:00:00Z", timeZone: series.timeZone, statedClock: "none" })
     const noPrivacy = try approve()
     assert.deepEqual([olderCloud.success, at(noPrivacy, "failure", "code"), writes.length], [true, "CALENDAR_PRIVATE_CREATE_UNAVAILABLE", beforeSeries + 1])
+    health.privateCreate = true
+    const allDaySeries = { subaction: "create_event", calendarId: "work", title: "All-day piano", startAt: "2030-03-04T00:00:00Z", endAt: "2030-03-05T00:00:00Z",
+      isAllDay: true, timeZone: "America/New_York", statedClock: "none", repeat: "weekly", repeatUntil: "2030-03-25T00:00:00Z", skipStarts: ["2030-03-11T00:00:00Z"] }
+    const allDay = try runCalendarAction(host, { ...ask, id: "message-9", clientZone: "America/New_York", ownerZone: "America/New_York" }, allDaySeries)
+    assert.deepEqual([allDay.success, (try approve()).result, at(writes.at(-1)?.body, "recurrence")],
+      [true, "ChangeSucceeded", ["RRULE:FREQ=WEEKLY;UNTIL=20300325", "EXDATE;VALUE=DATE:20300311"]])
   })
 })
 
