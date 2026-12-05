@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
+import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID, validateToolArgs } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -47,6 +47,7 @@ import {
   worktreeAction,
   writeAction,
 } from "../src/index.vibe"
+import { createWebSearchAction } from "../src/actions/web-ops.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
@@ -687,6 +688,25 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       }
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+      const lineOutput = Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n")
+      const byteOutput = "🧭".repeat(6_000)
+      const searchOutputs = new Map([["long", lineOutput], ["wide", byteOutput], ["short", "one result"]])
+      const searchQueries: string[] = []
+      const searchAction = createWebSearchAction(async (query) => {
+        searchQueries.push(query)
+        const text = searchOutputs.get(query)
+        return text === undefined ? undefined : { text, provider: "fixture" }
+      })
+      const searchEnabled = try tryPromise(() => searchAction.validate(env.runtime, msg, emptyState))
+      const search = (query: string) => tryPromise(async () => {
+        const validated = validateToolArgs(searchAction, { query })
+        if (typeof validated.args?.query !== "string") throw new Error(validated.errors.join("\n"))
+        return searchAction.handler(env.runtime, msg, emptyState, { parameters: { query: validated.args.query } })
+      })
+      const longSearch = try search("  long  ")
+      const wideSearch = try search("wide")
+      const shortSearch = try search("short")
+      const emptySearch = try search("empty")
 
       const p1 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
       const p2 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
@@ -875,6 +895,30 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
+        assert.equal(searchEnabled, true)
+        assert.deepStrictEqual(searchQueries, ["long", "wide", "short", "empty"])
+        assert.equal(longSearch.success, true)
+        assert.equal((longSearch.data as Record<string, unknown>).truncated, true)
+        const longSearchLines = (longSearch.text ?? "").split("\n")
+        const longSearchFooter = /^\[Truncated: showing (\d+)\/400 lines \((\d+)\/(\d+) bytes\)\]$/.exec(longSearchLines[longSearchLines.length - 1] ?? "")
+        assert.notEqual(longSearchFooter, null)
+        assert.equal(longSearchLines.length <= 300, true)
+        assert.equal(new TextEncoder().encode(longSearch.text ?? "").byteLength <= 16384, true)
+        assert.equal(Number(longSearchFooter?.[1]), longSearchLines.length - 1)
+        assert.equal(Number(longSearchFooter?.[2]), new TextEncoder().encode(longSearchLines.slice(0, -1).join("\n")).byteLength)
+        assert.equal(Number(longSearchFooter?.[3]), new TextEncoder().encode(lineOutput).byteLength)
+        assert.equal(wideSearch.success, true)
+        assert.equal((wideSearch.data as Record<string, unknown>).truncated, true)
+        const [bytePreview, byteFooter] = (wideSearch.text ?? "").split("\n")
+        const shownBytes = new TextEncoder().encode(bytePreview ?? "").byteLength
+        assert.equal(byteFooter, `[Truncated: showing 1/1 lines (${shownBytes}/24000 bytes)]`)
+        assert.equal((bytePreview ?? "").replaceAll("🧭", ""), "")
+        assert.equal(new TextEncoder().encode(wideSearch.text ?? "").byteLength <= 16384, true)
+        assert.equal(shortSearch.success, true)
+        assert.equal(shortSearch.text, "one result")
+        assert.equal((shortSearch.data as Record<string, unknown>).truncated, false)
+        assert.equal(emptySearch.success, false)
+        assert.include(emptySearch.text, "no_match")
         assert.equal(availableToolsProvider.cacheStable, true)
         assert.equal(p1.text, p2.text)
         assert.equal(schemaOk, true)

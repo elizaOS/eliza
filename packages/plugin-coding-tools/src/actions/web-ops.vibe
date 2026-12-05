@@ -19,6 +19,7 @@ import {
   settled,
   successActionResult,
   truncateHead,
+  truncateHeadWithFooter,
 } from "../lib/format.vibe"
 import { envVar } from "../lib/security.vibe"
 
@@ -462,22 +463,26 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
   return { text: parsed.text, provider: "parallel" }
 }
 
-export const webSearchAction: Action = defineAction(codingWebSearch, {
-  ...WEB_TOOL,
-  similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
-  description: "Search the public web for external docs or current facts.",
-  descriptionCompressed: "Search public web by query.",
-  describe: {
-    query: "Query",
-  },
-  validate: async () => isCodingWebSearchEnabled(),
-  summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
-  handle: {
-    SearchWeb: async (search) => settled(await searchWeb(search.query)),
-  },
-})
+export function createWebSearchAction(searcher: typeof runCodingKeylessWebSearch = runCodingKeylessWebSearch): Action {
+  return defineAction(codingWebSearch, {
+    ...WEB_TOOL,
+    similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
+    description: "Search the public web for external docs or current facts.",
+    descriptionCompressed: "Search public web by query.",
+    describe: {
+      query: "Query",
+    },
+    validate: async () => isCodingWebSearchEnabled(),
+    summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
+    handle: {
+      SearchWeb: async (search) => settled(await searchWeb(searcher, search.query)),
+    },
+  })
+}
 
-async function searchWeb(query: string): Promise<ActionResult> {
+export const webSearchAction: Action = createWebSearchAction()
+
+async function searchWeb(searcher: typeof runCodingKeylessWebSearch, query: string): Promise<ActionResult> {
   const disabledBy = webSearchDisabledBy()
   if (disabledBy !== undefined) {
     return failureToActionResult({ reason: "disabled", message: `CODING_WEB_SEARCH disabled via ${disabledBy}` })
@@ -486,14 +491,14 @@ async function searchWeb(query: string): Promise<ActionResult> {
     return failureToActionResult({ reason: "missing_param", message: "query is required" })
   }
   try {
-    const result = await runCodingKeylessWebSearch(query.trim())
+    const result = await searcher(query.trim())
     if (!result) {
       return failureToActionResult(
         { reason: "no_match", message: "search returned no usable results" },
         { action: "CODING_WEB_SEARCH", provider: null },
       )
     }
-    const bounded = truncateHead(result.text, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+    const bounded = truncateHeadWithFooter(result.text)
     const data: ProviderDataRecord = {
       action: "CODING_WEB_SEARCH",
       provider: result.provider,
