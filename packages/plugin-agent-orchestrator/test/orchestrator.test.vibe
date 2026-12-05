@@ -840,6 +840,30 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   })
 })
 
+it.effect('A spawned coding session that ends its turn reports its completion in the spawn result, while a cut-off turn reports how it stopped (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport((input) => (input.includes("cut off") ? "max_tokens" : "end_turn")) })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-completion")
+  const spawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
+    parameters: { action: "spawn_agent", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  const cutOffSpawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build"), undefined, {
+    parameters: { action: "spawn_agent", task: "Build packages/c/src/three.ts and get cut off", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(spawnRes.success, true)
+    assert.strictEqual((spawnRes.promptData as { stopReason?: string }).stopReason, "end_turn")
+    assert.ok((spawnRes.text ?? "").includes("end_turn"))
+    assert.strictEqual(cutOffSpawnRes.success, true)
+    assert.strictEqual((cutOffSpawnRes.promptData as { stopReason?: string }).stopReason, "max_tokens")
+    assert.ok((cutOffSpawnRes.text ?? "").includes("max_tokens"))
+  })
+})
+
 it.effect('A create releases the slot of a lane whose session failed, reports a lane held by the concurrency cap as held, and forgets its wave when it returns (spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps")', effect () => {
   const flakyTransport = {
     id: "flaky",
