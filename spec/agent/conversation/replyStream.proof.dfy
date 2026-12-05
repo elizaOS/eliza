@@ -147,7 +147,7 @@ lemma {:induction false} ReplyStreamTextUpdateAck(s: ReplyStream, units: seq<int
     if !s.inFlight {
       assert !ackWaiting(next.ack) by {
         reveal inv();
-        reveal canRestartText(); reveal isPreview();
+        reveal canRestartText(); reveal isPreview(); reveal typed0_agent__conversation__replyStream();
         reveal alwaysCaughtUpWhenFree();
         reveal isOpen();
       }
@@ -311,7 +311,7 @@ lemma {:induction false} ReplyStreamTextUpdateReadiness(s: ReplyStream, units: s
 {
   hide *;
   reveal inv();
-  reveal canRestartText(); reveal isPreview();
+  reveal canRestartText(); reveal isPreview(); reveal typed0_agent__conversation__replyStream();
   reveal isOpen();
   reveal isFinishing();
   reveal alwaysCaughtUpWhenFree();
@@ -421,7 +421,7 @@ lemma {:induction false} ReplyStreamTextUpdateOutput(s: ReplyStream, units: seq<
 {
   hide *;
   reveal inv();
-  reveal canRestartText(); reveal isPreview();
+  reveal canRestartText(); reveal isPreview(); reveal typed0_agent__conversation__replyStream();
   reveal isOpen();
   reveal isFinishing();
   reveal alwaysCaughtUpWhenFree();
@@ -651,6 +651,7 @@ lemma {:induction false} ReplyStreamAdmitShape(s: ReplyStream, verdict: agent__c
   reveal alwaysOnlyAStreamingTurnCarriesText();
   reveal isOpen();
   reveal isPreview();
+  reveal typed0_agent__conversation__replyStream();
   assert s.phase == Open(Preview) && !s.inFlight;
   assert s.text == [] && s.shown == [] && !s.held && !s.shownHeld;
   assert s.ready.NotReady? && s.progress.NoProgress? && s.ack.Unacknowledged?;
@@ -706,6 +707,9 @@ lemma {:induction false} ReplyStreamAdmitState(s: ReplyStream, verdict: agent__c
   reveal alwaysSnapshotCadence();
   reveal alwaysAnAnnouncedReplyEndsAnswered();
   reveal isOpen();
+  reveal isPreview();
+  reveal settlementQueued();
+  reveal typed0_agent__conversation__replyStream();
   reveal isFinishing();
   reveal isSent();
   if roleFor(verdict).Streams? {
@@ -864,11 +868,11 @@ lemma appendText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
     var nextText := s.text + units;
     var nextHeld := s.held || provisional;
     var result := appendText(s, units, provisional);
-    assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal isOpen(); }
+    assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal typed0_agent__conversation__replyStream(); reveal isOpen(); }
     assert result == writeText(nextText, nextHeld, s.phase, s) by { reveal appendText(); }
     ReplyStreamTextUpdate(s, nextText, nextHeld, s.phase);
-    ReplyStreamWriteKeepsText(false, s.(text := nextText, held := nextHeld));
-    assert result.state.text == nextText by { reveal appendText(); }
+    ReplyStreamWriteKeepsText(false, s.(text := nextText, held := nextHeld, phase := s.phase));
+    assert result.state.text == nextText by { reveal writeText(); }
     assert |result.state.text| >= |s.text|;
     reveal stepOneFrameInFlight();
     reveal stepOnlyARestartShortensTheText();
@@ -907,7 +911,7 @@ lemma replaceText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
       assert result == StreamStep(s, []) by { reveal replaceText(); }
       ReplyStreamNoChange(s, result, "replaceText");
     } else {
-      assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal isOpen(); }
+      assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal typed0_agent__conversation__replyStream(); reveal isOpen(); }
       assert result == writeText(units, provisional, s.phase, s) by { reveal replaceText(); }
       ReplyStreamTextUpdate(s, units, provisional, s.phase);
       ReplyStreamWriteKeepsText(false, s.(text := units, held := provisional));
@@ -1280,6 +1284,7 @@ lemma {:induction false} ReplyStreamFlushedTextShape(s: ReplyStream, base: Reply
   reveal canRestartText();
   reveal isPreview();
   reveal settlementQueued();
+  reveal typed0_agent__conversation__replyStream();
   assert base.ack == s.ack;
   assert inv(base) && canRestartText(base);
 
