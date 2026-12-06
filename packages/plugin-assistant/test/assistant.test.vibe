@@ -1479,7 +1479,7 @@ it.effect('The daily dossier fires once per owner day, only after the owner\'s o
   }
 })
 
-it.effect('The daily dossier counts the previous fire on the destination clock (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up"; spec/assistant/scheduledDossiers.md, "A move of the owner\'s clock renumbers the stored times onto the new clock")', effect () => {
+it.effect(`The daily dossier counts the previous fire on the destination clock (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up"; spec/assistant/scheduledDossiers.md, "A move of the owner's clock renumbers the stored times onto the new clock")`, effect () => {
   const seen = ports(Date.UTC(2026, 10, 22, 0, 0))
   seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
   provide portsLayer(seen) {
