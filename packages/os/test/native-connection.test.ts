@@ -4,6 +4,10 @@ import { NativeConnection } from "../browser/src/native-connection.mjs";
 import { encodeNativeMessage } from "../browser/src/native-wire.mjs";
 import { BridgeError } from "../browser/src/protocol.mjs";
 
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+}
+
 function makeConnectionHarness() {
   const alarmListeners = new Set<(alarm: { name: string }) => void>();
   const messageListeners: Array<(frame: unknown) => void> = [];
@@ -31,8 +35,8 @@ function makeConnectionHarness() {
 
   const browser = {
     alarms: {
-      get: async () => ({ periodInMinutes: 0.5 }),
-      create: async () => {},
+      get: () => Promise.resolve({ periodInMinutes: 0.5 }),
+      create: () => Promise.resolve(),
       onAlarm: {
         addListener: (fn: (alarm: { name: string }) => void) => {
           alarmListeners.add(fn);
@@ -50,7 +54,7 @@ function makeConnectionHarness() {
   const connection = new NativeConnection({
     browser,
     nativeHost: "ai.elizaos.host",
-    hello: async () => ({ type: "hello", profileId: "prof-1" }),
+    hello: () => Promise.resolve({ type: "hello", profileId: "prof-1" }),
     onCommand: (message: unknown) => {
       commands.push(message);
     },
@@ -89,7 +93,7 @@ describe('native connection frame validation and lifecycle guards (spec/os/brows
     expect(harness.connection.current?.ready).toBe(true);
 
     harness.emitFrame(null);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect(harness.connection.current).toBeNull();
     expect(harness.getDisconnected()).toBe(1);
     expect(harness.diagnostics.at(-1)).toBeInstanceOf(BridgeError);
@@ -106,7 +110,7 @@ describe('native connection frame validation and lifecycle guards (spec/os/brows
     });
 
     harness.emitFrame([1, 2, 3]);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect(harness.commands).toEqual([]);
     expect(harness.connection.current).toBeNull();
     expect(harness.diagnostics.at(-1)).toBeInstanceOf(BridgeError);
@@ -147,7 +151,7 @@ describe('native connection frame validation and lifecycle guards (spec/os/brows
     expect(frames.length).toBeGreaterThan(1);
 
     for (const frame of frames) harness.emitFrame(frame);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
 
     expect(harness.getDisconnected()).toBe(0);
     expect(harness.connection.current?.ready).toBe(true);
@@ -171,7 +175,7 @@ describe('native connection frame validation and lifecycle guards (spec/os/brows
       count: 1,
       data: btoa("null"),
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
 
     expect(harness.commands).toEqual([]);
     expect(harness.connection.current).toBeNull();

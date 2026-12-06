@@ -4,16 +4,17 @@ import { BridgeError } from "../browser/src/protocol.mjs";
 import { createTaskBindings } from "../browser/src/task-bindings.mjs";
 
 function makeBindings(urlRef: { current: string | undefined }, clock: { now: number }) {
-  const bindings = new Map();
-  const storage = new Map();
+  const bindings = new Map<string, unknown>();
+  const storage = new Map<string, unknown>();
   return createTaskBindings({
     bindings,
-    read: async (key) => storage.get(key),
-    write: async (key, value) => {
+    read: (key) => Promise.resolve(storage.get(key)),
+    write: (key, value) => {
       storage.set(key, value);
+      return Promise.resolve();
     },
-    clearGuidance: async () => {},
-    getUrl: async () => urlRef.current,
+    clearGuidance: () => Promise.resolve(),
+    getUrl: () => Promise.resolve(urlRef.current),
     validTabId: (value) => typeof value === "string" && /^\d+$/.test(value),
     now: () => clock.now,
   });

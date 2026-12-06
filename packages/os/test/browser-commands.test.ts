@@ -18,7 +18,7 @@ describe('browser command policy and effect-receipt handling (spec/os/browser/ch
   it("blocks loading browser-internal tabs with POLICY_BLOCKED instead of UNAVAILABLE page-loading", async () => {
     const api = {
       tabs: {
-        get: async () => ({ id: 4, url: "chrome://settings", status: "loading" }),
+        get: () => Promise.resolve({ id: 4, url: "chrome://settings", status: "loading" }),
       },
     };
     await expectBridgeError(
@@ -30,15 +30,16 @@ describe('browser command policy and effect-receipt handling (spec/os/browser/ch
   it("rejects opaque http:/https: URLs without // in list and tab control commands", async () => {
     const api = {
       tabs: {
-        query: async () => [
-          { id: 1, url: "https://example.com/", title: "Valid", active: true, windowId: 1 },
-          { id: 2, url: "https:opaque-not-web", title: "Opaque", active: false, windowId: 1 },
-        ],
-        get: async () => ({ id: 2, url: "https:opaque-not-web", status: "complete" }),
+        query: () =>
+          Promise.resolve([
+            { id: 1, url: "https://example.com/", title: "Valid", active: true, windowId: 1 },
+            { id: 2, url: "https:opaque-not-web", title: "Opaque", active: false, windowId: 1 },
+          ]),
+        get: () => Promise.resolve({ id: 2, url: "https:opaque-not-web", status: "complete" }),
       },
     };
     const listed = await executeCommand(api, { subaction: "list" });
-    expect(listed.tabs.map((tab: { id: string }) => tab.id)).toEqual(["1"]);
+    expect(listed.tabs.map((tab) => tab.id)).toEqual(["1"]);
     await expectBridgeError(
       executeCommand(api, { subaction: "reload", id: "2" }),
       "POLICY_BLOCKED",
@@ -48,10 +49,10 @@ describe('browser command policy and effect-receipt handling (spec/os/browser/ch
   it("classifies missing executeScript array results as BridgeError UNCERTAIN_OUTCOME instead of raw TypeError", async () => {
     const api = {
       tabs: {
-        get: async () => ({ id: 4, url: "https://example.com/form", status: "complete" }),
+        get: () => Promise.resolve({ id: 4, url: "https://example.com/form", status: "complete" }),
       },
       scripting: {
-        executeScript: async () => undefined,
+        executeScript: () => Promise.resolve(undefined),
       },
     };
     await expectBridgeError(
@@ -67,15 +68,16 @@ describe('browser command policy and effect-receipt handling (spec/os/browser/ch
   it("classifies missing snapshot executeScript array results as BridgeError INCOMPLETE_SNAPSHOT instead of raw TypeError", async () => {
     const api = {
       tabs: {
-        get: async () => ({ id: 4, url: "https://example.com/form", status: "complete" }),
+        get: () => Promise.resolve({ id: 4, url: "https://example.com/form", status: "complete" }),
       },
       webNavigation: {
-        getAllFrames: async () => [
-          { frameId: 0, documentId: "doc-1", documentLifecycle: "active", errorOccurred: false },
-        ],
+        getAllFrames: () =>
+          Promise.resolve([
+            { frameId: 0, documentId: "doc-1", documentLifecycle: "active", errorOccurred: false },
+          ]),
       },
       scripting: {
-        executeScript: async () => undefined,
+        executeScript: () => Promise.resolve(undefined),
       },
     };
     await expectBridgeError(

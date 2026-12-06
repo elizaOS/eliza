@@ -361,13 +361,10 @@ it.effect("Validate ZIP EOCD comment length, CRC32, and inflate bounds when extr
     const elf = try files.readFile(path.join(fixtures, "node-arm64-v8a.so"))
 
     const baseZip = runtimeZip(elf, NOTICE_TEXT)
-    // 1. Valid ZIP whose 26-byte trailing comment starts with the EOCD signature bytes PK\x05\x06
     const commentWithEocdSig = new Uint8Array(26)
     commentWithEocdSig.set([0x50, 0x4b, 0x05, 0x06], 0)
     const commentedZip = zipWithComment(baseZip, commentWithEocdSig)
-    // 2. Stored ZIP whose LICENSE central directory CRC32 is corrupted
     const badCrcZip = corruptEntryCrc(baseZip, "LICENSE")
-    // 3. Deflated ZIP whose LICENSE expands past its declared uncompressed size
     const noticeBytes = new TextEncoder().encode(NOTICE_TEXT)
     const bombZip = deflatedZipWithDeclaredSize({
       "manifest.json": { data: new TextEncoder().encode("{}") },

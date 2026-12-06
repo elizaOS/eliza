@@ -399,7 +399,6 @@ it.effect("Reject truncated ZIP64 extra fields and unverified local UNSET32 size
       assert.strictEqual(tag, "ArchiveInvalid", `${file} must be rejected`)
     }
 
-    // 1. Truncated ZIP64 extra subfield (declares 4 bytes, followed by another extra block carrying bytes that read as 3)
     const truncatedZip64 = new Uint8Array(12)
     const tv = new DataView(truncatedZip64.buffer)
     tv.setUint16(0, 0x0001, true)
@@ -409,17 +408,14 @@ it.effect("Reject truncated ZIP64 extra fields and unverified local UNSET32 size
     tv.setUint16(10, 0x0000, true)
     try expectInvalid("truncated-zip64.apk", makeZip({ centralSize: 0xffffffff, centralExtra: truncatedZip64 }))
 
-    // 2. Local header sets UNSET32 (0xffffffff) without any local ZIP64 extra field
     try expectInvalid("local-unset-no-extra.apk", makeZip({ localSize: 0xffffffff }))
 
-    // 3. Local header sets UNSET32 with a mismatched local ZIP64 extra field
     try expectInvalid("local-unset-mismatch.apk", makeZip({
       localSize: 0xffffffff,
       localCompressed: 0xffffffff,
       localExtra: zip64Extra([999n, 3n]),
     }))
 
-    // 4. Valid ZIP64 entry with matching central and local ZIP64 extra fields succeeds
     const validPath = path.join(root, "valid-zip64.apk")
     try files.writeFile(validPath, makeZip({
       localSize: 0xffffffff,

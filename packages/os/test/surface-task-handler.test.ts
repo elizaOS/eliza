@@ -30,10 +30,10 @@ describe('surface-task-handler URL parsing and vanished page guards (spec/os/bro
   it("returns null from current-page when the selected page URL is empty or invalid instead of throwing TypeError", async () => {
     let selectedUrl: string | undefined = "";
     const handler = createSurfaceTaskHandler({
-      getPage: async () => ({ id: "page-1", url: selectedUrl as string, title: "Loading", isCurrent: () => true }),
-      listPages: async () => [],
-      control: async () => ({}),
-      cleanup: async () => ({ visible: false }),
+      getPage: () => Promise.resolve({ id: "page-1", url: selectedUrl as string, title: "Loading", isCurrent: () => true }),
+      listPages: () => Promise.resolve([]),
+      control: () => Promise.resolve({}),
+      cleanup: () => Promise.resolve({ visible: false }),
       isCurrent: () => true,
     });
     try {
@@ -50,20 +50,21 @@ describe('surface-task-handler URL parsing and vanished page guards (spec/os/bro
   it("throws BridgeError(INCOMPLETE_SNAPSHOT) instead of raw TypeError when snapshot reply URL is missing or invalid", async () => {
     const page = { id: "page-1", url: "https://shop.example/checkout", title: "Checkout", isCurrent: () => true };
     const handler = createSurfaceTaskHandler({
-      getPage: async () => page,
-      listPages: async () => [{ id: "page-1" }],
-      control: async () => ({
-        frameScope: "main",
-        documentId: "doc-1",
-        result: {
-          complete: true,
-          snapshotId: "00000000-0000-4000-8000-000000000001",
-          url: "invalid-snapshot-url",
-          elements: [],
-          blockers: [],
-        },
-      }),
-      cleanup: async () => ({ visible: false }),
+      getPage: () => Promise.resolve(page),
+      listPages: () => Promise.resolve([{ id: "page-1" }]),
+      control: () =>
+        Promise.resolve({
+          frameScope: "main",
+          documentId: "doc-1",
+          result: {
+            complete: true,
+            snapshotId: "00000000-0000-4000-8000-000000000001",
+            url: "invalid-snapshot-url",
+            elements: [],
+            blockers: [],
+          },
+        }),
+      cleanup: () => Promise.resolve({ visible: false }),
       isCurrent: () => true,
     });
     try {
@@ -88,23 +89,24 @@ describe('surface-task-handler URL parsing and vanished page guards (spec/os/bro
     let getCount = 0;
     const page = { id: "page-1", url: "https://shop.example/checkout", title: "Checkout", isCurrent: () => true };
     const handler = createSurfaceTaskHandler({
-      getPage: async () => {
+      getPage: () => {
         getCount += 1;
-        return getCount <= 3 ? page : undefined;
+        return Promise.resolve(getCount <= 3 ? page : undefined);
       },
-      listPages: async () => [{ id: "page-1" }],
-      control: async () => ({
-        frameScope: "main",
-        documentId: "doc-1",
-        result: {
-          complete: true,
-          snapshotId: "00000000-0000-4000-8000-000000000001",
-          url: "https://shop.example/checkout",
-          elements: [],
-          blockers: [],
-        },
-      }),
-      cleanup: async () => ({ visible: false }),
+      listPages: () => Promise.resolve([{ id: "page-1" }]),
+      control: () =>
+        Promise.resolve({
+          frameScope: "main",
+          documentId: "doc-1",
+          result: {
+            complete: true,
+            snapshotId: "00000000-0000-4000-8000-000000000001",
+            url: "https://shop.example/checkout",
+            elements: [],
+            blockers: [],
+          },
+        }),
+      cleanup: () => Promise.resolve({ visible: false }),
       isCurrent: () => true,
     });
     try {

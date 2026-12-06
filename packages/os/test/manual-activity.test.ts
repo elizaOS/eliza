@@ -53,9 +53,9 @@ function setupPageHarness(
   };
 
   const cleanup = () => {
-    const active = (globalThis as Record<string, { abort?: () => void }>)[
-      ACTIVITY_KEY
-    ];
+    const active = (globalThis as Record<string, unknown>)[ACTIVITY_KEY] as
+      | { abort?: () => void }
+      | undefined;
     active?.abort?.();
     delete (globalThis as Record<string, unknown>)[ACTIVITY_KEY];
     (globalThis as Record<string, unknown>).document = prevDocument;
@@ -69,6 +69,10 @@ function setupPageHarness(
   return { triggerTrustedSubmit, cleanup };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+}
+
 describe('manual activity listener reinstall tracking (spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity")', () => {
   let cleanup: (() => void) | null = null;
 
@@ -78,30 +82,22 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
   });
 
   it("clears confirmed submits from the active controller when reinstalled while sendMessage is in flight", async () => {
-    let resolveSend: ((reply: unknown) => void) | null = null;
-    const harness = setupPageHarness(
-      () =>
-        new Promise((resolve) => {
-          resolveSend = resolve;
-        }),
-    );
+    const pendingSend = Promise.withResolvers<unknown>();
+    const harness = setupPageHarness(() => pendingSend.promise);
     cleanup = harness.cleanup;
 
     const expiresAt = Date.now() + 60_000;
     installManualActivity("rev-1", expiresAt);
     harness.triggerTrustedSubmit();
 
-    // Snapshot / rebind reinstalls the listener while the submit IPC reply is still in flight.
     const duringFlight = installManualActivity("rev-2", expiresAt);
     expect(duringFlight.unconfirmed).toHaveLength(1);
     expect(duringFlight.refused).toEqual([]);
     expect(duringFlight.captureGap).toBe(false);
 
-    // Worker confirms recording the submit.
-    resolveSend?.({ recorded: true });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    pendingSend.resolve({ recorded: true });
+    await flushMicrotasks();
 
-    // Next snapshot must see the event cleared from unconfirmed and not refused.
     const afterConfirm = installManualActivity("rev-3", expiresAt);
     expect(afterConfirm.unconfirmed).toEqual([]);
     expect(afterConfirm.refused).toEqual([]);
@@ -109,13 +105,8 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
   });
 
   it("records refused submits on the active controller when reinstalled while sendMessage is in flight", async () => {
-    let resolveSend: ((reply: unknown) => void) | null = null;
-    const harness = setupPageHarness(
-      () =>
-        new Promise((resolve) => {
-          resolveSend = resolve;
-        }),
-    );
+    const pendingSend = Promise.withResolvers<unknown>();
+    const harness = setupPageHarness(() => pendingSend.promise);
     cleanup = harness.cleanup;
 
     const expiresAt = Date.now() + 60_000;
@@ -126,9 +117,8 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
     expect(duringFlight.unconfirmed).toHaveLength(1);
     const [eventId] = duringFlight.unconfirmed;
 
-    // Worker refuses the submit after reinstall replaced the controller.
-    resolveSend?.({ recorded: false });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    pendingSend.resolve({ recorded: false });
+    await flushMicrotasks();
 
     const afterRefusal = installManualActivity("rev-3", expiresAt);
     expect(afterRefusal.unconfirmed).toEqual([]);

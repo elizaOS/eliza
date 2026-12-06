@@ -13,34 +13,37 @@ function makeHandlerHarness(options: {
     runtime: { id: "a".repeat(32) },
     storage: {
       local: {
-        get: async (key: string) => ({ [key]: storage.get(key) }),
-        set: async (entries: Record<string, unknown>) => {
+        get: (key: string) => Promise.resolve({ [key]: storage.get(key) }),
+        set: (entries: Record<string, unknown>) => {
           for (const [k, v] of Object.entries(entries)) storage.set(k, v);
+          return Promise.resolve();
         },
       },
     },
     tabs: {
-      get: async (id: number) => ({
-        id,
-        url: "https://example.com/checkout",
-        status: "complete",
-      }),
+      get: (id: number) =>
+        Promise.resolve({
+          id,
+          url: "https://example.com/checkout",
+          status: "complete",
+        }),
     },
     webNavigation: {
-      getAllFrames: async () => [
-        {
-          frameId: 0,
-          documentId: "doc-1",
-          documentLifecycle: "active",
-          errorOccurred: false,
-        },
-      ],
+      getAllFrames: () =>
+        Promise.resolve([
+          {
+            frameId: 0,
+            documentId: "doc-1",
+            documentLifecycle: "active",
+            errorOccurred: false,
+          },
+        ]),
     },
     scripting: {
-      executeScript: async (call: { func: { name?: string } }) => {
+      executeScript: (call: { func: { name?: string } }) => {
         scriptCalls++;
         if (call.func?.name === "pageCommand") {
-          return [
+          return Promise.resolve([
             {
               frameId: 0,
               documentId: "doc-1",
@@ -50,20 +53,21 @@ function makeHandlerHarness(options: {
                 blockers: [],
               },
             },
-          ];
+          ]);
         }
         if (call.func?.name === "installManualActivity") {
-          return options.manualActivityResult;
+          return Promise.resolve(options.manualActivityResult);
         }
-        return [{ frameId: 0, documentId: "doc-1", result: { visible: false } }];
+        return Promise.resolve([{ frameId: 0, documentId: "doc-1", result: { visible: false } }]);
       },
     },
   };
 
   const handler = createCommandHandler(browser);
   const sender = {
-    send: async (message: unknown) => {
+    send: (message: unknown) => {
       sent.push(message);
+      return Promise.resolve();
     },
   };
 

@@ -23,12 +23,12 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
   });
 
   it("validates mirror fallback payloads with parseThreatDomains instead of returning malformed lists", async () => {
-    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+    const fetchImpl = ((input: Parameters<typeof fetch>[0]) => {
       const target = urlOf(input);
-      if (target === PHISHING_FEED) return new Response("unavailable", { status: 503 });
-      if (target === PHISHING_COMMIT_FEED) return new Response(atomFeed, { status: 200 });
-      if (target === mirrorUrl) return new Response("only-one.example.test\nnot valid host\n", { status: 200 });
-      return new Response("not found", { status: 404 });
+      if (target === PHISHING_FEED) return Promise.resolve(new Response("unavailable", { status: 503 }));
+      if (target === PHISHING_COMMIT_FEED) return Promise.resolve(new Response(atomFeed, { status: 200 }));
+      if (target === mirrorUrl) return Promise.resolve(new Response("only-one.example.test\nnot valid host\n", { status: 200 }));
+      return Promise.resolve(new Response("not found", { status: 404 }));
     }) as typeof fetch;
 
     await expect(
@@ -38,9 +38,9 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
 
   it("returns admitted domains for the primary feed source", async () => {
     const validList = Array.from({ length: 12 }, (_, index) => `primary-${index}.example.test`).join("\n");
-    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
-      if (urlOf(input) === PHISHING_FEED) return new Response(validList, { status: 200 });
-      return new Response("not found", { status: 404 });
+    const fetchImpl = ((input: Parameters<typeof fetch>[0]) => {
+      if (urlOf(input) === PHISHING_FEED) return Promise.resolve(new Response(validList, { status: 200 }));
+      return Promise.resolve(new Response("not found", { status: 404 }));
     }) as typeof fetch;
 
     const downloaded = await downloadThreatFeed(phishingFeed, {
@@ -57,12 +57,12 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
 
   it("accepts a well-formed mirror fallback list meeting minEntries and returns admitted domains", async () => {
     const validList = Array.from({ length: 12 }, (_, index) => `phish-${index}.example.test`).join("\n");
-    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+    const fetchImpl = ((input: Parameters<typeof fetch>[0]) => {
       const target = urlOf(input);
-      if (target === PHISHING_FEED) return new Response("unavailable", { status: 503 });
-      if (target === PHISHING_COMMIT_FEED) return new Response(atomFeed, { status: 200 });
-      if (target === mirrorUrl) return new Response(validList, { status: 200 });
-      return new Response("not found", { status: 404 });
+      if (target === PHISHING_FEED) return Promise.resolve(new Response("unavailable", { status: 503 }));
+      if (target === PHISHING_COMMIT_FEED) return Promise.resolve(new Response(atomFeed, { status: 200 }));
+      if (target === mirrorUrl) return Promise.resolve(new Response(validList, { status: 200 }));
+      return Promise.resolve(new Response("not found", { status: 404 }));
     }) as typeof fetch;
 
     const downloaded = await downloadThreatFeed(phishingFeed, {

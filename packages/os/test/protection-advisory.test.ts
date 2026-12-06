@@ -8,6 +8,10 @@ type MessageListener = (
   respond: (reply: unknown) => void,
 ) => unknown;
 
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 16; i++) await Promise.resolve();
+}
+
 function makeAdvisoryHarness(options: {
   tabs?: Array<{ id: number; url: string }>;
   onExecuteScript?: (call: {
@@ -35,24 +39,24 @@ function makeAdvisoryHarness(options: {
     },
     storage: {
       local: {
-        get: async () => ({ protection: { status: "unavailable" } }),
+        get: () => Promise.resolve({ protection: { status: "unavailable" } }),
       },
     },
     tabs: {
-      query: async () => tabs,
-      get: async (id: number) => tabs.find((tab) => tab.id === id),
+      query: () => Promise.resolve(tabs),
+      get: (id: number) => Promise.resolve(tabs.find((tab) => tab.id === id)),
       onRemoved: { addListener: () => {} },
     },
     webNavigation: {
-      getFrame: async ({ tabId }: { tabId: number }) => {
+      getFrame: ({ tabId }: { tabId: number }) => {
         const tab = tabs.find((item) => item.id === tabId);
-        return tab ? { documentId: `doc-${tabId}`, url: tab.url } : null;
+        return Promise.resolve(tab ? { documentId: `doc-${tabId}`, url: tab.url } : null);
       },
       onCommitted: { addListener: () => {} },
       onHistoryStateUpdated: { addListener: () => {} },
     },
     scripting: {
-      executeScript: async (call: {
+      executeScript: (call: {
         target: { tabId: number; documentIds: string[] };
         args: [unknown];
       }) => {
@@ -60,7 +64,7 @@ function makeAdvisoryHarness(options: {
         list.push(call.args[0]);
         drawnByTab.set(call.target.tabId, list);
         if (options.onExecuteScript) return options.onExecuteScript(call);
-        return [{ frameId: 0, documentId: call.target.documentIds[0] }];
+        return Promise.resolve([{ frameId: 0, documentId: call.target.documentIds[0] }]);
       },
     },
   };
@@ -82,12 +86,12 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
   it("rolls back acknowledgement and avoids updating other tabs when re-rendering the originating tab fails", async () => {
     let failNextTab1 = false;
     const harness = makeAdvisoryHarness({
-      onExecuteScript: async (call) => {
+      onExecuteScript: (call) => {
         if (call.target.tabId === 1 && failNextTab1) {
           failNextTab1 = false;
-          throw new Error("tab script injection failed");
+          return Promise.reject(new Error("tab script injection failed"));
         }
-        return [{ frameId: 0, documentId: call.target.documentIds[0] }];
+        return Promise.resolve([{ frameId: 0, documentId: call.target.documentIds[0] }]);
       },
     });
     await harness.advisory.setOwner("acct-1");
@@ -118,12 +122,12 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     let returnUndefined = false;
     const harness = makeAdvisoryHarness({
       tabs: [{ id: 1, url: "https://shop.example.test/" }],
-      onExecuteScript: async (call) => {
+      onExecuteScript: (call) => {
         if (returnUndefined) {
           returnUndefined = false;
-          return undefined;
+          return Promise.resolve(undefined);
         }
-        return [{ frameId: 0, documentId: call.target.documentIds[0] }];
+        return Promise.resolve([{ frameId: 0, documentId: call.target.documentIds[0] }]);
       },
     });
     await harness.advisory.setOwner("acct-1");
@@ -148,16 +152,16 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
   });
 
   it("reports accepted: false when setOwner changes the owner while an acknowledgement render is in flight", async () => {
-    let releaseTab1: (() => void) | null = null;
+    const releaseTab1 = Promise.withResolvers<void>();
+    const tab1Held = Promise.withResolvers<void>();
     let holdNextTab1 = false;
     const harness = makeAdvisoryHarness({
       tabs: [{ id: 1, url: "https://shop.example.test/" }],
       onExecuteScript: async (call) => {
         if (holdNextTab1) {
           holdNextTab1 = false;
-          await new Promise<void>((resolve) => {
-            releaseTab1 = resolve;
-          });
+          tab1Held.resolve();
+          await releaseTab1.promise;
         }
         return [{ frameId: 0, documentId: call.target.documentIds[0] }];
       },
@@ -176,9 +180,9 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
         url: "https://shop.example.test/",
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tab1Held.promise;
     const switchPromise = harness.advisory.setOwner("acct-2");
-    releaseTab1?.();
+    releaseTab1.resolve();
     const [ackReply] = await Promise.all([ackPromise, switchPromise]);
     expect(ackReply).toEqual({ accepted: false });
     const latest = harness.drawnByTab.get(1)?.at(-1) as { marked: boolean };
@@ -188,12 +192,12 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
   it("commits valid acknowledgements to other tabs and rolls back failed undo renders", async () => {
     let failTab1 = false;
     const harness = makeAdvisoryHarness({
-      onExecuteScript: async (call) => {
+      onExecuteScript: (call) => {
         if (call.target.tabId === 1 && failTab1) {
           failTab1 = false;
-          throw new Error("undo render failed");
+          return Promise.reject(new Error("undo render failed"));
         }
-        return [{ frameId: 0, documentId: call.target.documentIds[0] }];
+        return Promise.resolve([{ frameId: 0, documentId: call.target.documentIds[0] }]);
       },
     });
     await harness.advisory.setOwner("acct-1");
@@ -210,7 +214,7 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
       },
     );
     expect(markReply).toEqual({ accepted: true });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect((harness.drawnByTab.get(2)?.at(-1) as { marked: boolean }).marked).toBe(true);
 
     const markedState = harness.drawnByTab.get(1)?.at(-1) as { nonce: string; marked: boolean };
@@ -232,15 +236,15 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
   });
 
   it("does not let a superseded slow tab rollback erase a concurrent same-origin acknowledgement from another tab", async () => {
-    let releaseTab1: (() => void) | null = null;
+    const releaseTab1 = Promise.withResolvers<void>();
+    const tab1Held = Promise.withResolvers<void>();
     let holdNextTab1 = false;
     const harness = makeAdvisoryHarness({
       onExecuteScript: async (call) => {
         if (call.target.tabId === 1 && holdNextTab1) {
           holdNextTab1 = false;
-          await new Promise<void>((resolve) => {
-            releaseTab1 = resolve;
-          });
+          tab1Held.resolve();
+          await releaseTab1.promise;
         }
         return [{ frameId: 0, documentId: call.target.documentIds[0] }];
       },
@@ -262,7 +266,7 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
         url: "https://shop.example.test/",
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tab1Held.promise;
 
     const tab2Reply = await harness.sendMessage(
       { type: "protection-acknowledge", nonce: tab2Initial.nonce, marked: true },
@@ -276,8 +280,8 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     );
     expect(tab2Reply).toEqual({ accepted: true });
 
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    releaseTab1?.();
+    await flushMicrotasks();
+    releaseTab1.resolve();
     const tab1Reply = await tab1AckPromise;
     expect(tab1Reply).toEqual({ accepted: false });
 

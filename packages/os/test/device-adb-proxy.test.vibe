@@ -60,8 +60,12 @@ module netHarness {
         const writeNext = () => {
           if (index >= chunks.length) return
           const chunk = chunks[index++]
-          if (chunk !== undefined) client.write(Buffer.from(chunk, "utf8"))
-          if (index < chunks.length) setTimeout(writeNext, 10)
+          if (chunk === undefined) return
+          client.write(Buffer.from(chunk, "utf8"), () => {
+            if (index < chunks.length && !client.destroyed && client.writable) {
+              void Promise.resolve().then(writeNext)
+            }
+          })
         }
         writeNext()
       })
