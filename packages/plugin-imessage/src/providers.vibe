@@ -1,0 +1,142 @@
+// spec/imessage/context.md, "Provider context caps recent chats and messages with unique non-empty identifiers"; spec/imessage/context.md, "The iMessage actions and providers are offered to the owner in messaging contexts"
+import {
+  defineProvider,
+  serviceOf,
+  truncateWellFormed,
+  type IAgentRuntime,
+  type Memory,
+  type Provider,
+  type ProviderResult,
+  type State,
+} from "@elizaos/core"
+import {
+  imessageCapabilities,
+  imessageContext,
+} from "../gen/imessage__context.effect.vibe"
+import {
+  MAX_ACTION_PAGE_LIMIT,
+  MAX_CONTEXT_CHATS,
+  MAX_CONTEXT_MESSAGES,
+  MAX_IMESSAGE_MESSAGE_LENGTH,
+  MAX_MESSAGE_PREVIEW_CHARS,
+  normalizeContactHandle,
+} from "./types.vibe"
+import { imessageServiceKey } from "./service.vibe"
+
+const STATIC_IMESSAGE_CAPABILITIES = {
+  channel: "imessage",
+  limits: {
+    maxActionPage: MAX_ACTION_PAGE_LIMIT,
+    maxContextChats: MAX_CONTEXT_CHATS,
+    maxContextMessages: MAX_CONTEXT_MESSAGES,
+    maxMessageChars: MAX_IMESSAGE_MESSAGE_LENGTH,
+    maxPreviewChars: MAX_MESSAGE_PREVIEW_CHARS,
+  },
+  ops: ["contacts", "list_chats", "list_messages", "search_messages", "send", "status"],
+  transports: ["native", "blooio"],
+} as const
+
+const STATIC_IMESSAGE_CAPABILITIES_TEXT = `\`\`\`json\n${JSON.stringify(STATIC_IMESSAGE_CAPABILITIES)}\n\`\`\``
+const STATIC_IMESSAGE_CAPABILITIES_DISCOVERY = `iMessage capabilities: transports=native|blooio, maxChars=${MAX_IMESSAGE_MESSAGE_LENGTH}, maxPage=${MAX_ACTION_PAGE_LIMIT}, maxContext=${MAX_CONTEXT_CHATS}c/${MAX_CONTEXT_MESSAGES}m`
+
+export const imessageCapabilitiesProvider: Provider = defineProvider(imessageCapabilities, {
+  description: "Static iMessage transport capabilities, chunk limits, and read/send bounds.",
+  descriptionCompressed: "Static iMessage transport capabilities and limits.",
+  cacheStable: true,
+  cacheScope: "agent",
+  get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, imessageServiceKey)
+    if (!service) return { text: "" }
+    return {
+      text: STATIC_IMESSAGE_CAPABILITIES_TEXT,
+      discoveryText: STATIC_IMESSAGE_CAPABILITIES_DISCOVERY,
+      referenceBodyDeferred: true,
+      data: { ...STATIC_IMESSAGE_CAPABILITIES },
+    }
+  },
+})
+
+export const imessageContextProvider: Provider = defineProvider(imessageContext, {
+  description: "Bounded live iMessage snapshot: connection readiness, top recent chats, recent message previews, and contact index size.",
+  descriptionCompressed: "Bounded live iMessage status, recent chats, and message previews.",
+  cacheStable: false,
+  cacheScope: "turn",
+  dynamic: true,
+  get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, imessageServiceKey)
+    if (!service) return { text: "" }
+    const status = service.getStatus()
+    const contacts = service.getContacts()
+    const chats = status.chatDbAvailable ? await service.getChats() : []
+    const seenChats = new Set<string>()
+    const boundedChats: Array<{
+      readonly chatId: string
+      readonly chatType: "direct" | "group"
+      readonly label: string
+    }> = []
+    for (const chat of chats) {
+      if (!chat.chatId || seenChats.has(chat.chatId)) continue
+      seenChats.add(chat.chatId)
+      const primary = chat.participants[0]?.handle ?? chat.chatId
+      const label = chat.displayName ?? contacts.get(normalizeContactHandle(primary))?.name ?? primary
+      boundedChats.push({ chatId: chat.chatId, chatType: chat.chatType, label })
+      if (boundedChats.length >= MAX_CONTEXT_CHATS) break
+    }
+    const recentRaw = status.chatDbAvailable ? await service.getRecentMessages(MAX_CONTEXT_MESSAGES * 2) : []
+    const seenMessages = new Set<string>()
+    const boundedMessages: Array<{
+      readonly id: string
+      readonly chatId: string
+      readonly from: string
+      readonly isFromMe: boolean
+      readonly text: string
+      readonly timestamp: number
+    }> = []
+    for (let i = recentRaw.length - 1; i >= 0; i -= 1) {
+      const msg = recentRaw[i]
+      if (!msg.id || seenMessages.has(msg.id)) continue
+      seenMessages.add(msg.id)
+      const from = msg.isFromMe
+        ? "me"
+        : contacts.get(normalizeContactHandle(msg.handle))?.name ?? msg.handle
+      const snippet = msg.text.length > MAX_MESSAGE_PREVIEW_CHARS
+        ? `${truncateWellFormed(msg.text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
+        : msg.text
+      boundedMessages.push({
+        id: msg.id,
+        chatId: msg.chatId,
+        from,
+        isFromMe: msg.isFromMe,
+        text: snippet,
+        timestamp: msg.timestamp,
+      })
+      if (boundedMessages.length >= MAX_CONTEXT_MESSAGES) break
+    }
+    boundedMessages.reverse()
+    const compact = {
+      connected: status.connected,
+      contactsCount: contacts.size,
+      recentChats: boundedChats,
+      recentMessages: boundedMessages,
+      sendOnly: status.sendOnly,
+      transport: status.transport,
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(compact)}\n\`\`\``,
+      discoveryText: `iMessage(${status.transport}, connected=${status.connected}): ${boundedChats.length} chats, ${boundedMessages.length} recent msgs, ${contacts.size} contacts`,
+      referenceBodyDeferred: true,
+      values: {
+        imessageConnected: status.connected,
+        imessageTransport: status.transport,
+        imessageChatCount: boundedChats.length,
+        imessageContactsCount: contacts.size,
+      },
+      data: compact,
+    }
+  },
+})
+
+export const imessageProviders: readonly Provider[] = [
+  imessageCapabilitiesProvider,
+  imessageContextProvider,
+]

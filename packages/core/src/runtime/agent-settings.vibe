@@ -1,5 +1,6 @@
 // spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/secretProfile.md, "The first query initializes the canonical signature and later changes advance it"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"
 import { Foreign, foreignSync } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { declassifyProfileRevision, Machine, machine, type Event as SecretProfileEvent, type Rejected as SecretProfileRejected, type SecretProfile } from "../../gen/core__secretProfile.effect.vibe"
 import type { ElizaError } from "../errors.vibe"
 import { own, type Owned } from "../owned.vibe"
@@ -325,11 +326,17 @@ export effect function isPiiSwapEnabled(): boolean!SettingsFailure!RuntimeKernel
   return try swapEnabled(PII_SWAP_ENABLED_SETTING)
 }
 
+const piiRecognizerServiceKey = serviceContractKey(
+  PII_ENTITY_RECOGNIZER_SERVICE,
+  (found): found is Service & Partial<PiiEntityRecognizerService> =>
+    typeof found === "object" && found !== null,
+)
+
 export effect function createPiiSwapSession(conversation?: string): PseudonymSession!SettingsFailure!RuntimeKernel {
   const { runtime } = try Host
   const stableKey = try swapStableKey(conversation)
   const recognizers: PiiEntityRecognizer[] = [new RegexEntityRecognizer()]
-  const nerService = try foreignSync(() => runtime.getService<Service & Partial<PiiEntityRecognizerService>>(PII_ENTITY_RECOGNIZER_SERVICE))
+  const nerService = try foreignSync(() => serviceOf(runtime, piiRecognizerServiceKey))
   const nerRecognizer = try foreignSync(() => nerService?.getRecognizer?.() ?? null)
   if (nerRecognizer) recognizers.push(nerRecognizer)
   const name = runtime.character.name

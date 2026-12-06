@@ -1,7 +1,9 @@
-// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"; spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20"
 import { nativeReply } from "@elizaos/os-bridges"
 import {
   Machine,
+  NotAnEvent,
+  Rejected,
   geofenceBudgetCount,
   machine,
   maxGeofenceRegions,
@@ -23,6 +25,8 @@ import { native } from capacitor
 export const PhotoGraph = native
 
 export error PhotoGraphRefused { reason: string }
+
+export const photoGraphMachine = machine
 
 schema PhotoGraphRecordSchema {
   readonly id: string
@@ -66,6 +70,8 @@ schema PhotoGraphAskReplySchema {
 
 schema PhotoGraphOkReplySchema {
   readonly ok: boolean
+  readonly maxRegions?: number
+  readonly regionIds?: readonly string[]
 }
 
 schema PhotoGraphDemoReplySchema {
@@ -101,6 +107,53 @@ export function selectGeofenceCandidates<
   }
   const budget = geofenceBudgetCount(eligible.length, configuredCap)
   return eligible.slice(0, budget)
+}
+
+export effect function currentPhotoGraphIndex() {
+  const index = try Machine
+  return try index.get()
+}
+
+export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
+  const index = try Machine
+  return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
+    throw new PhotoGraphRefused({
+      reason: access === "PhotosDenied"
+        ? "Photos access is denied; cannot index asset."
+        : `Asset "${assetId}" is invalid or already indexed.`,
+    })
+  }
+}
+
+export effect function armPhotoGraphRegion(regionId: string) {
+  const index = try Machine
+  return index.send({ type: "armGeofence", regionId }) catch effect () => {
+    throw new PhotoGraphRefused({
+      reason: `Cannot arm geofence region "${regionId}".`,
+    })
+  }
+}
+
+export effect function disarmPhotoGraphRegion(regionId: string) {
+  const index = try Machine
+  return index.send({ type: "disarmGeofence", regionId }) catch effect () => {
+    throw new PhotoGraphRefused({
+      reason: `Cannot disarm geofence region "${regionId}".`,
+    })
+  }
+}
+
+export effect function receivePhotoGraphEvent(input: unknown) {
+  const index = try Machine
+  return index.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new PhotoGraphRefused({ reason: "Malformed Photo Graph event." })
+    }
+    if (error instanceof Rejected) {
+      throw new PhotoGraphRefused({ reason: `Photo Graph rejected ${error.event.type}.` })
+    }
+    throw new PhotoGraphRefused({ reason: "Photo Graph event refused." })
+  }
 }
 
 export effect function scanDeviceScreenshots(
@@ -144,23 +197,35 @@ export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPl
   }))
 }
 
-export effect function armPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
+export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
   const saved = try listSavedPlaces(port)
   const selected = selectGeofenceCandidates(saved.places, configuredCap)
   const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
-  provide machine() {
-    const gate = try Machine
-    let armed = 0
-    for (const place of selected) {
-      if (!mayRegisterGeofence(armed, effectiveCap)) break
-      gate.send({ type: "armGeofence", regionId: place.id }) catch effect () => {
-        throw new PhotoGraphRefused({ reason: `Geofence limit exceeded while arming "${place.id}".` })
-      }
-      armed += 1
+  const targetIds = new Set(selected.map((place) => place.id))
+  const current = try currentPhotoGraphIndex()
+  for (const existingId of current.monitoredRegions) {
+    if (!targetIds.has(existingId)) {
+      try disarmPhotoGraphRegion(existingId)
     }
   }
-  const reply = try nativeReply("ElizaPhotoGraph", "armGeofences", PhotoGraphOkReplySchema, () => port.armGeofences())
-  return { ok: reply.ok, monitoredCount: selected.length }
+  const afterDisarm = try currentPhotoGraphIndex()
+  let armed = afterDisarm.monitoredRegions.length
+  const regionIds: string[] = []
+  for (const place of selected) {
+    if (afterDisarm.monitoredRegions.includes(place.id)) {
+      regionIds.push(place.id)
+      continue
+    }
+    if (!mayRegisterGeofence(armed, effectiveCap)) break
+    try armPhotoGraphRegion(place.id)
+    armed += 1
+    regionIds.push(place.id)
+  }
+  const reply = try nativeReply("ElizaPhotoGraph", "armGeofences", PhotoGraphOkReplySchema, () => port.armGeofences({
+    maxRegions: effectiveCap,
+    regionIds,
+  }))
+  return { ok: reply.ok, monitoredCount: regionIds.length, regionIds }
 }
 
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {

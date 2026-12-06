@@ -2,6 +2,7 @@ lemma StepArrivalFilter(before: Maps, via: string, after: Maps, out: seq<Effect>
   ensures stepArrivalAwayIsToldOnce(before, via, after, out) ==
     ((|ProofLib.Filter((e: Effect) => e.TellArrival?, out)| <= 1) && !((exists e :: e in out && !((if e.TellArrival? then ((((via == "locationFix") && before.trip.away) && after.trip.guidance.Arrived?) && (e.place == before.place)) else true)))))
 {
+  ProofLib.FilterSamePredicate((e: Effect) => (if e.TellArrival? then true else false), (e: Effect) => e.TellArrival?, out);
 }
 
 lemma RecentFilter(m: Maps)
@@ -1121,7 +1122,7 @@ lemma changeAccount_ensures(m: Maps, account: int)
   }
 }
 
-lemma ProposeRouteB0C0(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB0C0(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires origin.MyLocation?
   requires res == Stepped((chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0)).(trip := maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), link := maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder), quiet := false), (finderStops(m.link) + [StartLocation(maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder).session, true)]))
@@ -1155,7 +1156,7 @@ lemma ProposeRouteB0C0(m: Maps, place: int, origin: maps__screen__navigation_Ori
   ensures alwaysAQuestionIsAboutWhatIsShown(res.state)
 {}
 
-lemma ProposeRouteB0C1(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB0C1(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires origin.MyLocation?
   requires res == Stepped((chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0)).(trip := maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), link := maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder), quiet := false), (finderStops(m.link) + [StartLocation(maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder).session, true)]))
@@ -1187,7 +1188,7 @@ lemma ProposeRouteB0C1(m: Maps, place: int, origin: maps__screen__navigation_Ori
   ensures stepGuidanceStartsOnTheRouteShown(m, "proposeRoute", res.state)
 {}
 
-lemma ProposeRouteB0C2(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB0C2(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires origin.MyLocation?
   requires res == Stepped((chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0)).(trip := maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), link := maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder), quiet := false), (finderStops(m.link) + [StartLocation(maps__screen__connection_locate(maps__screen__connection_stopLocating(m.link), maps__screen__connection_Locator.Finder).session, true)]))
@@ -1224,7 +1225,7 @@ lemma ProposeRouteB0C2(m: Maps, place: int, origin: maps__screen__navigation_Ori
   NoArrival(m, "proposeRoute", res.state, res.out);
 }
 
-lemma ProposeRouteB1C0(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB1C0(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires !origin.MyLocation?
   requires res == Stepped(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), ([asked(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), place)] + finderStops(m.link)))
@@ -1258,7 +1259,7 @@ lemma ProposeRouteB1C0(m: Maps, place: int, origin: maps__screen__navigation_Ori
   ensures alwaysAQuestionIsAboutWhatIsShown(res.state)
 {}
 
-lemma ProposeRouteB1C1(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB1C1(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires !origin.MyLocation?
   requires res == Stepped(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), ([asked(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), place)] + finderStops(m.link)))
@@ -1290,7 +1291,7 @@ lemma ProposeRouteB1C1(m: Maps, place: int, origin: maps__screen__navigation_Ori
   ensures stepGuidanceStartsOnTheRouteShown(m, "proposeRoute", res.state)
 {}
 
-lemma ProposeRouteB1C2(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ProposeRouteB1C2(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canProposeRoute(m, place, origin, lat, lng, travel)
   requires !origin.MyLocation?
   requires res == Stepped(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), ([asked(chosen(place, m).(directions := true, sheet := Sheet.Half, trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), link := withoutFinder(m.link), renaming := false, quiet := false, notice := unnamed(chosen(place, m).notice), question := Question.StartTrip, review := voided(chosen(place, m).review), startLat := lat, startLng := lng, startPlace := 0), maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(chosen(place, m).trip, travel), origin), place)] + finderStops(m.link)))
@@ -1327,7 +1328,7 @@ lemma ProposeRouteB1C2(m: Maps, place: int, origin: maps__screen__navigation_Ori
   NoArrival(m, "proposeRoute", res.state, res.out);
 }
 
-lemma proposeRoute_ensures(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__screen__navigation_Travel)
+lemma proposeRoute_ensures(m: Maps, place: int, origin: maps__screen__navigation_Origin, lat: int, lng: int, travel: maps__navigation_Travel)
   ensures (inv(m) ==> canProposeRoute(m, place, origin, lat, lng, travel) ==> alwaysTheSheetFitsTheMode(proposeRoute(m, place, origin, lat, lng, travel).state))
   ensures (inv(m) ==> canProposeRoute(m, place, origin, lat, lng, travel) ==> alwaysDirectionsAreForThePlace(proposeRoute(m, place, origin, lat, lng, travel).state))
   ensures (inv(m) ==> canProposeRoute(m, place, origin, lat, lng, travel) ==> alwaysARouteBelongsToThePlace(proposeRoute(m, place, origin, lat, lng, travel).state))
@@ -2579,7 +2580,7 @@ lemma typingSettled_ensures(m: Maps, typed: int)
   }
 }
 
-lemma ChooseTravelB0C0(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB0C0(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_chooseTravel(m.trip, travel)), [])
@@ -2613,7 +2614,7 @@ lemma ChooseTravelB0C0(m: Maps, travel: maps__screen__navigation_Travel, res: St
   ensures alwaysAQuestionIsAboutWhatIsShown(res.state)
 {}
 
-lemma ChooseTravelB0C1(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB0C1(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_chooseTravel(m.trip, travel)), [])
@@ -2645,7 +2646,7 @@ lemma ChooseTravelB0C1(m: Maps, travel: maps__screen__navigation_Travel, res: St
   ensures stepGuidanceStartsOnTheRouteShown(m, "chooseTravel", res.state)
 {}
 
-lemma ChooseTravelB0C2(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB0C2(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_chooseTravel(m.trip, travel)), [])
@@ -2682,7 +2683,7 @@ lemma ChooseTravelB0C2(m: Maps, travel: maps__screen__navigation_Travel, res: St
   NoArrival(m, "chooseTravel", res.state, res.out);
 }
 
-lemma ChooseTravelB1C0(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB1C0(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires !maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin)), [asked(m, maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin), m.place)])
@@ -2716,7 +2717,7 @@ lemma ChooseTravelB1C0(m: Maps, travel: maps__screen__navigation_Travel, res: St
   ensures alwaysAQuestionIsAboutWhatIsShown(res.state)
 {}
 
-lemma ChooseTravelB1C1(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB1C1(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires !maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin)), [asked(m, maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin), m.place)])
@@ -2748,7 +2749,7 @@ lemma ChooseTravelB1C1(m: Maps, travel: maps__screen__navigation_Travel, res: St
   ensures stepGuidanceStartsOnTheRouteShown(m, "chooseTravel", res.state)
 {}
 
-lemma ChooseTravelB1C2(m: Maps, travel: maps__screen__navigation_Travel, res: Stepped)
+lemma ChooseTravelB1C2(m: Maps, travel: maps__navigation_Travel, res: Stepped)
   requires inv(m) && canChooseTravel(m, travel)
   requires !maps__screen__navigation_chooseTravel(m.trip, travel).origin.Unset?
   requires res == Stepped(m.(trip := maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin)), [asked(m, maps__screen__navigation_plan(maps__screen__navigation_chooseTravel(m.trip, travel), maps__screen__navigation_chooseTravel(m.trip, travel).origin), m.place)])
@@ -2785,7 +2786,7 @@ lemma ChooseTravelB1C2(m: Maps, travel: maps__screen__navigation_Travel, res: St
   NoArrival(m, "chooseTravel", res.state, res.out);
 }
 
-lemma chooseTravel_ensures(m: Maps, travel: maps__screen__navigation_Travel)
+lemma chooseTravel_ensures(m: Maps, travel: maps__navigation_Travel)
   ensures (inv(m) ==> canChooseTravel(m, travel) ==> alwaysTheSheetFitsTheMode(chooseTravel(m, travel).state))
   ensures (inv(m) ==> canChooseTravel(m, travel) ==> alwaysDirectionsAreForThePlace(chooseTravel(m, travel).state))
   ensures (inv(m) ==> canChooseTravel(m, travel) ==> alwaysARouteBelongsToThePlace(chooseTravel(m, travel).state))

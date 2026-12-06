@@ -22,7 +22,7 @@ import {
   type TextStreamResult,
   type ToolCall,
 } from "@elizaos/core"
-import { Cause, Exit, Queue, Schema, Stream } from "effect"
+import { Cause, Exit, ManagedRuntime, Queue, Schema, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import {
   Machine,
@@ -33,7 +33,9 @@ import {
   machine,
   type AnthropicAuth,
   type AnthropicFinish,
+  type AnthropicInput,
   type AnthropicOutputCap,
+  type AnthropicRun,
   instances as anthropicSettings,
 } from "../gen/anthropic.effect.vibe"
 import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
@@ -367,6 +369,56 @@ effect function decodeAnswerJson(response: Response): (typeof answerSchema.Type)
   }
 }
 
+export type AnthropicRunEvent =
+  | { readonly type: "beginAnthropic"; readonly auth: AnthropicAuth; readonly input: AnthropicInput; readonly capacity: number; readonly cap: AnthropicOutputCap }
+  | { readonly type: "finishAnthropic"; readonly reason: AnthropicFinish; readonly nativeShapeValid: boolean; readonly usageAvailable: boolean }
+  | { readonly type: "cancelAnthropic" }
+
+export interface AnthropicRunSession {
+  readonly dispatch: (event: AnthropicRunEvent) => Promise<"accepted" | "refused">
+  readonly observe: () => Promise<AnthropicRun>
+  readonly dispose: () => Promise<void>
+}
+
+effect function stepAnthropicRun(run: Machine.Shape, event: AnthropicRunEvent) {
+  if (event.type === "beginAnthropic") {
+    return try run.send({
+      type: "beginAnthropic",
+      auth: event.auth,
+      input: event.input,
+      capacity: event.capacity,
+      cap: event.cap,
+    })
+  }
+  if (event.type === "finishAnthropic") {
+    return try run.send({
+      type: "finishAnthropic",
+      reason: event.reason,
+      nativeShapeValid: event.nativeShapeValid,
+      usageAvailable: event.usageAvailable,
+    })
+  }
+  return try run.send({ type: "cancelAnthropic" })
+}
+
+effect function cancelAnthropicRun(run: Machine.Shape): void!! {
+  uninterruptible {
+    stepAnthropicRun(run, { type: "cancelAnthropic" }) catch () => undefined
+  }
+}
+
+export function createAnthropicSession(): AnthropicRunSession {
+  const managed = ManagedRuntime.make(machine())
+  return {
+    dispose: () => managed.dispose(),
+    observe: () => managed.runPromise(effect { return try (try Machine).get() }),
+    dispatch: (event) =>
+      managed
+        .runPromiseExit(effect { return try stepAnthropicRun(try Machine, event) })
+        .then((res) => (Exit.isSuccess(res) ? "accepted" : "refused")),
+  }
+}
+
 effect function streamAnthropic(options: {
   runtime: IAgentRuntime
   response: Response
@@ -375,8 +427,9 @@ effect function streamAnthropic(options: {
   modelName: string
   maxTokens: number
   operationName: string
+  signal: AbortSignal | undefined
 }) {
-  const { runtime, response, run, modelType, modelName, maxTokens, operationName } = options
+  const { runtime, response, run, modelType, modelName, maxTokens, operationName, signal } = options
   if (
     response.body === null
     || response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "text/event-stream"
@@ -455,7 +508,7 @@ effect function streamAnthropic(options: {
       emitModelUsageEvent(runtime, modelType, normalizedUsage, modelName)
     }
     const reason = stopped ? endReason(terminal) : "EndFailure"
-    const snapshot = try run.send({
+    const snapshot = try stepAnthropicRun(run, {
       type: "finishAnthropic",
       reason,
       nativeShapeValid: false,
@@ -481,7 +534,12 @@ effect function streamAnthropic(options: {
       const failure = squashed instanceof Error
         ? squashed
         : formatModelError(operationName, squashed)
-      return Queue.fail(out, failure)
+      return effect {
+        if (Cause.hasInterrupts(exitOutcome.cause) || signal?.aborted) {
+          try cancelAnthropicRun(run)
+        }
+        return try Queue.fail(out, failure)
+      }
     }),
   } as const
 }
@@ -834,6 +892,66 @@ effect function resolveRequestBudget(
   return { capacity, cap, maxTokens }
 }
 
+effect function runAnthropicCliTransport(options: {
+  runtime: IAgentRuntime
+  params: GenerateTextParams
+  systemPrompt: string | undefined
+  transport: "CliWhole" | "CliStream"
+  run: Machine.Shape
+  modelName: string
+  modelType: ModelTypeName
+  maxTokens: number
+  operationName: string
+  noteUsageDispatch: (() => void) | undefined
+}) {
+  const { runtime, params, systemPrompt, transport, run, modelName, modelType, maxTokens, operationName, noteUsageDispatch } = options
+  const cliPrompt = toWellFormedUnicode(params.prompt ?? "")
+  const cliSystem = systemPrompt !== undefined ? toWellFormedUnicode(systemPrompt) : undefined
+  noteUsageDispatch?.()
+  if (transport === "CliStream") {
+    const response = try Effect.onInterrupt(
+      openCliStreamEffect({
+        prompt: cliPrompt,
+        modelName,
+        modelType,
+        maxTokens,
+        systemPrompt: cliSystem,
+        signal: params.signal,
+      }),
+      () => cancelAnthropicRun(run),
+    )
+    return try streamAnthropic({
+      runtime,
+      response,
+      run,
+      modelType,
+      modelName,
+      maxTokens,
+      operationName,
+      signal: params.signal,
+    })
+  }
+  const cliReply = try Effect.onInterrupt(
+    runCliWholeEffect({
+      runtime,
+      prompt: cliPrompt,
+      modelName,
+      modelType,
+      maxTokens,
+      systemPrompt: cliSystem,
+      signal: params.signal,
+    }),
+    () => cancelAnthropicRun(run),
+  )
+  try stepAnthropicRun(run, {
+    type: "finishAnthropic",
+    reason: endReason(cliReply.stopReason ?? "end_turn"),
+    nativeShapeValid: false,
+    usageAvailable: cliReply.usage !== undefined,
+  })
+  return cliReply.text
+}
+
 effect function inference(
   runtime: IAgentRuntime,
   params: GenerateTextParams,
@@ -935,47 +1053,25 @@ effect function inference(
 
   provide machine() {
     const run = try Machine
-    try run.send({ type: "beginAnthropic", auth, input, capacity, cap })
+    try stepAnthropicRun(run, { type: "beginAnthropic", auth, input, capacity, cap })
+    if (params.signal?.aborted) {
+      try cancelAnthropicRun(run)
+      throw formatModelError(operationName, new AnthropicFailed({ reason: "Anthropic request was aborted." }))
+    }
 
     if (transport === "CliWhole" || transport === "CliStream") {
-      const cliPrompt = toWellFormedUnicode(params.prompt ?? "")
-      const cliSystem = systemPrompt !== undefined ? toWellFormedUnicode(systemPrompt) : undefined
-      noteUsageDispatch?.()
-      if (transport === "CliStream") {
-        const response = try openCliStreamEffect({
-          prompt: cliPrompt,
-          modelName,
-          modelType,
-          maxTokens,
-          systemPrompt: cliSystem,
-          signal: params.signal,
-        })
-        return try streamAnthropic({
-          runtime,
-          response,
-          run,
-          modelType,
-          modelName,
-          maxTokens,
-          operationName,
-        })
-      }
-      const cliReply = try runCliWholeEffect({
+      return try runAnthropicCliTransport({
         runtime,
-        prompt: cliPrompt,
+        params,
+        systemPrompt,
+        transport,
+        run,
         modelName,
         modelType,
         maxTokens,
-        systemPrompt: cliSystem,
-        signal: params.signal,
+        operationName,
+        noteUsageDispatch,
       })
-      try run.send({
-        type: "finishAnthropic",
-        reason: endReason(cliReply.stopReason ?? "end_turn"),
-        nativeShapeValid: false,
-        usageAvailable: cliReply.usage !== undefined,
-      })
-      return cliReply.text
     }
 
     const serializedBody = try buildSerializedWireBody({
@@ -1002,15 +1098,19 @@ effect function inference(
     logger.log(`[Anthropic] Using ${String(modelType)} model: ${modelName}`)
 
     if (transport === "SdkStream") {
-      const response = dispatchAnthropicHttp({
-        baseUrl,
-        auth: httpAuth,
-        apiKey,
-        serializedBody,
-        guard,
-        signal: params.signal,
-        noteUsageDispatch,
-      }) catch effect (cause) => {
+      const response = Effect.onInterrupt(
+        dispatchAnthropicHttp({
+          baseUrl,
+          auth: httpAuth,
+          apiKey,
+          serializedBody,
+          guard,
+          signal: params.signal,
+          noteUsageDispatch,
+        }),
+        () => cancelAnthropicRun(run),
+      ) catch effect (cause) => {
+        if (params.signal?.aborted) try cancelAnthropicRun(run)
         throw formatModelError(operationName, cause)
       }
       return try streamAnthropic({
@@ -1021,6 +1121,7 @@ effect function inference(
         modelName,
         maxTokens,
         operationName,
+        signal: params.signal,
       })
     }
 
@@ -1030,7 +1131,11 @@ effect function inference(
       })
       return try decodeAnswerJson(response)
     }
-    const reply = (usageRequested ? send() : executeWithRetry(operationName, send, undefined, params.signal)) catch effect (cause) => {
+    const reply = Effect.onInterrupt(
+      usageRequested ? send() : executeWithRetry(operationName, send, undefined, params.signal),
+      () => cancelAnthropicRun(run),
+    ) catch effect (cause) => {
+      if (params.signal?.aborted) try cancelAnthropicRun(run)
       throw formatModelError(operationName, cause)
     }
 
@@ -1055,7 +1160,7 @@ effect function inference(
         return typeof parsed === "object" && parsed !== null
       }) catch () => false)
 
-    const snapshot = try run.send({
+    const snapshot = try stepAnthropicRun(run, {
       type: "finishAnthropic",
       reason: endReason(reply.stop_reason),
       nativeShapeValid: validShape,
@@ -1105,15 +1210,24 @@ effect function inference(
   }
 }
 
+type AnthropicTextHandler = {
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly stream: true }): Promise<TextStreamResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly [MODEL_USAGE_RESULT]: true }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly messages: NonNullable<GenerateTextParams["messages"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly responseSchema: NonNullable<GenerateTextParams["responseSchema"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string | TextStreamResult>
+}
+
 function makeTextHandler(
   resolveDefaultModel: (runtime: IAgentRuntime) => string,
   modelSize: ModelSize,
   modelType: ModelTypeName,
-) {
-  return async (
+): AnthropicTextHandler {
+  const handle = async (
     runtime: IAgentRuntime,
     params: GenerateTextParams,
-  ): Promise<string | TextStreamResult> => {
+  ): Promise<string | GenerateTextResult | TextStreamResult> => {
     const modelName = resolveRequestedModelName(params, resolveDefaultModel(runtime) as never)
     const answer = await runDetached(
       inference(runtime, params, modelName, modelSize, modelType),
@@ -1121,7 +1235,7 @@ function makeTextHandler(
     )
     if (typeof answer === "string") return answer
     if (answer.kind === "native") {
-      return answer.result as unknown as string & TextStreamResult
+      return answer.result
     }
     if (answer.kind === "full") {
       const { text, usage, finishReason, toolCalls, shouldReturnNative, modelName: resolvedModel } = answer
@@ -1145,6 +1259,7 @@ function makeTextHandler(
       providerMetadata: { modelName },
     }
   }
+  return handle as AnthropicTextHandler
 }
 
 export const handleTextNano = makeTextHandler(getNanoModel, "small", ModelType.TEXT_NANO)

@@ -1,6 +1,6 @@
-// spec/core/index.md, "Story: Compose a kernel through explicit services"
+// spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -47,11 +47,16 @@ module cryptoBoundary {
 import { nodeCryptoModule, nodeGlobal } from cryptoBoundary
 registerProxyInspector(isProxy)
 
+effect function sqliteAdapterOf(adapter: unknown): SqliteAdapter!Foreign {
+  if (adapter instanceof SqliteAdapter) return adapter
+  throw new Foreign({ cause: new Error("Expected SqliteAdapter") })
+}
+
 // spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated"; spec/core/asyncContext.md, "Scope restoration and peer isolation are exact for every context value"; spec/core/asyncContext.md, "A scope on a host with no asynchronous storage is refused before its callback runs"
 it.live('A host with no asynchronous context storage refuses a scope rather than drop it at the first await, and Node keeps each scope without any registration (spec/core/asyncContext.md, "A scope on a host with no asynchronous storage is refused before its callback runs"; spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated")', () => effect {
   let entered = false
   const refusing = asyncContextStorageFactoryFor({})<string>()
-  const refused = try Effect.flip(Effect.try({ try: () => refusing.run("turn-one", () => { entered = true }), catch: (error) => error }))
+  const refused = (try Effect.flip(Effect.try({ try: () => refusing.run("turn-one", () => { entered = true }), catch: (cause) => new Foreign({ cause }) }))).cause
   const node = asyncContextStorageFactoryFor(nodeGlobal())<string>()
   const observed = try Effect.promise(() => Promise.all([
     node.run("turn-one", async () => { await Effect.runPromise(Effect.sleep("10 millis")); return node.getStore() }),
@@ -89,7 +94,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
     map: try Effect.promise(() => store.load()),
   }
   const rejected = (run: () => unknown) => effect {
-    const error = try Effect.flip(Effect.try({ try: run, catch: (cause) => cause }))
+    const error = (try Effect.flip(Effect.try({ try: run, catch: (cause) => new Foreign({ cause }) }))).cause
     return error instanceof RangeError ? error.message : String(error)
   }
   const truncatedStored = new Map<string, unknown>([["pii:pseudonym-map:v1", `${mapBlob.slice(0, mapBlob.lastIndexOf(":"))}:3478cc31`]])
@@ -98,7 +103,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
     setCache: async <T,>(key: string, value: T) => { truncatedStored.set(key, value); return true },
     deleteCache: async (key: string) => truncatedStored.delete(key),
   }, { encryptionSalt: salt })))
-  const truncatedMap = try Effect.flip(Effect.tryPromise({ try: () => truncatedStore.load(), catch: (error) => error }))
+  const truncatedMap = (try Effect.flip(Effect.tryPromise({ try: () => truncatedStore.load(), catch: (cause) => new Foreign({ cause }) }))).cause
   const refusedLengths = {
     tags: [
       try rejected(() => native!.decryptAes256Gcm(nistKey, nistIv, nist.ciphertext, nist.tag.slice(0, 4), nistAad)),
@@ -112,8 +117,8 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
   }
   const refused = try ensuring(effect {
     try sync(() => registerSecretCipher(undefined))
-    const read = try Effect.flip(Effect.try({ try: () => decryptStringValue(v2Envelope, salt), catch: (error) => error }))
-    const map = try Effect.flip(Effect.tryPromise({ try: () => store.load(), catch: (error) => error }))
+    const read = (try Effect.flip(Effect.try({ try: () => decryptStringValue(v2Envelope, salt), catch: (cause) => new Foreign({ cause }) }))).cause
+    const map = (try Effect.flip(Effect.tryPromise({ try: () => store.load(), catch: (cause) => new Foreign({ cause }) }))).cause
     return {
       read: read instanceof ElizaError ? [read.code, read.cause instanceof SecretCipherUnavailableError] : [String(read)],
       map: [map instanceof Error, (map instanceof Error ? map.message : String(map)).includes("No AES cipher is installed")],
@@ -243,7 +248,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   const character = {
     name: "Eliza",
     bio: ["A host lifecycle journey."],
-    secrets: { API_TOKEN: "secret-token", SHADOWED: "from-secret" },
+    secrets: { API_SLOT: "secret-token", SHADOWED: "from-secret" },
     settings: {
       SHADOWED: "from-settings",
       FLAG_OFF: false,
@@ -285,20 +290,20 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   }
 
   // spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/settings.md, "Story: Isolate settings between agents and keys"; spec/core/settings.md, "Story: Keep credentials sealed from the boundary inward"
-  const keys = ["API_TOKEN", "SHADOWED", "FLAG_OFF", "ZERO", "EMPTY", "BOOL_TEXT", "NESTED_TOKEN", "EXTRA_ONLY", "ENV_DIRECT", "ENV_VAR_ONLY", "CTOR_ONLY", "J01_PROCESS_ONLY", "FRESH_KEY", "P_DIRECT_EXTRA", "P_ENV_CTOR", "P_VARS_CTOR"]
+  const keys = ["API_SLOT", "SHADOWED", "FLAG_OFF", "ZERO", "EMPTY", "BOOL_TEXT", "NESTED_TOKEN", "EXTRA_ONLY", "ENV_DIRECT", "ENV_VAR_ONLY", "CTOR_ONLY", "J01_PROCESS_ONLY", "FRESH_KEY", "P_DIRECT_EXTRA", "P_ENV_CTOR", "P_VARS_CTOR"]
   const read = effect (target: AgentRuntime) => {
     const values: Record<string, string | boolean | number | null> = {}
     for (const key of keys) values[key] = try Effect.try(() => target.getSetting(key))
     return values
   }
   try withEnv({ J01_PROCESS_ONLY: "process" })
-  const other = try kernel({ agentId: try Effect.try(() => stringToUuid("j01-other-agent")), character: { name: "Echo", secrets: { API_TOKEN: "other-token" } } })
+  const other = try kernel({ agentId: try Effect.try(() => stringToUuid("j01-other-agent")), character: { name: "Echo", secrets: { API_SLOT: "other-token" } } })
   const resolved = try read(runtime)
   try Effect.try(() => runtime.registerDatabaseAdapter(other.adapter))
   const keptFirst = runtime.adapter === a
-  runtime.setSetting("API_TOKEN", "rotated")
-  const rotated = [try Effect.try(() => runtime.getSetting("API_TOKEN")), try Effect.try(() => other.getSetting("API_TOKEN"))]
-  runtime.setSetting("API_TOKEN", null)
+  runtime.setSetting("API_SLOT", "rotated")
+  const rotated = [try Effect.try(() => runtime.getSetting("API_SLOT")), try Effect.try(() => other.getSetting("API_SLOT"))]
+  runtime.setSetting("API_SLOT", null)
   runtime.setSetting("SHADOWED", null)
   runtime.setSetting("CTOR_ONLY", null)
   runtime.setSetting("FRESH_KEY", "fresh", true)
@@ -306,7 +311,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     runtime: try read(runtime),
     other: try read(other),
     linkedSecrets: runtime.character.secrets === runtime.character.settings?.secrets,
-    settingsSlot: [runtime.settings.API_TOKEN, runtime.settings.CTOR_ONLY, runtime.settings.FRESH_KEY],
+    settingsSlot: [runtime.settings.API_SLOT, runtime.settings.CTOR_ONLY, runtime.settings.FRESH_KEY],
   }
 
   // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
@@ -441,7 +446,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
       keptFirst: true,
       stored: { agents: ["Eliza"], entities: [["Eliza"]], lifecycle: "running", waiterStates: ["running", "running"] },
       resolved: {
-        API_TOKEN: "secret-token",
+        API_SLOT: "secret-token",
         SHADOWED: "from-secret",
         FLAG_OFF: false,
         ZERO: 0,
@@ -461,7 +466,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
       rotated: ["rotated", "other-token"],
       cleared: {
         runtime: {
-          API_TOKEN: null,
+          API_SLOT: null,
           SHADOWED: "from-settings",
           FLAG_OFF: false,
           ZERO: 0,
@@ -479,7 +484,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
           P_VARS_CTOR: "var",
         },
         other: {
-          API_TOKEN: "other-token",
+          API_SLOT: "other-token",
           SHADOWED: null,
           FLAG_OFF: null,
           ZERO: null,
@@ -1227,7 +1232,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
         { fail: failures.stream },
         { reply: "final answer" },
       ],
-      [ModelType.IMAGE]: [{ reply: [{ url: "https://images.test/1.png" }] as unknown as ScriptedReply }],
+      [ModelType.IMAGE]: [{ reply: [{ url: "https://images.test/1.png" }] }],
       [ModelType.TEXT_TO_SPEECH]: [{ fail: failures.speech }],
     })
     const rootTurn = new AbortController()
@@ -1844,7 +1849,8 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     }
 
     // spec/core/modelDiagnostics.md, "Story: Finish every diagnostic write before storage closes"
-    try Effect.try(() => (runtime.adapter as unknown as SqliteAdapter).fault("createLogs", { gate: fx.logGate.promise }))
+    const logAdapter = try sqliteAdapterOf(runtime.adapter)
+    try Effect.try(() => logAdapter.fault("createLogs", { gate: fx.logGate.promise }))
     const finalAnswer = try host(() => large({ prompt: "final diagnostic" }))
     try forkDetach(effect {
       try sleep("200 millis")
@@ -2561,24 +2567,36 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
   ]))
 }, 120_000)
 
-// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
-it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
-  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
-  class People extends Service {
+function peopleKnowledgeService(
+  description: string,
+  lookup: Readonly<Record<string, string>>,
+  confidence: number,
+  evidence: readonly string[],
+) {
+  return class People extends Service {
     static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "People the host knows"
+    capabilityDescription = description
     static async start(runtime: IAgentRuntime): Promise<Service> {
       return new People(runtime)
     }
     async stop(): Promise<void> {}
     getEntityStore() {
       return {
-        resolve: async (query: { name?: string }) => query.name === "Priya Raman"
-          ? [{ entity: { entityId: "priya", type: "person", preferredName: "Priya Raman", identities: [] }, confidence: 0.99, evidence: ["j05-roster"] }]
-          : [],
+        resolve: async (query: { name?: string }) => {
+          const entityId = query.name === undefined ? undefined : lookup[query.name]
+          return entityId === undefined
+            ? []
+            : [{ entity: { entityId, type: "person", preferredName: query.name, identities: [] }, confidence, evidence: [...evidence] }]
+        },
       }
     }
   }
+}
+
+// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
+it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
+  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
+  const People = peopleKnowledgeService("People the host knows", { "Priya Raman": "priya" }, 0.99, ["j05-roster"])
   const services: Plugin = { name: "j05-host", description: "Host services of the remember journey", services: [EmbeddingGenerationService, PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services], character: { settings: { secrets: { OPENAI_API_KEY: "sk-j05-configured-credential" } } } })
   const adapter = runtime.adapter as SqliteAdapter
@@ -3149,7 +3167,14 @@ it.live("Administer a world: roles, components, settings and topics (spec/core/a
   const setting = (value: string, secret: boolean) => ({ name: secret ? "API token" : "Mode", description: "", usageDescription: "", required: false, value, secret, dependsOn: [] })
   const updated = try host(() => updateWorldSettings(runtime, serverId, { API_TOKEN: setting("tok-123", true), MODE: setting("public", false) }))
   const persisted = try host(() => runtime.getWorld(worldId))
-  const storedSettings = persisted?.metadata?.settings as unknown as Record<string, { value: string }>
+  const rawSettings = persisted?.metadata?.settings
+  assert.isObject(rawSettings)
+  const storedSettings: Record<string, { value: string }> = {}
+  for (const [key, entry] of Object.entries(rawSettings ?? {})) {
+    if (typeof entry === "object" && entry !== null && "value" in entry && typeof entry.value === "string") {
+      storedSettings[key] = { ...entry, value: entry.value }
+    }
+  }
   const ciphertext = storedSettings.API_TOKEN!.value
   const decrypted = try host(() => getWorldSettings(runtime, serverId)) as Record<string, { value: string }> | null
   const parts = ciphertext.split(":")
@@ -3174,7 +3199,8 @@ console.log(JSON.stringify(diagnostic));`,
   const nativeDiagnostic = Schema.Tuple([Schema.Boolean, Schema.String, Schema.String, Schema.String, Schema.NullOr(Schema.String), Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)])
   const nativeCause = try Schema.decodeUnknownEffect(Schema.fromJsonString(nativeDiagnostic), { onExcessProperty: "error" })(nativeDecryption.stdout)
   try Effect.try(() => assert.deepStrictEqual([nativeDecryption.status, nativeCause[0]], [0, true]))
-  try host(() => runtime.updateWorld({ ...persisted!, metadata: { ...persisted!.metadata, settings: { ...storedSettings, API_TOKEN: { ...storedSettings.API_TOKEN!, value: tamperedText } } as unknown as NonNullable<World["metadata"]>["settings"] } }))
+  const tamperedMetadata = try Effect.try(() => JSON.parse(JSON.stringify({ ...persisted!.metadata, settings: { ...storedSettings, API_TOKEN: { ...storedSettings.API_TOKEN!, value: tamperedText } } })))
+  try host(() => runtime.updateWorld({ ...persisted!, metadata: tamperedMetadata }))
   const tampered = try failure(() => getWorldSettings(runtime, serverId))
   const decryptionFailure = try Effect.try(() => {
     assert.instanceOf(tampered, ElizaError)
@@ -3772,7 +3798,7 @@ it.live("Pair a sender and approve an action across a restart (spec/core/pairing
   const plugin: Plugin = {
     name: "j08-approvals",
     description: "Pairing and approval services of the host",
-    services: [PairingService, ApprovalService] as unknown as Plugin["services"],
+    services: [PairingService, ApprovalService],
   }
   const ask = (name: string, extra: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
     name,
@@ -4082,7 +4108,7 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
 
   const before = try Effect.scoped(effect {
     const runtime = try kernel({ store, agentId, plugins: services([AgentEventService, NotificationService]) })
-    const adapter = runtime.adapter as unknown as SqliteAdapter
+    const adapter = try sqliteAdapterOf(runtime.adapter)
     const events = (try host(() => runtime.getServiceLoadPromise(ServiceType.AGENT_EVENT))) as AgentEventService
     const inbox = (try host(() => runtime.getServiceLoadPromise(ServiceType.NOTIFICATION))) as NotificationService
 
@@ -4275,7 +4301,7 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
   // spec/core/notifications/startup.md, "Story: Publish a notification service only after durable hydration"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"
   try Effect.scoped(effect {
     const runtime = try kernel({ store, agentId, label: "b", plugins: services([AgentEventService]) })
-    const adapter = runtime.adapter as unknown as SqliteAdapter
+    const adapter = try sqliteAdapterOf(runtime.adapter)
     const events = (try host(() => runtime.getServiceLoadPromise(ServiceType.AGENT_EVENT))) as AgentEventService
     const stopRecording = events.subscribe(record)
     const gate = Promise.withResolvers<void>()
@@ -5320,6 +5346,8 @@ console.log(JSON.stringify({
   )]
 
   const exportMap = try record("PackedImports", "export map", [
+    ...(manifest.private !== undefined ? ["packed manifest must not be private"] : []),
+    ...(manifest.files?.includes("NOTICE") ? [] : ["packed manifest must ship NOTICE"]),
     ...differences("exports", Object.keys(manifest.exports), expectedEntries),
     ...differences(". conditions", Object.keys(manifest.exports["."] ?? {}), ["eliza-source", "types", "import", "default"]),
     ...expectedEntries.filter((entry) => entry.endsWith(".json")).flatMap((entry) =>
@@ -5466,21 +5494,7 @@ console.log(JSON.stringify({
 it.live('Two scrub items drained together keep both people\'s pseudonyms, and a failed one retries behind the queue (spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes"; spec/core/corpusPseudonyms.md, "Scrub items that assemble the pseudonym map do so one at a time, so every pseudonym they mint stays in the stored map")', () => scoped(effect {
   try withEnv({ SECRET_SALT: "map-stage-pseudonym-salt" })
   const people: Record<string, string> = { "Ada Lovelace": "ada", "Grace Hopper": "grace" }
-  class People extends Service {
-    static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "The two people the scrub names"
-    static async start(runtime: IAgentRuntime): Promise<Service> {
-      return new People(runtime)
-    }
-    async stop(): Promise<void> {}
-    getEntityStore() {
-      return {
-        resolve: async (query: { name?: string }) => query.name !== undefined && people[query.name] !== undefined
-          ? [{ entity: { entityId: people[query.name], type: "person", preferredName: query.name, identities: [] }, confidence: 0.95, evidence: [] }]
-          : [],
-      }
-    }
-  }
+  const People = peopleKnowledgeService("The two people the scrub names", people, 0.95, [])
   const services: Plugin = { name: "map-stage-host", description: "Host services of the map stage", services: [PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services] })
   const ruleset = "map-stage-ruleset"

@@ -38,10 +38,10 @@ const ClientEntry = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean)
 })
 const SeedClients = Schema.Array(ClientEntry)
-const RegistrationFile = Schema.Struct({
-  environment: Schema.Literals(["production", "staging"]),
-  clients: Schema.Array(ClientEntry)
-})
+schema RegistrationFile {
+  readonly environment: "production" | "staging"
+  readonly clients: ReadonlyArray<ClientEntry>
+}
 
 interface ClientReceipt {
   readonly clientId: string
