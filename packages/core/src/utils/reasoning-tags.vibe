@@ -19,14 +19,23 @@ function skipWhitespace(text: string, from: number): number {
   return i
 }
 
-const tagRegexCache = new Map<string, { open: RegExp; close: RegExp }>()
+interface CachedTagRegexes {
+  readonly open: RegExp
+  readonly openTest: RegExp
+  readonly close: RegExp
+  readonly closeTest: RegExp
+}
 
-function tagRegexes(tagAlternation: string): { open: RegExp; close: RegExp } {
+const tagRegexCache = new Map<string, CachedTagRegexes>()
+
+function tagRegexes(tagAlternation: string): CachedTagRegexes {
   let cached = tagRegexCache.get(tagAlternation)
   if (!cached) {
     cached = {
       open: new RegExp(`<\\s*(${tagAlternation})(?=[\\s/>])`, "gi"),
+      openTest: new RegExp(`<\\s*(?:${tagAlternation})(?=[\\s/>])`, "i"),
       close: new RegExp(`<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`, "gi"),
+      closeTest: new RegExp(`<\\s*\\/\\s*(?:${tagAlternation})(?=[\\s>])`, "i"),
     }
     tagRegexCache.set(tagAlternation, cached)
   }
@@ -44,27 +53,244 @@ interface NamedTagMatch extends TagMatch {
   name: string
 }
 
+type AttrScanState =
+  | "before-attr-name"
+  | "attr-name"
+  | "after-attr-name"
+  | "before-attr-value"
+  | "unquoted-attr-value"
+
+export type OpenTagEnd =
+  | { readonly kind: "closed"; readonly end: number; readonly selfClosing: boolean }
+  | { readonly kind: "restart"; readonly nextPos: number }
+
+export interface OpenTagScanCache {
+  readonly closeGlobalRe: RegExp
+  readonly closeStickyRe: RegExp
+  readonly openStickyRe: RegExp
+  cachedText: string | null
+  dqFrom: number
+  nextDq: number
+  sqFrom: number
+  nextSq: number
+  nlFrom: number
+  nextNl: number
+  closeFrom: number
+  nextCloseStart: number
+  nextCloseEnd: number
+}
+
+export function createOpenTagScanCache(
+  closeTagTestRe: RegExp,
+  openTagTestRe?: RegExp,
+): OpenTagScanCache {
+  const openSource = openTagTestRe
+    ? openTagTestRe.source
+    : closeTagTestRe.source
+      .replace("<\\s*\\/\\s*", "<\\s*")
+      .replace(/\(\?=\[\\s>\]\)$/, "(?=[\\s/>])")
+  return {
+    closeGlobalRe: new RegExp(closeTagTestRe.source, "gi"),
+    closeStickyRe: new RegExp(closeTagTestRe.source, "iy"),
+    openStickyRe: new RegExp(openSource, "iy"),
+    cachedText: null,
+    dqFrom: -1,
+    nextDq: -2,
+    sqFrom: -1,
+    nextSq: -2,
+    nlFrom: -1,
+    nextNl: -2,
+    closeFrom: -1,
+    nextCloseStart: -2,
+    nextCloseEnd: -2,
+  }
+}
+
+export function scanOpenTagEnd(
+  text: string,
+  from: number,
+  closeTagTestRe: RegExp,
+  scanCache?: OpenTagScanCache,
+): OpenTagEnd | null {
+  const cache = scanCache ?? createOpenTagScanCache(closeTagTestRe)
+  if (cache.cachedText !== text) {
+    cache.cachedText = text
+    cache.dqFrom = -1
+    cache.nextDq = -2
+    cache.sqFrom = -1
+    cache.nextSq = -2
+    cache.nlFrom = -1
+    cache.nextNl = -2
+    cache.closeFrom = -1
+    cache.nextCloseStart = -2
+    cache.nextCloseEnd = -2
+  }
+  let state: AttrScanState = "before-attr-name"
+  let quote: "\"" | "'" | null = null
+  let firstQuotedGt: number | null = null
+  let rejectedQuoteEnd = -1
+  let lastNonWs = ""
+
+  for (let cursor = from; cursor < text.length; cursor += 1) {
+    const ch = text[cursor] as string
+    if (quote !== null) {
+      if (ch === ">" && firstQuotedGt === null) {
+        firstQuotedGt = cursor
+      } else if (ch === quote) {
+        quote = null
+        state = "before-attr-name"
+      }
+      continue
+    }
+    if (ch === "<") {
+      if (cursor < rejectedQuoteEnd) {
+        lastNonWs = ch
+        if (state === "before-attr-name" || state === "after-attr-name") state = "attr-name"
+        else if (state === "before-attr-value") state = "unquoted-attr-value"
+        continue
+      }
+      if (firstQuotedGt !== null) {
+        return { kind: "closed", end: firstQuotedGt + 1, selfClosing: false }
+      }
+      cache.closeStickyRe.lastIndex = cursor
+      if (cache.closeStickyRe.test(text)) {
+        return { kind: "closed", end: cursor, selfClosing: false }
+      }
+      cache.openStickyRe.lastIndex = cursor
+      if (cache.openStickyRe.test(text)) {
+        return { kind: "restart", nextPos: cursor }
+      }
+      lastNonWs = ch
+      if (state === "before-attr-name" || state === "after-attr-name") state = "attr-name"
+      else if (state === "before-attr-value") state = "unquoted-attr-value"
+      continue
+    }
+    if (ch === ">") {
+      return {
+        kind: "closed",
+        end: cursor + 1,
+        selfClosing: lastNonWs === "/" && cursor >= rejectedQuoteEnd,
+      }
+    }
+    const isWs = WHITESPACE_RE.test(ch)
+    if (!isWs) {
+      lastNonWs = ch
+    }
+    if (state === "before-attr-name") {
+      if (!isWs && ch !== "/") state = "attr-name"
+    } else if (state === "attr-name") {
+      if (isWs) state = "after-attr-name"
+      else if (ch === "=") state = "before-attr-value"
+      else if (ch === "/") state = "before-attr-name"
+    } else if (state === "after-attr-name") {
+      if (ch === "=") state = "before-attr-value"
+      else if (ch === "/") state = "before-attr-name"
+      else if (!isWs) state = "attr-name"
+    } else if (state === "before-attr-value") {
+      if (ch === "\"" || ch === "'") {
+        const query = cursor + 1
+        let closeQuote: number
+        if (ch === "\"") {
+          if (
+            cache.nextDq === -2
+            || query < cache.dqFrom
+            || (cache.nextDq !== -1 && query > cache.nextDq)
+          ) {
+            cache.dqFrom = query
+            cache.nextDq = text.indexOf("\"", query)
+          }
+          closeQuote = cache.nextDq
+        } else {
+          if (
+            cache.nextSq === -2
+            || query < cache.sqFrom
+            || (cache.nextSq !== -1 && query > cache.nextSq)
+          ) {
+            cache.sqFrom = query
+            cache.nextSq = text.indexOf("'", query)
+          }
+          closeQuote = cache.nextSq
+        }
+        if (closeQuote !== -1) {
+          if (
+            cache.nextNl === -2
+            || query < cache.nlFrom
+            || (cache.nextNl !== -1 && query > cache.nextNl)
+          ) {
+            cache.nlFrom = query
+            cache.nextNl = text.indexOf("\n", query)
+          }
+          if (cache.nextNl === -1 || closeQuote < cache.nextNl) {
+            if (
+              cache.nextCloseStart === -2
+              || query < cache.closeFrom
+              || (cache.nextCloseStart !== -1 && query > cache.nextCloseStart)
+            ) {
+              cache.closeFrom = query
+              cache.closeGlobalRe.lastIndex = query
+              const closeMatch = cache.closeGlobalRe.exec(text)
+              if (closeMatch) {
+                cache.nextCloseStart = closeMatch.index
+                cache.nextCloseEnd = closeMatch.index + closeMatch[0].length
+              } else {
+                cache.nextCloseStart = -1
+                cache.nextCloseEnd = -1
+              }
+            }
+            const hasEmbeddedClose =
+              cache.nextCloseStart !== -1 && cache.nextCloseEnd <= closeQuote
+            if (!hasEmbeddedClose) {
+              quote = ch
+            } else {
+              rejectedQuoteEnd = Math.max(rejectedQuoteEnd, closeQuote)
+              state = "unquoted-attr-value"
+            }
+          } else {
+            state = "unquoted-attr-value"
+          }
+        } else {
+          state = "unquoted-attr-value"
+        }
+      } else if (!isWs) {
+        state = "unquoted-attr-value"
+      }
+    } else if (isWs) {
+      state = "before-attr-name"
+    }
+  }
+  if (firstQuotedGt !== null) {
+    return { kind: "closed", end: firstQuotedGt + 1, selfClosing: false }
+  }
+  return null
+}
+
 function findNextOpenTagNamed(
   text: string,
   from: number,
   tagAlternation: string,
+  scanCache?: OpenTagScanCache,
 ): NamedTagMatch | null {
-  const openRe = tagRegexes(tagAlternation).open
+  const { open: openRe, openTest: openTestRe, closeTest: closeTestRe } = tagRegexes(tagAlternation)
+  const cache = scanCache ?? createOpenTagScanCache(closeTestRe, openTestRe)
   let pos = from
   while (pos < text.length) {
     openRe.lastIndex = pos
     const match = openRe.exec(text)
     if (!match) return null
     const headEnd = match.index + match[0].length
-    const terminator = text.indexOf(">", headEnd)
-    if (terminator === -1) return null
-    if (text.slice(headEnd, terminator).trimEnd().endsWith("/")) {
-      pos = terminator + 1
+    const tagEnd = scanOpenTagEnd(text, headEnd, closeTestRe, cache)
+    if (tagEnd === null) return null
+    if (tagEnd.kind === "restart") {
+      pos = tagEnd.nextPos
+      continue
+    }
+    if (tagEnd.selfClosing) {
+      pos = tagEnd.end
       continue
     }
     return {
       start: match.index,
-      end: terminator + 1,
+      end: tagEnd.end,
       closing: false,
       name: (match[1] ?? "").toLowerCase(),
     }
@@ -126,8 +352,10 @@ interface TagBlock {
 function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
+  const { closeTest, openTest } = tagRegexes(tagAlternation)
+  const scanCache = createOpenTagScanCache(closeTest, openTest)
   let previousOpen: TagBlock | undefined
-  let open = findNextOpenTagNamed(text, 0, tagAlternation)
+  let open = findNextOpenTagNamed(text, 0, tagAlternation, scanCache)
   let close = findNextCloseTagNamed(text, 0, tagAlternation)
   while (close !== null) {
     if (open !== null && open.start < close.start) {
@@ -138,7 +366,7 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
       stack.push(block)
       pending.set(open.name, stack)
       const afterOpen = open.end
-      open = findNextOpenTagNamed(text, afterOpen, tagAlternation)
+      open = findNextOpenTagNamed(text, afterOpen, tagAlternation, scanCache)
       if (close.start < afterOpen) close = findNextCloseTagNamed(text, afterOpen, tagAlternation)
       continue
     }
