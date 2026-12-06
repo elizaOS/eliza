@@ -95,6 +95,33 @@ function ensureService(runtime: IAgentRuntime): ElizaCloudService {
   return new ElizaCloudService(runtime)
 }
 
+effect function buildAccountStatus(
+  accountId: string,
+  originId: string,
+  epoch: number,
+  billing: Parameters<typeof creditFromSnapshot>[0],
+  catalog: { readonly data: readonly { readonly id: string }[] } | undefined,
+  models: ReturnType<typeof resolveEffectiveCloudModels>,
+  view: CloudView,
+): CloudAccountStatus!never {
+  const readiness = evaluateCloudTextReadiness(
+    catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot",
+    catalog?.data.map((entry) => entry.id) ?? [],
+    models.small.modelId,
+    models.large.modelId,
+  )
+  return {
+    accountId,
+    originId,
+    epoch,
+    credit: creditFromSnapshot(billing, try Clock.currentTimeMillis),
+    readiness,
+    small: models.small,
+    large: models.large,
+    view,
+  }
+}
+
 export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: CloudLinkService): CloudAccountStatus!CloudAccountUnavailable {
   const svc = ensureService(runtime)
   const link = explicitLink ?? svc.getBoundLink()
@@ -140,22 +167,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     if ((explicitLink ?? svc.getBoundLink()) !== link) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
     }
-    const readiness = evaluateCloudTextReadiness(
-      catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot",
-      catalog?.data.map((entry) => entry.id) ?? [],
-      models.small.modelId,
-      models.large.modelId,
-    )
-    return {
-      accountId,
-      originId: validated.origin,
-      epoch,
-      credit: creditFromSnapshot(billing, try Clock.currentTimeMillis),
-      readiness,
-      small: models.small,
-      large: models.large,
-      view: observed,
-    }
+    return try buildAccountStatus(accountId, validated.origin, epoch, billing, catalog, models, observed)
   }
   const key = readCloudApiKey(runtime)
   if (key === undefined) {
@@ -203,22 +215,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     try: () => client.models(),
     catch: () => "unavailable",
   })) catch () => undefined
-  const readiness = evaluateCloudTextReadiness(
-    catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot",
-    catalog?.data.map((entry) => entry.id) ?? [],
-    models.small.modelId,
-    models.large.modelId,
-  )
-  return {
-    accountId: account.id,
-    originId: validated.origin,
-    epoch,
-    credit: creditFromSnapshot(billing, try Clock.currentTimeMillis),
-    readiness,
-    small: models.small,
-    large: models.large,
-    view: observed,
-  }
+  return try buildAccountStatus(account.id, validated.origin, epoch, billing, catalog, models, observed)
 }
 
 export effect function detachCloudAccount(runtime: IAgentRuntime): CloudView!CloudAccountUnavailable {

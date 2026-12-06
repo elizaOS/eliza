@@ -209,12 +209,14 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   }
 }
 
+async function resetAll(): Promise<void> {
+  for (const entity of entities.values()) await drain(entity);
+  entities.clear();
+}
+
 export const driver: Driver<FileRequest> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-  dispatch: (key, event) => send(key, event),
+  reset: resetAll,
+  dispatch: send,
   async observe(key) {
     const entity = await entityOf(key);
     return {
@@ -231,10 +233,7 @@ export const driver: Driver<FileRequest> & { [Symbol.asyncDispose](): Promise<vo
       grantDelivered: entity.grantDelivered,
     };
   },
-  async [Symbol.asyncDispose]() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
+  [Symbol.asyncDispose]: resetAll,
 };
 
 export const options: Options<FileRequest> = {

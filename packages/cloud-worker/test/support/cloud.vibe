@@ -115,3 +115,12 @@ export effect function outcomeTag<A, E extends { readonly _tag: string }, R>(pro
 export effect function clientFailure(run: () => Promise<unknown>) {
   return try promise(() => run().then(() => "succeeded", (error: unknown) => error instanceof CloudError ? error.failure : `threw ${String(error)}`))
 }
+
+export function formatRefusal(answer: Answer): string {
+  const body = answer.body as { readonly error?: string; readonly reason?: string }
+  return `${answer.status} ${body.error}${body.reason === undefined ? "" : ` ${body.reason}`}`
+}
+
+export effect function callAsOwner(cloud: TestCloud, token: string, path: string, json?: unknown, method?: string) {
+  return try cloud.call(path, { method, headers: { authorization: `Bearer ${token}` }, json })
+}

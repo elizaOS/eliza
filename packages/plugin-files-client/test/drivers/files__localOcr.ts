@@ -1,8 +1,11 @@
 // spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"
-import { Effect, Fiber } from "effect";
+import { Effect, type Fiber } from "effect";
 import type { Driver, Options } from "../../gen/files__localOcr.conformance.ts";
 import type { Event, OcrJob, OcrReply, OcrStep } from "../../gen/files__localOcr.ts";
 import { recognizeLocalText, type OcrConfig } from "../../src/documents/local-ocr.vibe";
+import {
+  createEntityPool, defaultKeys, HarnessImageData, installGlobalOverrides, interruptFiber, makeHarnessCanvasClass,
+} from "./_files-harness.ts";
 
 interface PostedMessage {
   readonly workerId: string;
@@ -48,72 +51,20 @@ class HarnessWorker {
   }
 }
 
-class HarnessCanvas {
-  readonly width: number;
-  readonly height: number;
-  private readonly buffer: Uint8ClampedArray;
-
-  constructor(width: number, height: number) {
-    this.width = width;
-    this.height = height;
-    this.buffer = new Uint8ClampedArray(width * height * 4);
-  }
-
-  getContext() {
-    const { buffer } = this;
-    return {
-      fillStyle: "",
-      fillRect: () => undefined,
-      drawImage: () => undefined,
-      getImageData: () => ({ data: buffer }),
-      putImageData: (image: { readonly data: Uint8ClampedArray }) => { buffer.set(image.data); },
-    };
-  }
-
-  convertToBlob(opts?: { readonly type?: string }): Promise<Blob> {
-    return Promise.resolve(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: opts?.type ?? "image/png" }));
-  }
-}
-
-class HarnessImageData {
-  readonly data: Uint8ClampedArray;
-  readonly width: number;
-  readonly height: number;
-  constructor(data: Uint8ClampedArray, width: number, height: number) {
-    this.data = data;
-    this.width = width;
-    this.height = height;
-  }
-}
+const HarnessCanvas = makeHarnessCanvasClass({
+  defaultMime: "image/png",
+  defaultBytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+});
 
 let activeWorkerTarget: ((worker: HarnessWorker) => void) | undefined;
 
-const savedGlobals = {
-  Worker: Object.getOwnPropertyDescriptor(globalThis, "Worker"),
-  OffscreenCanvas: Object.getOwnPropertyDescriptor(globalThis, "OffscreenCanvas"),
-  ImageData: Object.getOwnPropertyDescriptor(globalThis, "ImageData"),
-  createImageBitmap: Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap"),
-  location: Object.getOwnPropertyDescriptor(globalThis, "location"),
-};
-
-function installGlobals(): void {
-  Object.defineProperty(globalThis, "Worker", { value: HarnessWorker, configurable: true, writable: true });
-  Object.defineProperty(globalThis, "OffscreenCanvas", { value: HarnessCanvas, configurable: true, writable: true });
-  Object.defineProperty(globalThis, "ImageData", { value: HarnessImageData, configurable: true, writable: true });
-  Object.defineProperty(globalThis, "createImageBitmap", {
-    value: () => Promise.resolve({ width: 32, height: 32, close: () => undefined }),
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, "location", { value: { href: "https://files.local/" }, configurable: true, writable: true });
-}
-
-function restoreGlobals(): void {
-  for (const [name, desc] of Object.entries(savedGlobals)) {
-    if (desc === undefined) Reflect.deleteProperty(globalThis, name);
-    else Object.defineProperty(globalThis, name, desc);
-  }
-}
+const restoreGlobals = installGlobalOverrides({
+  Worker: HarnessWorker,
+  OffscreenCanvas: HarnessCanvas,
+  ImageData: HarnessImageData,
+  createImageBitmap: () => Promise.resolve({ width: 32, height: 32, close: () => undefined }),
+  location: { href: "https://files.local/" },
+});
 
 interface Entity {
   phase: OcrStep;
@@ -140,9 +91,6 @@ const statusNames: Readonly<Record<OcrReply["kind"], string>> = {
   OtherOcrReply: "other",
 };
 
-const entities = new Map<string, Entity>();
-const run = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(work);
-
 function freshEntity(): Entity {
   return {
     phase: "DecodeOcrImage",
@@ -155,22 +103,13 @@ function freshEntity(): Entity {
   };
 }
 
-function entityOf(key: string): Entity {
-  let found = entities.get(key);
-  if (found === undefined) {
-    found = freshEntity();
-    entities.set(key, found);
-  }
-  return found;
+async function drain(entity: Entity): Promise<void> {
+  const fiber = entity.fiber;
+  entity.fiber = undefined;
+  await interruptFiber(fiber, entity.done);
 }
 
-async function drain(entity: Entity): Promise<void> {
-  if (entity.fiber !== undefined) {
-    await run(Fiber.interrupt(entity.fiber));
-    entity.fiber = undefined;
-  }
-  await entity.done;
-}
+const pool = createEntityPool(freshEntity, drain, restoreGlobals);
 
 function waitingPhase(phase: OcrStep): boolean {
   return phase === "LoadOcrEngine" || phase === "LoadOcrLanguage" || phase === "InitializeOcr" || phase === "RecognizeOcr";
@@ -260,7 +199,7 @@ async function sendEnd(entity: Entity): Promise<"accepted" | "refused"> {
 }
 
 async function send(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const entity = entityOf(key);
+  const entity = await pool.get(key);
   switch (event.type) {
     case "prepareOcrImage": return sendPrepare(entity, event.ready);
     case "settleOcrReply": return sendSettle(entity, event.reply);
@@ -272,16 +211,10 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   }
 }
 
-installGlobals();
-
-export const driver: Driver<OcrJob> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-  dispatch: (key, event) => send(key, event),
-  observe(key) {
-    const entity = entityOf(key);
+export const driver: Driver<OcrJob> & { [Symbol.asyncDispose](): Promise<void> } = pool.asDriver(
+  send,
+  async (key) => {
+    const entity = await pool.get(key);
     return {
       phase: entity.phase,
       jobNumber: entity.jobNumber,
@@ -289,13 +222,6 @@ export const driver: Driver<OcrJob> & { [Symbol.asyncDispose](): Promise<void> }
       exactResult: entity.exactResult,
     };
   },
-  async [Symbol.asyncDispose]() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-    restoreGlobals();
-  },
-};
+);
 
-export const options: Options<OcrJob> = {
-  keys: ["a", "b"],
-};
+export const options: Options<OcrJob> = { keys: [...defaultKeys] };

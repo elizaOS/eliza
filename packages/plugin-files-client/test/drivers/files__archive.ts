@@ -1,8 +1,9 @@
 // spec/files/archive.md, "Story: Download exactly the files I selected"; spec/files/archive.md, "Only the current reviewed selection is handed to download"
-import { Effect, Fiber } from "effect";
+import { Effect, type Fiber } from "effect";
 import type { Driver, Options } from "../../gen/files__archive.conformance.ts";
 import type { Event, ExportFlight } from "../../gen/files__archive.ts";
 import { mediaDownloads, type DownloadOutcome, type DownloadPorts, type SelectedMedia } from "../../src/documents/archive.vibe";
+import { createEntityPool, defaultKeys, drainEntityFiber, forkTracked, run, waitGateOrDone } from "./_files-harness.ts";
 
 type Downloads = Effect.Success<ReturnType<typeof mediaDownloads>>;
 
@@ -24,8 +25,6 @@ interface Entity {
 }
 
 const sampleBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
-const entities = new Map<string, Entity>();
-const run = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(work);
 
 function pauseGate<A>(entity: Entity, make: (resolve: (value: A) => void) => Gate): Effect.Effect<A> {
   return Effect.promise(() => new Promise<A>((resolve) => {
@@ -36,12 +35,8 @@ function pauseGate<A>(entity: Entity, make: (resolve: (value: A) => void) => Gat
   }));
 }
 
-async function waitPauseOrDone(entity: Entity): Promise<"paused" | "done"> {
-  if (entity.gate.kind !== "idle") return "paused";
-  const paused = new Promise<"paused">((resolve) => { entity.onPause = () => resolve("paused"); });
-  const outcome = await Promise.race([paused, entity.done.then(() => "done" as const)]);
-  entity.onPause = undefined;
-  return outcome;
+function waitPauseOrDone(entity: Entity): Promise<"paused" | "done"> {
+  return waitGateOrDone(() => entity.gate.kind !== "idle", (fn) => { entity.onPause = fn; }, entity.done);
 }
 
 async function createEntity(): Promise<Entity> {
@@ -78,27 +73,17 @@ async function createEntity(): Promise<Entity> {
   return entity;
 }
 
-async function entityOf(key: string): Promise<Entity> {
-  const existing = entities.get(key);
-  if (existing !== undefined) return existing;
-  const made = await createEntity();
-  entities.set(key, made);
-  return made;
-}
-
 async function drain(entity: Entity): Promise<void> {
   const current = entity.gate;
   entity.gate = { kind: "idle" };
   if (current.kind !== "idle") current.release(false);
-  if (entity.fiber !== undefined) {
-    await run(Fiber.interrupt(entity.fiber));
-    entity.fiber = undefined;
-  }
-  await entity.done;
+  await drainEntityFiber(entity);
 }
 
+const pool = createEntityPool(createEntity, drain);
+
 async function send(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const entity = await entityOf(key);
+  const entity = await pool.get(key);
   const current = await run(entity.downloads.state());
   switch (event.type) {
     case "beginDownload": {
@@ -109,14 +94,9 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
       entity.ownerCurrent = event.ownerCurrent;
       entity.currentBatchId = event.batchId;
       const sources = Array.from({ length: event.count }, (_, idx) => `file-${idx + 1}`);
-      let resolveDone!: (outcome: DownloadOutcome | undefined) => void;
-      entity.done = new Promise<DownloadOutcome | undefined>((resolve) => { resolveDone = resolve; });
-      entity.fiber = Effect.runFork(
-        entity.downloads.download(sources, event.batchId).pipe(
-          Effect.tap((outcome) => Effect.sync(() => { resolveDone(outcome); })),
-          Effect.onInterrupt(() => Effect.sync(() => { resolveDone(undefined); })),
-        ),
-      );
+      const tracked = forkTracked(entity.downloads.download(sources, event.batchId));
+      entity.done = tracked.done;
+      entity.fiber = tracked.fiber;
       const waited = await waitPauseOrDone(entity);
       return waited === "paused" ? "accepted" : "refused";
     }
@@ -162,19 +142,9 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   }
 }
 
-export const driver: Driver<ExportFlight> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-  dispatch: (key, event) => send(key, event),
-  observe: async (key) => await run((await entityOf(key)).downloads.state()),
-  async [Symbol.asyncDispose]() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-};
+export const driver: Driver<ExportFlight> & { [Symbol.asyncDispose](): Promise<void> } = pool.asDriver(
+  send,
+  async (key) => await run((await pool.get(key)).downloads.state()),
+);
 
-export const options: Options<ExportFlight> = {
-  keys: ["a", "b"],
-};
+export const options: Options<ExportFlight> = { keys: [...defaultKeys] };

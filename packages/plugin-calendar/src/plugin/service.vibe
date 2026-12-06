@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"; spec/calendar/mutationLedger.md, "Other packages reach the calendar host and event facts through the calendar service"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { cloudServiceType, ownerApprovals } from "@elizaos/agent-host"
-import { loadService, Service, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { loadService, Service, serviceContractKey, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent, type LocalDate } from "@elizaos/plugin-calendar-client"
 import { calendarService } from "../../gen/calendar__mutationLedger.effect.vibe"
 import { allDayDates, dayMs } from "./free-time.vibe"
@@ -17,6 +17,8 @@ function approvalsOf(runtime: IAgentRuntime): CalendarApprovals | undefined {
 function isCloudLink(value: unknown): value is CloudCalendarLink {
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
 }
+
+const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudCalendarLink>(cloudServiceType, isCloudLink)
 
 interface CivilDays {
   readonly first: string
@@ -86,8 +88,10 @@ export class CalendarService extends Service {
   }
 
   static override async start(runtime: IAgentRuntime): Promise<CalendarService> {
-    const link: unknown = runtime.hasService(cloudServiceType) ? await runtime.getServiceLoadPromise(cloudServiceType) : undefined
-    const host = await runPromise(calendarHost({ cache: runtime, agentId: runtime.agentId, approvals: () => approvalsOf(runtime), ...(isCloudLink(link) ? { managed: cloudCalendar(link) } : {}) }))
+    const link = runtime.hasService(cloudServiceType)
+      ? await runPromise(effect { return loadService(runtime, cloudLinkKey) catch () => undefined })
+      : undefined
+    const host = await runPromise(calendarHost({ cache: runtime, agentId: runtime.agentId, approvals: () => approvalsOf(runtime), ...(link !== undefined ? { managed: cloudCalendar(link) } : {}) }))
     return new CalendarService(runtime, host)
   }
 

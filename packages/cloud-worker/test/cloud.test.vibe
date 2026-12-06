@@ -39,8 +39,6 @@ import { deviceKey, openAccount, printed } from "./support/operator.vibe"
 import { operator } from "./support/operator.vibe"
 import { chooseFor } from "../src/services/models.vibe"
 import { forwardScript, forwardScriptHash } from "../src/pages/forward-script.vibe"
-
-error CloudTestError { message: string }
 import {
   Deployment, deploymentLayer, parseProfile, accountUsable, checkEntitlement, CLEF_DECISIONS_PATH, CloudError, createCloudClient, creditFromSnapshot, deviceRoutes, EntitlementInvalid, httpVerb, lookupPath, MapsPlacesResponse, MapsRoutesResponse, parseEntitlementKeys, verifyEntitlement as verifyOnDevice, type AuthClass, type CloudClient, type DeviceRoute, unlistedRoutes,
 } from "@elizaos/cloud"
@@ -61,6 +59,28 @@ import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
 import { ProviderSockets } from "../src/providers/speech.vibe"
 import { Socket } from "effect/socket"
+
+error CloudTestError { message: string }
+
+const expectedSeededCalendars = [
+  { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
+  { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
+  { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
+  { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false },
+]
+
+effect function linkGmailTriageGrant(
+  cloud: TestCloud,
+  google: ReturnType<typeof googleFakeState>,
+  device: Owner,
+  grant: string,
+  now: number,
+) {
+  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.triage")]
+  const refresh = try sync(() => seedGrant(google, { subject: `subject-${grant}`, email: `${grant}@example.com`, scopes }))
+  try cloud.inside(linkedGrant(cloud, device, grant, refresh, scopes, now - 1000))
+  return scopes
+}
 import { holdFirstTtsClose } from "./support/held-provider-close.ts"
 import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording.ts"
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
@@ -749,6 +769,17 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     }
   }))
 
+  effect function markLegacyDeviceGrant(target: TestCloud, credentialId: string, from: string | null) {
+    try sql(target, "DELETE FROM sessions s USING device_grants d WHERE s.grant_key = d.key AND d.credential_id = $1", [credentialId])
+    try sql(target, `
+      UPDATE device_grants SET sign_in_at = issued_at,
+        renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
+        state = CASE WHEN $2::text IS NULL THEN state ELSE jsonb_set(state, '{origin}',
+          jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2))) END
+      WHERE credential_id = $1
+    `, [credentialId, from])
+  }
+
   it.live(`Keep pre-lease renewal duties through enrollment and sign-out (spec/cloud/nativeClients/deviceKeys.md, "Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor")`, () => scoped(effect {
     const cloud = try testCloud()
     try seeded(cloud)
@@ -760,16 +791,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     const descendant = try device(cloud, owner.accessToken, "Renewed key")
     const upgraded = try device(cloud, owner.accessToken, "Enrolled for mail")
 
-    const legacy = effect (credentialId: string, from: string | null) => {
-      try sql(cloud, "DELETE FROM sessions s USING device_grants d WHERE s.grant_key = d.key AND d.credential_id = $1", [credentialId])
-      try sql(cloud, `
-        UPDATE device_grants SET sign_in_at = issued_at,
-          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
-          state = CASE WHEN $2::text IS NULL THEN state ELSE jsonb_set(state, '{origin}',
-            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2))) END
-        WHERE credential_id = $1
-      `, [credentialId, from])
-    }
+    const legacy = (credentialId: string, from: string | null) => markLegacyDeviceGrant(cloud, credentialId, from)
     try legacy(replacing.credential.credentialId, null)
     try legacy(named.credential.credentialId, replacing.credential.credentialId)
     try legacy(alternative.credential.credentialId, replacing.credential.credentialId)
@@ -801,16 +823,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     const leavingAgain = try device(cloud, owner.accessToken, "Signing out again")
     const endedFirst = try device(cloud, owner.accessToken, "Already ended key")
 
-    const legacy = effect (credentialId: string, from: string | null) => {
-      try sql(cloud, "DELETE FROM sessions s USING device_grants d WHERE s.grant_key = d.key AND d.credential_id = $1", [credentialId])
-      try sql(cloud, `
-        UPDATE device_grants SET sign_in_at = issued_at,
-          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
-          state = CASE WHEN $2::text IS NULL THEN state ELSE jsonb_set(state, '{origin}',
-            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2))) END
-        WHERE credential_id = $1
-      `, [credentialId, from])
-    }
+    const legacy = (credentialId: string, from: string | null) => markLegacyDeviceGrant(cloud, credentialId, from)
     const legacyKeepingLease = effect (credentialId: string, from: string) => {
       try sql(cloud, `
         UPDATE device_grants SET sign_in_at = issued_at,
@@ -2290,6 +2303,15 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const renewedUsage = try sql(cloud, `SELECT w.number, u.outcome, u.charged FROM speech_windows w
       JOIN usage_records u ON u.hold_key = w.transcribe_hold WHERE w.session_id = $1 ORDER BY w.number`, [renewed.session.sessionId])
 
+    const expectedOpened = (expiresAt: string) => [
+      { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt },
+      { t: "stt", event: { type: "connected" } },
+    ]
+    const expectedHeard = () => [
+      { t: "stt", event: { type: "start-of-turn", transcript: "" } },
+      { t: "stt", event: { type: "transcript-update", transcript: spokenTranscript.slice(0, 7) } },
+      { t: "stt", event: { type: "end-of-turn", transcript: spokenTranscript } },
+    ]
     try check(() => assert.deepStrictEqual(
       {
         opened: shown(idle.opened),
@@ -2306,15 +2328,8 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
         renewed: [idleBeforeRenewal, extension.at(-1)?.kind === "text", priorSettled, shown(renewedStop), renewedUsage.map((row) => [Number(row.number), row.outcome, Number(row.charged)])]
       },
       {
-        opened: [
-          { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt: idle.session.expiresAt },
-          { t: "stt", event: { type: "connected" } }
-        ],
-        heard: [
-          { t: "stt", event: { type: "start-of-turn", transcript: "" } },
-          { t: "stt", event: { type: "transcript-update", transcript: spokenTranscript.slice(0, 7) } },
-          { t: "stt", event: { type: "end-of-turn", transcript: spokenTranscript } }
-        ],
+        opened: expectedOpened(idle.session.expiresAt),
+        heard: expectedHeard(),
         spoken: [{ audio: 2 + 7 + 3_200 }, { t: "flush_complete", id: "reply-1" }, { t: "complete", id: "reply-1" }],
         reopened: { stt: 2, tts: 2 },
         stopped: [{ close: 1000 }],
@@ -3060,9 +3075,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       const web = { authorization: `Bearer ${browser.accessToken}` }
       const otherSession = { authorization: `Bearer ${freshSession.accessToken}` }
       const grant = "a82cab0c-2443-4d7d-b7c3-d77142db3478"
-      const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.triage")]
-      const refresh = try sync(() => seedGrant(google, { subject: `subject-${grant}`, email: `${grant}@example.com`, scopes }))
-      try cloud.inside(linkedGrant(cloud, device, grant, refresh, scopes, now - 1000))
+      try linkGmailTriageGrant(cloud, google, device, grant, now)
 
       const path = "/api/v1/eliza/google/gmail/inbox-v1/arrival"
       const selected = `?grantId=${grant}`
@@ -3160,9 +3173,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const browser = try cloud.store.transaction((tx) => issueSession(tx, { ...device, assurance: "SingleFactor", accountCreated: false, now }))
     const web = { authorization: `Bearer ${browser.accessToken}` }
     const grant = "5f0c2b7e-8d1a-4c3e-9b6f-2a7d4e1c9b30"
-    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.triage")]
-    const refresh = try sync(() => seedGrant(google, { subject: `subject-${grant}`, email: `${grant}@example.com`, scopes }))
-    try cloud.inside(linkedGrant(cloud, device, grant, refresh, scopes, now - 1000))
+    const scopes = try linkGmailTriageGrant(cloud, google, device, grant, now)
     const path = "/api/v1/eliza/google/gmail/history"
     const history = (query: string) => cloud.call(`${path}?grantId=${grant}${query}`, { headers: device.headers })
     const page = { version: 1, grantId: grant, startHistoryId: "1000", historyId: "1003", backfillRequired: false }
@@ -4024,12 +4035,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         anonymous: anonymous.status
       },
       {
-        calendars: [200, [
-          { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
-          { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
-          { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
-          { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false }
-        ]],
+        calendars: [200, expectedSeededCalendars],
         feed: [200, accountId, "primary", null, [["standup", "Standup", true], ["standup-moved", "Moved standup", true]], "string"],
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
@@ -4074,12 +4080,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         listOnly: [listOnlyRead.status, calendarRefusal(listOnlyRead.body), listOnlyUpdate.status, calendarRefusal(listOnlyUpdate.body), eventsCalled(listOnly.google.calls).length]
       },
       {
-        calendars: [200, [
-          { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
-          { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
-          { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
-          { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false }
-        ]],
+        calendars: [200, expectedSeededCalendars],
         plainFeed: [200, "plain@example.com", 0],
         roleUpdate: [403, ["access_denied", undefined, "not_accepted"], 200, "Updated planning", 1],
         listOnly: [403, ["access_denied", "capability_missing", undefined], 403, ["access_denied", "capability_missing", "not_accepted"], 0]

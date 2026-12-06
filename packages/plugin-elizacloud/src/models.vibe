@@ -9,7 +9,7 @@ import type {
   TextToSpeechParams,
   TranscriptionParams,
 } from "@elizaos/core"
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { elizaCloudApiKey, elizaCloudEmbeddingApiKey, Schemas, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
 import { createElizaCloudClient, elizaCloudAuthorized } from "./authorization.egress.vibe"
 import {
@@ -144,13 +144,15 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   return collected
 }
 
-effect function executeAuthorizedJson(
+effect function executeAuthorizedPost<A>(
   url: string,
   key: Redacted.Redacted<SecretElizaCloudKey>,
   body: object,
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
-): unknown!CloudModelFailed {
+  acceptJson: boolean,
+  read: (response: HttpClientResponse.HttpClientResponse) => A!CloudModelFailed,
+): A!CloudModelFailed {
   const layer = fetchFn === undefined
     ? Layer.merge(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }))
     : Layer.mergeAll(
@@ -159,8 +161,8 @@ effect function executeAuthorizedJson(
         Layer.succeed(FetchHttpClient.Fetch, fetchFn),
       )
   provide layer {
-    const request = elizaCloudAuthorized(HttpClientRequest.post(url), key).pipe(
-      HttpClientRequest.acceptJson,
+    const base = elizaCloudAuthorized(HttpClientRequest.post(url), key)
+    const request = (acceptJson ? base.pipe(HttpClientRequest.acceptJson) : base).pipe(
       HttpClientRequest.bodyText(JSON.stringify(body), "application/json"),
     )
     const response = timeout(HttpClient.execute(request), "60 seconds") catch effect () => {
@@ -169,10 +171,22 @@ effect function executeAuthorizedJson(
     if (response.status < 200 || response.status >= 300) {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned HTTP ${response.status}.` })
     }
+    return try read(response)
+  }
+}
+
+effect function executeAuthorizedJson(
+  url: string,
+  key: Redacted.Redacted<SecretElizaCloudKey>,
+  body: object,
+  stage: string,
+  fetchFn: typeof globalThis.fetch | undefined,
+): unknown!CloudModelFailed {
+  return try executeAuthorizedPost(url, key, body, stage, fetchFn, true, (response) => effect {
     return response.json catch effect () => {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned invalid JSON.` })
     }
-  }
+  })
 }
 
 effect function executeAuthorizedBinary(
@@ -182,28 +196,12 @@ effect function executeAuthorizedBinary(
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
 ): Uint8Array!CloudModelFailed {
-  const layer = fetchFn === undefined
-    ? Layer.merge(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }))
-    : Layer.mergeAll(
-        FetchHttpClient.layer,
-        Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Layer.succeed(FetchHttpClient.Fetch, fetchFn),
-      )
-  provide layer {
-    const request = elizaCloudAuthorized(HttpClientRequest.post(url), key).pipe(
-      HttpClientRequest.bodyText(JSON.stringify(body), "application/json"),
-    )
-    const response = timeout(HttpClient.execute(request), "60 seconds") catch effect () => {
-      throw new CloudModelFailed({ stage, status: 0, detail: `Cloud ${stage} request failed.` })
-    }
-    if (response.status < 200 || response.status >= 300) {
-      throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned HTTP ${response.status}.` })
-    }
+  return try executeAuthorizedPost(url, key, body, stage, fetchFn, false, (response) => effect {
     const buffer = response.arrayBuffer catch effect () => {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned unreadable audio.` })
     }
     return new Uint8Array(buffer)
-  }
+  })
 }
 
 export function handleCloudTextSmall(runtime: IAgentRuntime, params: GenerateTextParams): Promise<string> {

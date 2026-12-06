@@ -2,7 +2,7 @@
 import { readTurnContext } from "@elizaos/agent"
 import { showsApp } from "@elizaos/agent-host"
 import { SchemaIssue } from "effect"
-import { defineAction, defineProvider, extractUserText, incomingMessagePersistenceSnapshot, OWNER_EXCLUSIVE_DISCLOSURE_GATE, serviceOf, sha256Hex, unwrapUserMessageText, type Action, type ActionResult, type ActionTools, type AppliedEffectReceipt, type Asked, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
+import { defineAction, defineProvider, extractUserText, incomingMessagePersistenceSnapshot, OWNER_EXCLUSIVE_DISCLOSURE_GATE, serviceContractKey, serviceOf, sha256Hex, unwrapUserMessageText, type Action, type ActionResult, type ActionTools, type AppliedEffectReceipt, type Asked, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
   calendarAction as calendarActionSpec, calendarContextProvider, changedEndMs, changeTarget, chatCreateReviewed, chatDeleteStep, contextLookahead, createEndMs, createLength, dayRead, deleteAnswer, freeTimeRead, guestChange, intervalFree, lookupDaysAhead, lookupDaysBack, lookupNearAhead,
   lookupNearBack, lookupReadLimit, lookupSpanDays, lookupStep, morningAdmission, occurrenceChoice, offDay, ownerPointedAt, residentDeleteStep, slotMinutesAllowed, createStore, freeRead, windowNote, type CalendarConnection, type GuestChange, type MaybeOwnerAnswer, type MaybeScope, type MaybeStatedClock, type OwnerAnswer,
@@ -919,11 +919,20 @@ function calendarHostOf(runtime: IAgentRuntime): CalendarHost | undefined {
 
 const assistantServiceType = "personal-assistant"
 
+interface AssistantCalendarZoneService {
+  readonly ownerCalendarZone: () => unknown
+}
+
+const assistantCalendarZoneKey = serviceContractKey<typeof assistantServiceType, AssistantCalendarZoneService>(
+  assistantServiceType,
+  (found): found is AssistantCalendarZoneService =>
+    typeof found === "object" && found !== null && "ownerCalendarZone" in found && typeof found.ownerCalendarZone === "function",
+)
+
 async function ownerZone(runtime: IAgentRuntime): Promise<string | undefined> {
-  const assistant: unknown = runtime.getService(assistantServiceType)
-  const read = typeof assistant === "object" && assistant !== null && "ownerCalendarZone" in assistant ? assistant.ownerCalendarZone : undefined
-  if (typeof read !== "function") return undefined
-  const zone: unknown = await Promise.resolve().then(() => read.call(assistant)).catch(() => undefined)
+  const assistant = serviceOf(runtime, assistantCalendarZoneKey)
+  if (assistant === null) return undefined
+  const zone: unknown = await Promise.resolve().then(() => assistant.ownerCalendarZone()).catch(() => undefined)
   return typeof zone === "string" ? zone : undefined
 }
 
@@ -962,19 +971,24 @@ function refusedFrom(result: ActionResult): Refused {
   }
 }
 
-async function handleRead(tools: ActionTools<undefined>, input: Record<string, unknown>): Promise<Handled<readonly []> | Refused> {
+async function runHostAction(tools: ActionTools<undefined>, input: Record<string, unknown>): Promise<{ readonly ok: true; readonly result: ActionResult } | { readonly ok: false; readonly refused: Refused }> {
   const host = calendarHostOf(tools.runtime)
-  if (host === undefined) return { refused: "The calendar isn't running.", userFacingText: "The calendar isn't running.", verifiedUserFacing: true }
+  if (host === undefined) return { ok: false, refused: { refused: "The calendar isn't running.", userFacingText: "The calendar isn't running.", verifiedUserFacing: true } }
   const result = await invokeCalendarAction(host, tools.runtime, tools.message, input)
-  if (!result.success) return refusedFrom(result)
+  return result.success ? { ok: true, result } : { ok: false, refused: refusedFrom(result) }
+}
+
+async function handleRead(tools: ActionTools<undefined>, input: Record<string, unknown>): Promise<Handled<readonly []> | Refused> {
+  const ran = await runHostAction(tools, input)
+  if (!ran.ok) return ran.refused
+  const { result } = ran
   return { ...(result.text === undefined ? {} : { text: result.text }), ...(result.data === undefined ? {} : { data: result.data }), filed: [] as const }
 }
 
 async function handleWrite<R>(tools: ActionTools<undefined>, input: Record<string, unknown>, receipt: R): Promise<Handled<readonly [R]> | Refused | Asked> {
-  const host = calendarHostOf(tools.runtime)
-  if (host === undefined) return { refused: "The calendar isn't running.", userFacingText: "The calendar isn't running.", verifiedUserFacing: true }
-  const result = await invokeCalendarAction(host, tools.runtime, tools.message, input)
-  if (!result.success) return refusedFrom(result)
+  const ran = await runHostAction(tools, input)
+  if (!ran.ok) return ran.refused
+  const { result } = ran
   const applied = result.effectReceipts?.[0]
   if (applied === undefined) return { asked: result.text ?? "", ...(result.data === undefined ? {} : { data: result.data }) }
   return {
