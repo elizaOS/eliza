@@ -198,6 +198,9 @@ public:
 
     ~BasicBigCoreAffinityScope() {
         if (!active_) return;
+        if (!saved_allowed_.empty() && ops_.set_allowed(saved_allowed_)) {
+            return;
+        }
         const int configured = ops_.configured_cpus();
         if (configured > 0) {
             std::vector<int> all;
@@ -205,10 +208,7 @@ public:
             for (int c = 0; c < configured; ++c) {
                 all.push_back(c);
             }
-            if (ops_.set_allowed(all)) return;
-        }
-        if (!saved_allowed_.empty()) {
-            ops_.set_allowed(saved_allowed_);
+            ops_.set_allowed(all);
         }
     }
 
