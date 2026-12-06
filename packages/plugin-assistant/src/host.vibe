@@ -1,6 +1,7 @@
 // spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held"; spec/assistant/goals.md, "A goal's check-ins are reconciled with its status and cadence on every change"; spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { ModelType, ServiceType, serviceOf, type IAgentRuntime, type Memory, type NotificationService, type ReminderPresentation, type Service, type UUID } from "@elizaos/core"
+import { ModelType, ServiceType, createReminderPresentation, serviceOf, type IAgentRuntime, type Memory, type NotificationService, type ReminderPresentation, type Service, type UUID } from "@elizaos/core"
+import { sharedReminderPresentationAuthority } from "@elizaos/plugin-assistant-client"
 import { ownerApprovals, type ScheduledTasksApi } from "@elizaos/agent-host"
 import type { CalendarEventFacts, CalendarService } from "@elizaos/plugin-calendar"
 import { sentAgain, type DeliveryEnd } from "../gen/assistant__reminderEscalation.effect.vibe"
@@ -214,10 +215,31 @@ function runtimeModel(runtime: IAgentRuntime): Model.Shape {
   }
 }
 
+const issuedPresentations = new WeakMap<ReminderPresentation, string>()
+let nextPresentationId = 0
+
+export effect function issueReminderPresentation(body: string, chatText: string, title: string): (ReminderPresentation | undefined)!! {
+  const authority = sharedReminderPresentationAuthority()
+  nextPresentationId += 1
+  const identity = `reminder-presentation:${nextPresentationId}`
+  const issued = authority.issue(identity, body, chatText, title) catch () => undefined
+  if (issued === undefined) return undefined
+  const presentation = Effect.try(() => createReminderPresentation(issued.body, issued.chatText, issued.title)) catch () => undefined
+  if (presentation === undefined) return undefined
+  issuedPresentations.set(presentation, identity)
+  return presentation
+}
+
 function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   const failed = (ending: DeliveryEnd) => (cause: unknown) => new DeliveryFailed({ reason: cause instanceof Error ? cause.message : String(cause), ending })
   return {
     effect present({ taskId, kind, roomId, presentation, conversationOnly, opensChat }) {
+      const issuedId = issuedPresentations.get(presentation)
+      if (issuedId !== undefined) {
+        const authority = sharedReminderPresentationAuthority()
+        const valid = (try authority.isTrusted(issuedId)) && (try authority.matches(issuedId, presentation.chatText))
+        if (!valid) throw new DeliveryFailed({ reason: "The reminder presentation authority does not match", ending: "NothingSent" })
+      }
       if (conversationOnly === true && roomId === undefined) throw new DeliveryFailed({ reason: "The reminder has no conversation to post in", ending: "NothingSent" })
       if (conversationOnly !== true) {
         const notifications = runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
@@ -243,11 +265,11 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
 }
 
 export effect function presentWithReceipt(presented: Presented) {
-  const shown = (try Presenter).present(presented) catch (failed) => failed
-  const answer = shown instanceof DeliveryFailed && sentAgain(shown.ending)
-    ? { kind: "retry", afterMs: 60_000, reason: shown.reason } satisfies DeliveryAnswer
+  const shown = (try Presenter).present(presented) catch (failed) => ({ failed })
+  const answer = shown !== undefined && sentAgain(shown.failed.ending)
+    ? { kind: "retry", afterMs: 60_000, reason: shown.failed.reason } satisfies DeliveryAnswer
     : { kind: "delivered" } satisfies DeliveryAnswer
-  return { confirmed: !(shown instanceof DeliveryFailed), answer }
+  return { confirmed: shown === undefined, answer }
 }
 
 export effect function presentOnce(presented: Presented) {

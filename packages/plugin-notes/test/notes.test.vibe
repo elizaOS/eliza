@@ -314,7 +314,7 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const uniqueEditedTitle = try getting(message("open the note about movie night"), { title: "Movie Night" })
   const planForMovie = try notes.create({ content: "Movie Night Plan\nPick a film" })
   const twoEditedTitles = try getting(message("open the note about movie night"), { title: "Movie Night" })
-  const editor = (try promise(() => notesServiceClass(notes).start(undefined as never))) as unknown as { matchesSavedEditor(noteId: string, query: string): Promise<boolean> }
+  const editor: { matchesSavedEditor(noteId: string, query: string): Promise<boolean> } = (try promise(() => notesServiceClass(notes).start(undefined as never))) as never
   const opensBy = (query: string) => promise(() => editor.matchesSavedEditor(plan.value.note.id, query))
   const editorMatches = [try opensBy(plan.value.note.id), try opensBy("Taco Night Plan"), try opensBy("Taco Night"), try opensBy(shopping.value.note.id)]
   const trekIds = [trek.data?.noteId, trekAgain.data?.noteId]
@@ -860,7 +860,7 @@ const openPhoneNote = { kind: "note", id: phoneNote.noteId, revision: phoneNote.
 function phoneModel(replies: string[]) {
   const asked: string[] = []
   const cache = new Map<string, unknown>()
-  const runtime = {
+  const runtime: IAgentRuntime = {
     useModel: async (_type: unknown, params: { readonly messages?: readonly { readonly content: string }[] }) => {
       asked.push(params.messages?.[0]?.content ?? "")
       return replies.shift() ?? ""
@@ -871,7 +871,7 @@ function phoneModel(replies: string[]) {
       return true
     },
     logger: { warn: () => undefined },
-  } as unknown as IAgentRuntime
+  } as never
   return { runtime, asked }
 }
 
@@ -971,7 +971,7 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   ])
   const erase = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "erase" }
   assert.deepEqual([family.prepare?.(erase), phoneTurn(model.runtime, "erase my groceries note", home).admit(family.prepare?.(erase) ?? erase)], [erase, undefined])
-  const unkept = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as unknown as IAgentRuntime
+  const unkept: IAgentRuntime = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as never
   const unkeptFamily = notesDeviceFamily(unkept)
   const unkeptGrounding = (words: string, call: unknown) => {
     const turn = phoneTurn(unkept, words, home)
