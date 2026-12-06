@@ -12,14 +12,14 @@ const attempts = new Map<string, JournaledAttempt>();
 const outputs = new Map<string, DeviceEffect[]>();
 
 const store: DeviceJournal = {
-  get: async (proposalId) => entries.get(proposalId),
-  edit: async (proposalId, expectedRevision, next) => {
+  get: (proposalId) => Promise.resolve(entries.get(proposalId)),
+  edit: (proposalId, expectedRevision, next) => {
     const current = entries.get(proposalId);
-    if ((current === undefined ? 0 : current.revision) !== expectedRevision) return false;
+    if ((current === undefined ? 0 : current.revision) !== expectedRevision) return Promise.resolve(false);
     entries.set(proposalId, next);
-    return true;
+    return Promise.resolve(true);
   },
-  list: async () => [...entries.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, entry]) => entry),
+  list: () => Promise.resolve([...entries.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, entry]) => entry)),
 };
 
 const bindingFor = (key: string): AttemptBinding => ({ proposalId: `proposal-${key}`, digest: `digest-${key}`, operationId: "op1", operation });

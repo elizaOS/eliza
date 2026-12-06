@@ -8,10 +8,10 @@ import { Effect, Exit } from "effect";
 export async function runDriverStdin<Event, State>(
   target: {
     reset(): void | Promise<void>;
-    dispatch(key: string, event: Event): unknown | Promise<unknown>;
+    dispatch(key: string, event: Event): unknown;
     observe(key: string): State | Promise<State>;
-    observeOutput?(key: string): unknown | Promise<unknown>;
-    [Symbol.asyncDispose]?: () => Promise<void>;
+    observeOutput?(key: string): unknown;
+    [Symbol.asyncDispose]?: () => PromiseLike<void>;
   },
   key: string,
   includeOutput = false,

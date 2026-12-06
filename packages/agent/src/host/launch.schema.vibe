@@ -109,7 +109,7 @@ Schema.makeFilter(({ nativeScheduledMessages, nativeMessagesReviewKey, nativeWal
 
 export type LaunchDocument = typeof LaunchDocument.Type
 export type LaunchFrame = typeof LaunchFrame.Type
-export type ViewDeclaration = typeof View.Type
+export type ViewDeclaration = typeof LaunchViewSchema.Type
 
 export error LaunchDocumentRejected
 export error LaunchFrameRejected

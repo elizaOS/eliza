@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { json, source, tests } from "./support.mjs";
+import { json, plugin, source, tests } from "./support.mjs";
 
 function readThroughJvm(main, sources) {
   const temporary = mkdtempSync(join(tmpdir(), "shared-calendar-window-"));
