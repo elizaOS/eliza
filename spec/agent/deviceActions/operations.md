@@ -484,9 +484,9 @@ line, role then quoted label (`tab "Voicemail"`), which names that quoted
 label among the controls of that role only. When the whole supplied text
 is itself a listed label, it is matched as that literal label. A line
 whose role is absent from the screen is also matched as plain text.
-A label, quoted or not, is 1 to
-120 characters and the value at most 4,000, neither holding a control
-character other than a fill's line breaks.
+A label, quoted or not, is 1 to 120 characters, and the value is at most
+4,000. Neither holds a control character except for tabs and line feeds
+in the value of a fill.
 A label names a control by matching exactly; else alone when letter case is
 ignored; else as the only label it begins. A label that names no control,
 or several, changes nothing: the agent is told which labels come closest
@@ -536,7 +536,16 @@ same field and gives the value to write as the owner's own words, quoted
 or not, copied exactly, in a type, enter or put request ("type QA in the
 first name field"), a fill, set, change or edit request ("fill in the
 first name with Test") or a tap followed by typing ("tap the search bar
-and type coffee"). In an Inbox draft showing both editable Subject and
+and type coffee"). A literal multiline fill starts with “Fill”, the
+whole field label as listed, and “with”. It keeps all spaces, tabs and
+line feeds in the received message after the following space. To end the
+value with a line feed, use “Set”, the whole field label as listed, and
+“to” followed by the value between paired straight or curly double
+quotes. The opening and final quote delimit the value. Interior quotes
+and backslashes are literal. In both forms the label must name exactly
+one field, and the value is only text to type into that field. A button
+that answers a question needs its own choice from the owner.
+In an Inbox draft showing both editable Subject and
 Message fields, the email title or subject names Subject and the email
 text or body names Message, also as "draft email text". An affirmative
 request to rewrite that email draft more professionally can propose
