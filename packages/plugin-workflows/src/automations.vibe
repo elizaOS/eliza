@@ -4,7 +4,7 @@ import {
   promptTriggersServiceType, scheduledTasksServiceType,
   type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
 } from "@elizaos/agent-host"
-import { clockWords, spokenName, type Schedule } from "./when.ts"
+import { clockWords, spokenName, type Schedule } from "./when.vibe"
 
 export interface AutomationRow {
   readonly kind: "prompt" | "task"

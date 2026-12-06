@@ -8,7 +8,7 @@ import {
   changeAutomation, editPrompt, namedAutomations, otherAutomations, promptRuns, runAutomation, schedulePrompt,
   type AutomationChangeKind, type AutomationRow, type OtherAutomations, type PromptEdit,
 } from "./automations.vibe"
-import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
+import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.vibe"
 import {
   affirms, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
