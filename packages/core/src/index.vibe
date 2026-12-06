@@ -907,7 +907,7 @@ export {
 } from "./security/secret-swap.vibe"
 export { ownerReplyText, restoreOwnerReplyText, withOwnerReplyScope } from "./security/owner-reply.vibe"
 export { privacyPlugin, type PrivacyMode } from "./security/privacy-plugin.vibe"
-export { AgentEventService, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
+export { AgentEventService, agentEventServiceKey, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
 export {
   bridgeActionCompletedToStreams,
   bridgeActionStartedToStreams,
@@ -937,6 +937,7 @@ export {
 export {
   NotificationNativeError,
   NotificationService,
+  notificationServiceKey,
   type NotificationServiceAvailability,
   type NotificationServiceLifecycleRuntime,
   type NotificationServiceRecovery,
@@ -1194,12 +1195,17 @@ export {
 } from "./kinds/setting.vibe"
 export {
   loadService,
+  serviceContractKey,
   serviceKey,
   ServiceNotLoaded,
   serviceOf,
+  servicesOf,
   type ServiceClassFor,
   type ServiceInstance,
   type ServiceKey,
+  type ServiceListRuntime,
+  type ServiceLoadRuntime,
+  type ServiceLookupRuntime,
 } from "./kinds/service.vibe"
 export {
   type OptimizationRootDirResolver,

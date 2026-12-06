@@ -11,13 +11,13 @@ import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { dossierControl, ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
-import { commitEvaluatorProgress, evidenceOf, sourceOf, stageEvaluatorOutput, stagedOutput } from "../src/evaluators/progress.vibe"
+import { commitEvaluatorProgress, evidenceOf, reconcileEvaluatorEvidence, sourceOf, stageEvaluatorOutput, stagedOutput } from "../src/evaluators/progress.vibe"
 import { runEvaluators } from "../src/evaluators/runner.vibe"
 import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -36,7 +36,7 @@ const heard = (id: string, text: string) => ({ id: id as UUID, entityId: "owner-
 
 it.effect('Create each reminder I asked for, once, at the planned time with the delivery the message chose, and with an alert when nobody stated one, from a plan in the shape the model is told (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"; spec/assistant/reminders.md, "A known delivery choice is kept, and only an unknown one is taken from the message"; spec/assistant/reminders.md, "An alert nobody stated is an alert")', effect () => {
   const seen = ports()
-  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}))
+  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}), check({}), check({ requested: false }))
   provide portsLayer(seen) {
     const first = try createReminder(asked("m1"))
     const again = try createReminder(asked("m1"))
@@ -50,6 +50,11 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
     const told = (args: object) => validateToolArgs(ownerRemindersAction, args)
     const stretch = try Effect.try(() => told({ op: "create", plan: { title: "Stretch", due: { kind: "in", minutes: 10 } } }))
     const stretched = reminderReply(try createReminder({ ...asked("m2"), plan: stretch.args?.plan, text: "remind me in 10 minutes to stretch" }))
+    const blankOutcome = try createReminder({ ...asked("m3"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "remind me in 20 minutes to " })
+    const blank = reminderReply(blankOutcome)
+    try equal([blank.success, blank.data?.outcome ?? null, blankOutcome.kind === "blankTitle" ? blankOutcome.intent.reminderPhase : blankOutcome.kind], [false, "REMINDER_TITLE_MISSING", "IntentCancelled"])
+    const unaskedBlank = reminderReply(try createReminder({ ...asked("m4"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "what time is it" }))
+    try equal([unaskedBlank.success, unaskedBlank.data?.outcome ?? null], [false, "OWNER_REMINDER_INTENT_MISMATCH"])
     const dues = [{ kind: "at", instant: "2026-11-22T16:00:00Z" }, { kind: "local", date: "2026-11-23", time: "09:00" }, { kind: "day", date: "2026-11-25" }, { kind: "repeat", time: "07:30" }, { kind: "repeat", time: "07:30", days: ["mon", "fri"] }, { kind: "every", minutes: 30 }]
     const refused = try Effect.try(() => dues.flatMap((due) => [
       ...told({ op: "create", plan: { title: "Stretch", body: "Neck and back", due, destination: "chat", alert: null } }).errors,
@@ -193,7 +198,7 @@ it.effect('A stated local reminder time the zone repeats is refused rather than 
 })
 
 it.effect(`Show Reminders while a reminder I asked for in chat is saved, and save it from any owner chat but never for another role (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked")`, effect () => {
-  const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
+  const runtime: IAgentRuntime = { contexts: try Effect.try(() => new ContextRegistry()) } as never
   try Effect.try(() => runtime.contexts.tryRegister(remindersContext))
   const registered = { ...ownerRemindersAction, contexts: try Effect.try(() => resolveActionContexts(ownerRemindersAction)) }
   const runsOnTurn = try Effect.try(() => canActionRun(registered, { userRoles: ["OWNER"], activeContexts: ["general"] }))
@@ -248,7 +253,7 @@ it.effect('An answer to "when should I remind you?" finishes the reminder that d
 
 it.effect('The owner\'s message is checked again with no output limit on the model and with low reasoning (spec/assistant/reminders.md, "The original message is checked before a reminder is written")', effect () => {
   const asked: Array<{ readonly providerOptions?: unknown }> = []
-  const runtime = { agentId: "agent-1", useModel: async (_model: unknown, params: { readonly providerOptions?: unknown }) => { asked.push(params); return check({}) } } as unknown as IAgentRuntime
+  const runtime: IAgentRuntime = { agentId: "agent-1", useModel: async (_model: unknown, params: { readonly providerOptions?: unknown }) => { asked.push(params); return check({}) } } as never
   const checked = try tryPromise(() => onAgent(runtime, checkOriginalMessage("remind me in 20 minutes to call the dentist")))
   try tryPromise(() => onAgent(runtime, effect { return try (try Model).complete("Write the owner's day.", "No events.") }))
   try equal([checked?.requested, asked.map((params) => Object.keys(params).sort()), asked.map((params) => params.providerOptions)], [true, [["prompt", "providerOptions", "system"], ["prompt", "system"]], [{ eliza: { thinking: "low" } }, undefined]])
@@ -627,10 +632,12 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: "run a 10K" }, "g14"),
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: " " }, "g15"),
     ]
+    const blank = try changeGoal({ op: "create", title: " ", cadence: "none" }, "g15b")
     const listed = try changeGoal({ op: "list" }, "g16")
-    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), listed: listed.text }, {
+    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), blank: [outcomeOf(blank).success, outcomeOf(blank).outcome ?? null], listed: listed.text }, {
       both: [true, true],
       renames: [[true, 'Renamed the goal "Drink less coffee" to "Drink no coffee".'], [false, "existing"], [false, "GOAL_TITLE_MISSING"]],
+      blank: [false, "GOAL_TITLE_MISSING"],
       listed: 'Your goals:\n- "Run a 10k" (active, daily check-ins)\n- "Run a marathon" (active)\n- "Run a half marathon" (archived)\n- "Run a half marathon" (active)\n- "Sleep by eleven" (active)\n- "Drink no coffee" (active)',
     })
   }
@@ -691,6 +698,8 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
     const ambiguous = try changeTodos({ op: "complete", target: "buy milk" }, heard("t4", "done with milk"))
     const byRef = try changeTodos({ op: "complete", target: "t-1" }, heard("t5", "done with the first"))
     try equal([duplicate, ambiguous, byRef].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[false, "duplicate"], [false, "ambiguous"], [true, null]])
+    const blank = try changeTodos({ op: "create", content: " " }, heard("t0", "add "))
+    try equal([blank.success, blank.data?.outcome ?? null], [false, "TODO_CONTENT_MISSING"])
     try equal((try currentTodos()).todos.map(({ todoId, todoStatus }) => [todoId, todoStatus]), [[1, "TodoCompleted"], [2, "TodoPending"]])
     try changeTodos({ op: "create", content: "call mom" }, heard("t6", "add call mom"))
     const completed = try changeTodos({ op: "complete", target: "call mom" }, heard("t7", "called mom"))
@@ -707,6 +716,8 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
       },
       { completion: "applied", unchanged: [true, "noop", "unchanged"], replay: [true, "noop", "replayed"], current: ["TodoPending", 0] },
     )
+    const blankRename = try changeTodos({ op: "rename", target: "call mom", content: " " }, heard("t13", "rename call mom to nothing"))
+    try equal([blankRename.success, blankRename.data?.outcome ?? null], [false, "TODO_CONTENT_MISSING"])
     const news = try changeTodos({ op: "create", content: "Read the news" }, heard("n1", "add read the news"))
     const notNews = try changeTodos({ op: "create", content: "Read the new" }, heard("n2", "add read the new"))
     try changeTodos({ op: "complete", target: "Read the new" }, heard("n3", "read the new one"))
@@ -947,7 +958,7 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
   const cache = new Map<string, unknown>()
   const prompts: string[] = []
   const answers: unknown[] = []
-  const runtime = {
+  const runtime: IAgentRuntime = {
     agentId: "agent-1",
     getCache: async (key: string) => cache.get(key),
     setCache: async (key: string, value: unknown) => { cache.set(key, value); return true },
@@ -955,7 +966,7 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
     getSetting: (name: string) => name === "ELIZA_ADMIN_ENTITY_ID" ? "owner-1" : name === "TIMEZONE" ? "America/New_York" : undefined,
     getService: () => null,
     useModel: async (_model: unknown, params: { readonly prompt: string }) => { prompts.push(params.prompt); return JSON.stringify(answers.shift() ?? {}) },
-  } as unknown as IAgentRuntime
+  } as never
   return { runtime, prompts, answers }
 }
 
@@ -1077,6 +1088,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       try changeRoutine({ op: "create", title: "Brush teeth", times: ["08:00", "21:30"], days: ["wed", "mon"] }, "h10"),
       try changeRoutine({ op: "create", title: "Nap", times: ["25:00"] }, "h11"),
       try changeRoutine({ op: "create", title: "Nap" }, "h12"),
+      try changeRoutine({ op: "create", title: " ", windows: ["afternoon"] }, "h11b"),
     ]
     const brush = rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth")
     seen.now = Date.parse("2026-11-24T02:30:00Z")
@@ -1131,7 +1143,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
-      timed: [[true, 'Added the routine "Brush teeth" for 08:00, 21:30 on Wed, Mon.'], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TIME_INVALID"]],
+      timed: [[true, 'Added the routine "Brush teeth" for 08:00, 21:30 on Wed, Mon.'], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TITLE_MISSING"]],
       triggers: [{ kind: "cron", expression: "0 8 * * 1,3", tz: "America/New_York" }, { kind: "cron", expression: "30 21 * * 1,3", tz: "America/New_York" }],
       replies: [
         [true, 'Added the routine "Stretch" for afternoon (15:00) every day.'], [true, '"Stretch" was already added by this request; nothing new was created.'],
@@ -1263,6 +1275,8 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
   })
   assert.strictEqual(created.success, true, created.text)
+  const unreadBrief: ActionResult = try tryPromise(() => onAgent(runtime, composeBrief("compose_morning", "today")))
+  const unreadPrompt = prompts[0] ?? ""
   try Effect.sync(() => Object.assign(runtime, {
     agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
     getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
@@ -1278,8 +1292,11 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
   const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
   assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
   const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
-  try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
-  const lines = prompts[0]?.split("\n") ?? []
+  try equal([
+    unreadBrief.success, unreadPrompt.includes("# Calendar\nNo events."), unreadPrompt.includes("# Calendar\nThis could not be read"),
+    created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[1]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[1]?.includes("Appointment instructions"),
+  ], [true, false, true, true, true, false, 2, true, false])
+  const lines = prompts[1]?.split("\n") ?? []
   try equal([
     lines.find((line) => line.startsWith("- Workshop")), lines.find((line) => line.startsWith("- Retreat")),
     lines.some((line) => line.startsWith("- Work Fair") || line.startsWith("- Previous handoff")),
@@ -1479,9 +1496,14 @@ it.effect('The daily dossier fires once per owner day, only after the owner\'s o
   }
 })
 
+const dossierFixture = (at: number, ...answers: string[]) => {
+  const seen = ports(at)
+  seen.answers.push(...answers)
+  return seen
+}
+
 it.effect(`The daily dossier counts the previous fire on the destination clock (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up"; spec/assistant/scheduledDossiers.md, "A move of the owner's clock renumbers the stored times onto the new clock")`, effect () => {
-  const seen = ports(Date.UTC(2026, 10, 22, 0, 0))
-  seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
+  const seen = dossierFixture(Date.UTC(2026, 10, 22, 0, 0), "Your day in Seoul.", "Your day in Los Angeles.")
   provide portsLayer(seen) {
     try stateOwnerZone("Asia/Seoul")
     const enabled = try setDossier(true, 360, false)
@@ -1492,8 +1514,7 @@ it.effect(`The daily dossier counts the previous fire on the destination clock (
     try equal([enabled.changed, inSeoul.kind, inLosAngeles.kind, inLosAngeles.control.fires, seen.presented.length],
       [true, "fired", "fired", 2, 2])
   }
-  const east = ports(Date.UTC(2026, 11, 4, 7, 30))
-  east.answers.push("Your day in Los Angeles.", "Your next day in New York.")
+  const east = dossierFixture(Date.UTC(2026, 11, 4, 7, 30), "Your day in Los Angeles.", "Your next day in New York.")
   provide portsLayer(east) {
     try stateOwnerZone("America/Los_Angeles")
     try setDossier(true, 0, false)
@@ -1511,25 +1532,23 @@ it.effect(`The daily dossier counts the previous fire on the destination clock (
 })
 
 it.effect('The daily dossier does not fire again after the owner moves east across midnight (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
-  const seen = ports(Date.UTC(2026, 10, 22, 12, 0))
-  seen.answers.push("Your day in Los Angeles.", "Your day in New York.")
+  const seen = dossierFixture(Date.UTC(2026, 10, 22, 12, 0), "Your day in Los Angeles.", "Your day in New York.")
   provide portsLayer(seen) {
     try stateOwnerZone("America/Los_Angeles")
     const enabled = try setDossier(true, 360, false)
-    const inLosAngeles = try ownerActivity("unlock", true)
+    const first = try ownerActivity("unlock", true)
     seen.now += hour
     try stateOwnerZone("America/New_York")
-    const inNewYork = try ownerActivity("unlock", true)
+    const second = try ownerActivity("unlock", true)
     seen.now += 24 * hour
-    const nextDay = try ownerActivity("unlock", true)
-    try equal([enabled.changed, inLosAngeles.kind, inNewYork.kind, nextDay.kind, nextDay.control.fires, seen.presented.length],
+    const third = try ownerActivity("unlock", true)
+    try equal([enabled.changed, first.kind, second.kind, third.kind, third.control.fires, seen.presented.length],
       [true, "fired", "ignored", "fired", 2, 2])
   }
 })
 
 it.effect('The daily dossier does not fire twice on the fall-back night (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
-  const seen = ports(Date.UTC(2026, 9, 31, 13, 30))
-  seen.answers.push("Your day before the fall-back.", "Your day after the fall-back.")
+  const seen = dossierFixture(Date.UTC(2026, 9, 31, 13, 30), "Your day before the fall-back.", "Your day after the fall-back.")
   provide portsLayer(seen) {
     try stateOwnerZone("America/Los_Angeles")
     const enabled = try setDossier(true, 360, false)
@@ -1537,30 +1556,29 @@ it.effect('The daily dossier does not fire twice on the fall-back night (spec/as
     seen.now = Date.UTC(2026, 10, 1, 9, 30)
     const repeatedHour = try ownerActivity("unlock", true)
     seen.now = Date.UTC(2026, 10, 1, 14, 30)
-    const nextDay = try ownerActivity("unlock", true)
-    try equal([enabled.changed, beforeFallBack.kind, repeatedHour.kind, nextDay.kind, nextDay.control.fires, seen.presented.length],
+    const afterFallBack = try ownerActivity("unlock", true)
+    try equal([enabled.changed, beforeFallBack.kind, repeatedHour.kind, afterFallBack.kind, afterFallBack.control.fires, seen.presented.length],
       [true, "fired", "ignored", "fired", 2, 2])
   }
 })
 
 it.effect('The daily dossier does not fire again for an upgraded late fire after the owner moves west (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
-  const seen = ports(Date.UTC(2026, 10, 22, 20, 0))
-  seen.answers.push("Your day in Seoul.", "Your day in Los Angeles.")
+  const seen = dossierFixture(Date.UTC(2026, 10, 22, 20, 0), "Your day in Seoul.", "Your day in Los Angeles.")
   provide portsLayer(seen) {
     try stateOwnerZone("Asia/Seoul")
     const enabled = try setDossier(true, 360, false)
-    const inSeoul = try ownerActivity("unlock", true)
-    try writeRecord("dossier", inSeoul.control)
+    const seoul = try ownerActivity("unlock", true)
+    try writeRecord("dossier", seoul.control)
     try dossierControl()
     seen.now += hour
     try stateOwnerZone("America/Los_Angeles")
-    const inLosAngeles = try ownerActivity("unlock", true)
-    try equal([enabled.changed, inSeoul.kind, inLosAngeles.kind, inLosAngeles.control.fires, seen.presented.length],
+    const west = try ownerActivity("unlock", true)
+    try equal([enabled.changed, seoul.kind, west.kind, west.control.fires, seen.presented.length],
       [true, "fired", "ignored", 1, 1])
   }
 })
 
-const evaluatorRuntime = (answer: () => Promise<string>) => ({ agentId: "agent-1", useModel: answer }) as unknown as IAgentRuntime
+const evaluatorRuntime = (answer: () => Promise<string>): IAgentRuntime => ({ agentId: "agent-1", useModel: answer }) as never
 const turn = { id: "m-1" as UUID, entityId: "owner-1" as UUID, roomId: "room-1" as UUID, content: { text: "I moved to Lisbon" }, createdAt: 3 } satisfies Memory
 
 it.effect('Evaluators run in priority order, a failing processor leaves its peers running, and local output survives a failed model call (spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"; spec/assistant/evaluatorRunner.md, "Story: Prepare the evaluator batch without blocking peer callbacks")', effect () => {
@@ -1656,6 +1674,14 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
       const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
       try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
     }
+    provide Calendar = {
+      effect events() {
+        throw new CalendarUnavailable({ reason: "The agent has no calendar service" })
+      },
+    } {
+      const unread = try collectFacts(seen.now, zone)
+      try equal([unread.facts.includes("# Calendar\nThe calendar could not be read"), unread.facts.includes("No calendar events today"), unread.partial], [true, false, true])
+    }
   }
 })
 
@@ -1666,7 +1692,7 @@ const reminderTarget = { sourceId: "phone", sourceRevision: "a".repeat(64), remi
 function reminderTurn(ownerText: string, selectedObject: object | undefined, observed: object = {}, startedAt = Date.now() - 1_000): DeviceTurn {
   const observation = { view: "reminders", revision: 1, sensitive: false, timeZone: "Europe/Berlin", ...observed, ...(selectedObject === undefined ? {} : { selectedObject }) } as DeviceTurn["observation"]
   return negotiatedOwnerTurn(phoneCapabilities, {
-    runtime: { actions: [{ name: "OWNER_REMINDERS" }] } as unknown as IAgentRuntime, by: {} as DeviceTurn["by"],
+    runtime: { actions: [{ name: "OWNER_REMINDERS" }] } as never, by: {} as DeviceTurn["by"],
     message: { id: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: ownerText } } as DeviceTurn["message"],
     ownerText, observation, completedActionNavigation: false, completesReads: false, conversationId: "c1", requestId: "r1",
     startedAt, timeZone: "Europe/Berlin",
@@ -1684,7 +1710,7 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   const guessed = { at: 2_000_000_000_000, recurrence: null, dueAt: 2_000_000_000_000, alertMinutes: 0 }
   const listed = { kind: "reminder-source", id: "phone", revision: "a".repeat(64) }
   try equal<unknown>(offered(reminderTurn("remind me in 20 minutes to call mom", undefined)), ["clock_handoff:show", "clock_handoff:dismiss", "clock_handoff:set", "clock_handoff:snooze"])
-  const clockKept = { ...reminderTurn("wake me at 6:30", undefined), runtime: { actions: [{ name: "OWNER_REMINDERS" }, { name: "CLOCK_ALARM" }] } as unknown as IAgentRuntime }
+  const clockKept = { ...reminderTurn("wake me at 6:30", undefined), runtime: { actions: [{ name: "OWNER_REMINDERS" }, { name: "CLOCK_ALARM" }] } as never }
   try equal<unknown>(offered(clockKept), [])
   try equal<unknown>(try groundedReminder(create(guessed), reminderTurn("remind me in 20 minutes to call mom", undefined)), "REMINDER_RECORD_SOURCE_MISMATCH")
 
@@ -1817,4 +1843,23 @@ it.effect('A routine occurrence whose delivery never left is not shown, cannot b
     ["delivered", 1, "OccurrencePending", false],
     ["delivered", 1, "OccurrencePending", "paused"],
   ])
+})
+
+it.effect('Stale evaluator evidence prepares an audit and retires affected reducers, and reminder presentations are issued through the authority machine (spec/assistant/evaluatorProgress.md, "Story: Retire stale evidence with a recoverable audit record"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', effect () => {
+  const seen = ports()
+  const scope = { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "facts", schemaVersion: 1 }
+  const observed = [sourceOf(turn)]
+  const evidence = evidenceOf("batch-stale", turn, [turn], [], [])
+  const retiredIds: string[] = []
+  provide portsLayer(seen) {
+    const staged = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Lisbon"}', "binding-stale")
+    const committed = try commitEvaluatorProgress(scope, true, 0)
+    const edited = { ...turn, content: { text: "I moved to Madrid" } } satisfies Memory
+    const reconciled = try reconcileEvaluatorEvidence(scope, [sourceOf(edited)], (ids) => Effect.sync(() => { retiredIds.push(...ids); return true }))
+    const issued = try issueReminderPresentation("Check passport", "Check passport — reply done", "Reminder")
+    const mismatch = try issueReminderPresentation("Check passport", "Reminder: Check passport", "Reminder")
+    const blank = try issueReminderPresentation("", "Reminder: Check passport", "Reminder")
+    try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
+      ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
+  }
 })

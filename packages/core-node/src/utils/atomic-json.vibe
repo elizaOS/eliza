@@ -118,7 +118,21 @@ function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedW
   }
 }
 
-let tmpSequenceCounter = 0n
+export interface TemporaryNameAllocator {
+  allocate(target: string, pid?: number, clock?: number): string
+}
+
+export function createTemporaryNameAllocator(): TemporaryNameAllocator {
+  let sequence = 0n
+  return {
+    allocate(target: string, pid = processId(), clock = Date.now()): string {
+      sequence += 1n
+      return `${target}.tmp-${pid}-${clock}-${sequence}`
+    },
+  }
+}
+
+const defaultTemporaryNameAllocator = createTemporaryNameAllocator()
 
 interface WriteTail {
   readonly lock: EffectSemaphore.Semaphore
@@ -128,8 +142,7 @@ interface WriteTail {
 const asyncWriteTails = new Map<string, WriteTail>()
 
 function tmpPathFor(filePath: string): string {
-  tmpSequenceCounter += 1n
-  return `${filePath}.tmp-${processId()}-${Date.now()}-${tmpSequenceCounter}`
+  return defaultTemporaryNameAllocator.allocate(filePath)
 }
 
 effect function serialize(value: unknown, opts: NormalizedWriteOptions) {

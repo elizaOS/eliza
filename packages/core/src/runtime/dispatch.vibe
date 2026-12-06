@@ -2,6 +2,7 @@
 import { Machine, machine, type Diagnostics, type Event as DiagnosticsEvent, type Rejected as DiagnosticsRejected, type Severity } from "../../gen/core__diagnostics.effect.vibe"
 import { type Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError, toElizaError, type ElizaErrorSeverity, type ReportedError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { own, type Owned } from "../owned.vibe"
 import type { AgentRuntime } from "../runtime.vibe"
 import { processingPolicyFor } from "../security/processing-policy.vibe"
@@ -561,9 +562,15 @@ interface AgentEventStream {
   emit?: (event: { runId: string; stream: string; data: Record<string, unknown> }) => void
 }
 
+const agentEventStreamServiceKey = serviceContractKey(
+  ServiceType.AGENT_EVENT,
+  (found): found is Required<AgentEventStream> =>
+    typeof found === "object" && found !== null && "emit" in found && typeof found.emit === "function",
+)
+
 function forwardToAgentEventStream(runtime: AgentRuntime, entry: ReportedError, runId: UUID | undefined): void {
-  const service = runtime.getService(ServiceType.AGENT_EVENT) as AgentEventStream | null
-  if (!service || typeof service.emit !== "function") return
+  const service = serviceOf(runtime, agentEventStreamServiceKey)
+  if (!service) return
   try {
     service.emit({
       runId: runId ?? "runtime",

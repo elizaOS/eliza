@@ -5,9 +5,10 @@ import { agentOnSocket, launchOnSocket } from "./support/socket-agent.vibe"
 
 module node {
   import { createHash } from "node:crypto"
-  import { setTimeout as wait } from "node:timers/promises"
   import { isDeepStrictEqual } from "node:util"
   import { Effect, Schema } from "effect"
+
+  const wait = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import type { Memory, UUID } from "@elizaos/core"
   import { DeviceExecution, type DeviceAgent, type JournalIdentity } from "@elizaos/agent"
   import { readOperation } from "@elizaos/agent"

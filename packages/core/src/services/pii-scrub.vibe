@@ -3,6 +3,7 @@ import { mapStagePermits } from "../../gen/core__corpusPseudonyms.effect.vibe"
 import { formatError } from "../utils/errors.vibe"
 import { asLegacy, Foreign, foreign, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import {
   assembleContextPack,
   entityResolverFromStore,
@@ -255,15 +256,16 @@ effect function assembleContextStage(runtime: IAgentRuntime, item: PiiScrubQueue
   return { key, map, pack }
 }
 
+const knowledgeGraphServiceKey = serviceContractKey(
+  "eliza_knowledge_graph",
+  (found): found is Service & { getEntityStore: () => PiiEntityResolverStore } =>
+    typeof found === "object" && found !== null && "getEntityStore" in found && typeof found.getEntityStore === "function",
+)
+
 function entityResolverFromRuntime(runtime: IAgentRuntime): PiiContextSources["resolveEntity"] {
-  const withServices = runtime as { getService?: (name: string) => unknown }
-  if (typeof withServices.getService !== "function") return undefined
-  const kg = withServices.getService("eliza_knowledge_graph") as
-    | (Service & { getEntityStore?: () => PiiEntityResolverStore })
-    | null
-  const getStore = kg?.getEntityStore
-  if (!kg || typeof getStore !== "function") return undefined
-  return entityResolverFromStore(getStore.call(kg))
+  const kg = serviceOf(runtime, knowledgeGraphServiceKey)
+  if (!kg) return undefined
+  return entityResolverFromStore(kg.getEntityStore())
 }
 
 effect function emitFailure(scrub: Scrub, item: PiiScrubQueueItem, error: Error) {

@@ -1,8 +1,9 @@
-// spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/goals.md, "A new goal is refused only when an active goal has the same title"; spec/assistant/goals.md, "A goal's check-ins are reconciled with its status and cadence on every change"; spec/assistant/goals.md, "A check-in the owner dismissed never comes back for the same slot"; spec/assistant/goals.md, "The owner's answer to a fired check-in sets the goal's review state"; spec/assistant/goals.md, "Story: Review how my goals are going"; spec/assistant/goals.md, "A review reads one named goal's latest answer, or groups every active goal by how it is going, and changes nothing"; spec/assistant/goals.md, "A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has"; spec/assistant/goals.md, "A list tells every goal the owner keeps with its status, and changes nothing"; spec/assistant/names.md, "Story: Name what I keep without repeating its whole title"; spec/assistant/goals.md, "The owner's goals are offered to a turn that asks for them"
-import { defineProvider, createReminderPresentation, stringToUuid, type Action, type ActionResult, type UUID } from "@elizaos/core"
-import { Machine, answerFresh, answeredRecently, canFireCheckin, cadenceSlots, checkinLogLimit, duplicatesGoal, goalListed, renameGoalAdmitted, reviewGroup, stored, type Cadence, type Goal, type GoalStatus, type ReviewGroup, type ReviewState, ownerGoalsProvider as ownerGoalsProviderInstance } from "../gen/assistant__goals.effect.vibe"
-import { Facts, Scheduler, SchedulerUnavailable, onAgent, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt, type Attempt } from "./replies.vibe"
+// spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/goals.md, "A new goal is refused only when its title is blank or an active goal has the same title"; spec/assistant/goals.md, "A goal's check-ins are reconciled with its status and cadence on every change"; spec/assistant/goals.md, "A check-in the owner dismissed never comes back for the same slot"; spec/assistant/goals.md, "The owner's answer to a fired check-in sets the goal's review state"; spec/assistant/goals.md, "Story: Review how my goals are going"; spec/assistant/goals.md, "A review reads one named goal's latest answer, or groups every active goal by how it is going, and changes nothing"; spec/assistant/goals.md, "A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has"; spec/assistant/goals.md, "A list tells every goal the owner keeps with its status, and changes nothing"; spec/assistant/names.md, "Story: Name what I keep without repeating its whole title"; spec/assistant/goals.md, "The owner's goals are offered to a turn that asks for them"
+import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type UUID } from "@elizaos/core"
+import { Machine, answerFresh, answeredRecently, canFireCheckin, cadenceSlots, checkinLogLimit, createGoalAdmitted, duplicatesGoal, goalListed, renameGoalAdmitted, reviewGroup, stored, type Cadence, type Event as GoalEvent, type Goal, type GoalActionCadence, type GoalActionStatus, type GoalStatus, type MaybeGoalActionCadence, type MaybeGoalActionProgress, type MaybeGoalActionStatus, type ReviewGroup, type ReviewState, ownerGoalsAction as ownerGoalsActionInstance, ownerGoalsProvider as ownerGoalsProviderInstance } from "../gen/assistant__goals.effect.vibe"
+import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { Facts, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt, type Attempt } from "./replies.vibe"
 import { noteOwnerAnswer } from "./escalation.vibe"
 import { liveReminders, namedAmong, reminderWhen } from "./reminders.vibe"
 import { GoalRequest } from "./requests.schema.vibe"
@@ -21,7 +22,11 @@ const slotCron: Readonly<Record<number, string>> = { 1: "0 9 * * *", 2: "0 18 * 
 const statusWord = (status: GoalStatus) => status.replace("Goal", "").toLowerCase()
 const titleKey = (title: string) => title.trim().toLowerCase()
 
-const LogEntry = Schema.Struct({ at: Schema.Number, progress: Schema.Literals(["on_track", "at_risk", "needs_attention"]), note: Schema.String })
+schema LogEntry {
+  at: number
+  progress: "on_track" | "at_risk" | "needs_attention"
+  note: string
+}
 const GoalRecord = Schema.Struct({
   goalId: Schema.String,
   title: Schema.String,
@@ -102,8 +107,6 @@ export effect function followGoalClock(zone: string, key: string) {
   }
 }
 
-type GoalEvent = Parameters<Machine.Shape["send"]>[0]
-
 effect function syncDismissedCheckins(record: GoalRecord, event: GoalEvent) {
   const scheduler = try Scheduler
   const machine = try Machine
@@ -133,7 +136,8 @@ const goalsAction = "OWNER_GOALS"
 effect function changed(record: GoalRecord, event: GoalEvent, key: string, done: string, notDone: string) {
   const at = try (try Facts).now()
   const facts = { operation: `goal.${event.type}`, kind: "goal", id: record.goalId, key, at }
-  const result = stepGoal(record, event, key) catch (refused) => refused
+  const settled = stepGoal(record, event, key) catch (refused) => ({ refused })
+  const result = "refused" in settled ? settled.refused : settled
   const receipt = result instanceof SchedulerUnavailable ? failedReceipt(facts, "SCHEDULER_UNAVAILABLE", "unknown")
     : "goal" in result ? appliedReceipt(facts) : failedReceipt(facts, result._tag, "rejected")
   const attempts: Attempt[] = [{ actionName: goalsAction, success: receipt.outcome === "applied", receipts: [receipt] }]
@@ -207,7 +211,11 @@ export effect function changeGoal(input: unknown, messageId: string) {
   if (request.op === "create") {
     const title = request.title.trim()
     const same = (try listGoals()).find(({ record, goal }) => duplicatesGoal(goal.status, titleKey(record.title), titleKey(title)))
-    if (same !== undefined) return { success: true, text: `"${same.record.title}" is already one of your goals.`, data: { goalId: same.record.goalId, outcome: "existing" } } satisfies ActionResult
+    if (!createGoalAdmitted(title, same !== undefined)) {
+      return same === undefined || title === ""
+        ? { success: false, text: "What should the goal be called?", data: { outcome: "GOAL_TITLE_MISSING" } } satisfies ActionResult
+        : { success: true, text: `"${same.record.title}" is already one of your goals.`, data: { goalId: same.record.goalId, outcome: "existing" } } satisfies ActionResult
+    }
     const titleId = try Effect.orDie(Effect.try(() => stringToUuid(titleKey(title))))
     const record: GoalRecord = { goalId: `goal-${messageId}-${titleId}`, title, description: request.description ?? "", cadence: request.cadence, tasks: {}, generations: {}, lastFired: 0, log: [] }
     const checkins = cadenceSlots(cadences[request.cadence]).length
@@ -282,7 +290,7 @@ export effect function deliverGoalCheckin(task: TaskRow) {
   const goal = try goalState(goalId)
   if (!canFireCheckin(goal, slot)) return { kind: "undeliverable", error: "The check-in is not live or is waiting for an answer" } satisfies DeliveryAnswer
   const body = `How is "${record.title}" going: on track, at risk, or needs attention?`
-  const presentation = Effect.try({ try: () => createReminderPresentation(body, body, "Goal check-in"), catch: () => "unpresentable" }) catch () => undefined
+  const presentation = try issueReminderPresentation(body, body, "Goal check-in")
   if (presentation === undefined) return { kind: "undeliverable", error: "The check-in has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
   const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation })
@@ -293,29 +301,85 @@ export effect function deliverGoalCheckin(task: TaskRow) {
   return answer
 }
 
-export const ownerGoalsAction: Action = {
-  name: goalsAction,
+const goalCadenceWire: Readonly<Record<GoalActionCadence, string>> = { None: "none", Daily: "daily", Weekly: "weekly" }
+const goalStatusWire: Readonly<Record<GoalActionStatus, string>> = { Active: "active", Paused: "paused", Archived: "archived", Satisfied: "satisfied" }
+const goalProgressWire: Readonly<Record<ReviewState, string | undefined>> = { ReviewIdle: undefined, OnTrack: "on_track", AtRisk: "at_risk", NeedsAttention: "needs_attention" }
+const maybeGoalText = (value: MaybeText) => value.tag === "SomeText" ? value.given : undefined
+const maybeGoalCadence = (value: MaybeGoalActionCadence) => value.tag === "SomeGoalActionCadence" ? goalCadenceWire[value.given] : undefined
+const maybeGoalStatus = (value: MaybeGoalActionStatus) => value.tag === "SomeGoalActionStatus" ? goalStatusWire[value.given] : undefined
+const maybeGoalProgress = (value: MaybeGoalActionProgress) => value.tag === "SomeGoalActionProgress" ? goalProgressWire[value.given] : undefined
+
+const settledGoal = (result: ActionResult) => settledActionResult(result, "The goal could not be changed.")
+
+const runGoalOp = (runtime: Parameters<typeof onAgent>[0], messageId: string, input: Record<string, unknown>) =>
+  onAgent(runtime, Effect.catch(changeGoal(input, messageId), (failed) => Effect.succeed({ success: false, text: "The goal could not be changed.", ...forTheOwner("Your goals couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+
+export const ownerGoalsAction: Action = defineAction(ownerGoalsActionInstance, {
   description: "Owner's goals (create each if multiple). Daily=morning+evening check-ins, weekly=1/wk; dismissed stays off. list=all statuses; review omits target for all active.",
   similes: ["GOALS", "SET_GOAL", "UPDATE_GOAL", "REVIEW_GOALS", "GOAL_CHECKIN"],
-  parameters: [
-    { name: "op", required: true, description: "Op.", schema: { type: "string", enum: ["create", "update", "rename", "delete", "dismiss_checkin", "checkin", "list", "review"] } },
-    { name: "title", required: false, description: "create/rename title.", schema: { type: "string" } },
-    { name: "description", required: false, description: "create: details.", schema: { type: "string" } },
-    { name: "cadence", required: false, description: "Check-ins.", schema: { type: "string", enum: ["none", "daily", "weekly"] } },
-    { name: "target", required: false, description: "Title, words, or id (omit on review for all).", schema: { type: "string" } },
-    { name: "status", required: false, description: "update.", schema: { type: "string", enum: ["active", "paused", "archived", "satisfied"] } },
-    { name: "slot", required: false, description: "dismiss_checkin.", schema: { type: "string", enum: ["morning", "evening", "weekly"] } },
-    { name: "progress", required: false, description: "checkin.", schema: { type: "string", enum: ["on_track", "at_risk", "needs_attention"] } },
-    { name: "note", required: false, description: "checkin note.", schema: { type: "string" } },
-  ],
-  tags: ["domain:goals", "capability:write", "effect:receipt-required"],
-  roleGate: { minRole: "OWNER" },
-  validate: async () => true,
-  handler: async (runtime, message, _state, options) => {
-    const given = typeof options === "object" && options !== null && "parameters" in options && typeof options.parameters === "object" && options.parameters !== null ? options.parameters : {}
-    const input = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined && value !== null))
-    return onAgent(runtime, Effect.catch(changeGoal(input, requestOf(message).messageId), (failed) => Effect.succeed({ success: false, text: "The goal could not be changed.", ...forTheOwner("Your goals couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+  describe: {
+    action: "Op.",
+    title: "create/rename title.",
+    description: "create: details.",
+    cadence: "Check-ins.",
+    target: "Title, words, or id (omit on review for all).",
+    status: "update.",
+    slot: "dismiss_checkin (morning, evening, or weekly).",
+    progress: "checkin.",
+    note: "checkin note.",
   },
+  aliases: { list: "ListGoals" },
+  tags: ["domain:goals", "capability:write", "effect:receipt-required"],
+  handle: {
+    Create: async ({ title, description, cadence }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "create",
+      ...(maybeGoalText(title) === undefined ? {} : { title: maybeGoalText(title) }),
+      ...(maybeGoalText(description) === undefined ? {} : { description: maybeGoalText(description) }),
+      ...(maybeGoalCadence(cadence) === undefined ? {} : { cadence: maybeGoalCadence(cadence) }),
+    })),
+    Update: async ({ target, status, cadence }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "update",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+      ...(maybeGoalStatus(status) === undefined ? {} : { status: maybeGoalStatus(status) }),
+      ...(maybeGoalCadence(cadence) === undefined ? {} : { cadence: maybeGoalCadence(cadence) }),
+    })),
+    Rename: async ({ target, title }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "rename",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+      ...(maybeGoalText(title) === undefined ? {} : { title: maybeGoalText(title) }),
+    })),
+    Delete: async ({ target }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "delete",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+    })),
+    DismissCheckin: async ({ target, slot }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "dismiss_checkin",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+      ...(maybeGoalText(slot) === undefined ? {} : { slot: maybeGoalText(slot) }),
+    })),
+    Checkin: async ({ target, progress, note }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "checkin",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+      ...(maybeGoalProgress(progress) === undefined ? {} : { progress: maybeGoalProgress(progress) }),
+      ...(maybeGoalText(note) === undefined ? {} : { note: maybeGoalText(note) }),
+    })),
+    ListGoals: async (_input, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, { op: "list" })),
+    Review: async ({ target }, { runtime, message }) => settledGoal(await runGoalOp(runtime, requestOf(message).messageId, {
+      op: "review",
+      ...(maybeGoalText(target) === undefined ? {} : { target: maybeGoalText(target) }),
+    })),
+  },
+})
+
+export effect function goalStep(goalId: string, event: GoalEvent) {
+  provide stored(stateKey(goalId)) {
+    const machine = try Machine
+    return machine.send(event) catch () => undefined
+  }
+}
+
+export effect function goalStateOf(goalId: string) {
+  return try goalState(goalId)
 }
 
 export const ownerGoalsProvider = defineProvider(ownerGoalsProviderInstance, {

@@ -85,9 +85,11 @@ public final class HostInferenceNative implements InferenceNative {
 
   @Override public synchronized float[] synthesize(long context, byte[] utf8) {
     if (speechLoaded != context) {
+      ParadeeVoice.ensureDefaultThreadCount();
       File espeak = new File(speechBundle, ESPEAK_DIR + "/espeak-ng-data");
       VoiceNative.nativeParadeeLoad(context, new File(speechBundle, PARADEE_MODEL).getAbsolutePath(),
           new File(speechBundle, MISAKI_LEXICON).getAbsolutePath(), espeak.isDirectory() ? new File(speechBundle, ESPEAK_DIR).getAbsolutePath() : null);
+      ParadeeVoice.loaded();
       speechLoaded = context;
     }
     return VoiceNative.nativeParadeeSynthesize(context, utf8, 1.0f);

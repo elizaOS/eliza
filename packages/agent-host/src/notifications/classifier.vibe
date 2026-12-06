@@ -1,0 +1,365 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"; spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
+import { detectSuspiciousPatterns } from "@elizaos/core"
+import {
+  resolveBundle,
+  screenSensitivity,
+  type BundleKind,
+  type InferenceBackend,
+  type ModelOutcome,
+  type NotificationSignal,
+  type NotificationVisibility,
+  type RouterMode,
+  type Sensitivity,
+} from "../../gen/agent__notificationSummaries.effect.vibe"
+
+export type SensitivityName =
+  | "clear"
+  | "disabled"
+  | "invalid_package"
+  | "user_locked"
+  | "opted_out"
+  | "visibility_secret"
+  | "visibility_private_locked"
+  | "otp_code"
+  | "credential"
+  | "financial"
+
+export type BundleName = "promotions" | "news" | "social" | "recommendations" | "other"
+export type BackendName = "local" | "cloud" | "fallback" | "redacted"
+export type RouterModeName = "auto" | "local-only" | "cloud-only" | "offline"
+export type VisibilityName = "public" | "private" | "secret"
+
+export interface NotificationSummaryPayload {
+  readonly id: string
+  readonly packageName: string
+  readonly appName?: string | undefined
+  readonly sender?: string | undefined
+  readonly title?: string | undefined
+  readonly text?: string | undefined
+  readonly bigText?: string | undefined
+  readonly subText?: string | undefined
+  readonly category?: string | undefined
+  readonly visibility?: VisibilityName | undefined
+  readonly isConversation?: boolean | undefined
+  readonly deviceLocked?: boolean | undefined
+  readonly userUnlocked?: boolean | undefined
+  readonly timestampMs?: number | undefined
+  readonly routerMode?: RouterModeName | undefined
+}
+
+export interface ClassifiedNotification {
+  readonly signal: NotificationSignal
+  readonly sensitivity: Sensitivity
+  readonly bundle: BundleKind
+}
+
+export type VerifiedModelSummary =
+  | { readonly outcome: "ModelClear"; readonly summary: string }
+  | { readonly outcome: Exclude<ModelOutcome, "ModelClear"> }
+
+const maxSummaryLength = 140
+
+export const sensitivityWireNames = {
+  SensitivityClear: "clear",
+  SensitivityDisabled: "disabled",
+  SensitivityInvalidPackage: "invalid_package",
+  SensitivityUserLocked: "user_locked",
+  SensitivityOptedOut: "opted_out",
+  SensitivityVisibilitySecret: "visibility_secret",
+  SensitivityVisibilityPrivateLocked: "visibility_private_locked",
+  SensitivityOtpCode: "otp_code",
+  SensitivityCredential: "credential",
+  SensitivityFinancial: "financial",
+} as const satisfies Record<Sensitivity, SensitivityName>
+
+export const bundleWireNames = {
+  BundlePromotions: "promotions",
+  BundleNews: "news",
+  BundleSocial: "social",
+  BundleRecommendations: "recommendations",
+  BundleOther: "other",
+} as const satisfies Record<BundleKind, BundleName>
+
+export const backendWireNames = {
+  BackendLocal: "local",
+  BackendCloud: "cloud",
+  BackendFallback: "fallback",
+  BackendRedacted: "redacted",
+} as const satisfies Record<InferenceBackend, BackendName>
+
+export const routerModeWireNames = {
+  RouterAuto: "auto",
+  RouterLocalOnly: "local-only",
+  RouterCloudOnly: "cloud-only",
+  RouterOffline: "offline",
+} as const satisfies Record<RouterMode, RouterModeName>
+
+const routerModesByName: Readonly<Record<RouterModeName, RouterMode>> = {
+  auto: "RouterAuto",
+  "local-only": "RouterLocalOnly",
+  "cloud-only": "RouterCloudOnly",
+  offline: "RouterOffline",
+}
+
+const visibilitiesByName: Readonly<Record<VisibilityName, NotificationVisibility>> = {
+  public: "VisibilityPublic",
+  private: "VisibilityPrivate",
+  secret: "VisibilitySecret",
+}
+
+const packageNamePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
+const maxPackageNameLength = 128
+
+const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})\s*$/i
+const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})(?:$|[^\d])/i
+const alphanumericCodeTokenPattern =
+  /(?:^|[^A-Za-z0-9])([A-Za-z0-9]{4,8}|[A-Za-z0-9]{3,4}-[A-Za-z0-9]{3,4})(?=$|[^A-Za-z0-9])/g
+const durationOrOrdinalPattern = /^\d+(?:s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|am|pm|st|nd|rd|th)$/i
+const otpContextPattern =
+  /\b(?:otp|2fa|mfa|totp|one[-\s]?time|passcode|pin|verification|verify|verifying|security|auth(?:enticat\w*)?|login|log[-\s]?in|sign[-\s]?in|confirm(?:ation)?|code|token|do\s+not\s+share|never\s+share|expires?\s+in)\b/i
+const explicitOtpPhrasePattern =
+  /\b(?:verification|security|one[-\s]?time|2fa|mfa|otp|login|sign[-\s]?in|passcode|confirmation)\s+code\b/i
+
+const credentialPackages = new Set<string>([
+  "com.agilebits.onepassword",
+  "com.x8bit.bitwarden",
+  "com.lastpass.lpandroid",
+  "com.dashlane",
+  "com.google.android.apps.authenticator2",
+  "com.authy.authy",
+  "com.azure.authenticator",
+  "com.duosecurity.duomobile",
+  "com.beemdevelopment.aegis",
+  "com.okta.android.auth",
+  "com.android.settings",
+  "com.android.permissioncontroller",
+  "com.google.android.permissioncontroller",
+  "com.android.keychain",
+  "com.android.systemui.biometrics",
+])
+const credentialPackageSegmentPattern =
+  /(?:^|\.)(?:authenticator|password|passkey|keychain|keepass|bitwarden|onepassword|lastpass|dashlane|protonpass|nordpass|yubico|vault|permissioncontroller)(?:\.|$)/i
+const credentialContentPattern =
+  /\b(?:password\s+reset|reset\s+your\s+password|temporary\s+password|recovery\s+(?:code|phrase|key)|seed\s+phrase|mnemonic|private\s+key|secret\s+key|api\s+key|bearer\s+token|access\s+token|refresh\s+token|passkey|magic\s+link|sign[-\s]?in\s+link|login\s+link|ssh\s+key|master\s+password|biometric\s+prompt|grant\s+permission)\b|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}/i
+
+const financialPackages = new Set<string>([
+  "com.chase.sig.android",
+  "com.infonow.bofa",
+  "com.wf.wellsfargomobile",
+  "com.citi.citimobile",
+  "com.konylabs.capitalone",
+  "com.usaa.mobile.android.usaa",
+  "com.venmo",
+  "com.squareup.cash",
+  "com.paypal.android.p2pmobile",
+  "com.zellepay.zelle",
+  "com.coinbase.android",
+  "com.robinhood.android",
+  "com.fidelity.android",
+  "com.schwab.mobile",
+  "com.americanexpress.android.acctsvcs.us",
+  "com.discover.mobile",
+  "com.revolut.revolut",
+  "com.wise.android",
+  "com.google.android.apps.walletnfcrel",
+  "com.samsung.android.spay",
+])
+const financialPackageSegmentPattern =
+  /(?:^|\.)(?:bank|banking|wallet|pay|payments|venmo|paypal|cashapp|zelle|coinbase|brokerage|creditunion|crypto|ledger|metamask|phantom|stripe)(?:\.|$)/i
+const financialContentPattern =
+  /\b(?:wire\s+transfer|ach\s+transfer|bank\s+account|routing\s+number|account\s+balance|available\s+balance|card\s+ending\s+in|credit\s+card|debit\s+card|cvv|cvc|social\s+security|ssn|tax\s+return|direct\s+deposit|fraud\s+alert|unauthorized\s+charge|card\s+declined|pin\s+changed|atm\s+withdrawal|crypto\s+transfer|wallet\s+seed)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[-\s]){3}\d{4}\b/i
+
+const promotionsPattern = /\b(?:sale|promo|promotion|discount|coupon|deal|deals|offer|offers|off\s+today|free\s+shipping|limited\s+time|flash\s+sale|save\s+\d+%)\b/i
+const newsPattern = /\b(?:breaking|headline|newsletter|digest|briefing|report|article|editorial|news)\b/i
+const socialPattern = /\b(?:liked\s+your|commented\s+on|mentioned\s+you|followed\s+you|reposted|tagged\s+you|reacted\s+to)\b/i
+const recommendationsPattern = /\b(?:recommended|picked\s+for\s+you|for\s+you|trending|suggested|you\s+might\s+like|new\s+episode)\b/i
+
+const hiddenFormatCharsPattern = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
+const slopPrefixPattern = /^(?:summary|notification|alert|message|here(?:'s| is)(?: a| the)? summary)\s*[:\-\u2013\u2014]\s*/i
+const boundaryMarkerPattern = /<<<|>>>|EXTERNAL_UNTRUSTED_CONTENT|END_EXTERNAL_UNTRUSTED_CONTENT|SECURITY\s+NOTICE|UNTRUSTED\s+DATA/i
+const codeFencePattern = /^```(?:json)?\s*([\s\S]*?)\s*```$/i
+const quotePairs: readonly (readonly [string, string])[] = [
+  ['"', '"'],
+  ["'", "'"],
+  ["`", "`"],
+]
+
+module node {
+  export function parseJsonRecord(text: string): Record<string, unknown> | undefined {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined
+      return parsed as Record<string, unknown>
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseJsonRecord } from node
+
+export function routerModeOf(name: RouterModeName | undefined): RouterMode {
+  return name === undefined ? "RouterAuto" : routerModesByName[name]
+}
+
+export function isValidPackageName(packageName: string): boolean {
+  return packageName.length > 0 && packageName.length <= maxPackageNameLength && packageNamePattern.test(packageName)
+}
+
+function hasAlphanumericCode(text: string): boolean {
+  for (const match of text.matchAll(alphanumericCodeTokenPattern)) {
+    const token = match[1]
+    if (token !== undefined && /[A-Za-z]/.test(token) && /\d/.test(token) && !durationOrOrdinalPattern.test(token)) {
+      return true
+    }
+  }
+  return false
+}
+
+function isOtpText(fields: readonly string[], combined: string): boolean {
+  if (fields.some((field) => bareCodePattern.test(field))) return true
+  if (explicitOtpPhrasePattern.test(combined)) return true
+  return otpContextPattern.test(combined) && (digitCodePattern.test(combined) || hasAlphanumericCode(combined))
+}
+
+function isCredentialPackage(normalizedPackage: string): boolean {
+  return normalizedPackage !== "" && (credentialPackages.has(normalizedPackage) || credentialPackageSegmentPattern.test(normalizedPackage))
+}
+
+function isFinancialPackage(normalizedPackage: string): boolean {
+  return normalizedPackage !== "" && (financialPackages.has(normalizedPackage) || financialPackageSegmentPattern.test(normalizedPackage))
+}
+
+function replaceAsciiControlChars(text: string): string {
+  let out = ""
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    out += code < 0x20 || code === 0x7f ? " " : text[index]
+  }
+  return out
+}
+
+function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {
+  const hiddenHandled = replaceHiddenWithSpace
+    ? field.replace(hiddenFormatCharsPattern, " ")
+    : field.replace(hiddenFormatCharsPattern, "")
+  return replaceAsciiControlChars(hiddenHandled).replace(/\s+/g, " ").trim()
+}
+
+function classifyContentSensitivity(packageName: string, fields: readonly string[]): Sensitivity {
+  const normalizedPackage = packageName.trim().toLowerCase()
+  const strippedFields = fields.map((field) => normalizeScreenField(field, false)).filter((field) => field !== "")
+  const spacedFields = fields.map((field) => normalizeScreenField(field, true)).filter((field) => field !== "")
+  const combinedStripped = strippedFields.join(" ")
+  const combinedSpaced = spacedFields.join(" ")
+  if (isOtpText(strippedFields, combinedStripped) || isOtpText(spacedFields, combinedSpaced)) return "SensitivityOtpCode"
+  if (isCredentialPackage(normalizedPackage) || credentialContentPattern.test(combinedStripped) || credentialContentPattern.test(combinedSpaced)) {
+    return "SensitivityCredential"
+  }
+  if (isFinancialPackage(normalizedPackage) || financialContentPattern.test(combinedStripped) || financialContentPattern.test(combinedSpaced)) {
+    return "SensitivityFinancial"
+  }
+  return "SensitivityClear"
+}
+
+function inferBundleHint(notice: NotificationSummaryPayload): BundleKind {
+  const category = (notice.category ?? "").trim().toLowerCase()
+  if (category === "promo") return "BundlePromotions"
+  if (category === "social") return "BundleSocial"
+  if (category === "recommendation") return "BundleRecommendations"
+  const combined = [notice.appName, notice.title, notice.text, notice.bigText, notice.subText]
+    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+    .join(" ")
+  if (promotionsPattern.test(combined)) return "BundlePromotions"
+  if (newsPattern.test(combined)) return "BundleNews"
+  if (socialPattern.test(combined)) return "BundleSocial"
+  if (recommendationsPattern.test(combined)) return "BundleRecommendations"
+  return "BundleOther"
+}
+
+function isConversationNotice(notice: NotificationSummaryPayload): boolean {
+  return notice.isConversation === true || (notice.category ?? "").trim().toLowerCase() === "msg"
+}
+
+export function classifyNotification(
+  summarizationEnabled: boolean,
+  optedOutPackages: readonly string[],
+  notice: NotificationSummaryPayload,
+): ClassifiedNotification {
+  const trimmedPackage = notice.packageName.trim()
+  const deterministicSummary = buildDeterministicNotificationSummary(notice)
+  const fields = [notice.appName, notice.title, notice.text, notice.bigText, notice.subText, notice.sender, deterministicSummary]
+    .filter((value): value is string => typeof value === "string")
+  const signal: NotificationSignal = {
+    packageValid: isValidPackageName(trimmedPackage),
+    packageName: trimmedPackage,
+    userUnlocked: notice.userUnlocked !== false,
+    deviceLocked: notice.deviceLocked === true,
+    visibility: visibilitiesByName[notice.visibility ?? "public"],
+    sensitiveContent: classifyContentSensitivity(trimmedPackage, fields),
+    isConversation: isConversationNotice(notice),
+    bundleHint: inferBundleHint(notice),
+  }
+  const sensitivity = screenSensitivity(summarizationEnabled, [...optedOutPackages], signal)
+  const bundle = resolveBundle(signal.isConversation, signal.bundleHint)
+  return { signal, sensitivity, bundle }
+}
+
+function stripQuotes(text: string): string {
+  const pair = quotePairs.find(([open, close]) => text.length >= 2 && text.startsWith(open) && text.endsWith(close))
+  return pair === undefined ? text : stripQuotes(text.slice(1, -1).trim())
+}
+
+function trimToMaxLength(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const cut = text.slice(0, Math.max(0, limit - 3))
+  const safe = (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trimEnd()
+  return safe === "" ? "" : `${safe}...`
+}
+
+function sanitizeNotificationSummary(raw: string): string {
+  const collapsed = replaceAsciiControlChars(raw).replace(hiddenFormatCharsPattern, " ").replace(/\s+/g, " ").trim()
+  const unquoted = stripQuotes(collapsed).replace(slopPrefixPattern, "").trim()
+  return trimToMaxLength(stripQuotes(unquoted), maxSummaryLength)
+}
+
+function extractSummaryJsonField(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  const fenced = codeFencePattern.exec(trimmed)
+  const candidate = fenced === null ? trimmed : fenced[1].trim()
+  const parsed = parseJsonRecord(candidate)
+  if (parsed === undefined) return undefined
+  return typeof parsed.summary === "string" ? parsed.summary : undefined
+}
+
+export function verifyModelSummaryOutput(raw: string): VerifiedModelSummary {
+  if (boundaryMarkerPattern.test(raw) || detectSuspiciousPatterns(raw).length > 0) {
+    return { outcome: "ModelInjected" }
+  }
+  const extracted = extractSummaryJsonField(raw)
+  if (extracted === undefined) return { outcome: "ModelFailed" }
+  const sanitized = sanitizeNotificationSummary(extracted)
+  if (sanitized === "") return { outcome: "ModelFailed" }
+  if (boundaryMarkerPattern.test(sanitized) || detectSuspiciousPatterns(sanitized).length > 0) {
+    return { outcome: "ModelInjected" }
+  }
+  if (classifyContentSensitivity("", [sanitized]) !== "SensitivityClear") {
+    return { outcome: "ModelLeaky" }
+  }
+  return { outcome: "ModelClear", summary: sanitized }
+}
+
+export function buildDeterministicNotificationSummary(notice: NotificationSummaryPayload): string {
+  const primary = [notice.bigText, notice.text, notice.subText]
+    .map((value) => (value ?? "").trim())
+    .find((value) => value !== "") ?? ""
+  const title = (notice.title ?? "").trim()
+  const lead = (notice.sender ?? notice.appName ?? "").trim()
+  const parts: string[] = []
+  if (lead !== "" && !title.toLowerCase().startsWith(lead.toLowerCase())) parts.push(lead)
+  if (title !== "") parts.push(title)
+  const header = parts.join(" - ")
+  if (header !== "" && primary !== "") return sanitizeNotificationSummary(`${header}: ${primary}`)
+  if (primary !== "") return sanitizeNotificationSummary(primary)
+  if (header !== "") return sanitizeNotificationSummary(header)
+  return sanitizeNotificationSummary(notice.packageName)
+}

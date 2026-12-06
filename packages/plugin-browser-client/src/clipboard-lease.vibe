@@ -1,0 +1,55 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "A lease keeps the command it was admitted with until it is cleaned up"; spec/browser/clipboardLease.md, "An active lease is always cleaned up"
+import * as Lease from "../gen/browser__clipboardLease.effect.vibe"
+
+export type ClipboardClipValue = Lease.ClipValue
+export type ClipboardLeasePhase = Lease.LeasePhase
+export type ClipboardLeaseState = Lease.ClipboardLease
+export type ClipboardLeaseEvent = Lease.Event
+
+export const initialClipboardLeaseState: ClipboardLeaseState = Lease.initial
+export const clipboardLeaseValueAt = Lease.valueAt
+
+export interface ClipboardBackendCommand {
+  readonly port: number
+  readonly executable: string
+  readonly env: Readonly<Record<string, string>>
+}
+
+export interface ClipboardLeaseModel {
+  state(): ClipboardLeaseState!!
+  step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!!
+  receive(input: unknown): (ClipboardLeaseState | undefined)!!
+  admitLease(): (ClipboardLeaseState | undefined)!!
+  switchBackend(port: number): (ClipboardLeaseState | undefined)!!
+  copyNewer(): (ClipboardLeaseState | undefined)!!
+  removeExecutable(): (ClipboardLeaseState | undefined)!!
+  finishLease(): (ClipboardLeaseState | undefined)!!
+}
+
+export effect function makeClipboardLeaseModel(start: ClipboardLeaseState = Lease.initial): ClipboardLeaseModel!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(Lease.machine(start), scope)
+  const machine = Context.get(built, Lease.Machine)
+  effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      return next
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (ClipboardLeaseState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    admitLease: () => step({ type: "admitLease" }),
+    switchBackend: (port) => step({ type: "switchBackend", port }),
+    copyNewer: () => step({ type: "copyNewer" }),
+    removeExecutable: () => step({ type: "removeExecutable" }),
+    finishLease: () => step({ type: "finishLease" }),
+  }
+}

@@ -9,6 +9,20 @@ export { decodeSlackText } from "./text.vibe"
 export { slackActivityStream, slackModuleWith, type SlackModuleOptions } from "./user/module.vibe"
 export { slackUserScopes } from "./user/accounts.vibe"
 export { slackContext, slackAccessProviderName } from "./user/agent.vibe"
+export {
+  SlackWebhookReplayGuard,
+  computeSlackV0Signature,
+  verifySlackWebhookRequest,
+  type SlackWebhookVerificationInput,
+  type SlackWebhookVerificationResult,
+} from "./security.vibe"
+export {
+  SlackFileDownloadFailed,
+  fetchSlackFileBytes,
+  isTrustedSlackFileUrl,
+  type FetchSlackFileOptions,
+  type SlackFileBytes,
+} from "./inbound-files.vibe"
 import { slackModuleWith } from "./user/module.vibe"
 import { fileReceipt } from "../gen/_machine.ts"
 import { enabled, initial, instances as slackSettings, machineOver, Schemas, slackAppToken, slackBotToken, slackReplyTarget, slackRetries, slackSendOutcome, type SlackAdmission, type SlackCallFailure, type SlackConversation, type SlackInbound, type SlackInstallation, type SlackPartReceipt, type SecretSlackToken } from "../gen/slack.effect.vibe"
@@ -24,20 +38,31 @@ module node {
 }
 import { nextSlackClaim } from node
 
-const UploadedSlackFiles = Schema.Struct({ files: Schema.Array(Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) })) })
+schema UploadedSlackFile {
+  readonly id: string
+}
+schema UploadedSlackFileGroup {
+  readonly files: readonly UploadedSlackFile[]
+}
+schema UploadedSlackFiles {
+  readonly files: readonly UploadedSlackFileGroup[]
+}
 
 export error SlackRequestFailed { stage: string }
 
-export interface SlackConnection {
+export interface SlackInboundConfig {
   readonly accountId: string
-  readonly botToken: Redacted.Redacted<SecretSlackToken>
-  readonly appToken: Redacted.Redacted<SecretSlackToken>
   readonly channels: ReadonlySet<string>
   readonly directUsers: ReadonlySet<string>
   readonly allowBots: boolean
   readonly dmMode: SlackAdmission["dmMode"]
   readonly groupDms: boolean
   readonly requireMention: boolean
+}
+
+export interface SlackConnection extends SlackInboundConfig {
+  readonly botToken: Redacted.Redacted<SecretSlackToken>
+  readonly appToken: Redacted.Redacted<SecretSlackToken>
 }
 
 export interface SlackChannelRecord {
@@ -77,7 +102,7 @@ export function slackConversationOf(channelType: string | undefined, record?: Sl
   return record.is_im ? "SlackDirect" : record.is_mpim ? "SlackGroupDirect" : record.is_private || record.is_group ? "SlackPrivate" : record.is_channel ? "SlackPublic" : "SlackUnknownConversation"
 }
 
-export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackConnection, ports: SlackInboundPorts) {
+export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackInboundConfig, ports: SlackInboundPorts) {
   const { installation, active } = ports
   const state = try Ref.make(initial)
   const admission = try machineOver(() => Ref.get(state), next => Ref.set(state, next))

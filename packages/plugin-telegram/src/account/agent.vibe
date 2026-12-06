@@ -4,7 +4,7 @@ import { readTurnContext, turnNotes } from "@elizaos/agent-host"
 import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type Memory, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import { DateTime } from "effect"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
-import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, telegramAccountProvider as telegramAccountInstance, telegramListChats, telegramReadDay, telegramReadMessages, telegramSearchMessages, telegramSendMessage, type Acted, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, telegramAccountProvider as telegramAccountInstance, telegramListChats, telegramReadDay, telegramReadMessages, telegramSearchMessages, telegramSendMessage, type Acted, type AgentTelegram, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { DayHistory } from "./day-history.vibe"
@@ -37,9 +37,11 @@ export interface ProposalNotices {
 }
 
 export interface TelegramAgent {
+  state(): AgentTelegram!!
   pending(): Proposals!!
   propose(chat: string, text: string): Proposed!(ProposalRefused | TelegramAccountRefused)
   approve(id: number, revision: number): Decision!ProposalRefused
+  readBack(resolveReceipt?: () => (number | undefined)!!): Decision!ProposalRefused
   decline(id: number): Decision!ProposalRefused
   read(tool: ReadTool, chat: string, limit: number, query: string): boolean!!
   readDay(first: number, until: number, now: number): boolean!!
@@ -61,6 +63,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   const titles = try Ref.make<ReadonlyMap<number, string>>(new Map())
   const nextId = try Ref.make(try Clock.currentTimeMillis)
   const noticed = try Ref.make(0)
+  const lastReceipt = try Ref.make<SendReceipt | undefined>(undefined)
 
   effect function shade(): void!! {
     const id = noticedProposal(try agent.get())
@@ -86,25 +89,27 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     return { id: state.pending.id, chat: state.pending.chat, title, text: state.pending.text, revision: state.pending.revision }
   }
 
-  effect function carry(acted: Proven<Acted, "telegram__agent", AgentEvent>, receipt?: SendReceipt): Told!! {
+  effect function carry(acted: Proven<Acted, "telegram__agent", AgentEvent>, resolveReceipt?: () => (number | undefined)!!): Told!! {
     let last: Told = "Untold"
     for (const effect of acted.out) {
       switch (effect.tag) {
         case "SendText": {
           const observed: { message?: number } = {}
+          try Ref.set(lastReceipt, undefined)
           const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
           if (sent.outcome === "delivered") fileReceipt("telegram__agent", effect.tag, acted)
+          if (observed.message !== undefined) try Ref.set(lastReceipt, { proposal: effect.id, message: observed.message })
           const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer)
-          if (answer !== undefined && sent.outcome === "unknown") {
-            const back = agent.send({ type: "readBackSend" }, From.agent) catch () => undefined
-            if (back !== undefined) last = try carry(back, observed.message === undefined ? undefined : { proposal: effect.id, message: observed.message })
-          }
           break
         }
         case "ReadBack": {
-          const evidence = receipt?.proposal === effect.id
-            ? { tag: "ExactSendReceipt" as const, message: receipt.message }
+          const checked = resolveReceipt !== undefined ? try resolveReceipt() : undefined
+          const recorded = resolveReceipt !== undefined
+            ? (checked === undefined ? undefined : { proposal: effect.id, message: checked })
+            : try Ref.get(lastReceipt)
+          const evidence = recorded?.proposal === effect.id
+            ? { tag: "ExactSendReceipt" as const, message: recorded.message }
             : { tag: "NoExactSendReceipt" as const }
           fileReceipt("telegram__agent", effect.tag, acted)
           const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, From.network) catch () => undefined
@@ -133,6 +138,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   }
 
   return {
+    state: () => agent.get(),
     effect pending() {
       const shown = try proposal()
       return shown === undefined ? {} : { pending: shown }
@@ -155,9 +161,15 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
       return { proposal: shown, proposed: acted }
     },
     approve: (id, revision) => decide({ type: "approve", id, revision }),
+    effect readBack(resolveReceipt) {
+      const back = (agent.send({ type: "readBackSend" }, From.agent) catch effect () => {
+        throw new ProposalRefused({ status: 409, code: "TELEGRAM_READBACK_REFUSED", message: "That Telegram send cannot be read back now." })
+      })
+      return { id: back.state.carrying.id, told: try carry(back, resolveReceipt) }
+    },
     decline: (id) => decide({ type: "decline", id }),
     effect read(tool, chat, limit, query) {
-      return canRunRead(try agent.get(), tool, chat, limit, query, "Agent")
+      return map(agent.send({ type: "runRead", tool, chat, limit, query }, From.agent), () => true) catch () => false
     },
     effect readDay(first, until, now) {
       return dayReadAdmitted(try agent.get(), first, until, now, "Agent")
@@ -178,11 +190,10 @@ function startOfLocalDay(message: Memory, now: number, launchZone: string | unde
 }
 
 function utcTime(value: string): number {
-  if (!utcInstant.test(value)) return -1
-  const time = Date.parse(value)
-  if (!Number.isFinite(time)) return -1
-  const printed = new Date(time).toISOString()
-  return value === printed || value === printed.replace(".000Z", "Z") ? time : -1
+  const parsed = utcInstant.test(value) ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(parsed)) return -1
+  const iso = new Date(parsed).toISOString()
+  return value === iso || value === iso.replace(".000Z", "Z") ? parsed : -1
 }
 
 const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })

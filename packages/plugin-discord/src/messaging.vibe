@@ -1,0 +1,1001 @@
+// spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "A coalesced Discord batch keeps the ordered message and attachment identifiers"; spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+import {
+  createUniqueUuid,
+  toWellFormedUnicode,
+  truncateWellFormed,
+  type Content,
+  type IAgentRuntime,
+  type Media,
+  type UUID,
+} from "@elizaos/core"
+import type { Guild, Message as DiscordMessage, MessageReaction } from "discord.js"
+import { Duration, Fiber } from "effect"
+import {
+  discordBatchAttachments,
+  discordBatchIds,
+  discordStalenessDecision,
+  validDiscordBatch,
+  type DiscordBatchItem,
+  type DiscordReplyDecision,
+  type DiscordStaleness,
+} from "../gen/discord.effect.vibe"
+import {
+  enabled as drainEnabled,
+  initial as initialDrain,
+  step as drainStep,
+  turnClaimAllowed,
+  turnIsTerminal,
+  type DrainMachine,
+  type Event as DrainEvent,
+  type TurnLifecycle,
+} from "../gen/discord__debouncer.effect.vibe"
+import { isDiscordUserAddressed } from "./access.vibe"
+import {
+  MAX_MESSAGE_LENGTH,
+  parseBoolSetting,
+  parseIntSetting,
+  type DiscordStalenessBehavior,
+} from "./types.vibe"
+
+export interface ChunkDiscordTextOpts {
+  readonly maxChars?: number
+  readonly maxLines?: number
+  readonly chunkMode?: "length" | "newline"
+}
+
+interface OpenFence {
+  readonly indent: string
+  readonly markerChar: string
+  readonly markerLen: number
+  readonly openLine: string
+}
+
+const DEFAULT_MAX_CHARS = MAX_MESSAGE_LENGTH
+const DEFAULT_MAX_LINES = 17
+const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/
+
+function isValidChunkLimit(maxChars: number): boolean {
+  return Number.isInteger(maxChars) && maxChars >= 1 && maxChars <= MAX_MESSAGE_LENGTH
+}
+
+function parseFenceLine(line: string): OpenFence | null {
+  const match = line.match(FENCE_RE)
+  if (!match) return null
+  const indent = match[1] ?? ""
+  const marker = match[2] ?? ""
+  if (marker[0] === "`" && (match[3] ?? "").includes("`")) return null
+  return { indent, markerChar: marker[0] ?? "`", markerLen: marker.length, openLine: line }
+}
+
+function closeFenceLine(fence: OpenFence): string {
+  return `${fence.indent}${fence.markerChar.repeat(fence.markerLen)}`
+}
+
+function advanceFenceState(line: string, openFence: OpenFence | null): OpenFence | null {
+  const parsed = parseFenceLine(line)
+  if (!parsed) return openFence
+  if (!openFence) return parsed
+  if (
+    parsed.markerChar === openFence.markerChar
+    && parsed.markerLen >= openFence.markerLen
+    && line.trim() === parsed.markerChar.repeat(parsed.markerLen)
+  ) {
+    return null
+  }
+  return openFence
+}
+
+function splitSingleLongLine(line: string, budget: number): string[] {
+  if (budget < 1) return []
+  const normalized = toWellFormedUnicode(line)
+  const parts: string[] = []
+  let rest = normalized
+  while (rest.length > 0) {
+    if (rest.length <= budget) {
+      parts.push(rest)
+      break
+    }
+    const piece = truncateWellFormed(rest, budget)
+    if (piece.length === 0) break
+    const lastSpace = piece.lastIndexOf(" ")
+    const cut = lastSpace > Math.floor(budget * 0.5) ? piece.slice(0, lastSpace) : piece
+    parts.push(cut)
+    rest = rest.slice(cut.length).replace(/^ /, "")
+  }
+  return parts
+}
+
+export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}): string[] {
+  const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
+  const maxLines = opts.maxLines ?? DEFAULT_MAX_LINES
+  if (!isValidChunkLimit(maxChars)) return []
+
+  const clean = toWellFormedUnicode(text)
+  if (clean.trim().length === 0) return []
+  const lines = clean.split("\n")
+  if (clean.length <= maxChars && lines.length <= maxLines) {
+    return [clean]
+  }
+
+  const chunks: string[] = []
+  let bufferLines: string[] = []
+  let bufferChars = 0
+  let openFence: OpenFence | null = null
+
+  const flush = (reopenFence: boolean): void => {
+    if (bufferLines.length === 0) return
+    const out = [...bufferLines]
+    if (openFence) {
+      const closing = closeFenceLine(openFence)
+      if (out.length === 1 && out[0] === openFence.openLine) {
+        bufferLines = []
+        bufferChars = 0
+        return
+      }
+      out.push(closing)
+    }
+    const joined = out.join("\n")
+    if (joined.trim().length > 0) {
+      if (joined.length <= maxChars) {
+        chunks.push(joined)
+      } else {
+        chunks.push(...splitSingleLongLine(joined, maxChars))
+      }
+    }
+    if (reopenFence && openFence) {
+      bufferLines = [openFence.openLine]
+      bufferChars = openFence.openLine.length
+    } else {
+      bufferLines = []
+      bufferChars = 0
+    }
+  }
+
+  for (const rawLine of lines) {
+    const nextFence = advanceFenceState(rawLine, openFence)
+    const activeFence = openFence ?? nextFence
+    const fenceOpenOverhead = activeFence ? activeFence.openLine.length + 1 : 0
+    const fenceCloseOverhead = activeFence ? closeFenceLine(activeFence).length + 1 : 0
+    const isFenceDelimiter = parseFenceLine(rawLine) !== null
+    const effectiveLineBudget = isFenceDelimiter
+      ? maxChars
+      : Math.max(1, maxChars - fenceOpenOverhead - fenceCloseOverhead)
+    const segments = rawLine.length <= effectiveLineBudget
+      ? [rawLine]
+      : splitSingleLongLine(rawLine, effectiveLineBudget)
+
+    for (let idx = 0; idx < segments.length; idx += 1) {
+      const segment = segments[idx]
+      const addLen = bufferLines.length === 0 ? segment.length : segment.length + 1
+      const closingOverhead = nextFence ? closeFenceLine(nextFence).length + 1 : 0
+      const projectedChars = bufferChars + addLen + closingOverhead
+      const projectedLines = bufferLines.length + 1 + (nextFence ? 1 : 0)
+      if (bufferLines.length > 0 && (projectedChars > maxChars || projectedLines > maxLines)) {
+        flush(true)
+      }
+      bufferLines.push(segment)
+      bufferChars += bufferLines.length === 1 ? segment.length : segment.length + 1
+    }
+    openFence = nextFence
+  }
+
+  flush(false)
+  return chunks
+}
+
+export function chunkDiscordTextWithMode(text: string, opts: ChunkDiscordTextOpts = {}): string[] {
+  if (opts.chunkMode !== "newline") {
+    return chunkDiscordText(text, opts)
+  }
+  const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
+  if (!isValidChunkLimit(maxChars)) return []
+  const paragraphs = toWellFormedUnicode(text).split(/\n\n+/)
+  const out: string[] = []
+  let current = ""
+  for (const para of paragraphs) {
+    if (para.length > maxChars) {
+      if (current) {
+        out.push(...chunkDiscordText(current, opts))
+        current = ""
+      }
+      out.push(...chunkDiscordText(para, opts))
+      continue
+    }
+    const candidate = current ? `${current}\n\n${para}` : para
+    if (candidate.length <= maxChars) {
+      current = candidate
+    } else {
+      if (current) out.push(current)
+      current = para
+    }
+  }
+  if (current) out.push(current)
+  return out
+}
+
+export function formatDiscordUserMention(userId: string): string {
+  return `<@${userId}>`
+}
+
+export function formatDiscordChannelMention(channelId: string): string {
+  return `<#${channelId}>`
+}
+
+export function formatDiscordRoleMention(roleId: string): string {
+  return `<@&${roleId}>`
+}
+
+export function extractUserIdFromMention(text: string): string | undefined {
+  const match = text.match(/<@!?(\d{15,22})>/)
+  return match?.[1]
+}
+
+export function extractChannelIdFromMention(text: string): string | undefined {
+  const match = text.match(/<#(\d{15,22})>/)
+  return match?.[1]
+}
+
+export function extractRoleIdFromMention(text: string): string | undefined {
+  const match = text.match(/<@&(\d{15,22})>/)
+  return match?.[1]
+}
+
+export function escapeDiscordMarkdown(text: string): string {
+  return text.replace(/([\\*_~`|<>])/g, "\\$1")
+}
+
+export function resolveDiscordSystemLocation(guild: Pick<Guild, "name"> | null, channelName?: string | null): string {
+  const gName = guild?.name?.trim() || "DM"
+  const cName = channelName?.trim()
+  return cName ? `${gName} / #${cName}` : gName
+}
+
+export function formatDiscordReactionEmoji(emoji: { readonly id?: string | null; readonly name?: string | null }): string {
+  if (emoji.id && emoji.name) return `${emoji.name}:${emoji.id}`
+  return emoji.name ?? emoji.id ?? ""
+}
+
+export function formatMessageReactionEmoji(reaction: Pick<MessageReaction, "emoji">): string {
+  return formatDiscordReactionEmoji(reaction.emoji)
+}
+
+export const MAX_DISCORD_STRUCTURED_TEXT_DEPTH = 32
+export const MAX_DISCORD_STRUCTURED_TEXT_NODES = 1024
+
+export function normalizeDiscordMessageText(
+  input: unknown,
+  maxDepth = MAX_DISCORD_STRUCTURED_TEXT_DEPTH,
+  maxNodes = MAX_DISCORD_STRUCTURED_TEXT_NODES,
+): string {
+  if (typeof input === "string") return toWellFormedUnicode(input)
+  if (input === null || input === undefined) return ""
+
+  const visited = new WeakSet<object>()
+  const parts: string[] = []
+  let nodesSeen = 0
+
+  const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: input, depth: 0 }]
+  while (stack.length > 0 && nodesSeen < maxNodes) {
+    const current = stack.pop()
+    if (!current) break
+    const { value, depth } = current
+    if (depth > maxDepth) continue
+    nodesSeen += 1
+
+    if (typeof value === "string") {
+      if (value.length > 0) parts.push(value)
+      continue
+    }
+    if (typeof value !== "object" || value === null) continue
+    if (visited.has(value)) continue
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: value[i], depth: depth + 1 })
+      }
+      continue
+    }
+    const rec = value as Record<string, unknown>
+    if (Array.isArray(rec.parts)) {
+      for (let i = rec.parts.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: rec.parts[i], depth: depth + 1 })
+      }
+    }
+    if (rec.content !== undefined) {
+      stack.push({ value: rec.content, depth: depth + 1 })
+    }
+    if (typeof rec.text === "string" && rec.text.length > 0) {
+      parts.push(rec.text)
+    }
+  }
+
+  return toWellFormedUnicode(parts.join("\n").trim())
+}
+
+export type ChatType = "dm" | "group" | "channel" | "thread"
+
+export interface DiscordReplyContext {
+  readonly id: string
+  readonly authorName: string
+  readonly text: string
+}
+
+export interface EnvelopeResult {
+  readonly chatType: ChatType
+  readonly text: string
+  readonly senderName: string
+  readonly replyContext?: DiscordReplyContext
+}
+
+export function formatInboundEnvelope(params: {
+  readonly text: string
+  readonly senderName: string
+  readonly chatType: ChatType
+  readonly channelName?: string
+  readonly guildName?: string
+  readonly replyContext?: DiscordReplyContext
+}): EnvelopeResult {
+  const cleanText = toWellFormedUnicode(params.text).trim()
+  const header = params.chatType === "dm"
+    ? `[DM from ${params.senderName}]`
+    : `[${params.guildName ?? "Discord"} #${params.channelName ?? "channel"} | ${params.senderName}]`
+  const replyLine = params.replyContext
+    ? `\n[Replying to ${params.replyContext.authorName}: ${truncateWellFormed(params.replyContext.text, 180)}]`
+    : ""
+  return {
+    chatType: params.chatType,
+    senderName: params.senderName,
+    text: `${header}${replyLine}\n${cleanText}`,
+    ...(params.replyContext ? { replyContext: params.replyContext } : {}),
+  }
+}
+
+export interface DiscordMessageCoalesceConfig {
+  readonly enabled: boolean
+  readonly maxBatch: number
+  readonly windowMs: number
+}
+
+export interface CoalescedDiscordMessageMeta {
+  readonly originalIds: readonly string[]
+  readonly anchorMessageId: string
+  readonly channelId: string
+  readonly attachmentIds: readonly string[]
+}
+
+export function getDiscordMessageCoalesceConfig(runtime: IAgentRuntime): DiscordMessageCoalesceConfig {
+  return {
+    enabled: parseBoolSetting(runtime.getSetting("DISCORD_COALESCE_MESSAGES"), false),
+    maxBatch: parseIntSetting(runtime.getSetting("DISCORD_COALESCE_MAX_BATCH"), 5, 1, 20),
+    windowMs: parseIntSetting(runtime.getSetting("DISCORD_DEBOUNCE_MS"), 3000, 0, 30_000),
+  }
+}
+
+export function formatCoalescedDiscordMessages(
+  channelId: string,
+  items: readonly {
+    readonly id: string
+    readonly authorName: string
+    readonly text: string
+    readonly attachments?: readonly Media[]
+  }[],
+  maxBatch = 5,
+): { readonly text: string; readonly meta: CoalescedDiscordMessageMeta; readonly attachments: readonly Media[] } | null {
+  if (items.length === 0) return null
+  const bounded = items.slice(0, Math.max(1, maxBatch))
+  const batchItems: DiscordBatchItem[] = bounded.map((entry) => ({
+    originalId: entry.id,
+    originalChannel: channelId,
+    attachments: (entry.attachments ?? []).map((a) => a.id),
+  }))
+  if (!validDiscordBatch(batchItems, channelId, maxBatch)) return null
+  const originalIds = discordBatchIds(batchItems)
+  const attachmentIds = discordBatchAttachments(batchItems)
+  const attachments = bounded.flatMap((entry) => entry.attachments ?? [])
+  const text = bounded.length === 1
+    ? bounded[0].text
+    : bounded.map((entry) => `${entry.authorName}: ${entry.text}`).join("\n")
+  return {
+    text,
+    attachments,
+    meta: {
+      originalIds,
+      anchorMessageId: bounded[bounded.length - 1].id,
+      channelId,
+      attachmentIds,
+    },
+  }
+}
+
+export interface DiscordStalenessConfig {
+  readonly enabled: boolean
+  readonly behavior: DiscordStalenessBehavior
+  readonly threshold: number
+}
+
+export interface DiscordStalenessDecision {
+  readonly decision: DiscordReplyDecision
+  readonly messagesSince: number
+  readonly content: Content
+}
+
+const channelSequences = new WeakMap<object, Map<string, number>>()
+
+export function getDiscordStalenessConfig(runtime: IAgentRuntime): DiscordStalenessConfig {
+  const rawBehavior = String(runtime.getSetting("DISCORD_STALENESS_BEHAVIOR") ?? "tag").toLowerCase()
+  const behavior: DiscordStalenessBehavior = rawBehavior === "skip" ? "skip" : rawBehavior === "ignore" ? "ignore" : "tag"
+  return {
+    enabled: parseBoolSetting(runtime.getSetting("DISCORD_STALENESS_ENABLED"), true),
+    behavior,
+    threshold: parseIntSetting(runtime.getSetting("DISCORD_STALENESS_THRESHOLD"), 2, 0, 50),
+  }
+}
+
+export function recordDiscordChannelMessageSeen(runtime: object, channelId: string): number {
+  let map = channelSequences.get(runtime)
+  if (!map) {
+    map = new Map()
+    channelSequences.set(runtime, map)
+  }
+  const next = (map.get(channelId) ?? 0) + 1
+  map.set(channelId, next)
+  return next
+}
+
+export function getDiscordChannelMessageSequence(runtime: object, channelId: string): number {
+  return channelSequences.get(runtime)?.get(channelId) ?? 0
+}
+
+function toSpecStaleness(behavior: DiscordStalenessBehavior): DiscordStaleness {
+  if (behavior === "skip") return "DiscordSkipStale"
+  if (behavior === "ignore") return "DiscordIgnoreStale"
+  return "DiscordTagStale"
+}
+
+export function applyDiscordStalenessGuard(
+  config: DiscordStalenessConfig,
+  startedAt: number,
+  currentSequence: number,
+  reply: Content,
+): DiscordStalenessDecision {
+  const decision = discordStalenessDecision(
+    toSpecStaleness(config.behavior),
+    config.enabled,
+    config.threshold,
+    startedAt,
+    currentSequence,
+  )
+  const messagesSince = currentSequence > startedAt ? currentSequence - startedAt : 0
+  if (decision === "DiscordSendTagged") {
+    const text = reply.text ?? ""
+    const tagged = text !== "" && !/^\s*\(catching up:\)/i.test(text)
+      ? { ...reply, text: `(catching up:) ${text}` }
+      : reply
+    return { decision, messagesSince, content: tagged }
+  }
+  return { decision, messagesSince, content: reply }
+}
+
+export type DebouncerFlushCallback = (messages: readonly DiscordMessage[]) => void
+
+export interface ChannelDebouncerOptions {
+  readonly debounceMs?: number
+  readonly botUserId?: string
+  readonly getBotUserId?: () => string | undefined
+  readonly coalesceEnabled?: boolean
+  readonly maxBatch?: number
+  readonly shouldRespondOnlyToMentions?: boolean
+  readonly bufferTtlMs?: number
+}
+
+export interface ChannelDebouncer {
+  enqueue(message: DiscordMessage): void
+  markResponded(channelId: string): void
+  flushAll(): void
+  pendingCount(): number
+  destroy(): void
+}
+
+interface PendingChannelBucket {
+  readonly messages: DiscordMessage[]
+  fiber: Fiber.Fiber<void, never> | null
+}
+
+const MAX_RECENT_UNADDRESSED_BUFFER = 50
+
+export function createChannelDebouncer(
+  onFlush: DebouncerFlushCallback,
+  options: ChannelDebouncerOptions = {},
+): ChannelDebouncer {
+  const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
+  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
+  const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
+
+  const pending = new Map<string, PendingChannelBucket>()
+  const recentUnaddressed = new Map<string, Array<{ readonly message: DiscordMessage; readonly at: number }>>()
+  let destroyed = false
+
+  const sweepAllRecent = (now: number): void => {
+    for (const [cid, entries] of recentUnaddressed) {
+      const live = entries.filter((e) => now - e.at < bufferTtlMs)
+      if (live.length > 0) recentUnaddressed.set(cid, live)
+      else recentUnaddressed.delete(cid)
+    }
+  }
+
+  const deliverChannel = (channelId: string): void => {
+    const bucket = pending.get(channelId)
+    if (!bucket) return
+    pending.delete(channelId)
+    if (bucket.fiber) {
+      void runPromise(Fiber.interrupt(bucket.fiber)).catch(() => undefined)
+      bucket.fiber = null
+    }
+    const batch = bucket.messages.slice(0, maxBatch)
+    if (batch.length === 0) return
+    try {
+      onFlush(batch)
+    } catch {
+      return
+    }
+  }
+
+  return {
+    enqueue(message: DiscordMessage): void {
+      if (destroyed) return
+      const now = Date.now()
+      sweepAllRecent(now)
+      const channelId = message.channelId
+      const botId = options.getBotUserId?.() ?? options.botUserId
+      if (bufferUnaddressed && botId && !isDiscordUserAddressed(message, botId)) {
+        const list = recentUnaddressed.get(channelId) ?? []
+        list.push({ message, at: now })
+        if (list.length > MAX_RECENT_UNADDRESSED_BUFFER) {
+          list.splice(0, list.length - MAX_RECENT_UNADDRESSED_BUFFER)
+        }
+        recentUnaddressed.set(channelId, list)
+      }
+
+      if (debounceMs === 0) {
+        try {
+          onFlush([message])
+        } catch {
+          return
+        }
+        return
+      }
+
+      let bucket = pending.get(channelId)
+      if (!bucket) {
+        bucket = { messages: [], fiber: null }
+        pending.set(channelId, bucket)
+      }
+      bucket.messages.push(message)
+      if (bucket.messages.length >= maxBatch) {
+        deliverChannel(channelId)
+        return
+      }
+      if (bucket.fiber) {
+        void runPromise(Fiber.interrupt(bucket.fiber)).catch(() => undefined)
+      }
+      const sleepProgram = effect {
+        try sleep(Duration.millis(debounceMs))
+        deliverChannel(channelId)
+      }
+      bucket.fiber = Effect.runFork(sleepProgram)
+    },
+    markResponded(channelId: string): void {
+      recentUnaddressed.delete(channelId)
+    },
+    flushAll(): void {
+      for (const channelId of Array.from(pending.keys())) {
+        deliverChannel(channelId)
+      }
+    },
+    pendingCount(): number {
+      let total = 0
+      for (const bucket of pending.values()) total += bucket.messages.length
+      return total
+    },
+    destroy(): void {
+      destroyed = true
+      for (const bucket of pending.values()) {
+        if (bucket.fiber) {
+          void runPromise(Fiber.interrupt(bucket.fiber)).catch(() => undefined)
+        }
+      }
+      pending.clear()
+      recentUnaddressed.clear()
+    },
+  }
+}
+
+export const IN_PROGRESS_STATUS_EMOJIS = ["👀", "⏳", "🤔"] as const
+
+export interface StatusReactionController {
+  setInProgress(emoji?: string): Promise<void>
+  markDone(emoji?: string): Promise<void>
+  markFailed(emoji?: string): Promise<void>
+  abandon(): Promise<void>
+  isTerminal(): boolean
+}
+
+export function shouldShowStatusReaction(enabled: boolean, isDirect: boolean): boolean {
+  return enabled && !isDirect
+}
+
+export function createStatusReactionController(hooks: {
+  readonly react: (emoji: string) => Promise<void>
+  readonly removeReaction: (emoji: string) => Promise<void>
+}): StatusReactionController {
+  let terminal = false
+  let activeEmoji: string | undefined
+  let chain: Promise<void> = Promise.resolve()
+
+  const enqueueStep = (fn: () => Promise<void>): Promise<void> => {
+    chain = chain.then(fn, fn)
+    return chain
+  }
+
+  const finishWithEmoji = (emoji: string): Promise<void> => enqueueStep(async () => {
+    if (terminal) return
+    terminal = true
+    if (activeEmoji) {
+      await hooks.removeReaction(activeEmoji).catch(() => undefined)
+      activeEmoji = undefined
+    }
+    await hooks.react(emoji).catch(() => undefined)
+  })
+
+  return {
+    setInProgress(emoji = "👀"): Promise<void> {
+      return enqueueStep(async () => {
+        if (terminal) return
+        if (activeEmoji && activeEmoji !== emoji) {
+          await hooks.removeReaction(activeEmoji).catch(() => undefined)
+        }
+        activeEmoji = emoji
+        await hooks.react(emoji).catch(() => undefined)
+      })
+    },
+    markDone(emoji = "✅"): Promise<void> {
+      return finishWithEmoji(emoji)
+    },
+    markFailed(emoji = "❌"): Promise<void> {
+      return finishWithEmoji(emoji)
+    },
+    abandon(): Promise<void> {
+      return enqueueStep(async () => {
+        if (terminal) return
+        terminal = true
+        if (activeEmoji) {
+          await hooks.removeReaction(activeEmoji).catch(() => undefined)
+          activeEmoji = undefined
+        }
+      })
+    },
+    isTerminal(): boolean {
+      return terminal
+    },
+  }
+}
+
+export interface TypingController {
+  start(): void
+  stop(): void
+  isActive(): boolean
+}
+
+export function createTypingController(
+  sendTyping: () => Promise<void>,
+  intervalMs = 8_000,
+  maxDurationMs = 60_000,
+): TypingController {
+  let fiber: Fiber.Fiber<void, never> | null = null
+  const clampedInterval = Math.max(1000, intervalMs)
+  const maxTicks = Math.max(1, Math.ceil(maxDurationMs / clampedInterval))
+
+  return {
+    start(): void {
+      if (fiber) return
+      const loop = effect {
+        for (let tick = 0; tick < maxTicks; tick += 1) {
+          tryPromise(() => sendTyping()) catch () => undefined
+          try sleep(Duration.millis(clampedInterval))
+        }
+      }
+      fiber = Effect.runFork(loop)
+    },
+    stop(): void {
+      if (!fiber) return
+      const current = fiber
+      fiber = null
+      void runPromise(Fiber.interrupt(current)).catch(() => undefined)
+    },
+    isActive(): boolean {
+      return fiber !== null
+    },
+  }
+}
+
+export interface DraftStreamController {
+  update(text: string): Promise<void>
+  finalize(finalText?: string): Promise<string | undefined>
+  cancel(): Promise<void>
+}
+
+export function createDraftStreamController(opts: {
+  readonly sendInitial: (text: string) => Promise<string>
+  readonly editMessage: (messageId: string, text: string) => Promise<void>
+  readonly minIntervalMs?: number
+}): DraftStreamController {
+  const minIntervalMs = Math.max(250, opts.minIntervalMs ?? 1_000)
+  let messageId: string | undefined
+  let lastEditAt = 0
+  let latestText = ""
+  let closed = false
+
+  return {
+    async update(text: string): Promise<void> {
+      if (closed) return
+      const clipped = truncateWellFormed(toWellFormedUnicode(text), MAX_MESSAGE_LENGTH)
+      if (!clipped || clipped === latestText) return
+      latestText = clipped
+      const now = Date.now()
+      if (!messageId) {
+        messageId = await opts.sendInitial(clipped)
+        lastEditAt = now
+        return
+      }
+      if (now - lastEditAt >= minIntervalMs) {
+        await opts.editMessage(messageId, clipped)
+        lastEditAt = now
+      }
+    },
+    async finalize(finalText?: string): Promise<string | undefined> {
+      if (closed) return messageId
+      closed = true
+      const text = truncateWellFormed(toWellFormedUnicode(finalText ?? latestText), MAX_MESSAGE_LENGTH)
+      if (!text) return messageId
+      if (!messageId) {
+        messageId = await opts.sendInitial(text)
+      } else if (text !== latestText) {
+        await opts.editMessage(messageId, text)
+      }
+      return messageId
+    },
+    async cancel(): Promise<void> {
+      closed = true
+    },
+  }
+}
+
+export const DISCORD_TURN_MAX_ATTEMPTS = 3
+
+export interface DiscordTurnRecord {
+  readonly turnId: UUID
+  readonly platformMessageId: string
+  readonly status: TurnLifecycle
+  readonly attempts: number
+  readonly updatedAt: number
+}
+
+export class DiscordTurnStateTracker {
+  private readonly turns = new Map<string, DiscordTurnRecord>()
+
+  turnIdFor(runtime: IAgentRuntime, platformMessageId: string): UUID {
+    return createUniqueUuid(runtime, `discord-turn:${platformMessageId}`)
+  }
+
+  load(platformMessageId: string): DiscordTurnRecord | undefined {
+    return this.turns.get(platformMessageId)
+  }
+
+  claim(runtime: IAgentRuntime, platformMessageId: string): DiscordTurnRecord | null {
+    const existing = this.turns.get(platformMessageId)
+    const status: TurnLifecycle = existing?.status ?? "TurnIdle"
+    const attempts = existing?.attempts ?? 0
+    if (!turnClaimAllowed(status, attempts)) return null
+    const next: DiscordTurnRecord = {
+      turnId: this.turnIdFor(runtime, platformMessageId),
+      platformMessageId,
+      status: "TurnClaimed",
+      attempts: attempts + 1,
+      updatedAt: Date.now(),
+    }
+    this.turns.set(platformMessageId, next)
+    return next
+  }
+
+  markDispatched(platformMessageId: string): DiscordTurnRecord | undefined {
+    const existing = this.turns.get(platformMessageId)
+    if (!existing || turnIsTerminal(existing.status)) return existing
+    const next: DiscordTurnRecord = { ...existing, status: "TurnDispatched", updatedAt: Date.now() }
+    this.turns.set(platformMessageId, next)
+    return next
+  }
+
+  markReplied(platformMessageId: string): DiscordTurnRecord | undefined {
+    const existing = this.turns.get(platformMessageId)
+    if (!existing) return undefined
+    const next: DiscordTurnRecord = { ...existing, status: "TurnReplied", updatedAt: Date.now() }
+    this.turns.set(platformMessageId, next)
+    return next
+  }
+
+  markFailed(platformMessageId: string): DiscordTurnRecord | undefined {
+    const existing = this.turns.get(platformMessageId)
+    if (!existing) return undefined
+    const next: DiscordTurnRecord = { ...existing, status: "TurnFailed", updatedAt: Date.now() }
+    this.turns.set(platformMessageId, next)
+    return next
+  }
+}
+
+export const DISCORD_SHUTDOWN_DRAIN_TIMEOUT_MS = 10_000
+export const DISCORD_REACTION_RECONCILE_TIMEOUT_MS = 2_000
+
+export interface DiscordDrainResult {
+  readonly observedCount: number
+  readonly timedOut: boolean
+  readonly unfinishedMessageIds: readonly string[]
+  readonly abandonedMessageIds: readonly string[]
+}
+
+export interface DiscordTurnDrainRegistry {
+  trackTurn(messageId: string, promise: Promise<unknown>): void
+  trackStatusReaction(messageId: string, controller: StatusReactionController): void
+  pendingCount(): number
+  isPending(messageId: string): boolean
+  drain(timeoutMs?: number): Promise<DiscordDrainResult>
+  stepMachine(key: string, event: DrainEvent): { readonly accepted: boolean; readonly state: DrainMachine }
+  getMachineState(key: string): DrainMachine
+}
+
+export function createTurnDrainRegistry(): DiscordTurnDrainRegistry {
+  const handlers = new Map<string, Promise<unknown>>()
+  const reactions = new Map<string, StatusReactionController>()
+  const machines = new Map<string, DrainMachine>()
+
+  const getOrInit = (key: string): DrainMachine => {
+    const existing = machines.get(key)
+    if (existing) return existing
+    machines.set(key, initialDrain)
+    return initialDrain
+  }
+
+  return {
+    trackTurn(messageId: string, promise: Promise<unknown>): void {
+      const tracked = promise.finally(() => {
+        if (handlers.get(messageId) === tracked) {
+          handlers.delete(messageId)
+        }
+      })
+      handlers.set(messageId, tracked)
+    },
+    trackStatusReaction(messageId: string, controller: StatusReactionController): void {
+      reactions.set(messageId, controller)
+    },
+    pendingCount(): number {
+      const keys = new Set<string>([...handlers.keys()])
+      for (const [id, ctrl] of reactions) {
+        if (!ctrl.isTerminal()) keys.add(id)
+        else reactions.delete(id)
+      }
+      return keys.size
+    },
+    isPending(messageId: string): boolean {
+      if (handlers.has(messageId)) return true
+      const ctrl = reactions.get(messageId)
+      if (!ctrl) return false
+      if (ctrl.isTerminal()) {
+        reactions.delete(messageId)
+        return false
+      }
+      return true
+    },
+    async drain(timeoutMs = DISCORD_SHUTDOWN_DRAIN_TIMEOUT_MS): Promise<DiscordDrainResult> {
+      const observedIds = new Set<string>([...handlers.keys()])
+      for (const [id, ctrl] of reactions) {
+        if (!ctrl.isTerminal()) observedIds.add(id)
+        else reactions.delete(id)
+      }
+      const observedCount = observedIds.size
+      if (observedCount === 0) {
+        return { observedCount: 0, timedOut: false, unfinishedMessageIds: [], abandonedMessageIds: [] }
+      }
+
+      const waitAll = effect {
+        const currentPromises = Array.from(handlers.values())
+        try promise(() => Promise.allSettled(currentPromises))
+        return true
+      }
+      const timed = await runPromise(
+        Effect.timeoutOption(waitAll, Duration.millis(Math.max(1, timeoutMs))),
+      )
+      const timedOut = Option.isNone(timed) || handlers.size > 0
+      const unfinishedMessageIds = Array.from(handlers.keys())
+      const abandonedMessageIds: string[] = []
+      const abandonTasks: Array<Promise<void>> = []
+      for (const [id, ctrl] of reactions) {
+        if (!ctrl.isTerminal()) {
+          abandonedMessageIds.push(id)
+          abandonTasks.push(ctrl.abandon())
+        }
+      }
+      if (abandonTasks.length > 0) {
+        await runPromise(
+          Effect.timeoutOption(
+            promise(() => Promise.allSettled(abandonTasks)),
+            Duration.millis(DISCORD_REACTION_RECONCILE_TIMEOUT_MS),
+          ),
+        )
+      }
+      reactions.clear()
+      return {
+        observedCount,
+        timedOut,
+        unfinishedMessageIds,
+        abandonedMessageIds,
+      }
+    },
+    stepMachine(key: string, event: DrainEvent): { readonly accepted: boolean; readonly state: DrainMachine } {
+      const current = getOrInit(key)
+      if (!drainEnabled(current, event)) {
+        return { accepted: false, state: current }
+      }
+      const next = drainStep(current, event)
+      machines.set(key, next)
+      return { accepted: true, state: next }
+    },
+    getMachineState(key: string): DrainMachine {
+      return getOrInit(key)
+    },
+  }
+}
+
+export const STARTUP_SCAN_MAX_CHANNELS = 25
+export const STARTUP_SCAN_MESSAGES_PER_CHANNEL = 15
+export const STARTUP_SCAN_MAX_AGE_MS = 30 * 60 * 1000
+
+export interface StartupReconcileSummary {
+  readonly scannedChannels: number
+  readonly scannedMessages: number
+  readonly reconciledReactions: number
+}
+
+export async function reconcileStrandedStatusReactions(params: {
+  readonly channelIds: readonly string[]
+  readonly fetchRecent: (channelId: string, limit: number) => Promise<readonly {
+    readonly id: string
+    readonly createdTimestamp: number
+    readonly removeBotReaction: (emoji: string) => Promise<void>
+    readonly hasBotReaction: (emoji: string) => boolean
+  }[]>
+  readonly isPending: (messageId: string) => boolean
+  readonly now?: number
+}): Promise<StartupReconcileSummary> {
+  const now = params.now ?? Date.now()
+  let scannedChannels = 0
+  let scannedMessages = 0
+  let reconciledReactions = 0
+
+  for (const channelId of params.channelIds.slice(0, STARTUP_SCAN_MAX_CHANNELS)) {
+    scannedChannels += 1
+    const messages = await params.fetchRecent(channelId, STARTUP_SCAN_MESSAGES_PER_CHANNEL).catch(() => [])
+    for (const msg of messages) {
+      scannedMessages += 1
+      if (params.isPending(msg.id)) continue
+      if (now - msg.createdTimestamp > STARTUP_SCAN_MAX_AGE_MS) continue
+      for (const emoji of IN_PROGRESS_STATUS_EMOJIS) {
+        if (msg.hasBotReaction(emoji)) {
+          await msg.removeBotReaction(emoji).catch(() => undefined)
+          reconciledReactions += 1
+        }
+      }
+    }
+  }
+  return { scannedChannels, scannedMessages, reconciledReactions }
+}

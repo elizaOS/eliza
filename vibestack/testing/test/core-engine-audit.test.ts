@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ import {
   sumOwed,
   treeRss,
   tryLock,
+  withPreload,
   writeWhole,
 } from "../../memory.ts";
 import { codeOf, expandListHelpers } from "../../parse.ts";
@@ -93,6 +95,16 @@ describe("memory & process safety", () => {
       { pid: 400, estimate: 500 },
     ];
     expect(sumOwed(leases, table)).toBe((1000 - 300) + (500 - 40));
+  });
+
+  it("keeps the task memory lease out of child Node options and preserves the child interpreter settings", () => {
+    const preload = new URL("../../memory-preload.ts", import.meta.url).href;
+    const childOptions = (options?: string) => execFileSync(process.execPath,
+      ["-p", "JSON.stringify(process.env.NODE_OPTIONS ?? null)"], {
+        env: withPreload({ ...process.env, NODE_OPTIONS: options, VIBESTACK_TASK: "1" }, preload), encoding: "utf8",
+      }).trim();
+    const configured = '--title="verify  fixture" --no-warnings';
+    expect([childOptions(), childOptions(configured)]).toEqual(["null", JSON.stringify(configured)]);
   });
 
   it("writes files atomically via writeWhole with mode and recovers stale/corrupt locks", () => {
