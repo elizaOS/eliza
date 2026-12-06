@@ -32,6 +32,13 @@
 #error "elizavoice-jni needs eliza-inference-ffi.h ABI 21 or newer (Paradee voice slots and their speed range)"
 #endif
 
+#if ELIZA_VOICE_JNI_FULL
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include "big-core-affinity.h"
+#endif
+
 #ifndef ELIZA_VOICE_JNI_CLASS
 #define ELIZA_VOICE_JNI_CLASS "ai/elizaos/app/ElizaVoiceNative"
 #endif
@@ -1438,6 +1445,33 @@ jfloat nativeEotScore(JNIEnv* env, jclass,
 
 // Open a streaming-LLM session. nGpuLayers is passed to the library, which is
 // CPU only. drafterPath ("" = none) enables MTP speculative decoding.
+std::mutex g_mtp_streams_mu;
+std::unordered_set<const EliLlmStream*> g_mtp_streams;
+
+void track_mtp_stream(const EliLlmStream* stream, bool mtp_enabled) {
+    if (!stream || !mtp_enabled) return;
+    std::lock_guard<std::mutex> lock(g_mtp_streams_mu);
+    g_mtp_streams.insert(stream);
+}
+
+void untrack_mtp_stream(const EliLlmStream* stream) {
+    if (!stream) return;
+    std::lock_guard<std::mutex> lock(g_mtp_streams_mu);
+    g_mtp_streams.erase(stream);
+}
+
+int llm_decode_affinity_threads(const EliLlmStream* stream) {
+    bool is_mtp = false;
+    if (stream) {
+        std::lock_guard<std::mutex> lock(g_mtp_streams_mu);
+        is_mtp = g_mtp_streams.find(stream) != g_mtp_streams.end();
+    }
+    const unsigned int hw = std::thread::hardware_concurrency();
+    return is_mtp
+        ? eliza_affinity::llm_batch_thread_budget(hw)
+        : eliza_affinity::llm_decode_thread_budget(hw);
+}
+
 jlong nativeLlmStreamOpen(
     JNIEnv* env, jclass, jlong ctxHandle, jint maxTokens, jfloat temperature,
     jfloat topP, jint topK, jint nGpuLayers, jstring jDrafterPath) {
@@ -1467,6 +1501,7 @@ jlong nativeLlmStreamOpen(
         throw_runtime(env, "llm_stream_open returned null", outError);
         return 0;
     }
+    track_mtp_stream(s, cfg.draft_min > 0 && cfg.draft_max > 0);
     return reinterpret_cast<jlong>(s);
 }
 
@@ -1508,9 +1543,14 @@ jstring nativeLlmStreamNext(JNIEnv* env, jclass,
     int stepCapInt = static_cast<int>(maxStepTokens);
     if (stepCapInt < 1) stepCapInt = 1;
     if (stepCapInt > 256) stepCapInt = 256;
-    const int rc = eliza_inference_llm_stream_next(
-        s, toks, static_cast<size_t>(stepCapInt), &nout, text, sizeof(text),
-        &drafted, &accepted, &outError);
+    int rc = 0;
+    {
+        const eliza_affinity::BigCoreAffinityScope affinity(
+            llm_decode_affinity_threads(s));
+        rc = eliza_inference_llm_stream_next(
+            s, toks, static_cast<size_t>(stepCapInt), &nout, text, sizeof(text),
+            &drafted, &accepted, &outError);
+    }
     if (rc < 0) {
         throw_runtime(env, "llm_stream_next", outError);
         return nullptr;
@@ -1544,8 +1584,9 @@ jstring nativeLlmStreamNext(JNIEnv* env, jclass,
 
 void nativeLlmStreamClose(JNIEnv*, jclass,
                                                           jlong streamHandle) {
-    eliza_inference_llm_stream_close(
-        reinterpret_cast<EliLlmStream*>(streamHandle));
+    auto* stream = reinterpret_cast<EliLlmStream*>(streamHandle);
+    untrack_mtp_stream(stream);
+    eliza_inference_llm_stream_close(stream);
 }
 
 // Reset a persistent stream (clear KV + sampler + counters) for warm reuse.
@@ -1634,21 +1675,26 @@ jstring nativeLlmSelfTest(JNIEnv* env, jclass,
     int produced = 0;
     bool terminal = false;
     int failureRc = 0;
-    while (produced < genCap) {
-        int32_t toks[256]; char chunk[4096]; size_t nout = 0;
-        int32_t dd = 0, da = 0;
-        const size_t stepCap = static_cast<size_t>(std::min(256, genCap - produced));
-        const int rc = eliza_inference_llm_stream_next(
-            s, toks, stepCap, &nout, chunk, sizeof(chunk), &dd, &da, &outError);
-        if (rc < 0) {
-            failureRc = rc;
-            break;
-        }
-        text += chunk;
-        produced += static_cast<int>(nout);
-        if (rc == 1) {
-            terminal = true;
-            break;
+    {
+        const eliza_affinity::BigCoreAffinityScope affinity(
+            eliza_affinity::llm_decode_thread_budget(
+                std::thread::hardware_concurrency()));
+        while (produced < genCap) {
+            int32_t toks[256]; char chunk[4096]; size_t nout = 0;
+            int32_t dd = 0, da = 0;
+            const size_t stepCap = static_cast<size_t>(std::min(256, genCap - produced));
+            const int rc = eliza_inference_llm_stream_next(
+                s, toks, stepCap, &nout, chunk, sizeof(chunk), &dd, &da, &outError);
+            if (rc < 0) {
+                failureRc = rc;
+                break;
+            }
+            text += chunk;
+            produced += static_cast<int>(nout);
+            if (rc == 1) {
+                terminal = true;
+                break;
+            }
         }
     }
     const double t1 = []() {

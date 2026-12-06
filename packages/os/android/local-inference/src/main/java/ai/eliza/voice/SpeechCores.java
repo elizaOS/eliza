@@ -33,7 +33,10 @@ public final class SpeechCores {
  static int threads(long[] maximum,int processors){
   long fastest=0;for(long value:maximum)fastest=Math.max(fastest,value);
   int big=0;
-  if(fastest>0)for(long value:maximum)if(value*5>=fastest*4)big++;
+  if(fastest>0){
+   long threshold=(fastest/5)*4+((fastest%5)*4+4)/5;
+   for(long value:maximum)if(value>=threshold)big++;
+  }
   if(big==0)big=Math.max(2,processors/2);
   return Math.max(MIN_THREADS,Math.min(MAX_THREADS,big));
  }

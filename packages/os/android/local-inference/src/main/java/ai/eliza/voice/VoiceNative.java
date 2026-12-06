@@ -26,8 +26,17 @@ final class VoiceNative {
 
     /** KOKORO_NUM_THREADS: the speech thread count, read when the first voice loads. */
     static void setSpeechThreads(int threads) {
+        setSpeechThreads(threads, true);
+    }
+
+    /** Sets KOKORO_NUM_THREADS only when unset, preserving explicit operator overrides. */
+    static void setDefaultSpeechThreads(int threads) {
+        setSpeechThreads(threads, false);
+    }
+
+    private static void setSpeechThreads(int threads, boolean overwrite) {
         try {
-            android.system.Os.setenv("KOKORO_NUM_THREADS", Integer.toString(threads), true);
+            android.system.Os.setenv("KOKORO_NUM_THREADS", Integer.toString(threads), overwrite);
         } catch (android.system.ErrnoException unset) {
             throw new IllegalStateException("Cannot set the speech thread count", unset);
         }
