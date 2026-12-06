@@ -4,6 +4,10 @@ export function parseWebResourceAddress(value: string): URL | undefined {
   if (!text || /[\s<>"'`]/u.test(text)) return
   const explicit = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text)
   if (explicit && !/^https?:\/\//iu.test(text)) return
+  const authorityInput = explicit ? text.slice(text.indexOf("://") + 3) : text
+  const authorityEnd = authorityInput.search(/[/?#]/u)
+  const rawAuthority = authorityEnd < 0 ? authorityInput : authorityInput.slice(0, authorityEnd)
+  if (!rawAuthority || rawAuthority.includes("\\") || rawAuthority.includes("@")) return
   let url: URL
   try {
     url = new URL(explicit ? text : `https://${text}`)
@@ -31,16 +35,20 @@ export function parseWebResourceAddress(value: string): URL | undefined {
   return url
 }
 
+const TRIMMED_ADDRESS_PUNCTUATION_RE = /^[([<"'`]+|[)\]>"'`.,!?;]+$/gu
+
 export function containsResourceAddress(text: string): boolean {
   return (
     /\b[a-z][a-z0-9+.-]*:\/\/\S*/iu.test(text)
     || text
       .split(/\s+/u)
-      .some(
-        (token) =>
-          parseWebResourceAddress(
-            token.replace(/^[([<"'`]+|[)\]>"'`.,!?;]+$/gu, ""),
-          ) !== undefined,
+      .some((token) =>
+        token.split("](").some(
+          (candidate) =>
+            parseWebResourceAddress(
+              candidate.replace(TRIMMED_ADDRESS_PUNCTUATION_RE, ""),
+            ) !== undefined,
+        ),
       )
   )
 }
