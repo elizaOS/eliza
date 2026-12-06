@@ -21,12 +21,13 @@ export function isMemoryScope(value: unknown): value is MemoryScope {
 export function scopedEntityIdFromMetadata<T extends UUID | undefined>(
   metadata: { scopedToEntityId?: unknown; addedBy?: unknown } | undefined,
   fallback: T,
-): UUID | T {
-  return (
-    validateUuid(metadata?.scopedToEntityId)
-    ?? validateUuid(metadata?.addedBy)
-    ?? fallback
-  )
+): UUID | T | undefined {
+  // A present but invalid scoped identity fails closed: it resolves to no
+  // identity, never to addedBy or the fallback identity.
+  if (metadata?.scopedToEntityId !== undefined) {
+    return validateUuid(metadata.scopedToEntityId)
+  }
+  return validateUuid(metadata?.addedBy) ?? fallback
 }
 
 export function parseShareGrantList(value: unknown): ArtifactShareGrant[] {
