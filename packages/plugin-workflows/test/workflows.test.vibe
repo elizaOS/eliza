@@ -694,7 +694,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     cafeLookup: [true, "Café brief"],
     asciiCafeCreated: "applied",
     exactAccentLookup: [true, "Café brief"],
-    exactAsciiLookup: [true, "Café brief"],
+    exactAsciiLookup: [true, "Cafe brief"],
     conflictingTitle: ["WORKFLOW_REF_MISMATCH", "Café brief"],
     foldedAmbiguity: "WORKFLOW_AMBIGUOUS",
     hyphenatedSearch: false,

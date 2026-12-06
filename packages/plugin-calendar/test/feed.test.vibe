@@ -174,7 +174,7 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
     const body = call.body as Record<string, unknown>
     if (call.method === "POST") {
       const made = card("work", `made${writes.length}`, {}, { title: body.title, startAt: body.startAt, endAt: body.endAt, etag: "\"1\"", organizer: self,
-        isAllDay: body.isAllDay === true, ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
+        isAllDay: body.allDay === true, ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
       held.set(made.externalId, made)
       return answered({ event: made }, 201)
     }
