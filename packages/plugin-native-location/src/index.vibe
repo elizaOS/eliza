@@ -148,7 +148,6 @@ export effect function watchDeviceLocation(
   )
   return {
     watchId,
-    listener,
     effect clear() {
       const cleared = try clearLocationWatch(watchId)
       try tryPromise(() => client.clearWatch({ watchId }))
