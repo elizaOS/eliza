@@ -59,9 +59,9 @@ export interface ScanLinkView {
   readonly busy: boolean
 }
 
-export effect function scanLinkReview(port: ExternalLinkPort, active: () => boolean) {
+export effect function scanLinkReview(port: ExternalLinkPort, active: () => boolean, initialText = "") {
   const state = try Ref.make<ScanLinkReview>(initial)
-  const links = try Ref.make<readonly string[]>([])
+  const links = try Ref.make<readonly string[]>(scannedLinks(initialText))
   const machine = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
 
   effect function view(): ScanLinkView!! {

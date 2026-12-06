@@ -7,6 +7,7 @@ import {
   decryptStringValue,
   encryptStringValue,
   EventType,
+  Foreign,
   getStreamingContext,
   getTrajectoryContext,
   isLoopbackBindHost,
@@ -50,8 +51,8 @@ import { type Handler, loopback, loopbackTls, pinnedLookup } from "./support/ser
 
 module node {
   import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-  import { createServer, type IncomingMessage, type Server } from "node:http"
-  import type { AddressInfo } from "node:net"
+  import { createServer, IncomingMessage, type Server } from "node:http"
+  import { type AddressInfo, Socket } from "node:net"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
 
@@ -115,7 +116,11 @@ module node {
 
   /** @throws {never} */
   export function fakeRequest(remoteAddress: string, headers: Record<string, string | string[] | undefined>): IncomingMessage {
-    return { socket: { remoteAddress }, headers } as unknown as IncomingMessage
+    const socket = new Socket()
+    Object.defineProperty(socket, "remoteAddress", { value: remoteAddress })
+    const request = new IncomingMessage(socket)
+    request.headers = headers
+    return request
   }
 
   /** @throws {never} */
@@ -136,7 +141,7 @@ module proxyClient {
 import { trustVerdict } from proxyClient
 
 effect function host<A>(f: () => Promise<A>) {
-  return try Effect.tryPromise({ try: f, catch: (error) => error })
+  return try Effect.tryPromise({ try: f, catch: (cause) => new Foreign({ cause }) })
 }
 
 effect function scratch(prefix: string) {
@@ -336,7 +341,8 @@ it.live('HookService and first-party catalog registry run on Node (spec/core/plu
       registerRegistryEntry({ ...entry!, description: "updated in node test" })
       assert.strictEqual(loadRegistry().byId.get("agent-orchestrator")?.description, "updated in node test")
       const rejected = try Effect.flip(Effect.try(() => {
-        registerRegistryEntry({ ...entry!, kind: "app", subtype: "tool", launch: { type: "internal-tab" } } as unknown as typeof entry & object)
+        const invalidEntry = JSON.parse(JSON.stringify({ ...entry!, kind: "app", subtype: "tool", launch: { type: "internal-tab" } }))
+        registerRegistryEntry(invalidEntry)
       }))
       assert.isDefined(rejected)
     }, sync(() => removeDir(dir)))
@@ -427,7 +433,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     return { thrown: String(error) }
   }
   const outcome = <A>(f: () => Promise<A>) => Effect.match(host(f), {
-    onFailure: (error) => ({ rejected: describe(error) }),
+    onFailure: (error) => ({ rejected: describe(error.cause) }),
     onSuccess: (value) => ({ resolved: value }),
   })
   const imageLookup = () => pinnedLookup({ "image.test": "127.0.0.1" })
@@ -725,7 +731,7 @@ it.live("Write durable JSON and log files on disk (spec/core/atomicPublication.m
 
   const blocked = `${dir}/blocked`
   try host(() => writeJsonAtomic(`${blocked}/target.json/keep.json`, { kept: true }))
-  const refused = host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true })) catch (error) => (error as { code?: string }).code
+  const refused = host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true })) catch (error) => (error.cause as { code?: string }).code
   const afterRefusal = [try host(() => readJsonFile(`${blocked}/target.json/keep.json`)), try inspect(blocked)]
   try removeTree(`${blocked}/target.json`)
   try host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true }))

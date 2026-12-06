@@ -818,12 +818,13 @@ function splitShellSegments(command: string): SegmentSplit {
   let inDouble = false
   let escaped = false
   const flush = () => {
-    if (buf.trim().length > 0) segments.push(buf.trim())
+    const trimmed = buf.trim()
+    if (trimmed.length > 0) segments.push(trimmed)
     buf = ""
   }
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i]
-    const next = command[i + 1]
+  for (let idx = 0; idx < command.length; idx += 1) {
+    const ch = command[idx]
+    const next = command[idx + 1]
     if (escaped) {
       buf += ch
       escaped = false
@@ -836,7 +837,7 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "\\") {
       if (next === "\n") {
-        i += 1
+        idx += 1
         continue
       }
       buf += ch
@@ -860,7 +861,7 @@ function splitShellSegments(command: string): SegmentSplit {
       continue
     }
     if (ch === "(" || ch === ")") return opaque("subshell or grouping requires confirmation")
-    if ((ch === "{" || ch === "}") && isWordBoundary(command[i - 1]) && isWordBoundary(next)) {
+    if ((ch === "{" || ch === "}") && isWordBoundary(command[idx - 1]) && isWordBoundary(next)) {
       return opaque("command group requires confirmation")
     }
     if (ch === ";" || ch === "\n") {
@@ -869,11 +870,11 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
       flush()
-      i += 1
+      idx += 1
       continue
     }
     if (ch === "&") {
-      if (command[i - 1] === ">" || command[i - 1] === "<") {
+      if (command[idx - 1] === ">" || command[idx - 1] === "<") {
         buf += ch
         continue
       }
@@ -881,25 +882,25 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "|") {
       flush()
-      if (next === "&") i += 1
+      if (next === "&") idx += 1
       continue
     }
     if (ch === "<" && next === "(") return opaque("process substitution requires confirmation")
     if (ch === ">") {
       if (next === ">") {
-        if (redirectTarget(command, i + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
+        if (redirectTarget(command, idx + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
         buf += ">>"
-        i += 1
+        idx += 1
         continue
       }
       if (next === "&") {
-        const fdTarget = redirectTarget(command, i + 2)
+        const fdTarget = redirectTarget(command, idx + 2)
         if (fdTarget !== "/dev/null" && !/^[0-9]+$/.test(fdTarget) && fdTarget !== "-") return opaque("output redirection writes to a file and requires confirmation")
         buf += ch
         continue
       }
       if (next === "(" || next === "|") return opaque("process substitution or clobbering redirection requires confirmation")
-      if (redirectTarget(command, i + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
+      if (redirectTarget(command, idx + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
     }
     buf += ch
   }

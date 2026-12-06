@@ -17,10 +17,10 @@ function javaLines(): { readonly cases: Case[]; readonly origins: Origins } {
   return { cases: lines.filter((line): line is Case => line.fn !== "originOf"), origins };
 }
 
-const functions = { ...client, ...spec } as unknown as Record<string, unknown>;
+const functions = new Map<string, unknown>([...Object.entries(client), ...Object.entries(spec)]);
 
 function expected(c: Case): unknown {
-  const value = functions[c.fn];
+  const value = functions.get(c.fn);
   return typeof value === "function" ? (value as (...args: readonly unknown[]) => unknown)(...c.args) : value;
 }
 
@@ -30,7 +30,7 @@ describe("Reach my account's cloud services without holding my key", () => {
   it("admits, attaches, reports and hands off as the generated spec does over every value the spec names", () => {
     const names = new Set(cases.map((c) => c.fn));
     expect(cases.length).toBeGreaterThan(5000);
-    expect([...names].filter((name) => functions[name] === undefined)).toEqual([]);
+    expect([...names].filter((name) => !functions.has(name))).toEqual([]);
     expectCasesAgree(cases, expected);
   });
 

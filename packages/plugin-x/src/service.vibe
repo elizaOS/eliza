@@ -1,0 +1,1340 @@
+// spec/x/index.md, "The X connector service is reached through its declared service key"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/threads.md, "Every posted chunk fits within the 280-unit X limit and preserves all text without re-posting partial threads"; spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes"
+import {
+  ChannelType,
+  ElizaError,
+  Service,
+  createUniqueUuid,
+  logger,
+  parseBooleanFromText,
+  serviceKey,
+  serviceOf,
+  toWellFormedUnicode,
+  type Content,
+  type IAgentRuntime,
+  type Memory,
+  type SendHandlerOutcome,
+  type TargetInfo,
+  type UUID,
+} from "@elizaos/core"
+import {
+  emptyXDmWrite,
+  xAccessSecret,
+  xAccessToken,
+  xAppKey,
+  xAppSecret,
+  xBrokerToken,
+  xDispatchDmPart,
+  xObserveDmPart,
+  xReserveDmWrite,
+  xService,
+  xWriteDecision,
+  type XWritePolicy,
+} from "../gen/x.effect.vibe"
+import {
+  BrokerAuthProvider,
+  EnvAuthProvider,
+  OAuth2PKCEAuthProvider,
+  XAuthMachineController,
+  getXSecret,
+  getXSetting,
+  materializeEnvAccountIfMissing,
+  resolveDefaultXAccountId,
+  resolveRequestedXAccountId,
+  resolveTwitterAccountConfig,
+  sealXCredential,
+} from "./auth.vibe"
+import { XApiClient } from "./client.vibe"
+import {
+  getEpochMs,
+  quoteThreadFirstChunkMaxLength,
+  splitXDirectMessageContent,
+} from "./limits-and-text.vibe"
+import {
+  XCursorController,
+  XEngagementController,
+  XThreadController,
+  isDuplicateRecentTweet,
+  isGroupDmEvent,
+  recordRecentPostedTweet,
+  sendTextAsTweetThread,
+} from "./loops.vibe"
+import {
+  dmPolicyToMode,
+  resolveTwitterDmPolicy,
+} from "./security.vibe"
+import {
+  MessageType,
+  NO_REQUEST_RETRY,
+  RETRY_TRANSIENT_X_READ,
+  SearchMode,
+  X_CONNECTOR_CAPABILITIES,
+  X_CONNECTOR_CONTEXTS,
+  X_DEFAULT_ACCOUNT_ID,
+  X_TWEET_MAX_LENGTH,
+  type CreatePostOptions,
+  type DirectMessageEvent,
+  type GetMessagesOptions,
+  type GetPostsOptions,
+  type IMessageService,
+  type IPostService,
+  type Message,
+  type Post,
+  type QueryTweetsResponse,
+  type SendMessageOptions,
+  type Tweet,
+  type TwitterAccountSession,
+  type TwitterAuthMode,
+  type TwitterClientState,
+  type TwitterProfile,
+  type XAccountCapability,
+  type XAccountCapabilityStatus,
+  type XAccountStatus,
+  type XCredentials,
+  type XDraftRequest,
+  type XListMessagesOptions,
+  type XMessageRef,
+} from "./types.vibe"
+
+export interface XAccountHandle {
+  readonly accountId: string
+  readonly authMode: TwitterAuthMode
+  readonly state: TwitterClientState
+  readonly policy: XWritePolicy
+  readonly api: XApiClient
+  profile: TwitterProfile | null
+  epoch: number
+}
+
+function buildWritePolicy(runtime: IAgentRuntime, state?: TwitterClientState): XWritePolicy {
+  const dryRun = parseBooleanFromText(state?.TWITTER_DRY_RUN ?? getXSetting(runtime, "TWITTER_DRY_RUN"))
+  const postsEnabled = parseBooleanFromText(
+    state?.TWITTER_ENABLE_POST ?? getXSetting(runtime, "TWITTER_ENABLE_POST"),
+  )
+  const rawReplies = state?.TWITTER_ENABLE_REPLIES ?? getXSetting(runtime, "TWITTER_ENABLE_REPLIES")
+  const repliesEnabled = rawReplies === undefined ? true : parseBooleanFromText(rawReplies)
+  const rawDms = state?.TWITTER_ENABLE_DMS ?? getXSetting(runtime, "TWITTER_ENABLE_DMS")
+  const directEnabled = rawDms === undefined ? true : parseBooleanFromText(rawDms)
+  const timelineActionsEnabled = parseBooleanFromText(
+    state?.TWITTER_ENABLE_ACTIONS ?? getXSetting(runtime, "TWITTER_ENABLE_ACTIONS"),
+  )
+  return {
+    dryRun,
+    postsEnabled,
+    repliesEnabled,
+    directEnabled,
+    timelineActionsEnabled,
+  }
+}
+
+function resolveMissingSettings(authMode: TwitterAuthMode, state: TwitterClientState, runtime: IAgentRuntime): string[] {
+  const missing: string[] = []
+  if (authMode === "env") {
+    if (!getXSecret(runtime, xAppKey.instance, state.secretAppKey, state.TWITTER_API_KEY)) missing.push("TWITTER_API_KEY")
+    if (!getXSecret(runtime, xAppSecret.instance, state.secretAppSecret, state.TWITTER_API_SECRET_KEY)) {
+      missing.push("TWITTER_API_SECRET_KEY")
+    }
+    if (!getXSecret(runtime, xAccessToken.instance, state.secretAccessToken, state.TWITTER_ACCESS_TOKEN)) {
+      missing.push("TWITTER_ACCESS_TOKEN")
+    }
+    if (!getXSecret(runtime, xAccessSecret.instance, state.secretAccessSecret, state.TWITTER_ACCESS_TOKEN_SECRET)) {
+      missing.push("TWITTER_ACCESS_TOKEN_SECRET")
+    }
+  } else if (authMode === "oauth") {
+    if (!state.TWITTER_CLIENT_ID) missing.push("TWITTER_CLIENT_ID")
+    if (!state.TWITTER_REDIRECT_URI) missing.push("TWITTER_REDIRECT_URI")
+  } else if (authMode === "broker") {
+    const token = getXSecret(runtime, xBrokerToken.instance, state.secretBrokerToken, state.TWITTER_BROKER_TOKEN)
+    if (!token) missing.push("TWITTER_BROKER_TOKEN")
+  }
+  return missing
+}
+
+function buildCapabilityStatuses(
+  configured: boolean,
+  policy: XWritePolicy,
+): XAccountCapabilityStatus[] {
+  const capabilities: XAccountCapability[] = [
+    "post",
+    "reply",
+    "dm",
+    "read_timeline",
+    "read_mentions",
+    "search",
+    "engage",
+  ]
+  return capabilities.map((capability) => {
+    if (!configured) {
+      return { capability, available: false, reason: "Account credentials not configured" }
+    }
+    if (capability === "post" && !policy.postsEnabled) {
+      return { capability, available: false, reason: "TWITTER_ENABLE_POST is disabled" }
+    }
+    if (capability === "reply" && !policy.repliesEnabled) {
+      return { capability, available: false, reason: "TWITTER_ENABLE_REPLIES is disabled" }
+    }
+    if (capability === "dm" && !policy.directEnabled) {
+      return { capability, available: false, reason: "TWITTER_ENABLE_DMS is disabled" }
+    }
+    if (capability === "engage" && !policy.timelineActionsEnabled) {
+      return { capability, available: false, reason: "TWITTER_ENABLE_ACTIONS is disabled" }
+    }
+    return { capability, available: true }
+  })
+}
+
+async function ensureHandleProfile(handle: XAccountHandle): Promise<TwitterProfile> {
+  if (handle.profile) return handle.profile
+  const profile = await handle.api.queue.add(
+    () => handle.api.me(),
+    RETRY_TRANSIENT_X_READ,
+  )
+  handle.profile = profile
+  return profile
+}
+
+export class TwitterPostService implements IPostService {
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly handle: XAccountHandle,
+    private readonly threads: XThreadController,
+    private readonly engagement: XEngagementController,
+  ) {}
+
+  async createPost(options: CreatePostOptions): Promise<Post> {
+    const profile = await ensureHandleProfile(this.handle)
+    const writeKind = options.quotedPostId
+      ? "XQuotePost"
+      : options.inReplyTo
+        ? "XReplyToPost"
+        : "XPublishPost"
+    const decision = xWriteDecision(writeKind, this.handle.policy)
+    if (decision === "XRejectWrite") {
+      throw new ElizaError(`X write ${writeKind} is disabled by policy`, {
+        code: "X_WRITE_POLICY_DISABLED",
+      })
+    }
+    const basePost = {
+      agentId: options.agentId,
+      roomId: options.roomId,
+      userId: profile.id,
+      username: profile.username,
+      text: options.text,
+      timestamp: Date.now(),
+      ...(options.inReplyTo ? { inReplyTo: options.inReplyTo } : {}),
+      ...(options.quotedPostId ? { quotedPostId: options.quotedPostId } : {}),
+    }
+    if (decision === "XPreviewWrite") {
+      return {
+        ...basePost,
+        id: `dry-run-${Date.now()}`,
+        metadata: { dryRun: true, accountId: this.handle.accountId },
+      }
+    }
+
+    const mediaIds: string[] = []
+    if (options.media && options.media.length > 0) {
+      for (const item of options.media.slice(0, 4)) {
+        const mediaId = await this.handle.api.queue.add(
+          () => this.handle.api.uploadMedia(item),
+          NO_REQUEST_RETRY,
+        )
+        mediaIds.push(mediaId)
+      }
+    }
+
+    const firstChunkMaxLength = options.quotedPostId
+      ? quoteThreadFirstChunkMaxLength(options.quotedPostId, X_TWEET_MAX_LENGTH)
+      : X_TWEET_MAX_LENGTH
+
+    const receipts = await sendTextAsTweetThread(
+      options.text,
+      async (chunk, previousTweetId, index) => {
+        if (options.quotedPostId && index === 0) {
+          return this.handle.api.queue.add(
+            () =>
+              this.handle.api.sendQuoteTweet(
+                chunk,
+                options.quotedPostId!,
+                mediaIds.length > 0 ? mediaIds : undefined,
+              ),
+            NO_REQUEST_RETRY,
+          )
+        }
+        const replyToTweetId = previousTweetId ?? (index === 0 ? options.inReplyTo : undefined)
+        return this.handle.api.queue.add(
+          () =>
+            this.handle.api.sendTweet(chunk, {
+              replyToTweetId,
+              mediaIds: index === 0 && mediaIds.length > 0 ? mediaIds : undefined,
+            }),
+          NO_REQUEST_RETRY,
+        )
+      },
+      {
+        maxLength: X_TWEET_MAX_LENGTH,
+        firstChunkMaxLength,
+        isQuote: Boolean(options.quotedPostId),
+        controller: this.threads,
+        threadKey: `${this.handle.accountId}:${Date.now()}`,
+      },
+    )
+
+    const first = receipts[0]
+    if (!first?.id) {
+      throw new ElizaError("X post creation returned no receipt", {
+        code: "X_POST_RECEIPT_MISSING",
+      })
+    }
+
+    await recordRecentPostedTweet(
+      this.runtime,
+      this.handle.accountId,
+      profile.id,
+      options.text,
+      this.engagement,
+    )
+
+    return {
+      ...basePost,
+      id: first.id,
+      metadata: {
+        accountId: this.handle.accountId,
+        threadIds: receipts.map((r) => r.id),
+      },
+    }
+  }
+
+  async deletePost(postId: string, _agentId: UUID): Promise<void> {
+    await this.handle.api.queue.add(() => this.handle.api.deleteTweet(postId), NO_REQUEST_RETRY)
+  }
+
+  async getPost(postId: string, agentId: UUID): Promise<Post | null> {
+    const tweet = await this.handle.api.queue.add(
+      () => this.handle.api.getTweet(postId),
+      RETRY_TRANSIENT_X_READ,
+    )
+    if (!tweet) return null
+    const timestamp = getEpochMs(tweet.timestamp)
+    if (timestamp === undefined) return null
+    return tweetToPost(this.runtime, agentId, tweet, timestamp)
+  }
+
+  async getPosts(options: GetPostsOptions): Promise<Post[]> {
+    const profile = await ensureHandleProfile(this.handle)
+    const targetUserId = options.userId ?? profile.id
+    const tweets = await this.handle.api.queue.add(
+      () =>
+        this.handle.api.fetchUserTweetsPaginated(
+          targetUserId,
+          options.limit,
+          Boolean(options.includeReplies),
+        ),
+      RETRY_TRANSIENT_X_READ,
+    )
+    return tweets.flatMap((tweet) => {
+      const timestamp = getEpochMs(tweet.timestamp)
+      if (!tweet.id || timestamp === undefined) return []
+      return [tweetToPost(this.runtime, options.agentId, tweet, timestamp)]
+    })
+  }
+
+  async likePost(postId: string, _agentId: UUID): Promise<void> {
+    const profile = await ensureHandleProfile(this.handle)
+    await this.handle.api.queue.add(
+      () => this.handle.api.likeTweet(profile.id, postId),
+      NO_REQUEST_RETRY,
+    )
+  }
+
+  async unlikePost(postId: string, _agentId: UUID): Promise<void> {
+    const profile = await ensureHandleProfile(this.handle)
+    await this.handle.api.queue.add(
+      () => this.handle.api.unlikeTweet(profile.id, postId),
+      NO_REQUEST_RETRY,
+    )
+  }
+
+  async repost(postId: string, _agentId: UUID): Promise<void> {
+    const profile = await ensureHandleProfile(this.handle)
+    await this.handle.api.queue.add(
+      () => this.handle.api.retweet(profile.id, postId),
+      NO_REQUEST_RETRY,
+    )
+  }
+
+  async unrepost(postId: string, _agentId: UUID): Promise<void> {
+    const profile = await ensureHandleProfile(this.handle)
+    await this.handle.api.queue.add(
+      () => this.handle.api.unretweet(profile.id, postId),
+      NO_REQUEST_RETRY,
+    )
+  }
+
+  async getMentions(agentId: UUID, options?: Partial<GetPostsOptions>): Promise<Post[]> {
+    const profile = await ensureHandleProfile(this.handle)
+    const limit = options?.limit ?? 20
+    const page = await this.handle.api.queue.add(
+      () =>
+        this.handle.api.searchTweetsPage(
+          `@${profile.username}`,
+          limit,
+          SearchMode.Latest,
+          options?.before,
+        ),
+      RETRY_TRANSIENT_X_READ,
+    )
+    return page.tweets.flatMap((tweet) => {
+      const timestamp = getEpochMs(tweet.timestamp)
+      if (!tweet.id || timestamp === undefined) return []
+      return [
+        {
+          ...tweetToPost(this.runtime, agentId, tweet, timestamp),
+          metadata: {
+            conversationId: tweet.conversationId,
+            permanentUrl: tweet.permanentUrl,
+            isMention: true,
+          },
+        },
+      ]
+    })
+  }
+}
+
+function tweetToPost(
+  runtime: IAgentRuntime,
+  agentId: UUID,
+  tweet: Tweet,
+  timestamp: number,
+): Post {
+  return {
+    id: tweet.id,
+    agentId,
+    roomId: createUniqueUuid(runtime, tweet.conversationId || tweet.id),
+    userId: tweet.userId,
+    username: tweet.username,
+    text: tweet.text,
+    timestamp,
+    ...(tweet.inReplyToStatusId ? { inReplyTo: tweet.inReplyToStatusId } : {}),
+    ...(tweet.quotedStatusId ? { quotedPostId: tweet.quotedStatusId } : {}),
+    metrics: {
+      likes: tweet.likes,
+      reposts: tweet.retweets,
+      replies: tweet.replies,
+      quotes: tweet.quotes,
+      views: tweet.views,
+    },
+    media: tweet.photos.map((photo) => ({
+      type: "image" as const,
+      url: photo.url,
+      ...(photo.alt_text ? { altText: photo.alt_text } : {}),
+    })),
+    metadata: {
+      conversationId: tweet.conversationId,
+      permanentUrl: tweet.permanentUrl,
+    },
+  }
+}
+
+export class TwitterMessageService implements IMessageService {
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly handle: XAccountHandle,
+  ) {}
+
+  async getMessages(options: GetMessagesOptions): Promise<Message[]> {
+    const profile = await ensureHandleProfile(this.handle)
+    if (options.type === MessageType.DIRECT_MESSAGE) {
+      const page = await this.handle.api.queue.add(
+        () => this.handle.api.listDmEvents(options.limit ?? 50),
+        RETRY_TRANSIENT_X_READ,
+      )
+      return page.events.flatMap((ev) => {
+        const parsedTs = ev.created_at ? Date.parse(ev.created_at) : Date.now()
+        if (!ev.id || !Number.isFinite(parsedTs)) return []
+        return [
+          {
+            id: ev.id,
+            agentId: options.agentId,
+            roomId: createUniqueUuid(
+              this.runtime,
+              `twitter/${this.handle.accountId}/${ev.dm_conversation_id ?? ev.sender_id ?? ev.id}`,
+            ),
+            userId: ev.sender_id ?? "",
+            username: ev.sender_id ?? "",
+            text: ev.text ?? "",
+            type: MessageType.DIRECT_MESSAGE,
+            timestamp: parsedTs,
+            metadata: {
+              conversationId: ev.dm_conversation_id,
+              isGroup: isGroupDmEvent(ev),
+            },
+          },
+        ]
+      })
+    }
+    const page = await this.handle.api.queue.add(
+      () =>
+        this.handle.api.searchTweetsPage(
+          `@${profile.username}`,
+          options.limit ?? 20,
+          SearchMode.Latest,
+        ),
+      RETRY_TRANSIENT_X_READ,
+    )
+    return page.tweets.flatMap((tweet) => {
+      const ts = getEpochMs(tweet.timestamp)
+      if (!tweet.id || ts === undefined) return []
+      return [
+        {
+          id: tweet.id,
+          agentId: options.agentId,
+          roomId: createUniqueUuid(this.runtime, tweet.conversationId || tweet.id),
+          userId: tweet.userId,
+          username: tweet.username,
+          text: tweet.text,
+          type: MessageType.MENTION,
+          timestamp: ts,
+          ...(tweet.inReplyToStatusId ? { inReplyTo: tweet.inReplyToStatusId } : {}),
+        },
+      ]
+    })
+  }
+
+  async sendMessage(options: SendMessageOptions): Promise<Message> {
+    const profile = await ensureHandleProfile(this.handle)
+    if (options.type === MessageType.DIRECT_MESSAGE) {
+      const recipient =
+        typeof options.metadata?.participantId === "string"
+          ? options.metadata.participantId
+          : typeof options.metadata?.conversationId === "string"
+            ? options.metadata.conversationId
+            : ""
+      if (!recipient) {
+        throw new ElizaError("Direct message send requires participantId or conversationId", {
+          code: "X_DM_TARGET_MISSING",
+        })
+      }
+      const res = recipient.includes("-")
+        ? await this.handle.api.queue.add(
+            () => this.handle.api.sendDmInConversation(recipient, options.text),
+            NO_REQUEST_RETRY,
+          )
+        : await this.handle.api.queue.add(
+            () => this.handle.api.sendDmToParticipant(recipient, options.text),
+            NO_REQUEST_RETRY,
+          )
+      if (!res.dm_event_id) {
+        throw new ElizaError("X DM send returned no receipt id", {
+          code: "X_DM_RECEIPT_MISSING",
+        })
+      }
+      return {
+        id: res.dm_event_id,
+        agentId: options.agentId,
+        roomId: options.roomId,
+        userId: profile.id,
+        username: profile.username,
+        text: options.text,
+        type: MessageType.DIRECT_MESSAGE,
+        timestamp: Date.now(),
+      }
+    }
+    const sent = await this.handle.api.queue.add(
+      () => this.handle.api.sendTweet(options.text, { replyToTweetId: options.replyToId }),
+      NO_REQUEST_RETRY,
+    )
+    return {
+      id: sent.id,
+      agentId: options.agentId,
+      roomId: options.roomId,
+      userId: profile.id,
+      username: profile.username,
+      text: options.text,
+      type: options.type,
+      timestamp: Date.now(),
+      ...(options.replyToId ? { inReplyTo: options.replyToId } : {}),
+    }
+  }
+
+  async deleteMessage(messageId: string, _agentId: UUID): Promise<void> {
+    await this.handle.api.queue.add(() => this.handle.api.deleteTweet(messageId), NO_REQUEST_RETRY)
+  }
+
+  async getMessage(messageId: string, agentId: UUID): Promise<Message | null> {
+    const tweet = await this.handle.api.queue.add(
+      () => this.handle.api.getTweet(messageId),
+      RETRY_TRANSIENT_X_READ,
+    )
+    if (!tweet) return null
+    const ts = getEpochMs(tweet.timestamp)
+    if (ts === undefined) return null
+    return {
+      id: tweet.id,
+      agentId,
+      roomId: createUniqueUuid(this.runtime, tweet.conversationId || tweet.id),
+      userId: tweet.userId,
+      username: tweet.username,
+      text: tweet.text,
+      type: MessageType.POST,
+      timestamp: ts,
+    }
+  }
+
+  async markAsRead(messageIds: string[], _agentId: UUID): Promise<void> {
+    if (messageIds.length === 0) return
+    await this.runtime.setCache(
+      `twitter/${this.handle.accountId}/last_read_message`,
+      messageIds[messageIds.length - 1],
+    )
+  }
+}
+
+export class XService extends Service {
+  static override readonly serviceType = "x" as const
+  static override readonly allowsMultiple = false as const
+  override capabilityDescription =
+    "Multi-account X (Twitter) connector for posts, threads, replies, quotes, timeline, mentions, search, engagement, and direct messages."
+
+  readonly authMachine = new XAuthMachineController()
+  readonly cursorMachine = new XCursorController()
+  readonly threadMachine = new XThreadController()
+  readonly engagementMachine = new XEngagementController()
+
+  private readonly handles = new Map<string, XAccountHandle>()
+  private readonly engageBarriers = new Map<string, "engaged" | "indeterminate">()
+  private readonly engageTargetSeq = new Map<string, number>()
+  private nextEngageSeq = 0
+  private readonly customFetch?: typeof globalThis.fetch
+  private readonly allowLoopback: boolean
+  private readonly stoppers: Array<() => Promise<void>> = []
+
+  constructor(
+    runtime?: IAgentRuntime,
+    options: { readonly fetchImpl?: typeof globalThis.fetch; readonly allowLoopback?: boolean } = {},
+  ) {
+    super(runtime)
+    this.customFetch = options.fetchImpl
+    this.allowLoopback = Boolean(options.allowLoopback)
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<XService> {
+    const service = new XService(runtime)
+    await materializeEnvAccountIfMissing(runtime)
+    service.registerConnectors(runtime)
+    return service
+  }
+
+  registerConnectors(runtime: IAgentRuntime): void {
+    const defaultAccountId = resolveDefaultXAccountId(runtime)
+    if (typeof runtime.registerMessageConnector === "function") {
+      runtime.registerMessageConnector({
+        source: "twitter",
+        accountId: defaultAccountId,
+        accountRouting: "connector",
+        label: "X",
+        capabilities: [...X_CONNECTOR_CAPABILITIES],
+        contexts: [...X_CONNECTOR_CONTEXTS],
+        sendHandler: (_rt, target, content) => this.handleSendMessage(target, content),
+      })
+    }
+  }
+
+  async getAccountHandle(accountId?: string): Promise<XAccountHandle> {
+    const resolvedId = resolveRequestedXAccountId(this.runtime, undefined, accountId)
+    const existing = this.handles.get(resolvedId)
+    if (existing) return existing
+
+    const config = await resolveTwitterAccountConfig(this.runtime, { accountId: resolvedId })
+    const authMode: TwitterAuthMode = config.TWITTER_AUTH_MODE ?? "env"
+    let credentials: XCredentials
+    let resolveCredentials: (() => Promise<XCredentials>) | undefined
+    if (authMode === "env") {
+      const envCreds = await new EnvAuthProvider(this.runtime, config).getOAuth1Credentials()
+      credentials = {
+        kind: "oauth1",
+        appKey: envCreds.appKey,
+        appSecret: envCreds.appSecret,
+        accessToken: envCreds.accessToken,
+        accessSecret: envCreds.accessSecret,
+      }
+    } else if (authMode === "oauth") {
+      const oauth = new OAuth2PKCEAuthProvider(
+        this.runtime,
+        config,
+        undefined,
+        this.customFetch,
+        undefined,
+        this.authMachine,
+      )
+      resolveCredentials = async () => {
+        const sealed = sealXCredential(await oauth.getAccessToken())
+        if (!sealed) {
+          throw new ElizaError("OAuth2 access token is empty", { code: "X_AUTH_NOT_INITIALIZED" })
+        }
+        return { kind: "oauth2", accessToken: sealed }
+      }
+      credentials = await resolveCredentials()
+    } else {
+      const broker = new BrokerAuthProvider(this.runtime, config, {
+        allowLoopback: this.allowLoopback,
+        fetchImpl: this.customFetch,
+      })
+      resolveCredentials = async () => {
+        const brokerCreds = await broker.getBrokerCredentials()
+        return brokerCreds.kind === "oauth2"
+          ? { kind: "oauth2", accessToken: brokerCreds.accessToken }
+          : {
+              kind: "oauth1",
+              appKey: brokerCreds.credentials.appKey,
+              appSecret: brokerCreds.credentials.appSecret,
+              accessToken: brokerCreds.credentials.accessToken,
+              accessSecret: brokerCreds.credentials.accessSecret,
+            }
+      }
+      credentials = await resolveCredentials()
+    }
+
+    const apiBaseUrl =
+      config.TWITTER_API_BASE_URL ?? getXSetting(this.runtime, "TWITTER_API_BASE_URL")
+    const api = new XApiClient({
+      credentials,
+      resolveCredentials,
+      onRateLimit: (retryAfterSec) => {
+        this.authMachine.step(resolvedId, { type: "recordRateLimit", backoffSec: retryAfterSec })
+      },
+      onRequestSuccess: () => {
+        if (this.authMachine.getState(resolvedId).rateLimitBackoffSec > 0) {
+          this.authMachine.step(resolvedId, { type: "clearRateLimit" })
+        }
+      },
+      apiBaseUrl,
+      allowLoopback: this.allowLoopback,
+      fetchImpl: this.customFetch,
+    })
+    const policy = buildWritePolicy(this.runtime, config)
+    const handle: XAccountHandle = {
+      accountId: resolvedId,
+      authMode,
+      state: config,
+      policy,
+      api,
+      profile: null,
+      epoch: 1,
+    }
+    this.handles.set(resolvedId, handle)
+    return handle
+  }
+
+  async getAccountStatus(accountId?: string): Promise<XAccountStatus> {
+    const resolvedId = resolveRequestedXAccountId(this.runtime, undefined, accountId)
+    const config = await resolveTwitterAccountConfig(this.runtime, { accountId: resolvedId })
+    const authMode: TwitterAuthMode = config.TWITTER_AUTH_MODE ?? "env"
+    const missingSettings = resolveMissingSettings(authMode, config, this.runtime)
+    const configured = missingSettings.length === 0
+    const policy = buildWritePolicy(this.runtime, config)
+    const dmPolicy = resolveTwitterDmPolicy(
+      config.TWITTER_DM_POLICY ?? getXSetting(this.runtime, "TWITTER_DM_POLICY"),
+    )
+    const existing = this.handles.get(resolvedId)
+    const authState = this.authMachine.getState(resolvedId)
+    return {
+      accountId: resolvedId,
+      authMode,
+      configured,
+      connected: Boolean(existing?.profile),
+      ...(existing?.profile ? { profile: existing.profile } : {}),
+      missingSettings,
+      capabilities: buildCapabilityStatuses(configured, policy),
+      dryRun: policy.dryRun,
+      dmPolicy,
+      rateLimitBackoffSec: authState.rateLimitBackoffSec,
+    }
+  }
+
+  async refreshActiveProfile(accountId?: string): Promise<TwitterProfile | null> {
+    try {
+      const handle = await this.getAccountHandle(accountId)
+      const profile = await handle.api.queue.add(() => handle.api.me(), RETRY_TRANSIENT_X_READ)
+      handle.profile = profile
+      return profile
+    } catch (error) {
+      logger.debug(
+        { src: "plugin:x", error: error instanceof Error ? error.message : String(error) },
+        "Could not refresh X profile",
+      )
+      return null
+    }
+  }
+
+  async getSession(accountId?: string): Promise<TwitterAccountSession> {
+    const handle = await this.getAccountHandle(accountId)
+    const profile =
+      handle.profile ??
+      (await handle.api.queue.add(() => handle.api.me(), RETRY_TRANSIENT_X_READ))
+    handle.profile = profile
+    return {
+      accountId: handle.accountId,
+      epoch: handle.epoch,
+      profile,
+      authMode: handle.authMode,
+    }
+  }
+
+  async getPostService(accountId?: string): Promise<TwitterPostService> {
+    const handle = await this.getAccountHandle(accountId)
+    return new TwitterPostService(this.runtime, handle, this.threadMachine, this.engagementMachine)
+  }
+
+  async getMessageService(accountId?: string): Promise<TwitterMessageService> {
+    const handle = await this.getAccountHandle(accountId)
+    return new TwitterMessageService(this.runtime, handle)
+  }
+
+  async createPostForAccount(
+    accountId: string | undefined,
+    params: {
+      readonly text: string
+      readonly inReplyTo?: string
+      readonly quotedPostId?: string
+      readonly checkDuplicate?: boolean
+    },
+  ): Promise<Post> {
+    const handle = await this.getAccountHandle(accountId)
+    const profile =
+      handle.profile ??
+      (await handle.api.queue.add(() => handle.api.me(), RETRY_TRANSIENT_X_READ))
+    handle.profile = profile
+    if (params.checkDuplicate) {
+      const dup = await isDuplicateRecentTweet(
+        this.runtime,
+        handle.accountId,
+        profile.id,
+        params.text,
+      )
+      if (dup) {
+        throw new ElizaError("Candidate X post duplicates a recent post", {
+          code: "X_POST_DUPLICATE",
+        })
+      }
+    }
+    const postService = new TwitterPostService(
+      this.runtime,
+      handle,
+      this.threadMachine,
+      this.engagementMachine,
+    )
+    return postService.createPost({
+      agentId: this.runtime.agentId,
+      roomId: createUniqueUuid(this.runtime, `twitter/${handle.accountId}/${profile.id}/home`),
+      text: params.text,
+      inReplyTo: params.inReplyTo,
+      quotedPostId: params.quotedPostId,
+    })
+  }
+
+  async sendDirectMessageForAccount(
+    accountId: string | undefined,
+    params: { readonly participantId?: string; readonly conversationId?: string; readonly text: string },
+  ): Promise<{
+    readonly ok: boolean
+    readonly messageId?: string
+    readonly messageIds: readonly string[]
+    readonly partial?: boolean
+    readonly dryRun?: boolean
+    readonly reason?: string
+  }> {
+    const handle = await this.getAccountHandle(accountId)
+    const decision = xWriteDecision("XSendDm", handle.policy)
+    if (decision === "XRejectWrite") {
+      return { ok: false, messageIds: [], reason: "TWITTER_ENABLE_DMS is disabled" }
+    }
+    const target = params.conversationId ?? params.participantId ?? ""
+    if (!target || params.text.trim().length === 0) {
+      return { ok: false, messageIds: [], reason: "Recipient and text are required" }
+    }
+    if (decision === "XPreviewWrite") {
+      return {
+        ok: true,
+        messageIds: [],
+        dryRun: true,
+        reason: "dry-run",
+      }
+    }
+    const parts = splitXDirectMessageContent(params.text.trim())
+    let journal = xReserveDmWrite(parts.length, emptyXDmWrite)
+    for (const part of parts) {
+      journal = xDispatchDmPart(true, journal)
+      if (journal.phase !== "XAwaitingPart") break
+      try {
+        const res =
+          params.conversationId || target.includes("-")
+            ? await handle.api.queue.add(
+                () => handle.api.sendDmInConversation(target, part),
+                NO_REQUEST_RETRY,
+              )
+            : await handle.api.queue.add(
+                () => handle.api.sendDmToParticipant(target, part),
+                NO_REQUEST_RETRY,
+              )
+        journal = xObserveDmPart({ tag: "XDmAccepted", receiptId: res.dm_event_id }, journal)
+      } catch (error) {
+        const observation = handle.api.classifyDmError(error)
+        journal = xObserveDmPart({ tag: observation }, journal)
+      }
+      if (journal.phase !== "XPartAccepted") break
+    }
+    const first = journal.acceptedIds[0]
+    if (!first) {
+      return {
+        ok: false,
+        messageIds: [],
+        reason: journal.phase === "XIndeterminateWrite" ? "delivery-unknown" : "not-delivered",
+      }
+    }
+    return {
+      ok: journal.phase === "XAllPartsAccepted",
+      messageId: first,
+      messageIds: [...journal.acceptedIds],
+      ...(journal.phase !== "XAllPartsAccepted" ? { partial: true } : {}),
+    }
+  }
+
+  async handleSendMessage(target: TargetInfo, content: Content): Promise<SendHandlerOutcome> {
+    const text = content.text?.trim() ?? ""
+    if (!text || !target.channelId) {
+      return {
+        kind: "not_delivered",
+        code: "X_DM_UNAVAILABLE",
+        message: "Recipient and non-empty text are required.",
+      }
+    }
+    const result = await this.sendDirectMessageForAccount(target.accountId, {
+      ...(target.channelId.includes("-")
+        ? { conversationId: target.channelId }
+        : { participantId: target.channelId }),
+      text,
+    })
+    if (result.dryRun) {
+      return {
+        kind: "not_delivered",
+        code: "X_DRY_RUN",
+        message: "Dry-run mode previewed the direct message without dispatching.",
+      }
+    }
+    const [first, ...rest] = result.messageIds
+    if (!first) {
+      return {
+        kind: "not_delivered",
+        code: "X_DM_NOT_DELIVERED",
+        message: result.reason ?? "X did not confirm DM delivery.",
+      }
+    }
+    const receipt = {
+      providerMessageIds: [first, ...rest] as [string, ...string[]],
+      acceptedAt: Date.now(),
+      persistence: { status: "not_attempted" as const, reason: "X returned provider event IDs." },
+    }
+    return result.ok
+      ? { kind: "delivered", receipt, memories: [] }
+      : {
+          kind: "partially_delivered",
+          code: "X_DM_PARTIAL",
+          message: "X accepted part of the direct message.",
+          receipt,
+          memories: [],
+        }
+  }
+
+  async fetchDirectMessagesForAccount(
+    accountId: string | undefined,
+    options: { readonly limit?: number; readonly conversationId?: string } = {},
+  ): Promise<Memory[]> {
+    const handle = await this.getAccountHandle(accountId)
+    const profile =
+      handle.profile ??
+      (await handle.api.queue.add(() => handle.api.me(), RETRY_TRANSIENT_X_READ))
+    handle.profile = profile
+    const page = await handle.api.queue.add(
+      () => handle.api.listDmEvents(options.limit ?? 50),
+      RETRY_TRANSIENT_X_READ,
+    )
+    return page.events
+      .filter((ev) => !options.conversationId || ev.dm_conversation_id === options.conversationId)
+      .flatMap((ev) => this.buildDmMemory(handle.accountId, profile.id, ev))
+  }
+
+  private buildDmMemory(accountId: string, ownId: string, ev: DirectMessageEvent): Memory[] {
+    const ts = ev.created_at ? Date.parse(ev.created_at) : Date.now()
+    if (!ev.id || !Number.isFinite(ts)) return []
+    const isGroup = isGroupDmEvent(ev)
+    const channelId = isGroup ? (ev.dm_conversation_id ?? ev.id) : (ev.sender_id ?? ev.id)
+    const isSelf = ev.sender_id === ownId
+    return [
+      {
+        id: createUniqueUuid(this.runtime, `twitter/${accountId}/dm/${ev.id}`),
+        agentId: this.runtime.agentId,
+        entityId: isSelf
+          ? this.runtime.agentId
+          : createUniqueUuid(this.runtime, `twitter/${accountId}/user/${ev.sender_id ?? "unknown"}`),
+        roomId: createUniqueUuid(this.runtime, `twitter/${accountId}/room/${channelId}`),
+        worldId: createUniqueUuid(this.runtime, `twitter/${accountId}/world`),
+        createdAt: ts,
+        content: {
+          text: ev.text ?? "",
+          source: "twitter",
+          channelType: isGroup ? ChannelType.GROUP : ChannelType.DM,
+          metadata: {
+            accountId,
+            dmEventId: ev.id,
+            senderId: ev.sender_id,
+            conversationId: ev.dm_conversation_id,
+            isGroup,
+          },
+        },
+      },
+    ]
+  }
+
+  async fetchFeedForAccount(
+    accountId: string | undefined,
+    options: { readonly limit?: number; readonly cursor?: string } = {},
+  ): Promise<QueryTweetsResponse> {
+    const handle = await this.getAccountHandle(accountId)
+    return handle.api.queue.add(
+      () => handle.api.fetchHomeTimeline(options.limit ?? 20, options.cursor),
+      RETRY_TRANSIENT_X_READ,
+    )
+  }
+
+  async searchPostsForAccount(
+    accountId: string | undefined,
+    query: string,
+    options: { readonly limit?: number; readonly mode?: SearchMode; readonly cursor?: string } = {},
+  ): Promise<QueryTweetsResponse> {
+    if (!query.trim()) {
+      throw new ElizaError("X search requires a non-empty query", { code: "X_SEARCH_QUERY_EMPTY" })
+    }
+    const handle = await this.getAccountHandle(accountId)
+    return handle.api.queue.add(
+      () =>
+        handle.api.searchTweetsPage(
+          query.trim(),
+          options.limit ?? 20,
+          options.mode ?? SearchMode.Latest,
+          options.cursor,
+        ),
+      RETRY_TRANSIENT_X_READ,
+    )
+  }
+
+  async engageTweetForAccount(
+    accountId: string | undefined,
+    params: {
+      readonly verb: "like" | "unlike" | "repost" | "unrepost" | "delete" | "follow"
+      readonly targetId: string
+    },
+  ): Promise<{ readonly ok: boolean; readonly dryRun?: boolean; readonly alreadyEngaged?: boolean; readonly reason?: string }> {
+    const handle = await this.getAccountHandle(accountId)
+    const writeKind =
+      params.verb === "like" || params.verb === "unlike"
+        ? "XLikePost"
+        : params.verb === "repost" || params.verb === "unrepost"
+          ? "XRepost"
+          : "XPublishPost"
+    const decision = xWriteDecision(writeKind, handle.policy)
+    if (decision === "XRejectWrite") {
+      return { ok: false, reason: `Policy refuses ${params.verb}` }
+    }
+    const isIdempotentEngage = params.verb === "like" || params.verb === "repost"
+    const barrierKey = `${handle.accountId}:${params.verb}:${params.targetId}`
+    const cacheBarrierKey = `twitter/${handle.accountId}/engage_barrier/${params.verb}/${params.targetId}`
+    const engageKey = `${handle.accountId}:${params.verb}`
+    if (isIdempotentEngage) {
+      const memBarrier = this.engageBarriers.get(barrierKey)
+      const durableBarrier =
+        memBarrier ?? (await this.runtime.getCache<string>(cacheBarrierKey))
+      if (durableBarrier === "engaged" || durableBarrier === "indeterminate") {
+        this.engageBarriers.set(barrierKey, durableBarrier)
+        return { ok: true, alreadyEngaged: true }
+      }
+    }
+    if (decision === "XPreviewWrite") {
+      return { ok: true, dryRun: true }
+    }
+    let seqId = this.engageTargetSeq.get(barrierKey)
+    if (seqId === undefined) {
+      this.nextEngageSeq += 1
+      seqId = this.nextEngageSeq
+      this.engageTargetSeq.set(barrierKey, seqId)
+    }
+    const profile = await ensureHandleProfile(handle)
+    try {
+      switch (params.verb) {
+        case "like":
+          await handle.api.queue.add(() => handle.api.likeTweet(profile.id, params.targetId), NO_REQUEST_RETRY)
+          break
+        case "unlike":
+          await handle.api.queue.add(() => handle.api.unlikeTweet(profile.id, params.targetId), NO_REQUEST_RETRY)
+          break
+        case "repost":
+          await handle.api.queue.add(() => handle.api.retweet(profile.id, params.targetId), NO_REQUEST_RETRY)
+          break
+        case "unrepost":
+          await handle.api.queue.add(() => handle.api.unretweet(profile.id, params.targetId), NO_REQUEST_RETRY)
+          break
+        case "delete":
+          await handle.api.queue.add(() => handle.api.deleteTweet(params.targetId), NO_REQUEST_RETRY)
+          break
+        case "follow":
+          await handle.api.queue.add(() => handle.api.followUser(profile.id, params.targetId), NO_REQUEST_RETRY)
+          break
+      }
+      if (isIdempotentEngage) {
+        this.engageBarriers.set(barrierKey, "engaged")
+        await this.runtime.setCache(cacheBarrierKey, "engaged")
+        this.engagementMachine.step(engageKey, { type: "engageAccepted", tweetId: seqId })
+      }
+      return { ok: true }
+    } catch (error) {
+      if (isIdempotentEngage) {
+        this.engageBarriers.set(barrierKey, "indeterminate")
+        await this.runtime.setCache(cacheBarrierKey, "indeterminate")
+        this.engagementMachine.step(engageKey, { type: "engageIndeterminate", tweetId: seqId })
+      }
+      throw error
+    }
+  }
+
+  async createDirectMessageGroupForAccount(
+    accountId: string | undefined,
+    params: { readonly participantIds: readonly string[]; readonly text: string },
+  ): Promise<{ readonly conversationId: string; readonly messageId: string }> {
+    const handle = await this.getAccountHandle(accountId)
+    const decision = xWriteDecision("XSendDm", handle.policy)
+    if (decision !== "XDoWrite") {
+      throw new ElizaError("X direct message group creation is not authorized by policy", {
+        code: decision === "XPreviewWrite" ? "X_DRY_RUN" : "X_WRITE_POLICY_DISABLED",
+      })
+    }
+    const created = await handle.api.queue.add(
+      () => handle.api.createGroupDm(params.participantIds, params.text),
+      NO_REQUEST_RETRY,
+    )
+    if (!created.dm_conversation_id || !created.dm_event_id) {
+      throw new ElizaError("X group DM creation returned incomplete receipt", {
+        code: "X_DM_RECEIPT_MISSING",
+      })
+    }
+    return { conversationId: created.dm_conversation_id, messageId: created.dm_event_id }
+  }
+
+  async listRecentConnectorTargets(
+    accountId?: string,
+    limit = 20,
+  ): Promise<readonly { readonly id: string; readonly channelId: string; readonly isGroup: boolean }[]> {
+    const memories = await this.fetchDirectMessagesForAccount(accountId, { limit })
+    const seen = new Set<string>()
+    const targets: Array<{ readonly id: string; readonly channelId: string; readonly isGroup: boolean }> = []
+    for (const mem of memories) {
+      const meta = (mem.content.metadata ?? {}) as Record<string, unknown>
+      const isGroup = meta.isGroup === true
+      const channelId = isGroup
+        ? typeof meta.conversationId === "string"
+          ? meta.conversationId
+          : ""
+        : typeof meta.senderId === "string"
+          ? meta.senderId
+          : ""
+      if (!channelId || seen.has(channelId)) continue
+      seen.add(channelId)
+      targets.push({ id: channelId, channelId, isGroup })
+      if (targets.length >= limit) break
+    }
+    return targets
+  }
+
+  async getConnectorUserContext(
+    usernameOrId: string,
+    accountId?: string,
+  ): Promise<{ readonly profile: TwitterProfile; readonly recentTweets: readonly Tweet[] } | null> {
+    const handle = await this.getAccountHandle(accountId)
+    const cleaned = usernameOrId.replace(/^@/u, "").trim()
+    if (!cleaned) return null
+    const profile = await handle.api.queue.add(
+      () => handle.api.getProfile(cleaned),
+      RETRY_TRANSIENT_X_READ,
+    )
+    if (!profile) return null
+    const recentTweets = await handle.api.queue.add(
+      () => handle.api.fetchUserTweetsPaginated(profile.id, 5, false),
+      RETRY_TRANSIENT_X_READ,
+    )
+    return { profile, recentTweets }
+  }
+
+  async resolveConnectorTargets(
+    query: string,
+    accountId?: string,
+  ): Promise<readonly { readonly id: string; readonly username: string; readonly name: string }[]> {
+    const cleaned = query.replace(/^@/u, "").trim()
+    if (!cleaned) return []
+    const handle = await this.getAccountHandle(accountId)
+    const profile = await handle.api.queue.add(
+      () => handle.api.getProfile(cleaned),
+      RETRY_TRANSIENT_X_READ,
+    )
+    if (!profile) return []
+    return [{ id: profile.id, username: profile.username, name: profile.screenName }]
+  }
+
+  listConfiguredAccountIds(): string[] {
+    const ids = new Set<string>([resolveDefaultXAccountId(this.runtime)])
+    for (const key of this.handles.keys()) ids.add(key)
+    const raw = getXSetting(this.runtime, "TWITTER_ACCOUNTS")
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (entry && typeof entry === "object" && "accountId" in entry) {
+              const id = (entry as { accountId?: unknown }).accountId
+              if (typeof id === "string" && id.trim()) ids.add(id.trim())
+            }
+          }
+        } else if (parsed && typeof parsed === "object") {
+          for (const key of Object.keys(parsed as Record<string, unknown>)) {
+            if (key.trim()) ids.add(key.trim())
+          }
+        }
+      } catch {
+        return [...ids]
+      }
+    }
+    return [...ids]
+  }
+
+  dmModeFor(accountId?: string): string {
+    const handle = accountId ? this.handles.get(accountId) : undefined
+    const raw = handle?.state.TWITTER_DM_POLICY ?? getXSetting(this.runtime, "TWITTER_DM_POLICY")
+    return dmPolicyToMode(resolveTwitterDmPolicy(raw))
+  }
+
+  override async stop(): Promise<void> {
+    for (const stopFn of this.stoppers) {
+      await stopFn()
+    }
+    this.stoppers.length = 0
+    this.handles.clear()
+  }
+}
+
+export const xServiceKey = serviceKey(xService.instance, XService)
+
+export class XDmAdapter {
+  readonly source = "twitter" as const
+
+  isAvailable(runtime: IAgentRuntime): boolean {
+    return serviceOf(runtime, xServiceKey) !== null
+  }
+
+  capabilities() {
+    return {
+      list: true,
+      search: false,
+      manage: {},
+      send: { reply: true, new: true, schedule: false },
+      worlds: "single" as const,
+      channels: "implicit" as const,
+    }
+  }
+
+  async listMessages(runtime: IAgentRuntime, opts: XListMessagesOptions = {}): Promise<XMessageRef[]> {
+    const service = serviceOf(runtime, xServiceKey)
+    if (!service) return []
+    const channels = opts.channelIds?.length ? new Set(opts.channelIds) : null
+    const accountIds: Array<string | undefined> = opts.worldIds?.length
+      ? [...new Set(opts.worldIds)]
+      : [undefined]
+    const refs: XMessageRef[] = []
+    for (const accountId of accountIds) {
+      const memories = await service.fetchDirectMessagesForAccount(accountId)
+      for (const mem of memories) {
+        if (mem.entityId === runtime.agentId) continue
+        const meta = (mem.content.metadata ?? {}) as Record<string, unknown>
+        const channelId =
+          typeof meta.conversationId === "string"
+            ? meta.conversationId
+            : typeof meta.senderId === "string"
+              ? meta.senderId
+              : undefined
+        if (channels && (!channelId || !channels.has(channelId))) continue
+        const receivedAtMs = mem.createdAt ?? 0
+        if (opts.sinceMs !== undefined && Number.isFinite(receivedAtMs) && receivedAtMs < opts.sinceMs) {
+          continue
+        }
+        refs.push({
+          id: typeof meta.dmEventId === "string" ? meta.dmEventId : String(mem.id ?? ""),
+          source: "twitter",
+          channelId,
+          worldId: typeof meta.accountId === "string" ? meta.accountId : X_DEFAULT_ACCOUNT_ID,
+          senderId: typeof meta.senderId === "string" ? meta.senderId : "",
+          text: mem.content.text ?? "",
+          receivedAtMs,
+          isGroup: meta.isGroup === true,
+        })
+      }
+    }
+    refs.sort((a, b) => b.receivedAtMs - a.receivedAtMs)
+    return opts.limit !== undefined && opts.limit > 0 ? refs.slice(0, opts.limit) : refs
+  }
+
+  async getMessage(runtime: IAgentRuntime, id: string): Promise<XMessageRef | null> {
+    const all = await this.listMessages(runtime, { limit: 100 })
+    return all.find((r) => r.id === id) ?? null
+  }
+
+  async createDraft(draft: XDraftRequest): Promise<{ readonly draftId: string; readonly preview: string }> {
+    const recipient = draft.to[0]?.identifier?.trim()
+    if (!recipient) {
+      throw new ElizaError("XDmAdapter.createDraft requires a recipient identifier", {
+        code: "X_DM_DRAFT_INVALID",
+      })
+    }
+    const body = draft.body.trim()
+    if (!body) {
+      throw new ElizaError("XDmAdapter.createDraft requires non-empty body", {
+        code: "X_DM_DRAFT_INVALID",
+      })
+    }
+    const encodedBody = encodeURIComponent(body)
+    const accountSegment = draft.worldId ? `:${encodeURIComponent(draft.worldId)}` : ""
+    return {
+      draftId: `twitter:${encodeURIComponent(recipient)}:${Date.now()}:${encodedBody}${accountSegment}`,
+      preview: toWellFormedUnicode(body),
+    }
+  }
+
+  async sendDraft(runtime: IAgentRuntime, draftId: string): Promise<{ readonly externalId: string }> {
+    const service = serviceOf(runtime, xServiceKey)
+    if (!service) {
+      throw new ElizaError("X runtime service is unavailable", { code: "X_SERVICE_UNAVAILABLE" })
+    }
+    const parts = draftId.split(":")
+    if (parts[0] !== "twitter" || parts.length < 4) {
+      throw new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
+    }
+    const recipient = decodeURIComponent(parts[1] ?? "")
+    const text = decodeURIComponent(parts[3] ?? "")
+    const accountId = parts[4] ? decodeURIComponent(parts[4]) : undefined
+    const sent = await service.sendDirectMessageForAccount(accountId, {
+      ...(recipient.includes("-") ? { conversationId: recipient } : { participantId: recipient }),
+      text,
+    })
+    if (!sent.ok) {
+      throw new ElizaError(`Failed to send X DM draft: ${sent.reason ?? "unknown"}`, {
+        code: "X_DM_SEND_FAILED",
+      })
+    }
+    return { externalId: sent.messageId ?? `${recipient}:${Date.now()}` }
+  }
+}
