@@ -329,6 +329,96 @@ it.live(
         "self-echoing replacement",
       )
 
+      for (const wrappedEcho of [
+        "[Priya Raman]",
+        "Patient Priya Raman",
+        "REDACTED_PRIYA_RAMAN",
+        "［Ｐｒｉｙａ   Ｒａｍａｎ］",
+      ]) {
+        try expectFabrication(
+          Effect.try(() =>
+            assertValidScrubResult(
+              {
+                modelId: "scrubber-1",
+                rulesetVersion: "v1",
+                verdicts: [{ span: "Priya Raman", kind: "pii", replacement: wrappedEcho }],
+              },
+              baseOptions,
+            ),
+          ),
+          `wrapped/prefixed self-echoing replacement ${wrappedEcho}`,
+        )
+      }
+
+      try expectFabrication(
+        Effect.try(() =>
+          assertValidScrubResult(
+            {
+              modelId: "scrubber-1",
+              rulesetVersion: "v1",
+              verdicts: [{ span: "Son", kind: "pii", replacement: "[Son]" }],
+            },
+            { rulesetVersion: "v1", text, requiredSpans: ["Son"] },
+          ),
+        ),
+        "wrapped 3-char span [Son]",
+      )
+
+      const unicodeText =
+        "Élodie met Éli, Иван, محمد, דוד, 王伟, and 人 in Ward 1 (id A)."
+      for (const [span, badReplacement, label] of [
+        ["Élodie", "[E\u0301LODIE]", "NFD-decomposed wrapped Latin accent echo"],
+        ["Иван", "[Иван]", "wrapped Cyrillic echo"],
+        ["Иван", "Пациент Иван", "prefixed Cyrillic echo"],
+        ["محمد", "بمحمد", "Arabic proclitic-prefixed echo"],
+        ["محمد", "[محمد]", "wrapped Arabic echo"],
+        ["דוד", "לדוד", "Hebrew proclitic-prefixed echo"],
+        ["王伟", "患者王伟", "prefixed CJK unspaced echo"],
+        ["A", "a", "exact 1-char Latin case-folded echo"],
+        ["1", "1", "exact 1-char digit echo"],
+        ["id", "ID", "exact 2-char case-folded echo"],
+        ["人", "人", "exact 1-char CJK echo"],
+      ] as const) {
+        try expectFabrication(
+          Effect.try(() =>
+            assertValidScrubResult(
+              {
+                modelId: "scrubber-1",
+                rulesetVersion: "v1",
+                verdicts: [{ span, kind: "pii", replacement: badReplacement }],
+              },
+              { rulesetVersion: "v1", text: unicodeText, requiredSpans: [span] },
+            ),
+          ),
+          label,
+        )
+      }
+
+      try Effect.try(() =>
+        assertValidScrubResult(
+          {
+            modelId: "scrubber-1",
+            rulesetVersion: "v1",
+            verdicts: [
+              { span: "Éli", kind: "pii", replacement: "Élise" },
+              { span: "Иван", kind: "pii", replacement: "Иванов" },
+              { span: "محمد", kind: "pii", replacement: "المحمدي" },
+              { span: "דוד", kind: "pii", replacement: "הדודים" },
+              { span: "王伟", kind: "pii", replacement: "[人物]" },
+              { span: "人", kind: "pii", replacement: "[人物]" },
+              { span: "A", kind: "pii", replacement: "A [person]" },
+              { span: "1", kind: "pii", replacement: "[person-1]" },
+              { span: "id", kind: "pii", replacement: "[id]" },
+            ],
+          },
+          {
+            rulesetVersion: "v1",
+            text: unicodeText,
+            requiredSpans: ["Éli", "Иван", "محمد", "דוד", "王伟", "人", "A", "1", "id"],
+          },
+        ),
+      )
+
       try Effect.try(() =>
         assertValidScrubResult(
           {
