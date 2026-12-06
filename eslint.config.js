@@ -215,7 +215,7 @@ const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-u
 
 export default withWorkspaceBarrels(defineConfig(
   // Generated or disposable, .claude/worktrees, .muse/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", "test-results/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -458,6 +458,7 @@ if (import.meta.main) {
   const vibeFiles = "**/*.{vibe,vibex}"
   const packageGroups = [
     [
+      "apps/console",
       "packages/agent",
       "packages/agent-host",
       "packages/cloud",
@@ -466,6 +467,7 @@ if (import.meta.main) {
       "packages/core-node",
     ],
     [
+      "packages/design-system",
       "packages/os",
       "packages/os-bridges",
       "packages/plugin-assistant",
@@ -484,6 +486,8 @@ if (import.meta.main) {
       "packages/plugin-files-client",
       "packages/plugin-inbox",
       "packages/plugin-inbox-client",
+    ],
+    [
       "packages/plugin-maps",
       "packages/plugin-maps-client",
       "packages/plugin-notes",
@@ -504,6 +508,8 @@ if (import.meta.main) {
       "packages/plugin-elizacloud",
       "packages/plugin-embeddings",
       "packages/plugin-form",
+    ],
+    [
       "packages/plugin-github",
       "packages/plugin-goals",
       "packages/plugin-google-workspace",
@@ -523,7 +529,10 @@ if (import.meta.main) {
       "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
       "packages/plugin-slack",
+      "packages/plugin-slack-client",
       "packages/plugin-sql",
+    ],
+    [
       "packages/plugin-sqlite",
       "packages/plugin-telegram",
       "packages/plugin-telegram-client",
@@ -535,6 +544,36 @@ if (import.meta.main) {
       "packages/plugin-wallet-client",
       "packages/plugin-web-search",
       "packages/plugin-x",
+    ],
+    [
+      "packages/plugin-native-action-journal",
+      "packages/plugin-native-activity-tracker",
+      "packages/plugin-native-appblocker",
+      "packages/plugin-native-canvas",
+      "packages/plugin-native-contacts",
+      "packages/plugin-native-eliza-tasks",
+      "packages/plugin-native-filesystem",
+      "packages/plugin-native-gateway",
+    ],
+    [
+      "packages/plugin-native-location",
+      "packages/plugin-native-media",
+      "packages/plugin-native-messages",
+      "packages/plugin-native-mobile-signals",
+      "packages/plugin-native-notifications",
+      "packages/plugin-native-passwords",
+      "packages/plugin-native-phone",
+      "packages/plugin-native-photo-graph",
+    ],
+    [
+      "packages/plugin-native-safari-extension",
+      "packages/plugin-native-settings",
+      "packages/plugin-native-shared-types",
+      "packages/plugin-native-swabble",
+      "packages/plugin-native-system",
+      "packages/plugin-native-talkmode",
+      "packages/plugin-native-websiteblocker",
+      "packages/plugin-native-wifi",
     ],
   ]
   const ignoreVibe = ["--ignore-pattern", vibeFiles]
