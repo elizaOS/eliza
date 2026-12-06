@@ -1,7 +1,9 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  collectKeywordTermMatches,
   findKeywordTermMatch,
+  prepareKeywordTerms,
   textIncludesKeywordTerm,
 } from "../src/i18n/keyword-matching.vibe"
 
@@ -30,6 +32,18 @@ describe("keyword-matching word boundaries and longest-match ordering", () => {
     assert.strictEqual(
       findKeywordTermMatch("we are rockin' now", ["rockin'", "other"]),
       "rockin'",
+    )
+  })
+
+  it("deduplicates prepared terms by their normalized form and drops blank terms", () => {
+    const terms = ["Apple", " apple ", "APPLE", "Ａｐｐｌｅ", "banana", "", "  "]
+    assert.deepStrictEqual(
+      prepareKeywordTerms(terms).map((entry) => entry.term),
+      ["Apple", "banana"],
+    )
+    assert.deepStrictEqual(
+      [...collectKeywordTermMatches(["an apple"], terms)],
+      ["Apple"],
     )
   })
 })
