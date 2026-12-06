@@ -22,6 +22,7 @@ export interface PrototypeNote {
 
 export interface PrototypesSnapshot {
   readonly slot: number;
+  readonly token: string;
   readonly exists: boolean;
   readonly filesStamp: string;
   readonly notesStamp: string;

@@ -927,6 +927,26 @@ pure def lawATurnMakesAtMostOneExtraCall(unreported: bool, ungrounded: bool, cut
 pure def lawAFailureWithoutOwnerWordsNoLaterCallMayHaveAnsweredNeedsItsTelling(ownerWords: bool): bool = needsItsTelling(false, ownerWords, false)
 ```
 
+### A failed lookup tells the model to look in the other places the turn offers before it answers
+
+A call that only reads, by the same test that lets calls run together
+(above), and that failed or was refused looked nowhere: an account not
+connected, a source not set up on this phone, a search the service refused.
+Its tool result tells the model that this place could not be looked in, and
+that before its reply says nothing was found it looks with the other
+actions the turn offers that hold the same kind of thing, such as the
+phone's own messages when Slack is not connected. Whatever it finds there,
+the failure is still reported as above. A call that may change something is
+never told to look elsewhere, since trying another place could make the
+change twice, and a call that ran is told nothing of this, even when it
+found nothing.
+
+```quint
+pure def looksElsewhere(failed: bool, onlyReads: bool): bool = failed and onlyReads
+pure def lawAFailedChangeNeverLooksElsewhere(failed: bool): bool = not(looksElsewhere(failed, false))
+pure def lawALookupThatRanNeverLooksElsewhere(onlyReads: bool): bool = not(looksElsewhere(false, onlyReads))
+```
+
 ### A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them
 
 A call that failed or was refused without an effect receipt names nothing

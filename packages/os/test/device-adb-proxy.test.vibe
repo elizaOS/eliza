@@ -1,0 +1,104 @@
+// spec/os/image/harness.md, "Story: Run instrumentation on a device I hold alone"
+import { assert, it } from "@effect/vitest"
+import { startSingleDeviceAdb } from "../src/image/device.vibe"
+
+module netHarness {
+  import { Buffer } from "node:buffer"
+  import net from "node:net"
+
+  export interface MockAdbServer {
+    readonly port: number
+    setResponse(raw: string): void
+    setFramedOkay(body: string): void
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export function adbFrame(command: string): string {
+    const body = Buffer.from(command, "utf8")
+    return body.length.toString(16).padStart(4, "0") + command
+  }
+
+  /** @throws {never} */
+  export async function startMockAdb(): Promise<MockAdbServer> {
+    const sockets = new Set<net.Socket>()
+    let response = Buffer.alloc(0)
+    const server = net.createServer((socket) => {
+      sockets.add(socket)
+      socket.on("close", () => sockets.delete(socket))
+      socket.on("error", () => socket.destroy())
+      socket.once("data", () => {
+        socket.end(response)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const address = server.address() as net.AddressInfo
+    return {
+      port: address.port,
+      setResponse: (raw: string) => { response = Buffer.from(raw, "utf8") },
+      setFramedOkay: (body: string) => {
+        const payload = Buffer.from(body, "utf8")
+        response = Buffer.concat([Buffer.from("OKAY", "latin1"), Buffer.from(payload.length.toString(16).padStart(4, "0"), "latin1"), payload])
+      },
+      close: () => {
+        for (const s of sockets) s.destroy()
+        return new Promise((resolve) => server.close(() => resolve()))
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function sendRaw(host: string, port: number, chunks: readonly string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const client = net.connect(port, host)
+      const received: Buffer[] = []
+      client.on("data", (chunk: Buffer) => received.push(chunk))
+      client.on("error", reject)
+      client.on("end", () => resolve(Buffer.concat(received).toString("utf8")))
+      client.once("connect", () => {
+        let index = 0
+        const writeNext = () => {
+          if (index >= chunks.length) return
+          const chunk = chunks[index++]
+          if (chunk === undefined) return
+          client.write(Buffer.from(chunk, "utf8"), () => {
+            if (index < chunks.length && !client.destroyed && client.writable) {
+              void Promise.resolve().then(writeNext)
+            }
+          })
+        }
+        writeNext()
+      })
+    })
+  }
+}
+import { adbFrame, sendRaw, startMockAdb } from netHarness
+
+it.live('Validate upstream device-list framing and detach listener on malformed headers in startSingleDeviceAdb (spec/os/image/harness.md, "Story: Run instrumentation on a device I hold alone")', () => effect {
+  const upstream = try promise(() => startMockAdb())
+  const result = try ensuring(effect {
+    return try scoped(effect {
+      const proxy = try startSingleDeviceAdb("SERIAL1234", { adbHost: "127.0.0.1", adbPort: upstream.port })
+
+      try Effect.try(() => upstream.setFramedOkay("SERIAL1234\tdevice\r\nOTHER9999\tdevice\r\n"))
+      const validReply = try promise(() => sendRaw(proxy.host, proxy.port, [adbFrame("host:devices")]))
+
+      try Effect.try(() => upstream.setResponse("OKAY0040SERIAL1234\tdevice\n"))
+      const truncatedReply = try promise(() => sendRaw(proxy.host, proxy.port, [adbFrame("host:devices")]))
+
+      try Effect.try(() => upstream.setResponse("OKAYzzzzSERIAL1234\tdevice\n"))
+      const badHexReply = try promise(() => sendRaw(proxy.host, proxy.port, [adbFrame("host:devices")]))
+
+      const malformedReply = try promise(() => sendRaw(proxy.host, proxy.port, ["zzzz", "xxxx"]))
+
+      return { validReply, truncatedReply, badHexReply, malformedReply }
+    })
+  }, promise(() => upstream.close()))
+
+  try Effect.try(() => {
+    assert.strictEqual(result.validReply, "OKAY0012SERIAL1234\tdevice\n", "valid CRLF listing should filter cleanly without CR")
+    assert.strictEqual(result.truncatedReply.startsWith("FAIL"), true, `truncated upstream response must return FAIL, got: ${result.truncatedReply}`)
+    assert.strictEqual(result.badHexReply.startsWith("FAIL"), true, `invalid hex upstream length must return FAIL, got: ${result.badHexReply}`)
+    assert.strictEqual(result.malformedReply.split("FAIL").length - 1, 1, `malformed client header must emit exactly one FAIL frame, got: ${result.malformedReply}`)
+  })
+})

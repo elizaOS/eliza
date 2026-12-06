@@ -11,7 +11,7 @@
         "test/emulator.ts"
       ],
       "status": "unverified",
-      "contractHash": "12b0f6c6e61bc7c878bdf321ab441456383a04d151d121e79fc55b57018954d8",
+      "contractHash": "79f811d03bce0e2a4cdd779812780b722c0a855459aa912d3c7e061a9f200e16",
       "notes": "Example contract: stateful loopback HTTP biller and browser world emulator built with vibestack/emulate createEmulatorServer with idempotent delivery receipts and page checks."
     },
     {
@@ -24,7 +24,7 @@
         "test/emulator.ts"
       ],
       "status": "unverified",
-      "contractHash": "12b0f6c6e61bc7c878bdf321ab441456383a04d151d121e79fc55b57018954d8",
+      "contractHash": "79f811d03bce0e2a4cdd779812780b722c0a855459aa912d3c7e061a9f200e16",
       "notes": "Example contract: stateful loopback HTTP LLM choice emulator built with vibestack/emulate createEmulatorServer + strict createCannedMatcher({ strict: true })."
     }
   ]

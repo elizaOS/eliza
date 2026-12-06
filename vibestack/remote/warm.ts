@@ -5,10 +5,11 @@
 // directories. Entry files are named by what decides them and written whole by
 // rename, so one inode can sit in many directories; only names that look like
 // entries ever move. Runs on the box.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { depotPaths, dirOfSlug, dirsUnder, slugOf, SPEC_KEEP_MS, type Depot, type DepotPaths } from "./depot.ts";
-import { withLock, withLockBy } from "./lock.ts";
+import { withLock, withLockBy, writeAtomically } from "./lock.ts";
 import { emptyLedger, ENTRY_FORMATS, entryFormat, exchange, platformClass, shareParts, specPathPart, type EntryFormat, type Exchanged, type Ledger, type PackRemote, type Published } from "./packs.ts";
 
 const HARVEST_MS = 5 * 60_000;
@@ -48,7 +49,7 @@ const giveTimes = (file: string, of: fs.Stats) => { try { fs.utimesSync(file, of
  */
 function place(from: string, to: string, how: { readonly store: Depot["store"]; readonly replace: boolean }): boolean {
   const crossDevice = (error: unknown) => (error as NodeJS.ErrnoException).code === "EXDEV";
-  const staged = `${to}.${process.pid}.part`;
+  const staged = `${to}.${process.pid}.${randomBytes(4).toString("hex")}.part`;
   try {
     let copy = how.store === "copied";
     if (!copy && !how.replace) {
@@ -132,8 +133,7 @@ function updateLedger(file: string, change: (ledger: Ledger) => Ledger): Promise
     const before = readLedger(file);
     const after = change(before);
     if (after === before) return;
-    fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify(after));
-    fs.renameSync(`${file}.${process.pid}`, file);
+    writeAtomically(file, JSON.stringify(after));
   });
 }
 

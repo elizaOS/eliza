@@ -33,7 +33,7 @@ module node {
   import { lstat, readdir } from "node:fs/promises"
   import { dirname, join } from "node:path"
   import { fileURLToPath } from "node:url"
-  import { inflateRawSync } from "node:zlib"
+  import { crc32, inflateRawSync } from "node:zlib"
 
   export type Listing =
     | { readonly kind: "files"; readonly files: readonly string[] }
@@ -80,25 +80,34 @@ module node {
   /** @throws {never} */
   export function zipEntry(archive: Uint8Array, name: string): Uint8Array | undefined {
     const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
+    const minEnd = Math.max(0, archive.length - 22 - 0xffff)
     let end = archive.length - 22
-    while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--
-    if (end < 0) return undefined
+    while (end >= minEnd && !(view.getUint32(end, true) === 0x06054b50 && end + 22 + view.getUint16(end + 20, true) === archive.length)) end--
+    if (end < minEnd) return undefined
     let entry = view.getUint32(end + 16, true)
+    if (entry > end) return undefined
     for (let index = 0; index < view.getUint16(end + 10, true); index++) {
-      if (entry + 46 > archive.length || view.getUint32(entry, true) !== 0x02014b50) return undefined
+      if (entry + 46 > end || view.getUint32(entry, true) !== 0x02014b50) return undefined
       const nameLength = view.getUint16(entry + 28, true)
       const next = entry + 46 + nameLength + view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true)
+      if (next > end) return undefined
       if (new TextDecoder().decode(archive.subarray(entry + 46, entry + 46 + nameLength)) === name) {
         const method = view.getUint16(entry + 10, true)
+        const expectedCrc = view.getUint32(entry + 16, true)
         const size = view.getUint32(entry + 20, true)
+        const expectedSize = view.getUint32(entry + 24, true)
         const local = view.getUint32(entry + 42, true)
-        if (local + 30 > archive.length || view.getUint32(local, true) !== 0x04034b50) return undefined
+        if (local + 30 > end || view.getUint32(local, true) !== 0x04034b50) return undefined
         const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
-        if (start + size > archive.length) return undefined
+        if (start > end || start + size > end) return undefined
         const data = archive.subarray(start, start + size)
         try {
-          const bytes = method === 0 ? data : method === 8 ? new Uint8Array(inflateRawSync(data)) : undefined
-          return bytes !== undefined && bytes.length === view.getUint32(entry + 24, true) ? bytes : undefined
+          const bytes = method === 0
+            ? data
+            : method === 8
+              ? new Uint8Array(inflateRawSync(data, { maxOutputLength: Math.max(1, expectedSize) }))
+              : undefined
+          return bytes !== undefined && bytes.length === expectedSize && (crc32(bytes) >>> 0) === expectedCrc ? bytes : undefined
         } catch {
           return undefined
         }

@@ -1,11 +1,12 @@
 // spec/server.md, "The log tells which requests were answered, and with which edit each was accepted"; spec/server.md, "Story: Reach the server over HTTP"; spec/server.md, "Every new request is answered by applying its edit if it makes sense and refusing it if not"; spec/client.md, "Story: Hear back from the server"
+import * as Random from "effect/Random"
+import * as SecureRandom from "effect/crypto/SecureRandom"
 import { type Server, Machine, NotAnEvent, acceptedAs, decodeEvent, decodeState, eventsRoute, initial, machineOver, snapshotRoute, streamRoute } from "../gen/server.effect.vibe"
 import type { Answer, Request, Snapshot } from "./protocol.vibe"
 
 module node {
   import { createServer } from "node:http"
   import { NodeHttpServer } from "@effect/platform-node"
-  /** An HTTP server on `port` (0 picks a free one). A push stream never ends by itself, so closing does not wait for the open tabs. */
   export function listening(port: number, create = createServer) {
     return NodeHttpServer.layer(create, { port, host: "127.0.0.1", gracefulShutdownTimeout: 0 })
   }
@@ -14,13 +15,24 @@ import { listening } from node
 
 export { listening }
 
-const noStore = { "cache-control": "no-store" }
+const securityHeaders = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+}
+
+const noStore = { "cache-control": "no-store", ...securityHeaders }
+const encoder = new TextEncoder()
+
+function isJsonContentType(header: string | undefined): boolean {
+  const normalized = (header ?? "").trim().toLowerCase()
+  return normalized === "application/json" || normalized.startsWith("application/json;")
+}
 
 function snapshot(s: Server): Snapshot {
   return { version: s.version, todos: s.todos }
 }
 
-/** The answer to one request: taken by the machine if it is new, and read back from the log either way. */
 effect function answer(request: Request) {
   const { client, seq, op } = request
   const s = (try Machine).send(request) catch (rejected) => rejected.state
@@ -30,11 +42,9 @@ effect function answer(request: Request) {
 effect function postEvent() {
   return effect {
     const request = try HttpServerRequest.HttpServerRequest
-    // src/web/sync.vibe sends JSON; a cross-site page cannot without a CORS preflight, which is never granted.
-    if (!request.headers["content-type"]?.startsWith("application/json")) {
+    if (!isJsonContentType(request.headers["content-type"])) {
       return try HttpServerResponse.json({ error: "send application/json" }, { status: 415, headers: noStore })
     }
-    // A body that is not JSON, or longer than the limit, is no event either.
     const event = try decodeEvent(request.json catch () => undefined)
     return try HttpServerResponse.json(try answer(event), { headers: noStore })
   } catch effect (error) => match (error) {
@@ -47,7 +57,6 @@ effect function getSnapshot() {
   return try HttpServerResponse.json(snapshot(try (try Machine).get()), { headers: noStore })
 }
 
-/** Server-sent pushes: the list as it is now, and again after every change to it. */
 effect function getStream() {
   const pushes = Stream.changesWith(Stream.map((try Machine).changes, snapshot), (a, b) => a.version === b.version)
   return HttpServerResponse.stream(Stream.encodeText(Stream.map(pushes, (s) => `data: ${JSON.stringify(s)}\n\n`)), {
@@ -62,44 +71,79 @@ const Api = Layer.mergeAll(
   HttpRouter.add("GET", streamRoute.instance.path, getStream())
 )
 
-/** `file` holds no state the server saved: it cannot be read, is not JSON, or is not a state that keeps the rules. */
 export error NotAStateFile { file: string; cause: unknown }
 
-/** The state saved in `file`, or `initial` if there is none yet. */
-effect function load(file: string) {
-  const fs = try FileSystem.FileSystem
-  return effect {
-    if (!(try fs.exists(file))) return initial
-    const text = try fs.readFileString(file)
-    return try decodeState(try Effect.try(() => JSON.parse(text) as unknown))
-  } catch effect (cause) => { throw new NotAStateFile({ file, cause }) }
+effect function randomHex16() {
+  const secure = try Effect.serviceOption(SecureRandom.SecureRandom)
+  if (Option.isSome(secure)) return try secure.value.uuidV4()
+  const parts: string[] = []
+  for (let i = 0; i < 4; i += 1) {
+    parts.push((try Random.nextIntBetween(0, 0x100000000)).toString(16).padStart(8, "0"))
+  }
+  return parts.join("")
 }
 
-/** Replace `file`, in `dir`, by `s` whole: written beside it and flushed to disk, renamed over it, and the rename flushed with `dir`. */
-effect function save(file: string, dir: string, s: Server) {
-  const fs = try FileSystem.FileSystem
-  const temp = `${file}.tmp`
-  try fs.writeFileString(temp, JSON.stringify(s))
-  try scoped(effect { try (try fs.open(temp, { flag: "r+" })).sync })
-  try fs.rename(temp, file)
-  // Where a directory cannot be opened (Windows), the rename is as lasting as the system makes it.
-  scoped(effect { try (try fs.open(dir)).sync }) catch () => undefined
-}
-
-/**
- * The server's Machine, kept in `file`: each accepted event applied to what it holds then, and saved before it is
- * answered. One event at a time, so two requests never interleave their saves. A failed save fails the request and
- * changes nothing.
- */
 function kept(file: string) {
   return Layer.effect(Machine, effect {
     const fs = try FileSystem.FileSystem
-    const dir = (try Path.Path).dirname(file)
-    return try machineOver(() => provideService(load(file), FileSystem.FileSystem, fs), (next) => orDie(provideService(save(file, dir, next), FileSystem.FileSystem, fs)))
+    const path = try Path.Path
+    const dir = path.dirname(file)
+    const base = path.basename(file)
+    let cached: { readonly raw: string; readonly state: Server } | undefined
+
+    effect function load() {
+      return effect {
+        if (!(try fs.exists(file))) {
+          cached = undefined
+          return initial
+        }
+        const text = try fs.readFileString(file)
+        if (cached !== undefined && cached.raw === text) return cached.state
+        const state = try decodeState(try Effect.try(() => JSON.parse(text) as unknown))
+        cached = { raw: text, state }
+        return state
+      } catch effect (cause) => { throw new NotAStateFile({ file, cause }) }
+    }
+
+    effect function save(s: Server) {
+      const raw = JSON.stringify(s)
+      if (cached !== undefined && cached.raw === raw) return
+      const encoded = encoder.encode(raw)
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const temp = path.join(dir, `.${base}.${try randomHex16()}.tmp`)
+        let created = false
+        let renamed = false
+        const done = try catchTag(scoped(effect {
+          try Effect.addFinalizer(() => created && !renamed ? Effect.ignore(fs.remove(temp)) : Effect.void)
+          try scoped(effect {
+            const handle = try fs.open(temp, { flag: "wx", mode: 0o600 })
+            created = true
+            try handle.writeAll(encoded)
+            try handle.sync
+          })
+          try fs.rename(temp, file)
+          renamed = true
+          scoped(effect { try (try fs.open(dir)).sync }) catch () => undefined
+          return true
+        }), "PlatformError", (error) =>
+          error.reason._tag === "AlreadyExists" && attempt < 7
+            ? Effect.succeed(false)
+            : Effect.fail(error)
+        )
+        if (done) {
+          cached = { raw, state: s }
+          return
+        }
+      }
+    }
+
+    return try machineOver(
+      () => provideService(load(), FileSystem.FileSystem, fs),
+      (next) => orDie(provideService(save(next), FileSystem.FileSystem, fs)),
+    )
   })
 }
 
-/** The HTTP API and the page's files in `web`, on `listener`, over the server machine kept in `file`. */
 export function server(web: string, listener: ReturnType<typeof listening>, file: string) {
   const app = Layer.mergeAll(Api, HttpStaticServer.layer({ root: web }))
   return Layer.provideMerge(HttpRouter.serve(app, { disableLogger: true, disableListenLog: true }), Layer.provideMerge(kept(file), listener))

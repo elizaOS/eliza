@@ -89,7 +89,7 @@ lemma lawCostMonotoneInTokens_ensures(fewer: int, more: int, per1K: int)
 {
   if 0 <= fewer <= more && isValidPrice(per1K) {
     var half := quotient_cloud__services__models(costDivisor, 2);
-    assert half == 50000 by { reveal JSFloorDiv, MathAbs; }
+    assert half == 50000 by { reveal quotient_cloud__services__models; }
     var low := fewer * per1K * markupPercent + half;
     var high := more * per1K * markupPercent + half;
     assert fewer * per1K <= more * per1K by { MulLeft(fewer, more, per1K); }
@@ -126,7 +126,7 @@ lemma lawInputArithmeticIsSafe_ensures(tokens: int, cachedTokens: int, per1K: in
   ensures (lawInputArithmeticIsSafe(tokens, cachedTokens, per1K, cachedPer1K) == true)
 {
   if sideInBound(tokens) && sideInBound(cachedTokens) && isValidPrice(per1K) && isCachedPrice(cachedPer1K, per1K) {
-    assert quotient_cloud__services__models(costDivisor, 2) == 50000 by { reveal JSFloorDiv, MathAbs; }
+    assert quotient_cloud__services__models(costDivisor, 2) == 50000 by { reveal quotient_cloud__services__models; }
     MulLeft(tokens, maxTokensPerSide, per1K);
     MulLeft(per1K, maxPer1K, maxTokensPerSide);
     MulLeft(cachedTokens, maxTokensPerSide, cachedPer1K);

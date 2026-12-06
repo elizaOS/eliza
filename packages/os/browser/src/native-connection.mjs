@@ -40,6 +40,7 @@ export class NativeConnection {
     this.current = null;
     this.connecting = false;
     this.stopped = false;
+    this.alarmListener = null;
   }
 
   diagnose(error) {
@@ -65,16 +66,20 @@ export class NativeConnection {
   }
 
   async start() {
-    this.browser.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === NATIVE_LIVENESS_ALARM)
-        void this.check().catch((error) => this.diagnose(error));
-    });
+    if (!this.alarmListener) {
+      this.alarmListener = (alarm) => {
+        if (alarm.name === NATIVE_LIVENESS_ALARM)
+          void this.check().catch((error) => this.diagnose(error));
+      };
+      this.browser.alarms.onAlarm.addListener(this.alarmListener);
+    }
     await this.check();
   }
 
   async check() {
     if (this.stopped) return;
     await this.ensureAlarm();
+    if (this.stopped) return;
     const state = this.current;
     if (!state) return this.connect();
     if (state.deadline && this.now() >= state.deadline) {
@@ -177,10 +182,25 @@ export class NativeConnection {
       port.onMessage.addListener((frame) => {
         if (this.current !== state || state.closed) return;
         try {
+          if (!frame || typeof frame !== "object" || Array.isArray(frame))
+            throw new BridgeError(
+              "INVALID_REQUEST",
+              "Native transport frame must be an object.",
+            );
           if (state.sender.acceptAcknowledgement(frame)) return;
           const message = assembler.accept(frame);
           acknowledgeNativeChunk(frame, (ack) => this.post(state, ack));
-          if (!message) return;
+          if (
+            frame.type === "chunk" &&
+            frame.index + 1 < frame.count &&
+            message === null
+          )
+            return;
+          if (!message || typeof message !== "object" || Array.isArray(message))
+            throw new BridgeError(
+              "INVALID_REQUEST",
+              "Native transport message must be an object.",
+            );
           if (message.type === "hello-ack" || message.type === "pong") {
             const expectedType = state.ready ? "pong" : "hello-ack";
             if (
@@ -244,6 +264,10 @@ export class NativeConnection {
 
   stop() {
     this.stopped = true;
+    if (this.alarmListener) {
+      this.browser.alarms.onAlarm.removeListener?.(this.alarmListener);
+      this.alarmListener = null;
+    }
     if (this.current)
       this.close(
         this.current,

@@ -6,7 +6,33 @@ import path from "node:path";
 import type { EnvironmentModuleNode, HmrContext, HotUpdateOptions, ModuleNode, Plugin, ResolvedConfig, UserConfig, ViteDevServer } from "vite";
 import { answerAppDir } from "./device.ts";
 
-export { EXPOSURE, accepts, answerAppDir, appDirAt, lanAddresses } from "./device.ts";
+export {
+  EXPOSURE,
+  NativeDeviceError,
+  accepts,
+  answerAppDir,
+  appDirAt,
+  capacitorDepsHash,
+  detectNativeMode,
+  isLoopbackHost,
+  lanAddresses,
+  planCapacitorDev,
+  planTauriDev,
+  planUniffiDev,
+  runNativeDevice,
+  type CapacitorDevOptions,
+  type NativeCommandExecutor,
+  type NativeCommandStep,
+  type NativeDeviceErrorCode,
+  type NativeDevicePlan,
+  type NativeMode,
+  type NativePlatform,
+  type NativeRunOptions,
+  type NativeRunResult,
+  type NativeStepResult,
+  type TauriDevOptions,
+  type UniffiDevOptions,
+} from "./device.ts";
 import { syncDoc, themeCss, tokensCss } from "./design/generate.ts";
 import { buildTokenProject } from "./design/project.ts";
 import { parseTokens } from "./design/tokens.ts";
@@ -85,7 +111,10 @@ const NON_VIBE_FILE = /\.(?:css|scss|sass|less|md|dfy|jsonl|svg|png|jpe?g|gif|we
 const IGNORED_JSON = /(?:^|\/)(?:tokens|lock|catalog|manifest|serving|state)\.json$/;
 const VIBE_DECL_DIR = /(?:^|\/)\.vibe\/declarations(?:\/|$)/;
 const VIBE_SIDECAR_TMP = /(?:^|\/)\.vibelang-sidecar-[^/]+$/;
-const STATIC_IMPORT = /(?:^|[\n;])\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/gm;
+const SIDE_EFFECT_IMPORT = /(?:^|[\n;])\s*import\s+["']([^"']+)["']/gm;
+const FROM_IMPORT = /(?:^|[\n;])\s*(?:import|export)\s+(?:type\s+)?(?:[^;{}]*?|\{[^}]*\})\s+from\s+["']([^"']+)["']/gm;
+const DYNAMIC_IMPORT = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/gm;
+const DEP_CACHE_LIMIT = 4_096;
 const RESOLVE_EXTS = ["", ".ts", ".tsx", ".mts", ".cts", ".vibe", ".vibex", ".js", ".jsx", ".mjs", ".cjs", ".json"] as const;
 const INDEX_FILES = ["index.ts", "index.tsx", "index.vibe", "index.vibex", "index.js", "index.jsx"] as const;
 
@@ -184,23 +213,37 @@ interface CachedDep {
 }
 
 interface DepCacheEntry {
-  readonly mtimeMs: number;
+  readonly stamp: string;
   readonly deps: readonly CachedDep[];
+}
+
+function extractRelativeSpecifiers(text: string): string[] {
+  const specs = new Set<string>();
+  for (const re of [SIDE_EFFECT_IMPORT, FROM_IMPORT, DYNAMIC_IMPORT]) {
+    re.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text)) !== null) {
+      const spec = match[1];
+      if (spec && spec.startsWith(".")) specs.add(spec);
+    }
+  }
+  return [...specs];
 }
 
 function createVibeDepTracker() {
   const cache = new Map<string, DepCacheEntry>();
 
   function directDeps(filePath: string): readonly CachedDep[] {
-    let mtimeMs: number;
+    let stamp: string;
     try {
-      mtimeMs = fs.statSync(filePath).mtimeMs;
+      const stat = fs.statSync(filePath);
+      stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
     } catch {
       cache.delete(filePath);
       return [];
     }
     const hit = cache.get(filePath);
-    if (hit && hit.mtimeMs === mtimeMs) return hit.deps;
+    if (hit && hit.stamp === stamp) return hit.deps;
     let text: string;
     try {
       text = fs.readFileSync(filePath, "utf8");
@@ -208,15 +251,12 @@ function createVibeDepTracker() {
       return [];
     }
     const deps: CachedDep[] = [];
-    STATIC_IMPORT.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = STATIC_IMPORT.exec(text)) !== null) {
-      const spec = match[1] ?? match[2];
-      if (!spec || !spec.startsWith(".")) continue;
+    for (const spec of extractRelativeSpecifiers(text)) {
       const resolved = resolveRelativeImport(filePath, spec);
       if (resolved) deps.push({ file: resolved, paths: canonicalPaths(resolved) });
     }
-    cache.set(filePath, { mtimeMs, deps });
+    if (cache.size >= DEP_CACHE_LIMIT) cache.clear();
+    cache.set(filePath, { stamp, deps });
     return deps;
   }
 
@@ -361,6 +401,7 @@ function cloneVibeLoadResult(result: VibeLoadResult): VibeLoadResult {
 
 interface EnvVibeState {
   compileRev: number;
+  lastVibeFailed: boolean;
   compiledCode: Map<string, string>;
   prefetchedLoad: Map<string, { rev: number; result: VibeLoadResult; watchFiles: string[] }>;
 }
@@ -378,10 +419,14 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
     const key = name ?? "client";
     let state = envStates.get(key);
     if (!state) {
-      state = { compileRev: 0, compiledCode: new Map(), prefetchedLoad: new Map() };
+      state = { compileRev: 0, lastVibeFailed: false, compiledCode: new Map(), prefetchedLoad: new Map() };
       envStates.set(key, state);
     }
     return state;
+  };
+  const anyEnvFailed = () => {
+    for (const state of envStates.values()) if (state.lastVibeFailed) return true;
+    return false;
   };
   const bumpAllEnvs = () => {
     for (const state of envStates.values()) {
@@ -390,16 +435,16 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
     }
   };
   let lastGraph: { idToModuleMap: Map<string, AnyModuleNode> } | undefined;
-  let lastVibeFailed = false;
 
   function isRelevantToVibe(
     file: string,
     modules: readonly AnyModuleNode[],
     graph: { idToModuleMap: Map<string, AnyModuleNode> } | undefined,
+    failed: boolean,
   ): boolean {
     const normalized = slash(file);
     if (NON_VIBE_FILE.test(normalized) || IGNORED_JSON.test(normalized)) return false;
-    if (lastVibeFailed) return true;
+    if (failed) return true;
     if (isVibeFile(normalized) || CONFIG_JSON.test(normalized)) return true;
     if (!WATCHED_SCRIPT.test(normalized) && !normalized.endsWith(".json")) return false;
     if (modules.length > 0 && hasVibeImporter(modules)) return true;
@@ -459,12 +504,12 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
               const code = typeof result === "string" ? result : result?.code;
               if (typeof code === "string") {
                 env.compiledCode.set(key, code);
-                lastVibeFailed = false;
+                env.lastVibeFailed = false;
               }
             }
             return result;
           } catch (error) {
-            if (isVibe && revAtStart === env.compileRev) lastVibeFailed = true;
+            if (isVibe && revAtStart === env.compileRev) env.lastVibeFailed = true;
             throw error;
           }
         });
@@ -473,29 +518,39 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
       if (origWatchChange) {
         replaceHook(mutable, "watchChange", function wrappedWatchChange(this: unknown, id: string, change: { event: string }) {
           if (isCompilerCacheFile(id) || isGeneratedVibeDecl(id)) return;
-          if (!isRelevantToVibe(id, [], lastGraph)) return;
+          if (!isRelevantToVibe(id, [], lastGraph, anyEnvFailed())) return;
           bumpAllEnvs();
           return origWatchChange.call(this, id, change);
         });
       }
 
-      async function probeVibeLoad(env: EnvVibeState, modId: string, modKey: string, rev: number): Promise<string | undefined> {
-        const existing = env.prefetchedLoad.get(modKey);
-        if (existing && existing.rev === rev) {
-          return typeof existing.result === "string" ? existing.result : existing.result?.code;
+      async function probeVibeLoad(
+        env: EnvVibeState,
+        modId: string,
+        modKey: string,
+        rev: number,
+        pluginCtx: unknown,
+      ): Promise<string | undefined> {
+        const customQuery = hasCustomVibeQuery(modId);
+        if (!customQuery) {
+          const existing = env.prefetchedLoad.get(modKey);
+          if (existing && existing.rev === rev) {
+            return typeof existing.result === "string" ? existing.result : existing.result?.code;
+          }
         }
         const watchFiles: string[] = [];
-        const probeCtx = {
+        const baseCtx = pluginCtx && typeof pluginCtx === "object" ? pluginCtx : Object.prototype;
+        const probeCtx = Object.assign(Object.create(baseCtx), {
           addWatchFile(file: string) {
             watchFiles.push(file);
           },
           error(err: unknown): never {
             throw err;
           },
-        };
+        });
         const next = await origLoad!.call(probeCtx, modId);
         const nextCode = typeof next === "string" ? next : next?.code;
-        if (typeof nextCode === "string" && rev === env.compileRev) {
+        if (!customQuery && typeof nextCode === "string" && rev === env.compileRev) {
           env.prefetchedLoad.set(modKey, { rev, result: next, watchFiles });
         }
         return nextCode;
@@ -508,13 +563,14 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
         returned: M[] | void,
         sentVibeError: boolean,
         rev: number,
+        pluginCtx: unknown,
       ): Promise<M[] | void> {
         if (returned === undefined) return undefined;
         if (returned.length === 0) {
-          if (sentVibeError && rev === env.compileRev) lastVibeFailed = true;
+          if (sentVibeError && rev === env.compileRev) env.lastVibeFailed = true;
           return returned;
         }
-        if (rev === env.compileRev) lastVibeFailed = false;
+        if (rev === env.compileRev) env.lastVibeFailed = false;
         if (!origLoad) return returned;
 
         const editedCanonical = new Set(canonicalPaths(file));
@@ -537,14 +593,14 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
             continue;
           }
           try {
-            const nextCode = await probeVibeLoad(env, modId, modKey, rev);
+            const nextCode = await probeVibeLoad(env, modId, modKey, rev, pluginCtx);
             if (!isEdited && typeof nextCode === "string" && nextCode === previous) {
               if (rev === env.compileRev) env.prefetchedLoad.delete(modKey);
               continue;
             }
             if (typeof nextCode === "string" && rev === env.compileRev) env.compiledCode.set(modKey, nextCode);
           } catch {
-            if (rev === env.compileRev) lastVibeFailed = true;
+            if (rev === env.compileRev) env.lastVibeFailed = true;
           }
           kept.push(mod);
           changedVibeCount++;
@@ -562,19 +618,20 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
         contextModules: readonly M[],
         graph: { idToModuleMap: Map<string, AnyModuleNode> } | undefined,
         channel: { send?: (payload: unknown) => void } | undefined,
+        pluginCtx: unknown,
         invokeOrig: () => Promise<M[] | void>,
       ): Promise<M[] | void> {
         if (isCompilerCacheFile(file) || isGeneratedVibeDecl(file)) return [];
         if (envName !== "client" && contextModules.length === 0) return [];
         if (graph) lastGraph = graph;
-        if (!isRelevantToVibe(file, contextModules, graph ?? lastGraph)) return undefined;
         const env = getEnvState(envName);
+        if (!isRelevantToVibe(file, contextModules, graph ?? lastGraph, env.lastVibeFailed)) return undefined;
         const rev = ++env.compileRev;
         env.prefetchedLoad.clear();
         const { result, sentVibeError } = await runWithVibeErrorSpy(channel, invokeOrig, () => {
-          if (rev === env.compileRev) lastVibeFailed = true;
+          if (rev === env.compileRev) env.lastVibeFailed = true;
         });
-        return filterUnchangedVibeOutputs(env, file, contextModules, result, sentVibeError, rev);
+        return filterUnchangedVibeOutputs(env, file, contextModules, result, sentVibeError, rev, pluginCtx);
       }
 
       if (origHotUpdate) {
@@ -584,14 +641,14 @@ export function vibelangHmrGuard(options: VibelangHmrGuardOptions = {}): Plugin 
         ) {
           const envName = this.environment?.name ?? "client";
           const channel = this.environment?.hot ?? (context.server.ws as unknown as { send?: (payload: unknown) => void });
-          return runGuardedHotUpdate(envName, context.file, context.modules, this.environment?.moduleGraph, channel, () => origHotUpdate.call(this, context));
+          return runGuardedHotUpdate(envName, context.file, context.modules, this.environment?.moduleGraph, channel, this, () => origHotUpdate.call(this, context));
         });
       }
 
       if (origHandleHotUpdate) {
         replaceHook(mutable, "handleHotUpdate", async function wrappedHandleHotUpdate(this: unknown, context: HmrContext) {
           const channel = context.server.ws as unknown as { send?: (payload: unknown) => void };
-          return runGuardedHotUpdate("client", context.file, context.modules, context.server.moduleGraph, channel, () => origHandleHotUpdate.call(this, context));
+          return runGuardedHotUpdate("client", context.file, context.modules, context.server.moduleGraph, channel, this, () => origHandleHotUpdate.call(this, context));
         });
       }
     },
@@ -630,13 +687,23 @@ function readTextOrUndefined(file: string): string | undefined {
   }
 }
 
-async function writeFileAtomicIfChanged(file: string, text: string): Promise<void> {
+async function writeFileAtomicIfChanged(file: string, text: string, shouldCommit?: () => boolean): Promise<void> {
+  if (shouldCommit && !shouldCommit()) return;
   const existing = await fsp.readFile(file, "utf8").catch(() => undefined);
   if (existing === text) return;
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  await fsp.writeFile(tmp, text, "utf8");
-  await fsp.rename(tmp, file);
+  try {
+    await fsp.writeFile(tmp, text, "utf8");
+    if (shouldCommit && !shouldCommit()) {
+      await fsp.rm(tmp, { force: true }).catch(() => undefined);
+      return;
+    }
+    await fsp.rename(tmp, file);
+  } catch (error) {
+    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function matchesCanonicalSet(file: string, targets: ReadonlySet<string>): boolean {
@@ -839,6 +906,7 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
   let generatedThemeCanonical = new Set<string>();
   let generatedCssCanonical = new Set<string>();
   let errorShown = false;
+  let lastErrorStamp: string | undefined;
   let lastBuiltContent: string | undefined;
   let lastBuiltStamp: string | undefined;
   let lastThemeCss: string | undefined;
@@ -897,14 +965,15 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
   ): void {
     const tokensOut = path.join(dir, "generated", "tokens.css");
     const designFile = path.join(dir, "design.md");
+    const stillCurrent = () => gen === persistGen;
     persistQueue = persistQueue.then(async () => {
-      if (gen !== persistGen) return;
-      await writeFileAtomicIfChanged(tokensOut, tokensCssText);
-      if (gen !== persistGen) return;
+      if (!stillCurrent()) return;
+      await writeFileAtomicIfChanged(tokensOut, tokensCssText, stillCurrent);
+      if (!stillCurrent()) return;
       invalidateGeneratedCss(server, generatedTokensCanonical, false);
       const doc = await fsp.readFile(designFile, "utf8").catch(() => undefined);
-      if (doc !== undefined && gen === persistGen) {
-        await writeFileAtomicIfChanged(designFile, syncDoc(doc, tokens));
+      if (doc !== undefined && stillCurrent()) {
+        await writeFileAtomicIfChanged(designFile, syncDoc(doc, tokens), stillCurrent);
       }
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -914,9 +983,11 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
 
   function rebuildTokens(server: ViteDevServer, allowTransientRetry = true): boolean {
     if (!tokensFile || !tokensDir) return false;
+    let currentStamp: string | undefined;
     try {
       const stat = fs.statSync(tokensFile);
-      const stamp = `${stat.mtimeMs}:${stat.size}`;
+      const stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+      currentStamp = stamp;
       if (stamp === lastBuiltStamp) return false;
       const text = fs.readFileSync(tokensFile, "utf8");
       lastBuiltStamp = stamp;
@@ -926,6 +997,7 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
       const nextThemeCss = themeCss(tokens);
       const channel = server.environments?.client?.hot ?? server.ws;
       const gen = ++persistGen;
+      lastErrorStamp = undefined;
 
       if (!errorShown && lastThemeCss !== undefined && nextThemeCss === lastThemeCss) {
         lastBuiltContent = text;
@@ -969,6 +1041,8 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
       errorShown = true;
       lastBuiltContent = undefined;
       lastBuiltStamp = undefined;
+      if (currentStamp !== undefined && currentStamp === lastErrorStamp) return false;
+      lastErrorStamp = currentStamp;
       const message = error instanceof Error ? error.message : String(error);
       server.config.logger.error(`[vibestack:design-tokens] ${message}`);
       const channel = server.environments?.client?.hot ?? server.ws;
@@ -1139,7 +1213,13 @@ function mobileHmrClientSource(epoch: string, safeAreaOverlay: boolean, wakeReco
       `      if (retryDelay > 0) await sleep(retryDelay);`,
       `      if (document.visibilityState === "hidden" || wakeAbort.signal.aborted) return;`,
       `      try {`,
-      `        const res = await fetch(EPOCH_URL, { cache: "no-store", signal: AbortSignal.any([wakeAbort.signal, AbortSignal.timeout(2000)]) });`,
+      `        const reqAbort = new AbortController();`,
+      `        const onWakeAbort = () => reqAbort.abort();`,
+      `        wakeAbort.signal.addEventListener("abort", onWakeAbort, { once: true });`,
+      `        const reqTimer = setTimeout(() => reqAbort.abort(), 2000);`,
+      `        let res;`,
+      `        try { res = await fetch(EPOCH_URL, { cache: "no-store", signal: reqAbort.signal }); }`,
+      `        finally { clearTimeout(reqTimer); wakeAbort.signal.removeEventListener("abort", onWakeAbort); }`,
       `        if (!res.ok) continue;`,
       `        const data = await res.json();`,
       `        if (data && typeof data.epoch === "string" && data.epoch !== INITIAL_EPOCH) { location.reload(); return; }`,

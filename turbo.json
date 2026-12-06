@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "CHROME",
     "PLAYWRIGHT_BROWSERS_PATH",
     "QUINT_HOME",
     "VITEST_MAX_WORKERS"
@@ -9,7 +10,7 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
-    ".cache/toolchain.json"
+    ".cache/toolchain-runtime.json"
   ],
   "tasks": {
     "gen": {
@@ -212,7 +213,7 @@
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/**",
-        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!vibestack/fixtures/**",
         "!vibestack/examples/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
@@ -251,6 +252,7 @@
         "^build"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "*",
         "!.git",
         "!*.md",
@@ -280,6 +282,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -316,6 +319,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
@@ -351,6 +355,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -387,6 +392,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         ".gitignore",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -431,11 +437,12 @@
     },
     "//#selftest:examples": {
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
         "!vibestack/{studio,fixtures}/**",
-        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**",
@@ -969,6 +976,7 @@
         "build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/.cache/toolchain.json",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vibestack/fixtures/**",
         "$TURBO_ROOT$/vibestack/proof/lib.dfy",

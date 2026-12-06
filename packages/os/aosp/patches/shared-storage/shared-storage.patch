@@ -1,0 +1,137 @@
+--- /dev/null
++++ b/services/core/java/com/android/server/pm/permission/SharedStoragePolicy.java
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: Apache-2.0
++package com.android.server.pm.permission;
++
++final class SharedStoragePolicy {
++    static final String GRANTED_SETTING = "eliza_shared_storage_default_granted";
++
++    private SharedStoragePolicy() {}
++
++    static boolean shouldGrant(
++            int userId,
++            String configuredPackage,
++            String name,
++            boolean enabledAndInstalled,
++            boolean preinstalled,
++            boolean requested,
++            boolean unconfigured) {
++        return userId == 0
++                && configuredPackage != null
++                && !configuredPackage.isEmpty()
++                && configuredPackage.equals(name)
++                && enabledAndInstalled
++                && preinstalled
++                && requested
++                && unconfigured;
++    }
++
++    static boolean shouldGrant(
++            int userId,
++            String configuredPackage,
++            String name,
++            boolean enabledAndInstalled,
++            boolean preinstalled,
++            boolean requested,
++            boolean unconfigured,
++            boolean alreadyApplied) {
++        return !alreadyApplied
++                && shouldGrant(userId, configuredPackage, name, enabledAndInstalled, preinstalled, requested, unconfigured);
++    }
++}
+--- a/services/core/java/com/android/server/pm/permission/DefaultPermissionGrantPolicy.java
++++ b/services/core/java/com/android/server/pm/permission/DefaultPermissionGrantPolicy.java
+@@ -273,6 +273,7 @@
+     private final Context mContext;
+     private final Object mLock = new Object();
+     private final PackageManagerInternal mServiceInternal;
++    private boolean mElizaStorageReceiverRegistered;
+ 
+     /** Directly interact with the PackageManger */
+     private final PackageManagerWrapper NO_PM_CACHE = new PackageManagerWrapper() {
+@@ -411,6 +412,7 @@
+     }
+ 
+     public void grantDefaultPermissions(int userId) {
++        registerElizaStorageBootReceiver();
+         DelayingPackageManagerCache pm = new DelayingPackageManagerCache();
+ 
+         grantPermissionsToSysComponentsAndPrivApps(pm, userId);
+@@ -420,6 +422,55 @@
+ 
+         // Apply delayed state
+         pm.apply();
++        grantElizaSharedStorageDefault(pm, userId);
++    }
++
++    private void grantElizaSharedStorageDefault(PackageManagerWrapper pm, int userId) {
++        if (userId != UserHandle.USER_SYSTEM) return;
++        String configuredPackage = null;
++        int resId = mContext.getResources().getIdentifier(
++                "config_defaultSharedStoragePackage", "string", "android");
++        if (resId != 0) configuredPackage = mContext.getString(resId);
++        if (configuredPackage == null || configuredPackage.isEmpty()) return;
++        android.app.admin.DevicePolicyManager policy =
++                mContext.getSystemService(android.app.admin.DevicePolicyManager.class);
++        if (policy == null || policy.getDeviceOwnerComponentOnAnyUser() != null
++                || policy.isOrganizationOwnedDeviceWithManagedProfile()) return;
++        boolean alreadyApplied = android.provider.Settings.Secure.getIntForUser(
++                mContext.getContentResolver(), SharedStoragePolicy.GRANTED_SETTING, 0, userId) != 0;
++        if (alreadyApplied) return;
++        PackageInfo pkg = pm.getSystemPackageInfo(configuredPackage);
++        if (pkg == null || pkg.applicationInfo == null) return;
++        android.app.AppOpsManager ops = mContext.getSystemService(android.app.AppOpsManager.class);
++        if (ops == null) return;
++        int uid = UserHandle.getUid(userId, UserHandle.getAppId(pkg.applicationInfo.uid));
++        boolean installed = pkg.applicationInfo.enabled
++                && (pkg.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_INSTALLED) != 0
++                && (pkg.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SUSPENDED) == 0;
++        boolean preinstalled = pkg.applicationInfo.isSystemApp()
++                || pkg.applicationInfo.isUpdatedSystemApp();
++        try {
++            int mode = ops.unsafeCheckOpRawNoThrow(
++                    android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, uid, pkg.packageName);
++            if (mode != android.app.AppOpsManager.MODE_DEFAULT) {
++                android.provider.Settings.Secure.putIntForUser(
++                        mContext.getContentResolver(), SharedStoragePolicy.GRANTED_SETTING, 1, userId);
++                return;
++            }
++            if (SharedStoragePolicy.shouldGrant(userId, configuredPackage, pkg.packageName, installed,
++                    preinstalled,
++                    com.android.internal.util.ArrayUtils.contains(pkg.requestedPermissions,
++                            Manifest.permission.MANAGE_EXTERNAL_STORAGE),
++                    true, alreadyApplied)) {
++                ops.setUidMode(android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE,
++                        uid, android.app.AppOpsManager.MODE_ALLOWED);
++                android.provider.Settings.Secure.putIntForUser(
++                        mContext.getContentResolver(), SharedStoragePolicy.GRANTED_SETTING, 1, userId);
++            }
++        } catch (IllegalArgumentException | SecurityException error) {
++            Log.w(TAG, "Eliza shared storage default was not applied", error);
++        }
+     }
+ 
+     private void grantSignatureAppsNotificationPermissions(PackageManagerWrapper pm, int userId) {
+@@ -464,7 +515,21 @@
+     }
+ 
+     public void scheduleReadDefaultPermissionExceptions() {
++        registerElizaStorageBootReceiver();
+         mHandler.sendEmptyMessage(MSG_READ_DEFAULT_PERMISSION_EXCEPTIONS);
+     }
+ 
++    private synchronized void registerElizaStorageBootReceiver() {
++        if (mElizaStorageReceiverRegistered) return;
++        mContext.registerReceiverAsUser(new android.content.BroadcastReceiver() {
++            @Override public void onReceive(Context context, Intent intent) {
++                if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
++                    grantElizaSharedStorageDefault(NO_PM_CACHE, UserHandle.USER_SYSTEM);
++                }
++            }
++        }, UserHandle.SYSTEM, new android.content.IntentFilter(Intent.ACTION_BOOT_COMPLETED),
++                null, mHandler, Context.RECEIVER_NOT_EXPORTED);
++        mElizaStorageReceiverRegistered = true;
++    }
++
+     private void grantPermissionsToSysComponentsAndPrivApps(DelayingPackageManagerCache pm,

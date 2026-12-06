@@ -29,16 +29,17 @@ export service OrderBook {
   balance(id: string): number!!
 }
 
-/** A book that keeps each order's log in memory, and takes one event at a time. */
 export const OrderBookMemory = Layer.effect(OrderBook, effect {
-  const logs = try SynchronizedRef.make(HashMap.empty<string, Sent[]>())
-  const log = (all: HashMap.HashMap<string, Sent[]>, id: string) => Option.getOrElse(HashMap.get(all, id), (): Sent[] => [])
-  effect function get(id: string) { return replay(log(try SynchronizedRef.get(logs), id)) }
+  const empty = replay([])
+  const orders = try SynchronizedRef.make(HashMap.empty<string, { readonly order: Order; readonly log: Sent[] }>())
+  const entry = (all: HashMap.HashMap<string, { readonly order: Order; readonly log: Sent[] }>, id: string) =>
+    Option.getOrElse(HashMap.get(all, id), () => ({ order: empty, log: [] as Sent[] }))
+  effect function get(id: string) { return entry(try SynchronizedRef.get(orders), id).order }
   effect function send<E extends Event>(id: string, event: E, by: Sender<(typeof admits)[E["type"]][number]>): Proven<Order, "index", E>!Rejected {
-    return try SynchronizedRef.modifyEffect(logs, effect (all) => {
-      const sent = log(all, id)
-      const order = try apply(replay(sent), event, by) // what `replay` gives for the longer log
-      return [order, HashMap.set(all, id, [...sent, { event, by }])] as const
+    return try SynchronizedRef.modifyEffect(orders, effect (all) => {
+      const current = entry(all, id)
+      const order = try apply(current.order, event, by)
+      return [order, HashMap.set(all, id, { order, log: [...current.log, { event, by }] })] as const
     })
   }
   return {

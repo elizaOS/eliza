@@ -104,15 +104,24 @@ const credentialSuffixes = ["API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY", "_ACC
 const credentialNames = new Set(["API_TOKEN", "BOT_TOKEN", "DATABASE_URL", "POSTGRES_URL", "ENCRYPTION_KEY"])
 const credential = (key) => typeof key === "string" && /^[A-Z][A-Z0-9_]*$/.test(key) && (credentialNames.has(key) || credentialSuffixes.some((suffix) => key.endsWith(suffix)))
 const settingReader = /^(?:getSetting|get\w*Setting|resolveSetting|readEnv|rawEnv|getStr)$/
+const calleeName = (callee) => callee.type === "MemberExpression"
+  ? callee.computed
+    ? callee.property.type === "Literal" && typeof callee.property.value === "string" ? callee.property.value
+      : callee.property.type === "TemplateLiteral" && callee.property.expressions.length === 0 ? callee.property.quasis[0]?.value.cooked : undefined
+    : callee.property.type === "Identifier" ? callee.property.name : undefined
+  : callee.type === "Identifier" ? callee.name : undefined
 const secretSettings = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
     return {
       CallExpression: (node) => {
-        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type !== "Identifier" || !settingReader.test(callee.name)) return
-        for (const argument of node.arguments) if (argument.type === "Literal" && credential(argument.value)) found.push({ node: argument, message: `${argument.value} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+        const reader = calleeName(node.callee)
+        if (reader === undefined || !settingReader.test(reader)) return
+        for (const argument of node.arguments) {
+          const key = argument.type === "Literal" ? argument.value : argument.type === "TemplateLiteral" && argument.expressions.length === 0 ? argument.quasis[0]?.value.cooked : undefined
+          if (credential(key)) found.push({ node: argument, message: `${key} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+        }
       },
       "Program:exit": (node) => excess(context, node, found, "credential read"),
     }
@@ -176,8 +185,8 @@ const kinds = {
       },
       ObjectExpression: (node) => objects.push(node),
       CallExpression: (node) => {
-        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type === "Identifier" && Object.hasOwn(instanceOf, callee.name)) calls.push({ node, name: callee.name, scope: context.sourceCode.getScope(node) })
+        const name = calleeName(node.callee)
+        if (name !== undefined && Object.hasOwn(instanceOf, name)) calls.push({ node, name, scope: context.sourceCode.getScope(node) })
       },
       "Program:exit": (node) => {
         const found = [
@@ -444,7 +453,7 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/core/src/tunnel-service.vibe": 2,
           "packages/core/src/types/swarm-coordinator.vibe": 1,
           "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
-          "packages/plugin-agent-orchestrator/src/index.vibe": 3,
+          "packages/plugin-agent-orchestrator/src/index.vibe": 1,
           "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
           "packages/plugin-assistant/src/host.vibe": 3,
           "packages/plugin-assistant/src/index.vibe": 1,

@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ManagedRuntime } from "effect";
 import { machine } from "../../gen/components.effect.vibe";
-import type { SimResult } from "../graph.ts";
+import type { RuleRole, SimResult } from "../graph.ts";
 import type { Component, ComponentIndex, Story } from "../../../stories/emit.ts";
-import { cachedPreview, fetchPreview, postSim, type PreviewHostInfo } from "./studio.ts";
+import { cachedPreview, clip, fetchPreview, postSim, toast, type PreviewHostInfo } from "./studio.ts";
 
 export type Arg = string | number | boolean;
 export type PreviewInfo = PreviewHostInfo;
@@ -13,6 +13,69 @@ export interface Hierarchy {
   byName: Map<string, Component>;
   parentOf: Map<string, Component>;
   partsOf: Map<string, Component[]>;
+}
+export interface LayoutRow { component: Component; depth: number }
+
+export const ROLE_GLYPH_META: Record<RuleRole, { symbol: string; title: string; color: string }> = {
+  transition: { symbol: "→", title: "Transition", color: "text-primary" },
+  always: { symbol: "∀", title: "Invariant (always)", color: "text-info" },
+  step: { symbol: "⊢", title: "Step rule", color: "text-warn" },
+  sometimes: { symbol: "⚑", title: "Reachability goal (sometimes)", color: "text-ok" },
+  leadsTo: { symbol: "↝", title: "Liveness (leadsTo)", color: "text-warn" },
+  law: { symbol: "≡", title: "Law", color: "text-info" },
+  refines: { symbol: "≡", title: "Refinement", color: "text-info" },
+  domain: { symbol: "◇", title: "Domain definition", color: "text-muted-foreground" },
+  helper: { symbol: "◇", title: "Helper / view", color: "text-muted-foreground" },
+};
+
+export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+export function transitionNameFromGuard(symbol: string): string {
+  const m = /^can([A-Z]\w*)$/.exec(symbol);
+  return m ? m[1][0].toLowerCase() + m[1].slice(1) : symbol;
+}
+
+export function formatStateValue(value: unknown, compact = false): string {
+  if (value === null || value === undefined) return compact ? "" : String(value);
+  if (typeof value === "boolean" || typeof value === "number") return String(value);
+  if (typeof value === "string") return compact ? value : clip(value, 25);
+  if (Array.isArray(value)) return compact ? `[${value.length}]` : `${value.length} item${value.length === 1 ? "" : "s"}`;
+  if (typeof value === "object") return compact ? `{${Object.keys(value).length}}` : "{…}";
+  return "";
+}
+
+export function splitComponents(index: ComponentIndex) {
+  const byName = new Map<string, Component>();
+  for (const c of index.components) if (!byName.has(c.name)) byName.set(c.name, c);
+  const isLayout = (c: Component) => !c.part && (Boolean(c.model) || (c.children?.filter((ch) => byName.has(ch)).length ?? 0) >= 2);
+  const layoutCandidates = index.components.filter(isLayout);
+  const childNames = new Set<string>();
+  for (const c of layoutCandidates) for (const ch of c.children ?? []) {
+    const child = byName.get(ch);
+    if (child && isLayout(child)) childNames.add(ch);
+  }
+
+  const layoutRoots = layoutCandidates.filter((c) => !childNames.has(c.name));
+  const placed = new Set<string>();
+  const layouts: LayoutRow[] = [];
+  const visit = (comp: Component, depth: number) => {
+    if (placed.has(comp.id) || depth > 3) return;
+    placed.add(comp.id);
+    layouts.push({ component: comp, depth });
+    for (const chName of comp.children ?? []) {
+      const child = byName.get(chName);
+      if (child && isLayout(child)) visit(child, depth + 1);
+    }
+  };
+  for (const root of layoutRoots) visit(root, 0);
+  for (const c of layoutCandidates) if (!placed.has(c.id)) visit(c, 0);
+
+  const partCounts = new Map<string, number>();
+  for (const c of index.components) if (c.part) partCounts.set(c.part, (partCounts.get(c.part) ?? 0) + 1);
+  const primitives = index.components
+    .filter((c) => !c.part && !placed.has(c.id))
+    .map((c) => ({ component: c, parts: partCounts.get(c.name) ?? 0 }));
+  return { layouts, primitives };
 }
 
 const createCatalogRuntime = () => ManagedRuntime.make(machine());
@@ -142,8 +205,8 @@ export function usePreviewHost(): PreviewInfo {
   return info;
 }
 
-export function useModelSim(moduleName: string | undefined) {
-  const [result, setResult] = useState<{ module: string; sim: SimResult } | undefined>();
+export function useModelSim(moduleName: string | undefined, active = true) {
+  const [result, setResult] = useState<{ module: string; sim: SimResult; stepCount: number } | undefined>();
   const [busyState, setBusyState] = useState<{ module: string; token: object } | undefined>();
   const reqRef = useRef(0);
   const busyRef = useRef(false);
@@ -152,25 +215,34 @@ export function useModelSim(moduleName: string | undefined) {
     const req = ++reqRef.current;
     busyRef.current = false;
     let cancelled = false;
-    if (!moduleName) return () => { cancelled = true; };
+    if (!moduleName || !active) return () => { cancelled = true; };
     postSim({ module: moduleName }).then(
-      (sim) => { if (!cancelled && reqRef.current === req) setResult({ module: moduleName, sim }); },
-      () => { if (!cancelled && reqRef.current === req) setResult({ module: moduleName, sim: { available: false, module: moduleName } }); },
+      (sim) => { if (!cancelled && reqRef.current === req) setResult({ module: moduleName, sim, stepCount: 0 }); },
+      (err: unknown) => {
+        if (!cancelled && reqRef.current === req) {
+          setResult({ module: moduleName, sim: { available: false, module: moduleName, error: err instanceof Error ? err.message : undefined }, stepCount: 0 });
+        }
+      },
     );
     return () => { cancelled = true; };
-  }, [moduleName]);
+  }, [moduleName, active]);
 
-  const sim = moduleName && result?.module === moduleName ? result.sim : undefined;
-  const busy = Boolean(moduleName && busyState?.module === moduleName);
+  const current = moduleName && active && result?.module === moduleName ? result : undefined;
+  const sim = current?.sim;
+  const stepCount = current?.stepCount ?? 0;
+  const loading = Boolean(moduleName && active && !current);
+  const busy = Boolean(moduleName && active && busyState?.module === moduleName);
 
-  const runSimRequest = async (body: { module: string; state?: unknown; event?: unknown; by?: unknown }) => {
+  const runSimRequest = async (body: { module: string; state?: unknown; event?: unknown; by?: unknown }, nextSteps: number) => {
     const req = ++reqRef.current;
     const token = {};
     busyRef.current = true;
     setBusyState({ module: body.module, token });
     try {
       const next = await postSim(body);
-      if (reqRef.current === req) setResult({ module: body.module, sim: next });
+      if (reqRef.current === req) setResult({ module: body.module, sim: next, stepCount: nextSteps });
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Simulation request failed");
     } finally {
       if (reqRef.current === req) busyRef.current = false;
       setBusyState((cur) => (cur?.token === token ? undefined : cur));
@@ -178,16 +250,16 @@ export function useModelSim(moduleName: string | undefined) {
   };
 
   const step = async (event: unknown, by?: unknown) => {
-    if (!moduleName || !sim?.available || busyRef.current) return;
-    await runSimRequest({ module: moduleName, state: sim.state, event, by });
+    if (!moduleName || !active || !sim?.available || busyRef.current) return;
+    await runSimRequest({ module: moduleName, state: sim.state, event, by }, stepCount + 1);
   };
 
   const reset = async () => {
-    if (!moduleName) return;
-    await runSimRequest({ module: moduleName });
+    if (!moduleName || !active) return;
+    await runSimRequest({ module: moduleName }, 0);
   };
 
-  return { sim, busy, step, reset };
+  return { sim, loading, busy, stepCount, step, reset };
 }
 
 export function dispatchPreviewAction(
@@ -198,10 +270,14 @@ export function dispatchPreviewAction(
   busy = false,
 ): string {
   const summary = `${prop}(${actionArgs.map((a) => JSON.stringify(a)).join(", ")})`;
-  if (!busy && prop === "onOnline" && typeof actionArgs[0] === "boolean" && sim?.available) {
-    const targetName = actionArgs[0] ? "goOnline" : "goOffline";
-    const ev = sim.enabledEvents?.find((e) => e.name === targetName && e.allowed);
-    if (ev) void step(ev.sampleEvent, ev.sender);
-  }
+  if (busy || !sim?.available || !sim.enabledEvents?.length) return summary;
+  const match = /^on([A-Z]\w*)$/.exec(prop);
+  if (!match) return summary;
+  const base = match[1][0].toLowerCase() + match[1].slice(1);
+  const candidates = typeof actionArgs[0] === "boolean"
+    ? [actionArgs[0] ? `go${match[1]}` : `goOff${match[1].replace(/^On/i, "")}`, base]
+    : [base];
+  const ev = sim.enabledEvents.find((e) => e.allowed && candidates.includes(e.name));
+  if (ev) void step(ev.sampleEvent, ev.sender);
   return summary;
 }

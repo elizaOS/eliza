@@ -28,6 +28,8 @@ const SECRET_HEADER_EXACT = new Set([
   "anthropic-api-key",
   "openai-api-key",
   "x-cartesia-api-key",
+  "x-helius-api-key",
+  "x-alchemy-token",
 ]);
 
 const SECRET_HEADER_FRAGMENT = /(?:secret|token|key|password|passwd|credential|auth|cookie|signature)/i;
@@ -83,26 +85,42 @@ interface SecretPattern {
 }
 
 const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
-  { name: "jwt", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
-  { name: "sk-key", regex: /\bsk[-_](?:live|test|proj|ant|svcacct)?[-_A-Za-z0-9]{8,}\b/g },
-  { name: "webhook-or-restricted-key", regex: /\b(?:whsec|rk_live|rk_test)_[A-Za-z0-9]{10,}\b/g },
-  { name: "github-token", regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b/g },
-  { name: "github-pat", regex: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
-  { name: "slack-token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
-  { name: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{20,}\b/g },
-  { name: "aws-access-key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { name: "jwt", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g },
+  { name: "sk-key", regex: /\bsk[-_](?:live|test|proj|ant|svcacct)?[-_A-Za-z0-9]{8,}(?![-_A-Za-z0-9])/g },
+  { name: "webhook-or-restricted-key", regex: /\b(?:whsec|rk_live|rk_test)_[A-Za-z0-9]{10,}(?![A-Za-z0-9])/g },
+  { name: "github-token", regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g },
+  { name: "github-pat", regex: /\bgithub_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_])/g },
+  { name: "slack-token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])/g },
+  { name: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])/g },
+  { name: "aws-access-key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])/g },
+  { name: "pypi-token", regex: /\bpypi-AgEI[A-Za-z0-9_-]{20,}\b/g },
+  { name: "crates-token", regex: /\bcio[A-Za-z0-9]{20,}\b/g },
+  { name: "npm-token", regex: /\bnpm_[A-Za-z0-9]{20,}\b/g },
+  {
+    name: "rpc-provider-url-key",
+    regex: /\b(?:https?|wss?):\/\/[a-z0-9.-]+\.(?:g\.alchemy\.com\/v2\/|infura\.io\/v3\/|helius-rpc\.com\/\?api-key=)[A-Za-z0-9_-]{12,}/gi,
+  },
   {
     name: "private-key-pem",
     regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   },
   { name: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi },
   { name: "basic-auth", regex: /\bBasic\s+[A-Za-z0-9+/=]{6,}/gi },
-  { name: "url-userinfo", regex: /\b(?:https?|wss?):\/\/[^\s/@"'`<>]+:[^\s/@"'`<>]+@[^\s"'`<>]+/gi },
+  {
+    name: "url-userinfo",
+    regex: /\b(?:https?|wss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|ftps?|sftp|ldaps?|smtps?):\/\/[^\s/@"'`<>]*:[^\s/@"'`<>]+@[^\s"'`<>]+/gi,
+  },
 ];
 
-const INLINE_ABSOLUTE_URL_RE = /\b(?:https?|wss?):\/\/[^\s"'`<>()]+/gi;
+const RPC_PATH_HOST_RE = /(?:\.g\.alchemy\.com|\.infura\.io)$/i;
+const RPC_PATH_KEY_RE = /^(\/v[23]\/)([A-Za-z0-9_-]{12,})(.*)$/;
+const EVM_PRIVATE_KEY_CONTEXT_RE = /(?:private|signer|deployer|mnemonic|seed|secret|key)/i;
+const EVM_PRIVATE_KEY_RE = /\b(?:0x)?[0-9a-fA-F]{64}\b/g;
+const SOLANA_KEYPAIR_CONTEXT_RE = /(?:keypair|secret|private)/i;
+
+const INLINE_ABSOLUTE_URL_RE = /\b(?:https?|wss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|ftps?|sftp|ldaps?|smtps?):\/\/[^\s"'`<>()]+/gi;
 const INLINE_SECRET_PARAM_RE =
-  /([?&#])(key|api_?key|apikey|token|access_?token|refresh_?token|id_?token|secret|client_?secret|sig|signature|password|passwd|auth|credential)=([^&#\s"'`<>]+)/gi;
+  /([?&#])(key|api[_-]?key|apikey|token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret|client[_-]?secret|sig|signature|password|passwd|auth|credential|x-amz-signature|x-amz-credential|x-amz-security-token|code)=([^&#\s"'`<>]+)/gi;
 
 const VALID_VOLATILE_KINDS = new Set<string>([
   "uuid",
@@ -302,13 +320,50 @@ function isUrlHeaderName(lowerKey: string): boolean {
   return lowerKey === "location" || lowerKey === "referer" || lowerKey === "referrer" || URL_LIKE_KEY.test(lowerKey);
 }
 
-/** Redact userinfo, secret query parameters, secret `#fragment` parameters, and inline secret patterns from absolute or relative URLs. */
-export function redactUrl(rawUrl: string): string {
+function isSolanaKeypairBytes(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 64 &&
+    value.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255)
+  );
+}
+
+function hasEvmKeyContext(currentKey?: string, inheritedSecretKey?: string): boolean {
+  return Boolean(
+    (currentKey && EVM_PRIVATE_KEY_CONTEXT_RE.test(currentKey)) ||
+    (inheritedSecretKey && EVM_PRIVATE_KEY_CONTEXT_RE.test(inheritedSecretKey)),
+  );
+}
+
+function hasSolanaKeypairContext(currentKey?: string, inheritedSecretKey?: string): boolean {
+  return Boolean(
+    (currentKey && SOLANA_KEYPAIR_CONTEXT_RE.test(currentKey)) ||
+    (inheritedSecretKey && SOLANA_KEYPAIR_CONTEXT_RE.test(inheritedSecretKey)),
+  );
+}
+
+function redactContextualEvmPrivateKeys(text: string): string {
+  EVM_PRIVATE_KEY_RE.lastIndex = 0;
+  return text.replace(EVM_PRIVATE_KEY_RE, REDACTED);
+}
+
+function containsEvmPrivateKey(text: string): boolean {
+  EVM_PRIVATE_KEY_RE.lastIndex = 0;
+  return EVM_PRIVATE_KEY_RE.test(text);
+}
+
+function redactInlineParamsAndPatterns(text: string): string {
+  INLINE_SECRET_PARAM_RE.lastIndex = 0;
+  const scrubbed = text.replace(INLINE_SECRET_PARAM_RE, (full, sep: string, param: string, val: string) =>
+    isRedactedToken(val) ? full : `${sep}${param}=${REDACTED}`,
+  );
+  return redactPatternMatches(scrubbed);
+}
+
+function redactParsedUrl(rawUrl: string): string | undefined {
   const isAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawUrl);
   const isRelative = !isAbsolute && (rawUrl.startsWith("/") || rawUrl.startsWith("?") || rawUrl.startsWith("#"));
-  if (!isAbsolute && !isRelative) {
-    return redactPatternMatches(rawUrl);
-  }
+  if (!isAbsolute && !isRelative) return undefined;
   try {
     const parsed = isAbsolute ? new URL(rawUrl) : new URL(rawUrl, RELATIVE_URL_SENTINEL_ORIGIN);
     if (parsed.username) parsed.username = REDACTED;
@@ -329,7 +384,11 @@ export function redactUrl(rawUrl: string): string {
       const frag = parsed.hash.slice(1);
       parsed.hash = `#${redactParamString(frag)}`;
     }
-    parsed.pathname = redactPatternMatches(parsed.pathname);
+    let pathname = redactPatternMatches(parsed.pathname);
+    if (isAbsolute && RPC_PATH_HOST_RE.test(parsed.hostname)) {
+      pathname = pathname.replace(RPC_PATH_KEY_RE, `$1${REDACTED}$3`);
+    }
+    parsed.pathname = pathname;
     const full = parsed.toString();
     if (!isAbsolute && full.startsWith(RELATIVE_URL_SENTINEL_ORIGIN)) {
       const stripped = full.slice(RELATIVE_URL_SENTINEL_ORIGIN.length);
@@ -340,23 +399,27 @@ export function redactUrl(rawUrl: string): string {
     }
     return full;
   } catch {
-    return redactPatternMatches(rawUrl);
+    return undefined;
   }
+}
+
+/** Redact userinfo, secret query parameters, secret `#fragment` parameters, and inline secret patterns from absolute or relative URLs. */
+export function redactUrl(rawUrl: string): string {
+  const parsed = redactParsedUrl(rawUrl);
+  if (parsed !== undefined) return parsed;
+  return redactStringSecrets(rawUrl);
 }
 
 /** Scrub any inline URLs (userinfo/query/fragment secrets), relative secret params, and known token/key patterns in an arbitrary string. */
 export function redactStringSecrets(text: string): string {
   if (!text || text === REDACTED) return text;
   if (isRelativeUrlString(text)) {
-    return redactUrl(text);
+    const parsed = redactParsedUrl(text);
+    if (parsed !== undefined) return redactInlineParamsAndPatterns(parsed);
   }
   INLINE_ABSOLUTE_URL_RE.lastIndex = 0;
-  let out = text.replace(INLINE_ABSOLUTE_URL_RE, (matchedUrl) => redactUrl(matchedUrl));
-  INLINE_SECRET_PARAM_RE.lastIndex = 0;
-  out = out.replace(INLINE_SECRET_PARAM_RE, (full, sep: string, param: string, val: string) =>
-    isRedactedToken(val) ? full : `${sep}${param}=${REDACTED}`,
-  );
-  return redactPatternMatches(out);
+  const out = text.replace(INLINE_ABSOLUTE_URL_RE, (matchedUrl) => redactParsedUrl(matchedUrl) ?? redactInlineParamsAndPatterns(matchedUrl));
+  return redactInlineParamsAndPatterns(out);
 }
 
 /** Redact sensitive HTTP headers (auth, cookies, API keys, signatures), URL headers (`location`), and inline secret tokens. */
@@ -419,46 +482,50 @@ function redactValueInner(
     if (inheritedSecretKey !== undefined) {
       return value.length === 0 ? "" : REDACTED;
     }
-    if (currentKey && URL_LIKE_KEY.test(currentKey)) {
-      return redactUrl(value);
-    }
-    return redactStringSecrets(value);
+    const scrubbed = currentKey && URL_LIKE_KEY.test(currentKey) ? redactUrl(value) : redactStringSecrets(value);
+    return hasEvmKeyContext(currentKey, inheritedSecretKey) ? redactContextualEvmPrivateKeys(scrubbed) : scrubbed;
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[Circular]";
   seen.add(value);
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactValueInner(item, seen, inheritedSecretKey, currentKey));
-  }
-
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    if (
-      inheritedSecretKey === undefined &&
-      key === "headers" &&
-      entry !== null &&
-      typeof entry === "object" &&
-      !Array.isArray(entry)
-    ) {
-      out[key] = redactHeadersObject(entry as Record<string, unknown>, seen);
-      continue;
-    }
-    const secretKey = isSecretKeyName(key) ? key : inheritedSecretKey;
-    if (secretKey !== undefined) {
-      if (typeof entry === "string") {
-        out[key] = entry.length === 0 ? "" : REDACTED;
-      } else if (entry !== null && typeof entry === "object") {
-        out[key] = redactValueInner(entry, seen, secretKey, key);
-      } else {
-        out[key] = entry;
+  try {
+    if (Array.isArray(value)) {
+      if (hasSolanaKeypairContext(currentKey, inheritedSecretKey) && isSolanaKeypairBytes(value)) {
+        return REDACTED;
       }
-    } else {
-      out[key] = redactValueInner(entry, seen, undefined, key);
+      return value.map((item) => redactValueInner(item, seen, inheritedSecretKey, currentKey));
     }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      if (
+        inheritedSecretKey === undefined &&
+        key === "headers" &&
+        entry !== null &&
+        typeof entry === "object" &&
+        !Array.isArray(entry)
+      ) {
+        out[key] = redactHeadersObject(entry as Record<string, unknown>, seen);
+        continue;
+      }
+      const secretKey = isSecretKeyName(key) ? key : inheritedSecretKey;
+      if (secretKey !== undefined) {
+        if (typeof entry === "string") {
+          out[key] = entry.length === 0 ? "" : REDACTED;
+        } else if (entry !== null && typeof entry === "object") {
+          out[key] = redactValueInner(entry, seen, secretKey, key);
+        } else {
+          out[key] = entry;
+        }
+      } else {
+        out[key] = redactValueInner(entry, seen, undefined, key);
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
 /** Deep-clone and strictly redact any secret keys, secret arrays/objects, URLs, headers, or secret token patterns in a JSON payload. */
@@ -475,10 +542,10 @@ function matchStringSecretPatterns(text: string): string[] {
   return reasons;
 }
 
-function scanUrlSecrets(rawUrl: string, currentPath: string, out: SecretMatch[]): void {
+function scanUrlSecrets(rawUrl: string, currentPath: string, out: SecretMatch[]): boolean {
   const isAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawUrl);
   const isRelative = !isAbsolute && (rawUrl.startsWith("/") || rawUrl.startsWith("?") || rawUrl.startsWith("#"));
-  if (!isAbsolute && !isRelative) return;
+  if (!isAbsolute && !isRelative) return false;
   try {
     const parsed = isAbsolute ? new URL(rawUrl) : new URL(rawUrl, RELATIVE_URL_SENTINEL_ORIGIN);
     if (
@@ -512,8 +579,27 @@ function scanUrlSecrets(rawUrl: string, currentPath: string, out: SecretMatch[])
         }
       }
     }
+    return true;
   } catch {
-    // Non-URL strings are scanned by value patterns
+    return false;
+  }
+}
+
+function scanInlineSecretParams(value: string, currentPath: string, out: SecretMatch[]): void {
+  const seenKeys = new Set(out.map((m) => `${m.path}\0${m.reason}`));
+  INLINE_SECRET_PARAM_RE.lastIndex = 0;
+  for (const m of value.matchAll(INLINE_SECRET_PARAM_RE)) {
+    const paramKey = m[2]!;
+    const paramVal = m[3]!;
+    if (!isRedactedToken(paramVal)) {
+      const matchPath = `${currentPath}?${paramKey}`;
+      const reason = `unredacted-secret-query:${paramKey}`;
+      const dedup = `${matchPath}\0${reason}`;
+      if (!seenKeys.has(dedup)) {
+        seenKeys.add(dedup);
+        out.push({ path: matchPath, reason });
+      }
+    }
   }
 }
 
@@ -529,14 +615,14 @@ function scanHeaderValue(headerName: string, headerVal: unknown, childPath: stri
     out.push({ path: childPath, reason: `unredacted-secret-header:${headerName}` });
     return;
   }
-  if (isUrlHeaderName(headerName)) {
-    scanUrlSecrets(headerVal, childPath, out);
-  } else {
+  const parsedWhole = isUrlHeaderName(headerName) && scanUrlSecrets(headerVal, childPath, out);
+  if (!parsedWhole) {
     INLINE_ABSOLUTE_URL_RE.lastIndex = 0;
     for (const m of headerVal.matchAll(INLINE_ABSOLUTE_URL_RE)) {
       scanUrlSecrets(m[0]!, childPath, out);
     }
   }
+  scanInlineSecretParams(headerVal, childPath, out);
   for (const reason of matchStringSecretPatterns(headerVal)) {
     out.push({ path: childPath, reason });
   }
@@ -556,29 +642,18 @@ function scanSecretsInner(
     for (const reason of patterns) {
       out.push({ path: currentPath, reason });
     }
-    if (currentKey && URL_LIKE_KEY.test(currentKey)) {
-      scanUrlSecrets(value, currentPath, out);
-    } else if (isRelativeUrlString(value)) {
-      scanUrlSecrets(value, currentPath, out);
-    } else {
+    const sawEvmPrivateKey = hasEvmKeyContext(currentKey, inheritedSecretKey) && containsEvmPrivateKey(value);
+    if (sawEvmPrivateKey) out.push({ path: currentPath, reason: "evm-private-key" });
+    const parsedWhole = (Boolean(currentKey && URL_LIKE_KEY.test(currentKey)) || isRelativeUrlString(value))
+      && scanUrlSecrets(value, currentPath, out);
+    if (!parsedWhole) {
       INLINE_ABSOLUTE_URL_RE.lastIndex = 0;
-      let sawUrl = false;
       for (const m of value.matchAll(INLINE_ABSOLUTE_URL_RE)) {
-        sawUrl = true;
         scanUrlSecrets(m[0]!, currentPath, out);
       }
-      if (!sawUrl) {
-        INLINE_SECRET_PARAM_RE.lastIndex = 0;
-        for (const m of value.matchAll(INLINE_SECRET_PARAM_RE)) {
-          const paramKey = m[2]!;
-          const paramVal = m[3]!;
-          if (!isRedactedToken(paramVal)) {
-            out.push({ path: `${currentPath}?${paramKey}`, reason: `unredacted-secret-query:${paramKey}` });
-          }
-        }
-      }
     }
-    if (patterns.length === 0 && inheritedSecretKey !== undefined) {
+    scanInlineSecretParams(value, currentPath, out);
+    if (patterns.length === 0 && !sawEvmPrivateKey && inheritedSecretKey !== undefined) {
       out.push({ path: currentPath, reason: `unredacted-secret-field:${inheritedSecretKey}` });
     }
     return;
@@ -586,27 +661,41 @@ function scanSecretsInner(
   if (value === null || typeof value !== "object") return;
   if (seen.has(value)) return;
   seen.add(value);
-
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      scanSecretsInner(value[i], `${currentPath}[${i}]`, out, seen, inheritedSecretKey, currentKey);
-    }
-    return;
-  }
-
-  if (isShapeNodeLike(value) || isResponseShapeLike(value)) return;
-
-  const rec = value as Record<string, unknown>;
-  for (const [key, entry] of Object.entries(rec)) {
-    const childPath = currentPath ? `${currentPath}.${key}` : key;
-    if (key === "headers" && entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
-      for (const [headerName, headerVal] of Object.entries(entry as Record<string, unknown>)) {
-        scanHeaderValue(headerName.toLowerCase(), headerVal, `${childPath}.${headerName}`, out);
+  try {
+    if (Array.isArray(value)) {
+      if (hasSolanaKeypairContext(currentKey, inheritedSecretKey) && isSolanaKeypairBytes(value)) {
+        out.push({ path: currentPath, reason: "solana-keypair-bytes" });
+        return;
       }
-      continue;
+      for (let i = 0; i < value.length; i += 1) {
+        scanSecretsInner(value[i], `${currentPath}[${i}]`, out, seen, inheritedSecretKey, currentKey);
+      }
+      return;
     }
-    const nextSecretKey = isSecretKeyName(key) ? key : inheritedSecretKey;
-    scanSecretsInner(entry, childPath, out, seen, nextSecretKey, key);
+
+    if (isShapeNodeLike(value)) return;
+    if (isResponseShapeLike(value)) {
+      const contentType = (value as Record<string, unknown>).contentType;
+      if (typeof contentType === "string") {
+        scanSecretsInner(contentType, `${currentPath}.contentType`, out, seen, inheritedSecretKey, "contentType");
+      }
+      return;
+    }
+
+    const rec = value as Record<string, unknown>;
+    for (const [key, entry] of Object.entries(rec)) {
+      const childPath = currentPath ? `${currentPath}.${key}` : key;
+      if (inheritedSecretKey === undefined && key === "headers" && entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+        for (const [headerName, headerVal] of Object.entries(entry as Record<string, unknown>)) {
+          scanHeaderValue(headerName.toLowerCase(), headerVal, `${childPath}.${headerName}`, out);
+        }
+        continue;
+      }
+      const nextSecretKey = isSecretKeyName(key) ? key : inheritedSecretKey;
+      scanSecretsInner(entry, childPath, out, seen, nextSecretKey, key);
+    }
+  } finally {
+    seen.delete(value);
   }
 }
 
