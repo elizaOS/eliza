@@ -2416,7 +2416,9 @@ it.effect('SecretSwapSession swaps escaped, nested and suffix-keyed credentials 
   const underscorePayload = JSON.stringify({ db_password: "my\"jsonDbPW\n99" })
   const underscoreSwapped = try swap(jsonUnderscore, underscorePayload)
   const flags = new SecretSwapSession()
-  const flagPayload = `${JSON.stringify({ use_cookie: "true", has_cookie: "1" })} strict.cookie = 'false'`
+  const flagPayload = `${JSON.stringify({ use_cookie: "true", has_cookie: "1", "strict.cookie": "false" })} ${JSON.stringify(JSON.stringify({ use_cookie: "true", has_cookie: "1" }))} strict.cookie = 'false' use_token = true has_password = false max_token = 100 USE_SECRET = 0`
+  const exactShort = new SecretSwapSession()
+  const exactShortSwapped = try swap(exactShort, `${JSON.stringify({ cookie: "true" })} password = "1234"`)
   const dottedKey = `${"a.".repeat(12_000)}x = "${"b".repeat(25_000)}"`
   const dottedRun = `${"a.".repeat(12_000)}= x`
   assert.deepStrictEqual({
@@ -2425,8 +2427,9 @@ it.effect('SecretSwapSession swaps escaped, nested and suffix-keyed credentials 
     underscoreRestored: try restore(jsonUnderscore, underscoreSwapped),
     underscoreReply: jsonUnderscore.redactRestoredSecretValues("my\"jsonDbPW\n99"),
     flagsKept: try swap(flags, flagPayload),
-    flagWordsKept: try swap(flags, "false 1 true"),
-    flagReply: flags.redactRestoredSecretValues("false 1 true"),
+    flagWordsKept: try swap(flags, "false 1 true 0 100"),
+    flagReply: flags.redactRestoredSecretValues("false 1 true 0 100"),
+    exactShortSwapped: !exactShortSwapped.includes("\"true\"") && !exactShortSwapped.includes("\"1234\""),
     dottedKey: (try swap(new SecretSwapSession(), dottedKey)) === dottedKey,
     dottedRun: (try swap(new SecretSwapSession(), dottedRun)) === dottedRun,
   }, {
@@ -2435,8 +2438,9 @@ it.effect('SecretSwapSession swaps escaped, nested and suffix-keyed credentials 
     underscoreRestored: underscorePayload,
     underscoreReply: REDACTED,
     flagsKept: flagPayload,
-    flagWordsKept: "false 1 true",
-    flagReply: "false 1 true",
+    flagWordsKept: "false 1 true 0 100",
+    flagReply: "false 1 true 0 100",
+    exactShortSwapped: true,
     dottedKey: true,
     dottedRun: true,
   })
