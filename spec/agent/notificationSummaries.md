@@ -10,11 +10,9 @@ same classifier before returning or storing it, enforces a local RAM floor,
 keeps conversations out of promotional bundles, and bounds the recent digest to
 50 clear entries.
 
-## Threat model
-
-Notifications carry sensitive credentials, financial alerts, private messages,
-and arbitrary text authored by untrusted remote senders. This spec defends
-against five threats:
+**Threat model.** Notifications carry sensitive credentials, financial alerts,
+private messages, and arbitrary text authored by untrusted remote senders. This
+spec defends against five threats:
 
 1. **Unconsented disclosure and cloud exfiltration.** Both
    `summarizationEnabled` and `cloudFallbackEnabled` default to `false`. Until
@@ -176,6 +174,12 @@ pure val noticeValues = Set(
 
 pure def lawDisabledAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
   screenSensitivity(false, optedOutPackages, notice) == SensitivityDisabled
+pure def lawInvalidPackageAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
+  not(notice.packageValid) implies screenSensitivity(true, optedOutPackages, notice) != SensitivityClear
+pure def lawUserLockedAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
+  not(notice.userUnlocked) implies screenSensitivity(true, optedOutPackages, notice) != SensitivityClear
+pure def lawSecretVisibilityAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
+  notice.visibility == VisibilitySecret implies screenSensitivity(true, optedOutPackages, notice) != SensitivityClear
 pure def lawOptedOutAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
   optedOutPackages.contains(notice.packageName) implies screenSensitivity(true, optedOutPackages, notice) != SensitivityClear
 pure def lawLockedPrivateAlwaysRedacts(optedOutPackages: Set[str], notice: NotificationSignal): bool =
@@ -244,9 +248,11 @@ pure def lawConversationsStayOther(bundleHint: BundleKind): bool =
 
 ### Summarizing records only clear summaries in a digest bounded to 50 entries
 
-A redacted notification never invokes a local or cloud model and never appends
-to the digest. A clear notification records its verified summary in the digest,
-dropping the oldest entry when the digest already holds 50 entries.
+Summarizing needs a non-empty notification id. A redacted notification never
+invokes a local or cloud model and never appends to the digest, and without
+cloud consent no notification invokes the cloud model. A clear notification
+records its verified summary in the digest, dropping the oldest entry when the
+digest already holds 50 entries.
 
 ```quint
 pure val idValues = Set("n1", "n2", "n3")
@@ -284,12 +290,7 @@ pure def summarize(
   val triedLocal = sensitivity == SensitivityClear and mayTryLocal(routerMode, localReady, freeRamMb)
   val localWon = triedLocal and localOutcome == ModelClear
   val triedCloud = sensitivity == SensitivityClear and not(localWon) and cloudEligible(s.cloudFallbackEnabled, routerMode, cloudReady)
-  val cloudWon = triedCloud and cloudOutcome == ModelClear
-  val backend =
-    if (sensitivity != SensitivityClear) BackendRedacted
-    else if (localWon) BackendLocal
-    else if (cloudWon) BackendCloud
-    else BackendFallback
+  val backend = selectBackend(sensitivity, s.cloudFallbackEnabled, routerMode, localReady, freeRamMb, cloudReady, localOutcome, cloudOutcome)
   val recorded: SummaryOutcome = {
     id: id,
     packageName: notice.packageName,
