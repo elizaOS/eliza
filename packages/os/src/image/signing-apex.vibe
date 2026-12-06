@@ -1,5 +1,5 @@
 // spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
-import { readAndroidArtifactEntryBuffers, readApkSignerDigest, type SignerOptions } from "./apk.vibe"
+import { apkSigningContentSha256, readAndroidArtifactEntryBuffers, readApkSignerDigest, type SignerOptions } from "./apk.vibe"
 import { captureCommand } from "./device.vibe"
 import { archiveEntry } from "./signing-archive.vibe"
 import { keyName, SigningRefused } from "./signing-keys.vibe"
@@ -10,7 +10,7 @@ export const presigned = new Set(["PRESIGNED", "EXTERNAL"])
 
 export type EmbeddedApk =
   | { readonly kind: "Presigned"; readonly sha256: string }
-  | { readonly kind: "Apk"; readonly source: string; readonly signer: string }
+  | { readonly kind: "Apk"; readonly source: string; readonly signer: string; readonly contentSha256: string }
 
 export effect function apkSource(name: string, declaration: string, keysDir?: string) {
   const path = try Path.Path
@@ -71,7 +71,7 @@ export effect function embeddedApks(zip: string, entry: string, rows: ReadonlyMa
           if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined && options.apkSourceCertificateSha256[source] !== signer) {
             throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} differs from its reviewed source certificate` })
           }
-          apks.set(relative, { kind: "Apk", source, signer })
+          apks.set(relative, { kind: "Apk", source, signer, contentSha256: try apkSigningContentSha256(file) })
         }
       }
     }
@@ -85,7 +85,7 @@ export effect function matchingEmbeddedApks(entry: string, before: ReadonlyMap<s
   for (const [member, input] of before) {
     const output = after.get(member)
     const matches = input.kind === "Presigned" ? output?.kind === "Presigned" && output.sha256 === input.sha256
-      : output?.kind === "Apk" && output.signer === certificates.get(keyMap[input.source] ?? "")
+      : output?.kind === "Apk" && output.contentSha256 === input.contentSha256 && output.signer === certificates.get(keyMap[input.source] ?? "")
     if (!matches) throw new SigningRefused({ reason: `Signed APEX ${entry} contains a changed or incorrectly signed APK at ${member}` })
   }
 }

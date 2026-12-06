@@ -452,6 +452,15 @@ it.live.skipIf(TOOLS.kind === "missing")("Verify the APK inside a compressed mod
   assert.deepStrictEqual([...input.keys()], [member])
   const keyMap = { [source]: "module" }
   try matchingEmbeddedApks(entry, input, input, keyMap, new Map([["module", cert.certificateSha256]]))
+  const changed = try Effect.try({ try: () => buildApk(tools, { directory: `${root}/changed`, manifest: '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.module"><application android:hasCode="false"/></manifest>',
+    signer: cert, name: "module", assets: { "new-content": "changed application data" } }), catch: failed("build the substituted APK") })
+  const changedPayload = try pack("changed.apex", { [member]: try files.readFile(changed.apk) })
+  const changedEntry = "SYSTEM/apex/module.apex"
+  const changedTarget = try pack("changed-target.zip", { [changedEntry]: try files.readFile(changedPayload.file) })
+  const substitute = try embeddedApks(changedTarget.file, changedEntry, rows, options)
+  const changedOutput = (matchingEmbeddedApks(entry, input, substitute, keyMap, new Map([["module", cert.certificateSha256]]))
+    |> map(%, () => "")) catch (error) => error.reason
+  assert.include(changedOutput, "changed or incorrectly signed APK")
   const wrongInput = (embeddedApks(target.file, entry, rows, { ...options, apkSourceCertificateSha256: { [source]: CERTIFICATE } })
     |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
   assert.include(wrongInput, "differs from its reviewed source certificate")
