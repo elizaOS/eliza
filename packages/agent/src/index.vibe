@@ -23,7 +23,7 @@ export {
   capabilityNamesOf, deviceOperationTypes, DeviceReceipt as DeviceReceiptSchema, mayRunDirectly, notDispatchedCode, operationOf, readOperation, readResult, receiptOutcome, validate,
   type CheckedOperation, type Classification, type DeviceOperation, type DeviceOperationType, type DeviceReceipt as DeviceOperationReceipt, type Evidence, type OperationResultOf, type ReceiptVerdict,
   capabilitiesHeader, negotiation,
-  chooseScreenControl, screenControlRun, type ControlChoice,
+  chooseScreenControl, literalScreenFill, screenControlRun, type ControlChoice,
   bindingHash, readLatestSender, type LatestSenderResult,
   latestSenderGuidance, latestSenderReply, latestSenderReplyFor,
 } from "./device-actions/operations.vibe"

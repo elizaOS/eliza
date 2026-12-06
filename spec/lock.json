@@ -1989,6 +1989,80 @@
         "c62af29ca99d"
       ]
     },
+    "spec/agent/deviceActions/direct.md": {
+      "@document": [
+        "e8a193eb32f3"
+      ],
+      "## Story: Let the agent show me things without asking each time": [
+        "78b6e35c3044"
+      ],
+      "Story: Let the agent show me things without asking each time / The device knows the newest message it ran something for directly, how many it ran, whether one opened a web page, whether one failed, and what it is carrying out": [
+        "e3b0c44298fc",
+        "fe572f2c30a3"
+      ],
+      "Story: Let the agent show me things without asking each time / A message runs at most four operations directly, at most one of them opening a web page, never after a newer message did, and none once one of its direct runs failed": [
+        "5e66e59dfddb",
+        "99d77b96cf4a",
+        "477c7f841429"
+      ],
+      "Story: Let the agent show me things without asking each time / A direct run that does not apply ends its message's direct runs: the rest of the message waits for review": [
+        "acafbe47c0e5",
+        "23ecefaebf8d",
+        "477c7f841429"
+      ],
+      "Story: Let the agent show me things without asking each time / A message never runs more than four operations directly, and a web page it opened was one of them": [
+        "e3b0c44298fc",
+        "9084941b71e0",
+        "477c7f841429"
+      ],
+      "Story: Let the agent show me things without asking each time / The count of direct runs starts again only with a newer message": [
+        "e3b0c44298fc",
+        "301c8aa9528a",
+        "477c7f841429"
+      ],
+      "Story: Let the agent show me things without asking each time / A message whose direct run failed runs nothing more directly": [
+        "e3b0c44298fc",
+        "a01141432100",
+        "536542effdc5"
+      ],
+      "Story: Let the agent show me things without asking each time / A second web page in one message needs review": [
+        "e3b0c44298fc",
+        "0967551ac35f",
+        "ceaffdee6bf9"
+      ],
+      "Story: Let the agent show me things without asking each time / An older message never runs anything directly once a newer one has": [
+        "e3b0c44298fc",
+        "f80234bf0642",
+        "ceaffdee6bf9"
+      ],
+      "Story: Let the agent show me things without asking each time / A message can use all four direct runs, open a web page, and end early": [
+        "e3b0c44298fc",
+        "253c6ea9eb15",
+        "477c7f841429"
+      ],
+      "## Story: One operation at a time": [
+        "6a9d8c669de7"
+      ],
+      "Story: One operation at a time / The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles": [
+        "e3b0c44298fc",
+        "51f776d1cd84",
+        "477c7f841429"
+      ],
+      "Story: One operation at a time / An operation starts only while none is being carried out, and the one carried out stops only when it settles": [
+        "e3b0c44298fc",
+        "d9219c71241a",
+        "477c7f841429"
+      ],
+      "Story: One operation at a time / An operation can wait while another is carried out": [
+        "e3b0c44298fc",
+        "49300d3c70eb",
+        "477c7f841429"
+      ],
+      "Story: One operation at a time / What the simulator tries": [
+        "e3b0c44298fc",
+        "b610dd212ce0"
+      ]
+    },
     "spec/core/sessions.md": {
       "@document": [
         "51176e271fdc"
@@ -2045,7 +2119,7 @@
     },
     "spec/agent/deviceActions/index.md": {
       "@document": [
-        "dba284dc1aeb"
+        "f9a1a42369a6"
       ],
       "## Story: Enroll my device and revoke it": [
         "6d72734c7ad6"
@@ -2178,7 +2252,7 @@
         "afdd78b11864"
       ],
       "Story: Approve a device operation on the screen that reviewed it / An effect needs review unless the current request may act directly": [
-        "f1d1546d96ca",
+        "64103f554a67",
         "96f708ce767c",
         "b5c5a20f3104"
       ],
@@ -2435,7 +2509,7 @@
         "2b35dc531eb1"
       ],
       "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
-        "eca90b5d0a64",
+        "1745ac61da62",
         "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
@@ -2444,14 +2518,14 @@
         "d4c42f15d223"
       ],
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
-        "7b01e5d1fe3b",
-        "9258792a7cae",
+        "3d05afd76583",
+        "acf874c004b5",
         "68ff25123e6a"
       ],
       "Story: Propose only operations the device can check / Only a read whose result answers the owner's request completes that request": [
         "31997858d434",
         "323484104247",
-        "fd804e90f3e1"
+        "e186e080c593"
       ],
       "## Story: Learn exactly what the device did": [
         "becbbe76c01b"
@@ -2479,7 +2553,7 @@
       "Story: Learn exactly what the device did / Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied": [
         "8b61f1b47627",
         "99982084b1c4",
-        "466980729671"
+        "4734628f6bca"
       ]
     },
     "spec/agent/deviceActions/replyDraft.md": {
@@ -2758,7 +2832,7 @@
     },
     "spec/agent/index.md": {
       "@document": [
-        "fff50b3e6922"
+        "9840c84237ab"
       ]
     },
     "spec/core/notifications/index.md": {
@@ -2837,6 +2911,53 @@
         "a72dbb8e6a5d",
         "91f991c88875",
         "ce9d79f36904"
+      ]
+    },
+    "spec/agent/notificationSummaries.md": {
+      "@document": [
+        "51c176a24f2b"
+      ],
+      "## Story: Summarize notifications without leaking secrets or exceeding consent": [
+        "449958f2ba88"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Summarization and cloud fallback start off until the owner enables them": [
+        "c259c8ebe696",
+        "83e1575fe928"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications": [
+        "587ed8847b1a",
+        "4c4086e8c452",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission": [
+        "e39386ce5a7e",
+        "27d6ec53774c",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Conversations stay out of promotional bundles": [
+        "cec67ceb832f",
+        "68863b11c8c9",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Summarizing records only clear summaries in a digest bounded to 50 entries": [
+        "691c09241108",
+        "c65a280ffe4a",
+        "c3459fa1f431"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Disabling summarization or opting out a package immediately purges matching digest entries": [
+        "a8abbed36cae",
+        "1e8bb7825903",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Clear notifications can be summarized locally, via consented cloud, or deterministically, while sensitive ones redact and opt-out purges the digest": [
+        "e3b0c44298fc",
+        "e4328033139c",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Each change to notification summaries has a route of its own that sends its step, and status and digest are read over two more": [
+        "e3b0c44298fc",
+        "55b59a3c675d",
+        "e5a159acca1d"
       ]
     },
     "spec/agent/plugins/bundle.md": {
@@ -8957,6 +9078,11 @@
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and refuses the device key": [
         "d4d75c926f55",
         "fb5a78712cfa",
+        "ba562e464c25"
+      ],
+      "Story: Admit a request only for a live credential of an active account / Asking whose a credential is admits it only while live, under its own kind's route class": [
+        "d40498a3d550",
+        "4a2b72829b2a",
         "ba562e464c25"
       ]
     },
@@ -17503,7 +17629,7 @@
       ],
       "Story: Stay safe with what a message carries / A review opened for opening also saves the same attachment, once, under the same rules": [
         "605c6e4eb648",
-        "23631914fc46",
+        "f459066091cc",
         "422fa6924001"
       ],
       "Story: Stay safe with what a message carries / An attachment use ends as its own answer says, or unknown": [
