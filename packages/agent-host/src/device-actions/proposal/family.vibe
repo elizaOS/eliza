@@ -106,7 +106,7 @@ export interface DeviceProposalFamily {
 
 function ownersScreen(operation: DeviceOperation | undefined): boolean {
   switch (operation?.type) {
-    case "phone_keypad": case "contact_create": case "calendar_create_local": case "calendar_edit_local": case "calendar_read_day": case "messages_read_recent": case "calls_read_recent": return true
+    case "phone_keypad": case "contact_create": case "calendar_create_local": case "calendar_edit_local": case "calendar_read_day": case "calendar_read_next": case "messages_read_recent": case "calls_read_recent": return true
     case "sms_compose": return opensConversation(operation)
     case "system_volume": case "system_appearance": case "system_text_size": return true
     case "photos_filter": case "photos_open": return true
