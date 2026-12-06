@@ -1,0 +1,78 @@
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "Learning real values precedes publishing collision-free mappings"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
+import { assert, describe, it } from "@effect/vitest"
+import { PseudonymSession } from "../src/index.vibe"
+
+describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries, acyclic spans, and pool exhaustion (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")', () => {
+  it("preserves non-ASCII Unicode words and substitutes/restores punctuation-edged phone values", () => {
+    const session = new PseudonymSession({ salt: "unicode-boundary-test" })
+    session.learnSpans("Meet Li and Ren today", [
+      { kind: "person", value: "Li", start: 5, end: 7 },
+      { kind: "person", value: "Ren", start: 12, end: 15 },
+      { kind: "phone", value: "+1 415-555-2671", start: 0, end: 15 },
+    ])
+
+    const prose = "Éli spoke with René while Li texted tel+1 415-555-2671"
+    const swapped = session.substituteText(prose)
+    assert.isTrue(swapped.includes("Éli"), `must not split Éli: ${swapped}`)
+    assert.isTrue(swapped.includes("René"), `must not split René: ${swapped}`)
+    assert.isFalse(swapped.includes(" Li "), `must swap standalone Li: ${swapped}`)
+    assert.isFalse(swapped.includes("+1 415-555-2671"), `must swap +1 phone after word char: ${swapped}`)
+
+    const restored = session.restoreText(swapped)
+    assert.strictEqual(restored, prose)
+  })
+
+  it("treats case variants as one canonical mapping on learn, substituteText, and restoreText", () => {
+    const session = new PseudonymSession({ salt: "case-fold-test" })
+    session.learnSpans("Contact Alice Chen", [
+      { kind: "person", value: "Alice Chen", start: 8, end: 18 },
+    ])
+    session.learnSpans("CC ALICE CHEN", [
+      { kind: "person", value: "ALICE CHEN", start: 3, end: 13 },
+    ])
+
+    assert.strictEqual(session.size, 1)
+    const surrogate = session.entries[0]?.surrogate ?? ""
+    assert.isNotEmpty(surrogate)
+
+    const swapped = session.substituteText("Ask alice chen and ALICE CHEN and Alice Chen")
+    assert.isFalse(swapped.toLowerCase().includes("alice chen"), `case variants leaked: ${swapped}`)
+
+    const restored = session.restoreText(`PATIENT: ${surrogate.toUpperCase()} (${surrogate.toLowerCase()})`)
+    assert.strictEqual(restored, "PATIENT: Alice Chen (Alice Chen)")
+  })
+
+  it("excludes span substrings from surrogate candidates even when sourceText is empty and keeps exhausted pools collision-free and format-valid", () => {
+    const session = new PseudonymSession({ salt: "acyclic-and-pool-test" })
+    const probe = new PseudonymSession({ salt: "acyclic-and-pool-test" })
+    probe.learnSpans("Bob", [{ kind: "person", value: "Bob", start: 0, end: 3 }])
+    const bobDefaultSurrogate = probe.entries[0]?.surrogate ?? "Priya Okafor"
+
+    session.learnSpans("", [
+      { kind: "person", value: `Dr. ${bobDefaultSurrogate}`, start: 0, end: 4 + bobDefaultSurrogate.length },
+    ])
+    session.learnSpans("", [
+      { kind: "person", value: "Bob", start: 0, end: 3 },
+    ])
+
+    const drEntry = session.entries.find((e) => e.value === `Dr. ${bobDefaultSurrogate}`)
+    assert.isDefined(drEntry)
+    assert.strictEqual(session.restoreText(drEntry?.surrogate ?? ""), `Dr. ${bobDefaultSurrogate}`)
+
+    const citySession = new PseudonymSession({ salt: "city-exhaustion-test" })
+    const citySpans = Array.from({ length: 28 }, (_, idx) => ({
+      kind: "location",
+      value: `RealCity${idx}`,
+      start: 0,
+      end: 10,
+    }))
+    citySession.learnSpans(citySpans.map((s) => s.value).join(", "), citySpans)
+    assert.strictEqual(citySession.size, 28)
+    const uniqueSurrogates = new Set(citySession.entries.map((e) => e.surrogate.toLowerCase()))
+    assert.strictEqual(uniqueSurrogates.size, 28)
+    for (const entry of citySession.entries) {
+      const roundTrip = citySession.restoreText(citySession.substituteText(`Visit ${entry.value} soon`))
+      assert.strictEqual(roundTrip, `Visit ${entry.value} soon`)
+    }
+  })
+})
