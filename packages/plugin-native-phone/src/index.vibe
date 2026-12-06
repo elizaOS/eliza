@@ -32,14 +32,22 @@ effect function requirePhoneAuthority(authority: PhoneAuthority, operation: Phon
   }
 }
 
+effect function authorizePhoneOperation(
+  device: PhoneClient,
+  options: PhoneAuthorityOptions,
+  operation: PhoneOperation,
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = phoneAuthorityFromStatus(status, options)
+  try requirePhoneAuthority(authority, operation)
+  return { status, authority }
+}
+
 export effect function readNativePhoneStatus(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
-  try requirePhoneAuthority(authority, "PhoneStatus")
-  return { status, authority }
+  return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
 export effect function openNativePhoneDialer(
@@ -47,9 +55,7 @@ export effect function openNativePhoneDialer(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
-  try requirePhoneAuthority(authority, "OpenPhoneDialer")
+  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
   return try tryPromise(() => device.dial(number))
 }
 
@@ -58,9 +64,7 @@ export effect function placeNativePhoneCall(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
-  try requirePhoneAuthority(authority, "PlaceNativeCall")
+  try authorizePhoneOperation(device, options, "PlaceNativeCall")
   return try tryPromise(() => device.placeCall(number))
 }
 
@@ -69,9 +73,7 @@ export effect function readNativeCallHistory(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
-  try requirePhoneAuthority(authority, "ReadCallHistory")
+  const { authority } = try authorizePhoneOperation(device, options, "ReadCallHistory")
   if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }

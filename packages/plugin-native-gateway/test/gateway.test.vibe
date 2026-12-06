@@ -1,5 +1,6 @@
 // spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"; spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions"
 import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
 import {
   GatewaySessionRefused,
   currentGatewayConnection,
@@ -7,15 +8,28 @@ import {
   gatewayMachine,
   listDiscoveredGateways,
   observeGatewayEvents,
-  openGatewaySession,
   openManagedGatewaySession,
   stopGatewayDiscovery,
+  type GatewayDiscoveryEvent,
   type GatewayEndpoint,
+  type GatewayErrorEvent,
   type GatewayEvent,
   type GatewayPlugin,
+  type GatewayStateEvent,
 } from "../src/index.vibe"
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface GatewayListenerMap {
+  gatewayEvent: GatewayEvent
+  stateChange: GatewayStateEvent
+  error: GatewayErrorEvent
+  discovery: GatewayDiscoveryEvent
+}
+
+type GatewaySubscription = {
+  [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
+}[keyof GatewayListenerMap]
 
 function makeFakeGatewayPort() {
   let activeUrl: string | null = null
@@ -30,6 +44,17 @@ function makeFakeGatewayPort() {
     port: 3000,
     tlsEnabled: false,
     isLocal: true,
+  }
+  async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "gatewayEvent") {
+      listener = args[1]
+    }
+    return {
+      remove: async () => {
+        listenerRemoved += 1
+        listener = undefined
+      },
+    }
   }
   const port: GatewayPlugin = {
     async startDiscovery() {
@@ -60,17 +85,7 @@ function makeFakeGatewayPort() {
     async getConnectionInfo() {
       return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }
     },
-    async addListener(name, fn) {
-      if (name === "gatewayEvent") {
-        listener = fn as (event: GatewayEvent) => void
-      }
-      return {
-        remove: async () => {
-          listenerRemoved += 1
-          listener = undefined
-        },
-      }
-    },
+    addListener,
     async removeAllListeners() {
       listener = undefined
     },
@@ -97,7 +112,7 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     try stopGatewayDiscovery(port)
     const beforeConnect = try currentGatewayConnection()
 
-    const blankRefused = openGatewaySession({ url: "   " }, port) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
+    const blankRefused = Effect.scoped(openManagedGatewaySession({ url: "   " }, port)) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
 
     let firstGeneration = 0
     let rpcOk = false

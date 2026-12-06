@@ -61,42 +61,48 @@ function makeSlot(): SafariSlot {
   return slot
 }
 
-const slots = new Map<string, SafariSlot>()
+const extensions = new Map<string, SafariSlot>()
 
-function slotOf(key: string): SafariSlot {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const created = makeSlot()
-  slots.set(key, created)
-  return created
+function extensionFor(key: string): SafariSlot {
+  const cached = extensions.get(key)
+  if (cached !== undefined) return cached
+  const next = makeSlot()
+  extensions.set(key, next)
+  return next
 }
 
-async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const slot = slotOf(key)
+async function clearExtensions() {
+  const handles = [...extensions.values()]
+  extensions.clear()
+  for (const handle of handles) await handle.runtime.dispose()
+}
+
+async function runSafariEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
+  const ext = extensionFor(key)
   try {
     switch (event.type) {
       case "proposeAction":
-        slot.allowedDomains = event.domainAllowed && event.targetDomain !== "" ? [event.targetDomain] : []
-        slot.blockedDomains = event.domainBlocked && event.targetDomain !== "" ? [event.targetDomain] : []
-        await slot.runtime.runPromise(proposeManagedSafariAction({
+        ext.allowedDomains = event.domainAllowed && event.targetDomain !== "" ? [event.targetDomain] : []
+        ext.blockedDomains = event.domainBlocked && event.targetDomain !== "" ? [event.targetDomain] : []
+        await ext.runtime.runPromise(proposeManagedSafariAction({
           id: event.actionId,
           kind: specKindToBridge[event.kind],
           targetDomain: event.targetDomain,
           reason: "Owner-reviewed Safari action",
           approvedByOwner: false,
-        }, slot.port))
+        }, ext.port))
         return "accepted"
       case "approveAction":
-        await slot.runtime.runPromise(approveManagedSafariAction(event.actionId))
+        await ext.runtime.runPromise(approveManagedSafariAction(event.actionId))
         return "accepted"
       case "executeAction":
-        await slot.runtime.runPromise(executeManagedSafariAction(event.actionId))
+        await ext.runtime.runPromise(executeManagedSafariAction(event.actionId))
         return "accepted"
       case "dismissAction":
-        await slot.runtime.runPromise(dismissManagedSafariAction(event.actionId))
+        await ext.runtime.runPromise(dismissManagedSafariAction(event.actionId))
         return "accepted"
       case "resetSlot":
-        await slot.runtime.runPromise(resetManagedSafariSlot())
+        await ext.runtime.runPromise(resetManagedSafariSlot())
         return "accepted"
       default: {
         const unreachable: never = event
@@ -109,28 +115,21 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
 }
 
 export const driver: Driver<SafariActionState> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
-  dispatch: (key, event) => dispatchEvent(key, event),
+  reset: clearExtensions,
+  dispatch: runSafariEvent,
   async receive(key, raw) {
-    const slot = slotOf(key)
+    const ext = extensionFor(key)
     try {
-      await slot.runtime.runPromise(receiveSafariActionEvent(raw))
+      await ext.runtime.runPromise(receiveSafariActionEvent(raw))
       return "accepted"
     } catch {
       return "refused"
     }
   },
   async observe(key) {
-    const slot = slotOf(key)
-    return await slot.runtime.runPromise(currentSafariActionState())
+    return extensionFor(key).runtime.runPromise(currentSafariActionState())
   },
-  async [Symbol.asyncDispose]() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
+  [Symbol.asyncDispose]: clearExtensions,
 }
 
 export const options: Options<SafariActionState> = { keys: ["a", "b"] }

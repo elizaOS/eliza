@@ -1,5 +1,5 @@
 // spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"
-import { ManagedRuntime } from "effect"
+import { Exit, ManagedRuntime } from "effect"
 import type { ActionJournalClient, ActionJournalEntry } from "@elizaos/os-bridges"
 import type { Driver, Options } from "../../gen/nativeActionJournal.conformance.ts"
 import type { Entry, Event } from "../../gen/nativeActionJournal.ts"
@@ -15,6 +15,10 @@ import {
 function makeFakeClient(): ActionJournalClient {
   const rows = new Map<string, ActionJournalEntry>()
   const keyOf = (scope: string, proposalId: string) => `${scope}\0${proposalId}`
+  const baseFor = (scope: string, proposalId: string) => {
+    const existing = rows.get(keyOf(scope, proposalId))
+    return existing ?? { scope, proposalId, operationId: "op", operationHash: "hash", record: {}, createdAt: 1 }
+  }
   return {
     reserve(input) {
       const k = keyOf(input.scope, input.proposalId)
@@ -33,16 +37,7 @@ function makeFakeClient(): ActionJournalClient {
       return Promise.resolve({ created: true, entry })
     },
     markApplying(input) {
-      const k = keyOf(input.scope, input.proposalId)
-      const existing = rows.get(k)
-      const base = existing ?? {
-        scope: input.scope,
-        proposalId: input.proposalId,
-        operationId: "op",
-        operationHash: "hash",
-        record: {},
-        createdAt: 1,
-      }
+      const base = baseFor(input.scope, input.proposalId)
       const next: ActionJournalEntry = {
         phase: "applying",
         scope: base.scope,
@@ -53,20 +48,11 @@ function makeFakeClient(): ActionJournalClient {
         createdAt: base.createdAt,
         attemptId: input.attemptId,
       }
-      rows.set(k, next)
+      rows.set(keyOf(input.scope, input.proposalId), next)
       return Promise.resolve(next)
     },
     finish(input) {
-      const k = keyOf(input.scope, input.proposalId)
-      const existing = rows.get(k)
-      const base = existing ?? {
-        scope: input.scope,
-        proposalId: input.proposalId,
-        operationId: "op",
-        operationHash: "hash",
-        record: {},
-        createdAt: 1,
-      }
+      const base = baseFor(input.scope, input.proposalId)
       const next: ActionJournalEntry = {
         phase: "terminal",
         scope: base.scope,
@@ -79,7 +65,7 @@ function makeFakeClient(): ActionJournalClient {
         summary: input.summary,
         ...(input.result === undefined ? {} : { result: input.result }),
       }
-      rows.set(k, next)
+      rows.set(keyOf(input.scope, input.proposalId), next)
       return Promise.resolve(next)
     },
     get(input) {
@@ -91,66 +77,45 @@ function makeFakeClient(): ActionJournalClient {
   }
 }
 
-function makeRuntime() {
+const journals = new Map<string, { readonly runtime: ReturnType<typeof createJournalRuntime>; readonly client: ActionJournalClient }>()
+
+function createJournalRuntime() {
   return ManagedRuntime.make(nativeActionJournalMachine())
 }
 
-const slots = new Map<string, { readonly runtime: ReturnType<typeof makeRuntime>; readonly client: ActionJournalClient }>()
-
-function slotOf(key: string) {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const created = { runtime: makeRuntime(), client: makeFakeClient() }
-  slots.set(key, created)
-  return created
+function journalFor(key: string) {
+  const hit = journals.get(key)
+  if (hit !== undefined) return hit
+  const fresh = { runtime: createJournalRuntime(), client: makeFakeClient() }
+  journals.set(key, fresh)
+  return fresh
 }
 
-async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const { runtime, client } = slotOf(key)
-  try {
-    switch (event.type) {
-      case "reserve":
-        await runtime.runPromise(reserveJournalEntry(event.held, client))
-        return "accepted"
-      case "markApplying":
-        await runtime.runPromise(markJournalEntryApplying(event.attemptId, client))
-        return "accepted"
-      case "finish":
-        await runtime.runPromise(finishJournalEntry(event.receipt, client))
-        return "accepted"
-      default: {
-        const unreachable: never = event
-        return unreachable
-      }
-    }
-  } catch {
-    return "refused"
+async function disposeJournals() {
+  await Promise.all([...journals.values()].map((item) => item.runtime.dispose()))
+  journals.clear()
+}
+
+async function runJournalEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
+  const { runtime, client } = journalFor(key)
+  if (event.type === "reserve") {
+    return Exit.isSuccess(await runtime.runPromiseExit(reserveJournalEntry(event.held, client))) ? "accepted" : "refused"
   }
+  if (event.type === "markApplying") {
+    return Exit.isSuccess(await runtime.runPromiseExit(markJournalEntryApplying(event.attemptId, client))) ? "accepted" : "refused"
+  }
+  return Exit.isSuccess(await runtime.runPromiseExit(finishJournalEntry(event.receipt, client))) ? "accepted" : "refused"
 }
 
 export const driver: Driver<Entry> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
-  dispatch: (key, event) => dispatchEvent(key, event),
+  reset: disposeJournals,
+  dispatch: runJournalEvent,
   async receive(key, raw) {
-    const { runtime } = slotOf(key)
-    try {
-      await runtime.runPromise(receiveJournalEvent(raw))
-      return "accepted"
-    } catch {
-      return "refused"
-    }
+    const outcome = await journalFor(key).runtime.runPromiseExit(receiveJournalEvent(raw))
+    return Exit.isSuccess(outcome) ? "accepted" : "refused"
   },
-  async observe(key) {
-    const { runtime } = slotOf(key)
-    return await runtime.runPromise(currentJournalEntry())
-  },
-  async [Symbol.asyncDispose]() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
+  observe: (key) => journalFor(key).runtime.runPromise(currentJournalEntry()),
+  [Symbol.asyncDispose]: disposeJournals,
 }
 
 export const options: Options<Entry> = { keys: ["a", "b"] }

@@ -1,6 +1,5 @@
 // spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
 import { assert, it } from "@effect/vitest"
-import type { ActionJournalPlugin } from "@elizaos/os-bridges"
 import {
   NativePhoneRefused,
   TELEPHONY_CALL_LOG_MAX,
@@ -14,17 +13,6 @@ import {
 } from "../src/index.vibe"
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
-
-const emptyJournal: ActionJournalPlugin = {
-  reserve: async () => ({ status: "reserved" }),
-  markApplying: async () => ({ status: "applying" }),
-  finish: async () => ({ status: "finished" }),
-  get: async () => ({ entry: null }),
-  list: async () => ({ entries: [] }),
-  pending: async () => ({ pending: [], deletedNoteOrigins: [] }),
-  undo: async () => ({ status: "not-kept" }),
-  dismiss: async () => ({ status: "dismissed" }),
-}
 
 function makePhoneStatus(options: {
   readonly voiceCapable?: boolean
@@ -95,7 +83,7 @@ function createFakePhoneBridge(status: TelephonyStatus) {
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: phoneClient(plugin, emptyJournal), calls }
+  return { client: phoneClient(plugin), calls }
 }
 
 it.effect('Authorized phone client reports status, hands off to dialer without placing a call, places a Telecom call, and reads bounded history (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call")', effect () => {

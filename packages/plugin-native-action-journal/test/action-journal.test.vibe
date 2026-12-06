@@ -20,6 +20,17 @@ function makeFakeJournalClient() {
   const rows = new Map<string, ActionJournalEntry>()
   const calls: string[] = []
   const keyOf = (scope: string, proposalId: string) => `${scope}:${proposalId}`
+  const baseRow = (scope: string, proposalId: string) => {
+    const existing = rows.get(keyOf(scope, proposalId))
+    return {
+      scope,
+      proposalId,
+      operationId: existing?.operationId ?? "op",
+      operationHash: existing?.operationHash ?? "hash",
+      record: existing?.record ?? {},
+      createdAt: existing?.createdAt ?? 1,
+    }
+  }
   const client: ActionJournalClient = {
     async reserve(input) {
       calls.push(`reserve:${input.scope}:${input.proposalId}`)
@@ -40,38 +51,24 @@ function makeFakeJournalClient() {
     },
     async markApplying(input) {
       calls.push(`markApplying:${input.attemptId}`)
-      const k = keyOf(input.scope, input.proposalId)
-      const base = rows.get(k)
       const next: ActionJournalEntry = {
         phase: "applying",
-        scope: input.scope,
-        proposalId: input.proposalId,
-        operationId: base?.operationId ?? "op",
-        operationHash: base?.operationHash ?? "hash",
-        record: base?.record ?? {},
-        createdAt: base?.createdAt ?? 1,
+        ...baseRow(input.scope, input.proposalId),
         attemptId: input.attemptId,
       }
-      rows.set(k, next)
+      rows.set(keyOf(input.scope, input.proposalId), next)
       return next
     },
     async finish(input) {
       calls.push(`finish:${input.status}`)
-      const k = keyOf(input.scope, input.proposalId)
-      const base = rows.get(k)
       const next: ActionJournalEntry = {
         phase: "terminal",
-        scope: input.scope,
-        proposalId: input.proposalId,
-        operationId: base?.operationId ?? "op",
-        operationHash: base?.operationHash ?? "hash",
-        record: base?.record ?? {},
-        createdAt: base?.createdAt ?? 1,
+        ...baseRow(input.scope, input.proposalId),
         status: input.status,
         summary: input.summary,
         ...(input.result === undefined ? {} : { result: input.result }),
       }
-      rows.set(k, next)
+      rows.set(keyOf(input.scope, input.proposalId), next)
       return next
     },
     async get(input) {

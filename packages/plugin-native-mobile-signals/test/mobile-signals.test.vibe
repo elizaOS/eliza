@@ -7,7 +7,6 @@ import {
   currentMobileMonitor,
   mobileSignalsMachine,
   observeMobileSignals,
-  readMobileObservation,
   readMobileSignalSnapshot,
   type MobileSignal,
   type MobileSignalsHealthSnapshot,
@@ -176,9 +175,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
 
       const healthSnap = try readMobileSignalSnapshot(() => grants, "HealthSignal", port)
       healthAllowedWhenUnlocked = healthSnap.source === "mobile_health"
-      const current = try currentMobileMonitor()
-      const legacy = try readMobileObservation(() => current, current.generation, () => grants, port)
-      deviceSnapshotOk = legacy.source === "mobile_device"
+      const deviceSnap = try readMobileSignalSnapshot(() => grants, "DeviceBattery", port)
+      deviceSnapshotOk = deviceSnap.source === "mobile_device"
     })
 
     const afterStop = try currentMobileMonitor()

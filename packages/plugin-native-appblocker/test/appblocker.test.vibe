@@ -13,13 +13,13 @@ import {
   type SelectAppsResult,
 } from "../src/index.vibe"
 
-const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const checkEqual = <A>(got: A, want: A) => Effect.try(() => assert.deepStrictEqual(got, want))
 
-function makeStatus(overrides: Partial<AppBlockerStatus> = {}): AppBlockerStatus {
+function buildAppBlockerStatus(patch: Partial<AppBlockerStatus> = {}): AppBlockerStatus {
   return {
-    status: "inactive",
     available: true,
     active: false,
+    status: "inactive",
     platform: "android",
     engine: "usage-stats-overlay",
     capabilities: {
@@ -38,7 +38,7 @@ function makeStatus(overrides: Partial<AppBlockerStatus> = {}): AppBlockerStatus
     canRequest: false,
     canOpenSettings: false,
     settingsTarget: null,
-    ...overrides,
+    ...patch,
   }
 }
 
@@ -97,7 +97,7 @@ function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { instal
 }
 
 it.effect('Android usage-overlay flow discovers installed apps, applies a timed block, reflects expiry in status, and unblocks early when allowed (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
-  const { port, calls } = createFakeAppBlocker(makeStatus())
+  const { port, calls } = createFakeAppBlocker(buildAppBlockerStatus())
 
   const listed = try getInstalledApps(port)
   const selected = try selectApps(port)
@@ -107,7 +107,7 @@ it.effect('Android usage-overlay flow discovers installed apps, applies a timed 
   const expiredStatus = try getStatus(port)
   const unblocked = try unblockApps(port)
 
-  try equal({
+  try checkEqual({
     installedNames: listed.apps.map((app) => app.packageName),
     selectedCount: selected.apps.length,
     appliedSuccess: applied.success,
@@ -131,7 +131,7 @@ it.effect('Android usage-overlay flow discovers installed apps, applies a timed 
 })
 
 it.effect('iOS Family Controls requires opaque picker tokens and refuses package names, missing grants, unavailable engines, or early unblock when disabled (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
-  const iosStatus = makeStatus({
+  const iosStatus = buildAppBlockerStatus({
     platform: "ios",
     engine: "family-controls",
     capabilities: {
@@ -157,13 +157,13 @@ it.effect('iOS Family Controls requires opaque picker tokens and refuses package
   const blocked = try applyAppBlock({ appTokens: ["tok_opaque_1"] }, port)
   const earlyUnblockRefused = unblockApps(port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
 
-  const unavailable = createFakeAppBlocker(makeStatus({ engine: "none", available: false, status: "unavailable" }))
+  const unavailable = createFakeAppBlocker(buildAppBlockerStatus({ engine: "none", available: false, status: "unavailable" }))
   const unavailableRefused = applyAppBlock({ packageNames: ["com.example.social"] }, unavailable.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
 
-  const denied = createFakeAppBlocker(makeStatus({ permissionStatus: "denied" }))
+  const denied = createFakeAppBlocker(buildAppBlockerStatus({ permissionStatus: "denied" }))
   const deniedRefused = selectApps(denied.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
 
-  try equal({
+  try checkEqual({
     iosInstalledRefused,
     wrongIdentityRefused,
     pickedToken: picked.apps[0]?.tokenData,
