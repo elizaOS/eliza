@@ -17,6 +17,7 @@
     "googleIdVersion": "1.1.1",
     "playServicesAuthVersion": "21.1.1",
     "androidxWebkitVersion": "1.17.1",
+    "androidxWorkVersion": "2.11.2",
     "junitVersion": "4.13.2",
     "androidxJunitVersion": "1.3.0",
     "androidxTestRunnerVersion": "1.7.0",
