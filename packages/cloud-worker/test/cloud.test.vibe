@@ -54,7 +54,7 @@ import { sentTexts } from "./support/fakes/google-gmail-changes.ts"
 import { errorOf, linkedGrant, mailOperationSetup, type MailCaller } from "./support/google-mail.vibe"
 import { sha256Hex } from "../src/shared/sealing.vibe"
 import { secrets } from "./support/profile.ts"
-import { leasedCaller, signedCaller } from "./support/caller.vibe"
+import { introspected, leasedCaller, signedCaller } from "./support/caller.vibe"
 import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
 import { ProviderSockets } from "../src/providers/speech.vibe"
@@ -949,6 +949,69 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
       renewedFromExpired: [200, 3, true, 200, 200, 200],
       revoked: [401, "authentication_required", "credential_revoked", 401, "authentication_required", "credential_revoked", 401, "authentication_required", "credential_revoked", 0]
     }))
+    const resident = try signedIn(cloud, "resident@example.com")
+    const kitchen = try device(cloud, resident.accessToken, "Kitchen tablet")
+    const kitchenLease = lease(kitchen.minted)
+    const ask = (token: string) => introspected(cloud, token)
+    const offeredLease = effect () => (try sql(cloud, "SELECT offered_access_digest FROM sessions s JOIN device_grants d ON d.key = s.grant_key WHERE d.credential_id = $1", [kitchen.credential.credentialId]))[0]?.offered_access_digest
+    const enrolled = (try sql(cloud, "SELECT d.key, a.organization_id FROM device_grants d JOIN accounts a ON a.key = d.user_id WHERE d.credential_id = $1", [kitchen.credential.credentialId]))[0]
+    const kitchenGrant = String(enrolled?.key)
+    const person = { account: resident.user.id, organization: String(enrolled?.organization_id) }
+    const asLease = { ...person, kind: "lease" as const, clientId: binding.clientId, grant: kitchenGrant }
+    const asKey = { ...asLease, kind: "deviceKey" as const }
+    const asSession = { ...person, kind: "session" as const, clientId: null, grant: null }
+    const unknownCredential = "AuthenticationRequired CredentialUnknown"
+    const revokedCredential = "AuthenticationRequired CredentialRevoked"
+    const firstPair = pairOf(try rotate(kitchenLease.refresh))
+    const everyKind = [try ask(resident.accessToken), try ask(kitchen.credential.secret), try ask(firstPair.access), try offeredLease()]
+    const nextPair = pairOf(try rotate(firstPair.refresh))
+    const wrongClass = [try ask(resident.refreshToken), try ask(nextPair.refresh), try ask(`eliza_lease_${"x".repeat(43)}`)]
+    const beforeCommit = [try ask(firstPair.access), try introspected(cloud, nextPair.access, effect { throw refused("RateLimited") }), try offeredLease()]
+    try cloud.inside(Effect.forEach(Array.from({ length: 120 }), () => admit({ subject: tokenDigest(nextPair.access), scope: "device-key", limit: 120, widthMs: minute })))
+    const fullBucket = (try mail(nextPair.access)).status
+    const counted = try sql(cloud, "SELECT * FROM rate_windows ORDER BY key", [])
+    const committedLease = [try ask(nextPair.access), try offeredLease()]
+    const uncounted = try sql(cloud, "SELECT * FROM rate_windows ORDER BY key", [])
+    const oldPair = [try ask(firstPair.access), (try mail(firstPair.access)).status]
+    try sql(cloud, "UPDATE device_grants SET client_id = 'com.example.other' WHERE key = $1", [kitchenGrant])
+    const otherClient = [try ask(nextPair.access), try ask(kitchen.credential.secret)]
+    try sql(cloud, "UPDATE device_grants SET client_id = $2 WHERE key = $1", [kitchenGrant, binding.clientId])
+    const heldPair = pairOf(try rotate(nextPair.refresh))
+    try sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [resident.user.id])
+    const inactive = [try ask(resident.accessToken), try ask(kitchen.credential.secret), try ask(nextPair.access), try ask(heldPair.access), try offeredLease()]
+    try sql(cloud, "UPDATE accounts SET status = 'active' WHERE key = $1", [resident.user.id])
+    const heldAt = try Clock.currentTimeMillis
+    try sync(() => clock.set(heldAt + heldPair.accessExpiresIn * 1000 + 1))
+    const expired = [try ask(nextPair.access), try ask(heldPair.access), try ask(kitchen.credential.secret)]
+    const spentRefresh = heldPair.refresh
+    const latePair = pairOf(try rotate(spentRefresh))
+    const lateLease = try ask(latePair.access)
+    const theft = [(try rotate(spentRefresh)).status, try ask(latePair.access), try ask(kitchen.credential.secret)]
+    const renewedSession = try signedIn(cloud, "resident@example.com")
+    const endedBy = effect (end: (secret: string) => unknown!StoreFailure) => {
+      const tablet = try device(cloud, renewedSession.accessToken, "Hall tablet")
+      const pair = pairOf(try rotate(lease(tablet.minted).refresh))
+      const before = try ask(pair.access)
+      try end(tablet.credential.secret)
+      return [typeof before === "string" ? before : before.kind, try ask(pair.access)]
+    }
+    const signedOut = try endedBy((secret) => cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(secret) }))
+    const sessionsMoved = [...try endedBy(() => sql(cloud, "UPDATE accounts SET sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [resident.user.id])), try ask(renewedSession.accessToken)]
+    try sql(cloud, "UPDATE accounts SET sessions_revoked_before = sessions_revoked_before - 1 WHERE key = $1", [resident.user.id])
+    const devicesMoved = try endedBy(() => sql(cloud, "UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [resident.user.id]))
+    try check(() => assert.deepStrictEqual(
+      { everyKind, wrongClass, beforeCommit, fullBucket, committedLease, uncounted, oldPair, otherClient, inactive, expired, lateLease, theft, signedOut, sessionsMoved, devicesMoved },
+      {
+        everyKind: [asSession, asKey, asLease, null], wrongClass: [unknownCredential, unknownCredential, unknownCredential],
+        beforeCommit: [asLease, "RateLimited NoReason", tokenDigest(nextPair.access)], fullBucket: 429,
+        committedLease: [asLease, null], uncounted: counted, oldPair: [unknownCredential, 401],
+        otherClient: [{ ...asLease, clientId: "com.example.other" }, { ...asKey, clientId: "com.example.other" }],
+        inactive: [revokedCredential, revokedCredential, revokedCredential, revokedCredential, tokenDigest(heldPair.access)],
+        expired: ["AuthenticationRequired CredentialExpired", "AuthenticationRequired CredentialExpired", asKey],
+        lateLease: asLease, theft: [401, revokedCredential, revokedCredential],
+        signedOut: ["lease", revokedCredential], sessionsMoved: ["lease", revokedCredential, revokedCredential], devicesMoved: ["lease", revokedCredential]
+      }
+    ))
     }
   }))
 })
