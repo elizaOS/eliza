@@ -61,7 +61,12 @@ export default {
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
-    "packages/plugin-workflows/src/index.vibe": ["duplicates"]
+    "packages/plugin-workflows/src/index.vibe": ["duplicates"],
+    "packages/plugin-form/src/index.vibe": ["duplicates"],
+    "packages/plugin-goals/src/index.vibe": ["duplicates"],
+    "packages/plugin-google-workspace/src/index.vibe": ["duplicates"],
+    "packages/plugin-health/src/index.vibe": ["duplicates"],
+    "packages/plugin-knowledge/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {

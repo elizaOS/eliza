@@ -463,7 +463,6 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/plugin-computeruse/src/index.vibe": 2,
           "packages/plugin-computeruse/src/providers.vibe": 1,
           "packages/plugin-computeruse/src/service.vibe": 2,
-          "packages/plugin-elizacloud/src/index.vibe": 1,
           "packages/plugin-files/src/index.vibe": 1,
           "packages/plugin-imessage/src/index.vibe": 1,
           "packages/plugin-inbox/src/agent/cloud.vibe": 1,
