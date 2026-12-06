@@ -28,14 +28,14 @@ const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = [
   "sessionkey",
   "webhook",
   "connectionstring",
+  "cookie",
+  "jwt",
+  "bearer",
 ]
 
 const SENSITIVE_KEY_EXACT: ReadonlySet<string> = new Set([
   "auth",
   "session",
-  "jwt",
-  "bearer",
-  "cookie",
   "dsn",
 ])
 
@@ -79,13 +79,6 @@ export function isSensitiveLogKey(key: string): boolean {
   if (/(?:^|[_\-. ])key$/i.test(key) || /[a-z]Key$/.test(key)) return true
 
   if (/(?:master|signing|ssh|encryption)key$/.test(normalized)) return true
-
-  if (
-    /(?:^|[_\-. ])(jwt|bearer|cookie)$/i.test(key)
-    || /[a-z](Jwt|Bearer|Cookie)$/.test(key)
-  ) {
-    return true
-  }
   return false
 }
 
@@ -105,8 +98,8 @@ const SINGLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^'\\\r\n]|\\.|${CONTRACTION
 const SINGLE_QUOTED_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^"'\s]|${CONTRACTION_APOSTROPHE_PATTERN}`
 const SINGLE_QUOTED_MULTILINE_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^'"\\]|${CONTRACTION_APOSTROPHE_PATTERN}`
 const MULTILINE_VALUE_CHAR_PATTERN = String.raw`[\r\n]|\\[\r\n\u2028\u2029]`
-const SENSITIVE_KEY_PATTERN = String.raw`(?:password|passwd|passphrase|mnemonic|seed|credential|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|session[_-]?key|private[_-]?key|client[_-]?secret|seed[_-]?phrase)`
-const SENSITIVE_KEY_TAIL_PATTERN = String.raw`(?:^|[^A-Za-z0-9_-])(?:--?(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]?\s*|(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]\s*)["']`
+const SENSITIVE_KEY_PATTERN = String.raw`(?:pass[_-]?word|passwd|pass[_-]?phrase|mnemonic|seed|credential|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|session[_-]?key|private[_-]?key|client[_-]?secret|seed[_-]?phrase|connection[_-]?string|webhook[_-]?url)`
+const SENSITIVE_KEY_TAIL_PATTERN = String.raw`(?:^|[^A-Za-z0-9_-])(?:--?_*(?:[a-z0-9]+[_-]+)*${SENSITIVE_KEY_PATTERN}_*\b\s*[=:]?\s*|_*(?:[a-z0-9]+[_-]+)*${SENSITIVE_KEY_PATTERN}_*\b\s*[=:]\s*)["']`
 const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|/<>#+\`\u2013\u2014]|$)`
 const QUOTED_VALUE_CLOSE_PATTERN = String.raw`(?:(?:${QUOTED_VALUE_END_PATTERN})|(?<!${SENSITIVE_KEY_TAIL_PATTERN})(?<!\s["']))`
 const SINGLE_QUOTED_VALUE_CLOSE_PATTERN = String.raw`${QUOTED_VALUE_CLOSE_PATTERN}(?!(?:[sdmt]|ll|re|ve)(?=[\s,.;:!?]))`
@@ -116,12 +109,17 @@ const MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\\]+)"${QUOT
 const QUOTED_JSON_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|"([^"]+)"${QUOTED_VALUE_CLOSE_PATTERN})`
 const QUOTED_MULTILINE_VALUE_PATTERN = String.raw`(?:${MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN}|"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN})`
 const QUOTED_OR_BARE_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"']+))`
+const QUOTED_CREDENTIAL_NON_BARE_KEY_LEAF_PATTERN = String.raw`(?:(?:api|access|auth|session|private|secret|master|signing|ssh|encryption|client|webhook|token|cookie|bearer|jwt|dsn|mnemonic|credential|pass[_.\-\s]?phrase|pass[_.\-\s]?word|passwd)[_.\-\s]?key|access[_.\-\s]?token|refresh[_.\-\s]?token|auth[_.\-\s]?token|bot[_.\-\s]?token|session[_.\-\s]?token|csrf[_.\-\s]?token|bearer[_.\-\s]?token|client[_.\-\s]?secret|webhook[_.\-\s]?secret|signing[_.\-\s]?secret|cookie[_.\-\s]?secret|seed[_.\-\s]?phrase|connection[_.\-\s]?string|webhook[_.\-\s]?url|pass[_.\-\s]?phrase|pass[_.\-\s]?word|passwd|mnemonic|credential|authorization|cookie|secret|token)`
+const QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD = String.raw`(?!(?:enter|type|input|provide|forgot|reset|show|hide|copy|paste|invalid|missing|please)\s)`
+const QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN = String.raw`(?:${QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD}[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*(?:[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*)?)?`
+const QUOTED_CREDENTIAL_KEY_BODY_PATTERN = String.raw`[_.\-]*(?:[A-Za-z0-9]+[_.\-]+)*(?:${QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN}[A-Za-z0-9]*${QUOTED_CREDENTIAL_NON_BARE_KEY_LEAF_PATTERN}|key)[_.\-]*`
+const ESCAPED_JSON_CREDENTIAL_PATTERN = String.raw`/(?<!\\)(\\{1,16})"${QUOTED_CREDENTIAL_KEY_BODY_PATTERN}\1"\s*[:=]\s*\1"((?:[^"\\]|\1\1\\\\|\1\1\\"|\1\\[^"\\])+)\1"/gi`
 
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
   String
-    .raw`/(?<![A-Za-z0-9_-])(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/gi`,
+    .raw`/(?<![A-Za-z0-9_-])_*(?:[a-z0-9]+[_-]+)*${SENSITIVE_KEY_PATTERN}_*\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/gi`,
   String
-    .raw`/\b(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL)|(?:api_key|access_token|refresh_token|auth_token|bot_token|session_key|private_key|client_secret|seed_phrase|connection_string|webhook_url))\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/g`,
+    .raw`/\b(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS[_-]?WORD|PASSWD|PASS[_-]?PHRASE|MNEMONIC|SEED|CREDENTIAL)|(?:api_key|access_token|refresh_token|auth_token|bot_token|session_key|private_key|client_secret|seed_phrase|connection_string|webhook_url))\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/g`,
 ]
 
 export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
@@ -129,7 +127,8 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String
     .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*${QUOTED_JSON_VALUE_PATTERN}`,
   String
-    .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*${QUOTED_MULTILINE_VALUE_PATTERN}`,
+    .raw`(?<!\\)(["'])${QUOTED_CREDENTIAL_KEY_BODY_PATTERN}\1\s*[:=]\s*${QUOTED_MULTILINE_VALUE_PATTERN}`,
+  ESCAPED_JSON_CREDENTIAL_PATTERN,
   String
     .raw`--(?:api[-_]?key|token|secret|password|passwd)(?:\s+|=)${QUOTED_OR_BARE_VALUE_PATTERN}`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*Bearer\s+([A-Za-z0-9._\-+=/~]+)`,
@@ -395,8 +394,7 @@ function redactObjectValue(
         ? redactWalkValue(value.cause, seen, depth + 1, shared)
         : SHARED_VALUE
     }
-    const target = clone as unknown as Record<string, unknown>
-    redactOwnPropertiesInto(value, target, seen, depth + 1, shared)
+    redactOwnPropertiesInto(value, clone, seen, depth + 1, shared)
     return clone
   }
 
@@ -458,7 +456,7 @@ function redactObjectValue(
 
 function redactOwnPropertiesInto(
   source: object,
-  target: Record<string, unknown>,
+  target: object,
   seen: WeakSet<object>,
   depth: number,
   shared: SharedReferenceBudget,

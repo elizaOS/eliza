@@ -1,8 +1,9 @@
 // spec/core/privacy.md, "Admission checks shutdown again after the asynchronous marker lookup"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacy.md, "Stop waits for lazy startup and active work before disposing the queue"; spec/core/privacyService.md, "Each marker lookup captures its own result before queue admission"; spec/core/privacyService.md, "Each processor attempt preserves its own marker and retry ownership"; spec/core/privacyService.md, "Stop captures lazy startup, flushes eligible work and finalizes its own promise"; spec/core/corpusPseudonyms.md, "Scrub items that assemble the pseudonym map do so one at a time, so every pseudonym they mint stays in the stored map"
 import { mapStagePermits } from "../../gen/core__corpusPseudonyms.effect.vibe"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { asLegacy, Foreign, foreign, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import {
   assembleContextPack,
   entityResolverFromStore,
@@ -69,7 +70,7 @@ function scrubState(runtime: () => IAgentRuntime): Scrub {
 }
 
 function messageOf(failure: unknown): string {
-  return errorText(thrownValue(failure))
+  return formatError(thrownValue(failure))
 }
 
 function initializeScrub(scrub: Scrub): void {
@@ -255,15 +256,16 @@ effect function assembleContextStage(runtime: IAgentRuntime, item: PiiScrubQueue
   return { key, map, pack }
 }
 
+const knowledgeGraphServiceKey = serviceContractKey(
+  "eliza_knowledge_graph",
+  (found): found is Service & { getEntityStore: () => PiiEntityResolverStore } =>
+    typeof found === "object" && found !== null && "getEntityStore" in found && typeof found.getEntityStore === "function",
+)
+
 function entityResolverFromRuntime(runtime: IAgentRuntime): PiiContextSources["resolveEntity"] {
-  const withServices = runtime as { getService?: (name: string) => unknown }
-  if (typeof withServices.getService !== "function") return undefined
-  const kg = withServices.getService("eliza_knowledge_graph") as
-    | (Service & { getEntityStore?: () => PiiEntityResolverStore })
-    | null
-  const getStore = kg?.getEntityStore
-  if (!kg || typeof getStore !== "function") return undefined
-  return entityResolverFromStore(getStore.call(kg))
+  const kg = serviceOf(runtime, knowledgeGraphServiceKey)
+  if (!kg) return undefined
+  return entityResolverFromStore(kg.getEntityStore())
 }
 
 effect function emitFailure(scrub: Scrub, item: PiiScrubQueueItem, error: Error) {

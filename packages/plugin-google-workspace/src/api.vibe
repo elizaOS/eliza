@@ -1,0 +1,338 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import {
+  chatDeliveryAllowed,
+  selectRecipient,
+  workspaceAllowed,
+  type AddressDecision,
+  type ChatBinding,
+  type ChatDelivery,
+  type GoogleScope,
+  type MailboxClaim,
+  type SecretGoogleChatKey,
+  type SecretGoogleToken,
+  type WorkspaceAccount,
+} from "../gen/googleWorkspace.effect.vibe"
+import { googleAuthorized, verifyGoogleChatSignature } from "./credentials.egress.vibe"
+import { DEFAULT_GOOGLE_API_ENDPOINTS, type GoogleApiEndpoints } from "./store.vibe"
+
+export error WorkspaceAccessRefused { accountId: string }
+export error GoogleWorkspaceFailure { source: string; status: number }
+export error RecipientRefused { decision: "NoAddress" | "AddressConflict" }
+export error ChatDeliveryRefused { reason: string }
+
+export interface WorkspaceCredential {
+  readonly account: WorkspaceAccount
+  readonly token: Redacted.Redacted<SecretGoogleToken>
+}
+
+export service WorkspaceCredentials {
+  account(ownerId: string, accountId: string): (WorkspaceCredential | undefined)!WorkspaceAccessRefused
+}
+
+export interface WorkspacePrincipal {
+  readonly ownerId: string
+  readonly accountId: string
+  readonly seenEpoch: number
+}
+
+export type WorkspaceQuery =
+  | { readonly kind: "gmail"; readonly query: string }
+  | { readonly kind: "calendar"; readonly calendarId: string; readonly updatedMin?: string }
+  | { readonly kind: "drive"; readonly query: string }
+  | { readonly kind: "meet"; readonly meetingCode: string }
+  | { readonly kind: "contacts"; readonly query: string }
+
+module node {
+  /** @throws {never} */
+  export function encodeBase64Url(text: string): string {
+    return Buffer.from(text, "utf8").toString("base64url")
+  }
+}
+import { encodeBase64Url } from node
+
+effect function verifyCredential(
+  principal: WorkspacePrincipal,
+  permissions: readonly GoogleScope[],
+): WorkspaceCredential!WorkspaceAccessRefused!WorkspaceCredentials {
+  const credentials = try WorkspaceCredentials
+  const credential = try credentials.account(principal.ownerId, principal.accountId)
+  if (credential === undefined || !workspaceAllowed(credential.account, {
+    callerId: principal.ownerId,
+    requestedAccount: principal.accountId,
+    seenEpoch: principal.seenEpoch,
+    permissions: [...permissions],
+  })) {
+    throw new WorkspaceAccessRefused({ accountId: principal.accountId })
+  }
+  return credential
+}
+
+effect function authorizedWorkspaceRequest(
+  principal: WorkspacePrincipal,
+  permissions: readonly GoogleScope[],
+  source: string,
+  build: (token: Redacted.Redacted<SecretGoogleToken>) => HttpClientRequest.HttpClientRequest,
+  expectText?: boolean,
+): unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure)!(WorkspaceCredentials | HttpClient.HttpClient) {
+  const before = try verifyCredential(principal, permissions)
+  const request = build(before.token)
+  const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
+    throw new GoogleWorkspaceFailure({ source, status: 0 })
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new GoogleWorkspaceFailure({ source, status: response.status })
+  }
+  const data = response.status === 204
+    ? { deleted: true }
+    : expectText === true
+      ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+      : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+  try verifyCredential(principal, permissions)
+  return data
+}
+
+function buildRfc2822Raw(to: string, subject: string, body: string): string {
+  const cleanTo = to.replace(/[\r\n]/gu, "")
+  const cleanSubject = subject.replace(/[\r\n]/gu, "")
+  return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
+}
+
+export function confirmedMailRecipient(
+  claim: MailboxClaim,
+  contactAddress: string,
+  exactAddresses: readonly string[],
+): AddressDecision {
+  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+}
+
+export effect function queryWorkspace(
+  principal: WorkspacePrincipal,
+  query: WorkspaceQuery,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const target = workspaceQueryTarget(query, endpoints)
+  return try authorizedWorkspaceRequest(principal, [target.scope], query.kind, (token) =>
+    googleAuthorized(HttpClientRequest.get(target.url, { urlParams: target.parameters }), token).pipe(HttpClientRequest.acceptJson),
+  )
+}
+
+export effect function gmailReadMessage(
+  principal: WorkspacePrincipal,
+  messageId: string,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}`
+  return try authorizedWorkspaceRequest(principal, ["GmailRead"], "gmail", (token) =>
+    googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
+  )
+}
+
+export interface GmailSendInput {
+  readonly claim: MailboxClaim
+  readonly contactAddress: string
+  readonly exactAddresses: readonly string[]
+  readonly subject: string
+  readonly body: string
+}
+
+effect function postConfirmedGmail(
+  principal: WorkspacePrincipal,
+  input: GmailSendInput,
+  path: string,
+  wrapRaw: (raw: string) => unknown,
+  endpoints: GoogleApiEndpoints,
+) {
+  const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
+  if (decision.tag !== "ChosenAddress") throw new RecipientRefused({ decision: decision.tag })
+  const raw = buildRfc2822Raw(decision.email, input.subject, input.body)
+  const url = `${endpoints.gmailBaseUrl}${path}`
+  return try authorizedWorkspaceRequest(principal, ["GmailWrite"], "gmail", (token) =>
+    googleAuthorized(HttpClientRequest.post(url), token).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyText(JSON.stringify(wrapRaw(raw)), "application/json"),
+    ),
+  )
+}
+
+export effect function gmailSendMessage(
+  principal: WorkspacePrincipal,
+  input: GmailSendInput,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  return try postConfirmedGmail(principal, input, "/gmail/v1/users/me/messages/send", (raw) => ({ raw }), endpoints)
+}
+
+export type GmailDraftInput = GmailSendInput
+
+export effect function gmailCreateDraft(
+  principal: WorkspacePrincipal,
+  input: GmailDraftInput,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  return try postConfirmedGmail(principal, input, "/gmail/v1/users/me/drafts", (raw) => ({ message: { raw } }), endpoints)
+}
+
+export interface CalendarEventCreateInput {
+  readonly summary: string
+  readonly description?: string
+  readonly startIso: string
+  readonly endIso: string
+}
+
+export effect function calendarCreateEvent(
+  principal: WorkspacePrincipal,
+  calendarId: string,
+  event: CalendarEventCreateInput,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
+  const payload = {
+    summary: event.summary,
+    ...(event.description === undefined ? {} : { description: event.description }),
+    start: { dateTime: event.startIso },
+    end: { dateTime: event.endIso },
+  }
+  return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
+    googleAuthorized(HttpClientRequest.post(url), token).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
+    ),
+  )
+}
+
+export effect function calendarUpdateEvent(
+  principal: WorkspacePrincipal,
+  calendarId: string,
+  eventId: string,
+  patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  const payload = {
+    ...(patch.summary === undefined ? {} : { summary: patch.summary }),
+    ...(patch.description === undefined ? {} : { description: patch.description }),
+    ...(patch.startIso === undefined ? {} : { start: { dateTime: patch.startIso } }),
+    ...(patch.endIso === undefined ? {} : { end: { dateTime: patch.endIso } }),
+  }
+  return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
+    googleAuthorized(HttpClientRequest.patch(url), token).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
+    ),
+  )
+}
+
+export effect function calendarDeleteEvent(
+  principal: WorkspacePrincipal,
+  calendarId: string,
+  eventId: string,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
+    googleAuthorized(HttpClientRequest.delete(url), token),
+  )
+}
+
+export effect function driveReadFile(
+  principal: WorkspacePrincipal,
+  fileId: string,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
+  return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
+    googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
+    true,
+  )
+}
+
+export interface DriveUploadInput {
+  readonly name: string
+  readonly mimeType: string
+  readonly content: string
+}
+
+export effect function driveUploadFile(
+  principal: WorkspacePrincipal,
+  file: DriveUploadInput,
+  endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
+) {
+  const boundary = "eliza_workspace_drive_boundary"
+  const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  const multipart = [
+    `--${boundary}`,
+    "Content-Type: application/json; charset=UTF-8",
+    "",
+    metadata,
+    `--${boundary}`,
+    `Content-Type: ${file.mimeType}`,
+    "",
+    file.content,
+    `--${boundary}--`,
+  ].join("\r\n")
+  const url = `${endpoints.driveUploadBaseUrl}/upload/drive/v3/files`
+  return try authorizedWorkspaceRequest(principal, ["DriveWrite"], "drive", (token) =>
+    googleAuthorized(HttpClientRequest.post(url, { urlParams: { uploadType: "multipart" } }), token).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyText(multipart, `multipart/related; boundary=${boundary}`),
+    ),
+  )
+}
+
+schema ChatWebhookBody {
+  readonly appId: string
+  readonly spaceId: string
+  readonly eventId: string
+  readonly text?: string
+  readonly sender?: string
+}
+
+export interface VerifiedChatEvent {
+  readonly delivery: ChatDelivery
+  readonly text: string
+  readonly sender: string
+}
+
+export effect function verifyGoogleChatWebhook(
+  binding: ChatBinding,
+  rawBody: string,
+  signatureHex: string,
+  chatKey: Redacted.Redacted<SecretGoogleChatKey>,
+): VerifiedChatEvent!ChatDeliveryRefused {
+  const verified = verifyGoogleChatSignature(rawBody, signatureHex, chatKey)
+  const parsed = Effect.try({
+    try: () => JSON.parse(rawBody) as unknown,
+    catch: () => new ChatDeliveryRefused({ reason: "Google Chat webhook body is not valid JSON." }),
+  })
+  const raw = try parsed
+  const body = Schema.decodeUnknownEffect(ChatWebhookBody)(raw) catch effect () => {
+    throw new ChatDeliveryRefused({ reason: "Google Chat webhook payload failed schema validation." })
+  }
+  const delivery: ChatDelivery = {
+    appId: body.appId,
+    spaceId: body.spaceId,
+    eventId: body.eventId,
+  }
+  if (!chatDeliveryAllowed(binding, delivery, verified)) {
+    throw new ChatDeliveryRefused({ reason: "Google Chat webhook delivery was not verified for an enabled installation and space." })
+  }
+  return {
+    delivery,
+    text: body.text ?? "",
+    sender: body.sender ?? "",
+  }
+}
+
+function workspaceQueryTarget(
+  query: WorkspaceQuery,
+  endpoints: GoogleApiEndpoints,
+): { readonly scope: GoogleScope; readonly url: string; readonly parameters: Record<string, string> } {
+  switch (query.kind) {
+    case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
+    case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
+    case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query } }
+    case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
+    case "contacts": return { scope: "ContactsRead", url: `${endpoints.peopleBaseUrl}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
+  }
+}

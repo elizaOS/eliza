@@ -30,6 +30,9 @@ export interface LoggerNodeHost {
   openPrivate(path: string): number | undefined
   closeDescriptor(fd: number): boolean
   writeDescriptor(fd: number, parts: readonly string[]): string | undefined
+  writeStderr?(message: string): void
+  reportError?(message: string): void
+  clearConsole?(): void
 }
 
 let activeLoggerNodeHost: LoggerNodeHost | undefined
@@ -39,6 +42,7 @@ export function registerLoggerNodeHost(host: LoggerNodeHost): void {
 }
 
 module node {
+  import { Console, Effect } from "effect"
   import type { LoggerNodeHost } from "./logger.vibe"
 
   export const defaultLoggerNodeHost: LoggerNodeHost = {
@@ -58,27 +62,38 @@ module node {
   }
 
   /** @throws {never} */
-  export function writeStderr(message: string): void {
+  export function writeStderrFrom(host: LoggerNodeHost, message: string): void {
+    if (typeof host.writeStderr === "function") {
+      host.writeStderr(message)
+      return
+    }
     const proc = (globalThis as { process?: { stderr?: { write?: (chunk: string) => void } } }).process
     if (typeof proc?.stderr?.write === "function") {
       proc.stderr.write(`${message}\n`)
     } else {
-      console.warn(message)
+      Effect.runSync(Console.warn(message))
     }
   }
 
   /** @throws {never} */
-  export function reportToConsole(message: string): void {
+  export function reportToConsoleFrom(host: LoggerNodeHost, message: string): void {
     try {
-      console.error(message)
+      if (typeof host.reportError === "function") {
+        host.reportError(message)
+      } else {
+        Effect.runSync(Console.error(message))
+      }
     } catch {
     }
   }
 
   /** @throws {never} */
-  export function clearConsole(): void {
-    const consoleClear = console.clear
-    if (typeof consoleClear === "function") consoleClear()
+  export function clearConsoleFrom(host: LoggerNodeHost): void {
+    if (typeof host.clearConsole === "function") {
+      host.clearConsole()
+    } else {
+      Effect.runSync(Console.clear)
+    }
   }
 
   /** @throws {never} */
@@ -117,7 +132,7 @@ module node {
   }
 }
 import {
-  clearConsole,
+  clearConsoleFrom,
   closeDescriptorFrom,
   defaultLoggerNodeHost,
   hostNameFrom,
@@ -125,13 +140,25 @@ import {
   openPrivateFrom,
   prepareSinkPathsFrom,
   processIdFrom,
-  reportToConsole,
+  reportToConsoleFrom,
   writeDescriptorFrom,
-  writeStderr,
+  writeStderrFrom,
 } from node
 
 function currentLoggerNodeHost(): LoggerNodeHost {
   return activeLoggerNodeHost ?? defaultLoggerNodeHost
+}
+
+function writeStderr(message: string): void {
+  writeStderrFrom(currentLoggerNodeHost(), message)
+}
+
+function reportToConsole(message: string): void {
+  reportToConsoleFrom(currentLoggerNodeHost(), message)
+}
+
+function clearConsole(): void {
+  clearConsoleFrom(currentLoggerNodeHost())
 }
 
 function processId(): number {

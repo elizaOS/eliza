@@ -1,0 +1,80 @@
+// spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { assert, describe, it } from "@effect/vitest"
+import { ConfigProvider, Effect, Layer } from "effect"
+import type { Event, Session } from "../gen/cloud__services__speechRelay.effect.vibe"
+import { openSocket, reapSessions, retire, sessionColumns, sessionEnding, sessionRows } from "../src/services/speech-session.vibe"
+import { loadRow, stepRow } from "../src/store/rows.vibe"
+import { driver } from "./drivers/cloud__services__speechRelay.ts"
+import { ledger, within } from "./support/ledger.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+
+const deployment = Layer.unwrap(Effect.map(parseProfile(testProfile("http://127.0.0.1:9")), (profile) =>
+  deploymentLayer(profile, "staging"),
+)).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(secrets))))
+
+function refusalCodeOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("refusal" in error)) return undefined
+  const refusal = error.refusal
+  return typeof refusal === "object" && refusal !== null && "code" in refusal && typeof refusal.code === "string"
+    ? refusal.code
+    : undefined
+}
+
+effect function sendEvent(key: string, event: Event) {
+  return try tryPromise(async () => await driver.dispatch(key, event))
+}
+
+describe('Speech session (spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts")', () => {
+  it.effect("walks the session machine through the driver", effect () => {
+    try tryPromise(async () => await driver.reset())
+    const exp = 60_000
+    const cred = 10 ** 13
+    const outcomes = [
+      try sendEvent("a", { type: "openSocket", now: 1 }),
+      try sendEvent("a", { type: "mint", tokenDigest: "d", expiresAt: exp, credentialExpiresAt: cred, now: 0, consentConsumed: true }),
+      try sendEvent("a", { type: "openSocket", now: 1 }),
+      try sendEvent("a", { type: "openSocket", now: 2 }),
+      try sendEvent("a", { type: "admitWindow", window: 1, expiresAt: exp, now: 3, funded: true, allowanceAvailable: true }),
+      try sendEvent("a", { type: "admitWindow", window: 2, expiresAt: 4 + 60_000, now: 4, funded: false, allowanceAvailable: true }),
+      try sendEvent("a", { type: "retire" }),
+      try sendEvent("a", { type: "close" }),
+      try sendEvent("a", { type: "settleWindow", window: 1 }),
+      try sendEvent("a", { type: "close" }),
+    ]
+    const observed = try tryPromise(async () => await driver.observe("a"))
+    assert.deepStrictEqual(outcomes, ["refused", "accepted", "accepted", "refused", "accepted", "refused", "accepted", "refused", "accepted", "accepted"])
+    assert.strictEqual(observed.phase, "Closed")
+  })
+
+  it.live("opens one socket, signals revoke and reaps an expired unopened session", effect () => {
+    const cloud = try Effect.try(() => ledger())
+    try ensuring(effect {
+      try tryPromise(() => cloud.reset(["org-x"]))
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u', '{}', 1, 'org-x', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('cred', '{\"epoch\":0}', 1, 'u', 'ad', 'rd', true, 10000000000000, 10000000000000, 0, 0)"))
+      for (const key of ["a", "b"]) {
+        try tryPromise(() => cloud.sql("INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, consumed_at, created_at) VALUES ($1, 'u', 'org-x', 'session', 'cred', 300000, 0, 0)", [`n-${key}`]))
+        const minted = try tryPromise(() => cloud.run(within((tx) => stepRow(tx, sessionRows, key, { type: "mint", tokenDigest: "d", expiresAt: 60_000, credentialExpiresAt: 10 ** 13, now: 0, consentConsumed: true }, (s: Session) => ({ ...sessionColumns(0)(s), consent_nonce: `n-${key}`, user_id: "u", organization_id: "org-x", credential_kind: "session", credential_ref: "cred", credential_expires_at: 10 ** 13, created_at: 0 })))))
+        assert.strictEqual(minted.kind, "done")
+      }
+      try Effect.try(() => cloud.at(10))
+      assert.strictEqual((try tryPromise(() => cloud.run(openSocket("a")))).kind, "done")
+      const second = try tryPromise(() => cloud.run(openSocket("a")))
+      assert.strictEqual(second.kind === "failed" ? refusalCodeOf(second.error) : undefined, "SessionClosed")
+      const waiting = try Effect.try(() => cloud.run(sessionEnding("a")))
+      try Effect.sleep(50)
+      const retired = try tryPromise(() => cloud.run(retire("a", "Revoked")))
+      assert.strictEqual(retired.kind === "done" ? retired.value.phase : undefined, "Closed")
+      const ended = try tryPromise(() => waiting)
+      assert.strictEqual(ended.kind === "done" ? ended.value : undefined, "SessionOver")
+      try Effect.try(() => cloud.at(60_001))
+      const reaped = try tryPromise(() => cloud.run(Effect.provide(reapSessions(), deployment)))
+      assert.strictEqual(reaped.kind === "done" ? reaped.value : undefined, 1)
+      const b = try tryPromise(() => cloud.run(within((tx) => loadRow(tx, sessionRows, "b", false))))
+      assert.strictEqual(b.kind === "done" ? b.value.state.phase : undefined, "Closed")
+      const rows = try tryPromise(() => cloud.sql("SELECT phase FROM speech_sessions ORDER BY key"))
+      assert.deepStrictEqual(rows.map((r) => r.phase), ["closed", "closed"])
+    }, Effect.ignore(Effect.tryPromise(() => cloud.dispose())))
+  })
+})

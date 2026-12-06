@@ -1,18 +1,10 @@
 // spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting"; spec/core/providers/race.md, "The first delivered race reaction fixes the shared outcome"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { Foreign, foreign } from "../edge.vibe"
 import type { ElizaError } from "../errors.vibe"
 import type { ProviderResult } from "../types/components.vibe"
 import { whenAborted } from "../utils/retry.vibe"
 import { TurnAbortedError } from "./turn-aborted-error.vibe"
-
-module node {
-  /** @throws {never} */
-  export function nextMicrotask(run: () => void): void {
-    queueMicrotask(run)
-  }
-}
-import { nextMicrotask } from node
 
 export type ProviderExecutionOutcome = "success" | "error" | "aborted"
 
@@ -110,7 +102,7 @@ export effect function runProviderExecution<T>(
   signal: AbortSignal,
 ): T!Foreign {
   const invoke = effect {
-    try callback<void>((resume) => nextMicrotask(() => resume(Effect.void)))
+    try Effect.yieldNow
     if (signal.aborted) throw abortedProviderExecution(signal.reason)
     return try foreign(() => run())
   }
@@ -140,7 +132,7 @@ export effect function throwIfProviderCompositionAborted(
     throw reason instanceof TurnAbortedError
       ? reason
       : new TurnAbortedError(
-        errorText(reason),
+        formatError(reason),
       )
   }
   if (runtimeStopped) {

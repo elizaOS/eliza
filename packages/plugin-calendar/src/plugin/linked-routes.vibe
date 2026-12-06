@@ -78,11 +78,13 @@ async function checkDestination(held: LinkedRouteContext, destination: LinkedCal
   }
 }
 
+error CorruptSyncSlot { slot: string }
+
 effect function storageOver(cache: CalendarCache) {
   const store = try cacheKeyValueStore(cache)
   effect function readSlot(slot: string) {
     const raw = try store.get(slot)
-    return raw === undefined ? null : try Effect.try({ try: (): unknown => JSON.parse(raw), catch: () => new Error(`The calendar sync slot ${slot} is not JSON`) })
+    return raw === undefined ? null : try Effect.try({ try: (): unknown => JSON.parse(raw), catch: () => new CorruptSyncSlot({ slot }) })
   }
   const storage: CalendarLinkStorage = {
     read: (slot) => runPromise(readSlot(slot)),

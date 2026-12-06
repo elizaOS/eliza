@@ -1,5 +1,5 @@
 // spec/core/atomicWriters.md, "The latest successful rename owns the whole final snapshot"; spec/core/temporaryNames.md, "Every allocated name carries a never-repeated process ordinal"; spec/core/serialisation.md, "Only the head callback executes and every settlement releases its successor"
-import { errorText } from "@elizaos/core"
+import { formatError } from "@elizaos/core"
 import * as EffectSemaphore from "effect/Semaphore"
 import { failingAs, foreign, Foreign, promised, thrown } from "@elizaos/core"
 import { logger } from "@elizaos/core"
@@ -118,7 +118,21 @@ function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedW
   }
 }
 
-let tmpSequenceCounter = 0n
+export interface TemporaryNameAllocator {
+  allocate(target: string, pid?: number, clock?: number): string
+}
+
+export function createTemporaryNameAllocator(): TemporaryNameAllocator {
+  let sequence = 0n
+  return {
+    allocate(target: string, pid = processId(), clock = Date.now()): string {
+      sequence += 1n
+      return `${target}.tmp-${pid}-${clock}-${sequence}`
+    },
+  }
+}
+
+const defaultTemporaryNameAllocator = createTemporaryNameAllocator()
 
 interface WriteTail {
   readonly lock: EffectSemaphore.Semaphore
@@ -128,8 +142,7 @@ interface WriteTail {
 const asyncWriteTails = new Map<string, WriteTail>()
 
 function tmpPathFor(filePath: string): string {
-  tmpSequenceCounter += 1n
-  return `${filePath}.tmp-${processId()}-${Date.now()}-${tmpSequenceCounter}`
+  return defaultTemporaryNameAllocator.allocate(filePath)
 }
 
 effect function serialize(value: unknown, opts: NormalizedWriteOptions) {
@@ -148,7 +161,7 @@ effect function assertFilePath(filePath: string) {
 }
 
 function warnTemporaryLeft(file: string, error: unknown): void {
-  logger.warn({ file, error: errorText(error) }, "[AtomicJson] Failed to remove temporary file")
+  logger.warn({ file, error: formatError(error) }, "[AtomicJson] Failed to remove temporary file")
 }
 
 effect function serializeAsyncWrite<A, E, R>(filePath: string, write: A!E!R): A!E!R {

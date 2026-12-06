@@ -419,6 +419,20 @@ interface MemoryMetadataBase {
   share?: ArtifactShareMetadata
 }
 
+export interface MessageContentSegmentMemoryMetadata {
+  type: "message-content-segment"
+  messageId: UUID
+  sourceKind: "message-text" | "attachment-text"
+  attachmentIdHash?: string
+  sourceRevision: string
+  segmentVersion: 1
+  ordinal: number
+  byteStart: number
+  byteEnd: number
+  segmentSha256: string
+  timestamp: number
+}
+
 export type MemoryMetadata =
   & (
     | DocumentMetadata
@@ -426,6 +440,7 @@ export type MemoryMetadata =
     | MessageMetadata
     | DescriptionMetadata
     | CustomMetadata
+    | MessageContentSegmentMemoryMetadata
   )
   & MemoryMetadataBase
 

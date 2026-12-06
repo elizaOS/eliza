@@ -1,8 +1,9 @@
 // spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
-import { defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
-import { Machine, Rejected, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance } from "../gen/assistant__todos.effect.vibe"
-import { Facts, onAgent, parametersOf, readRecord, requestOf, writeRecord } from "./host.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, unchangedReceipt } from "./replies.vibe"
+import { defineAction, defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
+import { Machine, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance, ownerTodosAction as ownerTodosActionInstance } from "../gen/assistant__todos.effect.vibe"
+import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { Facts, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
 
 const listKey = "todos"
@@ -80,6 +81,9 @@ export effect function changeTodos(input: unknown, message: Memory) {
     }
     const selector = request.op === "create" ? request.content.trim() : request.op === "clear" ? "" : named[0] ?? reference ?? ""
     const content = todoId === 0 ? selector : matching(before, selector, todoId)[0]?.content ?? selector
+    if ((request.op === "create" || request.op === "rename") && request.content.trim() === "") {
+      return { success: false, text: "What should the to-do say?", data: { outcome: "TODO_CONTENT_MISSING" } } satisfies ActionResult
+    }
     const key = keyOf(selector)
     const facts = { operation: `todo.${request.op}`, kind: request.op === "clear" ? "todo-list" : "todo", id: request.op === "clear" ? listKey : selector, key, at }
     const target = `${facts.kind}:${facts.id}`
@@ -92,8 +96,8 @@ export effect function changeTodos(input: unknown, message: Memory) {
       : request.op === "clear" ? (awaitsClearConfirmation(before) ? { type: "confirmClear", key, affirmed } : { type: "previewClear", key })
       : { type: "setTodoStatus", key, content: selector, todoId, status: statusOf[request.op], at }
     const replay = before.mutations.some((mutation) => mutation.key === key)
-    const after = list.send(event) catch (refused) => refused
-    if (after instanceof Rejected) {
+    const after = list.send(event) catch () => undefined
+    if (after === undefined) {
       const receipt = failedReceipt(facts, "TODO_IDEMPOTENCY_CONFLICT", "rejected")
       return attributed([{ actionName: todoActionName, success: false, receipts: [receipt] }], target, { done: "", notDone: "That request was already used for a different change, so nothing was changed.", unproven: "" })
     }
@@ -147,21 +151,47 @@ export effect function changeTodos(input: unknown, message: Memory) {
   }
 }
 
-export const todosAction: Action = {
-  name: todoActionName,
+const maybeTodoText = (value: MaybeText) => value.tag === "SomeText" ? value.given : undefined
+
+const settledTodos = (result: ActionResult) => settledActionResult(result, "The to-do list could not be changed.")
+
+const runTodoOp = (runtime: Parameters<typeof onAgent>[0], message: Memory, input: Record<string, unknown>) =>
+  onAgent(runtime, Effect.catch(changeTodos(input, message), (failed) => Effect.succeed({ success: false, text: "The to-do list could not be changed.", ...forTheOwner("Your to-do list couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+
+export const todosAction: Action = defineAction(ownerTodosActionInstance, {
   description: "Owner's to-do list. Match one item by text, keeping symbols such as C++ and C#, or by t-N ref. Clear asks first.",
   similes: ["TODOS", "CREATE_TODO", "ADD_TODO", "COMPLETE_TODO", "FINISH_TODO", "CANCEL_TODO", "RENAME_TODO", "UPDATE_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
-  parameters: [
-    { name: "op", required: true, description: "Op.", schema: { type: "string", enum: ["create", "start", "complete", "cancel", "reopen", "rename", "delete", "list", "clear"] } },
-    { name: "content", required: false, description: "create/rename text.", schema: { type: "string" } },
-    { name: "target", required: false, description: "Item text or t-N ref.", schema: { type: "string" } },
-  ],
+  describe: { action: "Op.", content: "create/rename text.", target: "Item text or t-N ref." },
+  aliases: { list: "ListTodos" },
   tags: ["domain:todos", "capability:write", "effect:receipt-required"],
-  roleGate: { minRole: "OWNER" },
-  validate: async () => true,
-  handler: async (runtime, message, _state, options) => {
-    return onAgent(runtime, Effect.catch(changeTodos(parametersOf(options), message), (failed) => Effect.succeed({ success: false, text: "The to-do list could not be changed.", ...forTheOwner("Your to-do list couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+  handle: {
+    Create: async ({ content }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "create", ...(maybeTodoText(content) === undefined ? {} : { content: maybeTodoText(content) }) })),
+    Start: async ({ target }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "start", ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }) })),
+    Complete: async ({ target }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "complete", ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }) })),
+    Cancel: async ({ target }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "cancel", ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }) })),
+    Reopen: async ({ target }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "reopen", ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }) })),
+    Rename: async ({ target, content }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, {
+      op: "rename",
+      ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }),
+      ...(maybeTodoText(content) === undefined ? {} : { content: maybeTodoText(content) }),
+    })),
+    Delete: async ({ target }, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "delete", ...(maybeTodoText(target) === undefined ? {} : { target: maybeTodoText(target) }) })),
+    ListTodos: async (_input, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "list" })),
+    Clear: async (_input, { runtime, message }) => settledTodos(await runTodoOp(runtime, message, { op: "clear" })),
   },
+})
+
+export effect function todosStep(event: Event) {
+  provide stored(listKey) {
+    const machine = try Machine
+    return machine.send(event) catch () => undefined
+  }
+}
+
+export effect function todosState() {
+  provide stored(listKey) {
+    return try (try Machine).get()
+  }
 }
 
 export const currentTodosProvider = defineProvider(currentTodosProviderInstance, {

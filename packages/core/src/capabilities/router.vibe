@@ -1,6 +1,7 @@
 // spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"; spec/core/capabilityRouting.md, "A request runs on at most one runner, chosen once"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { foreign, runDetached } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import type { JsonObject, JsonValue } from "../types/primitives.vibe"
 import { normalizeWorkspaceDeltaReceipt, type WorkspaceDeltaReceipt } from "../types/workspace-delta.vibe"
 import {
@@ -396,7 +397,7 @@ effect function request(
     if (error instanceof CapabilityError) throw error
     throw new CapabilityError({
       code: "CAPABILITY_REQUEST_FAILED",
-      message: errorText(error),
+      message: formatError(error),
       capability,
       method,
     })
@@ -521,7 +522,7 @@ effect function workspaceDeltaReceiptOf(
     const error = Cause.squash(cause)
     return Effect.fail(decodeError(
       "pty.command.run",
-      `workspaceDeltaReceipt is invalid: ${errorText(error)}`,
+      `workspaceDeltaReceipt is invalid: ${formatError(error)}`,
     ))
   })
   if (
@@ -814,11 +815,12 @@ export type CapabilityRuntimeLike = {
   getService(service: string): unknown
 }
 
+const capabilityRouterServiceKey = serviceContractKey(CAPABILITY_ROUTER_SERVICE_TYPE, isElizaCapabilityRouter)
+
 export function getCapabilityRouter(
   runtime: CapabilityRuntimeLike,
 ): ElizaCapabilityRouter | null {
-  const service = runtime.getService(CAPABILITY_ROUTER_SERVICE_TYPE)
-  return isElizaCapabilityRouter(service) ? service : null
+  return serviceOf(runtime, capabilityRouterServiceKey)
 }
 
 function isElizaCapabilityRouter(

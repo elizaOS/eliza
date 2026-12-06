@@ -1,10 +1,11 @@
 // spec/core/connectorStorage.md, "Story: Retain full account and flow values under exact identities"; spec/core/connectorStorage.md, "Story: Connector account lifecycle"; spec/core/accountValues.md, "Story: Patch account policy without changing its durable identity"; spec/core/connectorHandoff.md, "Story: Transfer complete fallback state before invoking the next backend"; spec/core/connectorHandoff.md, "Backend replacement preserves facade identity and memoizes each current adapter"; spec/core/connectorQueues.md, "Story: Preserve callback and migration order after rejection"; spec/core/oauth/bridge.md, "Story: Preserve one-time flow ownership across durable and process state"; spec/core/oauth/verifiers.md, "Story: Use a one-time verifier only with its originating flow"; spec/core/oauth/index.md, "Story: Start authorization only after preserving its original state"; spec/core/oauth/index.md, "Story: Complete one authorization without reusing a consumed state"; spec/core/connectorManagers.md, "Story: Resolve account providers through the correct manager"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { randomUuid } from "../utils/uuid.vibe"
 import { absentText, normalizedAccountRole } from "../../gen/core__accountValues.effect.vibe"
 import { compareMemoryIds, DatabaseAdapter } from "../database.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, promised, runDetached, runDetachedSync, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import type { Action, ActionParameters } from "../types/components.vibe"
 import type {
@@ -1244,9 +1245,9 @@ effect function resolveBackend(state: ConnectorAccountManagerState) {
     return state.explicitStorage
   }
   const runtime = state.runtime
-  if (runtime && typeof runtime.getService === "function") {
-    const service = try foreignSync(() => runtime.getService(CONNECTOR_ACCOUNT_STORAGE_SERVICE_TYPE))
-    if (isConnectorAccountStorage(service)) {
+  if (runtime) {
+    const service = try foreignSync(() => serviceOf(runtime, connectorAccountStorageServiceKey))
+    if (service !== null) {
       return service
     }
     const adapter = (runtime as { adapter?: unknown }).adapter
@@ -1611,7 +1612,7 @@ export effect function startManagedOAuth(
   }
   const result = foreign(() => start.call(registered, request, state.manager)) catch effect (failure) => {
     const cause = thrownValue(failure)
-    markFlowFailed(state, providerId, flow.id, errorText(cause)) catch effect (persistenceError) => {
+    markFlowFailed(state, providerId, flow.id, formatError(cause)) catch effect (persistenceError) => {
       throw new Foreign({
         cause: new AggregateError(
           [cause, thrownValue(persistenceError)],
@@ -2106,22 +2107,30 @@ module edge {
 import { CONNECTOR_ACCOUNT_SERVICE_TYPE, ConnectorAccountManager, normalizeProvider } from edge
 export { CONNECTOR_ACCOUNT_SERVICE_TYPE, ConnectorAccountManager }
 
+const connectorAccountStorageServiceKey = serviceContractKey(
+  CONNECTOR_ACCOUNT_STORAGE_SERVICE_TYPE,
+  isConnectorAccountStorage,
+)
+
+const connectorAccountServiceKey = serviceContractKey(
+  CONNECTOR_ACCOUNT_SERVICE_TYPE,
+  (found): found is ConnectorAccountManager =>
+    found instanceof ConnectorAccountManager
+    || (typeof found === "object" && found !== null && "registerProvider" in found && "evaluatePolicy" in found),
+)
+
 export function getConnectorAccountManager(
   runtime?: IAgentRuntime | null,
   storage?: ConnectorAccountStorage,
 ): ConnectorAccountManager {
   if (runtime) {
-    const service = runtime.getService(CONNECTOR_ACCOUNT_SERVICE_TYPE)
+    const service = serviceOf(runtime, connectorAccountServiceKey)
     if (service instanceof ConnectorAccountManager) {
       if (storage) service.setStorage(storage)
       return service
     }
-    if (
-      service
-      && "registerProvider" in service
-      && "evaluatePolicy" in service
-    ) {
-      return service as ConnectorAccountManager
+    if (service !== null) {
+      return service
     }
 
     const existing = runtimeManagers.get(runtime)

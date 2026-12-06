@@ -1,6 +1,6 @@
-// spec/core/index.md, "Story: Compose a kernel through explicit services"
+// spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner, formatTimestamp } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -13,8 +13,10 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
+import { asError, formatError } from "../src/utils/errors.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -47,11 +49,16 @@ module cryptoBoundary {
 import { nodeCryptoModule, nodeGlobal } from cryptoBoundary
 registerProxyInspector(isProxy)
 
+effect function sqliteAdapterOf(adapter: unknown): SqliteAdapter!Foreign {
+  if (adapter instanceof SqliteAdapter) return adapter
+  throw new Foreign({ cause: new Error("Expected SqliteAdapter") })
+}
+
 // spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated"; spec/core/asyncContext.md, "Scope restoration and peer isolation are exact for every context value"; spec/core/asyncContext.md, "A scope on a host with no asynchronous storage is refused before its callback runs"
 it.live('A host with no asynchronous context storage refuses a scope rather than drop it at the first await, and Node keeps each scope without any registration (spec/core/asyncContext.md, "A scope on a host with no asynchronous storage is refused before its callback runs"; spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated")', () => effect {
   let entered = false
   const refusing = asyncContextStorageFactoryFor({})<string>()
-  const refused = try Effect.flip(Effect.try({ try: () => refusing.run("turn-one", () => { entered = true }), catch: (error) => error }))
+  const refused = (try Effect.flip(Effect.try({ try: () => refusing.run("turn-one", () => { entered = true }), catch: (cause) => new Foreign({ cause }) }))).cause
   const node = asyncContextStorageFactoryFor(nodeGlobal())<string>()
   const observed = try Effect.promise(() => Promise.all([
     node.run("turn-one", async () => { await Effect.runPromise(Effect.sleep("10 millis")); return node.getStore() }),
@@ -89,7 +96,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
     map: try Effect.promise(() => store.load()),
   }
   const rejected = (run: () => unknown) => effect {
-    const error = try Effect.flip(Effect.try({ try: run, catch: (cause) => cause }))
+    const error = (try Effect.flip(Effect.try({ try: run, catch: (cause) => new Foreign({ cause }) }))).cause
     return error instanceof RangeError ? error.message : String(error)
   }
   const truncatedStored = new Map<string, unknown>([["pii:pseudonym-map:v1", `${mapBlob.slice(0, mapBlob.lastIndexOf(":"))}:3478cc31`]])
@@ -98,7 +105,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
     setCache: async <T,>(key: string, value: T) => { truncatedStored.set(key, value); return true },
     deleteCache: async (key: string) => truncatedStored.delete(key),
   }, { encryptionSalt: salt })))
-  const truncatedMap = try Effect.flip(Effect.tryPromise({ try: () => truncatedStore.load(), catch: (error) => error }))
+  const truncatedMap = (try Effect.flip(Effect.tryPromise({ try: () => truncatedStore.load(), catch: (cause) => new Foreign({ cause }) }))).cause
   const refusedLengths = {
     tags: [
       try rejected(() => native!.decryptAes256Gcm(nistKey, nistIv, nist.ciphertext, nist.tag.slice(0, 4), nistAad)),
@@ -112,8 +119,8 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
   }
   const refused = try ensuring(effect {
     try sync(() => registerSecretCipher(undefined))
-    const read = try Effect.flip(Effect.try({ try: () => decryptStringValue(v2Envelope, salt), catch: (error) => error }))
-    const map = try Effect.flip(Effect.tryPromise({ try: () => store.load(), catch: (error) => error }))
+    const read = (try Effect.flip(Effect.try({ try: () => decryptStringValue(v2Envelope, salt), catch: (cause) => new Foreign({ cause }) }))).cause
+    const map = (try Effect.flip(Effect.tryPromise({ try: () => store.load(), catch: (cause) => new Foreign({ cause }) }))).cause
     return {
       read: read instanceof ElizaError ? [read.code, read.cause instanceof SecretCipherUnavailableError] : [String(read)],
       map: [map instanceof Error, (map instanceof Error ? map.message : String(map)).includes("No AES cipher is installed")],
@@ -243,7 +250,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   const character = {
     name: "Eliza",
     bio: ["A host lifecycle journey."],
-    secrets: { API_TOKEN: "secret-token", SHADOWED: "from-secret" },
+    secrets: { API_SLOT: "secret-token", SHADOWED: "from-secret" },
     settings: {
       SHADOWED: "from-settings",
       FLAG_OFF: false,
@@ -285,20 +292,20 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   }
 
   // spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/settings.md, "Story: Isolate settings between agents and keys"; spec/core/settings.md, "Story: Keep credentials sealed from the boundary inward"
-  const keys = ["API_TOKEN", "SHADOWED", "FLAG_OFF", "ZERO", "EMPTY", "BOOL_TEXT", "NESTED_TOKEN", "EXTRA_ONLY", "ENV_DIRECT", "ENV_VAR_ONLY", "CTOR_ONLY", "J01_PROCESS_ONLY", "FRESH_KEY", "P_DIRECT_EXTRA", "P_ENV_CTOR", "P_VARS_CTOR"]
+  const keys = ["API_SLOT", "SHADOWED", "FLAG_OFF", "ZERO", "EMPTY", "BOOL_TEXT", "NESTED_TOKEN", "EXTRA_ONLY", "ENV_DIRECT", "ENV_VAR_ONLY", "CTOR_ONLY", "J01_PROCESS_ONLY", "FRESH_KEY", "P_DIRECT_EXTRA", "P_ENV_CTOR", "P_VARS_CTOR"]
   const read = effect (target: AgentRuntime) => {
     const values: Record<string, string | boolean | number | null> = {}
     for (const key of keys) values[key] = try Effect.try(() => target.getSetting(key))
     return values
   }
   try withEnv({ J01_PROCESS_ONLY: "process" })
-  const other = try kernel({ agentId: try Effect.try(() => stringToUuid("j01-other-agent")), character: { name: "Echo", secrets: { API_TOKEN: "other-token" } } })
+  const other = try kernel({ agentId: try Effect.try(() => stringToUuid("j01-other-agent")), character: { name: "Echo", secrets: { API_SLOT: "other-token" } } })
   const resolved = try read(runtime)
   try Effect.try(() => runtime.registerDatabaseAdapter(other.adapter))
   const keptFirst = runtime.adapter === a
-  runtime.setSetting("API_TOKEN", "rotated")
-  const rotated = [try Effect.try(() => runtime.getSetting("API_TOKEN")), try Effect.try(() => other.getSetting("API_TOKEN"))]
-  runtime.setSetting("API_TOKEN", null)
+  runtime.setSetting("API_SLOT", "rotated")
+  const rotated = [try Effect.try(() => runtime.getSetting("API_SLOT")), try Effect.try(() => other.getSetting("API_SLOT"))]
+  runtime.setSetting("API_SLOT", null)
   runtime.setSetting("SHADOWED", null)
   runtime.setSetting("CTOR_ONLY", null)
   runtime.setSetting("FRESH_KEY", "fresh", true)
@@ -306,7 +313,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     runtime: try read(runtime),
     other: try read(other),
     linkedSecrets: runtime.character.secrets === runtime.character.settings?.secrets,
-    settingsSlot: [runtime.settings.API_TOKEN, runtime.settings.CTOR_ONLY, runtime.settings.FRESH_KEY],
+    settingsSlot: [runtime.settings.API_SLOT, runtime.settings.CTOR_ONLY, runtime.settings.FRESH_KEY],
   }
 
   // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
@@ -441,7 +448,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
       keptFirst: true,
       stored: { agents: ["Eliza"], entities: [["Eliza"]], lifecycle: "running", waiterStates: ["running", "running"] },
       resolved: {
-        API_TOKEN: "secret-token",
+        API_SLOT: "secret-token",
         SHADOWED: "from-secret",
         FLAG_OFF: false,
         ZERO: 0,
@@ -461,7 +468,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
       rotated: ["rotated", "other-token"],
       cleared: {
         runtime: {
-          API_TOKEN: null,
+          API_SLOT: null,
           SHADOWED: "from-settings",
           FLAG_OFF: false,
           ZERO: 0,
@@ -479,7 +486,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
           P_VARS_CTOR: "var",
         },
         other: {
-          API_TOKEN: "other-token",
+          API_SLOT: "other-token",
           SHADOWED: null,
           FLAG_OFF: null,
           ZERO: null,
@@ -1227,7 +1234,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
         { fail: failures.stream },
         { reply: "final answer" },
       ],
-      [ModelType.IMAGE]: [{ reply: [{ url: "https://images.test/1.png" }] as unknown as ScriptedReply }],
+      [ModelType.IMAGE]: [{ reply: [{ url: "https://images.test/1.png" }] }],
       [ModelType.TEXT_TO_SPEECH]: [{ fail: failures.speech }],
     })
     const rootTurn = new AbortController()
@@ -1722,6 +1729,70 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       recipients,
     }
 
+    // spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "Learning real values precedes publishing collision-free mappings"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
+    const learned = (salt: string, source: string, spans: Array<{ kind: string; value: string }>) => {
+      const session = new PseudonymSession({ salt })
+      session.learnSpans(source, spans.map(({ kind, value }) => ({ kind, value, start: Math.max(0, source.indexOf(value)), end: Math.max(0, source.indexOf(value)) + value.length })))
+      return session
+    }
+    const surrogateOf = (session: PseudonymSession, value: string) => session.entries.find((entry) => entry.value === value)?.surrogate ?? `no surrogate for ${value}`
+    const swapped = (session: PseudonymSession, prose: string) => {
+      const out = session.substituteText(prose)
+      return session.restoreText(out) === prose ? out : `not restored: ${out}`
+    }
+    const latin = learned("unicode-boundary", "Meet Li and Ren at +1 415-555-2671", [{ kind: "person", value: "Li" }, { kind: "person", value: "Ren" }, { kind: "phone", value: "+1 415-555-2671" }])
+    const spaced = [
+      ["محمد", "التقى المحمدي مع محمد اليوم"],
+      ["דוד", "הדודים פגשו את דוד היום"],
+      ["Արամ", "Արամյան և Արամ հանդիպեցին"],
+      ["გიორგი", "გიორგაძე და გიორგი შეხვდნენ"],
+      ["राम", "रामायण में राम का नाम"],
+      ["Νίκος", "Ο Νικόλαος μίλησε με τον Νίκος σήμερα"],
+      ["Иван", "Иванов встретил Иван сегодня"],
+    ].map(([value, prose]) => {
+      const session = learned(`spaced-${value}`, value, [{ kind: "person", value }])
+      return swapped(session, prose) === prose.replace(` ${value} `, ` ${surrogateOf(session, value)} `)
+    })
+    const arabic = learned("arabic-proclitic", "محمد وسارة وحمد", [{ kind: "person", value: "محمد" }, { kind: "person", value: "سارة" }, { kind: "person", value: "حمد" }])
+    const hebrew = learned("hebrew-proclitic", "דוד", [{ kind: "person", value: "דוד" }])
+    const [mohammed, sara, david] = [surrogateOf(arabic, "محمد"), surrogateOf(arabic, "سارة"), surrogateOf(hebrew, "דוד")]
+    const unspaced = [
+      ["person", "张伟", "我叫张伟你好"],
+      ["person", "John Smith", "我是John Smith的朋友"],
+      ["person", "田中太郎", "田中太郎さんに連絡"],
+      ["person", "アーサー", "アーサーさんに連絡"],
+      ["person", "สมชาย", "คุณสมชายโทรมา"],
+      ["person", "John Smith", "พี่John Smithโทรมา"],
+      ["person", "김민수", "김민수씨에게 전화"],
+      ["email", "john.doe@acme.io", "请联系john.doe@acme.io谢谢"],
+      ["phone", "415-555-2671", "电话415-555-2671谢谢"],
+    ].map(([kind, value, prose]) => {
+      const session = learned(`unspaced-${value}`, prose, [{ kind, value }])
+      const surrogate = surrogateOf(session, value)
+      return swapped(session, prose) === prose.replace(value, surrogate) && session.restoreText(`你好${surrogate}先生`) === `你好${value}先生`
+    })
+    const cased = learned("exact-case", "Ask Will about Alice Chen", [{ kind: "person", value: "Will" }, { kind: "person", value: "Alice Chen" }])
+    const scanner = new GuardedStreamScanner({ piiSession: cased })
+    const guarded = [try Effect.try(() => scanner.push("I will check with Will and Alice Chen.")), try Effect.try(() => scanner.flush())]
+    const recased = `${surrogateOf(cased, "Alice Chen").toUpperCase()} (${surrogateOf(cased, "Will").toLowerCase()})`
+    const probe = learned("pool", "Bob", [{ kind: "person", value: "Bob" }])
+    const nested = new PseudonymSession({ salt: "pool" })
+    nested.learnSpans("", [{ kind: "person", value: `Dr. ${surrogateOf(probe, "Bob")}`, start: 0, end: 0 }])
+    nested.learnSpans("", [{ kind: "person", value: "Bob", start: 0, end: 0 }])
+    const cities = Array.from({ length: 28 }, (_, index) => `RealCity${index}`)
+    const atlas = learned("city-exhaustion", cities.join(", "), cities.map((value) => ({ kind: "location", value })))
+    const pseudonyms = {
+      latin: swapped(latin, "Éli spoke with René while Li texted tel+1 415-555-2671") === `Éli spoke with René while ${surrogateOf(latin, "Li")} texted tel${surrogateOf(latin, "+1 415-555-2671")}`,
+      spaced,
+      arabic: swapped(arabic, "التقى المحمدي وأحمد؛ اتصل بمحمد ومحمد لمحمد ولمحمد فمحمد كمحمد والمحمد لسارة ولسارة غدا") === `التقى المحمدي وأحمد؛ اتصل ب${mohammed} و${mohammed} ل${mohammed} ول${mohammed} ف${mohammed} ك${mohammed} وال${mohammed} ل${sara} ول${sara} غدا`,
+      hebrew: swapped(hebrew, "הדודים אמרו: תתקשר לדוד ודוד מדוד שדוד בדוד ושדוד מחר") === `הדודים אמרו: תתקשר ל${david} ו${david} מ${david} ש${david} ב${david} וש${david} מחר`,
+      unspaced,
+      stream: { safe: guarded.map((output) => output.safe).join(""), visible: guarded.map((output) => output.visible).join("") },
+      recasedRestore: cased.restoreText(recased),
+      nestedRestore: nested.restoreText(surrogateOf(nested, `Dr. ${surrogateOf(probe, "Bob")}`)),
+      cities: [new Set(atlas.entries.map((entry) => entry.surrogate.toLowerCase())).size, cities.every((city) => swapped(atlas, `Visit ${city} soon`) === `Visit ${surrogateOf(atlas, city)} soon`)],
+    }
+
     // spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"
     const referenceOf = (params: unknown, kind: string) => JSON.stringify(params).match(new RegExp(`__ELIZA_${kind}_[0-9a-f]+_\\d+__`))?.[0] ?? "none"
     const ownerModel = try Effect.try(() => scriptedModels("owner-reply", 0, { [ModelType.TEXT_LARGE]: [{
@@ -1844,7 +1915,8 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     }
 
     // spec/core/modelDiagnostics.md, "Story: Finish every diagnostic write before storage closes"
-    try Effect.try(() => (runtime.adapter as unknown as SqliteAdapter).fault("createLogs", { gate: fx.logGate.promise }))
+    const logAdapter = try sqliteAdapterOf(runtime.adapter)
+    try Effect.try(() => logAdapter.fault("createLogs", { gate: fx.logGate.promise }))
     const finalAnswer = try host(() => large({ prompt: "final diagnostic" }))
     try forkDetach(effect {
       try sleep("200 millis")
@@ -1852,7 +1924,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       fx.logGate.resolve()
     })
 
-    try Effect.try(() => assert.deepStrictEqual({ registrations, orderKept, failover, exhausted, terminal, pin, swaps, privateAction, ownerReply, unicode, cancellation, streams, allowance }, {
+    try Effect.try(() => assert.deepStrictEqual({ registrations, orderKept, failover, exhausted, terminal, pin, swaps, privateAction, pseudonyms, ownerReply, unicode, cancellation, streams, allowance }, {
       registrations: [["alpha", 30, true], ["alpha", 20, true], ["beta", 10, true]],
       orderKept: true,
       failover: { result: "answer from alpha 20", sameBytes: true, budgetIsFullMeasure: true },
@@ -1880,6 +1952,17 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
         connectorSend: [`Meet at ${ADDRESS}`],
       },
       privateAction: { recognizerSawReference: false, providerSaw: [true, false, false, true], aliasesWrapReferences: true, results: [true, false], recipients: [PHONE] },
+      pseudonyms: {
+        latin: true,
+        spaced: [true, true, true, true, true, true, true],
+        arabic: true,
+        hebrew: true,
+        unspaced: [true, true, true, true, true, true, true, true, true],
+        stream: { safe: `I will check with ${surrogateOf(cased, "Will")} and ${surrogateOf(cased, "Alice Chen")}.`, visible: "I will check with Will and Alice Chen." },
+        recasedRestore: "Alice Chen (Will)",
+        nestedRestore: `Dr. ${surrogateOf(probe, "Bob")}`,
+        cities: [28, true],
+      },
       ownerReply: { unscopedKeepsReferences: true, shown: `Reach ${PHONE} with [redacted credential], not ${unwritten}`, providerSaw: [false, false] },
       unicode: { providerSaw: true, reply: true, budgetCountsUtf8: true },
       cancellation: { sameTurn: true, socketClosed: [true], otherTurn: "answer in another turn", preAborted: true, handlerCalls: 10, fallbackCalls: [0, 0] },
@@ -2073,6 +2156,95 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
     uriReply: "Fetch https://[redacted credential]@example.test/jobs when ready.",
     uriHandlerArgument: uri,
   })
+
+  const spacedGbIban = "GB29 NWBK 6016 1331 9268 19"
+  const compactGbIban = "GB29NWBK60161331926819"
+  for (const [ibanSample, expectedIban] of [
+    [`Ref AB12 9999 ${spacedGbIban}`, spacedGbIban],
+    [`Order NO12 2026 ${spacedGbIban}`, spacedGbIban],
+    [`Batch AB12 CD34 ${spacedGbIban}`, spacedGbIban],
+    [`Wire AB12 ${compactGbIban} EUR`, compactGbIban],
+  ] as const) {
+    assert.deepStrictEqual(
+      detectPii(ibanSample).map((m) => [m.kind, m.value]),
+      [["iban", expectedIban]],
+      ibanSample,
+    )
+    const ibanSwap = new SecretSwapSession()
+    const ibanPrompt = try Effect.try(() => ibanSwap.substituteText(ibanSample))
+    assert.strictEqual(ibanPrompt.includes(expectedIban), false, `IBAN leaked in ${ibanSample}`)
+    assert.strictEqual(try Effect.try(() => ibanSwap.restoreText(ibanPrompt)), ibanSample)
+  }
+
+  const dinersSpaced = "3000 000000 0004"
+  const dinersHyphen = "3600-000000-0008"
+  const visa19Grouped = "4000 0000 0000 0001 012"
+  const visa16Grouped = "4111 1111 1111 1111"
+  assert.deepStrictEqual(
+    {
+      dinersSpaced: detectPii(`Card ${dinersSpaced}`).map((m) => [m.kind, m.value]),
+      dinersHyphen: detectPii(`Card ${dinersHyphen}`).map((m) => [m.kind, m.value]),
+      visa19Grouped: detectPii(`Card ${visa19Grouped}`).map((m) => [m.kind, m.value]),
+      visa16WithAmount: detectPii(`Charge ${visa16Grouped} 100 USD`).map((m) => [m.kind, m.value]),
+      visa16AfterOrderRef: detectPii(`Order 1234 5678 ${visa16Grouped}`).map((m) => [m.kind, m.value]),
+    },
+    {
+      dinersSpaced: [["credit-card", dinersSpaced]],
+      dinersHyphen: [["credit-card", dinersHyphen]],
+      visa19Grouped: [["credit-card", visa19Grouped]],
+      visa16WithAmount: [["credit-card", visa16Grouped]],
+      visa16AfterOrderRef: [["credit-card", visa16Grouped]],
+    },
+  )
+  const cardSwap = new SecretSwapSession()
+  const cardInput = `Pay with ${dinersSpaced} or ${visa19Grouped} today.`
+  const cardSwapped = try Effect.try(() => cardSwap.substituteText(cardInput))
+  assert.strictEqual(cardSwapped.includes(dinersSpaced), false)
+  assert.strictEqual(cardSwapped.includes(visa19Grouped), false)
+  assert.strictEqual(try Effect.try(() => cardSwap.restoreText(cardSwapped)), cardInput)
+
+  const emptyUserGitUrl = "https://:tok_secret_12345@github.com/org/repo.git"
+  const emptyUserRedisUrl = "redis://:s3cr3tpass@redis-internal:6379/0"
+  assert.deepStrictEqual(
+    {
+      gitUrl: detectPii(`git clone ${emptyUserGitUrl}`).map((m) => [m.kind, m.value]),
+      redisUrl: detectPii(`Connect to ${emptyUserRedisUrl}.`).map((m) => [m.kind, m.value]),
+      prosePunct: detectPii(
+        "Use (postgres://admin:s3cr3t@db.internal:5432/app), [docs](https://admin:s3cr3t@example.test/docs(v2))., and [https://admin:s3cr3t@[2001:db8::1]].",
+      ).map((m) => [m.kind, m.value]),
+      portPathEmail: detectPii("Visit http://localhost:3000/profile:alice@example.com for details").map((m) => [
+        m.kind,
+        m.value,
+      ]),
+    },
+    {
+      gitUrl: [["url-credentials", emptyUserGitUrl]],
+      redisUrl: [["url-credentials", emptyUserRedisUrl]],
+      prosePunct: [
+        ["url-credentials", "postgres://admin:s3cr3t@db.internal:5432/app"],
+        ["url-credentials", "https://admin:s3cr3t@example.test/docs(v2)"],
+        ["url-credentials", "https://admin:s3cr3t@[2001:db8::1]"],
+      ],
+      portPathEmail: [["email", "alice@example.com"]],
+    },
+  )
+  const emptyUserSwap = new SecretSwapSession()
+  const emptyUserInput = `git clone ${emptyUserGitUrl}`
+  const emptyUserPrompt = try Effect.try(() => emptyUserSwap.substituteText(emptyUserInput))
+  assert.deepStrictEqual(
+    {
+      hasEmailContact: emptyUserSwap.entries.some((entry) => entry.kind === "email"),
+      prompt: emptyUserPrompt.replace(/__ELIZA_SECRET_[0-9a-f]+_\d+__/g, "[reference]"),
+      reply: emptyUserSwap.restoreUserReplyText(emptyUserPrompt),
+      restored: try Effect.try(() => emptyUserSwap.restoreText(emptyUserPrompt)),
+    },
+    {
+      hasEmailContact: false,
+      prompt: "git clone https://[reference]@github.com/org/repo.git",
+      reply: "git clone https://[redacted credential]@github.com/org/repo.git",
+      restored: emptyUserInput,
+    },
+  )
 })
 
 // spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
@@ -2098,6 +2270,175 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
     substituted: "Please email [reference].",
     restored: message,
     ellipsis: ["alice@example.com"],
+  })
+})
+
+// spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"; spec/core/secretSession.md, "Restoration distinguishes unknown foreign text from unresolved current-session placeholders"; spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"
+it.effect('SecretSwapSession swaps escaped, nested and suffix-keyed credentials fail-closed and restores only the references it wrote (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
+  const swap = (session: SecretSwapSession, text: string) => Effect.try(() => session.substituteText(text))
+  const restore = (session: SecretSwapSession, text: string) => Effect.try(() => session.restoreText(text))
+  const parse = <T>(text: string) => Effect.try(() => JSON.parse(text) as T)
+  const REDACTED = "[redacted credential]"
+
+  const escaped = new SecretSwapSession()
+  const rawSecret = "my\"secret\\pass\n123"
+  const jsonPayload = JSON.stringify({ password: rawSecret, note: "keep my words intact" })
+  const swappedJson = try swap(escaped, jsonPayload)
+  const parsedJson = try parse<{ password: string; note: string }>(swappedJson)
+  const fencedPayload = `\`\`\`json\n${jsonPayload}\n\`\`\``
+  const swappedFence = try swap(escaped, fencedPayload)
+  assert.deepStrictEqual({
+    note: parsedJson.note,
+    placeholder: /^__ELIZA_SECRET_[0-9a-f]+_\d+__$/.test(parsedJson.password),
+    handlerValue: try Effect.try(() => escaped.restoreInValue({ password: parsedJson.password })),
+    restored: try restore(escaped, swappedJson),
+    restoredFence: try restore(escaped, swappedFence),
+    reply: escaped.redactRestoredSecretValues(`Here is the password: ${rawSecret}`),
+  }, {
+    note: "keep my words intact",
+    placeholder: true,
+    handlerValue: { password: rawSecret },
+    restored: jsonPayload,
+    restoredFence: fencedPayload,
+    reply: `Here is the password: ${REDACTED}`,
+  })
+
+  const nested = new SecretSwapSession()
+  const nestedSecret = "a\"b\\c secretXYZ"
+  const nestedJson = JSON.stringify({ body: JSON.stringify({ password: nestedSecret }) })
+  const nestedSwapped = try swap(nested, nestedJson)
+  const nestedRestored = try restore(nested, nestedSwapped)
+  const nestedInner = try parse<{ password: string }>((try parse<{ body: string }>(nestedRestored)).body)
+  assert.deepStrictEqual({
+    hidden: !nestedSwapped.includes("secretXYZ"),
+    restored: nestedRestored === nestedJson,
+    inner: nestedInner,
+    reply: nested.redactRestoredSecretValues(`Leak: ${nestedSecret}`),
+  }, { hidden: true, restored: true, inner: { password: nestedSecret }, reply: `Leak: ${REDACTED}` })
+
+  const nestedPositions = new SecretSwapSession()
+  const card = "4111111111111111"
+  const numericSecret = "73914682051"
+  const contactBody = JSON.stringify({ body: `{"alice@company.io":{"card":${card}}}` })
+  const contactSwapped = try swap(nestedPositions, contactBody)
+  try swap(nestedPositions, `password: "${numericSecret}" and password: "hunter2Secret9"`)
+  const replyBody = JSON.stringify({ body: `{"hunter2Secret9":{"code":${numericSecret}}}` })
+  assert.deepStrictEqual({
+    contactHidden: [card, "alice@company.io"].map((value) => contactSwapped.includes(value)),
+    contactRestored: try restore(nestedPositions, contactSwapped),
+    reply: nestedPositions.redactRestoredSecretValues(replyBody),
+  }, {
+    contactHidden: [false, false],
+    contactRestored: contactBody,
+    reply: JSON.stringify({ body: `{"${REDACTED}":{"code":${REDACTED}}}` }),
+  })
+
+  const js = new SecretSwapSession()
+  const jsLine = "const token = \"ab\\\"cdXYZ12\""
+  const jsSwapped = try swap(js, jsLine)
+  const shell = new SecretSwapSession()
+  const shellLine = "PASSWORD='C:\\temp\\new1Xy'"
+  const shellSwapped = try swap(shell, shellLine)
+  const truncatedSwapped = try swap(new SecretSwapSession(), "{\"s\": \"token=\\\"abcdefgh12345\"}")
+  const unterminatedSwapped = try swap(new SecretSwapSession(), "password = \"abc123secretQ\\\"")
+  assert.deepStrictEqual({
+    jsHidden: !jsSwapped.includes("cdXYZ12"),
+    jsRestored: try restore(js, jsSwapped),
+    jsPrefixKept: try swap(js, "ab cd"),
+    jsReplies: [js.redactRestoredSecretValues("echo ab\\\"cdXYZ12"), js.redactRestoredSecretValues("echo ab\"cdXYZ12")],
+    shellHidden: !shellSwapped.includes("new1Xy"),
+    shellRestored: try restore(shell, shellSwapped),
+    shellReply: shell.redactRestoredSecretValues("pw is C:\\temp\\new1Xy"),
+    truncatedHidden: !truncatedSwapped.includes("abcdefgh12345"),
+    unterminatedHidden: !unterminatedSwapped.includes("abc123secretQ"),
+  }, {
+    jsHidden: true,
+    jsRestored: jsLine,
+    jsPrefixKept: "ab cd",
+    jsReplies: [`echo ${REDACTED}`, `echo ${REDACTED}`],
+    shellHidden: true,
+    shellRestored: shellLine,
+    shellReply: `pw is ${REDACTED}`,
+    truncatedHidden: true,
+    unterminatedHidden: true,
+  })
+
+  const keyed = new SecretSwapSession()
+  const keyedSwapped = try swap(keyed, "password: \"keySecretVal123\"")
+  const placeholder = keyedSwapped.slice(keyedSwapped.indexOf("__"), keyedSwapped.lastIndexOf("__") + 2)
+  const unresolvedKey = placeholder.replace(/_\d+__$/, "_999__")
+  assert.strictEqual(try restore(keyed, JSON.stringify({ [placeholder]: "v" })), JSON.stringify({ keySecretVal123: "v" }))
+  assert.instanceOf(
+    try Effect.flip(restoreSecretText(keyed, JSON.stringify({ [unresolvedKey]: "v" }), { failOnUnresolved: true })),
+    SecretSwapUnresolvedPlaceholderError,
+  )
+
+  const contacts = new SecretSwapSession({ stableKey: "conv-unwritten-contact" })
+  try swap(contacts, JSON.stringify({ "alice@company.io": 1 }))
+  const unwritten = contacts.entries.find((entry) => entry.value === "alice@company.io")?.placeholder ?? "none"
+  const written = try swap(contacts, "Reach bob@company.io soon")
+  const foreign = "__ELIZA_CONTACT_deadbeefcafebabe_42__"
+  assert.deepStrictEqual({
+    shown: contacts.restoreUserReplyText(`Unwritten ${unwritten} vs ${written} vs ${foreign}`),
+    redacted: contacts.redactRestoredSecretValues(`Unwritten ${unwritten}, literal alice@company.io, written ${written}`),
+  }, {
+    shown: `Unwritten ${REDACTED} vs Reach bob@company.io soon vs ${foreign}`,
+    redacted: `Unwritten ${REDACTED}, literal alice@company.io, written Reach bob@company.io soon`,
+  })
+  try assertNoUnresolvedSecretPlaceholders(contacts, undefined)
+  try assertNoUnresolvedSecretPlaceholders(contacts, { amount: 42n, note: "clean" })
+  const refusals = [
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { recipient: unwritten })),
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { [unwritten]: 123 })),
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { get leaked() { return unwritten } })),
+  ]
+  assert.deepStrictEqual(
+    refusals.map((error) => error instanceof SecretSwapUnresolvedPlaceholderError ? "unresolved" : isElizaError(error) ? "refused" : "other"),
+    ["unresolved", "unresolved", "refused"],
+  )
+
+  for (const [line, secret] of [
+    ["self.password = \"hunter2secretX\"", "hunter2secretX"],
+    ["db-token = \"zq9secretTokenAB\"", "zq9secretTokenAB"],
+    ["config.api.key = 'zq9secretKeyCD'", "zq9secretKeyCD"],
+    ["spring.datasource.password='pgSecretPW77'", "pgSecretPW77"],
+    ["session_cookie = \"zq9cookieSecretEF\"", "zq9cookieSecretEF"],
+    ["config_api_key = 'zq9configKeyGH'", "zq9configKeyGH"],
+    ["outer = \"password='innerSecretToken999'\"", "innerSecretToken999"],
+  ] as const) {
+    const session = new SecretSwapSession()
+    assert.isFalse((try swap(session, line)).includes(secret), line)
+    assert.strictEqual(session.redactRestoredSecretValues(secret), REDACTED, line)
+  }
+  const envSession = new SecretSwapSession()
+  const envSwapped = try swap(envSession, "db_password = \"ab\\\"cdEnvPW99\"")
+  const jsonUnderscore = new SecretSwapSession()
+  const underscorePayload = JSON.stringify({ db_password: "my\"jsonDbPW\n99" })
+  const underscoreSwapped = try swap(jsonUnderscore, underscorePayload)
+  const flags = new SecretSwapSession()
+  const flagPayload = `${JSON.stringify({ use_cookie: "true", has_cookie: "1" })} strict.cookie = 'false'`
+  const dottedKey = `${"a.".repeat(12_000)}x = "${"b".repeat(25_000)}"`
+  const dottedRun = `${"a.".repeat(12_000)}= x`
+  assert.deepStrictEqual({
+    envHidden: !envSwapped.includes("cdEnvPW99"),
+    envReply: envSession.redactRestoredSecretValues("ab\"cdEnvPW99"),
+    underscoreRestored: try restore(jsonUnderscore, underscoreSwapped),
+    underscoreReply: jsonUnderscore.redactRestoredSecretValues("my\"jsonDbPW\n99"),
+    flagsKept: try swap(flags, flagPayload),
+    flagWordsKept: try swap(flags, "false 1 true"),
+    flagReply: flags.redactRestoredSecretValues("false 1 true"),
+    dottedKey: (try swap(new SecretSwapSession(), dottedKey)) === dottedKey,
+    dottedRun: (try swap(new SecretSwapSession(), dottedRun)) === dottedRun,
+  }, {
+    envHidden: true,
+    envReply: REDACTED,
+    underscoreRestored: underscorePayload,
+    underscoreReply: REDACTED,
+    flagsKept: flagPayload,
+    flagWordsKept: "false 1 true",
+    flagReply: "false 1 true",
+    dottedKey: true,
+    dottedRun: true,
   })
 })
 
@@ -2561,24 +2902,36 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
   ]))
 }, 120_000)
 
-// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
-it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
-  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
-  class People extends Service {
+function peopleKnowledgeService(
+  description: string,
+  lookup: Readonly<Record<string, string>>,
+  confidence: number,
+  evidence: readonly string[],
+) {
+  return class People extends Service {
     static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "People the host knows"
+    capabilityDescription = description
     static async start(runtime: IAgentRuntime): Promise<Service> {
       return new People(runtime)
     }
     async stop(): Promise<void> {}
     getEntityStore() {
       return {
-        resolve: async (query: { name?: string }) => query.name === "Priya Raman"
-          ? [{ entity: { entityId: "priya", type: "person", preferredName: "Priya Raman", identities: [] }, confidence: 0.99, evidence: ["j05-roster"] }]
-          : [],
+        resolve: async (query: { name?: string }) => {
+          const entityId = query.name === undefined ? undefined : lookup[query.name]
+          return entityId === undefined
+            ? []
+            : [{ entity: { entityId, type: "person", preferredName: query.name, identities: [] }, confidence, evidence: [...evidence] }]
+        },
       }
     }
   }
+}
+
+// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
+it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
+  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
+  const People = peopleKnowledgeService("People the host knows", { "Priya Raman": "priya" }, 0.99, ["j05-roster"])
   const services: Plugin = { name: "j05-host", description: "Host services of the remember journey", services: [EmbeddingGenerationService, PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services], character: { settings: { secrets: { OPENAI_API_KEY: "sk-j05-configured-credential" } } } })
   const adapter = runtime.adapter as SqliteAdapter
@@ -3149,7 +3502,14 @@ it.live("Administer a world: roles, components, settings and topics (spec/core/a
   const setting = (value: string, secret: boolean) => ({ name: secret ? "API token" : "Mode", description: "", usageDescription: "", required: false, value, secret, dependsOn: [] })
   const updated = try host(() => updateWorldSettings(runtime, serverId, { API_TOKEN: setting("tok-123", true), MODE: setting("public", false) }))
   const persisted = try host(() => runtime.getWorld(worldId))
-  const storedSettings = persisted?.metadata?.settings as unknown as Record<string, { value: string }>
+  const rawSettings = persisted?.metadata?.settings
+  assert.isObject(rawSettings)
+  const storedSettings: Record<string, { value: string }> = {}
+  for (const [key, entry] of Object.entries(rawSettings ?? {})) {
+    if (typeof entry === "object" && entry !== null && "value" in entry && typeof entry.value === "string") {
+      storedSettings[key] = { ...entry, value: entry.value }
+    }
+  }
   const ciphertext = storedSettings.API_TOKEN!.value
   const decrypted = try host(() => getWorldSettings(runtime, serverId)) as Record<string, { value: string }> | null
   const parts = ciphertext.split(":")
@@ -3174,7 +3534,8 @@ console.log(JSON.stringify(diagnostic));`,
   const nativeDiagnostic = Schema.Tuple([Schema.Boolean, Schema.String, Schema.String, Schema.String, Schema.NullOr(Schema.String), Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)])
   const nativeCause = try Schema.decodeUnknownEffect(Schema.fromJsonString(nativeDiagnostic), { onExcessProperty: "error" })(nativeDecryption.stdout)
   try Effect.try(() => assert.deepStrictEqual([nativeDecryption.status, nativeCause[0]], [0, true]))
-  try host(() => runtime.updateWorld({ ...persisted!, metadata: { ...persisted!.metadata, settings: { ...storedSettings, API_TOKEN: { ...storedSettings.API_TOKEN!, value: tamperedText } } as unknown as NonNullable<World["metadata"]>["settings"] } }))
+  const tamperedMetadata = try Effect.try(() => JSON.parse(JSON.stringify({ ...persisted!.metadata, settings: { ...storedSettings, API_TOKEN: { ...storedSettings.API_TOKEN!, value: tamperedText } } })))
+  try host(() => runtime.updateWorld({ ...persisted!, metadata: tamperedMetadata }))
   const tampered = try failure(() => getWorldSettings(runtime, serverId))
   const decryptionFailure = try Effect.try(() => {
     assert.instanceOf(tampered, ElizaError)
@@ -3772,7 +4133,7 @@ it.live("Pair a sender and approve an action across a restart (spec/core/pairing
   const plugin: Plugin = {
     name: "j08-approvals",
     description: "Pairing and approval services of the host",
-    services: [PairingService, ApprovalService] as unknown as Plugin["services"],
+    services: [PairingService, ApprovalService],
   }
   const ask = (name: string, extra: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
     name,
@@ -4082,7 +4443,7 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
 
   const before = try Effect.scoped(effect {
     const runtime = try kernel({ store, agentId, plugins: services([AgentEventService, NotificationService]) })
-    const adapter = runtime.adapter as unknown as SqliteAdapter
+    const adapter = try sqliteAdapterOf(runtime.adapter)
     const events = (try host(() => runtime.getServiceLoadPromise(ServiceType.AGENT_EVENT))) as AgentEventService
     const inbox = (try host(() => runtime.getServiceLoadPromise(ServiceType.NOTIFICATION))) as NotificationService
 
@@ -4275,7 +4636,7 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
   // spec/core/notifications/startup.md, "Story: Publish a notification service only after durable hydration"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"
   try Effect.scoped(effect {
     const runtime = try kernel({ store, agentId, label: "b", plugins: services([AgentEventService]) })
-    const adapter = runtime.adapter as unknown as SqliteAdapter
+    const adapter = try sqliteAdapterOf(runtime.adapter)
     const events = (try host(() => runtime.getServiceLoadPromise(ServiceType.AGENT_EVENT))) as AgentEventService
     const stopRecording = events.subscribe(record)
     const gate = Promise.withResolvers<void>()
@@ -5320,6 +5681,8 @@ console.log(JSON.stringify({
   )]
 
   const exportMap = try record("PackedImports", "export map", [
+    ...(manifest.private !== undefined ? ["packed manifest must not be private"] : []),
+    ...(manifest.files?.includes("NOTICE") ? [] : ["packed manifest must ship NOTICE"]),
     ...differences("exports", Object.keys(manifest.exports), expectedEntries),
     ...differences(". conditions", Object.keys(manifest.exports["."] ?? {}), ["eliza-source", "types", "import", "default"]),
     ...expectedEntries.filter((entry) => entry.endsWith(".json")).flatMap((entry) =>
@@ -5466,21 +5829,7 @@ console.log(JSON.stringify({
 it.live('Two scrub items drained together keep both people\'s pseudonyms, and a failed one retries behind the queue (spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes"; spec/core/corpusPseudonyms.md, "Scrub items that assemble the pseudonym map do so one at a time, so every pseudonym they mint stays in the stored map")', () => scoped(effect {
   try withEnv({ SECRET_SALT: "map-stage-pseudonym-salt" })
   const people: Record<string, string> = { "Ada Lovelace": "ada", "Grace Hopper": "grace" }
-  class People extends Service {
-    static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "The two people the scrub names"
-    static async start(runtime: IAgentRuntime): Promise<Service> {
-      return new People(runtime)
-    }
-    async stop(): Promise<void> {}
-    getEntityStore() {
-      return {
-        resolve: async (query: { name?: string }) => query.name !== undefined && people[query.name] !== undefined
-          ? [{ entity: { entityId: people[query.name], type: "person", preferredName: query.name, identities: [] }, confidence: 0.95, evidence: [] }]
-          : [],
-      }
-    }
-  }
+  const People = peopleKnowledgeService("The two people the scrub names", people, 0.95, [])
   const services: Plugin = { name: "map-stage-host", description: "Host services of the map stage", services: [PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services] })
   const ruleset = "map-stage-ruleset"
@@ -5560,6 +5909,110 @@ it.live('Two scrub items drained together keep both people\'s pseudonyms, and a 
     distinct: true,
   }))
 }), 60_000)
+
+it.live('A scrub is marked done only when Tier 0 or one consistent model verdict covers every occurrence of every candidate (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments")', () => effect {
+  type Verdict = { span: string; kind: "pii" | "safe"; replacement?: string; entityClusterId?: string }
+  type Outcome = "tier0" | "model" | "refused"
+  type Case = { content: string; candidates: string[]; outcome: Outcome; verdicts?: Verdict[]; modelId?: string; assigned?: boolean }
+  const ruleset = "scrub-coverage-ruleset"
+  const services: Plugin = { name: "scrub-coverage-host", description: "Hosts the PII scrub service", services: [PiiScrubService] }
+  const assignments = [{ entityClusterId: "entity:priya", surrogate: "Rowan Patel", kind: "person" }]
+  const pii = (span: string, replacement: string, entityClusterId?: string): Verdict => ({ span, kind: "pii", replacement, entityClusterId })
+  const label = (content: string) => content.length > 200 ? `${content.length} characters` : content
+  const scrubAll = (cases: readonly Case[], withModel: boolean) => effect {
+    const runtime = try kernel({ plugins: [services] })
+    const escalated: Record<string, string[]> = {}
+    const tier0Only: Record<string, boolean | undefined> = {}
+    try Effect.orDie(Effect.try(() => {
+      if (withModel) {
+        runtime.registerModel(ModelType.PII_SCRUB, async (_runtime, params) => {
+          const scrub = params as { text: string; candidateSpans: string[]; rulesetVersion: string }
+          const scripted = cases.find((item) => item.content === scrub.text)
+          escalated[scrub.text] = [...scrub.candidateSpans]
+          return {
+            modelId: scripted?.modelId ?? "scrub-coverage-model",
+            rulesetVersion: scrub.rulesetVersion,
+            verdicts: scripted?.verdicts ?? scrub.candidateSpans.map((span) => pii(span, "[person]")),
+          }
+        }, "scrub-coverage", 10)
+      }
+      runtime.registerEvent(EventType.PII_SCRUB_COMPLETED, async (payload) => {
+        const completed = payload as { content: string; tier0Only?: boolean }
+        tier0Only[completed.content] = completed.tier0Only
+      })
+    }))
+    for (const item of cases) {
+      try host(() => runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, {
+        runtime,
+        content: item.content,
+        rulesetVersion: ruleset,
+        candidateSpans: item.candidates,
+        pseudonymAssignments: item.assigned ? assignments : undefined,
+        priority: "high",
+        source: "scrub-coverage",
+      }))
+    }
+    try host(() => runtime.stop())
+    const outcomes: Record<string, Outcome> = {}
+    for (const item of cases) {
+      const marked = try host(() => isScrubDone(runtime, item.content, ruleset))
+      outcomes[label(item.content)] = !marked ? "refused" : tier0Only[item.content] ? "tier0" : "model"
+    }
+    return { outcomes, escalated }
+  }
+  const expected = (cases: readonly Case[]) => Object.fromEntries(cases.map((item) => [label(item.content), item.outcome]))
+
+  const mixed = "Email priya@acme.com and ask priya to confirm the transfer."
+  const withoutModel: Case[] = [
+    { content: "Email priya@acme.com tomorrow.", candidates: ["priya"], outcome: "tier0" },
+    { content: mixed, candidates: ["priya"], outcome: "refused" },
+  ]
+  const blocks = Array.from({ length: 120 }, (_, i) => `Contact user${i}@acme.org; note-${i} for user${i} and alias${i} in ward ${i}.`)
+  const large = blocks.join(" ")
+  const dense = `${"a".repeat(20_000)} tail-marker`
+  const unicode = (label: string) => `Élodie met Éli, Иван, محمد, דוד, 王伟, and 人 in Ward 1 (id A), ${label}.`
+  const room = (n: number) => `Priya Raman met Masayoshi Son in Room ${n}.`
+  const withModel: Case[] = [
+    { content: mixed, candidates: ["priya", "priya"], outcome: "model" },
+    { content: large, candidates: Array.from({ length: 120 }, (_, i) => [`user${i}`, `alias${i}`]).flat(), outcome: "model" },
+    { content: dense, candidates: ["aa", "aaaa"], verdicts: [pii("aa", "[redacted]"), pii("aaa", "[redacted]")], outcome: "model" },
+    { content: "Patient Priya Raman visited Dr. Lee at Clinic 9.", candidates: ["Priya Raman", "Dr. Lee"], verdicts: [{ span: "Patient Priya Raman visited Dr. Lee at Clinic 9.", kind: "safe" }], outcome: "refused" },
+    { content: "Ask Raman at Clinic 9; also Raman signed the intake.", candidates: ["Raman"], verdicts: [pii("Ask Raman", "Ask [person]")], outcome: "refused" },
+    { content: "Ask Dr. Raman at Clinic 9; Dr. Raman signed the intake.", candidates: ["Raman"], verdicts: [pii("Dr. Raman", "[person]")], outcome: "model" },
+    { content: "Dr. Washington met patients near Washington Square.", candidates: ["Washington", "Washington Square"], verdicts: [pii("Washington", "[person]"), { span: "Washington Square", kind: "safe" }], outcome: "model" },
+    { content: room(1), candidates: ["Priya Raman", "Son"], outcome: "model" },
+    { content: room(2), candidates: ["Son"], verdicts: [pii("Son", "[Son]")], outcome: "refused" },
+    { content: room(3), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "[person]"), { span: "Priya Raman", kind: "safe" }], outcome: "refused" },
+    { content: room(4), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "[person-a]"), pii("Priya Raman ", "[person-b]")], outcome: "refused" },
+    { content: room(5), candidates: ["Priya Raman"], verdicts: [{ span: "Priya Raman", kind: "safe", entityClusterId: "entity:priya" }], outcome: "refused" },
+    { content: room(6), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "Fabricated Surrogate", "entity:priya")], assigned: true, outcome: "refused" },
+    { content: room(7), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "Rowan Patel", "entity:priya")], assigned: true, outcome: "model" },
+    { content: room(8), candidates: ["Priya Raman"], modelId: "   ", outcome: "refused" },
+    { content: room(9), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "   ")], outcome: "refused" },
+    ...["priya raman", "[Priya Raman]", "Patient Priya Raman", "REDACTED_PRIYA_RAMAN", "［Ｐｒｉｙａ   Ｒａｍａｎ］"].map((echo, i): Case => ({ content: room(10 + i), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", echo)], outcome: "refused" })),
+    ...([["Élodie", "[ÉLODIE]"], ["Иван", "[Иван]"], ["Иван", "Пациент Иван"], ["محمد", "بمحمد"], ["محمد", "[محمد]"], ["דוד", "לדוד"], ["王伟", "患者王伟"], ["A", "a"], ["1", "1"], ["id", "ID"], ["人", "人"]] as const)
+      .map(([span, echo], i): Case => ({ content: unicode(`echo ${i}`), candidates: [span], verdicts: [pii(span, echo)], outcome: "refused" })),
+    {
+      content: unicode("distinct replacements"),
+      candidates: ["Éli", "Иван", "محمد", "דוד", "王伟", "人", "A", "1", "id"],
+      verdicts: [pii("Éli", "Élise"), pii("Иван", "Иванов"), pii("محمد", "المحمدي"), pii("דוד", "הדודים"), pii("王伟", "[人物]"), pii("人", "[人物]"), pii("A", "A [person]"), pii("1", "[person-1]"), pii("id", "[id]")],
+      outcome: "model",
+    },
+  ]
+  const unmodelled = try scrubAll(withoutModel, false)
+  const modelled = try scrubAll(withModel, true)
+  try Effect.try(() => assert.deepStrictEqual({
+    unmodelled: unmodelled.outcomes,
+    modelled: modelled.outcomes,
+    mixedEscalated: modelled.escalated[mixed],
+    largeEscalated: modelled.escalated[large]?.length,
+  }, {
+    unmodelled: expected(withoutModel),
+    modelled: expected(withModel),
+    mixedEscalated: ["priya"],
+    largeEscalated: 240,
+  }))
+}, 60_000)
 
 // spec/core/actionPlanning.md, "A promoted subaction keeps its umbrella's summarize and model class unless it sets its own"
 it.effect(`Promoted subactions preserve summarize and modelClass with override precedence and pin their discriminator (spec/core/actionPlanning.md, "A promoted subaction keeps its umbrella's summarize and model class unless it sets its own")`, () => effect {
@@ -5730,7 +6183,7 @@ it('Wrap an external reference with one line per metadata field (spec/core/secur
   })
 })
 
-it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions")', effect () => {
   const ordinaryElement = "A guide to <final-step>review</final-step> comes next"
   assert.deepEqual([
     sanitizeOutboundText("Hello world</final>"),
@@ -5752,6 +6205,95 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
     stripReasoningBlocks("Hello <think /> world"),
   ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after", "<think/>Visible answer", "Hello <think /> world"])
   assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
+  assert.deepStrictEqual({
+    quotedSlashGt: sanitizeOutboundText('before <think hint="a /> b">secret reasoning</think> after'),
+    quotedSlashGtToolCall: sanitizeOutboundText("before <tool_call args='{\"expr\":\"x /> y\"}'>internal tool call</tool_call> after"),
+    quotedSlashGtBlocks: stripReasoningBlocks('before <think hint="a /> b">secret reasoning</think> after'),
+    quotedValueAcrossNewline: sanitizeOutboundText('before <think hint="a\nb /> c">secret</think> after'),
+    unquotedApostrophe: sanitizeOutboundText("<think hint=it's>secret</think> ok"),
+    unclosedQuote: sanitizeOutboundText('<think hint="unclosed>secret</think> ok'),
+    unclosedSingleQuoteBeforeApostrophe: sanitizeOutboundText("<think hint='>secret it's</think> ok"),
+    unclosedSingleQuoteBeforeApostropheWords: sanitizeOutboundText("<think hint='>secret it's fine</think> ok"),
+    unclosedDoubleQuoteBeforeQuotes: sanitizeOutboundText('<think hint=">secret "quoted" stuff</think> ok'),
+    quotedOpenTag: sanitizeOutboundText('<think hint="<think>">secret</think> ok'),
+    quotedCloseTag: sanitizeOutboundText('<think a="x</think>">s</think>ok'),
+    quotedCloseTagBlocks: stripReasoningBlocks('<think a="x</think>">s</think>ok'),
+    slashGtBeforeQuotedClose: sanitizeOutboundText('<think a="/>secret</think> "quoted" ok'),
+    strayFinalWithAttribute: sanitizeOutboundText("a </final x> b"),
+    proseLessThan: sanitizeOutboundText("Check if a < think about b, then reply. <think>hidden</think>Done."),
+    proseApostropheLessThan: sanitizeOutboundText("Check if a < think it's fine. <think>secret</think> Done."),
+    proseApostropheLessThanBlocks: stripReasoningBlocks("Check if a < think it's fine. <think>secret</think> Done."),
+    crossAlias: sanitizeOutboundText("Hi <think>draft</thinking> answer"),
+    attributedSelfClosing: sanitizeOutboundText('Hello <think mode="fast" hint="a > b" />world'),
+    unquotedSelfClosing: sanitizeOutboundText("Hello <think a=1/>world"),
+    lessThanInValue: sanitizeOutboundText("<think data-x=a<b>secret</think> ok"),
+    lessThanInToolCallValue: sanitizeOutboundText('<tool_call name=a<b>{"x":1}</tool_call> ok'),
+    lessThanAfterName: sanitizeOutboundText("<think x<y>secret</think> ok"),
+    lessThanInSpacedTag: sanitizeOutboundText("< think x<y>secret</think> ok"),
+    repeatedOpenHead: sanitizeOutboundText("<think <think>secret</think> ok"),
+    openHeadRunsIntoClose: sanitizeOutboundText("<think\nsecret plan x < y</think> Hello."),
+    openHeadRunsIntoCloseBlocks: stripReasoningBlocks("<think\nsecret plan x < y</think> Hello."),
+    missingGtBeforeClose: sanitizeOutboundText("<thinking SECRET</thinking>Answer"),
+    nestedElementInMalformedOpen: sanitizeOutboundText("Hi <think\n<step>SECRET</step>\n</think>Answer"),
+    lessThanDigitInValue: sanitizeOutboundText("<think time<5>SECRET</think>Answer"),
+    spokenQuotedSlashGt: sanitizeSpeechText('<think hint="a /> b">secret reasoning</think>Hello world.'),
+    spokenUnclosedSingleQuote: sanitizeSpeechText("<think hint='>secret it's</think> ok"),
+    spokenLessThanInValue: sanitizeSpeechText("<think data-x=a<b>secret plan</think> Hello."),
+    spokenOpenHeadRunsIntoClose: sanitizeSpeechText("<think\nsecret plan x < y</think> Hello."),
+    spokenQuotedGtSelfClosing: sanitizeSpeechText('<think a=">secret plan" />Hello.'),
+    spokenNestedElementInMalformedOpen: sanitizeSpeechText("Hi <think\n<step>SECRET</step>\n</think>Answer"),
+  }, {
+    quotedSlashGt: "before  after",
+    quotedSlashGtToolCall: "before  after",
+    quotedSlashGtBlocks: "before  after",
+    quotedValueAcrossNewline: "before  after",
+    unquotedApostrophe: "ok",
+    unclosedQuote: "ok",
+    unclosedSingleQuoteBeforeApostrophe: "ok",
+    unclosedSingleQuoteBeforeApostropheWords: "ok",
+    unclosedDoubleQuoteBeforeQuotes: "ok",
+    quotedOpenTag: "ok",
+    quotedCloseTag: "ok",
+    quotedCloseTagBlocks: "ok",
+    slashGtBeforeQuotedClose: '"quoted" ok',
+    strayFinalWithAttribute: "a  b",
+    proseLessThan: "Check if a < think about b, then reply. Done.",
+    proseApostropheLessThan: "Check if a < think it's fine.  Done.",
+    proseApostropheLessThanBlocks: "Check if a < think it's fine.  Done.",
+    crossAlias: "Hi  answer",
+    attributedSelfClosing: "Hello world",
+    unquotedSelfClosing: "Hello world",
+    lessThanInValue: "ok",
+    lessThanInToolCallValue: "ok",
+    lessThanAfterName: "ok",
+    lessThanInSpacedTag: "ok",
+    repeatedOpenHead: "ok",
+    openHeadRunsIntoClose: "",
+    openHeadRunsIntoCloseBlocks: "",
+    missingGtBeforeClose: "",
+    nestedElementInMalformedOpen: "Hi Answer",
+    lessThanDigitInValue: "Answer",
+    spokenQuotedSlashGt: "Hello world.",
+    spokenUnclosedSingleQuote: "ok",
+    spokenLessThanInValue: "Hello.",
+    spokenOpenHeadRunsIntoClose: "",
+    spokenQuotedGtSelfClosing: "Hello.",
+    spokenNestedElementInMalformedOpen: "Hi Answer",
+  })
+  const unterminatedAttributes = `<think ${'"a"'.repeat(2500)}<`
+  const unterminatedFinal = `<final ${"'x'".repeat(2500)}<`
+  const repeatedOpenHeads = '<think a="b" '.repeat(80_000)
+  const repeatedQuotedCloses = '<think a="</think>" '.repeat(60_000)
+  const startMs = Date.now()
+  assert.deepStrictEqual([
+    sanitizeOutboundText(unterminatedAttributes),
+    sanitizeOutboundText(unterminatedFinal),
+    sanitizeOutboundTextWithLiterals(`ok ${unterminatedAttributes}`, [{ start: 0, end: 2 }]).text,
+    sanitizeOutboundText(repeatedOpenHeads),
+    sanitizeOutboundText(repeatedQuotedCloses),
+    stripReasoningBlocks(repeatedQuotedCloses),
+  ], [unterminatedAttributes, unterminatedFinal, `ok ${unterminatedAttributes}`, repeatedOpenHeads.trim(), "", ""])
+  assert.isBelow(Date.now() - startMs, 500)
   assert.deepStrictEqual([
     isSafeExecutableValue("node"),
     isSafeExecutableValue("/usr/bin/node"),
@@ -5766,11 +6308,31 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
     isSafeExecutableValue("/usr/bin/curl https://evil.example/payload"),
   ], [true, true, true, true, false, false, false, false, false, false, false])
 })
-it('Keep a TOON __proto__ key as own data instead of mutating the result prototype (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+it("Future timestamps use the same floored magnitude as past ones (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const now = Date.now()
+  assert.deepStrictEqual(
+    [formatTimestamp(now + 61_000), formatTimestamp(now + 90 * 60000), formatTimestamp(now + 23.5 * 3600000), formatTimestamp(now - 61_000)],
+    ["in 1 minute", "in 1 hour", "in 23 hours", "1 minute ago"],
+  )
+})
+it('Keep a TOON __proto__ key as own data instead of mutating the result prototype, and describe a thrown value that cannot be stringified (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
   const parsed = parseToonKeyValue('__proto__: {"isAdmin": true}\nname: x')
   assert.isNotNull(parsed)
   assert.deepStrictEqual([Object.hasOwn(parsed, "__proto__"), Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype, (parsed as Record<string, unknown>).isAdmin], [true, ["__proto__", "name"], true, undefined])
   const indexed = parseToonKeyValue("__proto__[0]: polluted\nname: x")
   assert.isNotNull(indexed)
   assert.deepStrictEqual([Object.hasOwn(indexed, "__proto__"), Object.getPrototypeOf(indexed) === Object.prototype], [true, true])
+  const nullPrototype: unknown = Object.create(null)
+  const throwingToString: unknown = { toString: throwOnRead({ failure: new Error("boom") }) }
+  const throwingMessage = Object.defineProperty(new Error("x"), "message", { get: throwOnRead({ failure: new Error("getter boom") }) })
+  const original = new Error("original")
+  assert.deepStrictEqual({
+    formatted: [nullPrototype, throwingToString, throwingMessage, new Error("hi"), "plain", null].map(formatError),
+    wrapped: [nullPrototype, throwingToString, 42].map((cause) => asError(cause).message),
+    preserved: asError(original) === original,
+  }, {
+    formatted: ["[object Object]", "[object Object]", "[object Error]", "hi", "plain", "null"],
+    wrapped: ["[object Object]", "[object Object]", "42"],
+    preserved: true,
+  })
 })

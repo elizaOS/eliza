@@ -90,11 +90,13 @@ export const RoutineCreate = Schema.Struct({
 })
 export type RoutineCreate = typeof RoutineCreate.Type
 
-export const RoutineUpdate = Schema.Struct({ status: Schema.Literals(["active", "paused", "archived"]) })
-export type RoutineUpdate = typeof RoutineUpdate.Type
+export schema RoutineUpdate {
+  status: "active" | "paused" | "archived"
+}
 
-export const OccurrenceAnswer = Schema.Struct({ op: Schema.Literals(["complete", "skip", "snooze", "mute", "unmute"]) })
-export type OccurrenceAnswer = typeof OccurrenceAnswer.Type
+export schema OccurrenceAnswer {
+  op: "complete" | "skip" | "snooze" | "mute" | "unmute"
+}
 
 export const RoutineRequest = Schema.Union([
   Schema.Struct({ op: Schema.Literal("create"), title: Text(200), ...RoutineWhen }),

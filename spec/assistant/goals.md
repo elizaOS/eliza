@@ -85,17 +85,22 @@ pure def sometimesResumedWithoutTheDismissedSlot(s: Goal): bool = s.status == Go
 > towards that same goal, and never folded into another goal whose title
 > only contains its words.
 
-### A new goal is refused only when an active goal has the same title
+### A new goal is refused only when its title is blank or an active goal has the same title
 
-Titles are compared without case and without the spaces around them. A
-title that is part of a longer one names another goal: "Run a marathon"
-is saved beside "Run a half marathon". A paused, archived or satisfied
-goal never stops a new goal with its title.
+Titles are compared without case and without the spaces around them, so
+a title of only spaces is blank and saves nothing. A title that is part
+of a longer one names another goal: "Run a marathon" is saved beside
+"Run a half marathon". A paused, archived or satisfied goal never stops a
+new goal with its title.
 
 ```quint
 pure def duplicatesGoal(status: GoalStatus, title: str, requested: str): bool = status == GoalActive and title == requested
+pure def createGoalAdmitted(requested: str, takenByAnActiveGoal: bool): bool = requested != "" and not(takenByAnActiveGoal)
 pure def lawOnlyAnActiveGoalIsADuplicate(status: GoalStatus, title: str): bool = duplicatesGoal(status, title, title) iff status == GoalActive
 pure def lawADifferentTitleIsNeverADuplicate(status: GoalStatus, title: str, requested: str): bool = title != requested implies not(duplicatesGoal(status, title, requested))
+pure def lawABlankTitleNeverCreatesAGoal(takenByAnActiveGoal: bool): bool = not(createGoalAdmitted("", takenByAnActiveGoal))
+pure def lawATitleAnActiveGoalHasNeverCreatesAGoal(requested: str): bool = not(createGoalAdmitted(requested, true))
+pure def lawANonblankTitleNoActiveGoalHasCreatesAGoal(requested: str): bool = requested != "" implies createGoalAdmitted(requested, false)
 ```
 
 ### A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has
@@ -178,5 +183,36 @@ offered to guests, and a turn reads it only when it asks for it by name.
 
 ```quint
 import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
 pure val ownerGoalsProvider: Provider = { name: "PERSONAL_ASSISTANT_GOALS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
+### OWNER_GOALS manages the owner's goals and check-ins for the owner alone
+
+The owner's agent offers `OWNER_GOALS` to the owner alone, in the tasks and general contexts, to create, update, rename, delete, dismiss check-ins, check in, list or review goals.
+
+```quint
+type GoalActionCadence = None | Daily | Weekly
+type MaybeGoalActionCadence = NoGoalActionCadence | SomeGoalActionCadence({ given: GoalActionCadence })
+type GoalActionStatus = Active | Paused | Archived | Satisfied
+type MaybeGoalActionStatus = NoGoalActionStatus | SomeGoalActionStatus({ given: GoalActionStatus })
+type MaybeGoalActionProgress = NoGoalActionProgress | SomeGoalActionProgress({ given: ReviewState })
+type OwnerGoalsActionInput =
+  | Create({ title: AI::MaybeText, description: AI::MaybeText, cadence: MaybeGoalActionCadence })
+  | Update({ target: AI::MaybeText, status: MaybeGoalActionStatus, cadence: MaybeGoalActionCadence })
+  | Rename({ target: AI::MaybeText, title: AI::MaybeText })
+  | Delete({ target: AI::MaybeText })
+  | DismissCheckin({ target: AI::MaybeText, slot: AI::MaybeText })
+  | Checkin({ target: AI::MaybeText, progress: MaybeGoalActionProgress, note: AI::MaybeText })
+  | ListGoals
+  | Review({ target: AI::MaybeText })
+pure val ownerGoalsAction: Action = {
+  name: "OWNER_GOALS",
+  contexts: Set(C::Tasks, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
 ```
