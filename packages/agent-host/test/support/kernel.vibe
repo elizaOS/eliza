@@ -1,5 +1,7 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/host/resources.md, "Story: Release everything I acquired, once"; spec/agent/access/transport.md, "Story: Answer each local request exactly once"; spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"
-import type { DeviceStorageSnapshot } from "../../src/storage/index.vibe"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import { openDeviceStorage, type DeviceStorageSnapshot } from "../../src/storage/index.vibe"
+import { migrations } from "../../src/storage/schema.vibe"
 import type { AgentPlugin, ModuleFactory } from "../../src/host/module.vibe"
 import type { RunningAgent } from "../../src/host/process.vibe"
 import { startAgentChild, type AgentChild, type AgentRun, type Transport } from "./child.ts"
@@ -134,6 +136,27 @@ export effect function stream(reachable: Reachable, asked: LocalRequest, cut?: S
   const signed = authorized(reachable, asked)
   return try host(`${asked.method} ${asked.path} stream`, (): Promise<StreamedAnswer> =>
     transport.kind === "socket" ? requestStream(transport.path, signed, cut, opened) : httpRequestStream(transport.port, signed, cut, opened))
+}
+
+export effect function startCloudOwner(
+  launch: LaunchOptions = {},
+  extras: Omit<InProcessOptions, "launch" | "cloud"> = {},
+) {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    ...extras,
+    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", ...launch },
+    frame: { credential: { version: 1, value: deviceKey }, ...extras.frame },
+  })
+  return { cloud, agent }
+}
+
+export effect function openTestStore(directory: string, persistMemory: boolean, list = migrations) {
+  return try host("open the store", () => openDeviceStorage({ stateDirectory: directory, persistMemory, account: null, embeddingDimensions: 0, migrations: list }))
+}
+
+export effect function closeTestStore(adapter: IDatabaseAdapter) {
+  try host("close the store", () => adapter.close())
 }
 
 export effect function events(reachable: Reachable, streams: readonly string[], clientId?: string) {

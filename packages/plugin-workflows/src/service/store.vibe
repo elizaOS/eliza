@@ -5,6 +5,7 @@ import type { WakeupRun } from "../../gen/workflow__execution.effect.vibe"
 import type { ApprovalRun } from "../../gen/workflow__approvals.effect.vibe"
 import type { GeneratedRun } from "../../gen/workflow__generated.effect.vibe"
 import type { RunBudget } from "../../gen/workflow__budget.effect.vibe"
+import type { RunScope } from "../../gen/workflow__runScope.effect.vibe"
 import type { PhoneScheduledOccurrence, PhoneWorkflowSpec } from "@elizaos/plugin-workflow-client"
 import type { DigestSourceRecord, DigestSpec } from "@elizaos/plugin-workflow-client"
 import type { WorkflowDeviceOperation } from "@elizaos/plugin-workflow-client"
@@ -103,6 +104,7 @@ export interface RunRow {
   readonly waitDigest?: string
   readonly signals?: readonly { readonly name: string; readonly payload: unknown; readonly receivedAt: string; readonly receivedBy: string }[]
   readonly budget?: RunBudget
+  readonly runScope?: RunScope
   readonly providerUsageOverage?: { readonly modelCall: number; readonly promptTokens: number; readonly completionTokens: number; readonly estimatedCostMicros: number }
   readonly compactedSteps?: number
 }

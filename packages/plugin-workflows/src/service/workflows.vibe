@@ -110,7 +110,7 @@ export function phoneWorkflowCatalog(modelAvailable: boolean, deviceAvailable: b
     available: deviceAvailable, ...(deviceAvailable ? {} : { reason }), ...(requiredDeviceProtocol === undefined ? {} : { requiredDeviceProtocol }),
   })
   return {
-    specVersion: 1, ...(modelAvailable ? { generationProtocol: 1 } : {}), catalogRevision: PHONE_CATALOG_REVISION, compilerRevision: PHONE_COMPILER_REVISION,
+    specVersion: 1, ...(modelAvailable ? { generationProtocol: 1 as const } : {}), catalogRevision: PHONE_CATALOG_REVISION, compilerRevision: PHONE_COMPILER_REVISION,
     maximumSteps: 32, maximumSpecBytes: 65536, maximumOutputBytes: 65536, maximumSavedNoteCharacters: 32000, maximumNotificationBodyCharacters: 2000, maximumSpeechCharacters: 5000,
     triggers: [
       { kind: "manual", available: true },
@@ -301,7 +301,7 @@ Only use operations in allowedOperations. Notes, Calendar and reminder reads MUS
 function workflowDrafts(host: WorkflowHost) {
   const modelAvailable = host.draft !== undefined
   const catalog = () => phoneWorkflowCatalog(modelAvailable, host.device !== undefined)
-  const parsedCatalog = (): PhoneWorkflowCatalog => catalog() as unknown as PhoneWorkflowCatalog
+  const parsedCatalog = (): PhoneWorkflowCatalog => catalog()
 
   effect function deviceProtocol(): number!! {
     const enrolled = host.device === undefined ? undefined : try host.device.enrollment
@@ -1648,7 +1648,20 @@ function workflowConformance(
     return (try db(store.run(runId)))?.budget ?? B.initial
   }
 
-  return { admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, generatedStep, generatedState, budgetStep, budgetState }
+  effect function runScopeStep(runId: string, change: R.Event): R.RunScope!(R.Rejected | WorkflowRefused) {
+    return try lock(effect {
+      const row = try runOrPlaceholder(runId)
+      const runScope = try R.apply(row.runScope ?? R.initial, change)
+      try persist({ ...row, runScope })
+      return runScope
+    })
+  }
+
+  effect function runScopeState(runId: string): R.RunScope!WorkflowRefused {
+    return (try db(store.run(runId)))?.runScope ?? R.initial
+  }
+
+  return { admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, generatedStep, generatedState, budgetStep, budgetState, runScopeStep, runScopeState }
 }
 
 export type WorkflowService = Effect.Success<ReturnType<typeof openWorkflows>>
@@ -1680,7 +1693,7 @@ export effect function openWorkflows(host: WorkflowHost) {
     save, saveReceipt, list, listDefinitions, detail, activation, metadata, metadataReceipt, lifecycle, lifecycleReceipt, revisions, restoreRevision, evaluationSuite,
   } = workflowDefinitions(rows, drafts, schedules)
   const {
-    admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, generatedStep, generatedState, budgetStep, budgetState,
+    admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, generatedStep, generatedState, budgetStep, budgetState, runScopeStep, runScopeState,
   } = workflowConformance(rows)
 
   effect function settle(runId: string) {
@@ -1749,7 +1762,7 @@ export effect function openWorkflows(host: WorkflowHost) {
     run, submit, launch, settle, submission, executions, execution, cancel, approvals, decide, phoneReview, arm, fire, start, stop, definitionOf, writeDefinition, admitted,
     project, runOf, updateRun, executed, persist, finishApprovals, freshRun, definitionView, runView, recordOccurrence, deviceProtocol, refuse,
     admissionStep, admissionState, lifecycleStep, lifecycleOf, executionStep, executionState, approvalStep, approvalState, signal, runEvents, revisions, restoreRevision, evaluationSuite,
-    generatedStep, generatedState, budgetStep, budgetState, checkSource, generatedActivation,
+    generatedStep, generatedState, budgetStep, budgetState, runScopeStep, runScopeState, checkSource, generatedActivation,
   }
 }
 

@@ -1,0 +1,175 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import {
+  parseMeetingUrl,
+  type AccessContext,
+  type IAgentRuntime,
+  type MeetingJoinRequest,
+  type MeetingSession,
+  type UUID,
+} from "@elizaos/core"
+import { DisclosureAuditTracker, selectSessionForViewer } from "./disclosure.vibe"
+import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
+import type { MeetingService } from "./service.vibe"
+import type { CreateMeetingRequest, ImportZoomMeetingRequest } from "./types.vibe"
+
+export type MeetingsRouteTarget = () => MeetingService | undefined
+
+type Answer = { readonly status: number; readonly body: object }
+
+const JOIN_ERROR_STATUS: Record<MeetingJoinError["code"], number> = {
+  invalid_url: 400,
+  unsupported_platform: 422,
+  unsupported_host: 422,
+  policy_blocked: 403,
+  already_joined: 409,
+  invalid_duration_cap: 400,
+  insufficient_credits: 402,
+}
+
+const param = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
+
+function accessContextOf(input: RouteInput): AccessContext | undefined {
+  const ctx = (input as { readonly accessContext?: unknown }).accessContext
+  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+}
+
+function isOwnerAccess(ctx: AccessContext | undefined): boolean {
+  if (!ctx) return true
+  return ctx.isOwner === true || ctx.role === "OWNER"
+}
+
+function ownerForbidden(): Answer {
+  return { status: 403, body: { error: "owner authorization required" } }
+}
+
+function runtimeOf(service: MeetingService): Pick<IAgentRuntime, "agentId" | "getMemoryById"> {
+  return service.getRuntime()
+}
+
+function sessionForViewer(
+  service: MeetingService,
+  input: RouteInput,
+  session: MeetingSession,
+  audit: DisclosureAuditTracker,
+): Promise<MeetingSession> {
+  return selectSessionForViewer(runtimeOf(service), accessContextOf(input), session, audit)
+}
+
+function routeOver(target: MeetingsRouteTarget) {
+  return (
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    handle: (input: RouteInput, service: MeetingService) => Promise<Answer> | Answer,
+  ): LocalRoute => ({
+    method,
+    path,
+    handler: async (input) => {
+      const service = target()
+      if (!service) return { status: 503, body: { error: "meetings service is not running" } }
+      return handle(input, service)
+    },
+  })
+}
+
+export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
+  const route = routeOver(target)
+  const audit = new DisclosureAuditTracker()
+  return [
+    route("POST", "/api/meetings", async (input, service) => {
+      if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
+      const body = (input.body && typeof input.body === "object" ? input.body : undefined) as CreateMeetingRequest | undefined
+      if (!body || typeof body.meetingUrl !== "string" || !body.meetingUrl.trim()) {
+        return { status: 400, body: { error: "meetingUrl is required" } }
+      }
+      const parsed = parseMeetingUrl(body.meetingUrl)
+      if (!parsed) {
+        return { status: 400, body: { error: "meetingUrl is not a recognizable meeting link" } }
+      }
+      if (body.platform && body.platform !== parsed.platform) {
+        return {
+          status: 400,
+          body: { error: `platform mismatch: URL is a ${parsed.platform} link, request says ${body.platform}` },
+        }
+      }
+      const request: MeetingJoinRequest = {
+        platform: parsed.platform,
+        meetingUrl: body.meetingUrl,
+        botName: body.botName,
+        language: body.language,
+        retainAudio: body.retainAudio,
+        maxDurationMs: body.maxDurationMs,
+        calendarEventId: body.calendarEventId,
+      }
+      try {
+        const session = await service.requestJoin(request)
+        return { status: 201, body: { session: await sessionForViewer(service, input, session, audit) } }
+      } catch (err) {
+        if (err instanceof MeetingJoinError) {
+          return { status: JOIN_ERROR_STATUS[err.code], body: { error: err.message, code: err.code } }
+        }
+        throw err
+      }
+    }),
+    route("GET", "/api/meetings", async (input, service) => {
+      const activeParam = input.query.get("active")
+      const active = activeParam === "1" || activeParam === "true" ? true : undefined
+      const sessions = await Promise.all(
+        service.listSessions({ active }).map((session) => sessionForViewer(service, input, session, audit)),
+      )
+      return { status: 200, body: { sessions } }
+    }),
+    route("POST", "/api/meetings/import/zoom", async (input, service) => {
+      if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
+      const body = (input.body && typeof input.body === "object" ? input.body : undefined) as ImportZoomMeetingRequest | undefined
+      if (!body || typeof body.meetingId !== "string" || !body.meetingId.trim()) {
+        return { status: 400, body: { error: "meetingId is required" } }
+      }
+      if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || !body.accessToken.trim())) {
+        return { status: 400, body: { error: "accessToken must be a non-empty string" } }
+      }
+      if (body.retainRecordings !== undefined && typeof body.retainRecordings !== "boolean") {
+        return { status: 400, body: { error: "retainRecordings must be boolean" } }
+      }
+      if (body.maxFileBytes !== undefined && (!Number.isSafeInteger(body.maxFileBytes) || body.maxFileBytes <= 0)) {
+        return { status: 400, body: { error: "maxFileBytes must be a positive safe integer" } }
+      }
+      if (body.maxTotalBytes !== undefined && (!Number.isSafeInteger(body.maxTotalBytes) || body.maxTotalBytes <= 0)) {
+        return { status: 400, body: { error: "maxTotalBytes must be a positive safe integer" } }
+      }
+      try {
+        const result = await service.importZoomMeeting(body)
+        return { status: 201, body: result }
+      } catch (error) {
+        if (error instanceof ZoomCloudImportError) {
+          return {
+            status: error.status && error.status >= 400 ? error.status : 502,
+            body: { error: error.message, code: error.code, requestId: error.requestId },
+          }
+        }
+        throw error
+      }
+    }),
+    route("GET", "/api/meetings/{id}", async (input, service) => {
+      const session = service.getSession(param(input, "id") as UUID)
+      if (!session) return { status: 404, body: { error: "not found" } }
+      return { status: 200, body: { session: await sessionForViewer(service, input, session, audit) } }
+    }),
+    route("DELETE", "/api/meetings/{id}", async (input, service) => {
+      if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
+      const id = param(input, "id") as UUID
+      const session = service.getSession(id)
+      if (!session) return { status: 404, body: { error: "not found" } }
+      const stopped = service.stopSession(id)
+      const stopping = service.getSession(id)
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          stopped,
+          session: stopping ? await sessionForViewer(service, input, stopping, audit) : null,
+        },
+      }
+    }),
+  ]
+}

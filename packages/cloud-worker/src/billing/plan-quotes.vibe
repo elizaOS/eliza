@@ -10,7 +10,7 @@ import { requestDigest } from "../shared/dispatch-once.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
-import { newPlanReview } from "./plan-command-state.vibe"
+import { newPlanReview, readPlanCommand, type PlanCommandRecord } from "./plan-command-state.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey } from "./plans.vibe"
 import { readSubscription } from "./subscriptions.vibe"
 
@@ -223,4 +223,85 @@ export effect function recheckUndoPlanQuote(quote: ReviewedPlanQuote) {
     periodStart: terms.periodStart, periodEnd: terms.periodEnd, cancelAtPeriodEnd: true }, stripeTimeout)
   if (requestDigest(current) !== requestDigest(quote.binding)) throw refused("BillingStateConflict")
   try previewUndoRenewal(quote.command.subscriptionId, current, terms.periodEnd, terms.recurringCents, stripeTimeout)
+}
+
+export const planCommandIdPattern = /^cmd_[0-9a-f]{32}$/
+export const planProviderRead = { timeout: 8_000 }
+
+export effect function requirePlanConfirmation(input: PlanConfirmation, idempotencyKeyPattern: RegExp) {
+  if (!idempotencyKeyPattern.test(input.idempotencyKey) || input.quoteId === "" ||
+      (input.expectedSubscriptionRevision !== undefined && (!Number.isSafeInteger(input.expectedSubscriptionRevision) || input.expectedSubscriptionRevision < 1)))
+    throw refused("InvalidRequest")
+}
+
+export effect function recheckPlanQuoteOrUnavailable<A, E extends { readonly _tag: string }, R>(work: A!E!R) {
+  return work catch effect (failure) => {
+    if (failure._tag === "Refused") throw failure
+    throw refused("ProviderUnavailable", "NoReason", (try Clock.currentTimeMillis) + 5_000)
+  }
+}
+
+export effect function reconfirmFreshOwner(
+  authorization: string | undefined,
+  own: { readonly sessionKey: string; readonly userId: string; readonly organizationId: string },
+) {
+  const fresh = try freshOwner(authorization)
+  if (fresh.sessionKey !== own.sessionKey || fresh.userId !== own.userId || fresh.organizationId !== own.organizationId)
+    throw refused("AuthenticationRequired")
+}
+
+export effect function sweepPendingPlanCommands<R>(
+  sql: string,
+  expectedKind: Command["kind"],
+  label: string,
+  advance: (store: Store.Shape, row: PlanCommandRecord) => unknown!{ readonly _tag: string }!R,
+) {
+  const store = try Store
+  const pending = store.transaction((tx) => tx.query(sql, [])) catch () => []
+  for (const found of pending) {
+    const commandId = found.key
+    if (typeof commandId !== "string") continue
+    const refreshed = effect {
+      const row = try store.transaction((tx) => readPlanCommand(tx, commandId, false))
+      if (row?.command.kind === expectedKind) try advance(store, row)
+    }
+    refreshed catch effect (failure) => {
+      try annotateLogs(logWarning(`a reviewed ${label} could not be settled`), { commandId, failure: failure._tag })
+    }
+  }
+}
+
+export effect function readPlanCommandForKind(
+  tx: Tx,
+  organizationId: string,
+  commandId: string,
+  kind: Command["kind"],
+  lock: boolean,
+) {
+  const row = try readPlanCommand(tx, commandId, lock)
+  if (row === undefined || row.organizationId !== organizationId || row.command.kind !== kind) throw refused("NotFound")
+  return row
+}
+
+export effect function assertPlanBindingPrices(quote: ReviewedPlanQuote) {
+  const source = wirePlanKey(quote.command.quote.sourcePlanKey)
+  const target = wirePlanKey(quote.command.quote.targetPlanKey)
+  const billing = (try Deployment).settings.billing
+  if (billing === undefined || source === "free" || target === "free") throw refused("CapabilityUnavailable")
+  if (billing.plans[source]?.priceId !== quote.binding.sourcePriceId || billing.plans[target]?.priceId !== quote.binding.targetPriceId)
+    throw refused("BillingStateConflict")
+}
+
+export effect function readQuoteForConfirmation(
+  store: Store.Shape,
+  own: { readonly organizationId: string; readonly userId: string },
+  quoteId: string,
+  kind: Extract<Command["kind"], "UpgradeCommand" | "DowngradeCommand">,
+  expectedSubscriptionRevision: number | undefined,
+) {
+  return try store.transaction(effect (tx: Tx) => {
+    const quoted = try readReviewedPlanQuote(tx, own, quoteId)
+    try readSubscriptionForConfirmation(tx, own.organizationId, quoted, kind, expectedSubscriptionRevision, try Clock.currentTimeMillis)
+    return quoted
+  })
 }

@@ -1,75 +1,89 @@
-// spec/form/index.md, "Story: Complete a form across several turns"
-import { Machine, stored, type FormSession } from "../gen/form.effect.vibe"
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "Story: Guide a conversational form through agent actions, context, evaluation, and service"
+import type { Plugin } from "@elizaos/core"
+import {
+  formCancelAction,
+  formContextProvider,
+  formEvaluator,
+  formRestoreAction,
+  formStashAction,
+  formSubmitAction,
+} from "./agent.vibe"
+import {
+  CyclicFormDependency,
+  evaluateFormVisibility,
+  InvalidFormDefinition,
+  normalizeControlPath,
+  resolveFormDefinition,
+  type FormControlDefinition,
+  type FormDefinitionInput,
+  type NormalizedFormField,
+  type ResolvedFormDefinition,
+  type VisibilitySnapshot,
+} from "./definition.vibe"
+import {
+  editForm,
+  expireFormSession,
+  FormCallbackInvalid,
+  FormService,
+  formServiceKey,
+  FormStorageUnavailable,
+  MismatchedFormOwner,
+  MissingFormIdentity,
+  readForm,
+  startFormSession,
+  type CallbackDispatchResult,
+  type FormEdit,
+  type FormReference,
+  type FormServiceHost,
+  type FormSessionRecord,
+  type FormStepResult,
+  type SubmissionCallbackHandler,
+} from "./service.vibe"
 
-export error MissingFormIdentity { field: "owner" | "session" }
-export error MismatchedFormOwner { sessionId: string }
-
-export interface FormReference {
-  readonly ownerId: string
-  readonly sessionId: string
+export {
+  CyclicFormDependency,
+  editForm,
+  evaluateFormVisibility,
+  expireFormSession,
+  FormCallbackInvalid,
+  formCancelAction,
+  formContextProvider,
+  formEvaluator,
+  formRestoreAction,
+  FormService,
+  formServiceKey,
+  formStashAction,
+  FormStorageUnavailable,
+  formSubmitAction,
+  InvalidFormDefinition,
+  MismatchedFormOwner,
+  MissingFormIdentity,
+  normalizeControlPath,
+  readForm,
+  resolveFormDefinition,
+  startFormSession,
+  type CallbackDispatchResult,
+  type FormControlDefinition,
+  type FormDefinitionInput,
+  type FormEdit,
+  type FormReference,
+  type FormServiceHost,
+  type FormSessionRecord,
+  type FormStepResult,
+  type NormalizedFormField,
+  type ResolvedFormDefinition,
+  type SubmissionCallbackHandler,
+  type VisibilitySnapshot,
 }
 
-export effect function readForm(ref: FormReference) {
-  const key = try sessionKey(ref)
-  provide stored(key) {
-    const session = try (try Machine).get()
-    try verifyOwner(ref, session)
-    return session
-  }
+export const formPlugin: Plugin = {
+  name: "@elizaos/plugin-form",
+  description: "Structured conversational forms — FormService, form context provider, form evaluator, and submit/stash/restore/cancel actions.",
+  services: [FormService],
+  actions: [formSubmitAction, formStashAction, formRestoreAction, formCancelAction],
+  providers: [formContextProvider],
+  evaluators: [formEvaluator],
+  contexts: ["form"],
 }
 
-export effect function startFormSession(ref: FormReference, definition: {
-  readonly formId: string
-  readonly fields: readonly string[]
-  readonly required: readonly string[]
-  readonly deadline: number
-}) {
-  const key = try sessionKey(ref)
-  provide stored(key) {
-    return try (try Machine).receive({
-      type: "startForm",
-      ownerId: ref.ownerId,
-      formId: definition.formId,
-      visible: [...new Set(definition.fields)],
-      required: [...new Set(definition.required)],
-      deadline: definition.deadline,
-    })
-  }
-}
-
-export type FormEdit =
-  | { readonly type: "recordAnswer"; readonly question: string; readonly answerText: string; readonly confirmed: boolean; readonly visible: string[]; readonly required: string[] }
-  | { readonly type: "confirmAnswer"; readonly question: string }
-  | { readonly type: "stashForm" | "resumeForm" | "cancelForm" | "submitForm" }
-
-export effect function editForm(ref: FormReference, version: number, edit: FormEdit) {
-  const key = try sessionKey(ref)
-  const at = try Clock.currentTimeMillis
-  provide stored(key) {
-    const machine = try Machine
-    try verifyOwner(ref, try machine.get())
-    return try machine.receive({ ...edit, ownerId: ref.ownerId, version, at })
-  }
-}
-
-export effect function expireFormSession(ref: FormReference) {
-  const key = try sessionKey(ref)
-  const at = try Clock.currentTimeMillis
-  provide stored(key) {
-    const machine = try Machine
-    try verifyOwner(ref, try machine.get())
-    return try machine.send({ type: "expireForm", at })
-  }
-}
-
-effect function sessionKey(ref: FormReference) {
-  if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
-  if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
-  return "form:" + ref.ownerId.length + ":" + ref.ownerId + ":" + ref.sessionId
-}
-
-effect function verifyOwner(ref: FormReference, session: FormSession) {
-  if (session.ownerId !== "" && session.ownerId !== ref.ownerId) {
-    throw new MismatchedFormOwner({ sessionId: ref.sessionId })
-  }
-}
+export default formPlugin
