@@ -6,7 +6,7 @@ import type { PtyPlugin } from "./types.vibe"
 import { instances as ptySettings } from "../gen/pty__policy.effect.vibe"
 
 export const ptyPlugin: PtyPlugin = {
-  name: "pty",
+  name: "@elizaos/plugin-pty",
   description: "Interactive PTY terminal service — real CLI (eliza-code on cerebras) in the web terminal",
   services: [PtyService],
   actions: [ptySessionAction],

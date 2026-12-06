@@ -1,15 +1,17 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
 import { assert, it } from "@effect/vitest"
 import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
 import type { IAgentRuntime, Memory } from "@elizaos/core"
 import { readReminders, writeReminder, ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
+import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecordsUnavailable } from "../src/index.vibe"
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
 
 module node {
-  import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
@@ -34,8 +36,13 @@ module node {
     writeFileSync(file, typeof document === "string" ? document : JSON.stringify(document))
     return file
   }
+  /** @throws {never} */
+  export function writeCorruptDeliveries(dir: string, text: string): void {
+    mkdirSync(join(dir, "reminders"), { recursive: true })
+    writeFileSync(join(dir, "reminders", "deliveries.json"), text)
+  }
 }
-import { jsonResponse, savedDocument, scratch, sentJson, writeEarlier } from node
+import { jsonResponse, savedDocument, scratch, sentJson, writeCorruptDeliveries, writeEarlier } from node
 
 const zone = "America/New_York"
 const start = Date.parse("2026-11-30T14:00:00.000Z")
@@ -666,4 +673,65 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     kept: true,
     control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
+})
+
+it.effect("Preserve reminder delivery records across restarts without replacing existing rows or escalating dismissed or early reminders (spec/reminders/index.md, \"Story: Preserve a reminder and its escalation policy\"; spec/reminders/index.md, \"A legacy reminder is imported only into the matching owner without replacing a current row\"; spec/reminders/index.md, \"A pending reminder escalates when its escalation deadline has arrived\")", () => effect {
+  const dir = scratch()
+  const pending = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const duplicate = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 9999, deliveryStatus: "ReminderDismissed" as const, attempt: 3 }
+  const snoozed = { ownerId: "owner-1", reminderId: "rem-snoozed", scheduledAt: 1000, escalationAt: 3000, deliveryStatus: "ReminderSnoozed" as const, attempt: 1 }
+  const dismissed = { ownerId: "owner-1", reminderId: "rem-dismissed", scheduledAt: 1000, escalationAt: 1500, deliveryStatus: "ReminderDismissed" as const, attempt: 2 }
+  const otherOwner = { ownerId: "owner-2", reminderId: "rem-other", scheduledAt: 1000, escalationAt: 1500, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const firstRun = try effect {
+    provide reminderRecordsStore(dir) {
+      const importedPending = try importReminder("owner-1", pending)
+      const importedDuplicate = try importReminder("owner-1", duplicate)
+      const importedWrongOwner = try importReminder("owner-1", otherOwner)
+      const importedSnoozed = try importReminder("owner-1", snoozed)
+      const importedDismissed = try importReminder("owner-1", dismissed)
+      const importedOtherOwner = try importReminder("owner-2", otherOwner)
+      return { importedPending, importedDuplicate, importedWrongOwner, importedSnoozed, importedDismissed, importedOtherOwner }
+    }
+  }
+  try TestClock.setTime(1999)
+  const beforeDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return {
+        emptyOwner: try overdueReminders(""),
+        ownerOne: (try overdueReminders("owner-1")).map((row) => row.reminderId),
+        ownerTwo: (try overdueReminders("owner-2")).map((row) => row.reminderId),
+      }
+    }
+  }
+  try TestClock.setTime(2500)
+  const afterPendingDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return (try overdueReminders("owner-1")).map((row) => ({ id: row.reminderId, status: row.deliveryStatus, escalationAt: row.escalationAt }))
+    }
+  }
+  try TestClock.setTime(3000)
+  const afterSnoozeDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return (try overdueReminders("owner-1")).map((row) => row.reminderId)
+    }
+  }
+  const corruptDir = scratch()
+  writeCorruptDeliveries(corruptDir, "{not valid json")
+  const corruptTag = try effect {
+    provide reminderRecordsStore(corruptDir) {
+      return overdueReminders("owner-1") catch (error) => match (error) {
+        when ReminderRecordsUnavailable: error._tag;
+      }
+    }
+  }
+  try Effect.try(() => assert.deepStrictEqual(
+    { firstRun, beforeDeadline, afterPendingDeadline, afterSnoozeDeadline, corruptTag },
+    {
+      firstRun: { importedPending: true, importedDuplicate: false, importedWrongOwner: false, importedSnoozed: true, importedDismissed: true, importedOtherOwner: true },
+      beforeDeadline: { emptyOwner: [], ownerOne: [], ownerTwo: ["rem-other"] },
+      afterPendingDeadline: [{ id: "rem-pending", status: "ReminderPending", escalationAt: 2000 }],
+      afterSnoozeDeadline: ["rem-pending", "rem-snoozed"],
+      corruptTag: "ReminderRecordsUnavailable",
+    },
+  ))
 })

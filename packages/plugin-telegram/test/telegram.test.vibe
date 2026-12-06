@@ -3,7 +3,8 @@ import { assert, it } from "@effect/vitest"
 import { NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
+import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
+import { host as telegramHostSender } from "../src/senders.auth.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -889,3 +890,60 @@ it.live(`Photo downloads accept trailing JPEG bytes, sniff non-JPEG photo payloa
   assert.strictEqual(completed.length, 32)
   assert.isTrue(completed.every((item) => item?.mime === "image/jpeg" && item.base64 === fixtureJpeg))
 }))
+
+it.effect('Bot API webhook secret verification, monotonic offset deduplication, 429 retry-after cooldown, and graceful drain enforce reliability rules (spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released")', () => effect {
+  const guard = createTelegramWebhookGuard()
+  try Effect.try(() => {
+    assert.isFalse(verifyTelegramWebhookSecret("", ""))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", undefined))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", "secret-toke"))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", "secret-tokex"))
+    assert.isTrue(verifyTelegramWebhookSecret("secret-token", "secret-token"))
+
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 1, "secret-token"), { accepted: false, reason: "not_configured" })
+    guard.configure("bot-1", "secret-token")
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, undefined), { accepted: false, reason: "invalid_secret" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "wrong-secret"), { accepted: false, reason: "invalid_secret" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: true, lastUpdateId: 10 })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: false, reason: "duplicate_or_stale" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 9, "secret-token"), { accepted: false, reason: "duplicate_or_stale" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 11, "secret-token"), { accepted: true, lastUpdateId: 11 })
+    assert.strictEqual(guard.state("bot-1").lastUpdateId, 11)
+
+    guard.configure("bot-unsigned", undefined, { allowUnsigned: true })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-unsigned", 1), { accepted: true, lastUpdateId: 1 })
+    assert.isTrue(guard.observeOffset("bot-poll", 4))
+    assert.isFalse(guard.observeOffset("bot-poll", 4))
+    assert.isFalse(guard.observeOffset("bot-poll", 3))
+    assert.isTrue(guard.observeOffset("bot-poll", 5))
+
+    assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
+    assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
+    assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Bad Request")))
+  })
+
+  const gate = try createTelegramDeliveryGate()
+  assert.strictEqual(try gate.tryAcquire(1000), "acquired")
+  const delayMs = try gate.recordRateLimit(2, 1000)
+  try Effect.try(() => assert.strictEqual(delayMs, 2000))
+  assert.strictEqual(try gate.tryAcquire(2500), "rate_limited")
+  assert.strictEqual(try gate.tryAcquire(3000), "acquired")
+  const draining = fork gate.drain()
+  try Effect.yieldNow
+  assert.strictEqual((try gate.state()).phase, "DeliveryDraining")
+  assert.strictEqual(try gate.tryAcquire(5000), "draining")
+  try gate.complete()
+  try join draining
+  const stopped = try gate.state()
+  try Effect.try(() => assert.deepStrictEqual([stopped.phase, stopped.inFlight, stopped.rateLimitHits], ["DeliveryStopped", 0, 1]))
+
+  const registry = createTelegramPollerRegistry()
+  const firstClaim = try registry.claim("cred-1", { instanceId: "p-1", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, telegramHostSender)
+  try Effect.try(() => assert.isDefined(firstClaim))
+  assert.isTrue(try registry.isOwner("cred-1", "p-1"))
+  const duplicate = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, telegramHostSender)
+  try Effect.try(() => assert.isUndefined(duplicate))
+  assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
+  const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
+  try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
