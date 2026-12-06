@@ -1,11 +1,10 @@
 // spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran"
 import {
-  mayRunDirectly as runsDirectly, operationNeed, proposalVersion, receiptOutcome as admission, validate as admitted,
+  mayRunDirectly as runsDirectly, opensWebPage as opensPage, operationNeed, proposalVersion, receiptOutcome as admission, validate as admitted,
   type DeviceReceipt as ReceiptFacts, type FailureCode, type OperationType, type ReadBinding, type ReportedOutcome, type ResultEvidence, type Settlement,
 } from "../../gen/agent__deviceActions__operations.effect.vibe"
 import { capabilityName, type Need, type Negotiation } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import type { ReceiptOutcome } from "../../gen/agent__deviceActions.effect.vibe"
-import { NOT_DISPATCHED } from "../client/device-execution.vibe"
 import type { FamilySchemas, OperationOf, OperationSchema } from "./operation-schemas/family.vibe"
 import { personalFamilies } from "./operation-schemas/personal.schema.vibe"
 import { deviceOperations } from "./operation-schemas/device.schema.vibe"
@@ -80,6 +79,10 @@ export function mayRunDirectly(checked: CheckedOperation, binding: ReadBinding, 
   return runsDirectly({ opType: checked.opType, versionTwo: checked.versionTwo, binding, shapeValid: true }, boundToCurrentMessage)
 }
 
+export function opensWebPage(checked: CheckedOperation): boolean {
+  return opensPage(checked.opType)
+}
+
 const Identifier = Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]*$/))
 
 export const DeviceReceipt = Schema.Struct({
@@ -92,6 +95,7 @@ export type DeviceReceipt = typeof DeviceReceipt.Type
 
 const decodeReceipt = Schema.decodeUnknownOption(DeviceReceipt, strict)
 
+export const NOT_DISPATCHED = "DEVICE_NOT_DISPATCHED"
 export const notDispatchedCode = NOT_DISPATCHED
 
 const reportedOf = { applied: "ReportsApplied", failed: "ReportsFailed", unknown: "ReportsUnknown" } as const satisfies Record<DeviceReceipt["outcome"], ReportedOutcome>
