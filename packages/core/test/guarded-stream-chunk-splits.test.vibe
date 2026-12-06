@@ -272,3 +272,56 @@ it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer
     "The monkey ate a cookie in 2026 this morning and the ring bearer walked homeward ",
   )
 })
+
+it.effect("GuardedStreamScanner bounds repeated opener walk-backs in O(window) per push without leaking trailing secrets", effect () => {
+  const secretBearer = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+  const secretEscaped = "inner_perf_secret_987654"
+  const secretSingle = "single_perf_secret_987654"
+  const repeatedCases: {
+    readonly label: string
+    readonly text: string
+    readonly sensitive: readonly string[]
+  }[] = [
+    {
+      label: "Bearer x2000 + end",
+      text: `${"Bearer ".repeat(2000)}end`,
+      sensitive: [],
+    },
+    {
+      label: "Bearer x2000 + token",
+      text: `${"Bearer ".repeat(2000)}${secretBearer}`,
+      sensitive: [secretBearer],
+    },
+    {
+      label: "escaped quote prefix x2000 + secret",
+      text: `${"\\\"api ".repeat(2000)}\\"api_key\\": \\"${secretEscaped}\\"`,
+      sensitive: [secretEscaped],
+    },
+    {
+      label: "single-quoted prefix x2000 + secret",
+      text: `${"'api ".repeat(2000)}'api_key': '${secretSingle}'`,
+      sensitive: [secretSingle],
+    },
+  ]
+
+  for (const sample of repeatedCases) {
+    const chunks16 = sample.text.match(/[\s\S]{1,16}/g) ?? [sample.text]
+    for (const [mode, chunks] of [["whole", [sample.text]], ["16-char chunks", chunks16]] as const) {
+      const startMs = Date.now()
+      const output = try scan([...chunks])
+      const elapsedMs = Date.now() - startMs
+      assert.isBelow(
+        elapsedMs,
+        1000,
+        `${sample.label} (${mode}) took ${elapsedMs}ms (expected < 1000ms)`,
+      )
+      if (sample.sensitive.length === 0) {
+        assert.strictEqual(output.visible, sample.text, `${sample.label} (${mode}) must conserve plain text`)
+      } else {
+        assertNoFragmentReleased(output.safe, [...sample.sensitive])
+        assertNoFragmentReleased(output.visible, [...sample.sensitive])
+        assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label} (${mode}) must swap trailing secret`)
+      }
+    }
+  }
+})
