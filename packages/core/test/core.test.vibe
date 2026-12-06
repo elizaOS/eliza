@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner, formatTimestamp } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, looksLikeActionEnvelopeJson, looksLikeEvaluatorEnvelopeJson, looksLikeSpawnEnvelopeJson, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, sanitizeUserVisibleModelOutput, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner, formatTimestamp } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -6334,5 +6334,92 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
     formatted: ["[object Object]", "[object Object]", "[object Error]", "hi", "plain", "null"],
     wrapped: ["[object Object]", "[object Object]", "42"],
     preserved: true,
+  })
+})
+it('Sanitize user-visible model output across fenced, narrated, and truncated envelopes (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const multiBlockControlProse = [
+    "```json",
+    '{"step": 1}',
+    "```",
+    'In tests, pass `"toolCalls": []` or `"messageToUser": "ok"` between blocks:',
+    "```json",
+    '{"step": 2}',
+    "```",
+  ].join("\n")
+  const compactSiblings = '```json {"step":1} ``` See `"toolCalls": []` ```json {"step":2} ```'
+  const tsFence = '```ts\nconst call = {"action":"SEND_EMAIL","parameters":{}}\n```'
+  const jsonlFence = '```jsonl\n{"action":"SEND_EMAIL","parameters":{}}\n```'
+  const benignUnclosedFence = '```json\n{"users":[{"id":1'
+  const aliceAdmin = '{"name":"Alice","type":"ADMIN","params":{"role":"owner"}}'
+  const aliceAdminTruncated = '{"name":"Alice","type":"ADMIN","params":{"role":"ow'
+  const uppercaseDocTruncated = '{"name":"README","summary":"Project overview'
+  const todoTruncated = '{"completed":true,"title":"Buy milk'
+
+  assert.deepStrictEqual({
+    multiBlockControlProse: sanitizeUserVisibleModelOutput(multiBlockControlProse),
+    compactSiblings: sanitizeUserVisibleModelOutput(compactSiblings),
+    tsFence: sanitizeUserVisibleModelOutput(tsFence),
+    jsonlFence: sanitizeUserVisibleModelOutput(jsonlFence),
+    benignUnclosedFence: sanitizeUserVisibleModelOutput(benignUnclosedFence),
+    tildeAction: looksLikeActionEnvelopeJson('~~~json\n{"action":"SEND_EMAIL","parameters":{"to":"a@b.com"}}\n~~~'),
+    tildeReply: sanitizeUserVisibleModelOutput('~~~\n{"messageToUser":"Delivered."}\n~~~'),
+    fourBacktickAction: sanitizeUserVisibleModelOutput('````json\n{"action":"SEND_EMAIL","parameters":{"body":"```ts\\nx\\n```"}}\n````'),
+    json5MalformedAction: sanitizeUserVisibleModelOutput('```json5\n{"action":"SEND_EMAIL","parameters":{"to":"a@b.com",}}\n```'),
+    jsoncReply: sanitizeUserVisibleModelOutput('```jsonc\n{"messageToUser":"Ready."}\n```'),
+    attributedFenceAction: sanitizeUserVisibleModelOutput('```json title="plan.json"\n{"action":"SEND_EMAIL","parameters":{}}\n```'),
+    inlineOpenerFenceAction: sanitizeUserVisibleModelOutput('```json {"action":"SEND_EMAIL",\n"parameters":{"to":"a@b.com"}}\n```'),
+    unclosedFenceAction: sanitizeUserVisibleModelOutput('```json\n{"action":"SEND_EMAIL","parameters":{"to":"alice'),
+    unclosedTildeReply: sanitizeUserVisibleModelOutput('~~~json\n{"messageToUser":"Hello'),
+    emptyNameToolCall: sanitizeUserVisibleModelOutput('{"name":"","toolName":"SEND_EMAIL","arguments":{"to":"a@b.com"}}'),
+    labeledNameToolCall: sanitizeUserVisibleModelOutput('{"name":"tool_call","tool":"SEND_EMAIL","args":{"to":"a@b.com"}}'),
+    nestedOpenAiToolCall: sanitizeUserVisibleModelOutput('{"tool":"function","function":{"name":"SEND_EMAIL","arguments":"{\\"to\\":\\"a@b.com\\"}"}}'),
+    blankNameTypeToolCall: sanitizeUserVisibleModelOutput('{"name":"  ","type":"SEND_EMAIL","arguments":{"to":"a@b.com"}}'),
+    aliceAdmin: sanitizeUserVisibleModelOutput(aliceAdmin),
+    aliceAdminTruncated: sanitizeUserVisibleModelOutput(aliceAdminTruncated),
+    emptyDecisionFallbackRoute: looksLikeEvaluatorEnvelopeJson('{"decision":"","route":"FINISH","success":true}'),
+    paddedDecision: looksLikeEvaluatorEnvelopeJson('{"decision":" next_recommended ","recommendedToolCallId":"call_1"}'),
+    truncatedArrayAction: looksLikeActionEnvelopeJson('[{"action":"SEND_EMAIL","parameters":{"to":"alice'),
+    truncatedArraySpawn: looksLikeSpawnEnvelopeJson('[\n  {"task":"audit","agentType":"worker'),
+    truncatedArrayReply: sanitizeUserVisibleModelOutput('[{"messageToUser":"Hello'),
+    truncatedPlannerCompleted: sanitizeUserVisibleModelOutput('{"completed":false,"thought":"Checking calendar'),
+    todoTruncated: sanitizeUserVisibleModelOutput(todoTruncated),
+    truncatedNarratedToolCall: sanitizeUserVisibleModelOutput('{"name":"SEND_EMAIL","arguments":{"to":"alice'),
+    truncatedNestedFunctionCall: sanitizeUserVisibleModelOutput('{"type":"function","function":{"name":"SEND_EMAIL","arguments":"{\\"to\\":\\"alice'),
+    uppercaseDocTruncated: sanitizeUserVisibleModelOutput(uppercaseDocTruncated),
+    truncatedRoutingShouldRespond: sanitizeUserVisibleModelOutput('{"shouldRespond":true,"thought":"User asked about weather'),
+    truncatedRoutingCandidates: sanitizeUserVisibleModelOutput('{"candidateActionNames":["SEND_EMAIL'),
+  }, {
+    multiBlockControlProse: { kind: "text", text: multiBlockControlProse, format: "plain", fieldPath: [] },
+    compactSiblings: { kind: "text", text: compactSiblings, format: "plain", fieldPath: [] },
+    tsFence: { kind: "text", text: tsFence, format: "plain", fieldPath: [] },
+    jsonlFence: { kind: "text", text: jsonlFence, format: "plain", fieldPath: [] },
+    benignUnclosedFence: { kind: "text", text: benignUnclosedFence, format: "plain", fieldPath: [] },
+    tildeAction: true,
+    tildeReply: { kind: "text", text: "Delivered.", format: "plain", fieldPath: ["messageToUser"] },
+    fourBacktickAction: { kind: "control", envelope: "action", malformed: false, fieldPath: [] },
+    json5MalformedAction: { kind: "control", envelope: "action", malformed: true, fieldPath: [] },
+    jsoncReply: { kind: "text", text: "Ready.", format: "plain", fieldPath: ["messageToUser"] },
+    attributedFenceAction: { kind: "control", envelope: "action", malformed: false, fieldPath: [] },
+    inlineOpenerFenceAction: { kind: "control", envelope: "action", malformed: false, fieldPath: [] },
+    unclosedFenceAction: { kind: "control", envelope: "action", malformed: true, fieldPath: [] },
+    unclosedTildeReply: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
+    emptyNameToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
+    labeledNameToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
+    nestedOpenAiToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
+    blankNameTypeToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
+    aliceAdmin: { kind: "text", text: aliceAdmin, format: "json", fieldPath: [] },
+    aliceAdminTruncated: { kind: "text", text: aliceAdminTruncated, format: "plain", fieldPath: [] },
+    emptyDecisionFallbackRoute: true,
+    paddedDecision: true,
+    truncatedArrayAction: true,
+    truncatedArraySpawn: true,
+    truncatedArrayReply: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
+    truncatedPlannerCompleted: { kind: "control", envelope: "planner", malformed: true, fieldPath: [] },
+    todoTruncated: { kind: "text", text: todoTruncated, format: "plain", fieldPath: [] },
+    truncatedNarratedToolCall: { kind: "control", envelope: "planner", malformed: true, fieldPath: [] },
+    truncatedNestedFunctionCall: { kind: "control", envelope: "planner", malformed: true, fieldPath: [] },
+    uppercaseDocTruncated: { kind: "text", text: uppercaseDocTruncated, format: "plain", fieldPath: [] },
+    truncatedRoutingShouldRespond: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
+    truncatedRoutingCandidates: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
   })
 })

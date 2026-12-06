@@ -1,7 +1,14 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import {
+  parseClosedFenceSpans,
+  parseFenceSpans,
+  unwrapWholeCodeFence,
+} from "../markdown/code.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
 const MAX_REPLY_ENVELOPE_DEPTH = 8
+const JSON_FENCE_LANGUAGES = ["jsonc", "json5", "json"] as const
+const JSON_ENVELOPE_START = /^(?:\{|\[\s*\{)/
 const TOOL_ACTION_NAME = /^(?:functions\.)?[A-Z][A-Z0-9_.:-]*$/
 const EVALUATOR_DECISIONS = new Set(["FINISH", "CONTINUE", "NEXT_RECOMMENDED"])
 const SPAWN_ARG_DISCRIMINATORS = [
@@ -48,6 +55,7 @@ const NESTED_FUNCTION_ARGUMENT_KEYS = [
 ] as const
 const jsonKeyPattern = (key: string) => new RegExp(`"${key}"\\s*:`)
 const SPAWN_DISCRIMINATOR_PATTERNS = SPAWN_ARG_DISCRIMINATORS.map(jsonKeyPattern)
+const RESPONSE_ROUTING_MARKER_PATTERNS = RESPONSE_ROUTING_MARKERS.map(jsonKeyPattern)
 const RESPONSE_ENVELOPE_MARKER_PATTERNS = RESPONSE_ENVELOPE_MARKERS.map(jsonKeyPattern)
 
 export type UserVisibleReplyField = (typeof REPLY_FIELDS)[number]
@@ -149,23 +157,30 @@ function inspectString(
   const text = raw.trim()
   if (!text) return { kind: "empty", fieldPath }
 
-  const fencedBody = unwrapWholeJsonFence(text)
-  const candidate = fencedBody ?? text
-  const parsed = parseStructuredJson(candidate)
-  if (parsed !== undefined) {
-    return inspectParsedJson(parsed, text, fieldPath, depth)
-  }
-
-  const malformedEnvelope = classifyMalformedControl(candidate)
-  if (malformedEnvelope) {
-    return {
-      kind: "control",
-      envelope: malformedEnvelope,
-      malformed: true,
-      fieldPath,
+  const fencedCandidates = unwrapClosedJsonFenceCandidates(text)
+  const structuredCandidates = fencedCandidates.length > 0 ? fencedCandidates : [text]
+  for (const candidate of structuredCandidates) {
+    const parsed = parseStructuredJson(candidate)
+    if (parsed !== undefined) {
+      return inspectParsedJson(parsed, text, fieldPath, depth)
     }
   }
-  if (looksLikeMalformedReplyEnvelope(candidate)) {
+
+  const malformedCandidates = fencedCandidates.length > 0
+    ? fencedCandidates
+    : [unwrapUnclosedJsonFence(text) ?? text]
+  for (const candidate of malformedCandidates) {
+    const malformedEnvelope = classifyMalformedControl(candidate)
+    if (malformedEnvelope) {
+      return {
+        kind: "control",
+        envelope: malformedEnvelope,
+        malformed: true,
+        fieldPath,
+      }
+    }
+  }
+  if (malformedCandidates.some((candidate) => looksLikeMalformedReplyEnvelope(candidate))) {
     return {
       kind: "invalid",
       reason: "reply-envelope-without-text",
@@ -267,9 +282,51 @@ function parseStructuredJson(text: string): unknown | undefined {
   }
 }
 
-function unwrapWholeJsonFence(text: string): string | undefined {
-  const match = text.match(/^```(?:json)?[ \t]*(?:\r?\n)?([\s\S]*?)```$/i)
-  return match?.[1]?.trim()
+function unwrapClosedJsonFenceCandidates(text: string): string[] {
+  const { formalBody, compactBody, attachedLabelPayload } = unwrapWholeCodeFence(
+    text,
+    JSON_FENCE_LANGUAGES,
+  )
+  return [formalBody, compactBody?.body, attachedLabelPayload].flatMap((body) => {
+    const trimmed = body?.trim()
+    return trimmed ? [trimmed] : []
+  })
+}
+
+function unwrapUnclosedJsonFence(text: string): string | undefined {
+  if (text[0] !== "`" && text[0] !== "~") return undefined
+  if (!text.includes("\n")) {
+    const singleLine = /^(`{3,}|~{3,})[ \t]*(?:json[c5]?)?[ \t]*([{[][\s\S]*)$/i.exec(text)
+    if (!singleLine) return undefined
+    const [, marker, rest] = singleLine
+    return rest.includes(marker) ? undefined : rest.trim()
+  }
+  if (parseClosedFenceSpans(text).length > 0) return undefined
+  const spans = parseFenceSpans(text)
+  if (spans.length !== 1 || spans[0].start !== 0 || spans[0].end !== text.length) {
+    return undefined
+  }
+  const span = spans[0]
+  const opening = span.openLine.slice(span.indent.length + span.marker.length).trim()
+  const afterOpenLine = text.slice(text.indexOf("\n") + 1).trim()
+  if (!opening) return afterOpenLine || undefined
+  const label = opening.split(/\s+/u)[0]?.toLowerCase() ?? ""
+  if (JSON_FENCE_LANGUAGES.some((lang) => lang === label)) {
+    const inlineStart = opening.slice(label.length).trim()
+    if (inlineStart.startsWith("{") || inlineStart.startsWith("[")) {
+      return afterOpenLine ? `${inlineStart}\n${afterOpenLine}` : inlineStart
+    }
+    return afterOpenLine || undefined
+  }
+  const attachedLang = JSON_FENCE_LANGUAGES.find(
+    (lang) => opening.toLowerCase().startsWith(lang)
+      && (opening[lang.length] === "{" || opening[lang.length] === "["),
+  )
+  if (attachedLang) {
+    const inlineStart = opening.slice(attachedLang.length)
+    return afterOpenLine ? `${inlineStart}\n${afterOpenLine}` : inlineStart
+  }
+  return undefined
 }
 
 function classifyControlRecord(
@@ -290,9 +347,11 @@ function classifyControlRecord(
     }
   }
 
-  const decision = String(record.decision ?? record.route ?? "").toUpperCase()
+  const decision = [record.decision, record.route]
+    .map((value) => (typeof value === "string" ? value.trim().toUpperCase() : ""))
+    .find((value) => EVALUATOR_DECISIONS.has(value))
   if (
-    EVALUATOR_DECISIONS.has(decision)
+    decision
     && (typeof record.success === "boolean"
       || typeof record.thought === "string"
       || isPlainObject(record.nextTool)
@@ -301,11 +360,11 @@ function classifyControlRecord(
     return { envelope: "evaluator", malformed: false }
   }
 
+  const turnScope = typeof record.turnScope === "string" ? record.turnScope.trim() : ""
   if (
     Object.hasOwn(record, "toolCalls")
     || (typeof record.plannerCompleted === "boolean"
-      && (record.turnScope === "final"
-        || record.turnScope === "more_work_pending"))
+      && (turnScope === "final" || turnScope === "more_work_pending"))
     || (typeof record.completed === "boolean"
       && (typeof record.thought === "string"
         || REPLY_FIELDS.some((field) => Object.hasOwn(record, field))))
@@ -316,21 +375,25 @@ function classifyControlRecord(
   const nestedFunction = isPlainObject(record.function)
     ? record.function
     : undefined
-  const narratedToolName = [
+  const primaryToolCandidates = [
     record.name,
     record.toolName,
     record.tool,
     record.actionName,
     nestedFunction?.name,
     typeof record.function === "string" ? record.function : undefined,
-    record.type,
-  ].find((value): value is string => typeof value === "string")
+  ].flatMap((value) => (typeof value === "string" ? [value.trim()] : []))
+  const nonEmptyPrimaryCandidates = primaryToolCandidates.filter((value) => value.length > 0)
+  const fallbackTypeName = nonEmptyPrimaryCandidates.length === 0 && typeof record.type === "string"
+    ? record.type.trim()
+    : ""
+  const hasNarratedToolName = nonEmptyPrimaryCandidates.some((value) => TOOL_ACTION_NAME.test(value))
+    || (fallbackTypeName.length > 0 && TOOL_ACTION_NAME.test(fallbackTypeName))
   const carriesTopLevelToolArguments = TOOL_ARGUMENT_KEYS.some((key) => Object.hasOwn(record, key))
   const carriesNestedFunctionArguments = nestedFunction !== undefined
     && NESTED_FUNCTION_ARGUMENT_KEYS.some((key) => Object.hasOwn(nestedFunction, key))
   if (
-    narratedToolName
-    && TOOL_ACTION_NAME.test(narratedToolName.trim())
+    hasNarratedToolName
     && (carriesTopLevelToolArguments || carriesNestedFunctionArguments)
   ) {
     return { envelope: "planner", malformed: false }
@@ -365,20 +428,26 @@ function isReplyEnvelope(record: Record<string, unknown>): boolean {
 function classifyMalformedControl(
   text: string,
 ): UserVisibleControlEnvelope | undefined {
-  if (!text.startsWith("{")) return undefined
-  if (/"action"\s*:\s*"messageToUser"/.test(text)) return "planner"
+  if (!JSON_ENVELOPE_START.test(text)) return undefined
+  if (/"action"\s*:\s*"\s*messageToUser\s*"/.test(text)) return "planner"
   const action = text.match(
-    /"action"\s*:\s*"((?:functions\.)?[A-Z][A-Z0-9_.:-]*)"/,
+    /"action"\s*:\s*"\s*((?:functions\.)?[A-Z][A-Z0-9_.:-]*)\s*"/,
   )?.[1]
   if (action) return "action"
   if (/"toolCalls"\s*:/.test(text)) return "planner"
   if (
-    /"plannerCompleted"\s*:\s*(?:true|false)/.test(text)
-    && /"turnScope"\s*:\s*"(?:final|more_work_pending)"/.test(text)
+    /"plannerCompleted"\s*:\s*(?:true|false)\b/.test(text)
+    && /"turnScope"\s*:\s*"\s*(?:final|more_work_pending)\s*"/.test(text)
   ) {
     return "planner"
   }
-  const evaluatorDecision = /"(?:decision|route)"\s*:\s*"(?:FINISH|CONTINUE|NEXT_RECOMMENDED)"/i.test(
+  if (
+    /"completed"\s*:\s*(?:true|false)\b/.test(text)
+    && /"(?:thought|messageToUser|replyText|response|text)"\s*:/.test(text)
+  ) {
+    return "planner"
+  }
+  const evaluatorDecision = /"(?:decision|route)"\s*:\s*"\s*(?:FINISH|CONTINUE|NEXT_RECOMMENDED)\s*"/i.test(
     text,
   )
   if (
@@ -390,6 +459,21 @@ function classifyMalformedControl(
   ) {
     return "evaluator"
   }
+  const hasPrimaryToolName = /"(?:name|toolName|tool|actionName|function)"\s*:\s*"\s*(?:functions\.)?[A-Z][A-Z0-9_.:-]*\s*"/.test(
+    text,
+  )
+  const hasAnyNonEmptyPrimaryName = /"(?:name|toolName|tool|actionName)"\s*:\s*"\s*[^"\s]/.test(
+    text,
+  )
+  const hasTypeToolName = /"type"\s*:\s*"\s*(?:functions\.)?[A-Z][A-Z0-9_.:-]*\s*"/.test(
+    text,
+  )
+  if (
+    (hasPrimaryToolName || (!hasAnyNonEmptyPrimaryName && hasTypeToolName))
+    && /"(?:input|args|arguments|params|parameters)"\s*:/.test(text)
+  ) {
+    return "planner"
+  }
   return SPAWN_DISCRIMINATOR_PATTERNS.filter((pattern) => pattern.test(text))
       .length >= 2
     ? "spawn"
@@ -397,9 +481,10 @@ function classifyMalformedControl(
 }
 
 function looksLikeMalformedReplyEnvelope(text: string): boolean {
-  if (!text.startsWith("{")) return false
+  if (!JSON_ENVELOPE_START.test(text)) return false
   return (
     /"(?:messageToUser|replyText)"\s*:/.test(text)
+    || RESPONSE_ROUTING_MARKER_PATTERNS.some((pattern) => pattern.test(text))
     || (/"(?:response|text)"\s*:/.test(text)
       && RESPONSE_ENVELOPE_MARKER_PATTERNS.some((pattern) => pattern.test(text)))
   )
