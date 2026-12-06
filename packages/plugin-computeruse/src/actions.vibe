@@ -3,6 +3,7 @@ import {
   defineAction,
   ElizaError,
   logger,
+  serviceOf,
   toWellFormedUnicode,
   truncateWellFormed,
   type Action,
@@ -31,9 +32,9 @@ import {
   type AgentMiddleware,
   type ComputerInterface,
 } from "./actor.vibe"
-import { utf8ByteLength } from "./platform-native.ts"
+import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
-import { COMPUTERUSE_SERVICE_TYPE, type ComputerUseService } from "./service.vibe"
+import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 import type {
   ApprovalSnapshot,
   ComputerActionResult,
@@ -167,7 +168,7 @@ type Answer = Handled<readonly []> | Refused
 const NO_SERVICE: Refused = { refused: "ComputerUseService not available." }
 
 function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | null {
-  return (runtime.getService(COMPUTERUSE_SERVICE_TYPE) as ComputerUseService | null) ?? null
+  return serviceOf(runtime, computerUseServiceKey)
 }
 
 function approvalOwnerIdFromMemory(message: Memory): string | undefined {
@@ -654,7 +655,7 @@ export async function runComputerUseAgentLoop(
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
   const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
-  const cascade = new Cascade({ brain, actor: getRegisteredActor() })
+  const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
   const middlewares: AgentMiddleware[] = deps.middleware

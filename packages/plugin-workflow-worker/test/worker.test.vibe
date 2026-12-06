@@ -3,7 +3,8 @@ import { assert, it } from "@effect/vitest"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "../src/index.vibe"
 
 module node {
-  import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+  import { createHash } from "node:crypto"
+  import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
 
@@ -27,8 +28,20 @@ module node {
   export function childPath(root: string, name: string): string {
     return join(root, name)
   }
+
+  export function makeSymlink(target: string, linkPath: string): Promise<void> {
+    return symlink(target, linkPath)
+  }
+
+  export function removePath(path: string): Promise<void> {
+    return rm(path, { recursive: true, force: true })
+  }
+
+  export function sha256Text(text: string): string {
+    return createHash("sha256").update(text).digest("hex")
+  }
 }
-import { childPath, readText, scratchDir, writeFiles } from node
+import { childPath, makeSymlink, readText, removePath, scratchDir, sha256Text, writeFiles } from node
 
 const baseWorkerFiles = (mainJs: string, guestJs = "export const g = 1\n"): Record<string, string> => ({
   "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
@@ -151,6 +164,135 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
       refusedCjsCases: [true, true, true, true],
       traversalPhase: "WorkerRefused",
       traversalEnabled: false,
+    },
+  ))
+})
+
+it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies, and mismatched provenance stamps (spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"; spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  const outside = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(outside.path, { "secret.txt": "outside-root\n" }))
+  try promise(() => writeFiles(dir.path, baseWorkerFiles('import "./protocol.js"\n')))
+  const identity = { sourceStampSha256: "e".repeat(64), lockSha256: "f".repeat(64) }
+
+  const driftedProv = try workerProvenance()
+  const driftedOut = try Effect.try(() => childPath(dir.path, "out-drifted"))
+  const driftedBuild = try Effect.flip(driftedProv.build({
+    packageDir: dir.path,
+    outputDir: driftedOut,
+    identity,
+    observeIdentity: () => succeed({ sourceStampSha256: "0".repeat(64), lockSha256: identity.lockSha256 }),
+  }))
+  const driftedState = try driftedProv.state
+
+  const provenance = try workerProvenance()
+  const outDir = try Effect.try(() => childPath(dir.path, "out-good"))
+  const stageDir = try Effect.try(() => childPath(dir.path, "stage-good"))
+  try provenance.build({ packageDir: dir.path, outputDir: outDir, identity, observeIdentity: () => succeed(identity) })
+  try provenance.stage(outDir, stageDir, "pkg-stamp-1", identity)
+  const goodIndex = try promise(() => readText(childPath(stageDir, "files.sha256")))
+  const goodManifestRaw = try promise(() => readText(childPath(outDir, "manifest.json")))
+
+  const wrongSourceVerify = try Effect.flip(verifyWorkerArtifact(outDir, { sourceStampSha256: "1".repeat(64), lockSha256: identity.lockSha256 }))
+  const wrongLockVerify = try Effect.flip(verifyWorkerArtifact(outDir, { sourceStampSha256: identity.sourceStampSha256, lockSha256: "2".repeat(64) }))
+  const wrongReuseProv = try workerProvenance()
+  const wrongReuse = try Effect.flip(wrongReuseProv.reuse(outDir, { sourceStampSha256: "3".repeat(64), lockSha256: identity.lockSha256 }))
+
+  const wrongStampInstall = try provenance.install(stageDir, "pkg-stamp-wrong", goodIndex)
+  const staleIndexInstall = try (try workerProvenance()).install(stageDir, "pkg-stamp-1", `${goodIndex}0`.slice(0, goodIndex.length))
+
+  const symlinkStage = try Effect.try(() => childPath(dir.path, "stage-symlink"))
+  try promise(() => makeSymlink(outside.path, symlinkStage))
+  const symlinkStageProv = try workerProvenance()
+  try symlinkStageProv.reuse(outDir, identity)
+  const symlinkStageRefused = try Effect.flip(symlinkStageProv.stage(outDir, symlinkStage, "pkg-symlink", identity))
+
+  const escapeOut = try Effect.try(() => childPath(dir.path, "out-escape"))
+  const escapeProv = try workerProvenance()
+  try escapeProv.build({ packageDir: dir.path, outputDir: escapeOut, identity, observeIdentity: () => succeed(identity) })
+  try promise(() => makeSymlink(childPath(outside.path, "secret.txt"), childPath(escapeOut, "escape.js")))
+  const symlinkVerifyRefused = try Effect.flip(verifyWorkerArtifact(escapeOut, identity))
+
+  const corruptOut = try Effect.try(() => childPath(dir.path, "out-corrupt"))
+  const corruptProv = try workerProvenance()
+  try corruptProv.build({ packageDir: dir.path, outputDir: corruptOut, identity, observeIdentity: () => succeed(identity) })
+  try promise(() => writeFiles(corruptOut, { "manifest.json": "{not-valid-json" }))
+  const corruptJsonRefused = try Effect.flip(verifyWorkerArtifact(corruptOut, identity))
+  try promise(() => writeFiles(corruptOut, { "manifest.json": JSON.stringify({ version: 2, ...identity, files: {} }) }))
+  const badVersionRefused = try Effect.flip(verifyWorkerArtifact(corruptOut, identity))
+  try promise(() => writeFiles(corruptOut, { "manifest.json": JSON.stringify({ version: 1, ...identity, files: [] }) }))
+  const badFilesFieldRefused = try Effect.flip(verifyWorkerArtifact(corruptOut, identity))
+  try promise(() => writeFiles(corruptOut, { "manifest.json": JSON.stringify({ version: 1, sourceStampSha256: "not-hex", lockSha256: identity.lockSha256, files: { "src/worker/main.js": "a".repeat(64) } }) }))
+  const badStampFormatRefused = try Effect.flip(verifyWorkerArtifact(corruptOut, {}))
+
+  const missingDepOut = try Effect.try(() => childPath(dir.path, "out-missing-dep"))
+  const missingDepProv = try workerProvenance()
+  try missingDepProv.build({ packageDir: dir.path, outputDir: missingDepOut, identity, observeIdentity: () => succeed(identity) })
+  const parsedManifest = try Effect.try(() => JSON.parse(goodManifestRaw) as { version: 1; sourceStampSha256: string; lockSha256: string; compiler?: unknown; files: Record<string, string> })
+  const extraDepsText = JSON.stringify({ typescript: "6.0.3", "missing-closure-dep": "1.0.0" }, null, 2) + "\n"
+  try promise(() => writeFiles(missingDepOut, {
+    "dependencies.json": extraDepsText,
+    "manifest.json": JSON.stringify({ ...parsedManifest, files: { ...parsedManifest.files, "dependencies.json": sha256Text(extraDepsText) } }, null, 2) + "\n",
+  }))
+  const missingDepRefused = try Effect.flip(verifyWorkerArtifact(missingDepOut, identity))
+
+  const wrongPkgOut = try Effect.try(() => childPath(dir.path, "out-wrong-pkg"))
+  const wrongPkgProv = try workerProvenance()
+  try wrongPkgProv.build({ packageDir: dir.path, outputDir: wrongPkgOut, identity, observeIdentity: () => succeed(identity) })
+  try promise(() => writeFiles(wrongPkgOut, { "package.json": JSON.stringify({ name: "tampered-worker-pkg", private: true }) + "\n" }))
+  const wrongPkgRefused = try Effect.flip(verifyWorkerArtifact(wrongPkgOut, identity))
+
+  const missingLibOut = try Effect.try(() => childPath(dir.path, "out-missing-lib"))
+  const missingLibProv = try workerProvenance()
+  try missingLibProv.build({ packageDir: dir.path, outputDir: missingLibOut, identity, observeIdentity: () => succeed(identity) })
+  try promise(() => removePath(childPath(missingLibOut, "node_modules/typescript/lib/lib.es2022.d.ts")))
+  const filesWithoutLib = Object.fromEntries(Object.entries(parsedManifest.files).filter(([key]) => key !== "node_modules/typescript/lib/lib.es2022.d.ts"))
+  try promise(() => writeFiles(missingLibOut, { "manifest.json": JSON.stringify({ ...parsedManifest, files: filesWithoutLib }, null, 2) + "\n" }))
+  const missingLibRefused = try Effect.flip(verifyWorkerArtifact(missingLibOut, identity))
+
+  const symlinkInstalledStage = try Effect.try(() => childPath(dir.path, "stage-install-symlink"))
+  const symlinkInstallProv = try workerProvenance()
+  try symlinkInstallProv.reuse(outDir, identity)
+  try symlinkInstallProv.stage(outDir, symlinkInstalledStage, "pkg-symlink-inst", identity)
+  const symlinkInstIndex = try promise(() => readText(childPath(symlinkInstalledStage, "files.sha256")))
+  try promise(() => makeSymlink(childPath(outside.path, "secret.txt"), childPath(symlinkInstalledStage, "sneaky.js")))
+  const symlinkInstalled = try symlinkInstallProv.install(symlinkInstalledStage, "pkg-symlink-inst", symlinkInstIndex)
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      drifted: [driftedBuild instanceof WorkerArtifactRefused, driftedState.phase, driftedState.enabled],
+      stamps: [
+        wrongSourceVerify instanceof WorkerArtifactRefused,
+        wrongLockVerify instanceof WorkerArtifactRefused,
+        wrongReuse instanceof WorkerArtifactRefused,
+        wrongStampInstall.phase,
+        wrongStampInstall.enabled,
+        staleIndexInstall.phase,
+      ],
+      symlinks: [
+        symlinkStageRefused instanceof WorkerArtifactRefused,
+        symlinkVerifyRefused instanceof WorkerArtifactRefused,
+        symlinkInstalled.phase,
+        symlinkInstalled.enabled,
+      ],
+      corruptManifest: [
+        corruptJsonRefused instanceof WorkerArtifactRefused,
+        badVersionRefused instanceof WorkerArtifactRefused,
+        badFilesFieldRefused instanceof WorkerArtifactRefused,
+        badStampFormatRefused instanceof WorkerArtifactRefused,
+      ],
+      missingAndWrongPkg: [
+        missingDepRefused instanceof WorkerArtifactRefused,
+        wrongPkgRefused instanceof WorkerArtifactRefused,
+        missingLibRefused instanceof WorkerArtifactRefused,
+      ],
+    },
+    {
+      drifted: [true, "WorkerRefused", false],
+      stamps: [true, true, true, "WorkerRefused", false, "WorkerRefused"],
+      symlinks: [true, true, "WorkerRefused", false],
+      corruptManifest: [true, true, true, true],
+      missingAndWrongPkg: [true, true, true],
     },
   ))
 })

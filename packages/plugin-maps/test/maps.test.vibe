@@ -3,7 +3,7 @@ import { assert, it, layer } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { CloudError } from "@elizaos/cloud"
 import { activityLabel, turnNotes } from "@elizaos/agent-host"
-import { actionToJsonSchema, ContextRegistry, sha256Hex, TurnControllerRegistry, type IAgentRuntime, type JsonObject, type Memory } from "@elizaos/core"
+import { actionToJsonSchema, ChannelType, ContextRegistry, sha256Hex, TurnControllerRegistry, type ContentValue, type IAgentRuntime, type JsonObject, type Memory, type UUID } from "@elizaos/core"
 import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
@@ -30,18 +30,18 @@ effect function routeTo(id: string, to: { readonly latitude: number; readonly lo
 const offer = {
   available: true as const, providerId: "google", connectionId, revision: "2026-11", attribution: "Google Maps Platform via Eliza Cloud",
   sources: { data: "Google", search: "Google", routing: "Google" },
-  disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }, { role: "search" as const, name: "Google Maps Platform", operator: "Google" }], cloudRecords: "operation-and-result-code" as const },
-  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }],
+  disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }, { role: "search" as const, name: "Google Maps Platform", operator: "Google" }] as const, cloudRecords: "operation-and-result-code" as const },
+  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }] as const,
   capabilities: { map: true, search: true as const, placeDetails: true as const, geocode: true as const, reverseGeocode: true as const, placeLookup: true, modes: ["drive", "walk"] as const, alternatives: true, traffic: "live" as const, transit: "none" as const, offline: { map: false as const, search: false as const, routing: false as const } },
   tiles: { urlTemplate: "/api/v1/maps/tiles/{z}/{x}/{y}" as const, mapType: "roadmap" as const, minZoom: 0, maxZoom: 20, tileSize: 256 as const, attribution: "Google" },
-}
+} satisfies Awaited<ReturnType<MapsCloud["mapsCapabilities"]>>
 
 function cloudFake() {
   const calls: string[] = []
   const gates: { search?: { started: Deferred.Deferred<void>; finish: Deferred.Deferred<void> }; refuseSearch?: CloudError } = {}
-  const client = {
+  const client: MapsCloud = {
     async mapsCapabilities() { calls.push("capabilities"); return offer },
-    async mapsPlacesSearch(request: { readonly query: string }) {
+    async mapsPlacesSearch(request) {
       calls.push(`search:${request.query}`)
       const search = gates.search
       if (search !== undefined) {
@@ -52,14 +52,18 @@ function cloudFake() {
       return { providerId: "google", attribution: "Google", places: [{ providerId: "google", id: "ferry", name: "Ferry Building", coordinate: ferry, attribution: "Google", fetchedAt: Date.now() }] }
     },
     async mapsPlaceDetails() { calls.push("details"); return { providerId: "google", attribution: "Google", place: null } },
-    async mapsRoutes() { calls.push("routes"); return { providerId: "google", attribution: "Google", routes: [] } },
+    async mapsRoutes() { calls.push("routes"); throw new Error("unused") },
     async mapsViewport() { calls.push("viewport"); return { providerId: "google", copyright: "Map data ©2026 Google" } },
     async mapsTile() { calls.push("tile"); return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]), maxAgeSeconds: 0 } },
-  } as unknown as MapsCloud
+  }
   return { client, calls, gates }
 }
 
-function actionRunner(plugin: ReturnType<typeof createMapsPlugin>, runtime = {} as IAgentRuntime) {
+function mapsRuntime(overrides: Partial<IAgentRuntime> = {}): IAgentRuntime {
+  return overrides as IAgentRuntime
+}
+
+function actionRunner(plugin: ReturnType<typeof createMapsPlugin>, runtime = mapsRuntime()) {
   return (name: string, message: Memory, parameters: JsonObject) => promise(async () => {
     const action = plugin.actions?.find((found) => found.name === name)
     if (action === undefined) throw new Error(`${name} is not registered`)
@@ -271,14 +275,14 @@ it.live(`Navigate again when the phone never received my request: a lost deliver
   const available = try agent.available()
   const status = try agent.start({ destination: towerRef, travelMode: "walk" })
   try Fiber.interrupt(turn)
-  const roomId = "66666666-2222-4333-8444-555555555555"
+  const roomId: UUID = "66666666-2222-4333-8444-555555555555"
   const turns = new TurnControllerRegistry()
-  const runtime = {
+  const runtime = mapsRuntime({
     contexts: try Effect.try(() => new ContextRegistry()),
-    getService: () => linkFake().link,
-    getRoom: (id: string) => Promise.resolve(id === roomId ? { id: roomId, metadata: { deviceConversation: { id: conversationId, createdAt: 1, updatedAt: 1 } } } : null),
+    getService: (() => linkFake().link) as IAgentRuntime["getService"],
+    getRoom: (id: string) => Promise.resolve(id === roomId ? { id: roomId, source: "device", type: ChannelType.DM, metadata: { deviceConversation: { id: conversationId, createdAt: 1, updatedAt: 1 } } } : null),
     turnControllers: turns,
-  } as unknown as IAgentRuntime
+  })
   try promise(() => mapsPlugin.init?.({}, runtime) ?? Promise.resolve())
   const route = mapsPlugin.routes?.[0]
   const viaBundle = effect (body: Readonly<Record<string, unknown>>) => {
@@ -290,7 +294,7 @@ it.live(`Navigate again when the phone never received my request: a lost deliver
   const stopAction = mapsPlugin.actions?.find((found) => found.name === "MAPS_NAVIGATION_STOP")
   const phoneTurn = fork withMapsNavigationRelay(phoneHost, viaBundle, conversationId, sleep("1500 millis"))
   try sleep("50 millis")
-  const stopTurn = { entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text: "stop navigation", source: "device" } } as unknown as Memory
+  const stopTurn: Memory = { entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text: "stop navigation", source: "device" } }
   const afterItsTurn = try promise(async () => await stopAction?.handler(runtime, stopTurn, undefined, {}))
   const stopped = try promise(() => turns.runWith(roomId, async () => await stopAction?.handler(runtime, stopTurn, undefined, {})))
   try Fiber.interrupt(phoneTurn)
@@ -725,9 +729,9 @@ function nearPlace(result: { readonly text?: string }) {
   return card?.kind === "places" ? card.near?.name : undefined
 }
 
-function messageWith(location: unknown, text = "coffee near me"): Memory {
+function messageWith(location: ContentValue | undefined, text = "coffee near me"): Memory {
   const observation = { view: "maps", revision: 1, sensitive: false, ...(location === undefined ? {} : { location }) }
-  return { entityId: "00000000-0000-4000-8000-000000000001", roomId: "00000000-0000-4000-8000-000000000002", content: { text, metadata: { observation } } } as unknown as Memory
+  return { entityId: "00000000-0000-4000-8000-000000000001", roomId: "00000000-0000-4000-8000-000000000002", content: { text, metadata: { observation } } }
 }
 
 it.live(`Search near me with where my phone is now: a recent reported position searches around the phone at any accuracy, an old one asks the phone for its location, routes keep their alternatives and attribution, a route from here is timed from a recent position reported within 100 m and otherwise goes to the phone with its destination, a place named with its locality is never a namesake elsewhere, a landmark and its same-named area are one place while same-named branches still ask, a kind of place near a named place is searched around the place the planner names while the owner's words alone never move the search, a place not found or not one is said or asked, coordinates are looked up or searched around, a destination is searched around the start, a first result named as asked is taken with the parts of its site around it, a route planned without traffic is warned on its card, every answer is the action's own text and an unreachable Maps says asking again can help, and the card stays recognizable outside a fence (spec/maps/phonePosition.md, "Story: Search near me with where my phone is now"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "A reported position never becomes the start of a route the phone guides"; spec/maps/phonePosition.md, "How long or how far from where I am is answered from a recent position reported within 100 m"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/attribution.md, "Story: Show the right copyright for the map I am looking at"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card")`, effect () => {
@@ -894,7 +898,7 @@ it.live('A kind of place near me goes to the phone, a kind of place near the pla
   const { link, bodies } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const place = plugin.actions?.find((found) => found.name === "MAPS_PLACE")
-  if (place === undefined) throw new Error("MAPS_PLACE is not registered")
+  if (place === undefined) return try Effect.die(new Error("MAPS_PLACE is not registered"))
   const run = (said: string, parameters: JsonObject) => promise(async () => await place.handler({} as IAgentRuntime, messageWith(undefined, said), undefined, { parameters }))
   const nearMe = ["find a pharmacy near me, please", "is there a pharmacy near me open now?", "find a pharmacy near us right now", "find a pharmacy near by"]
   const handed: unknown[] = []
@@ -959,7 +963,7 @@ it.live(`Ask where I am: a recent precise position names the place there, a roug
   const { link, bodies } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const action = plugin.actions?.find((found) => found.name === "MAPS_PLACE")
-  const ask = (location: unknown) => promise(async () => {
+  const ask = (location: ContentValue | undefined) => promise(async () => {
     if (action === undefined) throw new Error("MAPS_PLACE is not registered")
     return await action.handler({} as IAgentRuntime, messageWith(location), undefined, { parameters: { useCurrentLocation: true } })
   })
@@ -1058,15 +1062,15 @@ function memoryStore(): AgentSavedPlaceStore {
   }
 }
 
-function ownerTurn(text: string, roomId = "00000000-0000-4000-8000-000000000002", id?: string): Memory {
-  return { ...(id === undefined ? {} : { id }), entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text, source: "device" } } as unknown as Memory
+function ownerTurn(text: string, roomId: UUID = "00000000-0000-4000-8000-000000000002", id?: UUID): Memory {
+  return { ...(id === undefined ? {} : { id }), entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text, source: "device" } }
 }
 
 it.live(`Save a place with my assistant once, and answer the question Maps asked: a repeat saves nothing, a superseded repeat is a new change, a reused key is refused, a saved place or named coordinates can be the destination, "the second one" continues the request that asked only on my next turn, a place's name answers too, a route keeps its destination for my next turn, a saved place is removed by its name or id and saved again as a new save, and a plain Maps request owns the whole message so a view switch is refused (spec/maps/savedPlaces.md, "Story: Save a place with my assistant once"; spec/maps/savedPlaces.md, "Story: Remove a place I saved with my assistant"; spec/maps/savedPlaces.md, "A place saved with the assistant is removed by its id, or by a name only one saved place has"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "Story: Send my directions request to Maps, not to a view"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other")`, effect () => {
   const { link } = linkFake()
   const store = memoryStore()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => store })
-  const runtime = { contexts: { tryRegister: () => true } } as unknown as IAgentRuntime
+  const runtime = mapsRuntime({ contexts: try Effect.try(() => new ContextRegistry()) })
   try promise(async () => await plugin.init?.({}, runtime))
   const noteOn = (name: string, message: Memory) => Effect.try(() => {
     const action = plugin.actions?.find((found) => found.name === name)
@@ -1163,14 +1167,14 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
   const { link } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const cache = new Map<string, unknown>()
-  const runtime = {
-    getCache: async (key: string) => cache.get(key),
+  const runtime = mapsRuntime({
+    getCache: async <T>(key: string) => cache.get(key) as T | undefined,
     setCache: async (key: string, value: unknown) => {
       cache.set(key, value)
       return true
     },
     deleteCache: async (key: string) => cache.delete(key),
-  } as unknown as IAgentRuntime
+  })
   const act = (name: string, text: string, id: string, parameters: JsonObject) => promise(async () => {
     const action = plugin.actions?.find((found) => found.name === name)
     if (action === undefined) throw new Error(`${name} is not registered`)
@@ -1289,7 +1293,7 @@ it.live(`Ask for directions to the place on my phone's map: a selection handle a
 it.live(`Keep a settled start across an asked destination, match kept ends by the owner's words, and require every result to match before treating namesakes as one landmark (spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other")`, effect () => {
   const { link, bodies } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
-  const runtime = { contexts: { tryRegister: () => true } } as unknown as IAgentRuntime
+  const runtime = mapsRuntime({ contexts: try Effect.try(() => new ContextRegistry()) })
   try promise(async () => await plugin.init?.({}, runtime))
   const act = actionRunner(plugin, runtime)
   const searchesOf = (query: string) => bodies.filter((made) => made.path === "/api/v1/maps/places/search" && (made.body as { readonly query: string }).query === query).length
@@ -1411,4 +1415,50 @@ it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry
       actions: [true, true, true, 1],
     }))
   }
+})
+
+it.live(`Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, and phone control actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
+  const { link } = linkFake()
+  const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
+  const act = actionRunner(plugin)
+  const now = Date.now()
+  const nyc = { latitude: 40.7128, longitude: -74.006 }
+  const where = try act("MAPS_WHERE_AM_I", messageWith({ ...nyc, accuracyMeters: 15, capturedAt: now - 30_000 }), {})
+  const rerouteDisconnected = try act("MAPS_NAVIGATION_REROUTE", messageWith(undefined, "reroute"), {})
+  const roomA = "11111111-1111-4111-8111-111111111111"
+  const roomB = "22222222-2222-4222-8222-222222222222"
+  const conversationId = "33333333-3333-4333-8333-333333333333"
+  const offerId = "44444444-4444-4444-8444-444444444444"
+  const makeRuntime = effect (roomId: string) => {
+    const turns = new TurnControllerRegistry()
+    const contexts = try Effect.try(() => new ContextRegistry())
+    return {
+      turns,
+      runtime: mapsRuntime({
+        contexts,
+        getService: (() => link) as IAgentRuntime["getService"],
+        getRoom: (id: string) => Promise.resolve(id === roomId ? { id: roomId as UUID, source: "device", type: ChannelType.DM, metadata: { deviceConversation: { id: conversationId, createdAt: 1, updatedAt: 1 } } } : null),
+        turnControllers: turns,
+      }),
+    }
+  }
+  const a = try makeRuntime(roomA)
+  const b = try makeRuntime(roomB)
+  const modA = try mapsModule({ runtime: a.runtime as never, launch: { persistMemory: false } as never, stateDirectory: "/tmp", timeZone: "UTC", epoch: 1, ownerEntityId: "00000000-0000-4000-8000-000000000001" as never, binding: () => ({}) as never })
+  const modB = try mapsModule({ runtime: b.runtime as never, launch: { persistMemory: false } as never, stateDirectory: "/tmp", timeZone: "UTC", epoch: 1, ownerEntityId: "00000000-0000-4000-8000-000000000001" as never, binding: () => ({}) as never })
+  try promise(() => modA.plugin.init?.({}, a.runtime) ?? Promise.resolve())
+  try promise(() => modB.plugin.init?.({}, b.runtime) ?? Promise.resolve())
+  const routeA = modA.plugin.routes?.[0]
+  const routeB = modB.plugin.routes?.[0]
+  const openA = try promise(async () => await routeA?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: { phase: "open", conversationId, offerId }, signal: new AbortController().signal })) as { readonly status: number } | undefined
+  const pollB = try promise(async () => await routeB?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: { phase: "poll", conversationId, offerId }, signal: new AbortController().signal })) as { readonly status: number } | undefined
+  try Effect.try(() => assert.deepStrictEqual({
+    where: [where.success, withoutMapsCards(where.text ?? ""), recognizedMapsCards(where.text ?? "").map(({ card }) => card.kind)],
+    rerouteDisconnected: [rerouteDisconnected.success, (rerouteDisconnected.data as { readonly code?: string } | undefined)?.code],
+    isolated: [openA?.status, pollB?.status],
+  }, {
+    where: [true, "The Sun Building, 278 W Broadway, New York, NY 10006, USA", ["place"]],
+    rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
+    isolated: [200, 409],
+  }))
 })

@@ -73,8 +73,10 @@ pure def alwaysPausedNotTerminal(t: TaskLifecycle): bool =
   t.paused implies not(isTerminalTaskStatus(t.status))
 pure def sometimesValidating(t: TaskLifecycle): bool =
   t.status == TaskValidating
+pure val eval_witness_sometimesValidating = ("activateTask", ("reportCompletion", CoordinatorRole))
 pure def sometimesInterrupted(t: TaskLifecycle): bool =
   t.status == TaskInterrupted
+pure val eval_witness_sometimesInterrupted = ("activateTask", "pauseTask")
 ```
 
 ### Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity
@@ -125,10 +127,30 @@ pure def lawHumanOverrideRequiresEvidence(t: TaskLifecycle, passed: bool): bool 
   not(canHumanOverrideValidation(t, passed, false))
 pure def sometimesTaskDone(t: TaskLifecycle): bool =
   t.status == TaskDone
+pure val eval_witness_sometimesTaskDone = ("activateTask", ("reportCompletion", CoordinatorRole), "passValidation")
 pure def sometimesTaskFailed(t: TaskLifecycle): bool =
   t.status == TaskFailed
+pure val eval_witness_sometimesTaskFailed = ("activateTask", ("reportCompletion", CoordinatorRole), ("humanOverrideValidation", false, true))
 pure def sometimesTaskArchived(t: TaskLifecycle): bool =
   t.status == TaskArchived
+pure val eval_witness_sometimesTaskArchived = ("activateTask", "archiveTask")
 pure def sometimesTaskReopened(t: TaskLifecycle): bool =
   t.status == TaskOpen and t.generation > 1
+pure val eval_witness_sometimesTaskReopened = ("activateTask", "archiveTask", "reopenTask")
+```
+
+### The TASKS action is offered in coding and connector contexts to the owner alone
+
+```quint
+import agent.* from "../kinds/agent"
+type TasksActionInput = | RunTasks
+pure val tasksAction: Action = {
+  name: "TASKS",
+  contexts: Set(C::Code, C::Automation, C::AgentInternal, C::Connectors),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: List(),
+}
 ```

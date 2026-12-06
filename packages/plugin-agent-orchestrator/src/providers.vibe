@@ -4,6 +4,8 @@ import {
   defineProvider,
   hasOwnerAccess,
   isLoopbackHost,
+  serviceContractKey,
+  serviceOf,
   type IAgentRuntime,
   type Memory,
   type ResponseHandlerEvaluator,
@@ -19,23 +21,18 @@ import {
   taskOpAllowed,
 } from "../gen/agentOrchestrator.effect.vibe"
 import {
-  ACP_SUBPROCESS_SERVICE_TYPE,
-  AcpService,
-  isSessionTerminal,
-} from "./acp.vibe"
-import {
-  ORCHESTRATOR_TASK_SERVICE_TYPE,
-  OrchestratorTaskService,
-} from "./tasks-service.vibe"
-import {
-  CODING_WORKSPACE_SERVICE_TYPE,
-  CodingWorkspaceService,
-} from "./workspace.vibe"
+  acpServiceKey,
+  codingWorkspaceServiceKey,
+  orchestratorTaskServiceKey,
+  waveSupervisorServiceKey,
+} from "./actions.vibe"
+import { isSessionTerminal, type AcpService } from "./acp.vibe"
+import type { OrchestratorTaskService } from "./tasks-service.vibe"
+import type { CodingWorkspaceService } from "./workspace.vibe"
 import {
   TASK_WATCHDOG_SERVICE_TYPE,
   TaskWatchdogService,
-  WAVE_SUPERVISOR_SERVICE_TYPE,
-  WaveSupervisor,
+  type WaveSupervisor,
 } from "./routing.vibe"
 import {
   ORDERED_ADAPTER_IDS,
@@ -60,29 +57,29 @@ const TOOL_FAILURE_MARKER_RE = /\b(?:command not found|permission denied|no such
 const POSITIVE_QUANTITATIVE_RE = /\b(?:found|located|matched|passed|created|updated|verified)\s+(?:[1-9]\d*|all)\b/iu
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"'`)\]*]+/gu
 
+const taskWatchdogServiceKey = serviceContractKey(
+  TASK_WATCHDOG_SERVICE_TYPE,
+  (s: unknown): s is TaskWatchdogService => s instanceof TaskWatchdogService,
+)
+
 function getAcp(runtime: IAgentRuntime): AcpService | undefined {
-  const s: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
-  return s instanceof AcpService ? s : undefined
+  return serviceOf(runtime, acpServiceKey) ?? undefined
 }
 
 function getTasks(runtime: IAgentRuntime): OrchestratorTaskService | undefined {
-  const s: unknown = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
-  return s instanceof OrchestratorTaskService ? s : undefined
+  return serviceOf(runtime, orchestratorTaskServiceKey) ?? undefined
 }
 
 function getWorkspaces(runtime: IAgentRuntime): CodingWorkspaceService | undefined {
-  const s: unknown = runtime.getService(CODING_WORKSPACE_SERVICE_TYPE)
-  return s instanceof CodingWorkspaceService ? s : undefined
+  return serviceOf(runtime, codingWorkspaceServiceKey) ?? undefined
 }
 
 function getWatchdog(runtime: IAgentRuntime): TaskWatchdogService | undefined {
-  const s: unknown = runtime.getService(TASK_WATCHDOG_SERVICE_TYPE)
-  return s instanceof TaskWatchdogService ? s : undefined
+  return serviceOf(runtime, taskWatchdogServiceKey) ?? undefined
 }
 
 function getWaveSupervisor(runtime: IAgentRuntime): WaveSupervisor | undefined {
-  const s: unknown = runtime.getService(WAVE_SUPERVISOR_SERVICE_TYPE)
-  return s instanceof WaveSupervisor ? s : undefined
+  return serviceOf(runtime, waveSupervisorServiceKey) ?? undefined
 }
 
 function bucketSessionStatus(session: SessionInfo, stalledIds: ReadonlySet<string>): "active" | "blocked" | "stalled" {
