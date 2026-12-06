@@ -1,0 +1,204 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { getEnvironment } from "@elizaos/core"
+import {
+  MediaFetchError,
+  resolveOutboundAttachmentBytes,
+  summarizeOutboundAttachmentUrl,
+} from "../src/index.vibe"
+import { loopback } from "./support/servers.ts"
+
+module node {
+  const PORT_KEYS = ["ELIZA_API_PORT", "ELIZA_PORT", "SERVER_PORT"] as const
+  export type PortEnvOverrides = Partial<Record<(typeof PORT_KEYS)[number], string | undefined>>
+
+  /** @throws {never} */
+  export function savePortEnv(): Record<string, string | undefined> {
+    const saved: Record<string, string | undefined> = {}
+    for (const key of PORT_KEYS) {
+      saved[key] = process.env[key]
+    }
+    return saved
+  }
+
+  /** @throws {never} */
+  export function applyPortEnv(overrides: PortEnvOverrides): void {
+    for (const key of PORT_KEYS) {
+      const next = overrides[key]
+      if (next === undefined) {
+        delete process.env[key]
+      } else {
+        process.env[key] = next
+      }
+    }
+  }
+
+  /** @throws {never} */
+  export function makeTrackedResponse(
+    state: { cancelled: boolean },
+    status: number,
+    headers?: Record<string, string>,
+    redirected = false,
+  ): Response {
+    const stream = new globalThis.ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]))
+      },
+      cancel() {
+        state.cancelled = true
+      },
+    })
+    const res = new globalThis.Response(stream, { status, headers })
+    if (redirected) {
+      Object.defineProperty(res, "redirected", { value: true })
+    }
+    return res
+  }
+}
+import { applyPortEnv, makeTrackedResponse, savePortEnv } from node
+
+function setPorts(overrides: Parameters<typeof applyPortEnv>[0]): void {
+  applyPortEnv(overrides)
+  getEnvironment().clearCache()
+}
+
+describe('Outbound media boundary checks (spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary")', () => {
+  it("refuses real local media-store HTTP redirects on platformFetch without following to unscreened targets and cancels unread streams", async () => {
+    const mediaPath = `/api/media/${"b".repeat(64)}.png`
+
+    const redirectTarget = await loopback((_req, res) => {
+      res.writeHead(200, { "content-type": "image/png" })
+      res.end("unscreened-secret")
+    })
+    const localMediaStore = await loopback((_req, res) => {
+      res.writeHead(302, { location: redirectTarget.url("127.0.0.1", "/unscreened") })
+      res.end("redirecting")
+    })
+    const savedPorts = savePortEnv()
+    try {
+      setPorts({
+        ELIZA_API_PORT: String(localMediaStore.port),
+        ELIZA_PORT: undefined,
+        SERVER_PORT: undefined,
+      })
+      let realRedirectError: unknown
+      try {
+        await resolveOutboundAttachmentBytes(mediaPath)
+      } catch (error) {
+        realRedirectError = error
+      }
+      assert.instanceOf(realRedirectError, MediaFetchError)
+      assert.strictEqual((realRedirectError as MediaFetchError).code, "invalid_response")
+      assert.strictEqual(localMediaStore.requests.length, 1)
+      assert.strictEqual(redirectTarget.requests.length, 0)
+    } finally {
+      setPorts(savedPorts)
+      await Promise.all([localMediaStore.close(), redirectTarget.close()])
+    }
+
+    let seenRedirect: RequestRedirect | undefined
+    const redirectStream = { cancelled: false }
+    let redirectError: unknown
+    try {
+      await resolveOutboundAttachmentBytes(mediaPath, {
+        localFetch: async (_input, init) => {
+          seenRedirect = init?.redirect
+          return makeTrackedResponse(
+            redirectStream,
+            302,
+            { location: "http://169.254.169.254/latest/meta-data/" },
+          )
+        },
+      })
+    } catch (error) {
+      redirectError = error
+    }
+    assert.strictEqual(seenRedirect, "manual")
+    assert.instanceOf(redirectError, MediaFetchError)
+    assert.strictEqual((redirectError as MediaFetchError).code, "invalid_response")
+    assert.isTrue(redirectStream.cancelled)
+
+    const followedStream = { cancelled: false }
+    let followedError: unknown
+    try {
+      await resolveOutboundAttachmentBytes(mediaPath, {
+        localFetch: async () =>
+          makeTrackedResponse(
+            followedStream,
+            200,
+            { "content-type": "image/png" },
+            true,
+          ),
+      })
+    } catch (error) {
+      followedError = error
+    }
+    assert.instanceOf(followedError, MediaFetchError)
+    assert.strictEqual((followedError as MediaFetchError).code, "invalid_response")
+    assert.isTrue(followedStream.cancelled)
+
+    const errorStream = { cancelled: false }
+    let statusError: unknown
+    try {
+      await resolveOutboundAttachmentBytes(mediaPath, {
+        localFetch: async () => makeTrackedResponse(errorStream, 503),
+      })
+    } catch (error) {
+      statusError = error
+    }
+    assert.instanceOf(statusError, MediaFetchError)
+    assert.strictEqual((statusError as MediaFetchError).code, "http_error")
+    assert.isTrue(errorStream.cancelled)
+  })
+
+  it("normalizes data:base64 and spaced ; base64 headers and rejects data URLs over maxBytes before decoding them", async () => {
+    const bareBase64 = await resolveOutboundAttachmentBytes("data:base64,SGVsbG8=#ignored")
+    assert.strictEqual(bareBase64.contentType, "application/octet-stream")
+    assert.strictEqual(bareBase64.buffer.toString("utf8"), "Hello")
+    assert.deepStrictEqual(summarizeOutboundAttachmentUrl("data:base64,SGVsbG8="), {
+      scheme: "data",
+      path: "application/octet-stream",
+    })
+
+    const spacedBase64 = await resolveOutboundAttachmentBytes("data:text/plain; base64,SGVs%20bG8=")
+    assert.strictEqual(spacedBase64.contentType, "text/plain")
+    assert.strictEqual(spacedBase64.fileName, "attachment.txt")
+    assert.strictEqual(spacedBase64.buffer.toString("utf8"), "Hello")
+    assert.deepStrictEqual(summarizeOutboundAttachmentUrl("data:text/plain; base64,SGVsbG8="), {
+      scheme: "data",
+      path: "text/plain",
+    })
+
+    const rawPercentBinary = await resolveOutboundAttachmentBytes(
+      "data:application/octet-stream,%80%ff%00A#frag",
+    )
+    assert.deepStrictEqual([...rawPercentBinary.buffer], [0x80, 0xff, 0x00, 0x41])
+
+    const base64Url = await resolveOutboundAttachmentBytes("data:application/octet-stream;base64,SGVsbG8-_w")
+    assert.deepStrictEqual([...base64Url.buffer], [...new TextEncoder().encode("Hello"), 0x3e, 0xff])
+
+    let oversizedBase64Error: unknown
+    try {
+      await resolveOutboundAttachmentBytes(
+        `data:application/octet-stream;base64,${"QUJD".repeat(262_144)}`,
+        { maxBytes: 16 },
+      )
+    } catch (error) {
+      oversizedBase64Error = error
+    }
+    assert.instanceOf(oversizedBase64Error, MediaFetchError)
+    assert.strictEqual((oversizedBase64Error as MediaFetchError).code, "max_bytes")
+
+    let oversizedRawError: unknown
+    try {
+      await resolveOutboundAttachmentBytes(
+        `data:text/plain,${"x".repeat(1_048_576)}`,
+        { maxBytes: 16 },
+      )
+    } catch (error) {
+      oversizedRawError = error
+    }
+    assert.instanceOf(oversizedRawError, MediaFetchError)
+    assert.strictEqual((oversizedRawError as MediaFetchError).code, "max_bytes")
+  })
+})
