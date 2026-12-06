@@ -57,7 +57,7 @@ const TOOL_FAILURE_MARKER_RE = /\b(?:command not found|permission denied|no such
 const POSITIVE_QUANTITATIVE_RE = /\b(?:found|located|matched|passed|created|updated|verified)\s+(?:[1-9]\d*|all)\b/iu
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"'`)\]*]+/gu
 
-export const taskWatchdogServiceKey = serviceContractKey(
+const taskWatchdogServiceKey = serviceContractKey(
   TASK_WATCHDOG_SERVICE_TYPE,
   (s: unknown): s is TaskWatchdogService => s instanceof TaskWatchdogService,
 )

@@ -7,8 +7,7 @@ module node {
 
   const MAX_FRAME_BYTES = 16 * 1024 * 1024
 
-  /** @throws {never} */
-  export function socketPath(name: string): string {
+  function socketPath(name: string): string {
     return name.startsWith("/") ? name : `\0${name}`
   }
 
@@ -94,4 +93,4 @@ module node {
   }
 }
 
-export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable, socketPath } from node
+export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from node

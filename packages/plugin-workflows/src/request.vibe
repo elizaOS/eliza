@@ -10,7 +10,7 @@ export function normalizeWorkflowName(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
 }
 
-export function foldLatinMarks(value: string): string {
+function foldLatinMarks(value: string): string {
   return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
 }
 

@@ -113,7 +113,7 @@ function subscriptionIdOf(receipt: Receipt): string {
   return receipt.providerKey.providerId.slice(0, receipt.providerKey.providerId.lastIndexOf(":"))
 }
 
-export effect function refuseRetainedCommandConflict(tx: Tx, organizationId: string, commandId: string) {
+effect function refuseRetainedCommandConflict(tx: Tx, organizationId: string, commandId: string) {
   const [retained] = try tx.query("SELECT 1 FROM retained_plan_command_history WHERE organization_id=$1 AND command_id=$2", [organizationId, commandId])
   if (retained !== undefined) throw refused("IdempotencyConflict")
 }
@@ -469,7 +469,7 @@ effect function findCommandView(organizationId: string, commandId: string) {
   })
 }
 
-export effect function readRetainedCommand(organizationId: string, commandId: string, kind: WireCommandKind) {
+effect function readRetainedCommand(organizationId: string, commandId: string, kind: WireCommandKind) {
   const found = try findCommandView(organizationId, commandId)
   return found?.source === "retained" && found.view.kind === kind ? found.view : undefined
 }
