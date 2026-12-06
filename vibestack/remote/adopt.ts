@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { depotPaths, depotRoots, dirOfSlug, gcDepot, openDepot, type Depot } from "./depot.ts";
 import { isLive, readJob, runsDir, sweepJobs } from "./job.ts";
-import { withLock } from "./lock.ts";
+import { withLock, writeAtomically } from "./lock.ts";
 
 const HOME = os.homedir();
 const ROOT = path.join(HOME, ".vibestack");
@@ -31,11 +31,7 @@ const dirsIn = (dir: string) => { try { return fs.readdirSync(dir, { withFileTyp
 const namesIn = (dir: string) => { try { return fs.readdirSync(dir); } catch { return []; } };
 const digest = (...parts: readonly string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 
-function writeWhole(file: string, text: string) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}`, text);
-  fs.renameSync(`${file}.${process.pid}`, file);
-}
+const writeWhole = (file: string, text: string) => writeAtomically(file, text);
 
 // ------------------------------------------------------------- facts
 
@@ -229,12 +225,16 @@ function disownLedgers(now: string, keepFresh: boolean) {
 
 /** Locks the snapshot caught held: their holders were the saved box's processes, and a process of this box may have the same id. */
 function dropLocks(keepKey: string) {
+  const withBreaker = (lock: string) => [lock, `${lock}.break`];
   const locks = [
-    path.join(ROOT, "lock"), path.join(ROOT, "state", keepKey, "lock"),
-    ...namesIn(ROOT).filter((name) => /^node-.*\.lock$/.test(name)).map((name) => path.join(ROOT, name)),
+    ...withBreaker(path.join(ROOT, "lock")),
+    ...withBreaker(path.join(ROOT, "state", keepKey, "lock")),
+    ...namesIn(ROOT).filter((name) => /^node-.*\.lock(?:\.break)?$/.test(name)).map((name) => path.join(ROOT, name)),
     ...depotRoots().flatMap((root) => [
-      path.join(root, "provisioned", "lock"), path.join(root, "gc-claim"),
-      ...dirsIn(path.join(root, "spec")).flatMap((repo) => ["lock", "exchange"].map((kind) => path.join(root, "spec", repo, `ledger.json.${kind}`))),
+      ...withBreaker(path.join(root, "provisioned", "lock")),
+      ...withBreaker(path.join(root, "pnpm-store.lock")),
+      path.join(root, "gc-claim"),
+      ...dirsIn(path.join(root, "spec")).flatMap((repo) => ["lock", "exchange"].flatMap((kind) => withBreaker(path.join(root, "spec", repo, `ledger.json.${kind}`)))),
     ]),
   ];
   for (const lock of locks) fs.rmSync(lock, { recursive: true, force: true });

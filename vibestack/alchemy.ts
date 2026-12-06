@@ -27,6 +27,7 @@ export interface StageGuardInput {
   readonly productionIds?: readonly string[];
   readonly productionDomains?: readonly string[];
   readonly allowProduction?: boolean;
+  readonly requireProductionOptIn?: boolean;
 }
 
 export class StageGuardError extends Error {
@@ -299,13 +300,35 @@ export function resolveStage(options: ResolveStageOptions = {}): StageTarget {
 }
 
 function normalizeHost(raw: string): string {
-  return raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    return parsed.hostname.replace(/\.+$/, "");
+  } catch {
+    return trimmed
+      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+      .replace(/\/.*$/, "")
+      .replace(/:\d+$/, "")
+      .replace(/\.+$/, "");
+  }
+}
+
+function matchesProductionDomain(candidate: string, forbidden: ReadonlySet<string>): boolean {
+  if (forbidden.has(candidate)) return true;
+  for (const pattern of forbidden) {
+    if (pattern.startsWith("*.")) {
+      const suffix = pattern.slice(1);
+      if (candidate.endsWith(suffix) && candidate.length > suffix.length) return true;
+    }
+  }
+  return false;
 }
 
 export function assertStageGuard(target: StageTarget, input: StageGuardInput): void {
   const violations: string[] = [];
   if (target.kind === "production") {
-    if (input.allowProduction === false) {
+    if (input.allowProduction === false || (input.requireProductionOptIn && input.allowProduction !== true)) {
       violations.push("production deploy requires explicit allowProduction opt-in");
     }
   } else {
@@ -318,7 +341,7 @@ export function assertStageGuard(target: StageTarget, input: StageGuardInput): v
     const forbiddenDomains = new Set((input.productionDomains ?? []).map(normalizeHost).filter(Boolean));
     for (const domain of input.domains ?? []) {
       const normalized = normalizeHost(domain);
-      if (normalized && forbiddenDomains.has(normalized)) {
+      if (normalized && matchesProductionDomain(normalized, forbiddenDomains)) {
         violations.push(`non-production stage "${target.stage}" binds production domain "${domain}"`);
       }
     }
@@ -445,7 +468,11 @@ function validateProbeResponse(
   }
   if (expectedSha) {
     const actualSha = extractCommitSha(headers, parsedJson);
-    if (!actualSha || !actualSha.startsWith(expectedSha)) {
+    const shaMatches = Boolean(
+      actualSha
+      && (actualSha.startsWith(expectedSha) || (actualSha.length >= 7 && expectedSha.startsWith(actualSha))),
+    );
+    if (!shaMatches) {
       return `expected commit SHA "${expectedSha}", got "${actualSha ?? "none"}"`;
     }
   }
@@ -475,7 +502,12 @@ async function probeOnce(
       ...(check.redirect !== undefined ? { redirect: check.redirect } : {}),
       signal: AbortSignal.timeout(effectiveTimeoutMs),
     });
-    const bodyText = method === "HEAD" ? "" : await response.text();
+    let bodyText = "";
+    if (method === "HEAD") {
+      await cancelBody(response);
+    } else {
+      bodyText = await response.text();
+    }
     const mismatch = validateProbeResponse(check, response.status, response.headers, bodyText, defaultCommitSha);
     if (!mismatch) return { ok: true, status: response.status, retryable: false };
     const retryable =
@@ -581,14 +613,21 @@ function canonicalQueryString(params: readonly [string, string][]): string {
 }
 
 function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
+  return raw.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(lt|gt|quot|apos|amp));/g, (full, hex?: string, dec?: string, named?: string) => {
+    if (hex !== undefined) {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    }
+    if (dec !== undefined) {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    }
+    if (named === "lt") return "<";
+    if (named === "gt") return ">";
+    if (named === "quot") return '"';
+    if (named === "apos") return "'";
+    return "&";
+  });
 }
 
 const xmlTagPatternCache = new Map<string, RegExp>();
@@ -700,6 +739,7 @@ interface R2Transport {
     readonly key: string;
     readonly body?: string;
     readonly headers?: Readonly<Record<string, string>>;
+    readonly retryNetworkErrors?: boolean;
   }) => Promise<Response>;
   readonly deleteBatch?: (keys: readonly string[]) => Promise<boolean>;
 }
@@ -748,9 +788,10 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
     },
     async write(key, body, condition) {
       const headers: Record<string, string> = { "content-type": "application/json; charset=utf-8" };
-      if (condition && "ifAbsent" in condition) headers["if-none-match"] = "*";
+      const isCreateOnly = Boolean(condition && "ifAbsent" in condition);
+      if (isCreateOnly) headers["if-none-match"] = "*";
       else if (condition && "ifVersion" in condition) headers["if-match"] = condition.ifVersion;
-      const response = await transport.sendObject({ method: "PUT", key, body, headers });
+      const response = await transport.sendObject({ method: "PUT", key, body, headers, retryNetworkErrors: !isCreateOnly });
       if (condition && (response.status === 412 || response.status === 409)) {
         await cancelBody(response);
         return undefined;
@@ -801,6 +842,7 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
 async function fetchWithR2Retry(
   send: () => Promise<Response>,
   maxRetries: number,
+  retryNetworkErrors = true,
 ): Promise<Response> {
   const attempts = Math.max(1, maxRetries + 1);
   for (let attempt = 1; ; attempt += 1) {
@@ -809,7 +851,7 @@ async function fetchWithR2Retry(
       if (attempt >= attempts || !R2_RETRYABLE_STATUSES.has(response.status)) return response;
       await cancelBody(response);
     } catch (error) {
-      if (attempt >= attempts) throw error;
+      if (!retryNetworkErrors || attempt >= attempts) throw error;
     }
     const baseDelay = Math.min(2_000, 150 * 2 ** (attempt - 1));
     await defaultSleep(Math.round(baseDelay * (0.75 + Math.random() * 0.5)));
@@ -821,6 +863,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
   const timeoutMs = Math.max(100, config.timeoutMs ?? 30_000);
   const maxRetries = Math.max(0, config.maxRetries ?? 2);
   const endpoint = new URL(config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`);
+  const endpointPrefix = endpoint.pathname.replace(/\/+$/, "");
 
   async function request(options: {
     readonly method: string;
@@ -828,8 +871,9 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
     readonly query?: readonly [string, string][];
     readonly body?: string;
     readonly headers?: Readonly<Record<string, string>>;
+    readonly retryNetworkErrors?: boolean;
   }): Promise<Response> {
-    const canonicalUri = encodeS3Path(config.bucket, options.key);
+    const canonicalUri = `${endpointPrefix}${encodeS3Path(config.bucket, options.key)}`;
     const queryString = options.query ? canonicalQueryString(options.query) : "";
     const payloadHash = sha256Hex(options.body ?? "");
     const url = `${endpoint.origin}${canonicalUri}${queryString ? `?${queryString}` : ""}`;
@@ -850,7 +894,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
         signal: AbortSignal.timeout(timeoutMs),
         ...(options.body !== undefined ? { body: options.body } : {}),
       });
-    }, maxRetries);
+    }, maxRetries, options.retryNetworkErrors ?? true);
   }
 
   return buildR2BucketClient({
@@ -953,7 +997,7 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
       }
       return { keys, children };
     },
-    sendObject: ({ method, key, body, headers }) =>
+    sendObject: ({ method, key, body, headers, retryNetworkErrors }) =>
       fetchWithR2Retry(
         () =>
           fetchFn(`${objectsBase}/${encodeKeyPath(key)}`, {
@@ -963,6 +1007,7 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
             ...(body !== undefined ? { body } : {}),
           }),
         maxRetries,
+        retryNetworkErrors ?? true,
       ),
   });
 }
@@ -1170,4 +1215,80 @@ export async function resolveAlchemyStateLayer<TState = unknown>(
   }
   const LocalStateMod = await load("alchemy/State/LocalState");
   return LocalStateMod.localState();
+}
+
+const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
+const WORKER_TEXT_ENCODER = new TextEncoder();
+
+export type BoundedJsonResult<T = unknown> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
+
+/** Read and parse a JSON Request body with a strict byte cap, cancelling the stream immediately on overflow. */
+export async function boundedJsonBody<T = unknown>(
+  request: Request,
+  maxBytes = DEFAULT_MAX_JSON_BODY_BYTES,
+): Promise<BoundedJsonResult<T>> {
+  const limit = Math.max(1, maxBytes);
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const parsedLength = Number(declared);
+    if (Number.isFinite(parsedLength) && parsedLength > limit) {
+      await request.body?.cancel();
+      return { ok: false, status: 413, error: `Request body exceeds ${limit} bytes` };
+    }
+  }
+  if (!request.body) {
+    return { ok: false, status: 400, error: "JSON body is required" };
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const reader = request.body.getReader();
+  let received = 0;
+  let text = "";
+  try {
+    let step = await reader.read();
+    while (!step.done) {
+      received += step.value.byteLength;
+      if (received > limit) {
+        await reader.cancel();
+        return { ok: false, status: 413, error: `Request body exceeds ${limit} bytes` };
+      }
+      text += decoder.decode(step.value, { stream: true });
+      step = await reader.read();
+    }
+    text += decoder.decode();
+    return { ok: true, value: JSON.parse(text) as T };
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return { ok: false, status: 400, error: "Invalid JSON body" };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+const DEFAULT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+
+/** Baseline defensive HTTP response headers for Worker responses, merged with optional overrides. */
+export function securityHeaders(overrides?: Readonly<Record<string, string>>): Record<string, string> {
+  return overrides ? { ...DEFAULT_SECURITY_HEADERS, ...overrides } : { ...DEFAULT_SECURITY_HEADERS };
+}
+
+/** Constant-time bearer/API token comparison via SHA-256 digests and XOR accumulation (Web Crypto compatible). */
+export async function constantTimeTokenEqual(provided: string, expected: string): Promise<boolean> {
+  if (!provided || !expected) return false;
+  const [left, right] = await Promise.all([
+    globalThis.crypto.subtle.digest("SHA-256", WORKER_TEXT_ENCODER.encode(provided)),
+    globalThis.crypto.subtle.digest("SHA-256", WORKER_TEXT_ENCODER.encode(expected)),
+  ]);
+  const a = new Uint8Array(left);
+  const b = new Uint8Array(right);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
 }

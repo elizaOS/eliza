@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
-export interface PackRemote { readonly apiUrl: string; readonly token: string; readonly mode: "rw" | "r" }
+export interface PackRemote { readonly apiUrl: string; readonly token: string; readonly mode: "rw" | "r"; readonly slug?: string }
 /** A published pack: its key, size, entry count and when it was published. */
 export interface PackRef { readonly sha256: string; readonly bytes: number; readonly entries: number; readonly at: string }
 /**
@@ -99,7 +99,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 const u32 = (value: number) => { const out = Buffer.alloc(4); out.writeUInt32BE(value); return out; };
 const framed = (name: string, bytes: number) => 8 + Buffer.byteLength(name) + bytes;
-const endpoint = (apiUrl: string, target: string) => `${apiUrl.replace(/\/+$/, "")}/v8/artifacts${target}?slug=vibestack`;
+const endpoint = (apiUrl: string, target: string, slug = "vibestack") => `${apiUrl.replace(/\/+$/, "")}/v8/artifacts${target}?slug=${encodeURIComponent(slug)}`;
 
 /** The archive format: "vspack1", then per entry a u32 name length, the UTF-8 name, a u32 byte length and the bytes. */
 export function pack(entries: readonly PackEntry[]): Buffer {
@@ -128,9 +128,16 @@ export function unpack(bytes: Uint8Array): PackEntry[] {
   return entries;
 }
 
+const isAsciiSpace = (byte: number) => byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d;
+
 function isJson(text: Buffer): boolean {
   if (text.length <= PARSED_TEXT) { JSON.parse(text.toString("utf8")); return true; }
-  const first = text[0], last = text[text.length - 1];
+  let start = 0;
+  let end = text.length - 1;
+  while (start <= end && isAsciiSpace(text[start]!)) start++;
+  while (end >= start && isAsciiSpace(text[end]!)) end--;
+  if (start >= end) return false;
+  const first = text[start], last = text[end];
   return (first === 123 && last === 125) || (first === 91 && last === 93);
 }
 
@@ -276,22 +283,50 @@ const pause = (round: Round, ms: number) => sleep(Math.max(0, Math.min(ms, round
  * One Turbo v8 request, retried on a 5xx or a network failure and cut off at the round's deadline. Null when it did
  * not happen (every try failed, or the round is halted); status 413 for an answer longer than `limit`.
  */
+async function readBoundedBody(response: Response, limit: number): Promise<Buffer | null> {
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) {
+    const body = Buffer.from(await response.arrayBuffer());
+    return body.length > limit ? null : body;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+    return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function send(round: Round, method: "GET" | "PUT" | "POST", target: string, body?: Uint8Array | string, limit = PACK_BYTES): Promise<Reply | null> {
   let why = "";
   for (let attempt = 0; attempt < TRIES; attempt++) {
     if (attempt > 0) await pause(round, BACKOFF_MS * 2 ** (attempt - 1));
     if (over(round)) return null;
     try {
-      const response = await fetch(endpoint(round.remote.apiUrl, target), {
+      const response = await fetch(endpoint(round.remote.apiUrl, target, round.remote.slug), {
         method, signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(REQUEST_MS, round.deadline - Date.now())))),
         headers: { Authorization: `Bearer ${round.remote.token}`, ...body === undefined ? {} : { "Content-Type": typeof body === "string" ? "application/json" : "application/octet-stream" } },
         ...body === undefined ? {} : { body: typeof body === "string" ? body : new Uint8Array(body) },
       });
-      if (Number(response.headers.get("content-length") ?? 0) > limit) {
-        await response.body?.cancel();
-        return { status: 413, body: Buffer.alloc(0) };
-      }
-      const reply = { status: response.status, body: Buffer.from(await response.arrayBuffer()) };
+      const bytes = await readBoundedBody(response, limit);
+      if (bytes === null) return { status: 413, body: Buffer.alloc(0) };
+      const reply = { status: response.status, body: bytes };
       if (reply.status === 401 || reply.status === 403) {
         round.halted ??= `the cache turned this box's token away (HTTP ${reply.status})`;
         return null;
@@ -370,15 +405,19 @@ async function fetchPack(round: Round, ref: PackRef): Promise<Fetched | null> {
   }
 }
 
-/** Reads this box's own packs back, two at a time: hands the entries of each the store still has to `take`, and returns the refs that were read or are gone for good. */
+/** Reads this box's own packs back, two at a time: hands the entries of each the store still has to `take` in `refs` order, and returns the refs that were read or are gone for good. */
 async function recall<R extends PackRef>(round: Round, refs: readonly R[], take: (entries: readonly PackEntry[]) => void): Promise<R[]> {
-  const settled: R[] = [];
-  await each(refs, PACKS_AT_ONCE, async (ref) => {
-    const fetched = await fetchPack(round, ref);
-    if (!fetched) return;
-    settled.push(ref);
-    if (fetched.kind === "entries") take(fetched.entries);
+  const results = new Array<Fetched | null>(refs.length).fill(null);
+  await each(refs.map((ref, index) => ({ ref, index })), PACKS_AT_ONCE, async ({ ref, index }) => {
+    results[index] = await fetchPack(round, ref);
   });
+  const settled: R[] = [];
+  for (let i = 0; i < refs.length; i++) {
+    const fetched = results[i];
+    if (!fetched) continue;
+    settled.push(refs[i]!);
+    if (fetched.kind === "entries") take(fetched.entries);
+  }
   return settled;
 }
 

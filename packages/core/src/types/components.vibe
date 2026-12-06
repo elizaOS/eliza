@@ -36,6 +36,8 @@ export interface ActionParameter {
 
   modelOmissionSentinels?: readonly string[]
 
+  caseInsensitiveEnum?: boolean
+
   schema: ActionParameterSchema
 
   examples?: ActionParameterExampleValue[]

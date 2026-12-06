@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "CHROME",
     "PLAYWRIGHT_BROWSERS_PATH",
     "QUINT_HOME",
     "VITEST_MAX_WORKERS"
@@ -212,7 +213,7 @@
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/**",
-        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!vibestack/fixtures/**",
         "!vibestack/examples/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
@@ -435,7 +436,7 @@
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
         "!vibestack/{studio,fixtures}/**",
-        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**",

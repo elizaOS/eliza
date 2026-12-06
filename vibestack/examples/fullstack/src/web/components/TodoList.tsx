@@ -31,10 +31,11 @@ export function TodoList({ client, todos: providedTodos, pendingIds: providedPen
       {liveTodos.map((todo) => (
         <TodoRow
           key={todo.id}
-          client={client}
-          todos={todos}
           isPending={pendingIds.has(todo.id)}
           todo={todo}
+          canTick
+          canRename={todo.title !== ""}
+          canRemove
           onEdit={onEdit}
         />
       ))}

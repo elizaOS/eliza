@@ -186,7 +186,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   if ((labelled.length === 1 && labelled[0] === control) || (pressed !== undefined && namesControl(phraseOf(pressed), control, screen))) return "ScreenExplicit"
   if (answersOf(screen).length !== 1 || screen.truncated) return "ScreenUnclear"
   const words = keptWords(wordsOf(target))
-  if (words.length === 0) return unaffirmed !== said && quotesQuestion(turn.replyBefore, layer) ? "ScreenExplicit" : "ScreenUnclear"
+  if (words.length === 0) return unaffirmed !== said && target === unaffirmed && quotesQuestion(turn.replyBefore, layer) ? "ScreenExplicit" : "ScreenUnclear"
   const question = questionWords(layer)
   const labelWords = wordsOf(control.label).filter((word) => !fillerWords.has(word))
   const leads = [question[0], affirmingWords.has(labelWords[0] ?? "") ? undefined : keptWords(labelWords)[0]]
@@ -244,7 +244,7 @@ function pressRequest(press: string, reply: ReplyBefore | undefined, screen: Scr
 
 function ownerRequest(turn: Hearing, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
   const command = commandOf(turn.ownerText)
-  const press = unpunctuated(normalized(command))
+  const press = unpunctuated(normalized(command)).replace(politeEnd, "")
   if (operation.type === "screen_fill") {
     if (inboxRewrite.test(command)) return rewriteRequest(screen, control, operation.value)
     if (filledWith(command, screen, control).includes(operation.value)) return "ScreenExplicit"

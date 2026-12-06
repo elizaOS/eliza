@@ -4517,29 +4517,34 @@
     },
     "spec/assistant/scheduledDossiers.md": {
       "@document": [
-        "c9f3fb84d24d"
+        "268e185ca050"
       ],
       "## Story: Prepare my day once, after I am up": [
         "1a0163d49500"
       ],
       "Story: Prepare my day once, after I am up / A change of the dossier's control starts a new generation and drops any admission": [
         "2497a4566b2e",
-        "aa0dd3920b76"
+        "16e0327ecb36"
       ],
       "Story: Prepare my day once, after I am up / Only the owner's own foreground or unlock activity is admitted, once per owner day": [
         "ee2daf8bfac9",
-        "4260a0349116",
-        "f612c3112006"
+        "f3e13ada837a",
+        "5047fdb7aa8c"
+      ],
+      "Story: Prepare my day once, after I am up / A move of the owner's clock renumbers the stored times onto the new clock": [
+        "493ba395b683",
+        "b91a4ea194fa",
+        "5047fdb7aa8c"
       ],
       "Story: Prepare my day once, after I am up / The dossier fires automatically only on the day of a current admission, and consumes it": [
-        "e3b0c44298fc",
-        "5d1f5c79d47c",
-        "f612c3112006"
+        "70bc713f6e70",
+        "2d1cd89e7669",
+        "5047fdb7aa8c"
       ],
       "Story: Prepare my day once, after I am up / A dossier can fire on two days, and a control change can drop a pending admission": [
         "e3b0c44298fc",
-        "3f3812a673fa",
-        "f612c3112006"
+        "0a2a8e7f35fe",
+        "5047fdb7aa8c"
       ]
     },
     "spec/assistant/timezone.md": {
@@ -4584,12 +4589,12 @@
         "2a9370c5fc48"
       ],
       "Story: Keep my to-do list as I asked, once / An item is added unless an open item already says the same, unless the owner confirms the duplicate": [
-        "1768dbd303d9",
+        "5dd318df93a1",
         "52ff86ef8948",
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / A change by text applies only when exactly one item matches": [
-        "86b8d1fdd4b5",
+        "25eb5f7a0377",
         "0eeb4f1dcc78",
         "f0cb149be6aa"
       ],
@@ -4599,7 +4604,7 @@
         "57dde5b70fcf"
       ],
       "Story: Keep my to-do list as I asked, once / A miss offers the items that share most of its words, and changes nothing": [
-        "e0a7a1a6d155",
+        "3bfdcc35dd43",
         "5c985e957d63"
       ],
       "Story: Keep my to-do list as I asked, once / An item's completion time is set exactly while it is completed": [
@@ -4608,8 +4613,8 @@
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / Clearing the list removes only the previewed items, and only after the owner confirms": [
-        "ef39ae942a01",
-        "20b5e556e9bc",
+        "1eb8e698cf4d",
+        "d3e9474cae3d",
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / A list can hold a confirmed duplicate, refuse an ambiguous change, and be cleared after confirmation": [
@@ -6035,11 +6040,11 @@
         "0f45a9b053f1"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A lookup finds the events that hold the most asked words, preferring their titles": [
-        "a67e6fc8b1d1",
+        "e5d01c9aa9d3",
         "d6ff87701b91"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A trip question shows everything from the first event at the place to the end of the last": [
-        "da77663b1c0e",
+        "310479d94efd",
         "82b7c1e566df"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A whole-day read names its first and last day, and code finds the midnights": [
@@ -10270,8 +10275,8 @@
         "eeb3f620e627"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / READ, WRITE, EDIT and FILE work on workspace files for an admin": [
-        "c93f901d166b",
-        "2e0a63197cff",
+        "fd7d6bfb43bf",
+        "857b84f79131",
         "caffe35bcb4e"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web": [
@@ -26166,43 +26171,43 @@
       ],
       "Story: Browse and search my Telegram chats / The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts": [
         "42a57538994b",
-        "4c88c4e44cae",
+        "0a998b3975ac",
         "f90a26ab9a11"
       ],
       "Story: Browse and search my Telegram chats / A chat list is readable only while signed in and not revoked, and each read asks under a new ticket": [
         "e3b0c44298fc",
         "5563a7e34caf",
-        "7cf87503177a"
+        "8a697495706a"
       ],
       "Story: Browse and search my Telegram chats / Signing in opens the list under its credential revision, and signing out or a revocation wipes the list, the counts and any read in flight": [
         "e3b0c44298fc",
         "ecfe5354f4c6",
-        "d9d901849f54"
+        "989b7d06c34c"
       ],
       "Story: Browse and search my Telegram chats / Choosing a filter, a folder, a search or a refresh reads the first page again": [
         "e3b0c44298fc",
         "942e77e1fe3c",
-        "52795301b4c2"
+        "4ab1058a5576"
       ],
       "Story: Browse and search my Telegram chats / Only the newest read's answer is taken; a revocation wipes the list, and an offline answer keeps what was shown as stale": [
         "e3b0c44298fc",
-        "c193b4603c0b",
-        "3cb451687051"
+        "b7b82095fc10",
+        "8bed63ad3546"
       ],
       "Story: Browse and search my Telegram chats / Each cursor is spent by the page it loads and never asked again": [
         "e3b0c44298fc",
         "133116433f3d",
-        "52795301b4c2"
+        "4ab1058a5576"
       ],
       "Story: Browse and search my Telegram chats / Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer": [
-        "e3b0c44298fc",
+        "05b862b0b5e6",
         "447c5d7b7830",
-        "26c3c7e72346"
+        "fafec5772aaf"
       ],
       "Story: Browse and search my Telegram chats / Home shows unread and mention counts only for the signed-in account, and never as fresh when the last read failed": [
         "e3b0c44298fc",
         "e38443f5e177",
-        "f18ae8afe48d"
+        "48c81efee713"
       ]
     },
     "spec/telegram/conversation.md": {
@@ -26882,7 +26887,7 @@
         "583c20d21dfb"
       ],
       "Story: Change the workflow I named in my own words / A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name": [
-        "c51d7454151e",
+        "5c406c4fa654",
         "7811b5db40fe"
       ],
       "Story: Change the workflow I named in my own words / A remove or rename acts only on what the owner's own words name": [
@@ -26897,7 +26902,7 @@
         "40472a9ce9db"
       ],
       "Story: Hear from chat what my workflows are and what happened to them / A search ranks workflows by how many of its words their name or description holds": [
-        "129969e19815",
+        "cfb819f3be83",
         "4debc2d21061"
       ],
       "## Story: Hear, run and schedule from chat everything my Workflows list holds": [

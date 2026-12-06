@@ -1408,7 +1408,8 @@ module cachedJourney {
       await drain()
 
       const issued = await publicSpeechTicket()
-      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline)
+      const issuedEnded = Promise.withResolvers<void>()
+      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline, undefined, issuedEnded.resolve)
       const livePair = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
         publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number,
       }))])
@@ -1437,6 +1438,7 @@ module cachedJourney {
         }, false)
         issuedRelay.send({ t: "stop" })
         await issuedRelay.until((frame) => frame.kind === "close")
+        await issuedEnded.promise
       } finally {
         afterReceipt = undefined
         issuedRelay.close()

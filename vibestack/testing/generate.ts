@@ -1,9 +1,9 @@
 import type { Schema } from "effect";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig } from "../config.ts";
 import { currentCheckMemo, withCheckMemo } from "../installed.ts";
 import { areaDirs, dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
@@ -20,6 +20,48 @@ interface Manifest { generator: number; inputHash?: string; files: Record<string
 
 const posix = (file: string) => file.split(path.sep).join("/");
 const isFixture = (file: string) => /(?:^|\/)test\/fixtures?\//.test(file);
+
+const BUST_PARAM = "vibestack-bust";
+const bustRoots = new Map<string, readonly string[]>();
+let bustSeq = 0;
+let bustHookRegistered = false;
+let nativeImporter: ((url: string) => Promise<Record<string, unknown>>) | undefined;
+
+async function nativeImport(url: string): Promise<Record<string, unknown>> {
+  if (!nativeImporter) {
+    const loader = "data:text/javascript,export default (target) => import(target)";
+    nativeImporter = ((await import(loader)) as { default: (target: string) => Promise<Record<string, unknown>> }).default;
+  }
+  return nativeImporter(url);
+}
+
+function insideRoot(roots: readonly string[], file: string): boolean {
+  for (const dir of roots) {
+    const rel = path.relative(dir, file);
+    if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) && !/(?:^|[/\\])node_modules(?:[/\\]|$)/.test(rel)) return true;
+  }
+  return false;
+}
+
+function ensureBustHook() {
+  if (bustHookRegistered) return;
+  bustHookRegistered = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const resolved = nextResolve(specifier, context);
+      if (!context.parentURL?.includes(`${BUST_PARAM}=`) || !resolved.url.startsWith("file:")) return resolved;
+      const bust = new URL(context.parentURL).searchParams.get(BUST_PARAM);
+      if (!bust) return resolved;
+      const roots = bustRoots.get(bust);
+      if (!roots) return resolved;
+      const target = new URL(resolved.url);
+      if (target.searchParams.get(BUST_PARAM) === bust) return resolved;
+      if (!insideRoot(roots, fileURLToPath(target))) return resolved;
+      target.searchParams.set(BUST_PARAM, bust);
+      return { ...resolved, url: target.href };
+    },
+  });
+}
 
 function resolveTestingSpecifier(root: string): string | undefined {
   try {
@@ -142,17 +184,27 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
   // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them,
   // of each adapter this package owns, its spec read off the line that names it.
   const owns = ownsAdapter(root);
-  const adapters = glob("gen/*.effect.vibe").flatMap((file) => {
+  const adapterFiles = (() => {
+    const byModule = new Map<string, string>();
+    for (const file of glob("gen/*.effect.vibe")) byModule.set(file.replace(/\.effect\.vibe$/, ""), file);
+    for (const file of glob("gen/*.effect.ts")) byModule.set(file.replace(/\.effect\.ts$/, ""), file);
+    return [...byModule.values()].sort();
+  })();
+  const adapters = adapterFiles.flatMap((file) => {
     const text = fs.readFileSync(path.join(root, file), "utf8");
-    const listed = text.match(/^export const Schemas = \{ (.+) \}$/m);
+    const listed = text.match(/^export const Schemas = \{ (.+) \};?$/m);
     const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
-    // A check's Schema is that of the type it checks, tested under its own name, and its predicate on decoding, which
-    // values drawn at random seldom pass: none is drawn for it (SPEC.md, "Checked values").
-    const typed = path.join(root, file.replace(/\.effect\.vibe$/, ".ts"));
+    const typed = path.join(root, file.replace(/\.effect\.(?:ts|vibe)$/, ".ts"));
     const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => found[1]) : []);
-    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))).filter((name) => !checks.has(name)) }] : [];
+    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(",").map((entry) => entry.split(":")[0]!.trim()).filter((name) => name && !checks.has(name)) }] : [];
   });
-  if (!sources.length && !adapters.length) {
+  const storeFiles = glob("gen/*.store.ts").filter((file) => {
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    if (!/^export const StandardSchemas = \{/m.test(text)) return false;
+    const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
+    return !source || owns(source);
+  });
+  if (!sources.length && !adapters.length && !storeFiles.length) {
     const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
     if (fs.existsSync(out)) {
       for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
@@ -168,7 +220,8 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
   }
   const testingPackage = resolveTestingSpecifier(root);
   const testingEntry = path.join(import.meta.dirname, `index${path.extname(import.meta.filename)}`);
-  const owned = adapters.map((adapter) => adapter.file);
+  const plainPropertiesEntry = path.join(import.meta.dirname, `plain-properties${path.extname(import.meta.filename)}`);
+  const owned = [...adapters.map((adapter) => adapter.file), ...storeFiles];
   const { hash: inputHash, hasVibe } = currentCheckMemo()
     ? generationFingerprint(root, testingPackage, testingEntry, owned)
     : withCheckMemo(() => generationFingerprint(root, testingPackage, testingEntry, owned));
@@ -214,16 +267,25 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
         return false;
       }
     };
-    const cacheBust = inputHash ?? String(Date.now());
-    const loadedSources = await Promise.all(sources.map(async (source) => {
-      const hash = fileDigest(path.join(root, source)).slice(0, 16);
-      try {
-        const module = await import(`${pathToFileURL(path.join(root, source)).href}?${cacheBust}`) as Record<string, unknown>;
-        return { source, hash, module, error: undefined };
-      } catch (error) {
-        return { source, hash, module: undefined, error };
-      }
-    }));
+    ensureBustHook();
+    const cacheBust = `${inputHash ?? Date.now()}-${++bustSeq}`;
+    const realRoot = (() => { try { return fs.realpathSync(root); } catch { return root; } })();
+    const roots = [root, ...(realRoot !== root ? [realRoot] : [])];
+    bustRoots.set(cacheBust, roots);
+    let loadedSources: { source: string; hash: string; module: Record<string, unknown> | undefined; error: unknown }[];
+    try {
+      loadedSources = await Promise.all(sources.map(async (source) => {
+        const hash = fileDigest(path.join(root, source)).slice(0, 16);
+        try {
+          const module = await nativeImport(`${pathToFileURL(path.join(root, source)).href}?${BUST_PARAM}=${cacheBust}`);
+          return { source, hash, module, error: undefined };
+        } catch (error) {
+          return { source, hash, module: undefined, error };
+        }
+      }));
+    } finally {
+      bustRoots.delete(cacheBust);
+    }
     for (const { source, hash, module, error } of loadedSources) {
       const skip = (name: string, reason: string) => void result.skipped.push({ file: source, export: name, reason });
       if (!module) {
@@ -257,9 +319,16 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
     }
   }
 
-  for (const { file, schemas } of adapters) emit(`${file.replace(/\.vibe$/, "")}.test.ts`, file, fileDigest(path.join(root, file)).slice(0, 16), schemas.length * 2, (from) => [
+  for (const { file, schemas } of adapters) emit(`${file.replace(/\.(?:ts|vibe)$/, "")}.test.ts`, file, fileDigest(path.join(root, file)).slice(0, 16), schemas.length * 2, (from) => [
     `import { describe } from "vitest";`, importingTesting(from, "{ schemaTests }"), importing(from, "{ Schemas }", path.join(root, file)), "",
     `describe(${JSON.stringify(file)}, () => {`, ...schemas.map((name) => `  schemaTests(${JSON.stringify(name)}, Schemas[${JSON.stringify(name)}]);`), "});",
+  ]);
+
+  for (const file of storeFiles) emit(`${file.replace(/\.ts$/, "")}.test.ts`, file, fileDigest(path.join(root, file)).slice(0, 16), 4, (from) => [
+    importing(from, "{ describeStoreProperties }", plainPropertiesEntry),
+    importing(from, "* as store", path.join(root, file)),
+    "",
+    `describeStoreProperties(${JSON.stringify(file)}, store);`,
   ]);
 
   if (fs.existsSync(out)) for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {

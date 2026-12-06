@@ -10,6 +10,7 @@ import {
   saveManifest,
   upsertManifestEntry,
 } from "./registry.ts";
+import { tryParseJsonHeuristic } from "./server.ts";
 import {
   captureExchange,
   type CapturedExchange,
@@ -154,17 +155,8 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
 }
 
 function parseBodyFlag(raw: string | undefined): unknown {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed === "") return undefined;
-  if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed === "null" || trimmed === "true" || trimmed === "false") {
-    try {
-      return JSON.parse(trimmed) as unknown;
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
+  if (raw === undefined || raw.trim() === "") return undefined;
+  return tryParseJsonHeuristic(raw, { primitives: true });
 }
 
 function sanitizeFilenameSegment(input: string): string {
@@ -306,33 +298,38 @@ async function runVerifySubcommand(
   const allOk = runs.every((r) => r.parity.ok);
   const latestVerifiedAt = runs[runs.length - 1]!.parity.verifiedAt;
   let stampedEntry: EmulatorEntry | undefined;
+  let manifestWarning: string | undefined;
 
   if (allOk) {
     const manifest = loadManifest(resolvedRoot, manifestPath);
     const existing = manifest.entries.find((e) => e.service === service);
     const files = existing?.files ?? [];
-    const contractHash = computeContractHash(resolvedRoot, files);
-    const newEndpoints = runs.map((r) => `${r.method} ${r.requestPath.split("?")[0]}`);
-    const endpoints = [...new Set([...(existing?.verifiedEndpoints ?? []), ...newEndpoints])].sort();
-    const defaultCapturesDir = path
-      .relative(resolvedRoot, isDir ? captureAbs : path.dirname(captureAbs))
-      .split(path.sep)
-      .join("/");
-    stampedEntry = {
-      service,
-      kind: existing?.kind ?? "http",
-      provider: existing?.provider ?? "vibestack-custom",
-      baseUrlEnv: existing?.baseUrlEnv ?? envNameForService(service),
-      ...(existing?.docsUrl ? { docsUrl: existing.docsUrl } : {}),
-      files,
-      status: "verified",
-      contractHash,
-      verifiedAt: latestVerifiedAt,
-      verifiedEndpoints: endpoints,
-      ...(existing?.capturesDir ? { capturesDir: existing.capturesDir } : { capturesDir: defaultCapturesDir }),
-      ...(existing?.notes ? { notes: existing.notes } : {}),
-    };
-    saveManifest(resolvedRoot, upsertManifestEntry(manifest, stampedEntry), manifestPath);
+    if (files.length === 0) {
+      manifestWarning = `not stamped verified in ${manifestPath}: emulator entry "${service}" has no tracked files; register its source files in entries[].files first`;
+    } else {
+      const contractHash = computeContractHash(resolvedRoot, files);
+      const newEndpoints = runs.map((r) => `${r.method} ${r.requestPath.split("?")[0]}`);
+      const endpoints = [...new Set([...(existing?.verifiedEndpoints ?? []), ...newEndpoints])].sort();
+      const defaultCapturesDir = path
+        .relative(resolvedRoot, isDir ? captureAbs : path.dirname(captureAbs))
+        .split(path.sep)
+        .join("/");
+      stampedEntry = {
+        service,
+        kind: existing?.kind ?? "http",
+        provider: existing?.provider ?? "vibestack-custom",
+        baseUrlEnv: existing?.baseUrlEnv ?? envNameForService(service),
+        ...(existing?.docsUrl ? { docsUrl: existing.docsUrl } : {}),
+        files,
+        status: "verified",
+        contractHash,
+        verifiedAt: latestVerifiedAt,
+        verifiedEndpoints: endpoints,
+        ...(existing?.capturesDir ? { capturesDir: existing.capturesDir } : { capturesDir: defaultCapturesDir }),
+        ...(existing?.notes ? { notes: existing.notes } : {}),
+      };
+      saveManifest(resolvedRoot, upsertManifestEntry(manifest, stampedEntry), manifestPath);
+    }
   }
 
   if (!isDir) {
@@ -348,6 +345,7 @@ async function runVerifySubcommand(
             verifiedAt: single.parity.verifiedAt,
             issues: single.parity.issues,
             ...(stampedEntry ? { manifestEntry: stampedEntry } : {}),
+            ...(manifestWarning ? { warning: manifestWarning } : {}),
           },
           null,
           2,
@@ -355,7 +353,11 @@ async function runVerifySubcommand(
       );
     } else if (single.parity.ok) {
       out(`✓ Verified ${service} (${single.method} ${single.requestPath}) against ${captureFlag}`);
-      out(`  stamped verified in ${manifestPath} (contractHash: ${stampedEntry!.contractHash.slice(0, 12)}…)`);
+      if (stampedEntry) {
+        out(`  stamped verified in ${manifestPath} (contractHash: ${stampedEntry.contractHash.slice(0, 12)}…)`);
+      } else if (manifestWarning) {
+        out(`  note: ${manifestWarning}`);
+      }
     } else {
       out(`✗ Parity mismatch for ${service} (${single.method} ${single.requestPath}):`);
       for (const issue of single.parity.issues) {
@@ -384,6 +386,7 @@ async function runVerifySubcommand(
           })),
           issues: allIssues,
           ...(stampedEntry ? { manifestEntry: stampedEntry } : {}),
+          ...(manifestWarning ? { warning: manifestWarning } : {}),
         },
         null,
         2,
@@ -401,9 +404,13 @@ async function runVerifySubcommand(
       }
     }
     if (allOk) {
-      out(
-        `  stamped verified in ${manifestPath} (${runs.length} captures, contractHash: ${stampedEntry!.contractHash.slice(0, 12)}…)`,
-      );
+      if (stampedEntry) {
+        out(
+          `  stamped verified in ${manifestPath} (${runs.length} captures, contractHash: ${stampedEntry.contractHash.slice(0, 12)}…)`,
+        );
+      } else if (manifestWarning) {
+        out(`  note: ${manifestWarning}`);
+      }
     }
   }
   return allOk ? 0 : 1;
