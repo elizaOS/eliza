@@ -65,6 +65,14 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
 
 const failed = (text: string): Refused => ({ refused: text })
 
+type Omissions = { readonly labels: readonly string[]; readonly assignees: readonly string[] }
+
+function omissions(missing: Omissions) {
+  const named = [missing.labels.length > 0 ? `label ${missing.labels.join(", ")}` : "", missing.assignees.length > 0 ? `assign ${missing.assignees.join(", ")}` : ""].filter(part => part !== "")
+  const notApplied = { ...(missing.labels.length > 0 ? { labels: missing.labels } : {}), ...(missing.assignees.length > 0 ? { assignees: missing.assignees } : {}) }
+  return named.length === 0 ? { text: "", data: {} } : { text: ` GitHub did not ${named.join(" or ")}.`, data: { notApplied } }
+}
+
 function missingCaseInsensitive(requested: readonly string[], observed: readonly string[]): string[] {
   const missingLower = new Set(githubMissingNames(requested.map(name => name.toLowerCase()), observed.map(name => name.toLowerCase())))
   return requested.filter(name => missingLower.has(name.toLowerCase()))
@@ -177,21 +185,16 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
     if (first === undefined) return { outcome: failed("GitHub returned no expected label receipt.") }
     const accepted = try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, by)
     const appliedLabels = labels.map(label => label.name)
-    const omittedLabels = missingCaseInsensitive(op.labels, appliedLabels)
-    if (omittedLabels.length > 0) return { outcome: { ...failed(`GitHub did not apply ${omittedLabels.join(", ")} to #${op.issue}.`), data: { receiptId: first.id, labels: appliedLabels, notApplied: { labels: omittedLabels } } } }
-    return { accepted, changed: { text: `Updated labels on #${op.issue}.`, data: { labels: appliedLabels }, resourceId: `${where}#${op.issue}` } }
+    const omitted = omissions({ labels: missingCaseInsensitive(op.labels, appliedLabels), assignees: [] })
+    return { accepted, changed: { text: `Updated labels on #${op.issue}.${omitted.text}`, data: { receiptId: first.id, labels: appliedLabels, ...omitted.data }, resourceId: `${where}#${op.issue}` } }
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
   if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
   const accepted = try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(receipt.id) } }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
-  if (op.tag === "AssignIssue") {
-    const assignees = missingCaseInsensitive(op.assignees, assigned)
-    if (assignees.length > 0) return { outcome: { ...failed(`GitHub did not assign ${assignees.join(", ")} to #${op.issue}.${link}`), data: { receiptId: receipt.id, notApplied: { assignees } } } }
-  }
-  const missing = op.tag === "CreateIssue" ? { labels: missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []), assignees: missingCaseInsensitive(op.assignees, assigned) } : undefined
-  return { accepted, changed: { text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${link}`, data: { receiptId: receipt.id, ...(missing === undefined ? {} : { notApplied: missing }) }, resourceId: receipt.number === undefined ? `${where}/${receipt.id}` : `${where}#${receipt.number}` } }
+  const omitted = omissions({ labels: op.tag === "CreateIssue" ? missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []) : [], assignees: op.tag === "CreateIssue" || op.tag === "AssignIssue" ? missingCaseInsensitive(op.assignees, assigned) : [] })
+  return { accepted, changed: { text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId: receipt.number === undefined ? `${where}/${receipt.id}` : `${where}#${receipt.number}` } }
 }
 
 type AcceptedObservation = Extract<Effect.Success<ReturnType<typeof githubChange>>, { readonly accepted: unknown }>["accepted"]
