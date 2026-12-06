@@ -30,19 +30,11 @@ import { homedir, isAbsolute, join, resolve } from node
 const WINDOWS_RESERVED_NAMESPACE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])$/iu
 
 function isSafeNamespace(value: string): boolean {
-  const winNormalized = value.replace(/[. ]+$/, "")
-  const stem = (winNormalized.split(".")[0] ?? "").replace(/[. ]+$/, "")
+  const stem = (value.split(".")[0] ?? "").replace(/ +$/, "")
   return (
     value.length > 0
-    && winNormalized.length > 0
-    && value !== "."
-    && value !== ".."
-    && winNormalized !== "."
-    && winNormalized !== ".."
-    && value === winNormalized
-    && !value.includes("/")
-    && !value.includes("\\")
-    && !/[<>:"|?*\u0000-\u001f\u007f]/u.test(value)
+    && !/[. ]$/.test(value)
+    && !/[<>:"/\\|?*\p{Cc}]/u.test(value)
     && !WINDOWS_RESERVED_NAMESPACE.test(stem)
   )
 }
