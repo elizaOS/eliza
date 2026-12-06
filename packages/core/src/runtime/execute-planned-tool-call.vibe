@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { randomUuid } from "../utils/uuid.vibe"
 
 import { type ValidateToolArgsResult, validateToolArgs } from "../actions/validate-tool-args.vibe"
@@ -804,7 +804,7 @@ function reportEmitEventFailure(
       src: "execute-planned-tool-call",
       action: action.name,
       eventType,
-      err: errorText(err),
+      err: formatError(err),
     },
     "emitEvent failed",
   )

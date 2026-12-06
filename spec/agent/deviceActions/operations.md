@@ -510,9 +510,9 @@ line, role then quoted label (`tab "Voicemail"`), which names that quoted
 label among the controls of that role only. When the whole supplied text
 is itself a listed label, it is matched as that literal label. A line
 whose role is absent from the screen is also matched as plain text.
-A label, quoted or not, is 1 to
-120 characters and the value at most 4,000, neither holding a control
-character other than a fill's line breaks.
+A label, quoted or not, is 1 to 120 characters, and the value is at most
+4,000. Neither holds a control character except for tabs and line feeds
+in the value of a fill.
 A label names a control by matching exactly; else alone when letter case is
 ignored; else as the only label it begins. A label that names no control,
 or several, changes nothing: the agent is told which labels come closest
@@ -562,7 +562,16 @@ same field and gives the value to write as the owner's own words, quoted
 or not, copied exactly, in a type, enter or put request ("type QA in the
 first name field"), a fill, set, change or edit request ("fill in the
 first name with Test") or a tap followed by typing ("tap the search bar
-and type coffee"). In an Inbox draft showing both editable Subject and
+and type coffee"). A literal multiline fill starts with “Fill”, the
+whole field label as listed, and “with”. It keeps all spaces, tabs and
+line feeds in the received message after the following space. To end the
+value with a line feed, use “Set”, the whole field label as listed, and
+“to” followed by the value between paired straight or curly double
+quotes. The opening and final quote delimit the value. Interior quotes
+and backslashes are literal. In both forms the label must name exactly
+one field, and the value is only text to type into that field. A button
+that answers a question needs its own choice from the owner.
+In an Inbox draft showing both editable Subject and
 Message fields, the email title or subject names Subject and the email
 text or body names Message, also as "draft email text". An affirmative
 request to rewrite that email draft more professionally can propose
@@ -803,8 +812,9 @@ event of them, so its review would guard nothing the owner's own question
 has not already let through. Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
-[execution](./execution.md)'s rule, and a Browser control's typed words are
-the [Browser](../../browser/control.md)'s.
+[execution](./execution.md)'s rule, how many one message may run is
+[direct runs](./direct.md)', where a Browser open or search opens a web page,
+and a Browser control's typed words are the [Browser](../../browser/control.md)'s.
 
 ```quint
 pure def directEligible(t: OperationType): bool =
@@ -818,6 +828,7 @@ pure def directEligible(t: OperationType): bool =
   or t == SystemVolume or t == SystemAppearance or t == SystemTextSize
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
+pure def opensWebPage(t: OperationType): bool = t == BrowserNavigate or t == BrowserSearch
 pure def sendsSharesOrDeletes(t: OperationType): bool =
   (family(t) == TelephonyFamily and t != SmsReplySelected and t != MessagesReadSelected and t != VoicemailReadSelected and t != SmsLatestSender
     and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected and t != ContactCreate
