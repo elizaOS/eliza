@@ -2,6 +2,7 @@ lemma StepArrivalFilter(before: Maps, via: string, after: Maps, out: seq<Effect>
   ensures stepArrivalAwayIsToldOnce(before, via, after, out) ==
     ((|ProofLib.Filter((e: Effect) => e.TellArrival?, out)| <= 1) && !((exists e :: e in out && !((if e.TellArrival? then ((((via == "locationFix") && before.trip.away) && after.trip.guidance.Arrived?) && (e.place == before.place)) else true)))))
 {
+  ProofLib.FilterSamePredicate((e: Effect) => (if e.TellArrival? then true else false), (e: Effect) => e.TellArrival?, out);
 }
 
 lemma RecentFilter(m: Maps)
