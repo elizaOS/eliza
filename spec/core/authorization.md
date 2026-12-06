@@ -12,7 +12,7 @@ As a requester, I receive records within my agent, world, verified room membersh
 
 ### Memory and artifact scopes preserve their distinct compatibility decisions
 
-Memory records without a scope use author-private access. Artifacts without a scope use owner-private access. An unresolved memory actor reads no scope. Artifact owner and admin access precedes explicit grants, and a redacted grant narrows other actors even on an open scope. These functions receive normalized scopes, with malformed memory scopes rejected at decoding.
+Memory records without a scope use author-private access. Artifacts without a scope use owner-private access. An unresolved memory actor reads no scope. Artifact owner and admin access precedes explicit grants, and a redacted grant narrows other actors even on an open scope. These functions receive normalized scopes, with malformed memory scopes rejected at decoding. A present but invalid `scopedToEntityId` resolves to no identity and denies private-scope reads; it never falls back to `addedBy` or the record entity.
 
 A supplied world ID limits reads to records in that world even when the caller supplies no room selection. When both are supplied, a record must satisfy both restrictions.
 
