@@ -34,8 +34,8 @@ module browser {
 }
 
 import {
-  allowsSourceDispatch, exactSourceBytes, keepsReference, selectedDocumentAllowed, sourceProvesPastBytes, validDescriptor,
-  type LinkRef, type SourceDescriptor, type SourceKind, type SourceMime,
+  allowsSourceDispatch, exactSourceBytes, initial, keepsReference, linkedSourceAccessible, machineOver, selectedDocumentAllowed, sourceProvesPastBytes, validDescriptor,
+  type LinkRef, type SourceDescriptor, type SourceKind, type SourceMime, type SourceStore,
 } from "../../gen/files__sourceReferences.effect.vibe"
 import { decodeBase64, parsedUrl, sha256Hex, utf8 } from browser
 export { decodeBase64 }
@@ -225,4 +225,22 @@ export effect function admitSourceReopen(reopen: SourceReopen): DocumentSourceLi
   if (!exact || !content) throw sourceRefused("changed")
   if (!allowsSourceDispatch(exact, content, reopen.accessible, reopen.approved, reopen.currentGeneration, reopen.focused)) throw sourceRefused("not-current")
   return reopen.link
+}
+
+export effect function sourceReferenceStore() {
+  const kept = try Ref.make<SourceStore>(initial)
+  const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  return {
+    state: () => machine.get(),
+    accessible: effect () => linkedSourceAccessible(try machine.get()),
+    select: (direct: boolean, tree: boolean) => machine.send({ type: "selectSource", direct, tree }),
+    retain: (exactBytes: boolean, hasRoom: boolean, committed: boolean) => machine.send({ type: "retainSource", exactBytes, hasRoom, committed }),
+    setKeepFacts: (savedLink: boolean, restorableLink: boolean, sameUriReference: boolean) =>
+      machine.send({ type: "setKeepFacts", savedLink, restorableLink, sameUriReference }),
+    forgetPicker: () => machine.send({ type: "forgetPicker" }),
+    setClock: (now: number) => machine.send({ type: "setSourceClock", now }),
+    loseDirectGrant: () => machine.send({ type: "loseDirectGrant" }),
+    reconcile: (validKeep: boolean, committed: boolean) => machine.send({ type: "reconcileSource", validKeep, committed }),
+    receive: (input: unknown) => machine.receive(input),
+  }
 }

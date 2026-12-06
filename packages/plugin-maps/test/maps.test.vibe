@@ -819,7 +819,7 @@ it.live('A kind of place near me goes to the phone, a kind of place near the pla
   const { link, bodies } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const place = plugin.actions?.find((found) => found.name === "MAPS_PLACE")
-  if (place === undefined) throw new Error("MAPS_PLACE is not registered")
+  if (place === undefined) return try Effect.die(new Error("MAPS_PLACE is not registered"))
   const run = (said: string, parameters: JsonObject) => promise(async () => await place.handler({} as IAgentRuntime, messageWith(undefined, said), undefined, { parameters }))
   const nearMe = ["find a pharmacy near me, please", "is there a pharmacy near me open now?", "find a pharmacy near us right now", "find a pharmacy near by"]
   const handed: unknown[] = []
@@ -1327,4 +1327,50 @@ it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry
       actions: [true, true, true, 1],
     }))
   }
+})
+
+it.live('Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, phone control, and saved-place removal actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone\'s current offer and survives a new offer it never reached")', effect () => {
+  const { link } = linkFake()
+  const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
+  const act = actionRunner(plugin)
+  const now = Date.now()
+  const nyc = { latitude: 40.7128, longitude: -74.006 }
+  const where = try act("MAPS_WHERE_AM_I", messageWith({ ...nyc, accuracyMeters: 15, capturedAt: now - 30_000 }), {})
+  const rerouteDisconnected = try act("MAPS_NAVIGATION_REROUTE", messageWith(undefined, "reroute"), {})
+  const roomA = "11111111-1111-4111-8111-111111111111"
+  const roomB = "22222222-2222-4222-8222-222222222222"
+  const conversationId = "33333333-3333-4333-8333-333333333333"
+  const offerId = "44444444-4444-4444-8444-444444444444"
+  const makeRuntime = effect (roomId: string) => {
+    const turns = new TurnControllerRegistry()
+    const contexts = try Effect.try(() => new ContextRegistry())
+    return {
+      turns,
+      runtime: {
+        contexts,
+        getService: () => link,
+        getRoom: (id: string) => Promise.resolve(id === roomId ? { id: roomId, metadata: { deviceConversation: { id: conversationId, createdAt: 1, updatedAt: 1 } } } : null),
+        turnControllers: turns,
+      } as unknown as IAgentRuntime,
+    }
+  }
+  const a = try makeRuntime(roomA)
+  const b = try makeRuntime(roomB)
+  const modA = try mapsModule({ runtime: a.runtime as never, launch: { persistMemory: false } as never, stateDirectory: "/tmp", timeZone: "UTC", epoch: 1, ownerEntityId: "00000000-0000-4000-8000-000000000001" as never, binding: () => ({}) as never })
+  const modB = try mapsModule({ runtime: b.runtime as never, launch: { persistMemory: false } as never, stateDirectory: "/tmp", timeZone: "UTC", epoch: 1, ownerEntityId: "00000000-0000-4000-8000-000000000001" as never, binding: () => ({}) as never })
+  try promise(() => modA.plugin.init?.({}, a.runtime) ?? Promise.resolve())
+  try promise(() => modB.plugin.init?.({}, b.runtime) ?? Promise.resolve())
+  const routeA = modA.plugin.routes?.[0]
+  const routeB = modB.plugin.routes?.[0]
+  const openA = try promise(async () => await routeA?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: { phase: "open", conversationId, offerId }, signal: new AbortController().signal })) as { readonly status: number } | undefined
+  const pollB = try promise(async () => await routeB?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: { phase: "poll", conversationId, offerId }, signal: new AbortController().signal })) as { readonly status: number } | undefined
+  try Effect.try(() => assert.deepStrictEqual({
+    where: [where.success, withoutMapsCards(where.text ?? ""), recognizedMapsCards(where.text ?? "").map(({ card }) => card.kind)],
+    rerouteDisconnected: [rerouteDisconnected.success, (rerouteDisconnected.data as { readonly code?: string } | undefined)?.code],
+    isolated: [openA?.status, pollB?.status],
+  }, {
+    where: [true, "The Sun Building, 278 W Broadway, New York, NY 10006, USA", ["place"]],
+    rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
+    isolated: [200, 409],
+  }))
 })
