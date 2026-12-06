@@ -47,12 +47,6 @@ export function formatDiagnosticError(value: unknown): string {
   )
 }
 
-export function errorText(error: unknown): string {
-  return error instanceof Error
-    ? safeString(error, () => error.message)
-    : safeString(error)
-}
-
 export function asError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(safeString(cause))
 }
