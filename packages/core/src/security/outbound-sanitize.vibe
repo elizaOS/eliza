@@ -37,6 +37,10 @@ const CONTROL_TAG_HEAD_RE = new RegExp(
   `<(\\/)?(?:${ALL_CONTROL_TAG_ALTERNATION})\\b`,
   "gi",
 )
+const CONTROL_OPEN_TEST_RE = new RegExp(
+  `<\\s*(?:${ALL_CONTROL_TAG_ALTERNATION})\\b`,
+  "i",
+)
 const CONTROL_CLOSE_TEST_RE = new RegExp(
   `<\\s*\\/\\s*(?:${ALL_CONTROL_TAG_ALTERNATION})(?=[\\s>])`,
   "i",
@@ -45,11 +49,16 @@ const MACHINE_OPEN_HEAD_RE = new RegExp(
   `<\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})(?=[\\s/>])`,
   "gi",
 )
+const MACHINE_OPEN_TEST_RE = new RegExp(
+  `<\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})(?=[\\s/>])`,
+  "i",
+)
 const MACHINE_CLOSE_TEST_RE = new RegExp(
   `<\\s*\\/\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})(?=[\\s>])`,
   "i",
 )
 const FINAL_OPEN_HEAD_RE = /<final(?=[\s/>])/gi
+const FINAL_OPEN_TEST_RE = /<final(?=[\s/>])/i
 const FINAL_CLOSE_TEST_RE = /<\s*\/\s*final(?=[\s>])/i
 const STRAY_CLOSE_TAG_RE = new RegExp(
   `<\\s*\\/\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>|<\\/final(?=[\\s/>])[^>]*>`,
@@ -61,7 +70,7 @@ function literalSplitsAnyControlTag(
   literalSpans: readonly OutboundLiteralSpan[],
 ): boolean {
   if (literalSpans.length === 0) return false
-  const scanCache = createOpenTagScanCache(CONTROL_CLOSE_TEST_RE)
+  const scanCache = createOpenTagScanCache(CONTROL_CLOSE_TEST_RE, CONTROL_OPEN_TEST_RE)
   let pos = 0
   while (pos < text.length) {
     CONTROL_TAG_HEAD_RE.lastIndex = pos
@@ -107,9 +116,10 @@ function stripScannedOpenTags(
   text: string,
   headRe: RegExp,
   closeTestRe: RegExp,
+  openTestRe: RegExp,
   selfClosingOnly: boolean,
 ): string {
-  const scanCache = createOpenTagScanCache(closeTestRe)
+  const scanCache = createOpenTagScanCache(closeTestRe, openTestRe)
   let output = ""
   let copied = 0
   let pos = 0
@@ -304,8 +314,20 @@ effect function sanitizeOutboundTextWithLiterals(
     processed = stripUnclosedTagSuffix(processed, tagGroup)
   }
 
-  processed = stripScannedOpenTags(processed, MACHINE_OPEN_HEAD_RE, MACHINE_CLOSE_TEST_RE, true)
-  processed = stripScannedOpenTags(processed, FINAL_OPEN_HEAD_RE, FINAL_CLOSE_TEST_RE, false)
+  processed = stripScannedOpenTags(
+    processed,
+    MACHINE_OPEN_HEAD_RE,
+    MACHINE_CLOSE_TEST_RE,
+    MACHINE_OPEN_TEST_RE,
+    true,
+  )
+  processed = stripScannedOpenTags(
+    processed,
+    FINAL_OPEN_HEAD_RE,
+    FINAL_CLOSE_TEST_RE,
+    FINAL_OPEN_TEST_RE,
+    false,
+  )
   processed = processed.replace(STRAY_CLOSE_TAG_RE, "")
 
   processed = processed.replace(/\n{3,}/g, "\n\n")
