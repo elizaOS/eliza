@@ -76,17 +76,86 @@ export type FetchMediaOptions = {
   pinnedFetchImpl?: PinnedLookupFetchLike
 }
 
+const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
+
+function normalizeMediaTimeoutMs(timeoutMs: number | undefined): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return DEFAULT_MEDIA_FETCH_TIMEOUT_MS
+  }
+  return Math.min(Math.max(1, Math.floor(timeoutMs)), MAX_SAFE_TIMEOUT_MS)
+}
+
+effect function normalizeMaxBytes(maxBytes: number | undefined, url?: string) {
+  const resolved = maxBytes === undefined ? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES : maxBytes
+  if (typeof resolved !== "number" || !Number.isFinite(resolved) || resolved < 0) {
+    throw new MediaFetchError(
+      "invalid_response",
+      `Failed to fetch media from ${url || "response"}: maxBytes must be a non-negative finite number`,
+    )
+  }
+  return Math.floor(resolved)
+}
+
 function stripQuotes(value: string): string {
   return value.replace(/^["']|["']$/g, "")
 }
 
-function getBasename(p: string): string {
-  return p.split(/[\\/]/).pop() || ""
+function sanitizeFileName(raw: string): string | undefined {
+  let out = ""
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i)
+    if (code >= 0x20 && (code < 0x7f || code > 0x9f)) {
+      out += raw[i]
+    }
+  }
+  const base = (out.split(/[\\/]/).pop() || "").trim()
+  if (!base || base === "." || base === "..") {
+    return undefined
+  }
+  return base
 }
+
 function getExtname(p: string): string {
-  const base = getBasename(p)
-  const match = base.match(/\.[^.]+$/)
+  const base = sanitizeFileName(p)
+  if (!base) {
+    return ""
+  }
+  const match = base.match(/(?!^\.)\.[^.]+$/)
   return match ? match[0] : ""
+}
+
+function decodeExtFileNameValue(cleaned: string): string | undefined {
+  const extValueMatch = /^([^']*)'([^']*)'([\s\S]*)$/.exec(cleaned)
+  if (!extValueMatch) {
+    return undefined
+  }
+  const charset = extValueMatch[1].trim().toLowerCase()
+  const encoded = extValueMatch[3]
+  if (
+    charset !== ""
+    && charset !== "utf-8"
+    && charset !== "utf8"
+    && charset !== "iso-8859-1"
+    && charset !== "latin1"
+    && charset !== "us-ascii"
+  ) {
+    return undefined
+  }
+  if (charset === "iso-8859-1" || charset === "latin1") {
+    if (/%(?![0-9a-fA-F]{2})/.test(encoded)) {
+      return undefined
+    }
+    const decoded = encoded.replace(
+      /%([0-9a-f]{2})/gi,
+      (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    return sanitizeFileName(decoded)
+  }
+  try {
+    return sanitizeFileName(decodeURIComponent(encoded))
+  } catch {
+    return undefined
+  }
 }
 
 function parseContentDispositionFileName(
@@ -105,16 +174,9 @@ function parseContentDispositionFileName(
   )
   if (starMatch) {
     const cleaned = stripQuotes((starMatch[2] ?? starMatch[3]).trim())
-
-    const extValueMatch = /^([^']*)'([^']*)'([\s\S]*)$/.exec(cleaned)
-    const encoded = extValueMatch ? extValueMatch[3] : cleaned
-    try {
-      const decoded = extValueMatch?.[1].toLowerCase() === "iso-8859-1"
-        ? encoded.replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
-        : decodeURIComponent(encoded)
-      return getBasename(decoded)
-    } catch {
-      return getBasename(encoded)
+    const decodedStar = decodeExtFileNameValue(cleaned)
+    if (decodedStar) {
+      return decodedStar
     }
   }
   const match = parameters.find(
@@ -124,7 +186,7 @@ function parseContentDispositionFileName(
     const value = match[2] === undefined
       ? stripQuotes(match[3].trim())
       : match[2].replace(/\\(.)/g, "$1")
-    return getBasename(value)
+    return sanitizeFileName(value)
   }
   return undefined
 }
@@ -185,7 +247,7 @@ effect function enforceResponsePolicy(
 }
 
 effect function fetchGuardedMedia(options: FetchMediaOptions) {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_MEDIA_FETCH_TIMEOUT_MS
+  const timeoutMs = normalizeMediaTimeoutMs(options.timeoutMs)
   const compositeSignal = try Effect.try({
     try: () => mediaFetchSignal(timeoutMs, options.signal),
     catch: (cause) => new Foreign({ cause }),
@@ -266,8 +328,7 @@ function fileNameFromUrl(url: string): string | undefined {
     } catch {
       pathname = parsed.pathname
     }
-    const base = getBasename(pathname)
-    return base || undefined
+    return sanitizeFileName(pathname)
   } catch {
     return undefined
   }
@@ -283,13 +344,14 @@ effect function resolveMediaMetadata(params: {
   const headerFileName = parseContentDispositionFileName(
     res.headers.get("content-disposition"),
   )
+  const sanitizedHint = filePathHint ? sanitizeFileName(filePathHint) : undefined
   let fileName = headerFileName
     || fileNameFromUrl(finalUrl)
-    || (filePathHint ? getBasename(filePathHint) : undefined)
+    || sanitizedHint
 
   const filePathForMime = headerFileName && getExtname(headerFileName)
     ? headerFileName
-    : (filePathHint ?? finalUrl)
+    : (sanitizedHint ?? finalUrl)
   const contentType = try detectMime({
     buffer,
     headerMime: res.headers.get("content-type"),
@@ -309,11 +371,11 @@ effect function resolveMediaMetadata(params: {
 }
 
 export effect function fetchRemoteMedia(options: FetchMediaOptions) {
+  const maxBytes = try normalizeMaxBytes(options.maxBytes, options.url)
   const { response: res, finalUrl, release } = try fetchGuardedMedia(options)
   const fetched = effect {
     try throwIfHttpError(res, options.url, finalUrl)
     try enforceResponsePolicy(res, options.url, options)
-    const maxBytes = options.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
     try enforceContentLengthLimit(res, options.url, maxBytes)
 
     const buffer = try readResponseWithLimit(res, maxBytes)
@@ -340,7 +402,8 @@ export effect function readResponseWithLimit(
   res: Response,
   maxBytes: number,
 ) {
-  return (try readBoundedBody(res, maxBytes, "throw")).buffer
+  const validMaxBytes = try normalizeMaxBytes(maxBytes, res.url)
+  return (try readBoundedBody(res, validMaxBytes, "throw")).buffer
 }
 export const readResponseWithLimitPromise = promised(readResponseWithLimit)
 
