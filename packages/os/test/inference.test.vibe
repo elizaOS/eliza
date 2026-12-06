@@ -25,6 +25,15 @@ module host {
     return Buffer.concat([head, body])
   }
 
+  function writeSpeechFrame(socket: Socket, response: Buffer): void {
+    const parts = [response.subarray(0, 3), response.subarray(3, 9), response.subarray(9, 27), response.subarray(27)]
+    const writeNext = (failure?: Error | null) => {
+      const part = parts.shift()
+      if (part !== undefined && !failure && !socket.destroyed) socket.write(part, writeNext)
+    }
+    writeNext()
+  }
+
   /** @throws {never} */
   function floats(samples: readonly number[]): string {
     const bytes = Buffer.alloc(samples.length * 4)
@@ -71,7 +80,9 @@ module host {
         state.requests.push(request)
         if (request.op === "synthesize" && String(request.text).startsWith("hold")) return
         answered = true
-        socket.write(frame(state.reply === undefined ? answer(request) : state.reply(request)))
+        const response = frame(state.reply === undefined ? answer(request) : state.reply(request))
+        if (request.op === "synthesize" && state.reply === undefined) writeSpeechFrame(socket, response)
+        else socket.write(response)
       })
       socket.on("close", () => { if (!answered) state.hangUps++ })
       socket.on("error", () => undefined)
