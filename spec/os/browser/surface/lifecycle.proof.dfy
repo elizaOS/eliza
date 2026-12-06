@@ -24,7 +24,7 @@ lemma CloseOnPurgeBridge(gone: seq<NativeSurface>, s: SurfaceHost)
 
 lemma KeyedProfilePurgedBridge(s: SurfaceHost, owner: string, key: string)
   ensures keyedProfilePurged(s, owner, key) ==
-    closeOnPurge(ProofLib.Filter((x: NativeSurface) => ((x.realm.owner == owner) && (x.policy.storage == typed0_os__browser__surface__lifecycle(KeyedProfile(key)))), s.surfaces), s)
+    closeOnPurge(ProofLib.Filter((x: NativeSurface) => ((x.realm.owner == owner) && (x.policy.storage == KeyedProfile(key))), s.surfaces), s)
 {}
 
 lemma AllProfilesPurgedBridge(s: SurfaceHost)
@@ -219,7 +219,7 @@ lemma keyedProfilePurged_ensures(s: SurfaceHost, owner: string, key: string)
 {
   if inv(s) {
     KeyedProfilePurgedBridge(s, owner, key);
-    CloseOnPurgePreserves(s, (x: NativeSurface) => ((x.realm.owner == owner) && (x.policy.storage == typed0_os__browser__surface__lifecycle(KeyedProfile(key)))), "keyedProfilePurged");
+    CloseOnPurgePreserves(s, (x: NativeSurface) => ((x.realm.owner == owner) && (x.policy.storage == KeyedProfile(key))), "keyedProfilePurged");
   }
 }
 
