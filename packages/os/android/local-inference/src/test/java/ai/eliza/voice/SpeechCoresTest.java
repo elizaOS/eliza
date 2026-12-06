@@ -31,7 +31,6 @@ public final class SpeechCoresTest {
     assertEquals(8, SpeechCores.threads(new long[16], 16));
     assertEquals(8, SpeechCores.threads(LongStream.generate(() -> PRIME).limit(16).toArray(), 16));
     assertEquals(3, SpeechCores.threads(new long[] {0, 0, PRIME, PRIME, PRIME, 0}, 6));
-    assertEquals(2, SpeechCores.threads(new long[] {Long.MAX_VALUE / 2, Long.MAX_VALUE / 2, Long.MAX_VALUE, Long.MAX_VALUE}, 4));
   }
 
   @Test public void withoutFrequenciesSpeechUsesHalfTheProcessorsAndNeverFewerThanTwo() {

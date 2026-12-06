@@ -29,7 +29,6 @@ final class VoiceNative {
         setSpeechThreads(threads, true);
     }
 
-    /** Sets KOKORO_NUM_THREADS only when unset, preserving explicit operator overrides. */
     static void setDefaultSpeechThreads(int threads) {
         setSpeechThreads(threads, false);
     }
