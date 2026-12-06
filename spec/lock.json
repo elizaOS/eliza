@@ -10275,8 +10275,8 @@
         "eeb3f620e627"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / READ, WRITE, EDIT and FILE work on workspace files for an admin": [
-        "c93f901d166b",
-        "2e0a63197cff",
+        "fd7d6bfb43bf",
+        "857b84f79131",
         "caffe35bcb4e"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web": [
