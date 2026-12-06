@@ -1,0 +1,282 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import {
+  defineAction,
+  defineEvaluator,
+  defineProvider,
+  serviceOf,
+  type Action,
+  type IAgentRuntime,
+  type Provider,
+  type Refused,
+  type RegisteredEvaluator,
+} from "@elizaos/core"
+import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
+import {
+  formCancelAction as formCancelInstance,
+  formContextProvider as formContextInstance,
+  formEvaluator as formEvaluatorInstance,
+  formRestoreAction as formRestoreInstance,
+  formStashAction as formStashInstance,
+  formSubmitAction as formSubmitInstance,
+  requiredAnswersConfirmed,
+  type FormPhase,
+} from "../gen/form.effect.vibe"
+import { formServiceKey, type FormSessionRecord } from "./service.vibe"
+
+function maybeText(value: MaybeText): string | undefined {
+  if (value.tag !== "SomeText") return undefined
+  const trimmed = value.given.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function refused(text: string): Refused {
+  return { refused: text }
+}
+
+async function resolveTargetSession(
+  runtime: IAgentRuntime,
+  ownerId: string,
+  requestedId: string | undefined,
+  expectedPhases: readonly FormPhase[],
+): Promise<FormSessionRecord | undefined> {
+  const service = serviceOf(runtime, formServiceKey)
+  if (service === null) return undefined
+  if (requestedId !== undefined) {
+    const session = await service.readSession({ ownerId, sessionId: requestedId })
+    return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
+  }
+  const sessions = await service.listSessions(ownerId)
+  return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
+}
+
+export const formContextProvider: Provider = defineProvider(formContextInstance, {
+  description: "Supplies active and stashed conversational form sessions, required fields, and captured answers for the current participant.",
+  get: async (runtime, message) => {
+    const service = serviceOf(runtime, formServiceKey)
+    if (service === null) return { text: "", values: {}, data: {} }
+    const ownerId = String(message.entityId)
+    const sessions = await service.listSessions(ownerId)
+    const active = sessions.find((record) => record.session.formPhase === "WorkingForm")
+    const stashed = sessions.filter((record) => record.session.formPhase === "StashedForm")
+    if (active === undefined && stashed.length === 0) {
+      return { text: "", values: { hasActiveForm: false, stashedFormCount: 0 }, data: { active: null, stashed: [] } }
+    }
+    const lines: string[] = []
+    if (active !== undefined) {
+      const { session } = active
+      const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
+      const suggested = session.answers.filter((a) => a.certainty === "SuggestedAnswer")
+      const missingRequired = session.requiredFields.filter((q) => !confirmed.has(q))
+      lines.push(`Active form: ${session.formId} (session ${active.sessionId}, rev ${session.revision})`)
+      lines.push(`Visible fields: ${session.visibleFields.join(", ") || "none"}`)
+      lines.push(`Missing/unconfirmed required fields: ${missingRequired.join(", ") || "none"}`)
+      lines.push(`Ready to submit: ${requiredAnswersConfirmed(session) ? "yes" : "no"}`)
+      if (session.answers.length > 0) {
+        lines.push(`Captured answers: ${session.answers.map((a) => `${a.question}=${a.answerText} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
+      }
+      if (suggested.length > 0) {
+        lines.push(`Needs confirmation: ${suggested.map((a) => a.question).join(", ")}`)
+      }
+    }
+    if (stashed.length > 0) {
+      lines.push(`Stashed forms: ${stashed.map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}`)
+    }
+    return {
+      text: lines.join("\n"),
+      values: {
+        hasActiveForm: active !== undefined,
+        activeFormId: active?.session.formId ?? "",
+        activeSessionId: active?.sessionId ?? "",
+        stashedFormCount: stashed.length,
+      },
+      data: { active: active ?? null, stashed },
+    }
+  },
+})
+
+async function resolveWorkingSession(runtime: IAgentRuntime, message: { readonly entityId: unknown }, sessionId: MaybeText) {
+  const service = serviceOf(runtime, formServiceKey)
+  if (service === null) return { ok: false as const, error: "Form service is not available." }
+  const ownerId = String(message.entityId)
+  const target = await resolveTargetSession(runtime, ownerId, maybeText(sessionId), ["WorkingForm"])
+  if (target === undefined) return { ok: false as const, error: "No active form session found." }
+  return { ok: true as const, service, ownerId, target }
+}
+
+export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorInstance, {
+  description: "Extracts or confirms answers for an active conversational form from the participant's latest message.",
+  inputScope: "current_message",
+  shouldRun: async ({ runtime, message }) => {
+    const service = serviceOf(runtime, formServiceKey)
+    if (service === null) return false
+    const active = await service.getActiveSession(String(message.entityId))
+    return active !== undefined
+  },
+  prompt: ({ message }) => [
+    "Read the participant's latest message and determine whether it supplies or confirms an answer for an active form.",
+    "Return kind \"capture_answer\" with question, answerText, confirmed (boolean), and optional sessionId when the participant gives a field answer.",
+    "Return kind \"confirm_answer\" with question and optional sessionId when the participant confirms a previously suggested answer.",
+    "Return kind \"no_form_update\" otherwise.",
+    `Participant message: ${JSON.stringify(message.content.text ?? "")}`,
+  ].join("\n"),
+  keep: {
+    CaptureAnswer: async (input, { runtime, message }) => {
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return undefined
+      const outcome = await resolved.service.recordAnswer(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        {
+          question: input.question.trim(),
+          answerText: input.answerText.trim(),
+          confirmed: input.confirmed,
+          version: resolved.target.session.revision,
+        },
+      ).catch(() => undefined)
+      if (outcome === undefined) return undefined
+      return {
+        text: `Recorded answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
+        resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
+        resourceVersion: String(outcome.session.revision),
+        filed: [formEvaluatorInstance.receipt("form.record_answer", outcome.accepted)] as const,
+      }
+    },
+    ConfirmAnswer: async (input, { runtime, message }) => {
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return undefined
+      const outcome = await resolved.service.confirmAnswer(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { question: input.question.trim(), version: resolved.target.session.revision },
+      ).catch(() => undefined)
+      if (outcome === undefined) return undefined
+      return {
+        text: `Confirmed answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
+        resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
+        resourceVersion: String(outcome.session.revision),
+        filed: [formEvaluatorInstance.receipt("form.confirm_answer", outcome.accepted)] as const,
+      }
+    },
+    NoFormUpdate: async () => undefined,
+  },
+})
+
+export const formSubmitAction: Action = defineAction(formSubmitInstance, {
+  description: "Submit the participant's active conversational form once every active required field is confirmed.",
+  describe: { sessionId: "Optional form session identifier to submit." },
+  validate: async (runtime, message) => {
+    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm"])
+    return target !== undefined && requiredAnswersConfirmed(target.session)
+  },
+  handle: {
+    SubmitForm: async (input, { runtime, message }) => {
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return refused(resolved.error)
+      const submitted = await resolved.service.submitSession(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { version: resolved.target.session.revision },
+      ).catch(() => undefined)
+      if (submitted === undefined) return refused("Form cannot be submitted until all required fields are confirmed and the session is unexpired.")
+      return {
+        text: `Submitted form ${submitted.session.formId} (session ${submitted.sessionId}).`,
+        data: {
+          sessionId: submitted.sessionId,
+          formId: submitted.session.formId,
+          revision: submitted.session.revision,
+          answers: submitted.session.answers,
+          callbacks: submitted.callbacks ?? [],
+        },
+        resourceId: `${submitted.session.formId}:${submitted.sessionId}`,
+        resourceVersion: String(submitted.session.revision),
+        filed: [formSubmitInstance.receipt("form.submit", submitted.accepted)] as const,
+      }
+    },
+  },
+})
+
+export const formStashAction: Action = defineAction(formStashInstance, {
+  description: "Shelve the participant's active conversational form to resume later without losing answers.",
+  describe: { sessionId: "Optional form session identifier to stash." },
+  validate: async (runtime, message) => {
+    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm"])
+    return target !== undefined
+  },
+  handle: {
+    StashForm: async (input, { runtime, message }) => {
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return refused(resolved.error)
+      const stashed = await resolved.service.stashSession(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { version: resolved.target.session.revision },
+      ).catch(() => undefined)
+      if (stashed === undefined) return refused("Active form session could not be stashed.")
+      return {
+        text: `Stashed form ${stashed.session.formId} (session ${stashed.sessionId}).`,
+        data: { sessionId: stashed.sessionId, formId: stashed.session.formId, revision: stashed.session.revision },
+        resourceId: `${stashed.session.formId}:${stashed.sessionId}`,
+        resourceVersion: String(stashed.session.revision),
+        filed: [formStashInstance.receipt("form.stash", stashed.accepted)] as const,
+      }
+    },
+  },
+})
+
+export const formRestoreAction: Action = defineAction(formRestoreInstance, {
+  description: "Resume a previously stashed conversational form session.",
+  describe: { sessionId: "Optional stashed form session identifier to restore." },
+  validate: async (runtime, message) => {
+    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["StashedForm"])
+    return target !== undefined
+  },
+  handle: {
+    RestoreForm: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, formServiceKey)
+      if (service === null) return refused("Form service is not available.")
+      const ownerId = String(message.entityId)
+      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["StashedForm"])
+      if (target === undefined) return refused("No stashed form session found to restore.")
+      const resumed = await service.resumeSession(
+        { ownerId, sessionId: target.sessionId },
+        { version: target.session.revision },
+      ).catch(() => undefined)
+      if (resumed === undefined) return refused("Stashed form session could not be restored.")
+      return {
+        text: `Restored form ${resumed.session.formId} (session ${resumed.sessionId}).`,
+        data: { sessionId: resumed.sessionId, formId: resumed.session.formId, revision: resumed.session.revision },
+        resourceId: `${resumed.session.formId}:${resumed.sessionId}`,
+        resourceVersion: String(resumed.session.revision),
+        filed: [formRestoreInstance.receipt("form.restore", resumed.accepted)] as const,
+      }
+    },
+  },
+})
+
+export const formCancelAction: Action = defineAction(formCancelInstance, {
+  description: "Cancel an active or stashed conversational form session.",
+  describe: { sessionId: "Optional form session identifier to cancel." },
+  validate: async (runtime, message) => {
+    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm", "StashedForm"])
+    return target !== undefined
+  },
+  handle: {
+    CancelForm: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, formServiceKey)
+      if (service === null) return refused("Form service is not available.")
+      const ownerId = String(message.entityId)
+      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm", "StashedForm"])
+      if (target === undefined) return refused("No active or stashed form session found to cancel.")
+      const cancelled = await service.cancelSession(
+        { ownerId, sessionId: target.sessionId },
+        { version: target.session.revision },
+      ).catch(() => undefined)
+      if (cancelled === undefined) return refused("Form session could not be cancelled.")
+      return {
+        text: `Cancelled form ${cancelled.session.formId} (session ${cancelled.sessionId}).`,
+        data: { sessionId: cancelled.sessionId, formId: cancelled.session.formId, revision: cancelled.session.revision },
+        resourceId: `${cancelled.session.formId}:${cancelled.sessionId}`,
+        resourceVersion: String(cancelled.session.revision),
+        filed: [formCancelInstance.receipt("form.cancel", cancelled.accepted)] as const,
+      }
+    },
+  },
+})

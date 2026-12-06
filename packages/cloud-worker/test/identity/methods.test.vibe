@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { s256, secretText } from "../../src/shared/credential-crypto.vibe"
 import { authenticatorCode } from "../support/authenticator.ts"
-import { check, testCloud, type Answer, type TestCloud } from "../support/cloud.vibe"
+import { callAsOwner as asOwner, check, formatRefusal as refusal, testCloud, type Answer, type TestCloud } from "../support/cloud.vibe"
 import { signedIn } from "../support/identity-fixture.ts"
 import { latestCode } from "../support/inbox.ts"
 
@@ -16,21 +16,12 @@ interface Listed {
   readonly mfaAt: number | null
 }
 
-function refusal(answer: Answer): string {
-  const body = answer.body as { readonly error?: string; readonly reason?: string }
-  return `${answer.status} ${body.error}${body.reason === undefined ? "" : ` ${body.reason}`}`
-}
-
 function listed(answer: Answer): Listed {
   return answer.body as Listed
 }
 
 function shown(list: Listed): ReadonlyArray<string> {
   return list.methods.map((method) => `${method.id} ${method.label} ${method.removable ? "removable" : "kept"}`)
-}
-
-effect function asOwner(cloud: TestCloud, token: string, path: string, json?: unknown, method?: string) {
-  return try cloud.call(path, { method, headers: { authorization: `Bearer ${token}` }, json })
 }
 
 effect function review(cloud: TestCloud, token: string) {

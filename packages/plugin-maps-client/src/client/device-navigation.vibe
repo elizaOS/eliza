@@ -48,19 +48,15 @@ export const AgentPlaceRef = Schema.Struct({
 })
 export type AgentPlaceRef = typeof AgentPlaceRef.Type
 
-export const DeviceNavigationOperation = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("select"), place: AgentPlaceRef }),
-  Schema.Struct({ kind: Schema.Literal("start"), request: Schema.Struct({ destination: AgentPlaceRef, travelMode: TravelMode }) }),
-  Schema.Struct({ kind: Schema.Literals(["reroute", "stop"]) }),
-])
-export type DeviceNavigationOperation = typeof DeviceNavigationOperation.Type
+export schema DeviceNavigationOperation =
+  | { kind: "select"; place: AgentPlaceRef }
+  | { kind: "start"; request: { destination: AgentPlaceRef; travelMode: TravelMode } }
+  | { kind: "reroute" | "stop" }
 
-export const DeviceNavigationMapsCode = Schema.Literals([
-  "MAPS_DEVICE_UNAVAILABLE", "MAPS_INVALID_INPUT", "MAPS_NOT_FOUND", "MAPS_UNSUPPORTED_REGION", "MAPS_AUTH_EXPIRED", "MAPS_NOT_ENTITLED",
-  "MAPS_PROVIDER_CHANGED", "MAPS_PROVIDER_REJECTED", "MAPS_RATE_LIMITED", "MAPS_BUDGET_EXHAUSTED", "MAPS_PROVIDER_UNAVAILABLE",
-  "MAPS_PROVIDER_NETWORK", "MAPS_PROVIDER_TIMEOUT", "MAPS_MALFORMED_RESPONSE",
-])
-export type DeviceNavigationMapsCode = typeof DeviceNavigationMapsCode.Type
+export schema DeviceNavigationMapsCode =
+  | "MAPS_DEVICE_UNAVAILABLE" | "MAPS_INVALID_INPUT" | "MAPS_NOT_FOUND" | "MAPS_UNSUPPORTED_REGION" | "MAPS_AUTH_EXPIRED" | "MAPS_NOT_ENTITLED"
+  | "MAPS_PROVIDER_CHANGED" | "MAPS_PROVIDER_REJECTED" | "MAPS_RATE_LIMITED" | "MAPS_BUDGET_EXHAUSTED" | "MAPS_PROVIDER_UNAVAILABLE"
+  | "MAPS_PROVIDER_NETWORK" | "MAPS_PROVIDER_TIMEOUT" | "MAPS_MALFORMED_RESPONSE"
 
 export error DeviceNavigationFailure { code: DeviceNavigationMapsCode; message: string }
 
@@ -148,7 +144,7 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
   const directions = try directionsOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const sessionKept = try Ref.make<GuidedSession>(noSession)
   const sessions = try sessionOver(() => Ref.get(sessionKept), (next) => Ref.set(sessionKept, next))
-  const running = try Ref.make<{ readonly stop: Effect.Effect<void> } | undefined>(undefined)
+  const running = try Ref.make<{ readonly stop: void!! } | undefined>(undefined)
   const routeNumbers = new Map<string, number>()
 
   effect function current(): void!DeviceNavigationFailure {

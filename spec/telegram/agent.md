@@ -260,9 +260,13 @@ pure def leadsToSendEnds(s: AgentTelegram, after: AgentTelegram): bool = s.attem
 pure val fair_answered = "weak"
 
 pure def sometimesDelivered(s: AgentTelegram): bool = s.told == Delivered and s.attempt.outcome == O::Confirmed
+pure val eval_witness_sometimesDelivered = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 1, Owner), ("answered", 1, true, true, Network))
 pure def sometimesUnknownReadBackDelivered(s: AgentTelegram): bool = s.told == Delivered and s.attempt.outcome == O::Unknown and s.readbacks == 1
+pure val eval_witness_sometimesUnknownReadBackDelivered = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 1, Owner), ("answered", 1, false, false, Network), ("readBackSend", Agent), ("readBackAnswered", 1, ExactSendReceipt({ message: 1 }), Network))
 pure def sometimesStaleApprovalSendsNothing(s: AgentTelegram): bool = s.told == Stale and s.attempt.outcome == O::Planned
+pure val eval_witness_sometimesStaleApprovalSendsNothing = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 2, Owner))
 pure def sometimesAwaitingApproval(s: AgentTelegram): bool = s.review.showing and s.pending.id > 0
+pure val eval_witness_sometimesAwaitingApproval = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent))
 ```
 
 ### The Telegram actions read for the owner and propose a send as the agent

@@ -1,10 +1,63 @@
-// spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/billing/plans.md, "Story: Move between plans in one order"; spec/cloud/billing/plans.md, "Story: Limit requests by plan"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/nativeClients/deviceKeys.md, "Story: Keep no grant longer than it can be used"; spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"
 import { assert, it } from "@effect/vitest"
-import { CLEF_DECISIONS_PATH, createCloudClient, normalizeSubscriptionCode, parseEnvironment } from "../src/index.vibe"
+import {
+  abort,
+  accountUsable,
+  admitsHeader,
+  baseHeaders,
+  cacheDirectivesOf,
+  checkEntitlement,
+  checkoutFromResponse,
+  chunkFrame,
+  CLEF_DECISIONS_PATH,
+  CloudError,
+  commandFromResponse,
+  createCloudClient,
+  creditFromSnapshot,
+  deltaSecondsOf,
+  doneFrame,
+  EntitlementInvalid,
+  errorFrame,
+  feed,
+  finish,
+  grantCodeFromDraws,
+  grantFromSnapshot,
+  idempotencyKey,
+  isCredentialInvalid,
+  isDone,
+  lookupPath,
+  mapsRefusalOf,
+  networkError,
+  nextRefreshDelay,
+  normalizeSubscriptionCode,
+  parseEntitlementKeys,
+  parseEnvironment,
+  pathOf,
+  paymentFromResponse,
+  planAdmission,
+  planChecking,
+  planFromSnapshot,
+  planKeyOf,
+  planUnavailable,
+  readCloudError,
+  redeemFailureForStatus,
+  redeemResultFromResponse,
+  renewedCredential,
+  reviewFromResponse,
+  routesByName,
+  segmenter,
+  subscriptionView,
+  unlistedRoutes,
+  usageFrame,
+  utf8Text,
+  type BillingSnapshot,
+  type ChatChunk,
+  type EntitlementKey,
+} from "../src/index.vibe"
 
 module node {
   import { vi } from "vitest"
-  import { CloudError, createCloudClient } from "../src/index.vibe"
+  import { CloudError, createCloudClient, type CloudResponse } from "../src/index.vibe"
 
   /** @throws {never} */
   export function recordingFetch(seen: string[]): typeof fetch {
@@ -13,6 +66,97 @@ module node {
       seen.push(`${new URL(request.url).pathname}:${request.headers.get("authorization") ?? ""}`)
       return Response.json({ object: "list", data: [{ id: "m1", object: "model", owned_by: "eliza" }] })
     }
+  }
+
+  export interface RecordedRequest {
+    readonly method: string
+    readonly path: string
+    readonly query: string
+    readonly authorization: string | null
+    readonly idempotencyKey: string | null
+    readonly bodyText: string
+  }
+
+  /** @throws {never} */
+  export function scriptedFetch(
+    recorded: RecordedRequest[],
+    handler: (request: RecordedRequest) => Response,
+  ): typeof fetch {
+    return async (input, init) => {
+      const request = new Request(input, init)
+      const url = new URL(request.url)
+      const bodyText = request.method === "GET" || request.method === "HEAD" ? "" : await request.text()
+      const entry: RecordedRequest = {
+        method: request.method,
+        path: url.pathname,
+        query: url.search,
+        authorization: request.headers.get("authorization"),
+        idempotencyKey: request.headers.get("idempotency-key"),
+        bodyText,
+      }
+      recorded.push(entry)
+      return handler(entry)
+    }
+  }
+
+  /** @throws {never} */
+  export function jsonResponse(body: unknown, init?: ResponseInit): Response {
+    return Response.json(body, init)
+  }
+
+  /** @throws {never} */
+  export function bytesResponse(bytes: Uint8Array<ArrayBuffer>, init?: ResponseInit): Response {
+    return new Response(bytes, init)
+  }
+
+  /** @throws {never} */
+  export function emptyResponse(status = 204): Response {
+    return new Response(null, { status })
+  }
+
+  /** @throws {never} */
+  export function streamResponse(chunks: ReadonlyArray<string>, contentType = "text/event-stream; charset=utf-8"): Response {
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    })
+    return new Response(stream, { status: 200, headers: { "content-type": contentType } })
+  }
+
+  /** @throws {never} */
+  export function mockCloudResponse(status: number, body: string, headers: Readonly<Record<string, string>> = {}): CloudResponse {
+    const lower = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]))
+    return {
+      status,
+      headers: { get: (name: string) => lower.get(name.toLowerCase()) ?? null },
+      text: () => Promise.resolve(body),
+    }
+  }
+
+  export async function signEntitlementFixture(
+    header: Readonly<Record<string, unknown>>,
+    claims: Readonly<Record<string, unknown>>,
+    kid = "ent-k1",
+  ): Promise<{ readonly token: string; readonly key: { readonly kid: string; readonly x: string; readonly y: string } }> {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+    const pub = await crypto.subtle.exportKey("jwk", pair.publicKey)
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url")
+    const head = b64(new TextEncoder().encode(JSON.stringify(header)))
+    const body = b64(new TextEncoder().encode(JSON.stringify(claims)))
+    const input = `${head}.${body}`
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(input)))
+    return {
+      token: `${input}.${b64(sig)}`,
+      key: { kid, x: pub.x ?? "", y: pub.y ?? "" },
+    }
+  }
+
+  /** @throws {never} */
+  export function utf8Bytes(text: string): number[] {
+    return [...new TextEncoder().encode(text)]
   }
 
   export async function retryTimes(now: number, advice: ReadonlyArray<{ readonly header: string; readonly bodyRetryAt?: number }>) {
@@ -32,7 +176,7 @@ module node {
     }
   }
 }
-import { recordingFetch, retryTimes } from node
+import { bytesResponse, emptyResponse, jsonResponse, mockCloudResponse, recordingFetch, retryTimes, scriptedFetch, signEntitlementFixture, streamResponse, utf8Bytes, type RecordedRequest } from node
 
 it.effect('The browser-safe cloud root barrel serves client, profile and Clef decisions contracts (spec/cloud/client.md, "Every call reads the credential when it is sent"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
   const seen: string[] = []
@@ -77,4 +221,470 @@ it.effect('Read retry advice from a Cloud refusal (spec/cloud/client.md, "Every 
   ]
   const observed = try Effect.promise(() => retryTimes(now, cases))
   assert.deepStrictEqual(cases.map(({ header }, index) => [header, observed[index]]), cases.map(({ header, expected }) => [header, expected]))
+})
+
+it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode and verify end-to-end (spec/cloud/billing/plans.md, "Story: Move between plans in one order"; spec/cloud/billing/plans.md, "Story: Limit requests by plan"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once")', effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const snapshotBody: { readonly data: BillingSnapshot } = {
+    data: {
+      schemaVersion: 3,
+      observedAt: now - 30_000,
+      account: { status: "active" },
+      balance: { usdMicros: 5_000_000, revision: 4 },
+      plan: { key: "plus_monthly", source: "subscription", effectiveUntil: now + 86_400_000 },
+      subscription: {
+        id: "sub_1",
+        planKey: "plus_monthly",
+        status: "active",
+        periodStart: now - 86_400_000,
+        periodEnd: now + 86_400_000,
+        cancelAtPeriodEnd: false,
+        pendingPlanKey: "pro_monthly",
+        dunningEndsAt: null,
+        revision: 2,
+        control: { action: "cancel", eligible: true, expectedSubscriptionRevision: 2 },
+      },
+      grant: {
+        id: "grant_1",
+        planKey: "pro_monthly",
+        family: "founders",
+        effectiveFrom: now - 10_000,
+        effectiveUntil: now + 60_000,
+        revoked: false,
+      },
+      allowance: {
+        state: "open",
+        granted: 25_000_000,
+        adjustment: 0,
+        available: 20_000_000,
+        reserved: 0,
+        settled: 5_000_000,
+        expired: 0,
+        clawedBack: 0,
+        periodStart: now - 86_400_000,
+        resetsAt: now + 86_400_000,
+      },
+      funding: { inference: "allowanceThenCredits", speech: "allowanceThenCredits", maps: "creditsOnly" },
+    },
+  }
+  const baseClaims = {
+    iss: "https://api.example.com",
+    aud: "cloud-subscription",
+    sub: "user_1",
+    org: "org_1",
+    jti: "jti_1",
+    iat: Math.floor(now / 1000) - 60,
+    exp: Math.floor(now / 1000) + 1800,
+    ver: 3,
+    plan: { id: "plus_monthly", name: "Plus", status: "active" },
+    plan_ends_at: Math.floor((now + 86_400_000) / 1000),
+    services: ["inference", "speech", "maps"],
+    plan_allowance: {
+      unit: "usd_micros",
+      granted: 25_000_000,
+      remaining: 20_000_000,
+      periodStart: Math.floor((now - 86_400_000) / 1000),
+      resetsAt: Math.floor((now + 86_400_000) / 1000),
+    },
+  }
+  const signed = try Effect.promise(() => signEntitlementFixture({ alg: "ES256", typ: "eliza-entitlement+jwt", kid: "ent-k1" }, baseClaims))
+  const keyDoc: { readonly keys: ReadonlyArray<EntitlementKey> } = { keys: [{ kid: signed.key.kid, kty: "EC", crv: "P-256", x: signed.key.x, y: signed.key.y }] }
+
+  const recorded: RecordedRequest[] = []
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_billing",
+    fetch: scriptedFetch(recorded, (request) => {
+      if (request.path === "/api/v1/billing/limits") return jsonResponse(snapshotBody)
+      if (request.path === "/api/v1/subscriptions/plans") {
+        return jsonResponse({
+          plans: [
+            { key: "plus_monthly", name: "Plus", amountCents: 2000, currency: "usd", interval: "month", allowance: { amountUsd: "15.000000" } },
+            { key: "pro_monthly", name: "Pro", amountCents: 6000, currency: "usd", interval: "month", allowance: { amountUsd: "50.000000" } },
+          ],
+        })
+      }
+      if (request.path === "/api/v1/subscriptions/commands") {
+        return jsonResponse({
+          observedAt: now,
+          items: [{
+            commandId: "cmd_1",
+            kind: "upgrade",
+            subscriptionId: "sub_1",
+            status: "succeeded",
+            expectedRevision: 1,
+            resultRevision: 2,
+            createdAt: now - 1000,
+          }],
+          nextCursor: null,
+        })
+      }
+      if (request.path === "/api/v1/subscription/entitlement") return jsonResponse({ entitlement: signed.token })
+      if (request.path === "/api/v1/subscription/entitlement-keys") return jsonResponse(keyDoc)
+      return jsonResponse({ error: "not_found" }, { status: 404 })
+    }),
+  })
+
+  const snapshot = try Effect.promise(() => client.snapshot())
+  const plans = try Effect.promise(() => client.plans())
+  const commands = try Effect.promise(() => client.subscriptionCommands({ limit: 10 }))
+  const token = try Effect.promise(() => client.entitlement())
+  const keys = try Effect.promise(() => client.entitlementKeys())
+  const entitlement = try Effect.promise(() => checkEntitlement(token, {
+    keys, issuer: "https://api.example.com", audience: "cloud-subscription", userId: "user_1", organizationId: "org_1", now,
+  }))
+  const view = subscriptionView(snapshot, now)
+  const staleCredit = creditFromSnapshot(snapshot, now + 10 * 60_000)
+  const endedGrant = grantFromSnapshot(snapshot, now + 120_000)
+
+  const review = try reviewFromResponse({
+    quoteId: "q_1",
+    review: {
+      kind: "upgrade_estimate",
+      targetPlanKey: "pro_monthly",
+      dueNow: { amountDueCents: 4000 },
+      recurringEstimate: { amountDueCents: 6000 },
+      effectiveAt: now,
+      expiresAt: now + 300_000,
+    },
+  })
+  const command = try commandFromResponse(commands.items[0])
+  const payment = try paymentFromResponse({ url: "https://billing.stripe.com/pay/1" })
+  const checkoutOpen = try checkoutFromResponse({ status: "open", commandId: "chk_1", checkoutUrl: "https://checkout.stripe.com/c/pay/cs_1", sessionId: "cs_1", expiresAt: now + 600_000 })
+  const checkoutDone = try checkoutFromResponse({ status: "completed", commandId: "chk_1" })
+  const redeemed = try redeemResultFromResponse({
+    replayed: false,
+    grant: snapshotBody.data.grant,
+    entitlement: { plan: snapshotBody.data.plan },
+  }, now)
+  const redeemedEnded = try redeemResultFromResponse({
+    replayed: true,
+    grant: { ...snapshotBody.data.grant, revoked: true },
+    entitlement: { plan: { key: "free", source: "free", effectiveUntil: null } },
+  }, now)
+
+  const expected = { keys, issuer: "https://api.example.com", audience: "cloud-subscription", userId: "user_1", organizationId: "org_1", now }
+  const checkError = effect (badToken: string, override?: Partial<typeof expected>) => {
+    const failed = try Effect.promise(() => checkEntitlement(badToken, { ...expected, ...override }).then(() => "ok", (err: unknown) => err instanceof EntitlementInvalid ? err.check : "other"))
+    return failed
+  }
+  const wrongSubject = try checkError(token, { userId: "user_other" })
+  const wrongOrg = try checkError(token, { organizationId: "org_other" })
+  const expired = try checkError(token, { now: now + 3600_000 })
+  const unknownKey = try checkError(token, { keys: [] })
+  const malformed = try checkError("not.a.jwt.token")
+  const tooLong = try checkError("a".repeat(8193))
+
+  const fromDraws = grantCodeFromDraws([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 31])
+  assert.deepStrictEqual({
+    plansOrdered: [plans[0]?.key, plans[1]?.key, (plans[0]?.amountCents ?? 0) < (plans[1]?.amountCents ?? 0)],
+    planKeys: [planKeyOf("free"), planKeyOf("plus_monthly"), planKeyOf("pro_monthly")],
+    view: [view.usable, accountUsable(snapshot), planFromSnapshot(snapshot).tag, planAdmission(planChecking), planAdmission(planUnavailable), view.credit.kind, staleCredit.kind, view.grant.kind, endedGrant.kind],
+    entitlement: [entitlement.plan.id, entitlement.services, entitlement.allowance?.remaining, nextRefreshDelay(now, entitlement.expiresAt) > 0, parseEntitlementKeys(keyDoc)?.length],
+    entitlementChecks: [wrongSubject, wrongOrg, expired, unknownKey, malformed, tooLong],
+    decoders: [review.review.kind, command.kind, payment.url, checkoutOpen.status, checkoutDone.status, redeemed.kind, redeemedEnded.kind],
+    grantCodes: [normalizeSubscriptionCode(" i l o 0 - ß 1 2 3 4 5 6 7 8 9 a "), normalizeSubscriptionCode("short"), fromDraws, grantCodeFromDraws([1, 2])],
+    redeemFailures: [
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "SubscriptionGrantAlreadyRedeemed", reason: "NoReason" }, cause: "" }))?.kind,
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "SubscriptionGrantPaidPlanActive", reason: "NoReason" }, cause: "" }))?.kind,
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "GrantCodeInvalid", reason: "NoReason" }, cause: "" }))?.kind,
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "AccessDenied", reason: "AccountInactive" }, cause: "" }))?.kind,
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRateLimited", retryAt: now + 5000 }, cause: "" }))?.kind,
+      redeemFailureForStatus(new CloudError({ failure: { tag: "CloudCredentialInvalid", reason: "CredentialExpired" }, cause: "" })),
+      redeemFailureForStatus(networkError("offline"))?.kind,
+    ],
+  }, {
+    plansOrdered: ["plus_monthly", "pro_monthly", true],
+    planKeys: ["Free", "PlusMonthly", "ProMonthly"],
+    view: [true, true, "PlanPaid", "AdmissionUnknown", "AdmissionUnknown", "funded", "unavailable", "active", "ended"],
+    entitlement: ["plus_monthly", ["inference", "speech", "maps"], 20_000_000, true, 1],
+    entitlementChecks: ["WrongSubject", "WrongOrganization", "Expired", "UnknownKey", "Malformed", "TooLong"],
+    decoders: ["upgrade_estimate", "upgrade", "https://billing.stripe.com/pay/1", "open", "completed", "redeemed", "ended"],
+    grantCodes: ["1100SS123456789A", null, "0123456789ABCDEF".slice(0, 15) + "Z", null],
+    redeemFailures: ["AlreadyRedeemed", "PaidPlanActive", "CodeInvalid", "AccountRefused", "RateLimited", undefined, "Unavailable"],
+  })
+})
+
+it.effect('Google mail, calendar and maps client calls encode routes, idempotency keys and cache directives (spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window")', effect () => {
+  const recorded: RecordedRequest[] = []
+  const sampleCard = {
+    id: "msg_1",
+    threadId: "thr_1",
+    subject: "Schedule",
+    from: "Ada <ada@example.com>",
+    to: ["grace@example.com"],
+    cc: [],
+    snippet: "See you Monday",
+    hasAttachments: false,
+    receivedAt: "2026-06-01T10:00:00.000Z",
+    labels: ["INBOX", "UNREAD"],
+    isUnread: true,
+    isImportant: true,
+    likelyReplyNeeded: true,
+    triageScore: 90,
+    triageReason: "needs_reply",
+    metadata: { historyId: "1001" },
+  }
+  const sampleEvent = {
+    externalId: "ev_1",
+    calendarId: "primary",
+    title: "Standup",
+    description: "",
+    location: "Room A",
+    status: "confirmed",
+    startAt: "2026-06-01T10:00:00Z",
+    endAt: "2026-06-01T10:30:00Z",
+    isAllDay: false,
+    timezone: "UTC",
+    htmlLink: null,
+    conferenceLink: null,
+    etag: '"etag-1"',
+    seriesId: null,
+    organizer: { email: "ada@example.com", displayName: "Ada", self: true },
+    attendees: [{ email: "grace@example.com", displayName: "Grace", responseStatus: "accepted", self: false, organizer: false, optional: false }],
+    metadata: { iCalUID: "uid-1", createdAt: null, updatedAt: null },
+  }
+  const sampleOperation = {
+    version: 1,
+    receipt: {
+      requestId: "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d",
+      kind: "archive",
+      reviewDigest: "a".repeat(64),
+      state: "prepared",
+      providerResult: null,
+      rejectionCode: null,
+      createdAt: "2026-06-01T10:00:00.000Z",
+      dispatchedAt: null,
+      finishedAt: null,
+    },
+    providerExactlyOnce: false,
+  }
+  const samplePlace = {
+    providerId: "google",
+    id: "p_1",
+    name: "Coffee Shop",
+    coordinate: { latitude: 37.7749, longitude: -122.4194 },
+    address: "1 Main St",
+    attribution: "Google Maps",
+    fetchedAt: 1_780_000_000_000,
+  }
+
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_services",
+    fetch: scriptedFetch(recorded, (request) => {
+      if (request.path === "/api/v1/eliza/google/status") {
+        return jsonResponse({
+          provider: "google", configured: true, connected: true, reason: "connected", side: "owner", mode: "cloud_managed",
+          identity: { email: "ada@example.com" }, grantedCapabilities: ["google.gmail.triage", "google.calendar.read"],
+          grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresAt: null, hasRefreshToken: true,
+          connectionId: "conn_1", linkedAt: "2026-06-01T00:00:00.000Z", lastUsedAt: null,
+        })
+      }
+      if (request.path === "/api/v1/eliza/google/disconnect") return jsonResponse({ ok: true })
+      if (request.path === "/api/v1/eliza/google/gmail/triage") return jsonResponse({ messages: [sampleCard], syncedAt: "2026-06-01T10:00:00.000Z", mailboxHistoryId: "1001" })
+      if (request.path === "/api/v1/eliza/google/gmail/search") return jsonResponse({ messages: [sampleCard], nextPageToken: null, syncedAt: "2026-06-01T10:00:00.000Z", mailboxHistoryId: "1001", supportsSpamTrash: true })
+      if (request.path === "/api/v1/eliza/google/gmail/read") return jsonResponse({ message: sampleCard, bodyText: "Hello", bodyHtml: null, bodyHtmlStatus: "none", attachments: [] })
+      if (request.path === "/api/v1/eliza/google/gmail/inbox-v1/capabilities") return jsonResponse({ version: 1, from: "ada@example.com", kinds: ["archive"], attachmentPolicy: { mimeTypes: [], maxBytes: 1024 }, providerExactlyOnce: false })
+      if (request.path.startsWith("/api/v1/eliza/google/gmail/inbox-v1/operations")) return jsonResponse(sampleOperation)
+      if (request.path === "/api/v1/eliza/google/calendar/calendars") {
+        return jsonResponse([{ calendarId: "primary", accountId: "sub_1", accountEmail: "ada@example.com", label: "Primary", accessRole: "owner", read: true, write: true }])
+      }
+      if (request.path === "/api/v1/eliza/google/calendar/feed") return jsonResponse({ calendarId: "primary", events: [sampleEvent], syncedAt: "2026-06-01T10:00:00.000Z" })
+      if (request.path === "/api/v1/eliza/google/calendar/events/ev_1") return jsonResponse({ event: sampleEvent })
+      if (request.path === "/api/v1/maps/capabilities") {
+        return jsonResponse({
+          available: true,
+          providerId: "google",
+          connectionId: "conn_0123456789abcdef",
+          revision: "rev-1",
+          attribution: "Google Maps",
+          sources: { data: "Google", search: "Google", routing: "Google" },
+          disclosure: { recipients: [{ role: "gateway", name: "Eliza Cloud", operator: "Eliza" }], cloudRecords: "operation-and-result-code" },
+          regions: [{ id: "us", name: "United States", bounds: [-125, 24, -66, 50] }],
+          capabilities: {
+            map: true, search: true, placeDetails: true, geocode: true, reverseGeocode: true, placeLookup: true,
+            modes: ["drive", "walk"], alternatives: true, traffic: "live", transit: "none",
+            offline: { map: false, search: false, routing: false },
+          },
+          tiles: { urlTemplate: "/api/v1/maps/tiles/{z}/{x}/{y}", mapType: "roadmap", minZoom: 0, maxZoom: 20, tileSize: 256, attribution: "Google" },
+        })
+      }
+      if (request.path === "/api/v1/maps/geocode" || request.path === "/api/v1/maps/places/search") return jsonResponse({ providerId: "google", places: [samplePlace], attribution: "Google Maps" })
+      if (request.path === "/api/v1/maps/places/details") return jsonResponse({ providerId: "google", place: samplePlace, attribution: "Google Maps" })
+      if (request.path === "/api/v1/maps/routes") {
+        return jsonResponse({
+          providerId: "google",
+          routes: [{
+            providerId: "google", id: "r_1",
+            from: { latitude: 37.77, longitude: -122.41 }, to: { latitude: 37.78, longitude: -122.42 },
+            mode: "drive",
+            geometry: [{ latitude: 37.77, longitude: -122.41 }, { latitude: 37.78, longitude: -122.42 }],
+            distanceMeters: 1200, durationSeconds: 180, steps: [],
+            attribution: "Google Maps", fetchedAt: 1_780_000_000_000, traffic: "live",
+          }],
+          attribution: "Google Maps",
+        })
+      }
+      if (request.path === "/api/v1/maps/tiles/viewport") return jsonResponse({ providerId: "google", copyright: "Map data ©2026 Google", maxZoom: 20 })
+      if (request.path === "/api/v1/maps/tiles/12/655/1583") {
+        return bytesResponse(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "image/png", "cache-control": "public, max-age=3600, stale-while-revalidate=60, must-revalidate", etag: '"tile-1"' },
+        })
+      }
+      return jsonResponse({ error: "not_found" }, { status: 404 })
+    }),
+  })
+
+  const status = try Effect.promise(() => client.googleStatus({ grantId: "conn_1" }))
+  try Effect.promise(() => client.googleDisconnect({ grantId: "conn_1" }))
+  const triage = try Effect.promise(() => client.gmailTriage({ grantId: "conn_1", maxResults: 5 }))
+  const searched = try Effect.promise(() => client.gmailSearch({ grantId: "conn_1", query: "Schedule" }))
+  const read = try Effect.promise(() => client.gmailRead({ grantId: "conn_1", messageId: "msg_1" }))
+  const caps = try Effect.promise(() => client.gmailCapabilities({ grantId: "conn_1" }))
+  const proposal = { kind: "archive" as const, messageId: "msg_1", expectedHistoryId: "1001" }
+  const prepared = try Effect.promise(() => client.gmailPrepare({ grantId: "conn_1", requestId: sampleOperation.receipt.requestId, proposal }))
+  const dispatched = try Effect.promise(() => client.gmailDispatch({ grantId: "conn_1", requestId: sampleOperation.receipt.requestId, reviewDigest: sampleOperation.receipt.reviewDigest, proposal }))
+  const receipt = try Effect.promise(() => client.gmailReceipt({ grantId: "conn_1", requestId: sampleOperation.receipt.requestId }))
+  const calendars = try Effect.promise(() => client.calendarCalendars({ grantId: "conn_1" }))
+  const feedResult = try Effect.promise(() => client.calendarFeed({ calendarId: "primary", timeMin: "2026-06-01T00:00:00Z", timeMax: "2026-06-02T00:00:00Z" }))
+  const event = try Effect.promise(() => client.calendarEvent({ calendarId: "primary", eventId: "ev_1" }))
+
+  const mapsCaps = try Effect.promise(() => client.mapsCapabilities())
+  const geocoded = try Effect.promise(() => client.mapsGeocode({ query: "1 Main St" }))
+  const places = try Effect.promise(() => client.mapsPlacesSearch({ query: "coffee" }))
+  const details = try Effect.promise(() => client.mapsPlaceDetails({ id: "p_1" }))
+  const routes = try Effect.promise(() => client.mapsRoutes({ from: { latitude: 37.77, longitude: -122.41 }, to: { latitude: 37.78, longitude: -122.42 }, mode: "drive" }))
+  const viewport = try Effect.promise(() => client.mapsViewport({ zoom: 12, south: 37.7, west: -122.5, north: 37.8, east: -122.3 }))
+  const tile = try Effect.promise(() => client.mapsTile({ z: 12, x: 655, y: 1583 }))
+
+  const meteredKeys = recorded
+    .filter((req) => req.path.startsWith("/api/v1/maps/") && req.path !== "/api/v1/maps/capabilities" && req.path !== "/api/v1/maps/tiles/viewport")
+    .every((req) => (req.idempotencyKey ?? "").length > 0)
+  assert.deepStrictEqual({
+    google: [status.connected, triage.messages.length, searched.mailboxHistoryId, read.bodyText, caps.kinds, prepared.receipt.state, dispatched.receipt.kind, receipt.receipt.requestId],
+    calendar: [calendars[0]?.calendarId, feedResult.events.length, event.externalId],
+    maps: [mapsCaps.available ? mapsCaps.providerId : "none", geocoded.places[0]?.id, places.places.length, details.place?.id, routes.routes[0]?.distanceMeters, viewport.providerId, tile.contentType, [...tile.bytes], tile.maxAgeSeconds, tile.etag, meteredKeys],
+    cache: [
+      deltaSecondsOf("300"),
+      deltaSecondsOf('"120"'),
+      deltaSecondsOf("bad"),
+      cacheDirectivesOf("public, max-age=3600, stale-while-revalidate=60, must-revalidate"),
+      cacheDirectivesOf("no-store, max-age=3600"),
+    ],
+    refusals: [
+      mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "NoRoute", reason: "NoReason" }, cause: "" })),
+      mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "UnsupportedMode", reason: "NoReason" }, cause: "" })),
+      mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "UnsupportedRegion", reason: "NoReason" }, cause: "" })),
+      mapsRefusalOf(new CloudError({ failure: { tag: "CloudProviderIssue" }, cause: "" })),
+      mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "NotFound", reason: "NoReason" }, cause: "" })),
+    ],
+  }, {
+    google: [true, 1, "1001", "Hello", ["archive"], "prepared", "archive", sampleOperation.receipt.requestId],
+    calendar: ["primary", 1, "ev_1"],
+    maps: ["google", "p_1", 1, "p_1", 1200, "google", "image/png", [1, 2, 3, 4], 3600, '"tile-1"', true],
+    cache: [
+      300,
+      120,
+      0,
+      { maxAge: 3600, staleWhileRevalidate: 60, mustRevalidate: true },
+      { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
+    ],
+    refusals: ["NoRoute", "UnsupportedMode", "UnsupportedRegion", "ProviderInvalidResponse", undefined],
+  })
+})
+
+it.effect('Speech session, SSE streaming, identity/device sign-out, error decoding and secret isolation work through the cloud client (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/nativeClients/deviceKeys.md, "Story: Keep no grant longer than it can be used"; spec/cloud/shared/types.md, "Story: Keep secrets out of every answer")', effect () => {
+  const recorded: RecordedRequest[] = []
+  const secretToken = "eliza_mobile_secret_value_never_leaked"
+  const chunk1 = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { role: "assistant", content: "Hi " }, finish_reason: null }] })
+  const chunk2 = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content: "Ada" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } })
+  const fullSse = chunkFrame(chunk1) + (try Effect.orDie(Effect.try({ try: () => usageFrame(chunk2), catch: (e) => e }))) + doneFrame
+
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => secretToken,
+    fetch: scriptedFetch(recorded, (request) => {
+      if (request.path === "/api/v1/user") {
+        return jsonResponse({ success: true, data: { id: "u1", email: "ada@example.com", organization_id: "org1", organization: { id: "org1", name: "Personal" } } })
+      }
+      if (request.path === "/api/v1/api-keys/current" && request.method === "DELETE") return emptyResponse(204)
+      if (request.path === "/api/v1/referrals") return jsonResponse({ code: "ABCDE12345", total_referrals: 2, is_active: true })
+      if (request.path === "/api/v1/referrals/apply") return jsonResponse({ success: true })
+      if (request.path === "/api/v1/voice/speech/session") {
+        return jsonResponse({ version: 1, sessionId: "sess_1", token: "a".repeat(43), expiresAt: "2026-06-01T12:01:00.000Z", wsUrl: "wss://api.example.com/api/v1/voice/speech/ws?sessionId=sess_1" })
+      }
+      if (request.path === "/api/v1/chat/completions") {
+        const half = Math.floor(fullSse.length / 2)
+        return streamResponse([fullSse.slice(0, half), fullSse.slice(half)])
+      }
+      return jsonResponse({ error: "not_found" }, { status: 404 })
+    }),
+  })
+
+  const account = try Effect.promise(() => client.account())
+  const referral = try Effect.promise(() => client.referral())
+  try Effect.promise(() => client.applyReferral("FRIEND1234"))
+  const speech = try Effect.promise(() => client.speechSession())
+  const streamChunks = try Effect.promise(async () => {
+    const stream = await client.chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }, { idempotencyKey: "chat-key-0001" })
+    const items: ChatChunk[] = []
+    for await (const item of stream) items.push(item)
+    return items
+  })
+  try Effect.promise(() => client.revokeSelf())
+
+  const s0 = segmenter()
+  const f1 = feed(s0, utf8Bytes(errorFrame(JSON.stringify({ error: "provider_invalid_response" }))))
+  const f2 = feed(f1.segmenter, utf8Bytes("data: [DONE]"))
+  const flushed = finish(f2.segmenter)
+  const aborted = try Effect.orDie(Effect.try({ try: () => abort(), catch: (e) => e }))
+  const afterAbort = feed(aborted, utf8Bytes(doneFrame))
+  const firstEventText = try Effect.orDie(Effect.try({ try: () => utf8Text(f1.events[0] ?? []), catch: (e) => e }))
+
+  const now = Date.UTC(2026, 5, 1)
+  const authExpired = try Effect.promise(() => readCloudError(mockCloudResponse(401, JSON.stringify({ error: "authentication_required", reason: "credential_expired" })), now))
+  const authRevoked = try Effect.promise(() => readCloudError(mockCloudResponse(401, JSON.stringify({ error: "authentication_required", reason: "credential_revoked" })), now))
+  const allowanceOut = try Effect.promise(() => readCloudError(mockCloudResponse(402, JSON.stringify({ error: "allowance_exhausted", resetsAt: now + 3600_000 })), now))
+  const consentReq = try Effect.promise(() => readCloudError(mockCloudResponse(403, JSON.stringify({ error: "speech_consent_required" })), now))
+  const nonJson503 = try Effect.promise(() => readCloudError(mockCloudResponse(503, "upstream down", { "Retry-After": "10" }), now))
+
+  const answersJson = JSON.stringify({ account, referral, authExpired: authExpired.failure, authRevoked: authRevoked.failure, allowanceOut: allowanceOut.failure, consentReq: consentReq.failure, nonJson503: nonJson503.failure })
+  assert.deepStrictEqual({
+    identity: [account.id, referral.code, speech.sessionId, recorded.some((req) => req.path === "/api/v1/api-keys/current" && req.method === "DELETE")],
+    streamed: [streamChunks.map((chunk) => chunk.choices[0]?.delta.content ?? "").join(""), streamChunks[1]?.usage?.total_tokens, recorded.find((req) => req.path === "/api/v1/chat/completions")?.idempotencyKey],
+    sse: [String.fromCharCode(...firstEventText), isDone(flushed.events[0] ?? []), flushed.segmenter.terminal, afterAbort.events.length],
+    errors: [
+      isCredentialInvalid(authExpired),
+      isCredentialInvalid(authRevoked),
+      authExpired.failure,
+      allowanceOut.failure,
+      consentReq.failure,
+      nonJson503.failure,
+    ],
+    routes: [
+      lookupPath("Get", "/api/v1/models").tag,
+      pathOf(routesByName.models),
+      admitsHeader(routesByName.chatCompletions, idempotencyKey),
+      baseHeaders.length >= 0,
+      unlistedRoutes.length >= 0,
+      renewedCredential.length > 0,
+    ],
+    secretLeaked: answersJson.includes(secretToken),
+  }, {
+    identity: ["u1", "ABCDE12345", "sess_1", true],
+    streamed: ["Hi Ada", 5, "chat-key-0001"],
+    sse: ['{"error":"provider_invalid_response"}', true, true, 0],
+    errors: [
+      true,
+      true,
+      { tag: "CloudCredentialInvalid", reason: "CredentialExpired" },
+      { tag: "CloudAllowanceExhausted", resetsAt: now + 3600_000 },
+      { tag: "CloudConsentRequired" },
+      { tag: "CloudUnavailable", retryAfter: now + 10_000 },
+    ],
+    routes: ["Listed", "/api/v1/models", true, true, true, true],
+    secretLeaked: false,
+  })
 })

@@ -87,7 +87,7 @@ export function localVolume(root: string, name = "Internal storage") {
       const directory = info.type === "Directory"
       return {
         path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
-        modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+        modified: Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0,
       }
     }
 

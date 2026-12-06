@@ -1,4 +1,5 @@
-// spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "The earlier document is adopted once, exactly, and never over the current lists"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+// spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "The earlier document is adopted once, exactly, and never over the current lists"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
+import { Schemas as DeliverySchemas, type ReminderDelivery } from "../gen/reminders.effect.vibe"
 import { adoption, type Earlier } from "../gen/reminders__lists.effect.vibe"
 import { RemindersSnapshot, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { emptyReminders, withDefaultList, type Changed } from "./document.vibe"
@@ -10,6 +11,10 @@ module edge {
   /** @throws {never} */
   export function documentFile(stateDirectory: string): string {
     return join(stateDirectory, "reminders", "reminders.json")
+  }
+  /** @throws {never} */
+  export function deliveriesFile(stateDirectory: string): string {
+    return join(stateDirectory, "reminders", "deliveries.json")
   }
   /** @throws {never} */
   export function newId(prefix: string): string {
@@ -38,9 +43,68 @@ module edge {
     await rename(temporary, file)
   }
 }
-import { documentFile, newId, parsed, readText, writeAtomic } from edge
+import { deliveriesFile, documentFile, newId, parsed, readText, writeAtomic } from edge
 
 export { newId }
+
+export error ReminderRecordsUnavailable { reason: string; cause?: unknown }
+
+export service ReminderRecords {
+  idsForOwner(ownerId: string): string[]!ReminderRecordsUnavailable
+  insertMissing(row: ReminderDelivery): boolean!ReminderRecordsUnavailable
+  pendingForOwner(ownerId: string): ReminderDelivery[]!ReminderRecordsUnavailable
+}
+
+const decodeDeliveries = Schema.decodeUnknownOption(Schema.Array(DeliverySchemas.ReminderDelivery))
+
+export function reminderRecordsStore(stateDirectory: string): Layer.Layer<ReminderRecords> {
+  const file = deliveriesFile(stateDirectory)
+  const lock = Semaphore.makeUnsafe(1)
+  let kept: ReminderDelivery[] | undefined
+
+  effect function loadDeliveries(): ReminderDelivery[]!ReminderRecordsUnavailable {
+    if (kept !== undefined) return kept
+    const raw = try tryPromise({
+      try: () => readText(file),
+      catch: (cause) => new ReminderRecordsUnavailable({ reason: "Reminder delivery records could not be read.", cause }),
+    })
+    if (raw === undefined) {
+      kept = []
+      return kept
+    }
+    const decoded = decodeDeliveries(parsed(raw))
+    if (Option.isNone(decoded)) {
+      throw new ReminderRecordsUnavailable({ reason: "The saved reminder delivery records need review; nothing was read." })
+    }
+    kept = [...decoded.value]
+    return kept
+  }
+
+  effect function saveDeliveries(rows: readonly ReminderDelivery[]): void!ReminderRecordsUnavailable {
+    try tryPromise({
+      try: () => writeAtomic(file, `${JSON.stringify(rows, null, 2)}\n`),
+      catch: (cause) => new ReminderRecordsUnavailable({ reason: "Reminder delivery records could not be saved; nothing changed.", cause }),
+    })
+    kept = [...rows]
+  }
+
+  return Layer.succeed(ReminderRecords, {
+    idsForOwner: (ownerId) => lock.withPermits(1)(effect {
+      const rows = try loadDeliveries()
+      return rows.filter((row) => row.ownerId === ownerId).map((row) => row.reminderId)
+    }),
+    insertMissing: (row) => lock.withPermits(1)(effect {
+      const rows = try loadDeliveries()
+      if (rows.some((existing) => existing.ownerId === row.ownerId && existing.reminderId === row.reminderId)) return false
+      try saveDeliveries([...rows, row])
+      return true
+    }),
+    pendingForOwner: (ownerId) => lock.withPermits(1)(effect {
+      const rows = try loadDeliveries()
+      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+    }),
+  })
+}
 
 export error RemindersUnavailable { reason: string; cause?: unknown }
 

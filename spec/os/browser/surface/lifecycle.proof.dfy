@@ -1,6 +1,8 @@
 lemma KeyboardNoticesBridge(out: seq<SurfaceNotice>)
   ensures keyboardNotices(out) == ProofLib.Filter((n: SurfaceNotice) => n.KeyboardChanged?, out)
-{}
+{
+  ProofLib.FilterSamePredicate((n: SurfaceNotice) => (if n.KeyboardChanged? then true else false), (n: SurfaceNotice) => n.KeyboardChanged?, out);
+}
 
 lemma ReconcileOwnerBridge(s: SurfaceHost, realm: Realm, desiredIds: seq<string>)
   ensures reconcileOwner(s, realm, desiredIds) ==

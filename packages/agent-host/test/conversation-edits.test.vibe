@@ -1,10 +1,10 @@
 // spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"; spec/agent/conversation/conversations.md, "Story: Remove private text I sent by mistake"
 module node {
   import { randomUUID } from "node:crypto"
-  import { collectMessageContentSegmentIds, MESSAGE_CONTENT_SEGMENT_TABLE, stringToUuid, type AgentRuntime, type Log, type Memory, type MessageContentSegmentMetadata, type UUID } from "@elizaos/core"
+  import { collectMessageContentSegmentIds, MESSAGE_CONTENT_SEGMENT_TABLE, stringToUuid, type AgentRuntime, type Log, type Memory, type UUID } from "@elizaos/core"
   import { conversationStore } from "../src/conversation/conversations.vibe"
   import { forkService, type ForkRequest } from "../src/conversation/fork.vibe"
-  import { textSegmentIds } from "../src/conversation/history.vibe"
+  import { segmentMetadataOf, textSegmentIds } from "../src/conversation/history.vibe"
 
   export const fresh = (): UUID => randomUUID()
   const ownerId = (runtime: AgentRuntime) => stringToUuid(`device-owner:${runtime.agentId}`)
@@ -50,7 +50,7 @@ module node {
       const ids = collectMessageContentSegmentIds(copy.id as UUID, copy.content)
       const segments = await runtime.adapter.getMemoriesByIds(ids, MESSAGE_CONTENT_SEGMENT_TABLE)
       const owned = segments.length === ids.length && segments.every((segment) =>
-        segment.roomId === roomId && (segment.metadata as unknown as MessageContentSegmentMetadata).messageId === copy.id)
+        segment.roomId === roomId && segmentMetadataOf(segment.metadata)?.messageId === copy.id)
       return { text: copy.content.text ?? segments.map((segment) => segment.content.text ?? "").join(""), marked: "chatIdempotency" in copy.content, segments: owned ? segments.length : -1 }
     }))
   }

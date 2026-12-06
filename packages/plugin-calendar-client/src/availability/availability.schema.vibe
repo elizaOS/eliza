@@ -44,9 +44,12 @@ export const AvailabilityOperation = sampled(OperationWire,
   Schema.Struct({ from: between(0, lastInstant - 7 * day), duration: between(1, 7 * day), timeZone: ZoneSeed }),
   ({ from, duration, timeZone }) => ({ type: "calendar_availability", start: instantText(from), end: instantText(from + duration), timeZone } as const))
 
-export const AvailabilityEventRow = Schema.Struct({
-  start: Instant, end: Instant, allDay: Schema.Boolean, availability: Schema.Literals(["busy", "free", "tentative"]),
-})
+export schema AvailabilityEventRow {
+  start: Instant
+  end: Instant
+  allDay: boolean
+  availability: "busy" | "free" | "tentative"
+}
 
 export const AvailabilitySourceRow = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter((id: string) => !id.includes("\0"))),
@@ -55,7 +58,12 @@ export const AvailabilitySourceRow = Schema.Struct({
   account: Schema.optionalKey(Schema.Unknown),
 })
 
-const BusyInterval = Schema.Struct({ start: Instant, end: Instant, allDay: Schema.Boolean, tentative: Schema.Boolean })
+schema BusyInterval {
+  start: Instant
+  end: Instant
+  allDay: boolean
+  tentative: boolean
+}
 
 export const AvailabilityResult = Schema.Struct({
   version: Schema.Literal(1),
@@ -68,5 +76,4 @@ export const AvailabilityResult = Schema.Struct({
 })
 
 export type AvailabilityOperation = typeof AvailabilityOperation.Type
-export type AvailabilityEventRow = typeof AvailabilityEventRow.Type
 export type AvailabilityResult = typeof AvailabilityResult.Type

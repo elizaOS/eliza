@@ -69,7 +69,12 @@ const EmailSend = Schema.Struct({ email: Email, ...Challenged })
 const EmailVerify = Schema.Struct({ email: Email, ...Proved })
 const PhoneSend = Schema.Struct({ phone: Phone, ...Challenged })
 const PhoneVerify = Schema.Struct({ phone: Phone, ...Proved })
-const LinkSend = Schema.Struct({ phone: Phone, clientId: ClientId, codeChallenge: Challenged.codeChallenge })
+const CodeChallenge = Challenged.codeChallenge
+schema LinkSend {
+  readonly phone: Phone
+  readonly clientId: ClientId
+  readonly codeChallenge: CodeChallenge
+}
 const LinkVerify = Schema.Struct({ phone: Phone, ...Proved })
 
 const signInCode: CodePurpose = { tag: "SignInCode" }
