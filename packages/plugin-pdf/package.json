@@ -1,10 +1,13 @@
 {
+  "name": "@elizaos/plugin-pdf",
+  "description": "Native PDF text extraction, metadata normalization, and authorized visual transcription of complete documents.",
   "private": true,
   "version": "4.0.0-alpha.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
+    "test": "vitest run",
     "typecheck": "vibelang --noEmit -p ."
   },
   "dependencies": {
@@ -15,9 +18,12 @@
     "@napi-rs/canvas": "^0.1.100"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {
@@ -26,6 +32,5 @@
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
     }
-  },
-  "name": "@elizaos/plugin-pdf"
+  }
 }

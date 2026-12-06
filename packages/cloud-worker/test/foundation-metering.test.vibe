@@ -20,7 +20,14 @@ const month = 30 * 24 * 60 * minute
 effect function failureOf<A, E extends { readonly _tag: string }, R>(program: A!E!R): unknown!!R {
   return match (try exit(program)) {
     when Exit.Success(let value): `succeeded with ${JSON.stringify(value)}`;
-    when Exit.Failure(let cause): Cause.findErrorOption(cause).pipe(Option.map((error) => "refusal" in error && typeof error.refusal === "object" && error.refusal !== null ? refusalBody(error.refusal as Parameters<typeof refusalBody>[0]) : error._tag), Option.getOrElse(() => "defect"));
+    when Exit.Failure(let cause): do {
+      const found = Cause.findErrorOption(cause)
+      if (Option.isNone(found)) "defect"
+      else {
+        const error = found.value
+        "refusal" in error && typeof error.refusal === "object" && error.refusal !== null ? refusalBody(error.refusal as Parameters<typeof refusalBody>[0]) : error._tag
+      }
+    };
   }
 }
 
@@ -121,19 +128,21 @@ describe("WP0 Foundation: metering and funds", () => {
       const abandonedRelease = try releaseFundingLease({ ...abandoned, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
       const clock = try sync(() => manualClock())
       try sync(() => clock.set(now))
-      const afterCrash = try Effect.provideService(effect {
-        try issueFundingLease({ ...requestedLease, id: "never-initialized", expiresAt: now + 1 })
-        try sync(() => clock.set(now + 1))
-        const replacement = try issueFundingLease({ ...requestedLease, id: "replacement", expiresAt: now + 2 })
-        const instance = { organizationId, leaseId: replacement.id, activationNonce: "replacement-cache" }
-        try activateFundingLease(instance)
-        try sync(() => clock.set(now + 2))
-        const stillOpen = try issueFundingLease({ ...requestedLease, id: "missing-active-cache" })
-        const closed = { ...instance, fenceThrough: 0 }
-        try fenceFundingLease(closed)
-        try releaseFundingLease({ ...closed, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
-        return [replacement.id, replacement.allowanceMicros, replacement.creditMicros, stillOpen.id, stillOpen.phase]
-      }, Clock.Clock, clock.clock)
+      const afterCrash = try (effect {
+        provide Clock.Clock = clock.clock {
+          try issueFundingLease({ ...requestedLease, id: "never-initialized", expiresAt: now + 1 })
+          try sync(() => clock.set(now + 1))
+          const replacement = try issueFundingLease({ ...requestedLease, id: "replacement", expiresAt: now + 2 })
+          const instance = { organizationId, leaseId: replacement.id, activationNonce: "replacement-cache" }
+          try activateFundingLease(instance)
+          try sync(() => clock.set(now + 2))
+          const stillOpen = try issueFundingLease({ ...requestedLease, id: "missing-active-cache" })
+          const closed = { ...instance, fenceThrough: 0 }
+          try fenceFundingLease(closed)
+          try releaseFundingLease({ ...closed, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
+          return [replacement.id, replacement.allowanceMicros, replacement.creditMicros, stillOpen.id, stillOpen.phase]
+        }
+      })
       const usage = try numbers(cloud, "SELECT quote, charged, from_allowance, from_credits, uncollected, outcome FROM usage_records WHERE organization_id = $1 ORDER BY charged DESC", [organizationId])
       const balances = try numbers(cloud, `SELECT p.state->'available' AS allowance, p.state->'reserved' AS allowance_held,
         f.state->'creditBalance' AS credits, f.state->'creditHeld' AS credits_held FROM allowance_periods p JOIN funds f ON f.key = p.organization_id WHERE p.key = $1`, [period])
@@ -367,8 +376,16 @@ describe("WP0 Foundation: metering and funds", () => {
       const failedAt = try Clock.currentTimeMillis
       const clock = try sync(() => manualClock())
       try sync(() => clock.set(failedAt))
-      const broken = try Effect.provideService(failureOf(reserve({ organizationId: "org-broken", userId: "user-3" }, holdKey("user-3", "request-3"), 1)), Clock.Clock, clock.clock)
-      const negativeQuote = try Effect.provideService(failureOf(reserve(owner, holdKey("user-1", "negative-quote"), -1)), Clock.Clock, clock.clock)
+      const broken = try (effect {
+        provide Clock.Clock = clock.clock {
+          return try failureOf(reserve({ organizationId: "org-broken", userId: "user-3" }, holdKey("user-3", "request-3"), 1))
+        }
+      })
+      const negativeQuote = try (effect {
+        provide Clock.Clock = clock.clock {
+          return try failureOf(reserve(owner, holdKey("user-1", "negative-quote"), -1))
+        }
+      })
       const digested = try reserve(owner, holdKey("user-1", "digested"), 1_000, "digest-a")
       const sameBody = try reserve(owner, holdKey("user-1", "digested"), 1_000, "digest-a")
       const otherBody = try failureOf(reserve(owner, holdKey("user-1", "digested"), 1_000, "digest-b"))
@@ -558,7 +575,7 @@ it.live('Follow the verified Checkout and scope shared charge events (spec/cloud
   const owner = try signedCaller(cloud, "verified-checkout")
   const legacy = try signedCaller(cloud, "legacy-checkout")
   const path = "/api/v1/subscriptions/checkout"
-  const OpenCheckout = Schema.Struct({ sessionId: Schema.String })
+  schema OpenCheckout { readonly sessionId: string }
   const buildCheckout = (headers: Readonly<Record<string, string>>, idempotencyKey: string) =>
     cloud.call(path, { headers, json: { planKey: "plus_monthly", presentation: "shared", idempotencyKey } })
   const confirm = (sessionId: string, headers: Readonly<Record<string, string>>) =>

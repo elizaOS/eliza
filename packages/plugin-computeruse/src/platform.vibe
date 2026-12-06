@@ -20,7 +20,7 @@ import {
   runNativeCommandBuffer,
   runNativeCommandSync,
   spawnDetachedApp,
-} from "./platform-native.ts"
+} from "./platform-native.vibe"
 import { escapeAppleScript, safeXdotoolKey, sanitizeChildEnv, validateKeypress } from "./security.vibe"
 import type {
   DisplayDescriptor,
@@ -904,11 +904,12 @@ effect function runWinSendKeys(payload: string, failLabel: string, env: Record<s
   try runCheckedInputTool("powershell.exe", ["-NoProfile", "-Command", ps], { env, failLabel })
 }
 
+effect function resolvePointerAction(x: number, y: number): { readonly platform: string; readonly env: Record<string, string>; readonly rx: number; readonly ry: number }!PermissionDeniedError {
+  return { platform: try nativePlatform(), env: try nativeCleanEnv(), rx: Math.round(x), ry: Math.round(y) }
+}
+
 export effect function performDesktopClick(x: number, y: number, button: DesktopInputButton = "left"): void!PermissionDeniedError {
-  const platform = try nativePlatform()
-  const env = try nativeCleanEnv()
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
     const verb = button === "right" ? "rc" : button === "middle" ? "mc" : "c"
     try runCheckedInputTool("cliclick", [`${verb}:${rx},${ry}`], {
@@ -938,10 +939,7 @@ export effect function performDesktopClickWithModifiers(
   y: number,
   modifiers: readonly string[],
 ): void!PermissionDeniedError {
-  const platform = try nativePlatform()
-  const env = try nativeCleanEnv()
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
     const mapped = modifiers.map((m) => CLICLICK_MODIFIER_NAME[m.trim().toLowerCase()]).filter((m): m is string => m !== undefined)
     const args = mapped.length > 0 ? [`kd:${mapped.join(",")}`, `c:${rx},${ry}`, `ku:${mapped.join(",")}`] : [`c:${rx},${ry}`]
@@ -977,10 +975,7 @@ effect function performDesktopMouseButton(
   edge: "down" | "up",
   button: DesktopInputButton = "left",
 ): void!PermissionDeniedError {
-  const platform = try nativePlatform()
-  const env = try nativeCleanEnv()
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
     try runCheckedInputTool("cliclick", [`${edge === "down" ? "dd" : "du"}:${rx},${ry}`], {
       env,
@@ -1067,10 +1062,7 @@ export effect function performDesktopDragPath(
 }
 
 export effect function performDesktopDoubleClick(x: number, y: number): void!PermissionDeniedError {
-  const platform = try nativePlatform()
-  const env = try nativeCleanEnv()
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
     try runCheckedInputTool("cliclick", [`dc:${rx},${ry}`], {
       env,
@@ -1095,10 +1087,7 @@ export effect function performDesktopDoubleClick(x: number, y: number): void!Per
 }
 
 export effect function performDesktopMouseMove(x: number, y: number): void!PermissionDeniedError {
-  const platform = try nativePlatform()
-  const env = try nativeCleanEnv()
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  const { platform, env, rx, ry } = try resolvePointerAction(x, y)
   if (platform === "darwin") {
     try runCheckedInputTool("cliclick", [`m:${rx},${ry}`], {
       env,

@@ -226,7 +226,7 @@ export effect function managedFeed(options: ManagedFeedOptions): ManagedFeed!!Sc
   }
 
   effect function aggregate(sources: readonly CalendarSummary[], window: FeedWindow, ports: AggregatePorts, signal?: AbortSignal) {
-    const managed = try all(sources.map((source) => component(source, window, signal)), { concurrency: "unbounded" })
+    const managed = try Effect.forEach(sources, (source) => component(source, window, signal), { concurrency: "unbounded" })
     const local = try ports.localFeed(window)
     const control = try ports.control()
     const links = try ports.links()

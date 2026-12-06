@@ -1,7 +1,22 @@
-// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
-import type { MobileSignalsPlugin } from "./native-contract.vibe"
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"; spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases"
+import { nativeCall, nativeReply } from "@elizaos/os-bridges"
+import {
+  Machine,
+  NotAnEvent,
+  Rejected,
+  machine,
+  mayObserveSignal,
+  type MobileSignal,
+  type SignalGrants,
+} from "../gen/nativeMobileSignals.effect.vibe"
+import type {
+  MobileSignalsPlugin,
+  MobileSignalsSignal,
+  MobileSignalsStartOptions,
+} from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export type { MobileMonitor, MobileSignal, SignalGrants } from "../gen/nativeMobileSignals.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,27 +28,179 @@ import { native } from capacitor
 
 export const MobileSignals = native
 
-import { nativeReply } from "@elizaos/os-bridges"
-import { mayObserveSignal, type MobileMonitor, type SignalGrants } from "../gen/nativeMobileSignals.effect.vibe"
+schema DeviceObservation {
+  readonly source: "mobile_device"
+  readonly platform: "android" | "ios" | "web"
+  readonly observedAt: number
+  readonly idleState: "active" | "idle" | "locked" | "unknown" | null
+  readonly idleTimeSeconds: number | null
+}
 
-const DeviceObservation = Schema.Struct({
-  source: Schema.Literal("mobile_device"),
-  platform: Schema.Literals(["android", "ios", "web"]),
-  observedAt: Schema.Number,
-  idleState: Schema.NullOr(Schema.Literals(["active", "idle", "locked", "unknown"])),
-  idleTimeSeconds: Schema.NullOr(Schema.Number),
-})
-const Snapshot = Schema.Struct({ supported: Schema.Boolean, snapshot: Schema.NullOr(DeviceObservation) })
+schema HealthSleepSchema {
+  readonly available: boolean
+  readonly isSleeping: boolean
+  readonly asleepAt: number | null
+  readonly awakeAt: number | null
+  readonly durationMinutes: number | null
+  readonly stage: string | null
+}
+
+schema HealthBiometricSchema {
+  readonly sampleAt: number | null
+  readonly heartRateBpm: number | null
+  readonly restingHeartRateBpm: number | null
+  readonly heartRateVariabilityMs: number | null
+  readonly respiratoryRate: number | null
+  readonly bloodOxygenPercent: number | null
+}
+
+schema HealthPermissionsSchema {
+  readonly sleep: boolean
+  readonly biometrics: boolean
+}
+
+schema HealthObservation {
+  readonly source: "mobile_health"
+  readonly platform: "android" | "ios" | "web"
+  readonly state: "idle" | "sleeping"
+  readonly observedAt: number
+  readonly idleState: "active" | "idle" | "locked" | "unknown" | null
+  readonly idleTimeSeconds: number | null
+  readonly onBattery: boolean | null
+  readonly healthSource: "healthkit" | "health_connect"
+  readonly permissions: HealthPermissionsSchema
+  readonly sleep: HealthSleepSchema
+  readonly biometrics: HealthBiometricSchema
+  readonly warnings: readonly string[]
+}
+
+schema Snapshot {
+  readonly supported: boolean
+  readonly snapshot: DeviceObservation | null
+  readonly healthSnapshot?: HealthObservation | null
+}
+
+schema StartMonitoringSchema {
+  readonly enabled: boolean
+  readonly supported: boolean
+  readonly platform: "android" | "ios" | "web"
+}
+
+schema StopMonitoringSchema {
+  readonly stopped: boolean
+}
 
 export error MobileObservationRefused
+export error MobileMonitorRefused { reason: string }
 
-export effect function readMobileObservation(monitor: () => MobileMonitor, generation: number, grants: () => SignalGrants, port: MobileSignalsPlugin = MobileSignals) {
-  if (!Number.isSafeInteger(generation) || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
+export const mobileSignalsMachine = machine
+
+export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
+  if (signal.source === "mobile_health") {
+    if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
+      if (!signal.permissions.sleep && !signal.permissions.biometrics) {
+        return "ScreenTimeSignal"
+      }
+    }
+    return "HealthSignal"
+  }
+  if (signal.state === "locked" || signal.idleState === "locked") return "DeviceLock"
+  if (signal.onBattery !== null) return "DeviceBattery"
+  return "DeviceWake"
+}
+
+export effect function currentMobileMonitor() {
+  const monitor = try Machine
+  return try monitor.get()
+}
+
+export effect function startMobileMonitor(
+  port: MobileSignalsPlugin = MobileSignals,
+  options?: MobileSignalsStartOptions,
+) {
+  const monitor = try Machine
+  const started = try nativeReply("MobileSignals", "startMonitoring", StartMonitoringSchema, () => port.startMonitoring(options))
+  const next = monitor.send({ type: "startMonitoring", supported: started.supported && started.enabled }) catch effect () => {
+    throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
+  }
+  return { state: next, started }
+}
+
+export effect function stopMobileMonitor(port: MobileSignalsPlugin = MobileSignals) {
+  const monitor = try Machine
+  const next = monitor.send({ type: "stopMonitoring" }) catch effect () => {
+    throw new MobileMonitorRefused({ reason: "Mobile signals monitor is not running." })
+  }
+  const stopped = try nativeReply("MobileSignals", "stopMonitoring", StopMonitoringSchema, () => port.stopMonitoring())
+  return { state: next, stopped: stopped.stopped }
+}
+
+export effect function receiveMobileMonitorEvent(input: unknown) {
+  const monitor = try Machine
+  return monitor.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new MobileMonitorRefused({ reason: "Malformed mobile signals monitor event." })
+    }
+    if (error instanceof Rejected) {
+      throw new MobileMonitorRefused({ reason: `Mobile signals monitor rejected ${error.event.type}.` })
+    }
+    throw new MobileMonitorRefused({ reason: "Mobile signals monitor event refused." })
+  }
+}
+
+export effect function observeMobileSignals(
+  grants: () => SignalGrants,
+  onSignal: (signal: MobileSignalsSignal, kind: MobileSignal) => void,
+  options?: MobileSignalsStartOptions,
+  port: MobileSignalsPlugin = MobileSignals,
+) {
+  const monitor = try Machine
+  const acquired = try acquireRelease(
+    startMobileMonitor(port, options),
+    () => effect {
+      monitor.send({ type: "stopMonitoring" }) catch () => undefined
+      nativeCall("MobileSignals", "stopMonitoring", () => port.stopMonitoring()) catch () => undefined
+    },
+  )
+  const generation = acquired.state.generation
+  const handle = try acquireRelease(
+    tryPromise(() => port.addListener("signal", (signal) => {
+      const current = runSync(monitor.get())
+      const kind = classifyMobileSignal(signal)
+      if (mayObserveSignal(current, generation, grants(), kind)) {
+        onSignal(signal, kind)
+      }
+    })),
+    (listener) => effect {
+      tryPromise(() => listener.remove()) catch () => undefined
+    },
+  )
+  return { state: acquired.state, handle }
+}
+
+export effect function readMobileSignalSnapshot(
+  grants: () => SignalGrants,
+  signalKind: MobileSignal,
+  port: MobileSignalsPlugin = MobileSignals,
+) {
+  const monitor = try Machine
+  const before = try monitor.get()
+  if (!mayObserveSignal(before, before.generation, grants(), signalKind)) {
     throw new MobileObservationRefused()
   }
-  const state = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot())
-  if (!state.supported || state.snapshot === null || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
+  const reply = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot())
+  const after = try monitor.get()
+  if (!reply.supported || !mayObserveSignal(after, before.generation, grants(), signalKind)) {
     throw new MobileObservationRefused()
   }
-  return state.snapshot
+  if (signalKind === "HealthSignal" || signalKind === "ScreenTimeSignal") {
+    if (reply.healthSnapshot === undefined || reply.healthSnapshot === null) {
+      throw new MobileObservationRefused()
+    }
+    return reply.healthSnapshot
+  }
+  if (reply.snapshot === null) {
+    throw new MobileObservationRefused()
+  }
+  return reply.snapshot
 }

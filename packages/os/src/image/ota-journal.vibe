@@ -1,6 +1,6 @@
 // spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock"; spec/os/update/operator.md, "Each run resumes from what the device shows, sends the package only under a marked lock, and refuses a foreign build or the installed build on the other slot"; spec/os/update/operator.md, "Status can read earlier journal formats without adopting an update"; spec/os/update/operator.md, "A fallback rolls back only when the installed build boots enforcing on the original slot, and a journal that started a fallback is never updated again"
 import {
-  acquireLock, beginWrites, canBeginWrites, decodeState, initial, inv, lockHeld, readsLegacyJournal, releaseLock, removeLeftLock,
+  acquireLock, beginWrites, canBeginWrites, decodeState, initial, inv, lockHeld, machineOver, readsLegacyJournal, releaseLock, removeLeftLock,
   type LegacyJournalUse, type OperatorJournal, type OperatorPhase,
 } from "../../gen/os__update__operator.effect.vibe"
 import type { BootState } from "../../gen/os__image__verification.effect.vibe"
@@ -167,4 +167,33 @@ export effect function openOperatorJournal(file: string, serial: AdbSerial, expe
     if (wrote && next.lock.tag === "Unlocked") try settleDeviceLease(held)
   }
   return { state, history, store, beforeWrites, finish }
+}
+
+type OperatorJournalMachine = Effect.Success<ReturnType<typeof machineOver>>
+
+export interface OperatorJournalStore {
+  readonly file: string
+  readonly machine: OperatorJournalMachine
+}
+
+export effect function openOperatorMachine(file: string, binding: JournalBinding) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const target = path.resolve(file)
+  const load = () => effect {
+    if (!(try files.exists(target))) return initial
+    const info = try files.stat(target)
+    if (info.type !== "File" || (info.mode & 0o077) !== 0) throw new OtaRefused({ reason: "Use a private regular OTA journal" })
+    const raw = (try readSigningJson(target)).value
+    const stored = try decodeContents(raw)
+    const state = try decodeState(stored.state)
+    if (!sameJournalBinding(stored.binding, binding) || !inv(state)) throw new OtaRefused({ reason: "OTA journal is invalid or belongs to a different device" })
+    return state
+  }
+  const keep = (next: OperatorJournal) => orDie(effect {
+    try files.writeFileString(target, `${JSON.stringify({ schema: 1, kind: "aosp-ota-update-journal", binding, state: next }, null, 2)}\n`)
+    try files.chmod(target, 0o600)
+  })
+  const store: OperatorJournalStore = { file: target, machine: try machineOver(load, keep) }
+  return store
 }

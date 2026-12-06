@@ -66,6 +66,7 @@ pure def exchangeFailed(s: SlackAccounts, nonce: int): SlackAccounts = { ...s, e
 pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and before.startOf.keys().contains(x.nonce) and before.startOf.get(x.nonce).callback == x.callback and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
 pure def alwaysSlackSpentSignInsStaySpent(s: SlackAccounts): bool = s.exchanging.subseteq(s.spent) and s.waiting.forall(n => not(s.spent.contains(n)))
 pure def sometimesSlackCodeExchanging(s: SlackAccounts): bool = s.exchanging.size() > 0
+pure val eval_witness_sometimesSlackCodeExchanging = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0))
 ```
 
 ### Only a user token connects a workspace, as one account per team
@@ -110,6 +111,7 @@ pure def slackConnectionCurrent(expected: int, presentConnection: int): bool = e
 pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
 pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)
+pure val eval_witness_sometimesSlackRotated = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken), ("rotated", 1, 1))
 ```
 
 ### Signing out revokes the token, and a revoked or expired token ends its account
@@ -129,6 +131,7 @@ pure def signOut(s: SlackAccounts, team: int, credential: int): SlackAccountsSte
 pure def canCredentialEnded(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def credentialEnded(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, teams: s.teams.exclude(Set(team)) }
 pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() == 0 and s.credentials > 0
+pure val eval_witness_sometimesSlackSignedOutAgain = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken), ("signOut", 1, 1))
 ```
 
 ### Slack requests explain a missing connection and act only while a workspace is connected
@@ -145,6 +148,7 @@ only that it could not be done.
 pure def slackActionsCanAct(s: SlackAccounts): bool = s.teams.size() > 0
 pure def stepSlackActionsStopWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsCanAct(after))
 pure def sometimesSlackActionsCanAct(s: SlackAccounts): bool = slackActionsCanAct(s)
+pure val eval_witness_sometimesSlackActionsCanAct = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken))
 ```
 
 ### Slack search reports partial coverage when matching rows or message text are missing

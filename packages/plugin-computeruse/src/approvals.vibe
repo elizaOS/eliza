@@ -8,7 +8,7 @@ import {
   type CommandRisk,
   type Event as ApprovalEvent, type ApprovalVerdict,
 } from "../gen/computerUse__approvals.effect.vibe"
-import { createDeferredPromise } from "./platform-native.ts"
+import { createDeferredPromise } from "./platform-native.vibe"
 import type { ApprovalMode, ApprovalResolution, ApprovalSnapshot, PendingApproval } from "./types.vibe"
 
 const READ_ONLY_COMMANDS = new Set<string>([

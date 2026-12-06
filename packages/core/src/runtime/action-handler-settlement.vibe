@@ -82,7 +82,7 @@ export effect function normalizeActionResult(
   if (typeof result.success !== "boolean") {
     throw invalidActionResult("ActionResult.success must be an explicit boolean.")
   }
-  const rawResult = result as unknown as ActionResult
+  const rawResult: ActionResult = { ...result, success: result.success }
   const resultData = isPlainObject(rawResult.data) ? rawResult.data : {}
   const effectReceipts = rawResult.effectReceipts === undefined
     ? undefined
