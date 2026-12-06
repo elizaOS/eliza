@@ -165,10 +165,10 @@ export effect function startTalkAudioFrames(session: TalkSession, options?: Audi
   if (!mayPublishTalkEvent(session, session.conversationId, "TalkAudioFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
-  if (options?.sampleRate !== undefined && (!Number.isSafeInteger(options.sampleRate) || options.sampleRate <= 0)) {
+  if (options?.sampleRate !== undefined && (!Number.isSafeInteger(options.sampleRate) || options.sampleRate < 8000 || options.sampleRate > 48000)) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
-  if (options?.frameMs !== undefined && (!Number.isSafeInteger(options.frameMs) || options.frameMs <= 0)) {
+  if (options?.frameMs !== undefined && (!Number.isSafeInteger(options.frameMs) || options.frameMs < 10 || options.frameMs > 200)) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
   return try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))

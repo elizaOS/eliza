@@ -6,7 +6,6 @@ import {
   Rejected,
   machine,
   mayObserveSignal,
-  type MobileMonitor,
   type MobileSignal,
   type SignalGrants,
 } from "../gen/nativeMobileSignals.effect.vibe"
@@ -204,20 +203,4 @@ export effect function readMobileSignalSnapshot(
     throw new MobileObservationRefused()
   }
   return reply.snapshot
-}
-
-export effect function readMobileObservation(
-  monitor: () => MobileMonitor,
-  generation: number,
-  grants: () => SignalGrants,
-  port: MobileSignalsPlugin = MobileSignals,
-) {
-  if (!Number.isSafeInteger(generation) || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
-    throw new MobileObservationRefused()
-  }
-  const state = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot())
-  if (!state.supported || state.snapshot === null || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
-    throw new MobileObservationRefused()
-  }
-  return state.snapshot
 }

@@ -18,20 +18,21 @@ function createFakeSettingsBridge(options: {
   readonly failHandoff?: boolean
 } = {}) {
   const calls = { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, openSettingsPage: 0 }
+  const noop = async () => undefined
   let getSettingsCount = 0
 
   const plugin: SystemPlugin & SystemHostPlugin = {
     listLauncherApps: async () => ({ apps: [] }),
-    launchApp: async () => undefined,
-    addListener: async () => ({ remove: async () => undefined }),
+    launchApp: noop,
+    addListener: async () => ({ remove: noop }),
     resolveDefaultApp: async () => ({ role: "dial", available: false }),
-    openDefaultApp: async () => undefined,
+    openDefaultApp: noop,
     getStatus: async () => ({ packageName: "ai.eliza.app", roles: [] }),
     requestRole: async ({ role }) => ({ role, held: false, resultCode: 0 }),
     openSettings: async () => {
       if (options.failHandoff === true) throw new Error("UNAVAILABLE")
     },
-    openNetworkSettings: async () => undefined,
+    openNetworkSettings: noop,
     getDeviceSettings: async () => {
       getSettingsCount += 1
       const canWrite = options.loseWriteOnApply === true && getSettingsCount > 1
@@ -87,11 +88,11 @@ function createFakeSettingsBridge(options: {
     getBuildInfo: async () => ({ launcher: true, version: "4.0.0" }),
     getLaunchInfo: async () => ({ assistant: false }),
     getLocaleInfo: async () => ({ locale: "en-US", hour24: false }),
-    openAppInfo: async () => undefined,
+    openAppInfo: noop,
     openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
     crashLog: async () => ({ entries: [], exitHistory: false }),
-    recordRendererFailure: async () => undefined,
-    clearCrashLog: async () => undefined,
+    recordRendererFailure: noop,
+    clearCrashLog: noop,
   }
 
   return { client: systemClient(plugin), calls }

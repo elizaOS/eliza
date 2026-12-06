@@ -81,39 +81,45 @@ function makeSlot(): TaskSlot {
   return slot
 }
 
-const slots = new Map<string, TaskSlot>()
+const schedules = new Map<string, TaskSlot>()
 
-function slotOf(key: string): TaskSlot {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const created = makeSlot()
-  slots.set(key, created)
-  return created
+function scheduleFor(key: string): TaskSlot {
+  let found = schedules.get(key)
+  if (found === undefined) {
+    found = makeSlot()
+    schedules.set(key, found)
+  }
+  return found
 }
 
-async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const slot = slotOf(key)
+async function releaseSchedules() {
+  for (const item of schedules.values()) await item.runtime.dispose()
+  schedules.clear()
+}
+
+async function applyScheduleEvent(key: string, event: Event): Promise<"accepted" | "refused"> {
+  const item = scheduleFor(key)
   try {
     switch (event.type) {
       case "scheduleNext":
-        slot.nowMs = event.nowMs
-        slot.platformAccepted = event.platformAccepted
-        await slot.runtime.runPromise(
+        item.nowMs = event.nowMs
+        item.platformAccepted = event.platformAccepted
+        await item.runtime.runPromise(
           Effect.provideService(
             scheduleTaskWake({
               earliestBeginSec: event.delayMs / 1000,
               alsoProcessing: event.alsoProcessing,
-            }, slot.port),
+            }, item.port),
             Clock.Clock,
-            slot.clock,
+            item.clock,
           ),
         )
         return "accepted"
       case "cancelWakes":
-        await slot.runtime.runPromise(cancelTaskWakes(slot.port))
+        await item.runtime.runPromise(cancelTaskWakes(item.port))
         return "accepted"
       case "recordWake":
-        await slot.runtime.runPromise(recordTaskWake({
+        await item.runtime.runPromise(recordTaskWake({
           kind: wakeKindToBridge[event.kind],
           firedAtMs: event.nowMs,
         }, event.remotePushEnabled))
@@ -129,28 +135,18 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
 }
 
 export const driver: Driver<TaskSchedule> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
-  dispatch: (key, event) => dispatchEvent(key, event),
+  reset: () => releaseSchedules(),
+  dispatch: applyScheduleEvent,
   async receive(key, raw) {
-    const slot = slotOf(key)
     try {
-      await slot.runtime.runPromise(receiveTaskScheduleEvent(raw))
+      await scheduleFor(key).runtime.runPromise(receiveTaskScheduleEvent(raw))
       return "accepted"
     } catch {
       return "refused"
     }
   },
-  async observe(key) {
-    const slot = slotOf(key)
-    return await slot.runtime.runPromise(currentTaskSchedule())
-  },
-  async [Symbol.asyncDispose]() {
-    for (const slot of slots.values()) await slot.runtime.dispose()
-    slots.clear()
-  },
+  observe: (key) => scheduleFor(key).runtime.runPromise(currentTaskSchedule()),
+  [Symbol.asyncDispose]: () => releaseSchedules(),
 }
 
 export const options: Options<TaskSchedule> = { keys: ["a", "b"] }

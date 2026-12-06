@@ -802,44 +802,116 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let format = try Self.parseWavPcmFormat(audioData)
-        playbackFrameIndex = 0
-        notifyListeners("playbackStart", data: [
-            "provider": "local-inference",
-            "sampleRate": format.sampleRate,
-            "channels": format.channels
-        ])
-        emitPlaybackFrames(
+        let pcmData = audioData.subdata(in: format.dataOffset..<(format.dataOffset + format.dataSize))
+        try await playScheduledPcmAudio(
             provider: "local-inference",
-            pcmData: audioData.subdata(in: format.dataOffset..<(format.dataOffset + format.dataSize)),
+            pcmData: pcmData,
             sampleRate: format.sampleRate,
             channels: format.channels
         )
-        try await playBufferedAudio(audioData)
     }
 
-    private func emitPlaybackFrames(provider: String, pcmData: Data, sampleRate: Int, channels: Int) {
+    private func playScheduledPcmAudio(
+        provider: String,
+        pcmData: Data,
+        sampleRate: Int,
+        channels: Int
+    ) async throws {
+        guard let audioFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: Double(sampleRate),
+            channels: AVAudioChannelCount(channels),
+            interleaved: true
+        ) else {
+            throw NSError(domain: "TalkMode", code: 11, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to build PCM playback format"
+            ])
+        }
+
+        let engine = AVAudioEngine()
+        let playerNode = AVAudioPlayerNode()
+        engine.attach(playerNode)
+        engine.connect(playerNode, to: engine.mainMixerNode, format: audioFormat)
+        try engine.start()
+
+        pcmEngine = engine
+        pcmPlayerNode = playerNode
+        pcmPlaybackStartTime = Date()
+        playbackFrameIndex = 0
+
+        let (completedStream, completedContinuation) = AsyncStream<Void>.makeStream()
+        var completedIterator = completedStream.makeAsyncIterator()
+
+        defer {
+            completedContinuation.finish()
+            playerNode.stop()
+            engine.stop()
+            pcmEngine = nil
+            pcmPlayerNode = nil
+            pcmPlaybackStartTime = nil
+        }
+
+        notifyListeners("playbackStart", data: [
+            "provider": provider,
+            "sampleRate": sampleRate,
+            "channels": channels
+        ])
+        playerNode.play()
+
         let bytesPerFrame = max(2, channels * 2)
         let samplesPerChunk = max(1, sampleRate / 50)
         let chunkBytes = samplesPerChunk * bytesPerFrame
+        let maxInFlight = 2
+        var inFlight = 0
         var offset = 0
-        while offset < pcmData.count, !pcmStopRequested {
+
+        while offset < pcmData.count, !pcmStopRequested, !Task.isCancelled {
+            while inFlight >= maxInFlight, !pcmStopRequested, !Task.isCancelled {
+                _ = await completedIterator.next()
+                inFlight = max(0, inFlight - 1)
+            }
+            if pcmStopRequested || Task.isCancelled { break }
+
             let end = min(pcmData.count, offset + chunkBytes)
             let slice = pcmData.subdata(in: offset..<end)
-            let samples = slice.count / bytesPerFrame
-            if samples > 0 {
-                let frameIdx = playbackFrameIndex
-                playbackFrameIndex += 1
-                notifyListeners("playbackFrame", data: TalkModeBridgeContract.playbackFramePayload(
-                    provider: provider,
-                    pcm16: slice.base64EncodedString(),
-                    sampleRate: sampleRate,
-                    channels: channels,
-                    samples: samples,
-                    timestamp: Date().timeIntervalSince1970 * 1000.0,
-                    frameIndex: frameIdx
-                ))
-            }
             offset = end
+            let samples = slice.count / bytesPerFrame
+            guard samples > 0 else { continue }
+
+            let frameCount = AVAudioFrameCount(samples)
+            guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: frameCount),
+                  let channelData = pcmBuffer.int16ChannelData else {
+                throw NSError(domain: "TalkMode", code: 12, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to allocate PCM playback buffer"
+                ])
+            }
+            pcmBuffer.frameLength = frameCount
+            slice.withUnsafeBytes { bytes in
+                guard let baseAddress = bytes.baseAddress else { return }
+                memcpy(channelData[0], baseAddress, samples * bytesPerFrame)
+            }
+
+            let frameIdx = playbackFrameIndex
+            playbackFrameIndex += 1
+            notifyListeners("playbackFrame", data: TalkModeBridgeContract.playbackFramePayload(
+                provider: provider,
+                pcm16: slice.base64EncodedString(),
+                sampleRate: sampleRate,
+                channels: channels,
+                samples: samples,
+                timestamp: Date().timeIntervalSince1970 * 1000.0,
+                frameIndex: frameIdx
+            ))
+
+            inFlight += 1
+            playerNode.scheduleBuffer(pcmBuffer) {
+                completedContinuation.yield(())
+            }
+        }
+
+        while inFlight > 0, !pcmStopRequested, !Task.isCancelled {
+            _ = await completedIterator.next()
+            inFlight -= 1
         }
     }
 

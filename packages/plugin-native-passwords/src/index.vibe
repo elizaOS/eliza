@@ -95,26 +95,38 @@ export effect function resetVault(
   return { reset: true as const }
 }
 
-export effect function revealVaultPassword(
-  options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision?: number; readonly nativeAffordance: boolean },
-  device: PasswordsClient = createPasswordsClient(),
+interface VaultAffordanceRequest {
+  readonly appOwner: boolean
+  readonly id: string
+  readonly expectedRevision?: number
+  readonly nativeAffordance: boolean
+}
+
+effect function runNativeAffordance<R>(
+  operation: "OpenNativeReveal" | "OpenNativeCopy",
+  options: VaultAffordanceRequest,
+  device: PasswordsClient,
+  invoke: () => Promise<R>,
 ) {
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
-  try requireVaultAuthority(authority, "OpenNativeReveal")
-  const receipt = try tryPromise(() => device.reveal(options.id, options.expectedRevision))
-  return try guardPublicVaultPayload("OpenNativeReveal", "VaultReceipt", receipt)
+  try requireVaultAuthority(authority, operation)
+  const receipt = try tryPromise(invoke)
+  return try guardPublicVaultPayload(operation, "VaultReceipt", receipt)
+}
+
+export effect function revealVaultPassword(
+  options: VaultAffordanceRequest,
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id, options.expectedRevision))
 }
 
 export effect function copyVaultPassword(
-  options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision?: number; readonly nativeAffordance: boolean },
+  options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
-  try requireVaultAuthority(authority, "OpenNativeCopy")
-  const receipt = try tryPromise(() => device.copy(options.id, options.expectedRevision))
-  return try guardPublicVaultPayload("OpenNativeCopy", "VaultReceipt", receipt)
+  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id, options.expectedRevision))
 }
 
 export effect function openVaultAutofillSettings(

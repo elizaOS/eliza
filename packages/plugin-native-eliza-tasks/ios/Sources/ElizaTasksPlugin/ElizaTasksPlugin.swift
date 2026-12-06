@@ -90,6 +90,13 @@ public class ElizaTasksPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let refreshResult = submitRefreshRequest(beginDate: beginDate)
         let processingResult = alsoProcessing ? submitProcessingRequest(beginDate: beginDate) : nil
+        if refreshResult.scheduled, processingResult?.scheduled == false {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+            UserDefaults.standard.set(false, forKey: Self.refreshScheduledKey)
+        } else if !refreshResult.scheduled, processingResult?.scheduled == true {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.processingIdentifier)
+            UserDefaults.standard.set(false, forKey: Self.processingScheduledKey)
+        }
         let allScheduled = refreshResult.scheduled && (processingResult?.scheduled ?? true)
         let combinedReason: String?
         if let refreshReason = refreshResult.reason, let processingReason = processingResult?.reason {
@@ -110,7 +117,7 @@ public class ElizaTasksPlugin: CAPPlugin, CAPBridgedPlugin {
             "reason": combinedReason as Any? ?? NSNull(),
         ]
         if let processingResult = processingResult {
-            payload["processingScheduled"] = processingResult.scheduled
+            payload["processingScheduled"] = allScheduled && processingResult.scheduled
             payload["processingReason"] = processingResult.reason as Any? ?? NSNull()
         }
         call.resolve(payload)

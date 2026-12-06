@@ -13,7 +13,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-const emptyJournal: ActionJournalPlugin = {
+const contactsJournal: ActionJournalPlugin = {
   reserve: async () => ({ status: "reserved" }),
   markApplying: async () => ({ status: "applying" }),
   finish: async () => ({ status: "finished" }),
@@ -61,7 +61,7 @@ function createFakeContactsBridge(status: AddressBookStatus) {
     resolveNames: async () => ({ names: [] }),
   }
 
-  const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: emptyJournal })
+  const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
   return { client, calls }
 }
 
