@@ -289,7 +289,7 @@ describe("checkPolyglotTestFiles (static test rules across Rust and Python)", ()
       "spec/index.md": SPEC_MD,
       "Cargo.toml": '[package]\nname = "demo-app"\nversion = "0.1.0"\n',
       "gen/Cargo.toml": '[package]\nname = "demo-gen"\nversion = "0.1.0"\n',
-      "src/lib.rs": '// spec/index.md, "Story: Missing Story"\npub fn run() {}\n',
+      "src/lib.rs": `// ${"spec"}/index.md, "Story: Missing Story"\npub fn run() {}\n`,
       "src/bin/driver.rs": [
         "use demo_gen::counter::step;",
         "fn main() { let _ = step; }",
@@ -325,7 +325,7 @@ describe("checkPolyglotTestFiles (static test rules across Rust and Python)", ()
         "from src.app import increment",
         "from gen.counter import initial",
         "",
-        '# spec/index.md, "Story: Increment"',
+        `# ${"spec"}/index.md, "Story: Increment"`,
         "def test_increment():",
         "    assert increment(0) == 1",
       ].join("\n"),
@@ -533,7 +533,7 @@ describe("Polyglot QA fixes, emulate Rust HTTP clients, and doctor checks", () =
       "crates/shared/src/lib.rs": "pub mod math;\n",
       "crates/shared/src/math.rs": "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
       "crates/app/tests/nested/math_test.rs": [
-        '# spec/index.md, "Story: Add"',
+        `# ${"spec"}/index.md, "Story: Add"`,
         "use shared_lib::math::add;",
         "#[test]",
         "fn test_add() { assert_eq!(add(1, 2), 3); }",
@@ -561,11 +561,11 @@ describe("Polyglot QA fixes, emulate Rust HTTP clients, and doctor checks", () =
     const sharedPyDir = makeProject("vs-qa-attr-py-", {
       "spec/index.md": "# Demo\n\n## Story: PassCase\n\nPasses.\n\n## Story: FailCase\n\nFails.\n",
       "tests/test_shared.py": [
-        '# spec/index.md, "Story: PassCase"',
+        `# ${"spec"}/index.md, "Story: PassCase"`,
         "def test_pass_case():",
         "    assert True",
         "",
-        '# spec/index.md, "Story: FailCase"',
+        `# ${"spec"}/index.md, "Story: FailCase"`,
         "def test_fail_case():",
         "    assert False",
       ].join("\n"),
@@ -577,8 +577,8 @@ describe("Polyglot QA fixes, emulate Rust HTTP clients, and doctor checks", () =
       sharedStories,
       "spec",
     );
-    expect(mapping?.get('spec/index.md, "Story: PassCase"')).toEqual(["test_pass_case"]);
-    expect(mapping?.get('spec/index.md, "Story: FailCase"')).toEqual(["test_fail_case"]);
+    expect(mapping?.get(`${"spec"}/index.md, "Story: PassCase"`)).toEqual(["test_pass_case"]);
+    expect(mapping?.get(`${"spec"}/index.md, "Story: FailCase"`)).toEqual(["test_fail_case"]);
 
     const emptySkipDir = makeProject("vs-qa-skip-msg-", {
       "vibestack.json": JSON.stringify({ defaults: { lang: "rust" } }),

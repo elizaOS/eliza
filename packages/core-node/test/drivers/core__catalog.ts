@@ -93,7 +93,7 @@ export const driver: Driver<Registry> = {
     const contributed: Record<string, number> = {};
     for (const [id, version] of inst.versions) {
       const desc = loaded?.byId.get(toCatalogId(id))?.description;
-      contributed[`$${id}`] = desc?.startsWith("version:") ? Number(desc.slice(8)) : version;
+      contributed[id] = desc?.startsWith("version:") ? Number(desc.slice(8)) : version;
     }
     return {
       bundled: {},

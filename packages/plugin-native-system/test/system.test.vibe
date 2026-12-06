@@ -97,7 +97,7 @@ const fullAuthority: SystemAuthority = {
   confirmedReset: true,
 }
 
-it.effect('Authorized system surfaces distinguish reads from handoffs and report native locale or web locale fallback (spec/nativeSystem/index.md, "Story: Follow the device\'s authority for system controls")', effect () => {
+it.effect(`Authorized system surfaces distinguish reads from handoffs and report native locale or web locale fallback (spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls")`, effect () => {
   const { client, resetDevice, calls } = createFakeSystemBridge()
 
   const roleCheck = try checkNativeSystemRole("dialer", { ...fullAuthority, foregroundOwner: false, confirmedReset: false }, client)

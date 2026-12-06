@@ -93,7 +93,7 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
   })
 })
 
-it.effect('A connectivity read for a different network, withheld SSID, or failed panel handoff never confirms the requested join (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+it.effect(`A connectivity read for a different network, withheld SSID, or failed panel handoff never confirms the requested join (spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link")`, effect () => {
   const otherNetworkBridge = createFakeWifiBridge({
     joinStatus: "connected",
     connectivity: { online: true, validated: true, captivePortal: false, ssid: "NeighborWifi" },

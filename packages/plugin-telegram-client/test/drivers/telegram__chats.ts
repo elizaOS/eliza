@@ -13,10 +13,24 @@ function replyForListAnswer(answer: ListAnswer): TelegramAccountReply | Error {
     }
     return { status: 503, body: { error: { code: "UNREACHABLE", message: "unreachable" } } }
   }
+  const muted = new Set(answer.muted)
+  const chatKeys = [...answer.seen, ...answer.muted.filter((chat) => !answer.seen.includes(chat))]
+  const muteUntil = Math.floor(answer.now / 1000) + 60
   return {
     status: 200,
     body: {
-      chats: [],
+      chats: chatKeys.map((chat) => ({
+        chat,
+        title: chat,
+        kind: chat.startsWith("channel:") ? "BroadcastChannel" : chat.startsWith("group:") ? "GroupChat" : "DirectMessage",
+        unread: 0,
+        mentions: 0,
+        pinned: false,
+        archived: false,
+        muteUntil: muted.has(chat) ? muteUntil : 0,
+        canPost: true,
+        readInboxMaxId: 0,
+      })),
       folders: [],
       cursor: answer.following,
       found: answer.found,

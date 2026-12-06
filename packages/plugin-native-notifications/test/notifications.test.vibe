@@ -114,7 +114,7 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
   })
 })
 
-it.effect('Mirror withholds rows when paused or locked and refuses partial output above the 100-row limit (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner\'s display is unavailable")', effect () => {
+it.effect(`Mirror withholds rows when paused or locked and refuses partial output above the 100-row limit (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable")`, effect () => {
   const paused = createFakeNotificationsBridge({ mirror: { paused: true }, rows: [makeRow(1)] })
   const pausedResult = try listMirroredNotifications({ unlocked: true, foreground: true }, paused.client)
   const lockedAction = actOnMirroredNotification({ row: makeRow(1), action: "open", context: { unlocked: false, foreground: true } }, paused.client) catch (error) =>

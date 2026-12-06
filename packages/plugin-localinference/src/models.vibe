@@ -328,8 +328,8 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     for (const file of plan.files) {
       const got = try fetchFile({ fs, path, http }, model, file, directory)
       if (got === undefined) {
-        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         try discard(model)
+        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         return
       }
       fetched.push(got)

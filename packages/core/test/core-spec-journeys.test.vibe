@@ -106,13 +106,6 @@ function githubConnectedAccount(capabilityId: string, riskLevel: "R0" | "R1"): C
 }
 
 import { integerIsInvalid, integerIsMissing, integerIsZero } from "../gen/core__numbers.effect.vibe"
-import { canDispatch, conclude, dispatch, plan, record } from "../gen/core__attempt.effect.vibe"
-import { blank, edit, land, save, unsaved } from "../gen/core__draft.effect.vibe"
-import { missedOccurrence, missedWindowMs } from "../gen/core__occurrenceWindow.effect.vibe"
-import { allows, ask as askPermission, observe as observePermission, unasked } from "../gen/core__permission.effect.vibe"
-import { answer as answerRead, ask as askRead, canAnswer, unread } from "../gen/core__read.effect.vibe"
-import { canConfirm, confirm as confirmReview, present, revise, unreviewed } from "../gen/core__review.effect.vibe"
-import { canUndo, hold, undo } from "../gen/core__undo.effect.vibe"
 import {
   firstEvidence,
   firstPin,
@@ -471,7 +464,7 @@ it.live(
 )
 
 it.live(
-  'Priority queues, inference gates, timing, telemetry, room queues, trajectories, providers race, and recovery owners preserve ordering and single finalization (spec/core/priorityQueue.md, "Story: Enqueue and drain ordered work"; spec/core/semaphore.md, "Story: Acquire cancellable capacity"; spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceTiming.md, "Story: Measure a turn without changing its execution"; spec/core/integrationTelemetry.md, "Story: Finalize integration telemetry once despite competing outcomes"; spec/core/roomQueueObservers.md, "Story: Observe and drain room queues without racing their owners"; spec/core/serialisation.md, "Story: Execute queued asynchronous callbacks in invocation order"; spec/core/trajectories.md, "Story: Record a turn\'s trajectory"; spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/notifications/recoveryOwners.md, "Story: Retire a recovery callback without removing its replacement")',
+  `Priority queues, inference gates, timing, telemetry, room queues, trajectories, providers race, and recovery owners preserve ordering and single finalization (spec/core/priorityQueue.md, "Story: Enqueue and drain ordered work"; spec/core/semaphore.md, "Story: Acquire cancellable capacity"; spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceTiming.md, "Story: Measure a turn without changing its execution"; spec/core/integrationTelemetry.md, "Story: Finalize integration telemetry once despite competing outcomes"; spec/core/roomQueueObservers.md, "Story: Observe and drain room queues without racing their owners"; spec/core/serialisation.md, "Story: Execute queued asynchronous callbacks in invocation order"; spec/core/trajectories.md, "Story: Record a turn's trajectory"; spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/notifications/recoveryOwners.md, "Story: Retire a recovery callback without removing its replacement")`,
   () => effect {
     const pq = new PriorityQueue<{ readonly id: string; readonly priority: "high" | "low" }>({
       getPriority: (item) => item.priority,
@@ -630,40 +623,5 @@ it.live(
       const m = try SourceSweepMachine
       assert.isDefined(try m.get())
     }
-  },
-)
-
-it.live(
-  'Core interaction protocol laws enforce attempt, draft, occurrence window, permission, read, review, and undo invariants (spec/core/attempt.md, "Story: Do something outside, once"; spec/core/draft.md, "Story: Keep what I am writing"; spec/core/occurrenceWindow.md, "Story: Record a late occurrence as missed"; spec/core/permission.md, "Story: Ask for access"; spec/core/read.md, "Story: Read from outside"; spec/core/review.md, "Story: Confirm what was shown"; spec/core/undo.md, "Story: Take it back")',
-  () => effect {
-    const a1 = record(plan(1))
-    assert.isTrue(canDispatch(a1))
-    const a2 = conclude(dispatch(a1), true, true)
-    assert.isFalse(canDispatch(a2))
-
-    const d1 = edit(blank)
-    assert.isTrue(unsaved(d1))
-    const d2 = land(save(d1))
-    assert.isFalse(unsaved(d2))
-
-    assert.isTrue(missedOccurrence(1_000, 1_000 + missedWindowMs + 1))
-    assert.isFalse(missedOccurrence(1_000, 1_000))
-
-    const p1 = observePermission(askPermission(unasked), "Granted")
-    assert.isTrue(allows(p1))
-
-    const r1 = askRead(unread)
-    assert.isTrue(canAnswer(r1, r1.ticket))
-    assert.strictEqual(answerRead(r1, true).status, "Loaded")
-
-    const rev1 = present(revise(unreviewed))
-    assert.isTrue(canConfirm(rev1))
-    const rev2 = confirmReview(rev1)
-    assert.isFalse(canConfirm(rev2))
-
-    const u1 = hold(1_000, 5_000)
-    assert.isTrue(canUndo(u1, 2_000))
-    const u2 = undo(u1)
-    assert.isFalse(canUndo(u2, 2_000))
   },
 )

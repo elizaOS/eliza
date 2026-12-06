@@ -96,7 +96,7 @@ function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { instal
   return { port, calls, setStatus: (next: AppBlockerStatus) => { current = next } }
 }
 
-it.effect('Android usage-overlay flow discovers installed apps, applies a timed block, reflects expiry in status, and unblocks early when allowed (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
+it.effect(`Android usage-overlay flow discovers installed apps, applies a timed block, reflects expiry in status, and unblocks early when allowed (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants")`, effect () => {
   const { port, calls } = createFakeAppBlocker(buildAppBlockerStatus())
 
   const listed = try getInstalledApps(port)
@@ -130,7 +130,7 @@ it.effect('Android usage-overlay flow discovers installed apps, applies a timed 
   })
 })
 
-it.effect('iOS Family Controls requires opaque picker tokens and refuses package names, missing grants, unavailable engines, or early unblock when disabled (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
+it.effect(`iOS Family Controls requires opaque picker tokens and refuses package names, missing grants, unavailable engines, or early unblock when disabled (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants")`, effect () => {
   const iosStatus = buildAppBlockerStatus({
     platform: "ios",
     engine: "family-controls",

@@ -1417,7 +1417,7 @@ it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry
   }
 })
 
-it.live('Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, phone control, and saved-place removal actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone\'s current offer and survives a new offer it never reached")', effect () => {
+it.live(`Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, and phone control actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
   const { link } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const act = actionRunner(plugin)

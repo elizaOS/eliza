@@ -439,15 +439,15 @@ describe("polyglot workspace discovery, scanning, test paths, and citations", ()
       "spec/ml/index.md": "# ML\n",
       "spec/standalone/index.md": "# Standalone\n",
       "crates/api/Cargo.toml": '[package]\nname = "api"\n',
-      "crates/api/src/lib.rs": '// spec/api/index.md, "Rule"\n',
+      "crates/api/src/lib.rs": `// ${"spec"}/api/index.md, "Rule"\n`,
       "crates/api/target/debug/out.rs": "ignored\n",
       "crates/api/gen/lib.rs": "generated\n",
-      "contracts/src/Vault.sol": '// spec/vault/index.md, "Rule"\n',
+      "contracts/src/Vault.sol": `// ${"spec"}/vault/index.md, "Rule"\n`,
       "contracts/gen/IVault.sol": "generated\n",
       "contracts/cache/tmp.sol": "ignored\n",
       "contracts/broadcast/tx.sol": "ignored\n",
       "packages/ml/pyproject.toml": '[project]\nname = "ml"\n',
-      "packages/ml/src/app.py": '# spec/ml/index.md, "Rule"\n',
+      "packages/ml/src/app.py": `# ${"spec"}/ml/index.md, "Rule"\n`,
       "packages/ml/__pycache__/app.py": "ignored\n",
       "packages/ml/gen/app.py": "generated\n",
       "packages/standalone/Cargo.toml": '[package]\nname = "standalone"\n',
@@ -522,21 +522,22 @@ describe("polyglot workspace discovery, scanning, test paths, and citations", ()
       expect(isTestFile(nonTestPath)).toBe(false);
     }
 
-    expect(fileCitations("crates/api/src/lib.rs", '/// spec/api/order.md, "Orders never go negative"\npub fn ok() {}')).toEqual([
-      { at: "crates/api/src/lib.rs:1", spec: "spec/api/order.md", heading: "Orders never go negative" },
+    const s = "spec";
+    expect(fileCitations("crates/api/src/lib.rs", `/// ${s}/api/order.md, "Orders never go negative"\npub fn ok() {}`)).toEqual([
+      { at: "crates/api/src/lib.rs:1", spec: `${s}/api/order.md`, heading: "Orders never go negative" },
     ]);
-    expect(fileCitations("services/ml/app.py", '# spec/ml/index.md, "Score stays bounded"\n"""spec/ml/index.md, "Story: Score" """')).toEqual([
-      { at: "services/ml/app.py:1", spec: "spec/ml/index.md", heading: "Score stays bounded" },
-      { at: "services/ml/app.py:2", spec: "spec/ml/index.md", heading: "Story: Score" },
+    expect(fileCitations("services/ml/app.py", `# ${s}/ml/index.md, "Score stays bounded"\n"""${s}/ml/index.md, "Story: Score" """`)).toEqual([
+      { at: "services/ml/app.py:1", spec: `${s}/ml/index.md`, heading: "Score stays bounded" },
+      { at: "services/ml/app.py:2", spec: `${s}/ml/index.md`, heading: "Story: Score" },
     ]);
-    expect(fileCitations("contracts/src/Vault.sol", '/* spec/vault/index.md, "Withdraw requires balance" */')).toEqual([
-      { at: "contracts/src/Vault.sol:1", spec: "spec/vault/index.md", heading: "Withdraw requires balance" },
+    expect(fileCitations("contracts/src/Vault.sol", `/* ${s}/vault/index.md, "Withdraw requires balance" */`)).toEqual([
+      { at: "contracts/src/Vault.sol:1", spec: `${s}/vault/index.md`, heading: "Withdraw requires balance" },
     ]);
-    expect(fileCitations("ios/Sources/App.swift", '// spec/ios/index.md, "Sync resumes offline"')).toEqual([
-      { at: "ios/Sources/App.swift:1", spec: "spec/ios/index.md", heading: "Sync resumes offline" },
+    expect(fileCitations("ios/Sources/App.swift", `// ${s}/ios/index.md, "Sync resumes offline"`)).toEqual([
+      { at: "ios/Sources/App.swift:1", spec: `${s}/ios/index.md`, heading: "Sync resumes offline" },
     ]);
-    expect(fileCitations("android/src/main/App.kt", '// spec/android/index.md, "Backstack stays valid"')).toEqual([
-      { at: "android/src/main/App.kt:1", spec: "spec/android/index.md", heading: "Backstack stays valid" },
+    expect(fileCitations("android/src/main/App.kt", `// ${s}/android/index.md, "Backstack stays valid"`)).toEqual([
+      { at: "android/src/main/App.kt:1", spec: `${s}/android/index.md`, heading: "Backstack stays valid" },
     ]);
   });
 });

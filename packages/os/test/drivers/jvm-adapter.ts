@@ -499,3 +499,15 @@ export async function answerDriverLines<E>(driver: LineDriver<E>, key: string, o
   }
   await driver[Symbol.asyncDispose]();
 }
+
+export interface PeerAnswer {
+  readonly peer: number | null;
+  readonly appUid: number;
+  readonly trusted: boolean;
+}
+
+export function runPeerCheck(): PeerAnswer[] {
+  const main = "ai.eliza.os.agent.PeerCheck";
+  const out = execFileSync(javaTool("java"), ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 });
+  return out.trim().split("\n").map((line) => JSON.parse(line) as PeerAnswer);
+}

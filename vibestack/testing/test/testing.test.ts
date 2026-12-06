@@ -521,14 +521,14 @@ it("built", () => expect([kit.transformed, shell.transformed, shell.state === st
         scripts: { test: `node -e "process.stdout.write('last stdout line'); process.stderr.write('✖ failing tests:\\n  boom\\n'); process.exit(1)"` },
       }));
       fs.writeFileSync(path.join(dir, "test/imports.test.ts"), [
-        '// spec/index.md, "Story: Go"',
+        `// ${"spec"}/index.md, "Story: Go"`,
         'import { it } from "vitest";',
         'import { from } from "../src/helper.ts";',
         'import { State } from "../gen/index.ts";',
         'it("uses helper", () => { void from; void State; });',
       ].join("\n"));
       fs.writeFileSync(path.join(dir, "test/unclosed.test.tsx"), [
-        '// spec/index.md, "Story: Go"',
+        `// ${"spec"}/index.md, "Story: Go"`,
         'import { it } from "vitest";',
         'export const view = <div>{it}(',
       ].join("\n"));
