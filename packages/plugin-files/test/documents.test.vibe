@@ -227,6 +227,12 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
       [false, "2026-10-10", "", 60, "DateAndTimeMissing"])
     assert.deepEqual(["Event\n2026-10-10\n18:30 ET", "Event\n2026-10-10\n18:30 UTC\nTime zone: Asia/Tokyo", "Event\n2026-03-08\n02:30\nTime zone: America/New_York"]
       .map((text) => { const found = details(text); return [found.fields.time, found.sourceZone, found.disclosures.length > 0] }), [["", null, true], ["", null, true], ["", null, true]])
+    assert.deepEqual(["Launch\nOctober 10, 2026\n6–8 PM UTC-13:00", "Launch\nOctober 10, 2026\n6–8 PM GMT-14:00", "Launch\nOctober 10, 2026\n6–8 PM UTC-12:30"]
+      .map((text) => { const found = details(text); return [found.fields.date, found.fields.time, found.sourceZone, found.disclosures.some((note) => /ambiguous/i.test(note))] }),
+      [["2026-10-10", "", null, true], ["2026-10-10", "", null, true], ["2026-10-10", "", null, true]])
+    assert.deepEqual(["Launch\nOctober 10, 2026\n6–8 PM UTC-12:00", "Launch\nOctober 10, 2026\n6–8 PM UTC+14:00"]
+      .map((text) => { const found = details(text); return [found.fields.date, found.fields.time, found.sourceZone] }),
+      [["2026-10-11", "02:00", "UTC-12:00"], ["2026-10-10", "00:00", "UTC+14:00"]])
     assert.deepEqual([details("Book fair\nOctober 10, 2026\nVenue: Library").allDay, details("Book fair\nOctober 10, 2026\nNoon").allDay], [true, false])
     assert.deepEqual(repeating.recurrence, { repeat: "weekly", evidence: "Every Tuesday" })
     assert.deepEqual([details("Club\nEvery other week\n6 PM").recurrence, details("Club\nDaily and every Tuesday\n6 PM").recurrence], [null, null])
