@@ -202,17 +202,13 @@ const handBuilt = {
   "packages/plugin-assistant/src/reminders.vibe": 1,
   "packages/plugin-assistant/src/routines.vibe": 1,
   "packages/plugin-assistant/src/todos.vibe": 1,
-  "packages/plugin-calendar/src/plugin/actions.vibe": 1,
-  "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-maps/src/plugin.vibe": 11,
+  "packages/plugin-maps/src/plugin.vibe": 6,
   "packages/plugin-mcp/src/index.vibe": 1,
   "packages/plugin-notes/src/agent.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
 const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
-  "packages/cloud-worker/src/google-read.vibe": 1,
-  "packages/cloud-worker/src/services/google/mail-read.vibe": 1,
   "packages/core/src/retrieval.vibe": 21,
 }
 const scheduled = {
@@ -450,9 +446,8 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/plugin-assistant/src/host.vibe": 3,
           "packages/plugin-assistant/src/index.vibe": 1,
           "packages/plugin-browser/src/native-browser.vibe": 1,
-          "packages/plugin-calendar/src/index.vibe": 1,
-          "packages/plugin-calendar/src/plugin/actions.vibe": 2,
-          "packages/plugin-calendar/src/plugin/service.vibe": 2,
+          "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+          "packages/plugin-calendar/src/plugin/service.vibe": 1,
           "packages/plugin-clock/src/module.vibe": 1,
           "packages/plugin-coding-tools/src/actions/file-ops.vibe": 7,
           "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 6,
@@ -463,7 +458,6 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/plugin-computeruse/src/index.vibe": 2,
           "packages/plugin-computeruse/src/providers.vibe": 1,
           "packages/plugin-computeruse/src/service.vibe": 2,
-          "packages/plugin-files/src/index.vibe": 1,
           "packages/plugin-imessage/src/index.vibe": 1,
           "packages/plugin-inbox/src/agent/cloud.vibe": 1,
           "packages/plugin-maps/src/index.vibe": 1,
