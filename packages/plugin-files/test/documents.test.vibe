@@ -212,6 +212,11 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
   try check(() => {
     assert.deepEqual(suggestScanEvent("Open studio\nOctober 10, 2026\nTime: 6:30 p.m.\nVenue: Main hall"), { title: "Open studio", date: "2026-10-10", time: "18:30", minutes: 60, location: "Main hall" })
     assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nTime: 6 PM - 8 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts at 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts: 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStart at 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts at 6 PM - 8 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
     assert.deepEqual(["Event\nOctober 10", "Event\n10/11/2026", "Event\n2026-02-30", "Event\n2026-10-10\nOctober 11"].map((text) => suggestScanEvent(text).date), ["", "", "", ""])
     assert.deepEqual(["Event\n2026-10-10\n6 PM PST", "Event\n2026-10-10\n18:30\n19:00", "Event\n2026-10-10T18:30+02:00", "Event\n2026-10-10\n13 AM"].map((text) => suggestScanEvent(text).time), ["", "", "", ""])
     assert.equal(suggestScanEvent("AC/DC tribute\nOctober 10, 2026\n6 PM\nhttps://example.com/events").time, "18:00")
