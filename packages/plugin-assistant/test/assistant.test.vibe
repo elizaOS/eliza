@@ -36,7 +36,7 @@ const heard = (id: string, text: string) => ({ id: id as UUID, entityId: "owner-
 
 it.effect('Create each reminder I asked for, once, at the planned time with the delivery the message chose, and with an alert when nobody stated one, from a plan in the shape the model is told (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"; spec/assistant/reminders.md, "A known delivery choice is kept, and only an unknown one is taken from the message"; spec/assistant/reminders.md, "An alert nobody stated is an alert")', effect () => {
   const seen = ports()
-  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}))
+  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}), check({}), check({ requested: false }))
   provide portsLayer(seen) {
     const first = try createReminder(asked("m1"))
     const again = try createReminder(asked("m1"))
@@ -50,6 +50,11 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
     const told = (args: object) => validateToolArgs(ownerRemindersAction, args)
     const stretch = try Effect.try(() => told({ op: "create", plan: { title: "Stretch", due: { kind: "in", minutes: 10 } } }))
     const stretched = reminderReply(try createReminder({ ...asked("m2"), plan: stretch.args?.plan, text: "remind me in 10 minutes to stretch" }))
+    const blankOutcome = try createReminder({ ...asked("m3"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "remind me in 20 minutes to " })
+    const blank = reminderReply(blankOutcome)
+    try equal([blank.success, blank.data?.outcome ?? null, blankOutcome.kind === "blankTitle" ? blankOutcome.intent.reminderPhase : blankOutcome.kind], [false, "REMINDER_TITLE_MISSING", "IntentCancelled"])
+    const unaskedBlank = reminderReply(try createReminder({ ...asked("m4"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "what time is it" }))
+    try equal([unaskedBlank.success, unaskedBlank.data?.outcome ?? null], [false, "OWNER_REMINDER_INTENT_MISMATCH"])
     const dues = [{ kind: "at", instant: "2026-11-22T16:00:00Z" }, { kind: "local", date: "2026-11-23", time: "09:00" }, { kind: "day", date: "2026-11-25" }, { kind: "repeat", time: "07:30" }, { kind: "repeat", time: "07:30", days: ["mon", "fri"] }, { kind: "every", minutes: 30 }]
     const refused = try Effect.try(() => dues.flatMap((due) => [
       ...told({ op: "create", plan: { title: "Stretch", body: "Neck and back", due, destination: "chat", alert: null } }).errors,
