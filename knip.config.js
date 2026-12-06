@@ -161,9 +161,6 @@ export default {
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
-      ],
-      "ignoreDependencies": [
-        "@biomejs/biome"
       ]
     },
     "packages/core-node": {
@@ -175,6 +172,7 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ],
       "ignoreDependencies": [
+        "@biomejs/biome",
         "@effect/platform-node-shared"
       ]
     },
