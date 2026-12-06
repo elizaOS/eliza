@@ -1,0 +1,23 @@
+// spec/calendar/actions.md, "A whole-day read names its first and last day, and code finds the midnights"; spec/calendar/readClock.md, "Story: See and create times in the zone I am asking about"
+import { describe, expect, it } from "@effect/vitest"
+import { startOfCivilDay } from "../src/index.vibe"
+
+describe("startOfCivilDay", () => {
+  it("refuses a day the zone never had, instead of returning the next day's midnight (spec/calendar/actions.md, \"A whole-day read names its first and last day, and code finds the midnights\")", () => {
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 30 }, "Pacific/Apia")).toBeUndefined()
+  })
+
+  it("still finds the midnight of the real days around a skipped day", () => {
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 29 }, "Pacific/Apia")).toBe(Date.parse("2011-12-29T10:00:00.000Z"))
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 31 }, "Pacific/Apia")).toBe(Date.parse("2011-12-30T10:00:00.000Z"))
+  })
+
+  it("keeps the first existing instant of a day whose midnight was skipped by a clock change", () => {
+    expect(startOfCivilDay({ year: 2026, month: 9, day: 6 }, "America/Santiago")).toBe(Date.parse("2026-09-06T04:00:00.000Z"))
+  })
+
+  it("keeps ordinary and daylight-saving midnights as before", () => {
+    expect(startOfCivilDay({ year: 2026, month: 12, day: 6 }, "Asia/Jakarta")).toBe(Date.parse("2026-12-05T17:00:00.000Z"))
+    expect(startOfCivilDay({ year: 2026, month: 3, day: 8 }, "America/New_York")).toBe(Date.parse("2026-03-08T05:00:00.000Z"))
+  })
+})
