@@ -68,7 +68,13 @@ export default {
     "packages/plugin-health/src/index.vibe": ["duplicates"],
     "packages/plugin-knowledge/src/index.vibe": ["duplicates"],
     "packages/plugin-blocker/src/index.vibe": ["duplicates"],
-    "packages/plugin-meetings/src/index.vibe": ["duplicates"]
+    "packages/plugin-meetings/src/index.vibe": ["duplicates"],
+    "packages/plugin-sqlite/src/index.vibe": ["duplicates"],
+    "packages/plugin-sql/src/index.vibe": ["duplicates"],
+    "packages/plugin-trajectory-logger/src/index.vibe": ["duplicates"],
+    "packages/plugin-relationships/src/index.vibe": ["duplicates"],
+    "packages/plugin-scheduling/src/index.vibe": ["duplicates"],
+    "packages/plugin-todos/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {
