@@ -1275,6 +1275,8 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
   })
   assert.strictEqual(created.success, true, created.text)
+  const unreadBrief: ActionResult = try tryPromise(() => onAgent(runtime, composeBrief("compose_morning", "today")))
+  const unreadPrompt = prompts[0] ?? ""
   try Effect.sync(() => Object.assign(runtime, {
     agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
     getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
@@ -1290,8 +1292,11 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
   const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
   assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
   const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
-  try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
-  const lines = prompts[0]?.split("\n") ?? []
+  try equal([
+    unreadBrief.success, unreadPrompt.includes("# Calendar\nNo events."), unreadPrompt.includes("# Calendar\nThis could not be read"),
+    created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[1]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[1]?.includes("Appointment instructions"),
+  ], [true, false, true, true, true, false, 2, true, false])
+  const lines = prompts[1]?.split("\n") ?? []
   try equal([
     lines.find((line) => line.startsWith("- Workshop")), lines.find((line) => line.startsWith("- Retreat")),
     lines.some((line) => line.startsWith("- Work Fair") || line.startsWith("- Previous handoff")),
@@ -1668,6 +1673,14 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
       const provider = try collectFacts(seen.now, zone)
       const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
       try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
+    }
+    provide Calendar = {
+      effect events() {
+        throw new CalendarUnavailable({ reason: "The agent has no calendar service" })
+      },
+    } {
+      const unread = try collectFacts(seen.now, zone)
+      try equal([unread.facts.includes("# Calendar\nThe calendar could not be read"), unread.facts.includes("No calendar events today"), unread.partial], [true, false, true])
     }
   }
 })
