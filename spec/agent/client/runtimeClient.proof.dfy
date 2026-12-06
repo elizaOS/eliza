@@ -118,7 +118,7 @@ lemma MappedStreamEnds(b: RuntimeClient, a: RuntimeClient)
 {
   Mapped(b, a);
   forall r | r in a.requests && !isWaiting(r.stage) && (exists q :: q in b.requests && q.id == r.id && isStreaming(q.stage))
-    ensures r.gen == b.gen || r.stage == typed1_agent__client__runtimeClient(Failed(Failure.AccountChanged))
+    ensures r.gen == b.gen || r.stage == Failed(Failure.AccountChanged)
   {
     var i :| 0 <= i < |a.requests| && a.requests[i] == r;
     var q :| q in b.requests && q.id == r.id && isStreaming(q.stage);
