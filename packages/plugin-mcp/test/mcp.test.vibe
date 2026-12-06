@@ -17,6 +17,13 @@ module node {
 
   const deep7 = deep(7)
   const deep4 = deep(4)
+  export const payloadWithRequiredAdditionalName = {
+    type: "object",
+    description: "Payload",
+    properties: { a: text },
+    required: ["a", "b"],
+    additionalProperties: true,
+  }
 
   const tools = [
     { name: "push_files", inputSchema: { type: "object", properties: { branch: text, files: { type: "array", items: { type: "object", properties: { path: text, content: text }, required: ["path", "content"], additionalProperties: false } } }, required: ["branch", "files"] } },
@@ -79,12 +86,13 @@ module node {
         required: ["target"],
       },
     },
+    { name: "set_payload", inputSchema: { type: "object", properties: { payload: payloadWithRequiredAdditionalName }, required: ["payload"] } },
   ]
 
   export async function startServer(signal: AbortSignal): Promise<{ connection: { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch }; called: string[]; delivered: unknown[]; stop(): Promise<void> }> {
     const called: string[] = []
     const delivered: unknown[] = []
-    const ajv = new Ajv({ strict: true })
+    const ajv = new Ajv({ strict: true, strictRequired: false })
     const http = createServer((request, response) => {
       const server = new Server({ name: "nested-shape-server", version: "1.0.0" }, { capabilities: { tools: {} } })
       server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
@@ -106,7 +114,7 @@ module node {
     return { connection: { kind: "http", url: new URL(`http://127.0.0.1:${address.port}/mcp`), fetch }, called, delivered, stop: () => new Promise<void>((resolve) => http.close(() => resolve())) }
   }
 }
-import { deep, deepArray, startServer } from node
+import { deep, deepArray, payloadWithRequiredAdditionalName, startServer } from node
 
 const server = { serverId: "peer", serverEpoch: 1, transport: "HttpTransport" as const, enabled: true }
 const nested = (levels: number, leaf: unknown): unknown => levels === 0 ? leaf : { next: nested(levels - 1, leaf) }
@@ -145,6 +153,8 @@ const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string | n
   ["resolve_target", { target: { slug: "core" } }, null, true],
   ["resolve_target", { target: {} }, "Argument 'target' did not satisfy any anyOf branch", false],
   ["resolve_target", { target: { issue: "42" } }, "Argument 'target' did not satisfy any anyOf branch", false],
+  ["set_payload", { payload: { a: "present", b: true } }, null, true],
+  ["set_payload", { payload: { a: "present" } }, null, false],
 ]
 
 it.live("An MCP tool's nested argument shapes and omitted schema constraints reach the planner and the server (spec/mcp/index.md, \"A tool's parameters keep the nested shape of its input schema down to a fixed depth\"; spec/mcp/index.md, \"Provider schema projections retain the meaning of omitted constraints in the prompt\")", () => scoped(effect {
@@ -180,6 +190,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const createPage = try planned("create_page")
   const queryItems = try planned("query_items")
   const resolveTarget = try planned("resolve_target")
+  const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
   const shapes = {
     pushFiles,
@@ -200,9 +211,10 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     queryTagsAnyOf: queryItems?.properties.tags?.anyOf,
     queryFlexArrayLevels: arrayLevels(queryItems?.properties.flex),
     resolveTargetAnyOf: resolveTarget?.properties.target?.anyOf,
+    payload: setPayload?.properties.payload,
   }
   try Effect.try(() => {
-    assert.deepStrictEqual(actions.map((entry) => entry.name), ["MCP_PEER_PUSH_FILES", "MCP_PEER_CREATE_PAGE", "MCP_PEER_SUM_IDS", "MCP_PEER_ECHO_VALUE", "MCP_PEER_SET_LABELS", "MCP_PEER_SET_FLAGS", "MCP_PEER_NEST", "MCP_PEER_QUERY_ITEMS", "MCP_PEER_RESOLVE_TARGET"])
+    assert.deepStrictEqual(actions.map((entry) => entry.name), ["MCP_PEER_PUSH_FILES", "MCP_PEER_CREATE_PAGE", "MCP_PEER_SUM_IDS", "MCP_PEER_ECHO_VALUE", "MCP_PEER_SET_LABELS", "MCP_PEER_SET_FLAGS", "MCP_PEER_NEST", "MCP_PEER_QUERY_ITEMS", "MCP_PEER_RESOLVE_TARGET", "MCP_PEER_SET_PAYLOAD"])
     assert.deepStrictEqual(shapes, {
       pushFiles: {
         type: "object",
@@ -240,6 +252,13 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
         { type: "object", properties: { issue: { type: "integer" } }, required: ["issue"], additionalProperties: false },
         { type: "object", properties: { slug: { type: "string" } }, required: ["slug"], additionalProperties: false },
       ],
+      payload: {
+        type: "object",
+        properties: { a: { type: "string" } },
+        required: ["a"],
+        additionalProperties: true,
+        description: `Payload JSON schema: ${JSON.stringify(payloadWithRequiredAdditionalName)}`,
+      },
     })
     assert.deepStrictEqual(outcomes, cases.map(([tool, , refused, delivered]) => ({ tool, refused, called: delivered, delivered })))
     assert.deepStrictEqual(fixture.delivered, cases.filter(([, , , delivered]) => delivered).map(([tool, args]) => ({ [tool]: args })))

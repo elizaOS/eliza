@@ -39,6 +39,21 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
   for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
     if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
   }
+  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(${monthNames})\\.?(?![’']s\\b)(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+    if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
+  }
+  for (const slash of summary.matchAll(/\b(\d{4})\/(\d{1,2})\/(\d{1,2})\b/gu)) {
+    if (Number(slash[1]) !== year || Number(slash[2]) !== month || Number(slash[3]) !== day) return "WrongDaySummary"
+  }
+  for (const slash of summary.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)) {
+    const first = Number(slash[1])
+    const second = Number(slash[2])
+    const monthFirst = first >= 1 && first <= 12 && second >= 1 && second <= 31
+    const dayFirst = second >= 1 && second <= 12 && first >= 1 && first <= 31
+    if (monthFirst && dayFirst && first !== second) return "WrongDaySummary"
+    const namesReportDay = Number(slash[3]) === year && ((monthFirst && first === month && second === day) || (dayFirst && first === day && second === month))
+    if (!namesReportDay) return "WrongDaySummary"
+  }
   return year === undefined ? "WrongDaySummary" : "ValidSummary"
 }
 

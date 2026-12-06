@@ -1,6 +1,7 @@
 // spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
 import { assert, describe, it } from "@effect/vitest"
-import { xDmRefusal } from "../src/index.vibe"
+import { AgentRuntime } from "@elizaos/core"
+import { readXAccountConfig, xDmRefusal } from "../src/index.vibe"
 
 module node {
   import { ApiResponseError, type TwitterApiErrorData } from "twitter-api-v2"
@@ -25,7 +26,8 @@ describe("Send one X direct message without replaying text the provider may have
       xDmRefusal(refusal(403, { errors: [{ code: 150, message: "You cannot send messages to users who are not following you." }] })),
       xDmRefusal(refusal(400, { title: "Invalid Request", detail: "One or more parameters to your request was invalid." })),
       xDmRefusal(refusal(404)),
-    ], ["XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal"])
+      xDmRefusal(refusal(403, { errors: [null, 17, "usage-capped", { code: 349, message: "You cannot send messages to this user." }] } as unknown as Parameters<typeof refusal>[1])),
+    ], ["XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal"])
   })
 
   it("A refusal of the app or account reopens the reply for the operator to fix (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
@@ -38,10 +40,35 @@ describe("Send one X direct message without replaying text the provider may have
       xDmRefusal(refusal(403, { title: "Client Forbidden", detail: "You must use keys and tokens from a developer App attached to a Project.", type: "https://api.twitter.com/2/problems/client-forbidden" })),
       xDmRefusal(refusal(403, { errors: [{ code: 349, message: "usage-capped" }] })),
       xDmRefusal(refusal(403, "<html>Forbidden</html>" as unknown as Parameters<typeof refusal>[1])),
-    ], ["XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal"])
+      xDmRefusal(refusal(403, { errors: [null, false, { type: "usage-capped" }] } as unknown as Parameters<typeof refusal>[1])),
+    ], ["XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal"])
   })
 
   it("A failure without a provider answer keeps the no-replay barrier (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
     assert.deepStrictEqual([xDmRefusal(new Error("socket hang up")), xDmRefusal(refusal(500)), xDmRefusal(undefined)], ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"])
+  })
+
+  it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "X policy test",
+      bio: [],
+      secrets: { TWITTER_ACCESS_TOKEN: " tok\n", TWITTER_API_KEY: " key ", TWITTER_API_SECRET_KEY: "\tsecret ", TWITTER_ACCESS_TOKEN_SECRET: " tsec\n" },
+      settings: { TWITTER_DM_POLICY: " DISABLED ", TWITTER_DRY_RUN: "true", TWITTER_ENABLE_POST: " true ", TWITTER_ENABLE_REPLIES: " FALSE ", TWITTER_ENABLE_DMS: "false", TWITTER_ENABLE_ACTIONS: " TRUE " },
+    } }))
+    const config = readXAccountConfig(runtime)
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual(
+      { dmMode: config.dmMode, policy: config.policy },
+      {
+        dmMode: "XDmDisabled",
+        policy: {
+          dryRun: true,
+          postsEnabled: true,
+          repliesEnabled: false,
+          directEnabled: false,
+          timelineActionsEnabled: true,
+        },
+      },
+    )
   })
 })

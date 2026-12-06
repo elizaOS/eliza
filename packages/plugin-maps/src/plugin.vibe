@@ -86,8 +86,14 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
   } }
 }
 
-function travelModeOf(value: unknown): TravelMode | undefined {
-  return Schema.is(TravelMode)(value) ? value : undefined
+function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
+  if (value === undefined) return undefined
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
+  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+}
+
+function refuseTravelMode(): ActionResult {
+  return reply(false, "Maps can use driving, walking, cycling, or transit. Which travel mode do you want?", { code: "unsupported" })
 }
 
 function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
@@ -401,6 +407,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const originQuery = text(params.origin)
   const destinationQuery = text(params.destination)
   const named = travelModeOf(params.travelMode)
+  if (named === "invalid") return refuseTravelMode()
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
@@ -427,7 +434,8 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
     return destination.result
   }
   const planned = try service.routes(origin.place.coordinate, destination.place.coordinate, travelMode, offer.alternatives)
-  const choice = typeof params.routeIndex === "number" && Number.isInteger(params.routeIndex) ? params.routeIndex : 1
+  const choice = params.routeIndex === undefined ? 1 : params.routeIndex
+  if (typeof choice !== "number" || !Number.isInteger(choice) || choice < 1 || choice > planned.routes.length) return reply(false, `Route ${typeof choice === "number" ? choice : JSON.stringify(choice)} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
   const chosen = planned.routes[choice - 1] ?? planned.routes[0]
   if (chosen === undefined) return reply(false, "No route is available between these places.", { code: "unsupported" })
   const alternatives: MapsCardRouteOption[] = planned.routes.map((option, index) => ({ distanceMeters: option.distanceMeters, durationSeconds: option.durationSeconds, recommended: index === 0 }))
@@ -498,7 +506,9 @@ effect function startNavigation(service: MapsService, navigation: MapsDeviceNavi
 
 effect function planStart(service: MapsService, navigation: MapsDeviceNavigation | undefined, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
   const query = text(params.destination) ?? text(params.query)
-  const travelMode = travelModeOf(params.travelMode) ?? "drive"
+  const named = travelModeOf(params.travelMode)
+  if (named === "invalid") return refuseTravelMode()
+  const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, startKeys, query)
   const nearMe = given === undefined && params.useCurrentLocation === true
   const near = nearMe ? try nearHere(message) : undefined
@@ -655,6 +665,7 @@ const ownerOnly = { minRole: "OWNER" as const }
 const modeParameter = {
   name: "travelMode", required: false,
   description: "Default drive; transit only if in MAPS_COVERAGE.",
+  caseInsensitiveEnum: true,
   schema: { type: "string" as const, enum: [...travelModes] },
 }
 
@@ -715,7 +726,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
         : kept !== undefined ? continuedRoute(kept, asked) : asked
       const prepared = operation === undefined ? { kind: "ready" as const, params: offered } : preparePlaces(operation, offered)
       if (prepared.kind === "refused") return Promise.resolve(prepared.result)
-      const { params } = prepared
+      const params = operation === "place" && chosen === undefined ? withoutId(prepared.params, "placeId") : prepared.params
       const ask: Ask = (field, choices, asked = params) => {
         if (operation !== undefined) openChoice(runtime, message, { operation, field, options: choices, params: asked, askedAt: Date.now() })
       }

@@ -41,7 +41,7 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
     const page = client.chats({ filter: filters[effect.tab], folderId: effect.folderId, query: effect.query, cursor: effect.cursor, limit }) catch (failure) => ({ failed: failureOf(failure) })
     const answer: ListAnswer = "failed" in page
       ? { tag: "ListErr", failure: page.failed }
-      : { tag: "ListOk", found: page.found, following: page.cursor, unread: page.unread, mentions: page.mentions, now: page.now }
+      : { tag: "ListOk", found: page.found, following: page.cursor, unread: page.unread, mentions: page.mentions, now: page.now, seen: page.chats.map((chat) => chat.chat), muted: page.chats.filter((chat) => chat.muteUntil > Math.floor(page.now / 1000)).map((chat) => chat.chat) }
     if (!("failed" in page)) fileReceipt("telegram__chats", effect.tag, moved)
     const taken = machine.send({ type: "listed", ticket: effect.ticket, answer }) catch () => undefined
     if (taken === undefined) return

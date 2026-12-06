@@ -1,5 +1,5 @@
 // spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"
-import type { NotificationInput } from "@elizaos/core"
+import { truncateWellFormed, type NotificationInput } from "@elizaos/core"
 import { slackConversationDeepLink, type SlackActivityPage, type SlackActivityView } from "@elizaos/plugin-slack-client"
 import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, type SlackNoticeKind } from "../../gen/slack__activity.effect.vibe"
 import { decodeSlackText } from "../text.vibe"
@@ -39,7 +39,7 @@ function slackConversationNotices(accountId: string, channel: string): string {
 const noticeLength = 200
 
 export function slackNoticeBody(text: string): string {
-  return text.slice(0, noticeLength)
+  return truncateWellFormed(text, noticeLength)
 }
 
 effect function slackNamed(workspaces: SlackWorkspaces, accountId: string, text: string): string!! {

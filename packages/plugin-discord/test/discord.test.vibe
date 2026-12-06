@@ -1,6 +1,7 @@
 // spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
 import { assert, describe, it } from "@effect/vitest"
-import { postDiscordPart } from "../src/index.vibe"
+import { AgentRuntime } from "@elizaos/core"
+import { postDiscordPart, readDiscordConnection } from "../src/index.vibe"
 
 module node {
   import { createServer } from "node:http"
@@ -65,4 +66,26 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       try Effect.try(() => assert.deepStrictEqual({ creates: api.creates, kept: api.kept.length, id, nonceLength: typeof only?.nonce === "string" ? only.nonce.length : 0 }, { creates: 2, kept: 1, id: "1000", nonceLength: 24 }))
     }, 20_000)
   }
+
+  it.effect('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "Discord policy test",
+      bio: [],
+      secrets: { DISCORD_API_TOKEN: "  bot-test-token\n" },
+    } }))
+    const defaults = readDiscordConnection(runtime)
+    runtime.setSetting("DISCORD_DM_POLICY", "  DISABLED ")
+    runtime.setSetting("DISCORD_GROUP_POLICY", " OPEN\t")
+    runtime.setSetting("DISCORD_REQUIRE_MENTION", "false")
+    const config = readDiscordConnection(runtime)
+    assert.ok(defaults !== undefined)
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual([
+      [defaults.dmMode, defaults.groupMode, defaults.requireMention],
+      [config.dmMode, config.groupMode, config.requireMention],
+    ], [
+      ["DiscordDmPairing", "DiscordGroupAllowlist", true],
+      ["DiscordDmDisabled", "DiscordGroupOpen", false],
+    ])
+  })
 })
