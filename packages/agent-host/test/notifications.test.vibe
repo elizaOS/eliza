@@ -334,6 +334,9 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "otp-3", packageName: "com.example.sms", title: "Messages", text: "849201" }, expected: "otp_code" },
     { payload: { id: "otp-4", packageName: "com.example.sms", title: "Messages", text: "482-910" }, expected: "otp_code" },
     { payload: { id: "otp-5", packageName: "com.example.sms", title: "Auth", text: "G-482910" }, expected: "otp_code" },
+    { payload: { id: "otp-alpha-1", packageName: "com.example.sms", title: "Messages", text: "Your code is A1B2C3" }, expected: "otp_code" },
+    { payload: { id: "otp-alpha-2", packageName: "com.example.sms", title: "Messages", text: "Use code X7K9P2 to sign in" }, expected: "otp_code" },
+    { payload: { id: "otp-alpha-3", packageName: "com.example.sms", title: "Auth", text: "Sign-in code: 9K4-P2M" }, expected: "otp_code" },
     { payload: { id: "otp-zw-space", packageName: "com.example.sms", title: "Msg", text: "Your\u200bcode\u200bis\u200b123456" }, expected: "otp_code" },
     { payload: { id: "otp-zw-split", packageName: "com.example.sms", title: "Msg", text: "Your co\u200bde is 12\u200b3456" }, expected: "otp_code" },
     { payload: { id: "cred-1", packageName: "com.x8bit.bitwarden", title: "Vault", text: "Sync complete" }, expected: "credential" },
@@ -379,11 +382,19 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     title: "Delivery",
     text: "Your package #849201 arrived at the front door.",
   })
+  const benignWindow = try summarizeNotice(agent, {
+    id: "clear-3",
+    packageName: "com.example.dining",
+    title: "Table ready",
+    text: "Your confirmation expires in 15min.",
+  })
   try Effect.try(() => {
     assert.strictEqual((benignFlight.body as NotificationSummaryResult).redacted, false)
     assert.strictEqual((benignFlight.body as NotificationSummaryResult).sensitivity, "clear")
     assert.strictEqual((benignParcel.body as NotificationSummaryResult).redacted, false)
     assert.strictEqual((benignParcel.body as NotificationSummaryResult).sensitivity, "clear")
+    assert.strictEqual((benignWindow.body as NotificationSummaryResult).redacted, false)
+    assert.strictEqual((benignWindow.body as NotificationSummaryResult).sensitivity, "clear")
   })
 }, 120_000)
 
