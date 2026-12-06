@@ -1,0 +1,94 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { rateLimitedResponse } from node
+
+module node {
+  export function rateLimitedResponse(headers: Record<string, string>): Response {
+    return new Response('{"type":"error","error":{"type":"rate_limit_error","message":"rate limited"}}', { status: 429, headers })
+  }
+}
+
+effect function failureOf(headers: Record<string, string>) {
+  const response = try Effect.try(() => rateLimitedResponse(headers))
+  return try parseAnthropicHttpError(response, "https://api.anthropic.com/v1/messages")
+}
+
+it.effect("parseAnthropicHttpError rejects overflowing Retry-After delay-seconds instead of producing unsafe integers", effect () => {
+  for (const header of ["999999999999999999999999", "9007199254741"]) {
+    const err = try failureOf({ "retry-after": header })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for overflowing Retry-After: ${header}`)
+  }
+})
+
+it.effect("parseAnthropicHttpError rejects malformed Retry-After values while preserving valid RFC 9110 values", effect () => {
+  for (const invalid of [
+    "",
+    " ",
+    "0x10",
+    "1e3",
+    "1.5",
+    "-5",
+    "retry 10",
+    "foo 2026",
+    "Wed, 30 Feb 2026 12:00:00 GMT",
+    "Sun, 29 Feb 2026 12:00:00 GMT",
+    "Mon, 29 Feb 2100 12:00:00 GMT",
+    "Thu, 31 Apr 2026 12:00:00 GMT",
+    "Wed, 21 Oct 2026 24:00:00 GMT",
+    "Wed, 21 Oct 2026 12:60:00 GMT",
+    "Wed, 21 Oct 2026 12:00:60 GMT",
+  ]) {
+    const err = try failureOf({ "retry-after": invalid })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid Retry-After: ${JSON.stringify(invalid)}`)
+  }
+
+  const delayErr = try failureOf({ "retry-after": "120" })
+  assert.strictEqual(delayErr.retryAfterMs, 120_000)
+
+  const pastErr = try failureOf({ "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" })
+  assert.strictEqual(pastErr.retryAfterMs, 0)
+
+  const before = Date.now()
+  const futureErr = try failureOf({ "retry-after": "Wed, 21 Oct 2099 07:28:00 GMT" })
+  const expected = Date.parse("2099-10-21T07:28:00Z") - before
+  assert.isTrue(futureErr.retryAfterMs !== undefined && futureErr.retryAfterMs <= expected && futureErr.retryAfterMs > expected - 60_000, `expected retryAfterMs near ${expected}, got ${futureErr.retryAfterMs}`)
+})
+
+it.effect("parseAnthropicHttpError accepts nonnegative decimal retry-after-ms values", effect () => {
+  for (const [header, delay] of [["2500", 2500], ["1.5", 1.5], [".5", 0.5], ["1.", 1], ["+1.5", 1.5]] as const) {
+    const err = try failureOf({ "retry-after-ms": header })
+    assert.strictEqual(err.retryAfterMs, delay, `expected decimal retryAfterMs for ${header}`)
+  }
+
+  for (const invalid of ["", " ", "0x10", "1e3", "1..5", "-1.5", "9007199254740991.1", "999999999999999999999999"]) {
+    const err = try failureOf({ "retry-after-ms": invalid })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid retry-after-ms: ${invalid}`)
+  }
+})
+
+it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9110 50-year rule and accepts leap seconds", effect () => {
+  const before = Date.now()
+
+  const oct76 = try failureOf({ "retry-after": "Wednesday, 21-Oct-76 07:28:00 GMT" })
+  const expected76 = Date.UTC(2076, 9, 21, 7, 28, 0) - before
+  assert.isTrue(oct76.retryAfterMs !== undefined && oct76.retryAfterMs <= expected76 && oct76.retryAfterMs > expected76 - 60_000, `expected retryAfterMs near ${expected76}, got ${oct76.retryAfterMs}`)
+
+  const oct70 = try failureOf({ "retry-after": "Tuesday, 21-Oct-70 07:28:00 GMT" })
+  const expected70 = Date.UTC(2070, 9, 21, 7, 28, 0) - before
+  assert.isTrue(oct70.retryAfterMs !== undefined && oct70.retryAfterMs <= expected70 && oct70.retryAfterMs > expected70 - 60_000, `expected retryAfterMs near ${expected70}, got ${oct70.retryAfterMs}`)
+
+  const nov94 = try failureOf({ "retry-after": "Sunday, 06-Nov-94 08:49:37 GMT" })
+  assert.strictEqual(nov94.retryAfterMs, 0)
+
+  const asctime = try failureOf({ "retry-after": "Fri Nov  6 08:49:37 2099" })
+  const expectedAsctime = Date.parse("2099-11-06T08:49:37Z") - before
+  assert.isTrue(asctime.retryAfterMs !== undefined && asctime.retryAfterMs <= expectedAsctime && asctime.retryAfterMs > expectedAsctime - 60_000, `expected retryAfterMs near ${expectedAsctime}, got ${asctime.retryAfterMs}`)
+
+  const leap = try failureOf({ "retry-after": "Thu, 31 Dec 2099 23:59:60 GMT" })
+  const expectedLeap = Date.UTC(2100, 0, 1) - before
+  assert.isTrue(leap.retryAfterMs !== undefined && leap.retryAfterMs <= expectedLeap && leap.retryAfterMs > expectedLeap - 60_000, `expected retryAfterMs near ${expectedLeap}, got ${leap.retryAfterMs}`)
+
+  const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
+  assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})

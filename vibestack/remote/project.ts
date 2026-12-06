@@ -173,7 +173,9 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
   const watch = override.watch ?? (script !== null && WATCHED.test(script));
   const env = (merged.env ?? []).map((entry) => ENV_ENTRY.exec(entry)!);
-  const largestGb = Math.max(merged.memoryGb ?? DEFAULTS.memoryGb, ...layers.flatMap((layer) => Object.values(layer.commands ?? {}).flatMap((command) => (command.local ? [] : [command.memoryGb ?? 0]))));
+  const commandNames = new Set(layers.flatMap((layer) => Object.keys(layer.commands ?? {})));
+  const mergedCommands: CommandOverride[] = [...commandNames].map((name) => Object.assign({}, ...layers.map((layer) => ({ ...layer.commands?.["*"], ...layer.commands?.[name] }))));
+  const largestGb = Math.max(merged.memoryGb ?? DEFAULTS.memoryGb, ...mergedCommands.flatMap((command) => (command.local ? [] : [command.memoryGb ?? 0])));
   return {
     memoryBytes,
     setupMemoryBytes: Math.max(memoryBytes, Math.round(largestGb * GB)),
@@ -226,6 +228,18 @@ export function boxRequirements(layers: readonly RemoteProject[]): { memoryBytes
   };
 }
 
+/** The share of a box's memory its runs may use together: the rest is the system's, and what a run's own limit grows into. */
+export const BOX_SHARE = 0.9;
+
+/**
+ * Pure. The memory limit a run starts with: what the box can spare it, its ceiling less what the other runs reserved,
+ * and never less than the limit its command asked for (capped at the ceiling). A run alone on a box grows into all of
+ * it, on a bigger box into more; the reservation, not the limit, is what keeps runs from crowding each other.
+ */
+export function spareLimit(asked: number, ceiling: number, othersReserved: number): number {
+  return Math.max(Math.min(asked, ceiling), ceiling - othersReserved);
+}
+
 export const SHIMMED = ["pnpm", "npx", "pnpx", "vsr"] as const;
 export type Tool = (typeof SHIMMED)[number];
 
@@ -245,8 +259,8 @@ const PNPM_LOCAL = new Set(["-v", "--version", "help", "-h", "--help", "config",
 /** pnpm options that take a value, so the subcommand is found after them. */
 const PNPM_VALUE_FLAGS = new Set(["-C", "--dir", "--filter", "-F", "--workspace-dir", "--reporter", "--loglevel", "--filter-prod", "--test-pattern", "--changed-files-ignore-pattern"]);
 
-/** vibestack commands about this machine: its remote runs, its worktrees and what fills its disk. */
-const LOCAL_COMMANDS = new Set(["remote", "worktrees", "clean"]);
+/** vibestack commands about this machine: its remote runs, its worktrees, local devices and what fills its disk. */
+const LOCAL_COMMANDS = new Set(["remote", "worktrees", "clean", "device"]);
 /** Project scripts about this machine, with their subcommand: `cli device` serves the app to phones on its network. */
 const LOCAL_SCRIPTS = new Set(["cli device"]);
 

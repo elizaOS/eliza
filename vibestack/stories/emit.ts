@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { writeWhole } from "../run.ts";
-import { type Found, type Lookup, type Prop, analyze, beside, compare, isComponentSource, modelFile, modelTag, packageOf, programs, sources } from "./analyze.ts";
+import { type Found, type Lookup, type Prop, analyze, beside, compare, isComponentSource, modelFile, modelTags, packageOf, programs, sources } from "./analyze.ts";
 import { type Plan, type Story, plan } from "./variants.ts";
 
 export type { Prop, Story };
 
 /** Part of every hash: raise it when the same inputs would be written differently. */
-const VERSION = 13;
+const VERSION = 14;
 
 export interface Component {
   id: string;
@@ -298,9 +298,8 @@ export function listener(
 }
 
 function story(c: Found, p: Plan, from: (file: string) => string): string {
-  const uses = (code: string) => p.base.includes(code) || p.stories.some((s) => s.args.includes(code));
   const refuses = p.stories.some((s) => s.refuses);
-  const test = [...(refuses ? ["expect"] : []), ...(uses(": fn()") ? ["fn"] : []), ...(refuses ? ["isMockFunction", "userEvent"] : [])];
+  const test = [...(refuses ? ["expect"] : []), ...(p.usesFn ? ["fn"] : []), ...(refuses ? ["isMockFunction", "userEvent"] : [])];
   const play = (s: Plan["stories"][number]) => {
     const given = s.play && `given.play[${JSON.stringify(s.play)}]`;
     return s.refuses ? (given ? `async (context) => { await ${given}(context); await refuses(context); }` : "refuses") : given;
@@ -442,10 +441,11 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
       const absolute = join(root, file);
       observe?.(absolute);
       const content = read(absolute);
-      if (file === component) {
-        const spec = content && modelTag(content);
-        const model = spec && modelFile(absolute, spec, observe);
-        if (model) sum.update(`model\0${rel(model)}\0`);
+      if (file === component && content) {
+        for (const spec of modelTags(content)) {
+          const model = modelFile(absolute, spec, observe);
+          if (model) sum.update(`model\0${spec}\0${rel(model)}\0`);
+        }
       }
       sum.update(`${file}\0${content === undefined ? "-" : "+" + content}\0`);
     }

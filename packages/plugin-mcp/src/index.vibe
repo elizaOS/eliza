@@ -59,7 +59,7 @@ export effect function callMcpTool(server: McpServer, toolName: string, argument
     const tool = matches[0]
     if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
     const validate = try Effect.try({
-      try: () => new Ajv({ strict: true, allErrors: false }).compile(tool.inputSchema),
+      try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false }).compile(tool.inputSchema),
       catch: () => new McpRefused({ serverId: server.serverId, reason: "unsupported tool input schema" }),
     })
     provide machine() {
@@ -182,6 +182,7 @@ function omitsConstraints(node: unknown, depth: number): boolean {
   if (shape.anyValue) return Object.keys(node).some((keyword) => keyword !== "description" && keyword !== "title")
   return Object.entries(node).some(([keyword, value]) =>
     !WIRE_KEYWORDS.has(keyword) ||
+    (keyword === "required" && Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) ||
     (keyword === "properties" && isSchemaNode(value) && Object.values(value).some((child) => omitsConstraints(child, depth + 1))) ||
     (keyword === "items" && omitsConstraints(value, depth + 1)) ||
     (keyword === "additionalProperties" && isSchemaNode(value) && omitsConstraints(value, depth + 1)))

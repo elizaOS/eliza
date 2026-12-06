@@ -787,6 +787,54 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     ))
   }))
 
+  it.live(`End a renewed key's lease when its predecessor signs out, and file nothing once it already ended (spec/cloud/nativeClients/deviceKeys.md, "Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor")`, () => scoped(effect {
+    const cloud = try testCloud()
+    try seeded(cloud)
+    const owner = try signedIn(cloud, "legacy-renewed-receipt@example.com")
+    const leaving = try device(cloud, owner.accessToken, "Signing out")
+    const descendant = try device(cloud, owner.accessToken, "Renewed key")
+    const leavingAgain = try device(cloud, owner.accessToken, "Signing out again")
+    const endedFirst = try device(cloud, owner.accessToken, "Already ended key")
+
+    const legacy = effect (credentialId: string, from: string | null) => {
+      try sql(cloud, "DELETE FROM sessions s USING device_grants d WHERE s.grant_key = d.key AND d.credential_id = $1", [credentialId])
+      try sql(cloud, `
+        UPDATE device_grants SET sign_in_at = issued_at,
+          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
+          state = CASE WHEN $2::text IS NULL THEN state ELSE jsonb_set(state, '{origin}',
+            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2))) END
+        WHERE credential_id = $1
+      `, [credentialId, from])
+    }
+    const legacyKeepingLease = effect (credentialId: string, from: string) => {
+      try sql(cloud, `
+        UPDATE device_grants SET sign_in_at = issued_at,
+          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
+          state = jsonb_set(state, '{origin}',
+            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2)))
+        WHERE credential_id = $1
+      `, [credentialId, from])
+    }
+    try legacy(leaving.credential.credentialId, null)
+    try legacyKeepingLease(descendant.credential.credentialId, leaving.credential.credentialId)
+    try legacy(leavingAgain.credential.credentialId, null)
+    try legacy(endedFirst.credential.credentialId, leavingAgain.credential.credentialId)
+
+    const rotate = (refresh: string) => cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(refresh) })
+    const descendantLease = (descendant.minted.body as { readonly lease: { readonly refresh: string } }).lease.refresh
+    const liveBefore = try rotate(descendantLease)
+    const signOut = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(leaving.credential.secret) })
+    const leaseAfter = try rotate(descendantLease)
+    const leaseRow = (try sql(cloud, "SELECT live, state->>'phase' AS phase FROM sessions WHERE kind = 'device_lease' AND grant_key = (SELECT key FROM device_grants WHERE credential_id = $1)", [descendant.credential.credentialId]))[0]
+    const endedKey = try cloud.call("/api/v1/user", { headers: bearer(descendant.credential.secret) })
+    const endedFirstSignOut = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(endedFirst.credential.secret) })
+    const signOutAgain = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(leavingAgain.credential.secret) })
+    try check(() => assert.deepStrictEqual(
+      [liveBefore.status, signOut.status, leaseAfter.status, ...refusal(leaseAfter.body), leaseRow?.live, leaseRow?.phase, endedKey.status, ...refusal(endedKey.body), endedFirstSignOut.status, signOutAgain.status],
+      [200, 204, 401, "authentication_required", "credential_revoked", false, "Revoked", 401, "authentication_required", "credential_revoked", 204, 204]
+    ))
+  }))
+
   it.live("Keep a tablet signed in: the key's sign-in offers a lease, a lost reply answers it again, rotation is two-phase, mail admits only the lease, a renewed key replaces the old one, and a spent lease ends only its device (spec/cloud/identity/sessions.md, \"Story: Keep a tablet signed in to mail and calendar\"; spec/cloud/nativeClients/deviceKeys.md, \"Story: Keep a tablet's key without signing in again\")", () => scoped(effect {
     const clock = try sync(() => manualClock())
     try sync(() => clock.set(1_000_000))

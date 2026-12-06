@@ -151,8 +151,15 @@ export async function runModel<O extends Oracle<any, any>, Ctx>(
 
       for (const [index, step] of modelPath.steps.entries()) {
         totalSteps++;
-        const { by, ...raw } = step.event as Sent<E> & Record<string, unknown>;
-        const event = raw as E;
+        let event: E;
+        let by: unknown;
+        if (oracle.parseSender) {
+          const { by: sender, ...raw } = step.event as Sent<E> & Record<string, unknown>;
+          event = raw as E;
+          by = sender;
+        } else {
+          event = step.event as E;
+        }
         const meta: ModelStepMeta<S, By> = {
           path: modelPath.description,
           index: index + 1,

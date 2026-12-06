@@ -766,11 +766,15 @@ a Messages draft (which never sends), opening the Phone keypad (which never
 dials), opening Contacts' new-contact form, Calendar's new-event form or the
 edit form of the event the owner named on the phone's calendar, filled
 in (which saves only on the owner's own Save), reading the events of the days
-the owner asked about from the phone's calendar, reading the latest SMS sender, reading the owner's recent Messages
+the owner asked about, or the next event, from the phone's calendar, reading the latest SMS sender, reading the owner's recent Messages
 conversations and reading the phone's recent calls may skip the separate review, and
 only when the host bound the proposal to the owner's own current message with
 no workflow or agenda binding; which of these a family binds to that message is the
-family's ([telephony](./telephony.md)). Every other operation is reviewed on
+family's ([telephony](./telephony.md)). The next event is one event of the
+coming thirty days, told by its title and times alone: a read of those
+days, which skips its review, already tells the agent it with every other
+event of them, so its review would guard nothing the owner's own question
+has not already let through. Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
 [execution](./execution.md)'s rule, how many one message may run is
@@ -783,7 +787,7 @@ pure def directEligible(t: OperationType): bool =
   or t == CreateNote or t == OpenView or t == BrowserNavigate or t == CameraCapturePhoto or t == PhotoLibrarySelect or t == SmsReplySelected
   or t == BrowserSearch or t == BrowserTabNew or t == BrowserTabSwitch or t == BrowserTabsShow or t == BrowserFind or t == BrowserHistory
   or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender or t == CalendarCreateLocal
-  or t == CalendarEditLocal or t == CalendarReadDay
+  or t == CalendarEditLocal or t == CalendarReadDay or t == CalendarReadNext
   or t == MessagesReadRecent or t == CallsReadRecent
   or t == ScreenPress or t == ScreenFill
   or t == SystemVolume or t == SystemAppearance or t == SystemTextSize

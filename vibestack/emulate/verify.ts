@@ -14,7 +14,7 @@ import {
   SecretLeakError,
   type SecretMatch,
 } from "../redact.ts";
-import { saveJsonAtomic } from "./server.ts";
+import { saveJsonAtomic, tryParseJsonHeuristic } from "./server.ts";
 
 // ---------------------------------------------------------------------------
 // 1. Strict secret redaction & refusal (re-exported from canonical ../redact.ts)
@@ -478,6 +478,9 @@ export interface CaptureExchangeOptions {
   readonly body?: unknown;
   readonly extractOptions?: ExtractShapeOptions;
   readonly fetchImpl?: typeof fetch;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly maxBodyBytes?: number;
 }
 
 /** Redacted HTTP request/response contract artifact produced by {@link captureExchange}. */
@@ -535,24 +538,13 @@ function isBinaryMediaType(media: string): boolean {
   );
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
 function parseSseDataValue(rawData: string): unknown {
   if (rawData === "[DONE]") return "[DONE]";
-  const trimmed = rawData.trim();
-  if (trimmed === "") return "";
-  if (
-    trimmed.startsWith("{") ||
-    trimmed.startsWith("[") ||
-    trimmed === "null" ||
-    trimmed === "true" ||
-    trimmed === "false"
-  ) {
-    try {
-      return JSON.parse(trimmed) as unknown;
-    } catch {
-      return rawData;
-    }
-  }
-  return rawData;
+  if (rawData.trim() === "") return "";
+  return tryParseJsonHeuristic(rawData, { primitives: true });
 }
 
 /** Parse a `text/event-stream` wire body into structured frames with JSON-decoded `data` payloads. */
@@ -601,11 +593,51 @@ function serializeRequestBody(body: unknown, headers: Record<string, string>): s
   return JSON.stringify(body);
 }
 
-async function parseFetchBody(res: Response): Promise<{ readonly contentType: string; readonly body: unknown }> {
+async function readBoundedBytes(res: Response, maxBodyBytes: number): Promise<Buffer> {
+  const declaredHeader = res.headers.get("content-length");
+  if (declaredHeader !== null && declaredHeader.trim() !== "") {
+    const declared = Number(declaredHeader);
+    if (Number.isFinite(declared) && declared > maxBodyBytes) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new Error(`Response body exceeds maximum size (${maxBodyBytes} bytes)`);
+    }
+  }
+  if (!res.body) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength > maxBodyBytes) {
+      throw new Error(`Response body exceeds maximum size (${maxBodyBytes} bytes)`);
+    }
+    return bytes;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBodyBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`Response body exceeds maximum size (${maxBodyBytes} bytes)`);
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function parseFetchBody(
+  res: Response,
+  maxBodyBytes = DEFAULT_MAX_RESPONSE_BYTES,
+): Promise<{ readonly contentType: string; readonly body: unknown }> {
   const contentType = res.headers.get("content-type") ?? "";
   const media = normalizeContentType(contentType);
+  const bytes = await readBoundedBytes(res, maxBodyBytes);
   if (isBinaryMediaType(media)) {
-    const bytes = Buffer.from(await res.arrayBuffer());
     const summary: BinaryBodyCapture = {
       kind: "binary",
       contentType: media,
@@ -614,19 +646,12 @@ async function parseFetchBody(res: Response): Promise<{ readonly contentType: st
     };
     return { contentType, body: summary };
   }
-  const text = await res.text();
+  const text = bytes.toString("utf8");
   if (media === "text/event-stream") {
     return { contentType, body: parseSseStream(text) };
   }
   if (text.trim() === "") return { contentType, body: null };
-  if (media.includes("json") || text.trimStart().startsWith("{") || text.trimStart().startsWith("[")) {
-    try {
-      return { contentType, body: JSON.parse(text) as unknown };
-    } catch {
-      return { contentType, body: text };
-    }
-  }
-  return { contentType, body: text };
+  return { contentType, body: tryParseJsonHeuristic(text, { forceJson: media.includes("json") }) };
 }
 
 function headersToRecord(headers: Headers): Record<string, string> {
@@ -643,20 +668,25 @@ export async function captureExchange(options: CaptureExchangeOptions): Promise<
   const outboundHeaders: Record<string, string> = { ...(options.headers ?? {}) };
   const wireBody = method === "GET" || method === "HEAD" ? undefined : serializeRequestBody(options.body, outboundHeaders);
   const doFetch = options.fetchImpl ?? globalThis.fetch;
+  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS);
 
   const res = await doFetch(options.url, {
     method,
     headers: outboundHeaders,
     body: wireBody,
+    signal,
   });
 
-  const { contentType, body: rawResponseBody } = await parseFetchBody(res);
-  const redactedResponseBody = redactPayload(rawResponseBody);
+  const { contentType, body: rawResponseBody } = await parseFetchBody(
+    res,
+    options.maxBodyBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+  );
   const shape: ResponseShape = {
     status: res.status,
     contentType: normalizeContentType(contentType),
-    body: extractShape(redactedResponseBody, options.extractOptions),
+    body: extractShape(rawResponseBody, options.extractOptions),
   };
+  const redactedResponseBody = redactPayload(rawResponseBody);
 
   const exchange: CapturedExchange = {
     version: 1,
@@ -696,6 +726,9 @@ export interface VerifyEmulatorParityOptions {
   readonly body?: unknown;
   readonly diffOptions?: DiffShapesOptions;
   readonly fetchImpl?: typeof fetch;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly maxBodyBytes?: number;
 }
 
 /** Result of comparing a local emulator response against a captured real-API exchange. */
@@ -721,14 +754,19 @@ export async function verifyEmulatorParity(
   const payload = options.body !== undefined ? options.body : options.realCapture.request.body;
   const wireBody = method === "GET" || method === "HEAD" ? undefined : serializeRequestBody(payload, outboundHeaders);
   const doFetch = options.fetchImpl ?? globalThis.fetch;
+  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS);
 
   const res = await doFetch(emulatorUrl, {
     method,
     headers: outboundHeaders,
     body: wireBody,
+    signal,
   });
 
-  const { contentType, body: parsedBody } = await parseFetchBody(res);
+  const { contentType, body: parsedBody } = await parseFetchBody(
+    res,
+    options.maxBodyBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+  );
   const actualShape: ResponseShape = {
     status: res.status,
     contentType: normalizeContentType(contentType),

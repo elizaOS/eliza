@@ -214,6 +214,7 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   try turn(effect {
     try sendAlarm({ type: "reopen", now: opened.now })
     try sendTimer({ type: "reopen", now: opened.now })
+    try settleAt(opened)
     try followNotices()
   })
 

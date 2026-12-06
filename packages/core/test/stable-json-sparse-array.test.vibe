@@ -1,0 +1,27 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { stableJson } from "../src/runtime/stable-json.vibe"
+
+it.effect("stableJson renders sparse array holes as null instead of invalid JSON (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () =>
+  effect {
+    const middle: unknown[] = new Array(3)
+    middle[0] = 1
+    middle[2] = 3
+    const single: unknown[] = new Array(1)
+    const actual = try Effect.try(() => ({
+      middle: stableJson(middle),
+      single: stableJson(single),
+      empty: stableJson([]),
+      dense: stableJson([1, 2]),
+      undefinedEntry: stableJson([undefined]),
+      nested: stableJson({ a: single }),
+    }))
+    assert.deepStrictEqual(actual, {
+      middle: "[1,null,3]",
+      single: "[null]",
+      empty: "[]",
+      dense: "[1,2]",
+      undefinedEntry: "[null]",
+      nested: '{"a":[null]}',
+    })
+  })
