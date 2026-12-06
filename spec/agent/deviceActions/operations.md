@@ -642,10 +642,11 @@ nothing. Words in quotes in a question, such as a list's or a file's name,
 are not words of the question, and a question that is only quoted, or
 starts with a quote, lends none. All, both and a number choose only as
 words of the question or the label, and it, this or that never chooses an
-answer of a question that holds all or a number above one ("delete it"
-under "Delete all?" chooses nothing). A spoken message of one word, not
-counting a closing please, thanks or thank you, never chooses an answer,
-since a recognizer can turn noise, or the phone's own voice, into one. When
+answer of a question that holds all, both or a number above one ("delete
+it" under "Delete all?" or "Delete both?" chooses nothing). A spoken
+message of one word, not counting a closing please, thanks or thank you,
+never chooses an answer, since a recognizer can turn noise, or the phone's
+own voice, into one. When
 the answer's label or the question's title begins with send, resend, call,
 dial, place call, voice call or video call, the answer is never pressed in
 any view: that action goes only through its own operation. On a question,

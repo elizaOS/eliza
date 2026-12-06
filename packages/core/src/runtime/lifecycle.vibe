@@ -1,5 +1,5 @@
 // spec/core/runtime.md, "Initialization releases waiters on success and failure"; spec/core/runtime.md, "Stop closes admissions and prepares services once"; spec/core/runtime.md, "Strict retirement succeeds only when original work is drained"; spec/core/anonymousIdentity.md, "Only anonymous construction advances the shared name counter"; spec/core/runtimeRunContext.md, "Starting a run replaces both fields, ending one clears both, and a lookup creates only the run ID"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { Machine as NamingMachine, machine as namingMachine } from "../../gen/core__anonymousIdentity.effect.vibe"
 import { Machine, machine, type Event as RuntimeEvent, type Rejected as RuntimeRejected, type Runtime as RuntimeState } from "../../gen/core__runtime.effect.vibe"
 import { type Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
@@ -326,7 +326,7 @@ effect function prepareServicesForStop(): void!!RuntimeKernel {
             src: "agent",
             agentId: runtime.agentId,
             serviceType,
-            error: errorText(cause),
+            error: formatError(cause),
           },
           "Service prepareStop() threw; continuing",
         )

@@ -36,7 +36,7 @@ const heard = (id: string, text: string) => ({ id: id as UUID, entityId: "owner-
 
 it.effect('Create each reminder I asked for, once, at the planned time with the delivery the message chose, and with an alert when nobody stated one, from a plan in the shape the model is told (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"; spec/assistant/reminders.md, "A known delivery choice is kept, and only an unknown one is taken from the message"; spec/assistant/reminders.md, "An alert nobody stated is an alert")', effect () => {
   const seen = ports()
-  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}))
+  seen.answers.push(check({ destination: "device", clock: "owner_local" }), check({ destination: "device" }), check({ alert: null }), check({}), check({}), check({ requested: false }))
   provide portsLayer(seen) {
     const first = try createReminder(asked("m1"))
     const again = try createReminder(asked("m1"))
@@ -50,6 +50,11 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
     const told = (args: object) => validateToolArgs(ownerRemindersAction, args)
     const stretch = try Effect.try(() => told({ op: "create", plan: { title: "Stretch", due: { kind: "in", minutes: 10 } } }))
     const stretched = reminderReply(try createReminder({ ...asked("m2"), plan: stretch.args?.plan, text: "remind me in 10 minutes to stretch" }))
+    const blankOutcome = try createReminder({ ...asked("m3"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "remind me in 20 minutes to " })
+    const blank = reminderReply(blankOutcome)
+    try equal([blank.success, blank.data?.outcome ?? null, blankOutcome.kind === "blankTitle" ? blankOutcome.intent.reminderPhase : blankOutcome.kind], [false, "REMINDER_TITLE_MISSING", "IntentCancelled"])
+    const unaskedBlank = reminderReply(try createReminder({ ...asked("m4"), plan: { title: " ", due: { kind: "in", minutes: 20 } }, text: "what time is it" }))
+    try equal([unaskedBlank.success, unaskedBlank.data?.outcome ?? null], [false, "OWNER_REMINDER_INTENT_MISMATCH"])
     const dues = [{ kind: "at", instant: "2026-11-22T16:00:00Z" }, { kind: "local", date: "2026-11-23", time: "09:00" }, { kind: "day", date: "2026-11-25" }, { kind: "repeat", time: "07:30" }, { kind: "repeat", time: "07:30", days: ["mon", "fri"] }, { kind: "every", minutes: 30 }]
     const refused = try Effect.try(() => dues.flatMap((due) => [
       ...told({ op: "create", plan: { title: "Stretch", body: "Neck and back", due, destination: "chat", alert: null } }).errors,
@@ -627,10 +632,12 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: "run a 10K" }, "g14"),
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: " " }, "g15"),
     ]
+    const blank = try changeGoal({ op: "create", title: " ", cadence: "none" }, "g15b")
     const listed = try changeGoal({ op: "list" }, "g16")
-    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), listed: listed.text }, {
+    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), blank: [outcomeOf(blank).success, outcomeOf(blank).outcome ?? null], listed: listed.text }, {
       both: [true, true],
       renames: [[true, 'Renamed the goal "Drink less coffee" to "Drink no coffee".'], [false, "existing"], [false, "GOAL_TITLE_MISSING"]],
+      blank: [false, "GOAL_TITLE_MISSING"],
       listed: 'Your goals:\n- "Run a 10k" (active, daily check-ins)\n- "Run a marathon" (active)\n- "Run a half marathon" (archived)\n- "Run a half marathon" (active)\n- "Sleep by eleven" (active)\n- "Drink no coffee" (active)',
     })
   }
@@ -691,6 +698,8 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
     const ambiguous = try changeTodos({ op: "complete", target: "buy milk" }, heard("t4", "done with milk"))
     const byRef = try changeTodos({ op: "complete", target: "t-1" }, heard("t5", "done with the first"))
     try equal([duplicate, ambiguous, byRef].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[false, "duplicate"], [false, "ambiguous"], [true, null]])
+    const blank = try changeTodos({ op: "create", content: " " }, heard("t0", "add "))
+    try equal([blank.success, blank.data?.outcome ?? null], [false, "TODO_CONTENT_MISSING"])
     try equal((try currentTodos()).todos.map(({ todoId, todoStatus }) => [todoId, todoStatus]), [[1, "TodoCompleted"], [2, "TodoPending"]])
     try changeTodos({ op: "create", content: "call mom" }, heard("t6", "add call mom"))
     const completed = try changeTodos({ op: "complete", target: "call mom" }, heard("t7", "called mom"))
@@ -707,6 +716,8 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
       },
       { completion: "applied", unchanged: [true, "noop", "unchanged"], replay: [true, "noop", "replayed"], current: ["TodoPending", 0] },
     )
+    const blankRename = try changeTodos({ op: "rename", target: "call mom", content: " " }, heard("t13", "rename call mom to nothing"))
+    try equal([blankRename.success, blankRename.data?.outcome ?? null], [false, "TODO_CONTENT_MISSING"])
     const news = try changeTodos({ op: "create", content: "Read the news" }, heard("n1", "add read the news"))
     const notNews = try changeTodos({ op: "create", content: "Read the new" }, heard("n2", "add read the new"))
     try changeTodos({ op: "complete", target: "Read the new" }, heard("n3", "read the new one"))
@@ -1077,6 +1088,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       try changeRoutine({ op: "create", title: "Brush teeth", times: ["08:00", "21:30"], days: ["wed", "mon"] }, "h10"),
       try changeRoutine({ op: "create", title: "Nap", times: ["25:00"] }, "h11"),
       try changeRoutine({ op: "create", title: "Nap" }, "h12"),
+      try changeRoutine({ op: "create", title: " ", windows: ["afternoon"] }, "h11b"),
     ]
     const brush = rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth")
     seen.now = Date.parse("2026-11-24T02:30:00Z")
@@ -1131,7 +1143,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
-      timed: [[true, 'Added the routine "Brush teeth" for 08:00, 21:30 on Wed, Mon.'], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TIME_INVALID"]],
+      timed: [[true, 'Added the routine "Brush teeth" for 08:00, 21:30 on Wed, Mon.'], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TIME_INVALID"], [false, "ROUTINE_TITLE_MISSING"]],
       triggers: [{ kind: "cron", expression: "0 8 * * 1,3", tz: "America/New_York" }, { kind: "cron", expression: "30 21 * * 1,3", tz: "America/New_York" }],
       replies: [
         [true, 'Added the routine "Stretch" for afternoon (15:00) every day.'], [true, '"Stretch" was already added by this request; nothing new was created.'],
@@ -1263,6 +1275,8 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
   })
   assert.strictEqual(created.success, true, created.text)
+  const unreadBrief: ActionResult = try tryPromise(() => onAgent(runtime, composeBrief("compose_morning", "today")))
+  const unreadPrompt = prompts[0] ?? ""
   try Effect.sync(() => Object.assign(runtime, {
     agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
     getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
@@ -1278,8 +1292,11 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
   const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
   assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
   const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
-  try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
-  const lines = prompts[0]?.split("\n") ?? []
+  try equal([
+    unreadBrief.success, unreadPrompt.includes("# Calendar\nNo events."), unreadPrompt.includes("# Calendar\nThis could not be read"),
+    created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[1]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[1]?.includes("Appointment instructions"),
+  ], [true, false, true, true, true, false, 2, true, false])
+  const lines = prompts[1]?.split("\n") ?? []
   try equal([
     lines.find((line) => line.startsWith("- Workshop")), lines.find((line) => line.startsWith("- Retreat")),
     lines.some((line) => line.startsWith("- Work Fair") || line.startsWith("- Previous handoff")),
@@ -1656,6 +1673,14 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
       const provider = try collectFacts(seen.now, zone)
       const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
       try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
+    }
+    provide Calendar = {
+      effect events() {
+        throw new CalendarUnavailable({ reason: "The agent has no calendar service" })
+      },
+    } {
+      const unread = try collectFacts(seen.now, zone)
+      try equal([unread.facts.includes("# Calendar\nThe calendar could not be read"), unread.facts.includes("No calendar events today"), unread.partial], [true, false, true])
     }
   }
 })

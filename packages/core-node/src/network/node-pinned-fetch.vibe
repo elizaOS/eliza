@@ -26,6 +26,7 @@ module node {
   export async function prepareRequest(init: RequestInit): Promise<PreparedRequest> {
     const method = (init.method ?? "GET").toUpperCase()
     const headers = new Headers(init.headers)
+    headers.delete("host")
     if (init.body === undefined || init.body === null) return { method, headers, body: undefined }
     const serialized = new Response(init.body)
     const contentType = serialized.headers.get("content-type")
