@@ -38,10 +38,10 @@ lemma ImageRolesMember(request: ProvisioningRequest, r: DefaultRole)
     (takesAssistant(request.assistant) && r == DefaultRole.AssistantRole) ||
     (request.telephonyRoles && (r == DefaultRole.DialerRole || r == DefaultRole.SmsRole))
 {
-  var b := if takesAssistant(request.assistant) then [typed3_os__image__provisioning(DefaultRole.AssistantRole)] else [];
-  var c := if request.telephonyRoles then [typed3_os__image__provisioning(DefaultRole.DialerRole), typed3_os__image__provisioning(DefaultRole.SmsRole)] else [];
-  ProofLib.FilterMember((set_x: DefaultRole) => !((set_x in [typed3_os__image__provisioning(DefaultRole.HomeRole)])), b, r);
-  ProofLib.FilterMember((set_x: DefaultRole) => !((set_x in ([typed3_os__image__provisioning(DefaultRole.HomeRole)] + Std.Collections.Seq.Filter((set_x: DefaultRole) => !((set_x in [typed3_os__image__provisioning(DefaultRole.HomeRole)])), (if takesAssistant(request.assistant) then [typed3_os__image__provisioning(DefaultRole.AssistantRole)] else []))))), c, r);
+  var b := if takesAssistant(request.assistant) then [DefaultRole.AssistantRole] else [];
+  var c := if request.telephonyRoles then [DefaultRole.DialerRole, DefaultRole.SmsRole] else [];
+  ProofLib.FilterMember((set_x: DefaultRole) => !((set_x in [DefaultRole.HomeRole])), b, r);
+  ProofLib.FilterMember((set_x: DefaultRole) => !((set_x in ([DefaultRole.HomeRole] + Std.Collections.Seq.Filter((set_x: DefaultRole) => !((set_x in [DefaultRole.HomeRole])), (if takesAssistant(request.assistant) then [DefaultRole.AssistantRole] else []))))), c, r);
 }
 
 lemma lawDeclaredRolesHaveAdmittedHandlers_ensures(manifest: LauncherManifest, request: ProvisioningRequest)
