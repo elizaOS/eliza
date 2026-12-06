@@ -154,7 +154,7 @@ function form(key: FormKey, schema: ActionParameterSchema, type: DeviceOperation
 
 const forms: readonly ProposalForm[] = [
   form("next", object({ type: typed("calendar_read_next") }), "calendar_read_next",
-    "calendar_read_next: shares the next event in 30 local days, only after the owner approves a card; for what is next or coming up use calendar_read_day instead. Never infer from screen."),
+    "calendar_read_next (what is my next event, what's next on my calendar): the phone reads the next event of the coming 30 days on its own Calendar at once, with no card, and its answer follows your reply. Say only that you are checking: never say what is next before the phone answers, and never infer it from the screen."),
   form("createLocal", object({ type: typed("calendar_create_local"), fields: draftSchema }), "calendar_create_local",
     "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. Send end only for a stated end clock, or durationMinutes for an elapsed length. Omit both for the default hour. Any or none may be given: propose at once with no invented details. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
   form("readDay", object({
@@ -162,7 +162,7 @@ const forms: readonly ProposalForm[] = [
     date: daySchema("First phone-local day asked about, YYYY-MM-DD (today if no day was said; a day said without a year is its next occurrence)."),
     days: { type: "integer", minimum: 1, maximum: 31, description: "How many days from date; omit for one day." },
   }, ["type", "date"]), "calendar_read_day",
-    "calendar_read_day (what's on my calendar, agenda or schedule today, tomorrow, on a date or this week; do I have anything on a day; what is next or coming up, from today with days 7): the phone reads its own Calendar for those days at once, with no card, and its answer follows your reply. Say only that you are checking: never say what is or is not on the calendar before the phone answers."),
+    "calendar_read_day (what's on my calendar, agenda or schedule today, tomorrow, on a date or this week; do I have anything on a day; what is coming up, from today with days 7): the phone reads its own Calendar for those days at once, with no card, and its answer follows your reply. Say only that you are checking: never say what is or is not on the calendar before the phone answers."),
   form("editLocal", object({ type: typed("calendar_edit_local"), event: askedEventSchema, change: eventChangeSchema }), "calendar_edit_local",
     "calendar_edit_local (move, reschedule, rename or change an event the owner points at by its title and/or its day and time; nothing needs to be selected): the phone finds it on its own Calendar and opens its edit form filled with the change, with no card ({type,event:{title?,date?,time?},change:{time?,date?,durationMinutes?,title?,location?,description?}}, wall clock HH:MM and days YYYY-MM-DD on the phone clock, never UTC instants). 'the 5pm event today' is event {date: today, time: 17:00}; 'the \"test event\"' is event {title}; 'to 6pm' is change {time: 18:00}. The event keeps its day and length unless changed. The owner checks and saves it there: never say it was changed, moved, rescheduled or saved, and never say which event was found before the phone answers."),
   form("create", object({ type: typed("calendar_create"), source: sourceSchema, fields: fieldsSchema }), "calendar_create",
@@ -513,7 +513,7 @@ function proposedCalendarText(operation: DeviceOperation): ProposalText | undefi
 
 function reviewSentence(operation: DeviceOperation): string | undefined {
   switch (operation.type) {
-    case "calendar_read_next": return "Review sharing your next event on your phone."
+    case "calendar_read_next": return "Checking your phone's calendar."
     case "calendar_read_day": return "Checking your phone's calendar."
     case "calendar_edit_local": return "Finding that event in Calendar on your phone."
     case "calendar_create_local": return operation.fields.title === undefined ? "Opening a new event in Calendar." : `Opening a new event “${operation.fields.title}” in Calendar.`

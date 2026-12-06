@@ -558,7 +558,7 @@ the owner's recent Messages conversations or of the phone's recent calls
 grounded as asked carries the message on any live turn too: it changes
 nothing on the phone, and its result goes only to the owner's own agent, to
 answer the message that asked. So do a read of the events of the days the
-owner asked about from the phone's calendar, and the search for the event
+owner asked about from the phone's calendar, a read of its next event, and the search for the event
 the owner asked to change there, which opens that event's edit form filled
 with the change for the owner to save ([Calendar](../../calendar/reviewedReads.md)).
 A change of a volume, the appearance or the text size

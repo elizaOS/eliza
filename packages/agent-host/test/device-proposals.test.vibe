@@ -450,8 +450,10 @@ it(`A Browser open or control grounded as asked carries the owner's message only
     draftStaysReviewed: directRequests({ message: filesOnly, negotiation: reviews }, "telephony", { ...conversation, body: "hi" }),
     filesStillDirect: directRequests({ message: filesOnly, negotiation: opens }, "files", { type: "files_open", path: "a.txt" }),
     filesModeOpensNothing: directRequests({ message: filesOnly, negotiation: reviews }, "browser", navigate),
+    nextEventReadsAtOnce: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_read_next" }),
+    namedEventStaysReviewed: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_named", action: "read", name: "standup" }),
   }, {
     opensAtOnce: true, reviewedWithout: false, searchOpensAtOnce: true, tabCloseStaysReviewed: false, otherFamily: false, conversationOpens: true, draftStaysReviewed: false,
-    filesStillDirect: true, filesModeOpensNothing: false,
+    filesStillDirect: true, filesModeOpensNothing: false, nextEventReadsAtOnce: true, namedEventStaysReviewed: false,
   })
 })
