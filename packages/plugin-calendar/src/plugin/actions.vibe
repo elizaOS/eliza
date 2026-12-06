@@ -5,15 +5,15 @@ import { SchemaIssue } from "effect"
 import { defineProvider, extractUserText, incomingMessagePersistenceSnapshot, OWNER_EXCLUSIVE_DISCLOSURE_GATE, sha256Hex, unwrapUserMessageText, type Action, type ActionResult, type AppliedEffectReceipt, type ContextDefinition, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
   calendarContextProvider, changedEndMs, changeTarget, chatCreateReviewed, chatDeleteStep, contextLookahead, createEndMs, createLength, dayRead, deleteAnswer, freeTimeRead, guestChange, intervalFree, lookupDaysAhead, lookupDaysBack, lookupNearAhead,
-  lookupNearBack, lookupReadLimit, lookupSpanDays, lookupStep, morningAdmission, occurrenceChoice, offDay, ownerPointedAt, residentDeleteStep, slotMinutesAllowed, createStore, windowNote, type CalendarConnection, type GuestChange, type OwnerAnswer,
+  lookupNearBack, lookupReadLimit, lookupSpanDays, lookupStep, morningAdmission, occurrenceChoice, offDay, ownerPointedAt, residentDeleteStep, slotMinutesAllowed, createStore, freeRead, windowNote, type CalendarConnection, type GuestChange, type OwnerAnswer,
 } from "../../gen/calendar__actions.effect.vibe"
 import { positiveOverlap } from "../../gen/calendar__availability.effect.vibe"
 import { clockReal, instantRead, statedClockCheck, wallZone, windowFits, windowSideOff, windowStartChecked } from "../../gen/calendar__readClock.effect.vibe"
 import { scopeChoice } from "../../gen/calendar__seriesScope.effect.vibe"
-import { addDaysToLocalDate, buildUtcDateFromLocalParts, createNeedsConfirmation, createTimeZone, deviceTimeZone, getZonedDateParts, knownTimeZone, requestTimeZone, startOfCivilDay, statedYearCreate, type LocalDate, type CalendarEvent, type CalendarEventFields, type CalendarMutationOutcome, type CalendarMutationReceipt, type CalendarMutationRequest, FieldsRecord, addressWrittenInWords, clockSpelledInWords, wordsGiveAClock, eventDayInWords, eventNamedInWords, guestIs, guestNamedInWords, windowWordsOf, zoneNamedIn, type StatedClockTime, type WindowWords, RecurrenceRecord, WriteScopeRecord, type CalendarWriteScope } from "@elizaos/plugin-calendar-client"
+import { CALENDAR_AVAILABILITY_CAPABILITY, addDaysToLocalDate, buildUtcDateFromLocalParts, createNeedsConfirmation, createTimeZone, deviceTimeZone, getZonedDateParts, knownTimeZone, requestTimeZone, startOfCivilDay, statedYearCreate, type LocalDate, type CalendarEvent, type CalendarEventFields, type CalendarMutationOutcome, type CalendarMutationReceipt, type CalendarMutationRequest, FieldsRecord, addressWrittenInWords, clockSpelledInWords, wordsGiveAClock, eventDayInWords, eventNamedInWords, guestIs, guestNamedInWords, windowWordsOf, zoneNamedIn, type StatedClockTime, type WindowWords, RecurrenceRecord, WriteScopeRecord, type CalendarWriteScope } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { tripEvents } from "./lookup.vibe"
-import { calendarDraftOffered, phoneCalendarOffered } from "./phone-turn.vibe"
+import { calendarDraftOffered, phoneCalendarOffered, phoneReadOffered } from "./phone-turn.vibe"
 import { blockingSpans, hourOfDay, openingText, openings, spanText, windowFitsWeek } from "./free-time.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarSearch, CalendarSearchResult } from "./host.vibe"
 import { guestAddresses } from "./providers.vibe"
@@ -396,6 +396,8 @@ export interface CalendarAsk {
   readonly ownerZone?: string
   readonly phoneCalendar?: true
   readonly calendarDraft?: true
+  readonly phoneNext?: true
+  readonly phoneAvailability?: true
 }
 
 function askTextOf(ask: CalendarAsk): string {
@@ -759,6 +761,10 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
   switch (subaction) {
     case "search_events":
     case "next_event": {
+      if (subaction === "next_event" && freeRead(ask.phoneNext === true) === "ReadOnPhone") {
+        return failed(subaction, "Nothing was read here: the owner's next event is read from the calendars on the phone, which the owner shares there.",
+          { code: "CALENDAR_PHONE_NEXT", next: "Propose it now with PROPOSE_DEVICE_ACTION as calendar_read_next, and do not call next_event for it; the owner shares the next event on the phone, and the phone's answer is the only one to give." })
+      }
       const days: DayWindow = subaction === "search_events" ? wholeDays(parameters, zone) : { kind: "none" }
       if (days.kind === "refused") {
         return failed(subaction, "A whole-day read takes date, and endDate for more days, as real YYYY-MM-DD dates at most 370 days apart, without timeMin or timeMax. Nothing was read.", { code: "CALENDAR_READ_DATE_INVALID" })
@@ -792,6 +798,10 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
     }
     case "check_availability":
     case "propose_times":
+      if (subaction === "check_availability" && freeRead(ask.phoneAvailability === true) === "ReadOnPhone") {
+        return failed(subaction, "Nothing was read here: whether the owner is free is checked on the calendars on the phone, which the owner chooses there.",
+          { code: "CALENDAR_PHONE_AVAILABILITY", next: "Propose it now with PROPOSE_DEVICE_ACTION as calendar_availability for the window the owner asked about on the phone's clock, and do not call check_availability for it; the owner chooses the calendars on the phone, and only the phone's answer says whether they are free." })
+      }
       return try freeTime(host, parameters, zone, text, now)
     case "create_event": {
       const store = createStore(parameters.phoneCalendar === true, ask.phoneCalendar === true, ask.calendarDraft === true)
@@ -915,7 +925,7 @@ async function ownerZone(runtime: IAgentRuntime): Promise<string | undefined> {
 
 export const calendarAction: Action = {
   name: calendarActionName,
-  description: "Owner's calendar. Reads: search_events, next_event, trip_window (events during trip at query place), check_availability (window free?), propose_times (<=2 openings of durationMinutes; neither books). Writes: create_event, update_event, delete_event (declines invites); connected providers require approval; native phone calendar uses PROPOSE_DEVICE_ACTION when offered. Set statedClock on new startAt/availability windows. Chat creates review unless owner asked to save now. Built-in delete removes <=1 occurrence; runs at once only with ownerAnswer=yes + unique exact title or selected event; else asks, then re-call with eventId+ownerAnswer.",
+  description: "Owner's calendar. Reads: search_events, next_event, trip_window (events during trip at query place), check_availability (window free?), propose_times (<=2 openings of durationMinutes; neither books). Writes: create_event, update_event, delete_event (declines invites); connected providers require approval. Reads cover connected accounts and the agent's own calendar, not the phone's: when PROPOSE_DEVICE_ACTION offers calendar_read_day, what is on or next on the owner's calendar reads the phone with it too; phone calendar writes use it too. Set statedClock on new startAt/availability windows. Chat creates review unless owner asked to save now. Built-in delete removes <=1 occurrence; runs at once only with ownerAnswer=yes + unique exact title or selected event; else asks, then re-call with eventId+ownerAnswer.",
   similes: ["CALENDAR_SEARCH", "SCHEDULE", "AGENDA", "CALENDAR_TRIP_WINDOW", "CALENDAR_CHECK_AVAILABILITY", "CALENDAR_PROPOSE_TIMES", "CREATE_EVENT", "UPDATE_EVENT", "DELETE_EVENT"],
   tags: ["capability:schedule", "effect:receipt-required"],
   parameters: [
@@ -962,7 +972,12 @@ export const calendarAction: Action = {
     const input = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
     const phoneCalendar = phoneCalendarOffered(runtime, message)
     const calendarDraft = calendarDraftOffered(runtime, message)
-    return runPromise(runCalendarAction(host, { ...calendarAsk(message, await ownerZone(runtime)), ...(phoneCalendar ? { phoneCalendar } : {}), ...(calendarDraft ? { calendarDraft } : {}) }, input, message))
+    const phoneNext = phoneReadOffered(runtime, message, "calendar.next-read.v1")
+    const phoneAvailability = phoneReadOffered(runtime, message, CALENDAR_AVAILABILITY_CAPABILITY)
+    return runPromise(runCalendarAction(host, {
+      ...calendarAsk(message, await ownerZone(runtime)), ...(phoneCalendar ? { phoneCalendar } : {}), ...(calendarDraft ? { calendarDraft } : {}),
+      ...(phoneNext ? { phoneNext } : {}), ...(phoneAvailability ? { phoneAvailability } : {}),
+    }, input, message))
   },
 }
 

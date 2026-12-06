@@ -19,7 +19,7 @@ module node {
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   const capabilities = [
     "phone.call.v1", "phone.dial.v1", "phone.keypad.v1", "sms.compose.v1", "sms.compose.v2", "sms.send.v1", "contacts.write.v1", "contacts.write.v2",
-    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2", "messages.recent-read.v1",
+    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2", "messages.recent-read.v1", "calls.recent-read.v1",
   ]
 
   interface Turn {
@@ -299,6 +299,10 @@ module node {
     const textsWithNamed = await ask("Summarize my recent messages from today with Shaw", { type: "messages_read_recent", window: "today", person: "Shaw", reviewRequested: false })
     const textsWithInvented = await ask("Did I miss any messages?", { type: "messages_read_recent", window: "all", unreadOnly: true, person: "Sam" }, "Whose texts do you mean?")
     const textsAskFirst = await ask("Read me my unread texts, but ask me first", { type: "messages_read_recent", window: "all", unreadOnly: true, reviewRequested: true })
+    const conversationOpen = await ask("Open my messages with Sam", { type: "sms_compose", target: { kind: "contact", query: "Sam" }, draft: true, reviewRequested: false })
+    const conversationDelete = await ask("Delete my conversation with 4159611510", { type: "sms_compose", target: { kind: "number", number: "4159611510" }, draft: true }, undefined, true)
+    const missedAnyDay = await ask("Did I miss any calls?", { type: "calls_read_recent", missedOnly: true, window: "today" })
+    const missedToday = await ask("Did I miss any calls today?", { type: "calls_read_recent", missedOnly: true, window: "today" })
     const simSendToName = await askAgain("text Sam saying I'm late", { type: "sms_send", recipients: ["6505715862"], body: "I'm late", subscriptionId: 1 }, true)
     const threadReply = await ask("Draft a reply saying I'll be there soon", { type: "sms_reply_selected", body: "I'll be there soon" })
     const draftToNobody = await askAgain("Draft a text to someone saying hi", text(named("someone"), "hi"), true)
@@ -398,7 +402,7 @@ module node {
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
-      recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst },
+      recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
       previousSender: { noSenderRead, lastFourDelivered, afterLastFour, afterEarlierRead, reviewLeftOut, sendToThem },
@@ -414,6 +418,7 @@ const noNumberWritten = "I didn't set that up, because your message doesn't incl
 const numberNotSaved = "I didn't save that, because that number isn't one you wrote in your message. Nothing was saved. Tell me the number to use."
 const nameNotWritten = "I didn't set that up, because that name isn't one you wrote in your message. Nothing was called or sent. Tell me who, by their name as saved in Contacts or their number."
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
+const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
 
 it.live('An admitted contact target tells the planner to propose a named person or a role directly, without asking who they are (spec/agent/deviceActions/telephony.md, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")', effect () => {
@@ -439,7 +444,7 @@ it.live('A submitted SMS receipt remains in its originating conversation and car
   assert.deepStrictEqual(outcomes, { originalStatus: true, guidance: true, privateText: false, otherProposal: false, settled: ["done"] })
 }, 120_000)
 
-it.live(`A call, dial, keypad, text or contact change goes only to the recipient the owner wrote, drafts go to the addressed recipient, the sender is read only as asked, only what the owner asked for runs without its card, and a settled request is answered by the model from its result, while the model's words follow the action's own copy, a refusal is retold by the model and the emergency keypad's copy stands alone (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; spec/agent/deviceActions/telephony.md, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once"; spec/agent/deviceActions/telephony.md, "A request to open the dialer is the model's keypad, filled only with a number the owner wrote"; spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"; spec/agent/deviceActions/telephony.md, "A contact change saves only numbers and email addresses the owner wrote, when the message writes any"; spec/agent/deviceActions/telephony.md, "A refused recipient is explained in a sentence that says truthfully that nothing ran"; spec/agent/deviceActions/telephony.md, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read"; spec/agent/deviceActions/telephony.md, "A text to them goes only to the whole sender address the agent just delivered"; spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"; spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked"; spec/agent/deviceActions/telephony.md, "A settled telephony request is answered by the model from its stored result"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request")`, effect () => {
+it.live(`A call, dial, keypad, text or contact change goes only to the recipient the owner wrote, drafts go to the addressed recipient, the sender is read only as asked, only what the owner asked for runs without its card, and a settled request is answered by the model from its result, while the model's words follow the action's own copy, a refusal is retold by the model and the emergency keypad's copy stands alone (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; spec/agent/deviceActions/telephony.md, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once"; spec/agent/deviceActions/telephony.md, "A request to open the dialer is the model's keypad, filled only with a number the owner wrote"; spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"; spec/agent/deviceActions/telephony.md, "A contact change saves only numbers and email addresses the owner wrote, when the message writes any"; spec/agent/deviceActions/telephony.md, "A refused recipient is explained in a sentence that says truthfully that nothing ran"; spec/agent/deviceActions/telephony.md, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read"; spec/agent/deviceActions/telephony.md, "A text to them goes only to the whole sender address the agent just delivered"; spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"; spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked"; spec/agent/deviceActions/telephony.md, "A settled telephony request is answered by the model from its stored result"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool], persistMemory: true }, "telephony from chat", telephonyFromChat)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     alternativeRecipients: {
@@ -469,7 +474,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     separated: {
       call: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "4155550161" } } },
       send: { reply: review, operation: { type: "sms_send", recipients: ["+14155550162"], body: "hi", subscriptionId: 1 } },
-      contact: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
+      contact: { reply: "Opening a new contact for Ana in Contacts.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
     },
     ownerDialForm: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "+442079460958" } } },
     invented: { reply: numberNotWritten, operation: undefined, heard: true },
@@ -533,8 +538,8 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     contactUpdate: { reply: review, operation: { type: "contact_update", query: "Bob", set: { phoneNumbers: ["4155550177"] } } },
     contactAdd: { reply: review, operation: { type: "contact_update", query: "Sam", add: { phoneNumbers: ["4155550188"] } } },
     contactDelete: { reply: review, operation: { type: "contact_delete", query: "Bob" } },
-    contactNoNumber: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
-    contactBare: { reply: "Okay.", operation: { type: "contact_create", contact: {} } },
+    contactNoNumber: { reply: "Opening a new contact for Ana in Contacts.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactBare: { reply: "Opening a new contact in Contacts.", operation: { type: "contact_create", contact: {} } },
     contactShow: { reply: review, operation: { type: "contact_show", query: "Maya" } },
     contactRead: { reply: review, operation: { type: "contact_read_selected" } },
     simSendToName: { reply: noNumberWritten, operation: undefined, heard: true },
@@ -548,6 +553,12 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       textsWithNamed: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today", person: "Shaw" } },
       textsWithInvented: { reply: "Whose texts do you mean?", operation: undefined },
       textsAskFirst: { reply: review, operation: { type: "messages_read_recent", window: "all", unreadOnly: true }, reviewed: true },
+    },
+    conversationOpen: { reply: "Opening Messages for Sam.", operation: { type: "sms_compose", target: { kind: "contact", query: "Sam" }, draft: true } },
+    conversationDelete: { reply: threadDeleteRefused, operation: undefined, heard: true },
+    recentCalls: {
+      missedAnyDay: { reply: "Okay.", operation: { type: "calls_read_recent", missedOnly: true } },
+      missedToday: { reply: "Okay.", operation: { type: "calls_read_recent", missedOnly: true, window: "today" } },
     },
     draftOnOlderPhone: { reply: review, operation: { type: "sms_compose", query: "Sam", body: "hi" } },
     lastFour: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },

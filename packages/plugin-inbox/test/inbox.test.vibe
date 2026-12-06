@@ -41,6 +41,7 @@ const story = {
   broker: `spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"`,
   bearer: `spec/inbox/managedRead.md, "The broker's bearer leaves only to its shape check and the authorization header of a broker read"`,
   brokerRefusals: 'spec/inbox/managedRead.md, "The agent tells a broker refusal as the cloud refusal of the same cause"',
+  today: `spec/inbox/managedRead.md, "A read of today's mail covers only mail since midnight in the phone's time zone"`,
   handoff: `spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"`,
   screenDraft: `spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"`,
   failures: 'spec/inbox/failures.md, "Story: Know what happened when Gmail fails"',
@@ -561,7 +562,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   const handed = emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], subject: "Lunch", body: "Noon?" } })
   assert.deepEqual(handed?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: ["bo@example.com"], subject: "Lunch", body: "Noon?" })
   assert.deepEqual([handed?.success, handed?.userFacingText, handed?.verifiedUserFacing], [true, undefined, undefined])
-  assert.match(handed?.text ?? "", /Inbox composer for the owner to review, change and send\. Nothing was sent/u)
+  assert.match(handed?.text ?? "", /shows whether it opened or what Inbox needs first\. Tell the owner it is opening in Inbox, never that it is open/u)
   assert.equal(emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], body: "Noon?", cc: ["cy@example.com"] } })?.data?.handoff, "inbox")
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
   assert.deepEqual([{ to: ["bo@example"], body: "Noon?" }, { to: ["bo@example.com"], subject: "Hi\r\nBcc: x@y.co", body: "Noon?" }].map((parameters) => emailDraftAnswer(request, { parameters })?.data?.handoff),
@@ -627,8 +628,10 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     try seen()
     try composer.send({ type: "startedWith", kind: "Fresh", account: 1, replyTo: false, addressable: true, policy: { files: 10, mib: 5 } }, InboxSenders.owner)
     try seen()
+    try composer.send({ type: "askDiscard" }, InboxSenders.owner)
+    try seen()
   }
-  assert.deepEqual(availability, ["signed-out", "checking", "draft-open", "ready", "draft-open"])
+  assert.deepEqual(availability, ["signed-out", "checking", "draft-open", "ready", "ready", "draft-open"])
   const destinations: Array<string | EmailDestination | undefined> = []
   const sessions: number[] = []
   provide Layer.merge(InboxScreen.machine(), InboxDrafts.machine()) {
@@ -700,7 +703,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   }]])
 })
 
-it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions")`, effect () => {
+it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"; ${story.today})`, effect () => {
   const cloud = fakeCloud()
   const bearer = "t".repeat(64)
   const held = (text: string) => readSecretSetting(ManagedReadSchemas.SecretBrokerBearer, text)
@@ -771,6 +774,12 @@ it.effect(`Read managed mail through the device's broker when the host names one
   const partial = try managedInboxRead(client, range)
   assert.deepEqual(partial.kind === "recap" && [partial.complete, partial.messages.map(({ id }) => id)], [false, ["sent", "archived"]])
   assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, daySearch, accounts].map((target) => `${endpoint}${target}`))
+
+  cloud.state.pages.set("", { messages: day, next: null, history: "41" })
+  const today = try managedInboxRead(client, { limit: 5, todayIn: "America/Los_Angeles" })
+  assert.deepEqual(today.kind === "mail" && today.messages.map(({ id }) => id), ["at-end", "sent", "draft"], `${story.today}: yesterday evening's mail, under a day old, is not today's`)
+  const todaySearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox+after%3A1795161599+before%3A1795230001&maxResults=10"
+  assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, todaySearch, accounts].map((target) => `${endpoint}${target}`))
 
   cloud.state.pages.set("", { messages: [{ ...outgoing, snippet: "long snippet ".repeat(50) }, incoming], next: null, history: "41" })
   const shortened = try managedInboxRead(client, range)

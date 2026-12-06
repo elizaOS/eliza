@@ -18,22 +18,23 @@ operations' rule, and the review itself is [execution](./execution.md)'s.
 > open, so that the agent never takes a photo without my card unless I
 > asked for one, reads a place I did not select or names a photo it guessed.
 
-### A surface operation is bound to the owner's message only on a direct-request turn and as the owner asked
+### A surface operation is bound to the owner's message only when the turn admits it directly and the owner asked for it
 
-An operation of this family that may run without a review (a photo, a grid
-filter or an opened item in Photos, selected library photos, a new note or
-an opened view) runs directly only when the proposal carries the owner's
-message. It carries it only when the owner's message states the
-direct-request preference (`agentActionMode` `direct-request-v1` in its
-[voice view context](../conversation/turnContext.md)) and the family
-grounded the operation as the owner asked; anything else is
-[grounded for review](./index.md), so the phone shows its card.
+A live turn binds an operation to the owner's message when the family
+grounded it as the owner asked and the turn admits it directly. A grid
+filter or an opened item in Photos qualifies in any mode because it changes
+only what Photos shows. A photo capture, a library selection, a new note or
+an opened view needs the direct-request preference (`agentActionMode`
+`direct-request-v1` in the [voice view context](../conversation/turnContext.md)).
+The [proposal path](./index.md) keeps the review card when the turn or the
+grounding requires review.
 
 A capture that carries the message is answered as the handoff it is: the
 owner hears "Opening Camera to take the photo." and the model learns that
 the phone takes it right after the reply, with no review, and that no photo
-has been taken yet. Every other pending request of this family asks the
-owner to review it on the phone. A request that already settled is answered
+has been taken yet. Other direct handoffs can run after the reply. A
+pending request that needs review asks the owner to review it on the phone:
+a new album by its name, and a share saying the owner then chooses where it goes. A request that already settled is answered
 by the model from its stored result, which is historical and never a current
 read; the family adds no sentence of its own.
 
@@ -236,10 +237,19 @@ returned in this conversation, an applied library search or inspection or
 a saved photo's library ID, or the library ID of the item the turn's
 observation selects in the Photos view on a screen that is not sensitive,
 however an album or share would name that item. A review names each item's
-revision as that search or inspection returned it. A search or a grid
-filter names no photo. Anything else is refused, so a guessed ID never
+revision as that search or inspection returned it. A search, a grid
+filter and an opening of the newest item Photos lists name no photo.
+Anything else is refused, so a guessed ID never
 reaches the phone. A library ID or revision the phone did not return is
 handed back to the model as coaching; the owner hears no family sentence.
+An item to open named instead by the label of a control the owner's Photos
+screen lists, such as a file name on a photo tile, is no library ID and
+fits no form of the tool. An ID with the library format keeps that
+interpretation even if another field makes the request malformed. When the
+turn carries the current Photos screen, the non-ID name picks exactly one
+listed control as a screen press would, and the phone offers screen presses,
+its coaching creates no device proposal. It names the control's label and
+tells the model to propose pressing it now, never to ask the owner to tap it.
 
 ```quint
 type PhotoNaming = NoPhotoNamed | OpenItemNamed | LibraryIdsNamed
@@ -250,4 +260,8 @@ pure def photosVerdict(naming: PhotoNaming, openItemShown: bool, idsReturned: bo
 pure def lawTheOpenItemIsNamedOnlyWhileShown(idsReturned: bool): bool = photosVerdict(OpenItemNamed, false, idsReturned) == SurfaceRefused
 pure def lawAGuessedLibraryIdIsNeverProposed(openItemShown: bool): bool = photosVerdict(LibraryIdsNamed, openItemShown, false) == SurfaceRefused
 pure def lawASearchNamesNoPhoto(openItemShown: bool, idsReturned: bool): bool = photosVerdict(NoPhotoNamed, openItemShown, idsReturned) == SurfaceGrounded
+pure def coachListedPhotoOpen(libraryId: bool, photosScreen: bool, pressOffered: bool, uniqueControl: bool): bool =
+  not(libraryId) and photosScreen and pressOffered and uniqueControl
+pure def lawListedPhotoCoachingRequiresAnOfferedUniqueControl(libraryId: bool, photosScreen: bool, pressOffered: bool, uniqueControl: bool): bool =
+  coachListedPhotoOpen(libraryId, photosScreen, pressOffered, uniqueControl) implies (not(libraryId) and photosScreen and pressOffered and uniqueControl)
 ```

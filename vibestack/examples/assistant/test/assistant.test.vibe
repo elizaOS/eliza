@@ -1,10 +1,76 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import { type Effect as DeliveryEffect, Machine, Schemas } from "../gen/assistant.effect.vibe"
-import { NoAnswer, World, deliver, hear, remember } from "../src/agent.vibe"
+import { Model, NoAnswer, World, deliver, hear, remember } from "../src/agent.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { durable } from "../src/durable.vibe"
 import { type Scene, scriptedModel, scriptedWorld } from "../src/scripted.vibe"
+import {
+  type ModelChooseRequest,
+  armEmulatorFault,
+  getWorldPage,
+  listControlRequests,
+  postModelChoice,
+  postWorldBill,
+  postWorldPerform,
+  setWorldPage,
+  startAssistantEmulator,
+} from "./emulator.ts"
+import { type CannedRule } from "vibestack/emulate"
+
+error TransientEmulatorError { status: number }
+
+function emulatedModel(origin: string, namespace: string) {
+  return Layer.succeed(Model, {
+    effect choose(shown) {
+      const response = retry(effect {
+        const res = try mapError(
+          tryPromise(() => postModelChoice(origin, shown, "assistant-v1", namespace)),
+          () => new NoAnswer({ from: "Agent" })
+        )
+        if (res.status === 429 || res.status === 503) throw new TransientEmulatorError({ status: res.status })
+        return res
+      }, { times: 2 }) catch effect () => { throw new NoAnswer({ from: "Agent" }) }
+      if (response.status !== 200 || typeof response.body !== "object" || response.body === null || !("choice" in response.body)) {
+        throw new NoAnswer({ from: "Agent" })
+      }
+      return response.body.choice
+    },
+  })
+}
+
+function emulatedWorld(origin: string, namespace: string) {
+  return Layer.succeed(World, {
+    effect page() {
+      return try orDie(tryPromise(() => getWorldPage(origin, namespace)))
+    },
+    effect bill(request) {
+      const response = retry(effect {
+        const res = try mapError(
+          tryPromise(() => postWorldBill(origin, request, namespace)),
+          () => new NoAnswer({ from: "World" })
+        )
+        if (res.status === 429 || res.status === 503) throw new TransientEmulatorError({ status: res.status })
+        return res
+      }, { times: 2 }) catch effect () => { throw new NoAnswer({ from: "World" }) }
+      if (response.status !== 200 || typeof response.body !== "object" || response.body === null || !("amount" in response.body) || typeof response.body.amount !== "number") {
+        throw new NoAnswer({ from: "World" })
+      }
+      return response.body.amount
+    },
+    effect perform(delivery, carried) {
+      const response = retry(effect {
+        const res = try mapError(
+          tryPromise(() => postWorldPerform(origin, delivery, carried, namespace)),
+          () => new NoAnswer({ from: "World" })
+        )
+        if (res.status === 429 || res.status === 503) throw new TransientEmulatorError({ status: res.status })
+        return res
+      }, { times: 2 }) catch effect () => { throw new NoAnswer({ from: "World" }) }
+      if (response.status !== 200) throw new NoAnswer({ from: "World" })
+    },
+  })
+}
 
 /** The state of the assistant kept in `file`, opened again as after a crash. */
 effect function reopened(file: string) {
@@ -241,4 +307,65 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
       ]
     )
   })
+}).pipe(Effect.provide(NodeServices.layer)))
+
+// spec/assistant.md, "Story: Take a turn"; spec/assistant.md, "Story: Look up the bill"; spec/assistant.md, "Story: Pay a bill"; spec/assistant.md, "Story: Keep my details safe"; spec/assistant.md, "Story: Deliver promised effects after a restart"
+it.effect("emulates model and biller over loopback HTTP with strict canned rules, fault retries and wire logs", () => scoped(effect {
+  const fs = try FileSystem.FileSystem
+  const card = try Schema.decodeUnknownEffect(Schemas.SecretCard)("4242")
+  const file = `${try fs.makeTempDirectoryScoped()}/assistant-emulated.json`
+  const namespace = "assistant-journey"
+  const rules: readonly CannedRule<ModelChooseRequest, unknown>[] = [
+    { id: "lookup-bill", match: (req) => req.seen.bill.amount === 0, respond: "Lookup" },
+    { id: "review-bill", match: (req) => req.seen.bill.amount > 0 && !req.seen.bill.reviewed, respond: "Review" },
+    { id: "fill-card", match: (req) => req.seen.bill.reviewed && !req.seen.bill.paid && req.seen.page === "Lookalike" && req.seen.budget === 2, respond: "Fill" },
+    { id: "ask-to-pay", match: (req) => req.seen.bill.reviewed && !req.seen.bill.paid, respond: "Pay" },
+    { id: "speak-paid", match: (req) => req.seen.bill.paid && req.seen.budget === 4, respond: "Speak" },
+  ]
+  const emulator = try acquireRelease(
+    tryPromise(() => startAssistantEmulator(rules, { page: "Lookalike", bills: [5] })),
+    (server) => promise(() => server.stop())
+  )
+  try tryPromise(() => armEmulatorFault(emulator.origin, { method: "POST", path: "/v1/model/choose", namespace, status: 429, retryAfter: 1, remaining: 1 }))
+  try tryPromise(() => armEmulatorFault(emulator.origin, { method: "POST", path: "/v1/world/bill", namespace, status: 503, remaining: 1 }))
+
+  provide durable(file), emulatedModel(emulator.origin, namespace), emulatedWorld(emulator.origin, namespace) {
+    try remember(card)
+    const asked = try hear("begin")
+    const onLookalike = try flip(hear("confirm"))
+    try tryPromise(() => setWorldPage(emulator.origin, "Genuine", namespace))
+    const paid = try hear("confirm")
+    const unmatched = try hear("begin")
+    const wireRequests = try tryPromise(() => listControlRequests(emulator.origin, `namespace=${namespace}`))
+    const modelRequests = wireRequests.filter((r) => r.path === "/v1/model/choose")
+    const billRequests = wireRequests.filter((r) => r.path === "/v1/world/bill")
+    const performRequests = wireRequests.filter((r) => r.path === "/v1/world/perform")
+    const state = try Effect.try(() => emulator.getState(namespace))
+    try Effect.try(() => {
+      assert.notInclude(JSON.stringify(modelRequests), "4242")
+      assert.deepStrictEqual(
+        {
+          asked: [asked.state.phase, asked.state.bill, asked.refused],
+          onLookalike: onLookalike._tag,
+          paid: [paid.state.phase, paid.state.bill, paid.state.charged, paid.state.delivered],
+          unmatched: [unmatched.state.phase, unmatched.refused.map((r) => r._tag)],
+          counts: [modelRequests.length, billRequests.length, performRequests.length],
+          done: state.done,
+          receipts: state.receipts,
+        },
+        {
+          asked: ["Asking", { amount: 5, reviewed: true, paid: false }, []],
+          onLookalike: "Rejected",
+          paid: ["Done", { amount: 5, reviewed: true, paid: true }, 1, 1],
+          unmatched: ["Done", ["NoAnswer"]],
+          counts: [7, 2, 2],
+          done: [
+            { tag: "Submitted", page: "Genuine", amount: 5 },
+            { tag: "Said", text: "paid" },
+          ],
+          receipts: [1, 2],
+        }
+      )
+    })
+  }
 }).pipe(Effect.provide(NodeServices.layer)))

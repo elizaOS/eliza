@@ -420,7 +420,10 @@ message before the model, so no fixed reading of the words refuses a write
 the owner asked for. The guards stay on what a write may touch: the owner
 alone reaches Notes, a delete or edit by name follows the owner's own
 words (above), a replacement needs the revision it was read at, and a
-delete moves the note to Trash. Each action is tagged by what it does, so
+delete moves the note to Trash. Deleting several notes, or every note, is
+one delete call per note: the delete action tells the model to name them
+back and ask the owner once, deleting nothing, and after the owner's yes
+to delete each by its identifier. Each action is tagged by what it does, so
 the planner and the turn see a read action as a read and a write action
 as a write.
 

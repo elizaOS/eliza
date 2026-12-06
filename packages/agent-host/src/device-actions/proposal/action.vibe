@@ -7,13 +7,15 @@ module node {
   import { completableRead, directEligible } from "../../../gen/agent__deviceActions__operations.ts"
   import { proposeDeviceAction as declared } from "../../../gen/agent__plugins__profile.ts"
   import { deviceCallReach } from "../../../gen/agent__conversation__planning.ts"
-  import { progressContexts, turnElsewhere, turnNotes, turnToolForms, type TurnToolForm } from "../../conversation/planning.vibe"
+  import { progressContexts, turnElsewhere, turnNotes, turnReadsFirst, turnReplyChecks, turnToolForms, type TurnToolForm } from "../../conversation/planning.vibe"
   import { gateRoles } from "../../plugins/basic-actions.vibe"
   import { bindingHash, deviceOperationTypes, readOperation, type DeviceOperation } from "@elizaos/agent"
   import { conversationRequests, openRequest, type DeviceRequestRecord, type DeviceStoreUnavailable } from "../store.vibe"
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
   import { carriesMessage, offerProposal, proposalId } from "./offer.vibe"
-  import { outcomesGuidance, proposalEffectReceipts } from "./receipts.vibe"
+  import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
+  import { readsFirst } from "./reads-first.vibe"
+  import { pressOwed } from "./families/screen.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
   import { sharedBranches } from "./union.vibe"
@@ -230,7 +232,7 @@ module node {
     const prepared = preparedOf(runtime, input)
     const proposed = readOperation(prepared)
     const family = proposed === undefined ? undefined : familyOf(runtime, proposed.operation.type)
-    if (proposed === undefined || family === undefined) return coached(notOffered)
+    if (proposed === undefined || family === undefined) return coached(familyFor(runtime, prepared)?.unformed?.(prepared, turn) ?? notOffered)
     const withheld = withheldFor(runtime, turn, prepared).refusal
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
     const grounded = await Effect.runPromise(family.ground(proposed, turn, input))
@@ -292,6 +294,16 @@ module node {
   turnNotes.set(proposeDeviceAction, (runtime, message) => {
     const turn = deviceTurnFor(runtime, message)
     return turn === undefined || isRefused(turn.negotiation) ? undefined : messageNote(runtime, turn)
+  })
+
+  turnReadsFirst.set(proposeDeviceAction, (runtime, message) => {
+    const turn = deviceTurnFor(runtime, message)
+    return turn === undefined || isRefused(turn.negotiation) ? [] : [...readsFirst(turn, declared.name), ...pressOwed(turn, declared.name)]
+  })
+
+  turnReplyChecks.set(proposeDeviceAction, async (runtime, message) => {
+    const turn = deviceTurnFor(runtime, message)
+    return turn === undefined || isRefused(turn.negotiation) ? undefined : textSendCheck(turn, declared.name)
   })
 }
 

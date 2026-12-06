@@ -64,6 +64,7 @@ export interface Presented {
   readonly roomId: UUID | undefined
   readonly presentation: ReminderPresentation
   readonly conversationOnly?: boolean
+  readonly opensChat?: boolean
 }
 
 export service Scheduler {
@@ -216,7 +217,7 @@ function runtimeModel(runtime: IAgentRuntime): Model.Shape {
 function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   const failed = (ending: DeliveryEnd) => (cause: unknown) => new DeliveryFailed({ reason: cause instanceof Error ? cause.message : String(cause), ending })
   return {
-    effect present({ taskId, kind, roomId, presentation, conversationOnly }) {
+    effect present({ taskId, kind, roomId, presentation, conversationOnly, opensChat }) {
       if (conversationOnly === true && roomId === undefined) throw new DeliveryFailed({ reason: "The reminder has no conversation to post in", ending: "NothingSent" })
       if (conversationOnly !== true) {
         const notifications = runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
@@ -224,7 +225,7 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
         try tryPromise({
           try: () => notifications.notify({
             title: presentation.title, body: presentation.body, category: "reminder", source: "personal-assistant",
-            groupKey: taskId, data: { taskId, kind },
+            groupKey: taskId, data: { taskId, kind }, ...(opensChat === true ? { deepLink: "/chat" } : {}),
           }),
           catch: failed("AcceptanceUnknown"),
         })

@@ -190,6 +190,16 @@ async function refused(work: unknown!SlackAgentFailed): Promise<string> {
   return (await Effect.runPromise(Effect.flip(work))).code
 }
 
+const runAgent = <A, E>(work: A!E) => runPromise(work)
+const refusedAgent = (work: unknown!SlackAgentFailed) => runPromise(Effect.match(work, {
+  onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+  onSuccess: () => ({ status: 200, code: "ok" }),
+}))
+const openServedAgent = (routes: Parameters<typeof serve>[0]) => effect {
+  const served = try promise(() => serve(routes))
+  return { served, agent: slackAgent({ base: served.base }, FetchHttpClient.layer) }
+}
+
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
   it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
@@ -250,8 +260,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const kept = keptAccounts(host)
       assert.ok(kept.startsWith("sealed:v1:") && !kept.includes("xoxp"))
 
+      slack.refuseIn("conversations.info", "CDESIGN", "channel_not_found")
       const unread = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
+      const countReads = () => slack.calls.filter((method) => method === "conversations.info").length
+      const readsBeforeRelist = countReads()
+      const relisted = await run(agent.conversations("T1", "all", ""))
+      assert.deepEqual([countReads() - readsBeforeRelist, relisted.conversations.find((c) => c.id === "CDESIGN")?.counted], [0, false])
+      slack.refuseIn("conversations.info", "CDESIGN", undefined)
       await run(agent.markRead("T1", "CGENERAL", "1700000200.000000"))
       const afterPartialMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterPartialMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 1, 1]])
@@ -612,12 +628,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
-    const routes = built.plugin.routes ?? []
-    const actions = built.plugin.actions ?? []
-    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const { routes = [], actions = [], init } = built.plugin
+    try promise(() => Promise.resolve(init?.({}, host.runtime)))
     const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
     const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
-    const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+    const run = runAgent
 
     try promise(async () => {
       slack.addUser({ id: "UDAVE", name: "dave.former", real_name: "Dave Former", deleted: true })
@@ -723,7 +738,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       }
       const complete = await search("handover")
       assert.deepEqual(coverage(complete), [true, 1, "complete", 0, 0, 1])
-      assert.include(complete?.text, "handover docs")
+      assert.include(complete?.text, "DM with Dave Former Dave Former: handover docs")
 
       for (let index = 1; index <= 7; index++) {
         slack.postRaw("CGENERAL", { ts: `170000040${index}.000000`, user: "UBOB", text: `recap provider page ${index}` })
@@ -885,13 +900,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     const routes = built.plugin.routes ?? []
     const uploadRoute = routes.find((route) => route.method === "POST" && route.path === "/api/slack/accounts/{accountId}/channels/{channelId}/files")
     assert.equal(uploadRoute?.maxBodyBytes, slackUploadMaxBodyBytes)
-    const served = try promise(() => serve(routes))
-    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
-    const run = <A, E>(work: A!E) => runPromise(work)
-    const refused = (work: unknown!SlackAgentFailed) => runPromise(Effect.match(work, {
-      onFailure: (failure) => ({ status: failure.status, code: failure.code }),
-      onSuccess: () => ({ status: 200, code: "ok" }),
-    }))
+    const { served, agent } = try openServedAgent(routes)
+    const run = runAgent
+    const refused = refusedAgent
     try promise(async () => {
       try {
         const started = await run(agent.startSignIn())
@@ -1005,6 +1016,307 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         slack.revokeAll()
         assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "revoked.png", mimeType: "image/png" })), { status: 401, code: "token_revoked" })
       } finally {
+        served.close()
+        slack.close()
+      }
+    })
+  })
+
+  it.effect("Expose rich Slack blocks, link unfurls, file previews, profile metadata, and built-in slash commands with strict HTTPS URL filtering (spec/slack/rich.md, \"Story: Show rich Slack messages and run built-in workspace commands\"; spec/slack/rich.md, \"Only verified HTTPS links and images appear in rich Slack blocks, attachments, and files\"; spec/slack/rich.md, \"Only built-in user-scope slash commands execute, and commands that take text require non-empty input\")", () => effect {
+    const slack = try promise(() => startFakeSlack())
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "20 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const { served, agent } = try openServedAgent(routes)
+    const run = runAgent
+    const refused = refusedAgent
+    try promise(async () => {
+      try {
+        slack.addUser({
+          id: "UPRO",
+          name: "priya",
+          real_name: "Priya Dev",
+          is_bot: false,
+          profile: {
+            display_name: "Priya",
+            real_name: "Priya Dev",
+            image_72: "https://avatars.slack-edge.com/priya_72.png",
+            title: "Staff Engineer",
+            status_text: "Shipping Slack parity",
+            status_emoji: ":rocket:",
+          },
+        })
+        slack.addUser({
+          id: "UBOT1",
+          name: "deploybot",
+          real_name: "Deploy Bot",
+          is_bot: true,
+          profile: { display_name: "Deploy Bot", image_72: "http://insecure.example/bot.png" },
+        })
+        slack.addChannel({
+          id: "CRELEASE",
+          name: "release-ops",
+          kind: "channel",
+          members: [slack.owner, "UBOB", "UPRO"],
+          topic: "Track release builds",
+          purpose: "Automated deploys and alerts",
+          numMembers: 14,
+          lastRead: { [slack.owner]: "0" },
+        })
+        const started = await run(agent.startSignIn())
+        const challenge = new URL(started.authorizeUrl).searchParams.get("code_challenge") ?? ""
+        await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
+
+        const people = await run(agent.users("T1", "Priya"))
+        assert.deepEqual(people, [{
+          id: "UPRO",
+          name: "Priya",
+          realName: "Priya Dev",
+          image: "https://avatars.slack-edge.com/priya_72.png",
+          title: "Staff Engineer",
+          statusText: "Shipping Slack parity",
+          statusEmoji: ":rocket:",
+        }])
+        const bots = await run(agent.users("T1", "Deploy Bot"))
+        assert.deepEqual(bots, [{ id: "UBOT1", name: "Deploy Bot", realName: "Deploy Bot", isBot: true }])
+
+        const conversations = await run(agent.conversations("T1", "all", ""))
+        const dmBob = conversations.conversations.find((item) => item.id === "DBOB")
+        const releaseChan = conversations.conversations.find((item) => item.id === "CRELEASE")
+        assert.deepEqual(
+          [dmBob?.peer, dmBob?.peerImage, releaseChan?.topic, releaseChan?.purpose, releaseChan?.memberCount],
+          ["UBOB", "https://avatars.slack-edge.com/bob_72.png", "Track release builds", "Automated deploys and alerts", 14],
+        )
+
+        const richTs = slack.postRaw("CRELEASE", {
+          bot_id: "BDEPLOY",
+          subtype: "bot_message",
+          username: "Deploy Bot",
+          bot_profile: { name: "Deploy Bot", icons: { image_72: "https://avatars.slack-edge.com/deploy_72.png" } },
+          text: "",
+          permalink: "https://acme.slack.com/archives/CRELEASE/p1700001000",
+          blocks: [
+            { type: "header", block_id: "h1", text: { type: "plain_text", text: "Release 1.4 ready" } },
+            {
+              type: "section",
+              block_id: "s1",
+              text: { type: "mrkdwn", text: "Ping <@UPRO> in <#CRELEASE>" },
+              fields: [{ type: "mrkdwn", text: "*Status:* Green" }],
+              accessory: { type: "image", image_url: "https://cdn.example/badge.png", alt_text: "Build badge" },
+            },
+            { type: "divider" },
+            {
+              type: "context",
+              elements: [
+                { type: "image", image_url: "http://insecure.example/drop.png", alt_text: "Dropped" },
+                { type: "mrkdwn", text: "Triggered by <@UBOB>" },
+              ],
+            },
+            { type: "image", image_url: "javascript:alert(1)", alt_text: "Blocked" },
+            { type: "image", image_url: "https://cdn.example/preview.png", alt_text: "Release chart", title: { type: "plain_text", text: "Metrics" } },
+            {
+              type: "actions",
+              block_id: "a1",
+              elements: [
+                {
+                  type: "button",
+                  action_id: "approve_release",
+                  text: { type: "plain_text", text: "Approve" },
+                  value: "rel-14",
+                  style: "primary",
+                  confirm: {
+                    title: { type: "plain_text", text: "Confirm deploy" },
+                    text: { type: "mrkdwn", text: "Ship to production?" },
+                    confirm: { type: "plain_text", text: "Ship" },
+                    deny: { type: "plain_text", text: "Cancel" },
+                  },
+                },
+                {
+                  type: "button",
+                  action_id: "open_logs",
+                  text: { type: "plain_text", text: "View logs" },
+                  url: "https://ci.example/runs/14",
+                },
+                {
+                  type: "button",
+                  action_id: "bad_url",
+                  text: { type: "plain_text", text: "Unsafe link" },
+                  url: "https://user:secret@evil.example/phish",
+                },
+              ],
+            },
+          ],
+          attachments: [
+            {
+              color: "2eb886",
+              service_name: "GitHub",
+              service_icon: "https://github.example/icon.png",
+              author_name: "Priya",
+              author_link: "https://github.example/priya",
+              author_icon: "http://insecure.example/avatar.png",
+              title: "PR #99",
+              title_link: "https://github.example/org/repo/pull/99",
+              text: "Reviewed by <@UPRO>",
+              from_url: "https://github.example/org/repo/pull/99",
+              thumb_url: "https://github.example/thumb.png",
+              footer: "Alpha CI",
+              fields: [{ title: "Checks", value: "All green", short: true }],
+            },
+            {
+              color: "expression(alert(1))",
+              title: "Sanitized color",
+              title_link: "javascript:alert(1)",
+            },
+          ],
+          files: [
+            {
+              id: "F99",
+              name: "release-notes.png",
+              title: "Release notes",
+              mimetype: "image/png",
+              filetype: "png",
+              size: 12345,
+              permalink: "https://acme.slack.com/files/F99",
+              thumb_480: "http://insecure.example/thumb480.png",
+              thumb_360: "https://files.slack.com/thumb360.png",
+              original_w: 800,
+              original_h: 600,
+            },
+          ],
+        })
+
+        const history = await run(agent.history("T1", "CRELEASE"))
+        const richMessage = history.messages.find((item) => item.ts === richTs)
+        assert.isDefined(richMessage)
+        assert.equal(richMessage?.userImage, "https://avatars.slack-edge.com/deploy_72.png")
+        assert.equal(richMessage?.permalink, "https://acme.slack.com/archives/CRELEASE/p1700001000")
+        assert.include(richMessage?.text ?? "", "Release 1.4 ready")
+        assert.include(richMessage?.text ?? "", "<@UPRO|Priya Dev>")
+        assert.include(richMessage?.text ?? "", "<#CRELEASE|release-ops>")
+        assert.equal(richMessage?.blocks?.length, 6)
+        assert.deepEqual(richMessage?.blocks?.[0], { type: "header", blockId: "h1", text: "Release 1.4 ready" })
+        assert.deepEqual(richMessage?.blocks?.[3], {
+          type: "context",
+          elements: [{ type: "text", text: "Triggered by <@UBOB|Bob Stone>" }],
+        })
+        assert.deepEqual(richMessage?.blocks?.[4], {
+          type: "image",
+          imageUrl: "https://cdn.example/preview.png",
+          altText: "Release chart",
+          title: "Metrics",
+        })
+        assert.deepEqual(richMessage?.blocks?.[5], {
+          type: "actions",
+          blockId: "a1",
+          elements: [
+            {
+              type: "button",
+              actionId: "approve_release",
+              text: "Approve",
+              value: "rel-14",
+              style: "primary",
+              confirm: {
+                title: "Confirm deploy",
+                text: "Ship to production?",
+                confirm: "Ship",
+                deny: "Cancel",
+              },
+            },
+            {
+              type: "button",
+              actionId: "open_logs",
+              text: "View logs",
+              url: "https://ci.example/runs/14",
+            },
+            {
+              type: "button",
+              actionId: "bad_url",
+              text: "Unsafe link",
+            },
+          ],
+        })
+        assert.equal(richMessage?.attachments?.length, 2)
+        assert.deepEqual(
+          [richMessage?.attachments?.[0]?.color, richMessage?.attachments?.[0]?.authorIcon, richMessage?.attachments?.[0]?.text, richMessage?.attachments?.[1]?.color, richMessage?.attachments?.[1]?.titleLink],
+          ["#2eb886", undefined, "Reviewed by <@UPRO|Priya Dev>", undefined, undefined],
+        )
+        assert.deepEqual(richMessage?.files, [{
+          id: "F99",
+          name: "release-notes.png",
+          title: "Release notes",
+          mimeType: "image/png",
+          fileType: "png",
+          size: 12345,
+          permalink: "https://acme.slack.com/files/F99",
+          thumbUrl: "https://files.slack.com/thumb360.png",
+          width: 800,
+          height: 600,
+        }])
+
+        const catalog = await run(agent.commands("T1"))
+        assert.deepEqual(catalog.map((entry) => entry.name), ["me", "shrug", "topic", "leave", "mute", "unmute"])
+        assert.deepEqual(await refused(agent.commands("T_MISSING")), { status: 404, code: "SlackNoAccount" })
+
+        const meResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/me", text: "checks the deploy" }))
+        assert.deepEqual([meResult.ok, meResult.kind], [true, "posted"])
+        assert.isDefined(meResult.ts)
+
+        const shrugResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "shrug", text: "works on my box", threadTs: richTs }))
+        assert.deepEqual([shrugResult.ok, shrugResult.kind], [true, "posted"])
+        assert.ok(slack.messages("CRELEASE").some((msg) => msg.ts === shrugResult.ts && msg.thread_ts === richTs && msg.text.includes("works on my box")))
+
+        const topicResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/topic", text: "Release 1.4 shipped" }))
+        assert.deepEqual([topicResult.ok, topicResult.kind], [true, "updated"])
+        const updatedInfo = await run(agent.info("T1", "CRELEASE"))
+        assert.equal(updatedInfo.topic, "Release 1.4 shipped")
+
+        const muteResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/mute" }))
+        assert.deepEqual([muteResult.ok, muteResult.kind], [true, "muted"])
+        assert.equal((await run(agent.info("T1", "CRELEASE"))).muted, true)
+        const unmuteResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/unmute" }))
+        assert.deepEqual([unmuteResult.ok, unmuteResult.kind], [true, "muted"])
+        assert.equal((await run(agent.info("T1", "CRELEASE"))).muted, false)
+
+        const callsBeforeBadCmd = slack.calls.length
+        for (const badCmd of [
+          { channel: "CRELEASE", command: "/unknown", text: "hi" },
+          { channel: "", command: "/me", text: "hi" },
+          { channel: "CRELEASE", command: "/me", text: "   " },
+          { channel: "CRELEASE", command: "/me", text: "waves", threadTs: richTs },
+          { channel: "CRELEASE", command: "/shrug", text: "" },
+          { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_991) },
+          { channel: "CRELEASE", command: "/topic" },
+          { channel: "CRELEASE", command: "/shrug", text: "hi", threadTs: "bad-ts" },
+          { channel: "CRELEASE", command: "/me", text: "x".repeat(40_001) },
+        ]) {
+          assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/commands", badCmd)).status, 400)
+        }
+        assert.equal(slack.calls.length, callsBeforeBadCmd)
+
+        const maxShrugResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_990) }))
+        assert.deepEqual([maxShrugResult.ok, maxShrugResult.kind], [true, "posted"])
+        assert.ok(slack.messages("CRELEASE").some((msg) => msg.ts === maxShrugResult.ts && msg.text.length === 40_000))
+
+        const leaveResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/leave" }))
+        assert.deepEqual([leaveResult.ok, leaveResult.kind], [true, "left"])
+        const afterLeave = await run(agent.conversations("T1", "all", ""))
+        assert.isUndefined(afterLeave.conversations.find((item) => item.id === "CRELEASE"))
+
+        await run(agent.front())
+        slack.postRaw("CGENERAL", {
+          bot_id: "BDEPLOY",
+          subtype: "bot_message",
+          username: "Deploy Bot",
+          text: "",
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: "<@UOWNER> rollout complete" } }],
+        })
+        await vi.waitFor(() => {
+          const notice = host.notices.find((item) => item.title === "Deploy Bot in #general")
+          assert.isDefined(notice)
+          assert.include(notice?.body ?? "", "@Ana Owner rollout complete")
+        })
+      } finally {
+        await run(agent.signOut("T1")).catch(() => undefined)
         served.close()
         slack.close()
       }

@@ -12,9 +12,11 @@ messages). A conversation the owner never read has a `last_read` of zero,
 which Slack refuses as `oldest`, so its count asks for the newest messages
 with no `oldest`. A count that the page did not hold whole, including a page
 Slack shortened under its rate limits, is shown as "at least" that many.
-A conversation Slack refuses to count or to read stays uncounted and is
-asked again in a later round; it never keeps the others from being counted
-or read.
+A conversation Slack refuses to count stays uncounted and is tried again
+only when the agent sees activity there or once the refusal is five minutes
+old, never in every round; one Slack refuses to read is asked again in a
+later round.
+Neither keeps the others from being counted or read.
 A conversation is counted again when the agent sees activity there, and
 otherwise once its count is five minutes old, a bounded number of
 conversations at a time: those never counted or with new activity first,

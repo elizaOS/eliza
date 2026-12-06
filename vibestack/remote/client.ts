@@ -927,6 +927,16 @@ async function noteSubmodules(worktree: Worktree) {
   if (changed) note(`uncommitted changes in ${changed.split("\n").join(", ")} are not sent to the box`);
 }
 
+const SWEEP_EVERY_MS = 6 * 3_600_000;
+
+/** `gc --stopped` in a process of its own, at most every six hours: deleting long-stopped sandboxes is no command's to wait on. */
+function sweepLater() {
+  if (Date.now() - (readState<{ at?: number }>("sweep", "boat")?.at ?? 0) < SWEEP_EVERY_MS) return;
+  writeState("sweep", "boat", { at: Date.now() });
+  const cli = path.join(import.meta.dirname, import.meta.filename.endsWith(".js") ? "cli.js" : "cli.ts");
+  spawn(process.execPath, [cli, "gc", "--stopped"], { detached: true, stdio: "ignore" }).unref();
+}
+
 export async function runRemote(inv: Invocation): Promise<number> {
   const layers = projectLayers(inv.worktree);
   const named = requirementsFor(layers, inv.script);
@@ -1003,6 +1013,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
         // The image is this runner's own business: whatever goes wrong with it, the command's exit code stands.
         try {
           if (result.code === 0 && result.facts) afterRun({ provider, worktree: inv.worktree, facts: result.facts, say: note });
+          if (loadMachine().providers[provider.name]?.kind === "boat") sweepLater();
         } catch (error) {
           note(`the repository's image was not checked: ${(error as Error).message.split("\n")[0]}`);
         }

@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "PLAYWRIGHT_BROWSERS_PATH",
     "QUINT_HOME",
     "VITEST_MAX_WORKERS"
   ],
@@ -160,7 +161,10 @@
         "test",
         "test:browser"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "vibestack-studio#check": {
       "dependsOn": [
@@ -170,7 +174,10 @@
         "test:browser",
         "//#build"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "//#gen": {
       "env": [
@@ -205,7 +212,7 @@
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/**",
-        "!vibestack/{testing,stories,design}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
         "!vibestack/fixtures/**",
         "!vibestack/examples/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
@@ -296,6 +303,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -330,6 +338,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -365,6 +374,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -405,6 +415,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -424,7 +435,7 @@
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
         "!vibestack/{studio,fixtures}/**",
-        "!vibestack/{testing,stories,design}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**",
@@ -434,6 +445,7 @@
         "vibestack/examples/*/.spec-cache/tests-*.json.{gz,zst}"
       ],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -675,6 +687,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "CHROME",
         "CI",
         "JAVA_HOME"
       ]

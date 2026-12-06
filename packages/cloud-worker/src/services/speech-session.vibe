@@ -815,7 +815,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   const standing = (opened: SpeechTicket, id: string, afterWindow?: DeferInference) => effect {
     const decision = try tryPromise({ try: () => runtime.lookup(opened.credential, false, runtime.readOnly ? { socket: { id } } : undefined, afterWindow), catch: () => refused("ServiceUnavailable") })
     if (decision.kind === "denied") {
-      providerObservation = { tag: "RefusedProviderObservation" }
+      if (decision.refusal.code !== "ServiceUnavailable") providerObservation = { tag: "RefusedProviderObservation" }
       throw new Refused({ refusal: decision.refusal })
     }
     if (decision.grant.caller.userId !== opened.userId || decision.grant.caller.organizationId !== opened.organizationId) {
@@ -949,6 +949,11 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     providerInputAllowed: () => effect {
       const now = try Clock.currentTimeMillis
       return cachedProviderInputAllowed(providerObservation, now)
+    },
+    observe: (id) => effect {
+      const opened = ticket
+      if (opened === undefined || providerObservation.tag === "RefusedProviderObservation") return
+      try standing(opened, id)
     },
     settleWindow: (_id, window, usage) => effect {
       const known = windows.get(window)
@@ -1109,6 +1114,7 @@ export const relaySession: RelaySession = {
   dispatchWindow: (id, window) => dispatchWindow(id, window),
   beforeProviderStart: () => Effect.void,
   providerInputAllowed: () => Effect.succeed(true),
+  observe: () => Effect.void,
   settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
   retire: (id) => Effect.asVoid(retire(id, "Stopped")),
   ended: sessionEnding

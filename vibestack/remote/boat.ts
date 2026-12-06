@@ -406,10 +406,16 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
         name: String(findKey(item, "id") ?? "?"),
         state: String(findKey(item, "state") ?? "?"),
         detail: `${String(findKey(item, "name") ?? "")} ${String(findKey(item, "type") ?? findKey(item, "size") ?? "")}`.trim(),
+        ...(Date.parse(String(findKey(item, "stoppedAt") ?? "")) ? { stoppedAt: Date.parse(String(findKey(item, "stoppedAt"))) } : {}),
       }));
     },
     async stop(id) { await boat(["stop", id, "--yes"]); },
     async destroy(id) { await boat(["delete", id, "--yes"]); },
+    async destroyIfStopped(id) {
+      if (!/^stopped$/i.test(stateOf(await info(id)))) return false;
+      await boat(["delete", id, "--yes"]);
+      return true;
+    },
     images: {
       save: saveSnapshot,
       async remove(snapshot) { await boat(["snapshot", "rm", snapshot], { quiet: true }); },

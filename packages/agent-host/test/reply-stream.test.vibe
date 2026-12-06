@@ -18,38 +18,70 @@ type Frame = {
 
 module node {
   import { readReplyStream } from "@elizaos/agent"
-  import { streamRoutes, type TurnEnd } from "../src/conversation/stream.vibe"
+  import { streamRoutes, type AdmittedStream, type TurnEnd } from "../src/conversation/stream.vibe"
   import type { AgentRuntime } from "@elizaos/core"
   import { Effect } from "effect"
 
-  export async function slowReader(end: TurnEnd, cancel: boolean) {
-    const aborted = Promise.withResolvers<boolean>()
-    const [route] = streamRoutes(async () => ({
-      kind: "admitted", verdict: { tag: "Owner", turn: 1 },
-      run: async (writer, left) => {
-        writer.acknowledge("Sure.")
-        if (cancel) {
-          left.addEventListener("abort", () => { aborted.resolve(left.aborted) }, { once: true })
-          await aborted.promise
-        }
-        if (end.type === "done" && end.kind.tag === "Answered") writer.ready("Ready.", end.actionResults)
-        return end
-      },
-    }))
+  async function openOwnedStream(run: AdmittedStream["run"]) {
+    const [route] = streamRoutes(async () => ({ kind: "admitted", verdict: { tag: "Owner", turn: 1 }, run }))
     const response = await route?.handler({
       parameters: new Map([["id", "conversation"]]), query: new Map(), headers: new Map(),
       body: { text: "Open Calendar" }, signal: new AbortController().signal,
     })
     if (!(response instanceof Response) || response.body === null) throw new Error("Missing reply stream")
+    return response.body
+  }
+
+  export async function slowReader(end: TurnEnd, cancel: boolean) {
+    const aborted = Promise.withResolvers<boolean>()
+    const body = await openOwnedStream(async (writer, left) => {
+      writer.acknowledge("Sure.")
+      if (cancel) {
+        left.addEventListener("abort", () => { aborted.resolve(left.aborted) }, { once: true })
+        await aborted.promise
+      }
+      if (end.type === "done" && end.kind.tag === "Answered") writer.ready("Ready.", end.actionResults)
+      return end
+    })
     await Promise.resolve()
-    if (cancel) { await response.body.cancel(); return [await aborted.promise] }
+    if (cancel) { await body.cancel(); return [await aborted.promise] }
     const seen: string[] = []
-    const result = await readReplyStream(response.body, {
+    const result = await readReplyStream(body, {
       onStatus: (value) => { seen.push(value) },
       onAcknowledgment: (cue) => { seen.push(cue) },
       onReady: () => { seen.push("ready") },
     })
     return [...seen, result.kind]
+  }
+
+  export async function settledReader(end: Extract<TurnEnd, { type: "done" }>, failAfterSettlement: boolean) {
+    const firstPreview = Promise.withResolvers<void>()
+    const finalStatus = Promise.withResolvers<void>()
+    const body = await openOwnedStream(async (writer) => {
+      writer.restart(end.fullText, false)
+      writer.append(" While queued.", true)
+      writer.ready("Unrelated queued reply.", end.actionResults)
+      await firstPreview.promise
+      writer.replace("A late draft.", true)
+      writer.restart("Another attempt.", true)
+      writer.ready("Unrelated published reply.", end.actionResults)
+      writer.status("speaking")
+      await finalStatus.promise
+      return failAfterSettlement ? { ...end, kind: { tag: "Aborted" }, fullText: "Different aborted text." } : end
+    })
+    const previews: Array<{ text: string; provisional: boolean }> = []
+    const ready: string[] = []
+    const result = await readReplyStream(body, {
+      onPreview: (text, provisional) => {
+        previews.push({ text, provisional })
+        firstPreview.resolve()
+      },
+      onStatus: (value) => {
+        if (value === "speaking") finalStatus.resolve()
+      },
+      onReady: (text) => { ready.push(text) },
+    })
+    return { previews, ready, text: result.kind === "Done" ? result.text : result.kind }
   }
 
   /** @throws {never} */
@@ -64,7 +96,7 @@ module node {
     }
   }
 }
-import { delayReplyWrite, slowReader } from node
+import { delayReplyWrite, settledReader, slowReader } from node
 
 const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
@@ -99,14 +131,19 @@ function settledOrder(frames: readonly Frame[]) {
   }
 }
 
-it.live('A slow reader gets its accepted receipt before a successful final, while errors and cancellation take effect immediately (spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; spec/agent/conversation/replyStream.md, "A client that leaves aborts the turn it streams, and nothing more is written to it")', effect () => {
+it.live('A slow reader receives the accepted cue and keeps settled text, while errors and cancellation take effect immediately (spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/replyStream.md, "A client that leaves aborts the turn it streams, and nothing more is written to it")', effect () => {
   const done = { type: "done" as const, fullText: "Ready.", actionResults: [], agentName: "Agent", messageId: "reply", userMessageId: "user" }
   const answered = { ...done, kind: { tag: "Answered" as const } }
   const reads = try host("read after the turn finished", () => Promise.all([
     slowReader(answered, false), slowReader({ ...done, kind: { tag: "Aborted" } }, false),
     slowReader({ type: "error", code: "FAILED", message: "Could not finish" }, false), slowReader(answered, true),
+    settledReader(answered, false), settledReader(answered, true),
   ]))
-  try Effect.try(() => assert.deepStrictEqual(reads, [["thinking", "Sure.", "Done"], ["thinking", "Done"], ["thinking", "Failed"], [true]]))
+  try Effect.try(() => assert.deepStrictEqual(reads, [
+    ["thinking", "Sure.", "Done"], ["thinking", "Done"], ["thinking", "Failed"], [true],
+    { previews: [{ text: "Ready.", provisional: false }], ready: [], text: "Ready." },
+    { previews: [{ text: "Ready.", provisional: false }], ready: [], text: "Failed" },
+  ]))
 })
 
 for (const transport of ["socket", "http"] as const) {

@@ -1,4 +1,4 @@
-// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/access/routes.md, "A request matches a route by method, delivery, every segment and every query key"
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/access/routes.md, "A request matches a route by method, delivery, every segment and every query key"
 import {
   fireReplyCarriesTheRow, wellFormedVerb,
   type FireOutcome, type RefusalReason, type RequestKey, type TaskStatus, type Verb,

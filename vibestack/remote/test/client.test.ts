@@ -109,7 +109,9 @@ describe("command names", () => {
       scriptOf("vsr", ["env", "CI=1"]),
       scriptOf("pnpm", ["exec", "env", "-S", "CI=1 pnpm --dir x verify"]),
       scriptOf("vsr", ["env", "-P", "/usr/local/bin", "-u", "X", "--", "pnpm", "lint"]),
-    ]).toEqual(["verify", "eslint", "test", "check", null, "verify", "lint"]);
+      scriptOf("vsr", ["npm", "run", "verify:browser", "--", "--grep", "x"]),
+      scriptOf("vsr", ["npm", "test"]),
+    ]).toEqual(["verify", "eslint", "test", "check", null, "verify", "lint", "verify:browser", "test"]);
     const needs = (script: string | null): Requirements => requirementsFor([{ commands: { dafny: { memoryGb: 16 } } }], script);
     expect(needs(scriptOf("vsr", ["dafny", "verify"]))).toMatchObject({ memoryBytes: 16 * GB });
     expect(route("pnpm", ["exec", "vitest"], needs)).toEqual({ where: "remote", argv: ["pnpm", "exec", "vitest"], script: "vitest" });

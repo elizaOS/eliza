@@ -291,7 +291,7 @@ it("Propose only operations the device can check: a keypad, a contact search or 
     ["ReportedApplied", "refused", "ReportedApplied", "refused", "ReportedApplied", "ReportedUnknown", "ReportedApplied"])
 })
 
-it("Propose only operations the device can check: an album or share names the open photo only under photos.view-selected.v1, and a capture's library ID and lens each need their capability", () => {
+it("Propose only operations the device can check: an album or share names the open photo only under photos.view-selected.v1, opening the newest item needs photos.view-newest.v1, and a capture's library ID and lens each need their capability", () => {
   const view = "photos.library.v1,photos.view.v1"
   const openShare = { type: "photos_share", selected: true }
   const openAlbum = { type: "photos_album_create", name: "Trip", ids: [], selected: true }
@@ -300,6 +300,10 @@ it("Propose only operations the device can check: an album or share names the op
   assert.isDefined(validate(openAlbum, negotiation(true, `${view},photos.view-selected.v1`), "NoBinding"))
   assert.isDefined(validate(samples.PhotosShare, negotiation(true, view), "NoBinding"))
   assert.strictEqual(readOperation({ type: "photos_share", ids: [photo], selected: true }), undefined)
+  const newest = { type: "photos_open", newest: true, kind: "image" }
+  assert.isUndefined(validate(newest, negotiation(true, `${view},photos.view-selected.v1`), "NoBinding"))
+  assert.strictEqual(validate(newest, negotiation(true, `${view},photos.view-newest.v1`), "NoBinding")?.versionTwo, true)
+  assert.strictEqual(readOperation({ type: "photos_open", newest: true, id: photo }), undefined)
   const review = { outcome: "applied", operationId: "n1", result: { kind: "photos_share", status: "review_opened", count: 1, missing: 0 } }
   assert.strictEqual(outcome(openShare, review), "ReportedApplied")
   assert.strictEqual(outcome(openShare, { ...review, result: { ...review.result, count: 2 } }), "refused")

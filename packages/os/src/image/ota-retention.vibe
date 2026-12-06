@@ -1,4 +1,4 @@
-// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"
+// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"; spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"
 import { retentionAdmitted, type BuildKeys } from "../../gen/os__update__operator.effect.vibe"
 import type { ReleaseChannel } from "../../gen/os__image__signing.effect.vibe"
 import { parseDigest } from "./apk.vibe"
@@ -47,7 +47,7 @@ function buildKeys(fingerprint: string): BuildKeys {
 }
 
 effect function inspect(channel: ReleaseChannel, recordFile: string, signedTargetFiles: string, signedImage: string) {
-  const release = try loadReleaseRecord(recordFile, channel)
+  const release = try loadReleaseRecord(recordFile, channel, "release")
   const wire = release.record
   const record = try releaseArtifact(recordFile)
   const targetFiles = try releaseArtifact(signedTargetFiles)

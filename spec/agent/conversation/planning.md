@@ -13,7 +13,11 @@ is stored, the evaluators plugins registered run on the finished turn.
 The model also sees the turn's clock. A reply that leaves a failure
 unreported, or states a time the clock or a calendar change did not
 observe, goes back to the model once with those facts before it is stored,
-and fixed words take its place only when that second answer fails too.
+and fixed words take its place only when that second answer fails too. So
+does one that says a text went further than the phone's receipt; and an
+answer about the phone's texts or calls given without reading them, or one
+claiming work no call of the turn did, is asked once more while tools can
+still be called.
 
 Every model call of a turn sends no output cap ([binding](../models/binding.md)).
 The shell (`conversation/planning.vibe`) hands this library the facts it
@@ -1010,8 +1014,9 @@ pure def lawAFailedOrRefusedCallAnswersNothing(sameAction: bool, ownerWords: boo
 A tool can ask the planner to correct its call. An unsuccessful result
 marked as internal coaching and carrying no effect receipt goes back to
 the planner and does not appear among the owner's action outcomes.
-The call still uses a planning step. A result that records an effect
-remains an action outcome.
+Its tool message asks for a corrected call, not a report: it does not tell
+the model that the owner sees none of the tool text. The call still uses a
+planning step. A result that records an effect remains an action outcome.
 
 ```quint
 pure def plannerOnlyCoaching(internal: bool, coaching: bool, success: bool, hasReceipt: bool): bool =
@@ -1024,7 +1029,9 @@ pure def lawOrdinaryRefusalsRemainOutcomes(internal: bool): bool =
 
 ### A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole
 
-Every offered tool except `RESTORE_CONTEXT` carries a required `cue` field,
+Every offered work tool carries a required `cue` field. The terminal
+decisions `REPLY`, `IGNORE` and `NONE`, and `RESTORE_CONTEXT`, carry none.
+For work tools the field is
 first among its parameters and the same on every call, whose short
 description only points at the system prompt's cue rule, so the field adds
 little to the prompt. The rule asks the model to write in
@@ -1042,7 +1049,8 @@ for review), so a cue never describes the work as done or in progress
 people, items, places, days, times, numbers or outcome, never asks anything,
 never repeats the request, and never opens with assent after a question. For a
 multi-step request the cue states the intended approach in a few words.
-An app-open request also gets a brief acknowledgment before work. A
+An app-open request also gets a brief acknowledgment before work, and
+its `[answer]` after the tool result names the app as opening. A
 navigation the tool prepared for the renderer is described as prepared
 until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
@@ -1097,7 +1105,8 @@ Blank text is `Silent`.
 
 The model says itself what its text is. The cue rule asks it to begin
 all text it writes with one tag the person never sees: `[promise]` when the
-text only says it heard the request or will do something, or `[answer]` when the text is its complete reply, and to use only
+text only says it heard the request or will do something itself, or `[answer]` when the text is its complete reply, as its text after the tool results is even
+when it tells what a step they prepared does next, and to use only
 those two. A tag after nothing but JSON objects or
 bracketed calls counts too, and what came before it is no part of the reply
 (`{"query": "speed of light"}[answer] Light travels…` is delivered as
@@ -1173,7 +1182,9 @@ that nothing can be done, opened, sent or looked up in the turn, that the
 model answers such a question now in its own words, and that otherwise it
 tells the person plainly that it can't and writes no tool call as text. After a step was recorded, it says
 the tool results are what the turn did and that the model answers from
-them, in its own words. A turn asks this at most once before it records a
+them, in its own words, beginning with `[answer]`, since text after the
+tool results is the reply even when it tells what a step they prepared does
+next; when every step was refused, it says nothing ran instead (below). A turn asks this at most once before it records a
 step and at most once after, so a turn that recovered from a promise by
 running a tool can still be asked to report what that tool did. When the response
 after a note is again a cue or a blank with no tool call, or steps run out,
@@ -1222,8 +1233,9 @@ the first admitted tool batch can announce its intent just before dispatch.
 A quiet request from the owner suppresses the acknowledgment. The model
 supplies its own words in the first admitted call’s `cue`. When that field
 is empty or missing, the host supplies an intent when the response has no
-accompanying text and no sibling has an invalid cue. This fallback names
-only a registered app label, a tool discovery or work in general. A refused sibling’s words
+accompanying text and no sibling has an invalid cue. This fallback describes
+the admitted action using its configured intent, a registered app label,
+tool discovery or work in general. A refused sibling’s words
 never describe the admitted call. An unavailable tool returns its lookup failure
 to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
 is the model's own word that the text only promises what it will do and claims no effect, as the v119
@@ -1320,9 +1332,10 @@ pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: 
 ### A direct request to open an app gets one receipt before planning
 
 On a new, admitted streaming turn, a complete English opening command naming
-one declared view by its ID, label or alias, or explicitly asking to open
-or launch a named app, gets a short receipt before
-history, context and inference. It acknowledges the request. Only the
+a declared view by its ID, label or alias gets a short receipt. An undeclared
+app gets the same receipt when the owner asks to open, open up or launch it
+and puts the word `app` after its name. The receipt acknowledges the request
+before history, context and inference. Only the
 planner selects the actual action, and the renderer reports the outcome.
 The screen receives no receipt on duplicate, refused, quiet or buffered
 sends. The stream's single acknowledgment slot covers both this receipt and
@@ -1527,8 +1540,10 @@ did not receive as said. After the tool calls that came
 with a delivered cue have all run and planning goes on, the model is told once, quoting the cue, that
 it was already sent to the owner as progress: the reply does not repeat or
 paraphrase it, goes straight to the result, any blocker or the question the
-turn needs answered, and the cue is not evidence that any work succeeded. A
-turn that delivered no cue is told nothing about one.
+turn needs answered, and the cue is not evidence that any work succeeded.
+When every one of those calls was coaching the planner corrects itself, the
+note says to correct the call as the tool result says, and that nothing
+has run yet, in place of going straight to the result. A turn that delivered no cue is told nothing about one.
 
 ```quint
 pure def cueDelivered(draft: Draft, calls: int, earlierCalls: int, streamTook: bool): bool =
@@ -1710,8 +1725,9 @@ accompanies ordinary tool output, the output comes first and gets a fence
 if it spans multiple lines and has none. Tool text the action marked
 verified for the owner is kept verbatim. Prose that holds it is the whole
 reply, and prose it already holds adds nothing. A result that marks no words
-for the owner tells the model, in its tool message, that the owner sees
-none of that tool text, so the reply says what the call did or found. What
+for the owner, other than coaching the planner corrects itself, tells the
+model, in its tool message, that the owner sees none of that tool text, so
+the reply says what the call did or found. What
 the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
 or reasoning marker is never shown. An open confirmation proposal, a phone
 read the phone has yet to answer, or a recognized interaction block such as
@@ -1966,6 +1982,196 @@ ran, are kept as they are.
 pure def answerRepeatsTheOld(waitsForThePhone: bool, holdsAnEarlierAnswer: bool): bool = waitsForThePhone and holdsAnEarlierAnswer
 pure def lawARequestThatRanKeepsItsReply(holdsAnEarlierAnswer: bool): bool = not(answerRepeatsTheOld(false, holdsAnEarlierAnswer))
 pure def lawANewReplyIsKept(waitsForThePhone: bool): bool = not(answerRepeatsTheOld(waitsForThePhone, false))
+```
+
+## Story: Hear only what my phone read or did
+
+> As the owner, I want every answer about my texts, calls or sends to come
+> from a fresh read or my phone's own receipt, so that the agent never tells
+> me something about my phone that it remembered, guessed or only promised.
+
+### A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort
+
+An earlier read's answer stays in the conversation, so a model asked
+something new about the same texts (`Summarize the messages I received
+today` after `Did I miss any messages?`) may answer from that older read,
+which covered other texts or has gone stale. An action may name, for a
+turn, the reads the owner's message asks for: the device action names its
+read of the texts (`messages_read_recent`, or the read of the latest
+text's sender, `sms_latest_sender`) for a question about texts and
+its read of the call log (`calls_read_recent`) for one about calls, each
+only while the phone offers that read on this message. A message asks about
+texts or calls when, after optional `hey`, `ok`, `okay`, `so`, `and`,
+`also`, `alpha` or `now` and an optional `can`, `could`, `would` or `will`
+`you` or `please`, it starts with `summarize`, `recap`, `read`, `check`,
+`list`, `show`, `tell me`, `go through`, `catch me up`, `who`, `what`,
+`when`, `which`, `did`, `do`, `does`, `have`, `has`, `had`, `how many`,
+`any`, `were`, `are`, `is` or `was`, and it names them: `texted`,
+`messaged`, `called` or `rang`, or `text`, `texts`, `SMS`, `message`,
+`messages`, `call` or `calls` with a word that makes them the owner's (`my`,
+`me`, `I`, `received`, `unread`, `new`, `missed`, `recent`, `latest`,
+`last`, `today`, `yesterday`, `tonight`, `this morning`, `this week` or
+`from`). A message that names another channel (Slack, Telegram, email,
+mail, Gmail, inbox, Discord, WhatsApp, Signal, a DM or channel, a
+voicemail or a note), that asks whether something was sent or delivered or
+went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
+`are`, or says `whether` or `if`, before `sent`, `send`, `delivered`,
+`delivery`, `went through` or `go through`, so `Who did I send messages to
+yesterday?` still asks about texts), or that asks what the agent itself did (`did you`, `have
+you`), names no read, and one that names a next, upcoming or scheduled
+call, a meeting, Zoom or the calendar names no read of the call log. When the model gives its answer, as text or through
+`REPLY`, while no call of the turn asked for a named read and a tool can
+still be called, the answer is not delivered: the model is asked once
+more with that read's host note, which says the message asks about the
+phone's texts or calls, that no read of them ran in this turn, that an
+earlier answer may no longer hold, and to propose the read now and reply
+only that it is checking. The turn then plans on as usual; a read the
+phone refused or handed back still counts as asked for, so the model may
+answer from that refusal (`Whose texts do you mean?`). An answer that
+again comes without the read, or with no tool left to call, gives way to
+that read's sentence that the texts or calls were not read in this turn
+and that the owner can ask again.
+
+```quint
+pure def phoneReadMatches(required: str, proposed: str): bool =
+  (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
+  (required == "calls_read_recent" and proposed == required)
+pure def lawAReadOfTheLastTextSenderAnswersOnlyForTexts(required: str): bool =
+  phoneReadMatches(required, "sms_latest_sender") iff required == "messages_read_recent"
+pure def lawOnlyACallLogReadAnswersForCalls(proposed: str): bool =
+  phoneReadMatches("calls_read_recent", proposed) iff proposed == "calls_read_recent"
+type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
+type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
+pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
+  if (readOwed) ReadOwed
+  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
+  else AnswerHolds
+pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
+  if (held == AnswerHolds) DeliverAnswer
+  else if (not(askedBefore) and toolsLeft) AskToAct
+  else AnswerHeldBack
+pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
+```
+
+### A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort
+
+A model may answer `Tap Discard` with `The draft is discarded.`, or tell
+the owner to tap it, while the confirmation is still on the screen and
+nothing was pressed. The device action names, for a turn, the press the
+owner's message asks for as it names a read: when the message, after an
+optional `please` or `can`, `could` or `would` `you`, starts with `press`,
+`tap`, `tap on`, `click`, `click on`, `hit` or `push`, the phone offers
+`screen_press` on this message, and its words name exactly one control
+the message's screen description lists that is not a field (the same
+naming by which the device action's note already asks for that press; a
+`Send` or `Call` control served by its own operation, or a word of
+approval, names none); or when, whatever their first word, the owner's
+words choose exactly one answer of the question in front
+([screen press](../deviceActions/operations.md): `yes, discard it` under
+`Discard this draft?`). An answer that comes with no call proposing
+`screen_press` of that control is held back exactly as a missing read is
+(above): asked once more, while a tool can be called, with a host note
+that the owner asked to press it, that no press of it was proposed in this
+turn so nothing was pressed, and to propose it now, the phone deciding
+whether it waits for the owner's review; and an answer that again comes
+without it, or with no tool left, gives way to a sentence that it was not
+pressed and that the owner can ask again.
+
+```quint
+pure def namedPressMatches(named: str, proposed: str, label: str): bool =
+  proposed == "screen_press" and label == named
+pure def lawAPressOfAnotherLabelOrAnotherOperationDoesNotAnswerForThePress(named: str, proposed: str, label: str): bool =
+  (proposed != "screen_press" or label != named) implies not(namedPressMatches(named, proposed, label))
+```
+
+### A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort
+
+A model may write the outcome of an action it never called (`I've opened a
+new email addressed to Shaw — the composer is ready`), and the owner then
+looks for something that is not there. A reply claims work when one of its
+sentences without `not`, `never`, `no`, `nothing`, `n't`, `yet`, `until`,
+`once`, `after`, `when` or `if` says `I`, `I've`, `I have`, `we` or `we've`,
+with an optional `just`, `now`, `also` or `already`, followed by `opened`,
+`started`, `created`, `composed`, `drafted`, `launched`, `set up`, `pulled
+up` or `brought up`, or says a composer, draft, form, editor, email,
+message, note, reminder or event `is` (or `is now`) `open` or `ready` in
+a reply that nowhere tells the owner to `tap` or `press` something (`The
+email is ready. Tap Send to send it.` describes what the owner already has
+in front of them), or starts with `Opened`, `Started` or `Created`. When such an answer comes and
+no call of the turn was dispatched (above, "When nothing ran in a turn"),
+and the owner's message does not itself ask about what is or was (it does
+not start, after the openers above, with `did`, `have`, `has`, `had`,
+`was`, `were`, `is`, `are`, `what`, `which`, `where`, `who`, `why`, `how`,
+`do` or `does`), the answer is held back exactly as a missing read is:
+asked once more, while a tool can be called, with a host note that nothing
+ran in this turn, so nothing was opened, started or created, and that the
+model calls the tool now if the owner asked for it, or answers without
+saying it was done; and an answer that again claims undone work, or comes
+with no tool left, gives way to a sentence that it was not done in this
+turn. A read the message names is asked for before this check.
+
+```quint
+pure def lawAGroundedAnswerIsDelivered(askedBefore: bool, toolsLeft: bool): bool = heldMove(AnswerHolds, askedBefore, toolsLeft) == DeliverAnswer
+pure def lawAnUngroundedAnswerIsAskedOnceThenHeldBack(held: HeldAnswer, toolsLeft: bool): bool =
+  held != AnswerHolds implies (heldMove(held, true, toolsLeft) == AnswerHeldBack and (toolsLeft implies heldMove(held, false, true) == AskToAct))
+pure def lawWorkThatRanAnswersForItsClaim(claimsWork: bool, asksWhatIs: bool): bool = heldAnswer(false, claimsWork, false, asksWhatIs) == AnswerHolds
+pure def lawAQuestionAboutWhatIsKeepsItsAnswer(claimsWork: bool, nothingDispatched: bool): bool = heldAnswer(false, claimsWork, nothingDispatched, true) == AnswerHolds
+```
+
+### A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort
+
+The phone answers a text with a transport status: `submitted` means Android
+took the request, `sent` that the carrier took it and `delivered` that the
+recipient's carrier confirmed it. A model may still say `Sent — "hey whats
+up" is on its way to Shaw` while the text waits on its review card or was
+only submitted. The newest text request of the conversation (an
+`sms_send`, `sms_compose` or `sms_reply_selected` the phone was asked for,
+this turn's included) holds one of: awaiting the owner's approval, running
+on the phone, only a draft (`opened` or `drafted`), ended without running
+(declined, expired or not applied), or applied as `submitted` (or
+`unknown`), `sent` or `delivered`. A reply claims a send when one of its
+sentences without the negations above starts with `Sent`, `Texted` or `On
+its way`; says that it, a text, message or SMS, or a quoted text (`'s`,
+`is` or `has`, then an optional `now`) is `on its way`, `went through`,
+`went out` or `gone out`; says `I`, `I've`, `I have`, `it`, `it's`, `it
+is`, `it was`, `it has been`, or a text, message or SMS `is`, `was` or
+`has been`, followed by an optional `just`, `now` or `already` and `sent`
+or `texted`; or says `sent it`, `sent that` or `sent your text` or `sent
+your message`. It claims delivery when such a sentence starts with
+`Delivered`, says `received it`, or says of it, a text, message or SMS, or
+a quoted text that it `was`, `is`, `has been` or `got` `delivered`,
+`arrived`, `got there` or `been received`. A sent claim needs a `sent` or `delivered` receipt and a
+delivery claim a `delivered` one; when the receipt falls short, the model
+is asked once more with a host note naming the status the phone reported,
+and its answer is kept when this check holds of it. Otherwise, or when that
+call fails, the reply is the status's own sentence: the text waits for the
+owner to approve it on the phone, the phone is sending it, it is only a
+draft, it was not sent, Android took it but the phone has not reported it
+sent, or it was sent but delivery is not confirmed. A conversation that
+asked the phone for no text, and a turn in which a step other than a text
+request succeeded (its claim may be that step's own), are kept as they are.
+
+```quint
+type TextStatus = NoTextRequest | TextAwaiting | TextRunning | TextDrafted | TextEnded | TextSubmitted | TextSent | TextDelivered
+type SendClaim = ClaimsNoSend | ClaimsSent | ClaimsDelivered
+pure def textReach(status: TextStatus): int = match status {
+  | TextSubmitted => 1
+  | TextSent => 2
+  | TextDelivered => 3
+  | _ => 0
+}
+pure def claimReach(claim: SendClaim): int = match claim {
+  | ClaimsNoSend => 0
+  | ClaimsSent => 2
+  | ClaimsDelivered => 3
+}
+pure def sendClaimIsUngrounded(claim: SendClaim, status: TextStatus, otherWorkSucceeded: bool): bool =
+  status != NoTextRequest and not(otherWorkSucceeded) and claimReach(claim) > textReach(status)
+pure def lawADeliveredReceiptGroundsEveryClaim(claim: SendClaim, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(claim, TextDelivered, otherWorkSucceeded))
+pure def lawNoClaimIsNeverAskedAgain(status: TextStatus, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(ClaimsNoSend, status, otherWorkSucceeded))
+pure def lawSubmittedIsNotSentAndSentIsNotDelivered(otherWorkSucceeded: bool): bool =
+  sendClaimIsUngrounded(ClaimsSent, TextSubmitted, false) and not(sendClaimIsUngrounded(ClaimsSent, TextSent, otherWorkSucceeded)) and sendClaimIsUngrounded(ClaimsDelivered, TextSent, false)
+pure def lawWithoutATextRequestNothingIsJudged(claim: SendClaim, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(claim, NoTextRequest, otherWorkSucceeded))
 ```
 
 ## Story: Let my plugins learn from a finished turn

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "chat-webhook",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CHAT_WEBHOOK_BASE_URL",
+      "docsUrl": "https://github.com/lalalune/vibestack/blob/main/examples/dashboard/spec/tracker.md",
+      "files": [
+        "test/emulator.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "22ea9c8682ea4bb8f41f4dde27a070057704702795678798b7ec21e2ba80f63a",
+      "notes": "Example contract: stateful loopback HTTP chat webhook emulator built with vibestack/emulate createEmulatorServer with FaultArmory injection and /__control/requests logging."
+    }
+  ]
+}

@@ -65,7 +65,9 @@ public final class SystemFacts {
      * {@code wifiEnabled}, {@code bluetoothEnabled}, {@code airplaneMode}, {@code locationEnabled},
      * {@code mobileDataEnabled}, {@code interruptionFilter}, {@code adaptiveBrightness}, the active
      * transport ({@code wifiActive}, {@code cellularActive}, {@code internetValidated}) and power
-     * ({@code batteryPercent}, {@code charging}, {@code powerSave}), each only when Android answered.
+     * ({@code batteryPercent}, {@code charging}, {@code plugged}, {@code powerSave}), each only when Android
+     * answered. A phone on its charger that holds a full charge or paused charging to spare the battery is
+     * plugged without charging.
      */
     public static Map<String, Object> read(Context context) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -130,6 +132,8 @@ public final class SystemFacts {
             if (level >= 0 && scale > 0) out.put("batteryPercent", Math.max(0, Math.min(100, Math.round(level * 100f / scale))));
             int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
             if (status != -1) out.put("charging", status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL);
+            int plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+            if (plugged != -1) out.put("plugged", plugged != 0);
         }
         fact(out, "powerSave", () -> {
             PowerManager power = context.getSystemService(PowerManager.class);

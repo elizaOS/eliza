@@ -134,6 +134,19 @@ describe("snapshot", () => {
     expect(jobKeyOf(inv, first, {})).not.toBe(jobKeyOf(inv, edited, {}));
   });
 
+  it("leaves out files an earlier snapshot took while they were untracked once git ignores them, and keeps an ignored file HEAD tracks", async () => {
+    const dir = repo({ "a.txt": "a\n" });
+    write(dir, "kept.log", "tracked though ignored\n");
+    git(dir, "add", "kept.log");
+    git(dir, "commit", "-qm", "kept");
+    write(dir, "artifacts/run/out.txt", "output\n");
+    const index = path.join(dir, ".git", "vsr.index");
+    const tree = async () => git(dir, "ls-tree", "-r", "--name-only", (await snapshot({ worktree: dir, indexFile: index }, opts)).commit).split("\n").sort();
+    expect(await tree()).toEqual(["a.txt", "artifacts/run/out.txt", "kept.log"]);
+    fs.appendFileSync(path.join(dir, ".git", "info", "exclude"), "/artifacts/\n*.log\n");
+    expect(await tree()).toEqual(["a.txt", "kept.log"]);
+  });
+
   it("records deletions of tracked files", async () => {
     const dir = repo({ "a.txt": "a\n", "b.txt": "b\n" });
     fs.rmSync(path.join(dir, "b.txt"));
@@ -433,11 +446,14 @@ describe("run links", () => {
     const send = (frame: ToBox | Link, n?: number) => { if (child.stdin.writable) child.stdin.write(encode(frame, n)); };
     const hello = (seen: number) => send({ t: "hello", seen, client });
     const frames = () => lines.filter((line): line is Numbered<FromBox> => "frame" in line);
+    let acknowledging = acknowledge;
     // Like the client: acknowledge what arrived, often enough to keep the lease.
-    const ping = setInterval(() => { if (acknowledge && lines.some(isAck)) send({ t: "ack", n: frames().at(-1)?.n ?? 0 }); }, 200);
+    const ping = setInterval(() => { if (acknowledging && lines.some(isAck)) send({ t: "ack", n: frames().at(-1)?.n ?? 0 }); }, 200);
+    /** From now on the link acknowledges nothing, as a client that dies before it takes what comes next. */
+    const fallSilent = () => { acknowledging = false; };
     const closed = new Promise<void>((resolve) => child.on("close", () => { clearInterval(ping); resolve(); }));
     const find = <T extends FromBox["t"]>(t: T) => frames().find((line) => line.frame.t === t);
-    return { child, client, lines, send, hello, frames, find, closed };
+    return { child, client, lines, send, hello, frames, find, closed, fallSilent };
   }
 
   /** A first link that starts `request` as `runId` and, like the client, acknowledges the run. */
@@ -824,9 +840,10 @@ describe("run links", () => {
     first.send({ t: "ack", n: 0 });
     await until(() => (fs.existsSync(path.join(worktree, ".spec-cache", entry)) ? true : undefined), "the check to write its result");
     expect(seal("k")).toEqual({ facts: null, busy: 1 });
+    // Its client never collects it: the result waits on the saved box, and would in a copy.
+    first.fallSilent();
     fs.writeFileSync(path.join(worktree, "go"), "");
     const exit = await until(() => first.find("exit"), "the exit frame");
-    // Its client never collects it: the result waits on the saved box, and would in a copy.
     first.child.kill("SIGKILL");
     await until(() => (owned(home, "img-1") ? undefined : true), "the check's owner to leave");
     const second = await finish(home, "img-2", { ...request, key: "k2", worktree: path.join(home, "wt2"), argv: ["sh", "-c", `test -f .spec-cache/${entry}`] });
