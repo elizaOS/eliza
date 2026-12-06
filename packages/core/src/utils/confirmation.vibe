@@ -239,7 +239,7 @@ effect function requireConfirmation(
     return { status: "pending" }
   }
 
-    const record: PendingConfirmation = {
+const record: PendingConfirmation = {
     actionName: args.actionName,
     pendingKey: args.pendingKey,
     prompt: args.prompt,
