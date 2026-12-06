@@ -23,6 +23,7 @@ const OPEN_ASSIGNED_VALUE = String.raw`(?:${OPEN_DOUBLE_QUOTED_VALUE}|${OPEN_SIN
 const QUOTED_CREDENTIAL_KEY_SUFFIX = String.raw`(?:api[_.\-\s]?key|access[_.\-\s]?key|access[_.\-\s]?token|refresh[_.\-\s]?token|auth[_.\-\s]?token|bot[_.\-\s]?token|session[_.\-\s]?key|private[_.\-\s]?key|client[_.\-\s]?secret|seed[_.\-\s]?phrase|connection[_.\-\s]?string|webhook[_.\-\s]?url|passphrase|password|passwd|mnemonic|credential|authorization|cookie|secret|token|seed|key)`
 const QUOTED_CREDENTIAL_KEY_PREFIX = String.raw`(?:api|access|refresh|auth|bot|session|private|client|seed|connection|webhook)`
 const OPEN_ESCAPED_JSON_VALUE = String.raw`\\"(?:\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\]|[^"\\])*\\?(?:\\"[^\s]*)?`
+const CLI_CREDENTIAL_FLAG_SUFFIX = String.raw`(?:(?:api|access|session|private|master|signing|ssh|encryption)[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|bot[-_]?token|client[-_]?secret|seed[-_]?phrase|connection[-_]?string|webhook[-_]?url|pass[-_]?phrase|pass[-_]?word|passwd|mnemonic|credential|cookie|secret|token)`
 
 const OPENER_PATTERNS: readonly RegExp[] = [
   new RegExp(
@@ -41,7 +42,7 @@ const OPENER_PATTERNS: readonly RegExp[] = [
   ),
 
   new RegExp(
-    String.raw`--(?:api[-_]?key|token|secret|password|passwd)(?:(?:\s*=\s*|\s+)${OPEN_ASSIGNED_VALUE}?)?$`,
+    String.raw`--(?:[a-z0-9]+[-_]+)*${CLI_CREDENTIAL_FLAG_SUFFIX}(?:(?:\s*=\s*|\s+)${OPEN_ASSIGNED_VALUE}?)?$`,
     "i",
   ),
 

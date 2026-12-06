@@ -271,6 +271,46 @@ it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer
     proseOut.visible,
     "The monkey ate a cookie in 2026 this morning and the ring bearer walked homeward ",
   )
+
+  const compoundCliPending = [
+    "Here it is:\ncurl --access-token \"cli tok secret 987654",
+    "Here it is:\ncurl --client-secret \"cli space secret 987654",
+    "Here it is:\ncurl --refresh-token 'cli ref secret 987654",
+    "Here it is:\ncurl --private-key \"cli pk secret 987654",
+    "Here it is:\ncurl --seed-phrase \"custom words 987654",
+    "Here it is:\ncurl --my-app-auth-token \"cli auth secret 987654",
+  ]
+  for (const pending of compoundCliPending) {
+    const cliScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-cli-flags" }),
+      piiSession: new PseudonymSession(),
+    })
+    const partial = try Effect.try(() => cliScanner.push(pending))
+    assert.strictEqual(
+      partial.visible,
+      "Here it is:\ncurl ",
+      `compound CLI flag should hold back before flag in ${JSON.stringify(pending)} (got ${JSON.stringify(partial.visible)})`,
+    )
+    const rest = try Effect.try(() => cliScanner.flush())
+    assert.strictEqual(partial.visible + rest.visible, pending)
+  }
+
+  for (const benignCli of [
+    "Here it is:\ncurl --max-tokens unlimited ",
+    "Here it is:\ncurl --sort-key createdAt ",
+    "Here it is:\nvitest --seed deterministic ",
+  ]) {
+    const cliScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-benign-cli" }),
+      piiSession: new PseudonymSession(),
+    })
+    const streamed = try Effect.try(() => cliScanner.push(benignCli))
+    assert.strictEqual(
+      streamed.visible,
+      benignCli,
+      `benign CLI flag should stream without holding: ${JSON.stringify(benignCli)}`,
+    )
+  }
 })
 
 it.effect("GuardedStreamScanner bounds repeated opener walk-backs in O(window) per push without leaking trailing secrets", effect () => {
