@@ -1,0 +1,161 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"
+
+export type VerifiedBootTarget = "pixel10a" | "pixel10" | "pixel_tablet"
+
+export interface VerifiedBootTargetSpec {
+  readonly target: VerifiedBootTarget
+  readonly codename: string
+  readonly fstabs: readonly string[]
+}
+
+export const VERIFIED_BOOT_TARGETS: Readonly<Record<VerifiedBootTarget, VerifiedBootTargetSpec>> = {
+  pixel10a: {
+    target: "pixel10a",
+    codename: "stallion",
+    fstabs: [
+      "vendor/etc/fstab.zuma",
+      "vendor/etc/fstab.zumapro",
+      "vendor_ramdisk/system/etc/fstab.zuma",
+      "vendor_ramdisk/system/etc/fstab.zumapro",
+      "recovery/system/etc/recovery.fstab",
+    ],
+  },
+  pixel10: {
+    target: "pixel10",
+    codename: "frankel",
+    fstabs: [
+      "vendor/etc/fstab.laguna",
+      "vendor_ramdisk/system/etc/fstab.laguna",
+      "vendor/etc/fstab.laguna-fips",
+      "vendor_ramdisk/system/etc/fstab.laguna-fips",
+      "recovery/system/etc/recovery.fstab",
+    ],
+  },
+  pixel_tablet: {
+    target: "pixel_tablet",
+    codename: "tangorpro",
+    fstabs: [
+      "vendor/etc/fstab.gs201",
+      "vendor_ramdisk/system/etc/fstab.gs201",
+      "vendor/etc/fstab.gs201-fips",
+      "vendor_ramdisk/system/etc/fstab.gs201-fips",
+      "recovery/system/etc/recovery.fstab",
+    ],
+  },
+}
+
+export interface StageVerifiedBootOptions {
+  readonly target: VerifiedBootTarget
+  readonly vendorDirectory: string
+  readonly productName: string
+  readonly stockFirmwareAvbmeta?: string
+  readonly aosp?: string
+}
+
+export error VerifiedBootStagingRefused { target: string; message: string }
+
+const TOKEN = /^[a-z][a-z0-9_]*$/
+const MOUNT_OWNERS: ReadonlyMap<string, string> = new Map([
+  ["system", "vbmeta_system"],
+  ["system_dlkm", "vbmeta_system"],
+  ["system_ext", "vbmeta_system"],
+  ["product", "vbmeta_system"],
+  ["vendor", "vbmeta_vendor"],
+  ["vendor_dlkm", "vbmeta"],
+  ["boot", "boot"],
+  ["init_boot", "init_boot"],
+])
+
+export effect function rewriteFstabAvbOwners(content: string, sourceLabel: string) {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const line of content.split("\n")) {
+    const block = /^\s*([^#\s]+)\s/.exec(line)?.[1]
+    if (block === undefined) {
+      out.push(line)
+      continue
+    }
+    const slash = block.lastIndexOf("/")
+    const part = slash < 0 ? block : block.slice(slash + 1)
+    const owner = MOUNT_OWNERS.get(part)
+    if (owner === undefined) {
+      out.push(line)
+      continue
+    }
+    if (!/,avb=vbmeta(?=,|\s|$)/.test(line)) {
+      throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Unexpected AVB mount flags for ${block} in ${sourceLabel}` })
+    }
+    seen.add(part)
+    out.push(line.replace(/,avb=vbmeta(?=,|\s|$)/, `,avb=${owner}`))
+  }
+  if (seen.size !== MOUNT_OWNERS.size) {
+    throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Incomplete AVB mount table in ${sourceLabel}` })
+  }
+  return out.join("\n")
+}
+
+effect function resolveAospDir(aosp?: string) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  if (aosp !== undefined) return aosp
+  const start = try path.fromFileUrl(new URL(".", import.meta.url))
+  let directory = start
+  while (!(try files.exists(path.join(directory, "aosp", "devices", "pixel10a", "device.mk")))) {
+    const parent = path.dirname(directory)
+    if (parent === directory) throw new VerifiedBootStagingRefused({ target: "aosp", message: "The os package's aosp directory is missing" })
+    directory = parent
+  }
+  return path.join(directory, "aosp")
+}
+
+export effect function stageVerifiedBoot(sourceRoot: string, features: string, options: StageVerifiedBootOptions) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const spec = VERIFIED_BOOT_TARGETS[options.target]
+  if (spec === undefined) throw new VerifiedBootStagingRefused({ target: String(options.target), message: `Unsupported verified boot target: ${String(options.target)}` })
+  if (!TOKEN.test(options.vendorDirectory) || !TOKEN.test(options.productName)) {
+    throw new VerifiedBootStagingRefused({ target: options.target, message: "vendorDirectory and productName must be lowercase snake_case tokens" })
+  }
+  const aosp = try resolveAospDir(options.aosp)
+  const templateDir = path.join(aosp, "devices", options.target, "verified-boot")
+  const output = path.join(features, "verified-boot")
+  if (try files.exists(output)) {
+    throw new VerifiedBootStagingRefused({ target: options.target, message: `${output} already exists` })
+  }
+  const fail = (cause: { readonly message: string }) => new VerifiedBootStagingRefused({ target: options.target, message: cause.message })
+  try mapError(files.makeDirectory(output, { recursive: true }), fail)
+  const written: string[] = []
+  for (const name of ["BoardConfig.mk", "Android.mk"]) {
+    const raw = try mapError(files.readFileString(path.join(templateDir, name)), fail)
+    const rendered = raw
+      .replaceAll("@VENDOR_DIRECTORY@", options.vendorDirectory)
+      .replaceAll("@PRODUCT_NAME@", options.productName)
+    try mapError(files.writeFileString(path.join(output, name), rendered, { flag: "wx" }), fail)
+    written.push(`verified-boot/${name}`)
+  }
+  const avbmetaSource = options.stockFirmwareAvbmeta ?? path.join(templateDir, "stock-firmware.avbmeta")
+  if (try files.exists(avbmetaSource)) {
+    const bytes = try mapError(files.readFile(avbmetaSource), fail)
+    try mapError(files.writeFile(path.join(output, "stock-firmware.avbmeta"), bytes, { flag: "wx" }), fail)
+    written.push("verified-boot/stock-firmware.avbmeta")
+  }
+  const vendorDir = path.join(sourceRoot, "vendor", "google_devices", spec.codename, "proprietary")
+  for (const relative of spec.fstabs) {
+    const raw = try mapError(files.readFileString(path.join(vendorDir, relative)), fail)
+    const rewritten = try rewriteFstabAvbOwners(raw, relative)
+    const dest = path.join(output, relative)
+    try mapError(files.makeDirectory(path.dirname(dest), { recursive: true }), fail)
+    try mapError(files.writeFileString(dest, rewritten, { flag: "wx" }), fail)
+    written.push(`verified-boot/${relative}`)
+  }
+  const productMk = path.join(features, "product.mk")
+  try mapError(
+    files.writeFileString(
+      productMk,
+      `PRODUCT_ALLOWED_ANDROIDMK_FILES += vendor/${options.vendorDirectory}/brand/image-features/verified-boot/Android.mk\n`,
+      { flag: "a" },
+    ),
+    fail,
+  )
+  return { target: options.target, codename: spec.codename, written }
+}

@@ -54,7 +54,7 @@ jobs:
   prepare-gen:
     name: Prepare shared spec generation cache
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       key: ${{ steps.gen-key.outputs.key }}
     env: &cache-env
