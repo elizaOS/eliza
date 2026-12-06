@@ -1180,6 +1180,14 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   assert.deepStrictEqual([emails(invited), emails(dropped), guessed.text, absent.text, unnamed.text], [["sam@example.com", "ana@example.com"], ["ana@example.com"],
     "I won't invite bob@example.com: that exact address isn't in your request. Nothing was changed.", "Alex isn't a guest of that event. Nothing was changed.",
     "You didn't name ana@example.com as a guest to remove. Nothing was changed."])
+  const truncated = try guestChange("message-10", "Invite kim@example.co.uk to Sync", { addGuests: ["kim@example.co"] })
+  assert.deepStrictEqual([truncated.text, emails(truncated)], ["I won't invite kim@example.co: that exact address isn't in your request. Nothing was changed.", undefined])
+  for (const [id, address] of [["message-11", "kim@example.co.рф"], ["message-12", "ékim@example.co"]] as const) {
+    const refused = try guestChange(id, `Invite ${address} to Sync`, { addGuests: ["kim@example.co"] })
+    assert.deepStrictEqual([refused.success, emails(refused)], [false, undefined])
+  }
+  const punctuated = try guestChange("message-13", "Invite kim@example.co.", { addGuests: ["kim@example.co"] })
+  assert.deepStrictEqual([punctuated.success, emails(punctuated)], [true, ["ana@example.com", "kim@example.co"]])
   const lunch = try runCalendarAction(host, { ...ask, id: "message-9", text: "Add lunch with ana@example.com and save it now" },
     { subaction: "create_event", title: "Lunch", startAt: "2030-03-05T19:00:00Z", endAt: "2030-03-05T20:00:00Z", attendees: ["ana@example.com"], timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
   assert.deepStrictEqual(emails(lunch), ["ana@example.com"])
