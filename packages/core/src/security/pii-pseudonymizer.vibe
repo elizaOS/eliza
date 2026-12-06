@@ -508,8 +508,7 @@ export effect function learnPseudonyms(session: PseudonymSession, text: string) 
   session.learnSpans(text, spans)
 }
 
-const WORD_START_CHAR = /^[\p{L}\p{M}\p{N}_]/u
-const WORD_END_CHAR = /[\p{L}\p{M}\p{N}_]$/u
+const BOUNDARY_WORD_CHAR = "[\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{M}\\p{N}_]"
 
 export function compileReplacer(
   pairs: { from: string; to: string }[],
@@ -526,13 +525,12 @@ export function compileReplacer(
   }
   const alternation = [...rawByKey.values()]
     .sort((a, b) => b.length - a.length)
-    .map((token) => {
-      const lead = WORD_START_CHAR.test(token) ? "(?<![\\p{L}\\p{M}\\p{N}_])" : ""
-      const tail = WORD_END_CHAR.test(token) ? "(?![\\p{L}\\p{M}\\p{N}_])" : ""
-      return `${lead}${escapeRegExp(token)}${tail}`
-    })
+    .map(escapeRegExp)
     .join("|")
-  const regex = new RegExp(`(?:${alternation})`, ignoreCase ? "giu" : "gu")
+  const regex = new RegExp(
+    `(?:(?<!${BOUNDARY_WORD_CHAR})|(?!${BOUNDARY_WORD_CHAR}))(?:${alternation})(?:(?!${BOUNDARY_WORD_CHAR})|(?<!${BOUNDARY_WORD_CHAR}))`,
+    ignoreCase ? "giu" : "gu",
+  )
   return { regex, map }
 }
 
@@ -598,6 +596,8 @@ module edge {
     restorePseudonymsInValue,
     substitutePseudonymsInValue,
   } from "./pii-pseudonymizer.vibe"
+
+  const MAX_SURROGATE_FALLBACK_ATTEMPTS = 4096
 
   export class PseudonymSession {
     private readonly salt: string
@@ -839,18 +839,26 @@ module edge {
       }
 
       const base = mintSurrogate(this.salt, kind, value, 0)
-      for (let fallback = 0; ; fallback += 1) {
+      for (let fallback = 0; fallback < MAX_SURROGATE_FALLBACK_ATTEMPTS; fallback += 1) {
         const hash = hashStringToUint32(`${this.salt}\0${valueLower}\0${this.size}\0${fallback}`)
         const tag = hash.toString(36)
         const candidate = kind === "email"
           ? base.replace("@", `+${tag}@`)
           : kind === "phone"
-          ? `${base} ext ${1000 + (hash % 9000)}`
+          ? `${base} ext ${1000 + ((hash + fallback) % 9000)}${fallback >= 64 ? `-${fallback}` : ""}`
           : `${base} ${tag}`
         if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
           return candidate
         }
       }
+
+      const h1 = hashStringToUint32(`${this.salt}\0exhaust1\0${valueLower}\0${this.size}`).toString(36)
+      const h2 = hashStringToUint32(`${this.salt}\0exhaust2\0${valueLower}\0${this.size}`).toString(36)
+      return kind === "email"
+        ? base.replace("@", `+${h1}${h2}@`)
+        : kind === "phone"
+        ? `${base} ext 9999-${h1}${h2}`
+        : `${base} ${h1}${h2}`
     }
   }
 }

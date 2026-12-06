@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { PseudonymSession } from "../src/index.vibe"
 
 describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries, acyclic spans, and pool exhaustion (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")', () => {
-  it("preserves non-ASCII Unicode words and substitutes/restores punctuation-edged phone values", () => {
+  it("preserves non-ASCII Latin/Greek/Cyrillic words while substituting and restoring CJK/Kana/Hangul/Thai and punctuation-edged values", () => {
     const session = new PseudonymSession({ salt: "unicode-boundary-test" })
     session.learnSpans("Meet Li and Ren today", [
       { kind: "person", value: "Li", start: 5, end: 7 },
@@ -17,9 +17,30 @@ describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries,
     assert.isTrue(swapped.includes("René"), `must not split René: ${swapped}`)
     assert.isFalse(swapped.includes(" Li "), `must swap standalone Li: ${swapped}`)
     assert.isFalse(swapped.includes("+1 415-555-2671"), `must swap +1 phone after word char: ${swapped}`)
+    assert.strictEqual(session.restoreText(swapped), prose)
 
-    const restored = session.restoreText(swapped)
-    assert.strictEqual(restored, prose)
+    const cjkCases: Array<{ kind: string; value: string; text: string }> = [
+      { kind: "person", value: "张伟", text: "我叫张伟你好" },
+      { kind: "person", value: "John Smith", text: "我是John Smith的朋友" },
+      { kind: "person", value: "田中太郎", text: "田中太郎さんに連絡" },
+      { kind: "person", value: "สมชาย", text: "คุณสมชายโทรมา" },
+      { kind: "person", value: "김민수", text: "김민수씨에게 전화" },
+      { kind: "email", value: "john.doe@acme.io", text: "请联系john.doe@acme.io谢谢" },
+      { kind: "phone", value: "415-555-2671", text: "电话415-555-2671谢谢" },
+    ]
+
+    for (const row of cjkCases) {
+      const cjkSession = new PseudonymSession({ salt: `cjk-${row.value}` })
+      const start = row.text.indexOf(row.value)
+      cjkSession.learnSpans(row.text, [
+        { kind: row.kind, value: row.value, start, end: start + row.value.length },
+      ])
+      const substituted = cjkSession.substituteText(row.text)
+      assert.isFalse(substituted.includes(row.value), `leaked ${row.value} in ${row.text}: ${substituted}`)
+      assert.strictEqual(cjkSession.restoreText(substituted), row.text)
+      const surrogate = cjkSession.entries[0]?.surrogate ?? ""
+      assert.strictEqual(cjkSession.restoreText(`你好${surrogate}先生`), `你好${row.value}先生`)
+    }
   })
 
   it("treats case variants as one canonical mapping on learn, substituteText, and restoreText", () => {
@@ -74,5 +95,31 @@ describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries,
       const roundTrip = citySession.restoreText(citySession.substituteText(`Visit ${entry.value} soon`))
       assert.strictEqual(roundTrip, `Visit ${entry.value} soon`)
     }
+  })
+
+  it("substitutes and restores 2,000 learned entries across ~1 MB of text in under 1 second", () => {
+    const session = new PseudonymSession({ salt: "perf-2000-entries" })
+    const spans = Array.from({ length: 2000 }, (_, idx) => ({
+      kind: "person",
+      value: `PersonFirst${idx} PersonLast${idx}`,
+      start: 0,
+      end: 24,
+    }))
+    session.learnSpans("seed", spans)
+    assert.strictEqual(session.size, 2000)
+
+    const paragraph = "Ordinary diagnostic log sentence without sensitive identifiers or names in this block. "
+    const body = `${paragraph.repeat(11_500)}Contact PersonFirst1999 PersonLast1999 and 我是PersonFirst0 PersonLast0的朋友.`
+    assert.isAbove(body.length, 990_000)
+
+    const t0 = Date.now()
+    const substituted = session.substituteText(body)
+    const restored = session.restoreText(substituted)
+    const elapsedMs = Date.now() - t0
+
+    assert.isFalse(substituted.includes("PersonFirst1999 PersonLast1999"))
+    assert.isFalse(substituted.includes("PersonFirst0 PersonLast0"))
+    assert.strictEqual(restored, body)
+    assert.isBelow(elapsedMs, 1000, `2000-entry 1MB round-trip took ${elapsedMs}ms`)
   })
 })
