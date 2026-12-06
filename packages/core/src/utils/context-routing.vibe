@@ -48,7 +48,7 @@ function parseDelimitedList(value: unknown): string[] {
       value.flatMap((entry) =>
         typeof entry === "string"
           ? entry.split(LIST_SPLIT_RE)
-          : [String(entry)]
+          : []
       ),
     )
   }
@@ -187,13 +187,12 @@ export function getActiveRoutingContexts(
   routing: ContextRoutingDecision,
 ): AgentContext[] {
   const contextSet = new Set<string>()
-  if (routing.primaryContext) {
-    contextSet.add(routing.primaryContext)
+  const primary = normalizeContext(routing.primaryContext)
+  if (primary) {
+    contextSet.add(primary)
   }
-  for (const context of routing.secondaryContexts || []) {
-    if (context) {
-      contextSet.add(context)
-    }
+  for (const context of normalizeRoutingContexts(routing.secondaryContexts)) {
+    contextSet.add(context)
   }
   if (contextSet.size === 0) {
     return []
@@ -241,17 +240,15 @@ export function shouldIncludeByContext(
   declaredContexts: AgentContext[] | undefined,
   activeContexts: AgentContext[] | undefined,
 ): boolean {
-  if (!declaredContexts || declaredContexts.length === 0) {
+  const normalizedDeclared = normalizeRoutingContexts(declaredContexts)
+  if (normalizedDeclared.length === 0) {
     return true
   }
-  if (!activeContexts || activeContexts.length === 0) {
+  const normalizedActive = new Set(normalizeRoutingContexts(activeContexts))
+  if (normalizedActive.size === 0) {
     return true
   }
-
-  const normalizedActive = new Set(
-    activeContexts.map((context) => `${context}`.toLowerCase()),
-  )
-  return declaredContexts.some((context) => normalizedActive.has(`${context}`.toLowerCase()))
+  return normalizedDeclared.some((context) => normalizedActive.has(context))
 }
 
 export function setContextRoutingMetadata(

@@ -1,0 +1,61 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "../src/types/primitives.vibe"
+import {
+  scopeMemoryFilterToProject,
+  scopeMemoryToProject,
+} from "../src/utils/project-memory-scope.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const OTHER_WORLD_ID = "22222222-2222-4222-8222-222222222222" as UUID
+
+describe("project-memory-scope null worldId and agentId validation", () => {
+  it("scopes memories and filters with worldId: null to the active project world while still rejecting foreign worlds", () => {
+    const baseline = runSyncExit(
+      scopeMemoryToProject({ id: "m0", worldId: undefined as UUID | null | undefined }, { agentId: AGENT_ID, projectId: "alpha" }),
+    )
+    assert.strictEqual(Exit.isSuccess(baseline), true)
+    if (!Exit.isSuccess(baseline)) return
+    const expectedWorld = baseline.value.worldId
+
+    const scopedMemory = runSyncExit(
+      scopeMemoryToProject(
+        { id: "m1", worldId: null as UUID | null },
+        { agentId: AGENT_ID, projectId: "alpha" },
+      ),
+    )
+    assert.strictEqual(Exit.isSuccess(scopedMemory), true)
+    if (Exit.isSuccess(scopedMemory)) {
+      assert.strictEqual(scopedMemory.value.worldId, expectedWorld)
+    }
+
+    const scopedFilter = runSyncExit(
+      scopeMemoryFilterToProject(
+        { worldId: null as UUID | null },
+        { agentId: AGENT_ID, projectId: "alpha" },
+      ),
+    )
+    assert.strictEqual(Exit.isSuccess(scopedFilter), true)
+    if (Exit.isSuccess(scopedFilter)) {
+      assert.strictEqual(scopedFilter.value.worldId, expectedWorld)
+    }
+
+    const foreignMemory = runSyncExit(
+      scopeMemoryToProject(
+        { id: "m2", worldId: OTHER_WORLD_ID },
+        { agentId: AGENT_ID, projectId: "alpha" },
+      ),
+    )
+    assert.strictEqual(Exit.isFailure(foreignMemory), true)
+  })
+
+  it("rejects whitespace-only agentId when deriving a project world", () => {
+    const blankAgent = runSyncExit(
+      scopeMemoryToProject(
+        { id: "m3" },
+        { agentId: "   " as UUID, projectId: "alpha" },
+      ),
+    )
+    assert.strictEqual(Exit.isFailure(blankAgent), true)
+  })
+})
