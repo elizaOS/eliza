@@ -1,6 +1,8 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  buildAgentMainSessionKey,
+  buildAgentSessionKey,
   normalizeAccountId,
   normalizeAgentId,
   parseAgentSessionKey,
@@ -33,6 +35,22 @@ describe("Session key parsing and ID normalization (spec/core/protocols.md, \"St
     assert.strictEqual(validThread.threadId, "99")
     assert.strictEqual(validThread.parentKey, "agent:main:discord:channel:42")
     assert.strictEqual(resolveThreadParentSessionKey("agent:main:discord:channel:42:thread:99"), "agent:main:discord:channel:42")
+  })
+
+  it("normalizes the agent segment in generic session keys like the main-session builder", () => {
+    assert.strictEqual(
+      buildAgentSessionKey("My Agent", "main"),
+      buildAgentMainSessionKey({ agentId: "My Agent" }),
+    )
+    assert.strictEqual(buildAgentSessionKey("", "main"), "agent:main:main")
+    assert.notStrictEqual(
+      buildAgentSessionKey("a:b", "main"),
+      buildAgentSessionKey("a", "b:main"),
+    )
+    assert.strictEqual(
+      parseAgentSessionKey(buildAgentSessionKey("a:b", "main"))?.agentId,
+      "a-b",
+    )
   })
 
   it("normalizes agent and account IDs to satisfy valid identifier rules and handles case-insensitive MAIN requestKey", () => {
