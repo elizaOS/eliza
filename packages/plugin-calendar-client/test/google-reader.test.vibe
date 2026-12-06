@@ -1,0 +1,31 @@
+// spec/calendar/managedFeed.md, "A successful provider feed only offers pull for an exact clean mapping"
+import { assert, it } from "@effect/vitest"
+import {
+  googleCalendarReadEvent, type GoogleCalendarEvent, type GoogleCalendarSource,
+} from "../src/index.vibe"
+
+const calendar: GoogleCalendarSource = {
+  id: "google:conn-1:primary", name: "Google Calendar", account: "Owner", connectionId: "conn-1",
+  providerCalendarId: "primary", timeZone: "America/Los_Angeles", primary: true, source: "google", readOnly: true,
+}
+
+const event = (startAt: string, endAt: string, isAllDay: boolean, timezone: string | null): GoogleCalendarEvent => ({
+  externalId: "evt-1", calendarId: "primary", title: "All-day event", description: "", location: "", status: "confirmed",
+  startAt, endAt, isAllDay, timezone, htmlLink: null, conferenceLink: null, organizer: null, metadata: {}, attendees: [],
+})
+
+it.effect('A date-only all-day Google event keeps its civil date (spec/calendar/managedFeed.md, "A successful provider feed only offers pull for an exact clean mapping")', effect () => {
+  const read = try googleCalendarReadEvent(event("2026-03-09", "2026-03-10", true, "America/Los_Angeles"), calendar)
+  assert.strictEqual(read.begin, Date.parse("2026-03-09T00:00:00.000Z"))
+  assert.strictEqual(read.end, Date.parse("2026-03-10T00:00:00.000Z"))
+  assert.strictEqual(read.timeZone, "UTC")
+
+  const zoned = try googleCalendarReadEvent(event("2026-03-09T00:00:00-07:00", "2026-03-10T00:00:00-07:00", true, "America/Los_Angeles"), calendar)
+  assert.strictEqual(zoned.begin, Date.parse("2026-03-09T00:00:00.000Z"))
+  assert.strictEqual(zoned.end, Date.parse("2026-03-10T00:00:00.000Z"))
+
+  const timed = try googleCalendarReadEvent(event("2026-03-09T17:00:00.000Z", "2026-03-09T18:00:00.000Z", false, "America/Los_Angeles"), calendar)
+  assert.strictEqual(timed.begin, Date.parse("2026-03-09T17:00:00.000Z"))
+  assert.strictEqual(timed.end, Date.parse("2026-03-09T18:00:00.000Z"))
+  assert.strictEqual(timed.timeZone, "America/Los_Angeles")
+})
