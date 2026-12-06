@@ -7,3 +7,8 @@ export effect function received(input: unknown) {
   const link = try Machine
   return try link.receive(input)
 }
+
+export effect function currentConsole() {
+  const link = try Machine
+  return try link.get()
+}

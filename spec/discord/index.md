@@ -1,6 +1,11 @@
 # Discord
 
-Discord connects account-scoped bot and managed transports to text channels, threads, direct messages, voice and server management. The rules follow `plugins/plugin-discord/{allowlist,dm-access,staleness,message-coalesce,service}.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+Discord connects account-scoped bot and managed transports to text channels, threads, direct messages, voice and server management. The rules follow `plugins/plugin-discord/{allowlist,dm-access,staleness,message-coalesce,service}.ts` on `develop` and expand across child specs:
+
+- [Debouncer and turn drain](./debouncer.md) — per-channel message batching, bounded pointer context, turn attempts, and shutdown drain
+- [Guild management and pairing](./guildManagement.md) — fail-closed structural gates, Administrator rejection, template limits, and owner pairing rate limits
+- [Voice and audio lanes](./voice.md) — exclusive channel claims, audio lane priority, transcription lifecycle, and clean disconnect teardown
+- [Group coordination and account policy](./coordination.md) — multi-bot speaker leases, reply-budget loop prevention, and token-bound disconnect policy
 
 ## Story: Route Discord messages and commands through the account that received them
 
@@ -38,11 +43,12 @@ pure def discordGuildAllowed(policy: DiscordPolicy): bool = {
 pure def discordNeedsMention(scope: DiscordScope, policy: DiscordPolicy): bool = scope != DiscordDirect and not(scope == DiscordThread and policy.botAutoThread) and (if (policy.channelAddressing != DiscordDefaultMention) policy.channelAddressing != DiscordDoNotRequireMention else policy.guildAddressing != DiscordDoNotRequireMention)
 pure def discordInboundAllowed(inbound: DiscordInbound, policy: DiscordPolicy): bool = (if (inbound.scope == DiscordDirect) discordDirectAllowed(policy) else discordGuildAllowed(policy)) and (if (inbound.inboundKind == DiscordSlashCommand) inbound.commandAllowed else (not(discordNeedsMention(inbound.scope, policy)) or inbound.mentioned))
 pure def lawDiscordDisabledDmBlocksCommand(inbound: DiscordInbound, policy: DiscordPolicy): bool = inbound.scope == DiscordDirect and policy.dmMode == DiscordDmDisabled implies not(discordInboundAllowed(inbound, policy))
+pure def lawDiscordDisabledGroupBlocksMessage(inbound: DiscordInbound, policy: DiscordPolicy): bool = inbound.scope != DiscordDirect and policy.groupMode == DiscordGroupDisabled implies not(discordInboundAllowed(inbound, policy))
 ```
 
 ### Every accepted Discord event keeps the captured account and channel
 
-The transport validates message identity, and the shell scopes each session to the bot account and credential epoch. An accepted message or interaction is delivered at most once per session. Disconnect retires the epoch and clears all processing authority. The provider identity is kept on the deliveryEffect turn. Session epochs are never negative, so connecting always advances to a positive epoch.
+The transport validates message identity, and the shell scopes each session to the bot account and credential epoch. An accepted message or interaction is delivered at most once per session. Disconnect retires the epoch and clears all processing authority. The provider identity is kept on the deliveryEffect turn. Discovered by the proof: session epochs and accepted turn counts are never negative, so connecting always advances to a positive epoch.
 
 ```quint
 type DiscordCaller = DiscordGateway | DiscordExternal
@@ -63,22 +69,23 @@ pure def canAdmitDiscord(s: DiscordSession, by: DiscordCaller, inbound: DiscordI
 pure def admitDiscord(s: DiscordSession, by: DiscordCaller, inbound: DiscordInbound, policy: DiscordPolicy): DiscordStep = { state: { ...s, seen: s.seen.union(Set(inbound.messageId)), accepted: s.accepted + 1 }, out: List(AdmitDiscordTurn({ accepted: inbound })) }
 pure def discordEffectMatches(s: DiscordSession, deliveryEffect: DiscordEffect): bool = match deliveryEffect { | AdmitDiscordTurn(delivery) => delivery.accepted.accountId == s.accountId and delivery.accepted.epoch == s.epoch and not(s.seen.contains(delivery.accepted.messageId)) }
 pure def stepDiscordNeverMovesTurn(before: DiscordSession, after: DiscordSession, out: List[DiscordEffect]): bool = out.every(deliveryEffect => before.connected and discordEffectMatches(before, deliveryEffect))
-pure def alwaysDiscordConnectedHasAccount(s: DiscordSession): bool = s.epoch >= 0 and (s.connected implies s.accountId != "" and s.epoch > 0)
+pure def alwaysDiscordConnectedHasAccount(s: DiscordSession): bool = s.epoch >= 0 and s.accepted >= 0 and (s.connected implies s.accountId != "" and s.epoch > 0)
 pure def sometimesDiscordIngested(s: DiscordSession): bool = s.accepted > 0
 pure val eval_witness_sometimesDiscordIngested = (("connectDiscord", DiscordGateway, "discord-1"), ("admitDiscord", DiscordGateway, sampleDiscordInbound, sampleDiscordPolicy))
 ```
 
 ### The bot token leaves only to Discord's gateway login
 
-`DISCORD_API_TOKEN` is a secret setting the plugin owns. The runtime never
-reads it as text; the connector takes it in through `SecretDiscordToken` and
-lets it out only to the gateway login, through `declassifyToDiscordLogin`.
+`DISCORD_API_TOKEN` and `DISCORD_LOCAL_CLIENT_SECRET` are secret settings the plugin owns. The runtime never reads them as text; the connector takes the bot token in through `SecretDiscordToken` and lets it out only to the gateway login, through `declassifyToDiscordLogin`, and to the non-reversible SHA-256 token fingerprint, through `declassifyToDiscordTokenFingerprint`. The local desktop IPC service checks `DISCORD_LOCAL_CLIENT_SECRET` presence through `SecretDiscordLocalClientSecret` without exposing it as text.
 
 ```quint
 import setting.* from "../kinds/setting"
 type SecretDiscordToken = str
+type SecretDiscordLocalClientSecret = str
 pure val discordApiToken: Setting = { key: "DISCORD_API_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure val discordLocalClientSecret: Setting = { key: "DISCORD_LOCAL_CLIENT_SECRET", aliases: [], secret: true, fromProcess: false }
 pure def declassifyToDiscordLogin(t: SecretDiscordToken): str = t
+pure def declassifyToDiscordTokenFingerprint(t: SecretDiscordToken): str = t
 ```
 
 ## Story: Keep Discord replies useful as the conversation moves on
@@ -110,6 +117,20 @@ pure val keptValues = Set(List(), List("n1"), List("n2"))
 pure def lawDiscordRepeatedGuardedCreateIsKeptOnce(kept: List[str], post: DiscordCreate): bool = discordCreateGuarded(post) implies discordKeptNonces(discordKeptNonces(kept, post), post) == discordKeptNonces(kept, post)
 ```
 
+### Outbound payload limits enforce message length and attachment bounds
+
+Discord accepts text chunks of 1 to 2000 characters and at most 10 attachments per message, each up to 8 megabytes (8,388,608 bytes). Empty payloads with neither text nor attachments are rejected.
+
+```quint
+pure val DISCORD_MAX_TEXT_CHARS = 2000
+pure val DISCORD_MAX_ATTACHMENTS = 10
+pure val DISCORD_MAX_ATTACHMENT_BYTES = 8388608
+pure def discordChunkValid(chunkLength: int, maxChars: int): bool = maxChars > 0 and maxChars <= DISCORD_MAX_TEXT_CHARS and chunkLength > 0 and chunkLength <= maxChars
+pure def discordOutboundPayloadValid(hasText: bool, attachmentCount: int, maxAttachmentBytes: int): bool = (hasText or attachmentCount > 0) and attachmentCount >= 0 and attachmentCount <= DISCORD_MAX_ATTACHMENTS and (attachmentCount == 0 or (maxAttachmentBytes > 0 and maxAttachmentBytes <= DISCORD_MAX_ATTACHMENT_BYTES))
+pure def lawDiscordOverTenAttachmentsRefused(hasText: bool, attachmentCount: int, maxAttachmentBytes: int): bool = attachmentCount > DISCORD_MAX_ATTACHMENTS implies not(discordOutboundPayloadValid(hasText, attachmentCount, maxAttachmentBytes))
+pure def lawDiscordChunkNeverExceedsLimit(chunkLength: int, maxChars: int): bool = discordChunkValid(chunkLength, maxChars) implies chunkLength <= DISCORD_MAX_TEXT_CHARS
+```
+
 ### A coalesced Discord batch keeps the ordered message and attachment identifiers
 
 The batch starts with its ordered ingress candidates from one channel. Each admitted original contributes its attachments in provider order. The renderer retains the chosen anchor for delivery addressing.
@@ -138,4 +159,33 @@ pure def mayManageDiscord(proposal: DiscordManagement, grant: DiscordManagement,
 pure val proposalValues = Set({ forAccount: "bot", forGuild: "guild", requestedBy: "member", operation: DiscordManageChannels }, { forAccount: "bot", forGuild: "", requestedBy: "member", operation: DiscordManageRoles })
 pure val grantValues = proposalValues
 pure def lawDiscordManagementCannotCrossGuild(proposal: DiscordManagement, grant: DiscordManagement, providerAllows: bool): bool = proposal.forGuild != grant.forGuild implies not(mayManageDiscord(proposal, grant, providerAllows))
+```
+
+### Discord messaging and server actions and providers declare their contexts, roles, and inputs
+
+`DISCORD_MESSAGE` and `DISCORD_SERVER` expose messaging and guild operations across messaging, social, connectors, and admin contexts. `discordCapabilities` and `discordChannelState` provide connector capabilities and bounded channel context to callers, while `discordAccounts` is restricted to administrators.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as I from "../core/actionInput"
+type DiscordMessageInput =
+  | Send({ channelId: str, text: str, accountId: I::MaybeText })
+  | Edit({ channelId: str, messageId: str, text: str, accountId: I::MaybeText })
+  | Delete({ channelId: str, messageId: str, accountId: I::MaybeText })
+  | React({ channelId: str, messageId: str, emoji: str, accountId: I::MaybeText })
+  | Pin({ channelId: str, messageId: str, accountId: I::MaybeText })
+  | ReadHistory({ channelId: str, limit: I::MaybeInt, accountId: I::MaybeText })
+  | Search({ channelId: str, query: str, limit: I::MaybeInt, accountId: I::MaybeText })
+  | CreateThread({ channelId: str, name: str, messageId: I::MaybeText, accountId: I::MaybeText })
+type DiscordServerInput =
+  | ListServers({ accountId: I::MaybeText })
+  | ListChannels({ guildId: I::MaybeText, accountId: I::MaybeText })
+  | GetUser({ userId: str, accountId: I::MaybeText })
+  | GetChannelInfo({ channelId: str, accountId: I::MaybeText })
+  | ManageServer({ guildId: str, operation: str, accountId: I::MaybeText, auditReason: I::MaybeText, name: I::MaybeText, channelId: I::MaybeText, channelType: I::MaybeText, parentId: I::MaybeText, topic: I::MaybeText, roleId: I::MaybeText, memberId: I::MaybeText, targetId: I::MaybeText, permissions: I::MaybeTexts, allowPermissions: I::MaybeTexts, denyPermissions: I::MaybeTexts, maxAgeSeconds: I::MaybeInt, maxUses: I::MaybeInt, durationSeconds: I::MaybeInt, templateId: I::MaybeText })
+pure val discordMessage: Action = { name: "DISCORD_MESSAGE", contexts: Set(C::Messaging, C::Social, C::Connectors, C::Admin), ownContexts: Set(), role: Z::Guest, via: Z::gateRoles.mapBy(r => senderName(DiscordExternal)), machine: reflected, effects: [] }
+pure val discordServer: Action = { name: "DISCORD_SERVER", contexts: Set(C::Messaging, C::Social, C::Connectors, C::Admin), ownContexts: Set(), role: Z::Guest, via: Z::gateRoles.mapBy(r => senderName(DiscordExternal)), machine: reflected, effects: [] }
+pure val discordCapabilities: Provider = { name: "discordCapabilities", contexts: Set(C::Messaging, C::Social, C::Connectors, C::Admin), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val discordChannelState: Provider = { name: "discordChannelState", contexts: Set(C::Messaging, C::Social, C::Connectors), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val discordAccounts: Provider = { name: "discordAccounts", contexts: Set(C::Admin, C::Connectors, C::Messaging), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
 ```

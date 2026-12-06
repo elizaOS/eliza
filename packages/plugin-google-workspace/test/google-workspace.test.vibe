@@ -1,0 +1,360 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address"; spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
+import { FetchHttpClient } from "effect/http"
+import {
+  confirmedMailRecipient,
+  getGoogleWorkspaceService,
+  gmailReadMessage,
+  gmailSendMessage,
+  googleWorkspaceAction,
+  googleWorkspacePlugin,
+  googleWorkspaceProvider,
+  googleWorkspaceRoutes,
+  GoogleWorkspaceService,
+  googleWorkspaceServiceKey,
+  signGoogleChatPayload,
+  verifyGoogleChatWebhook,
+  WorkspaceCredentials,
+  type GoogleApiEndpoints,
+} from "../src/index.vibe"
+import { googleChatServiceAccountKey, Schemas } from "../gen/googleWorkspace.effect.vibe"
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface LoopbackGoogleState {
+    tokenCounter: number
+    revokedTokens: string[]
+    seenAuthHeaders: string[]
+    sentMessages: Array<{ readonly raw: string }>
+    createdEvents: Array<{ readonly summary: string }>
+    uploadedFiles: string[]
+  }
+
+  export interface LoopbackGoogleServer {
+    readonly origin: string
+    readonly state: LoopbackGoogleState
+    readonly close: () => Promise<void>
+  }
+
+  async function readBody(req: IncomingMessage): Promise<string> {
+    let text = ""
+    for await (const chunk of req) text += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+    return text
+  }
+
+  function sendJson(res: ServerResponse, status: number, body: unknown): void {
+    const payload = JSON.stringify(body)
+    res.writeHead(status, { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }).end(payload)
+  }
+
+  /** @throws {never} */
+  export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
+    const state: LoopbackGoogleState = {
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+    }
+    const server = createServer((req, res) => {
+      void (async () => {
+        const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1")
+        const path = parsedUrl.pathname
+        if (req.method === "POST" && path === "/token") {
+          const body = await readBody(req)
+          const params = new URLSearchParams(body)
+          if (params.get("client_secret") !== "google_test_client_secret") {
+            sendJson(res, 401, { error: "invalid_client" })
+            return
+          }
+          state.tokenCounter += 1
+          const grantType = params.get("grant_type")
+          sendJson(res, 200, {
+            access_token: `ya29.access_${state.tokenCounter}`,
+            refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
+            expires_in: 3600,
+            scope: [
+              "https://www.googleapis.com/auth/gmail.modify",
+              "https://www.googleapis.com/auth/calendar.events",
+              "https://www.googleapis.com/auth/drive.file",
+              "https://www.googleapis.com/auth/meetings.space.readonly",
+              "https://www.googleapis.com/auth/contacts.readonly",
+            ].join(" "),
+            token_type: "Bearer",
+          })
+          return
+        }
+        if (req.method === "POST" && path === "/revoke") {
+          const body = await readBody(req)
+          const params = new URLSearchParams(body)
+          const token = params.get("token") ?? ""
+          state.revokedTokens.push(token)
+          res.writeHead(200)
+          res.end("")
+          return
+        }
+        const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : ""
+        state.seenAuthHeaders.push(auth)
+        if (!auth.startsWith("Bearer ya29.access_")) {
+          sendJson(res, 401, { error: "unauthorized" })
+          return
+        }
+        if (req.method === "GET" && path === "/gmail/v1/users/me/messages") {
+          sendJson(res, 200, { messages: [{ id: "msg-101", threadId: "thr-1" }] })
+          return
+        }
+        if (req.method === "GET" && path === "/gmail/v1/users/me/messages/msg-101") {
+          sendJson(res, 200, { id: "msg-101", snippet: "Hello from Gmail" })
+          return
+        }
+        if (req.method === "POST" && path === "/gmail/v1/users/me/messages/send") {
+          const body = JSON.parse(await readBody(req)) as { raw: string }
+          state.sentMessages.push({ raw: body.raw })
+          sendJson(res, 200, { id: "sent-201", labelIds: ["SENT"] })
+          return
+        }
+        if (req.method === "POST" && path === "/gmail/v1/users/me/drafts") {
+          sendJson(res, 200, { id: "draft-301" })
+          return
+        }
+        if (req.method === "GET" && path === "/calendar/v3/calendars/primary/events") {
+          sendJson(res, 200, { items: [{ id: "evt-1", summary: "Design sync" }] })
+          return
+        }
+        if (req.method === "POST" && path === "/calendar/v3/calendars/primary/events") {
+          const body = JSON.parse(await readBody(req)) as { summary: string }
+          state.createdEvents.push({ summary: body.summary })
+          sendJson(res, 200, { id: "evt-2", summary: body.summary })
+          return
+        }
+        if (req.method === "PATCH" && path === "/calendar/v3/calendars/primary/events/evt-2") {
+          const body = JSON.parse(await readBody(req)) as { summary?: string }
+          sendJson(res, 200, { id: "evt-2", summary: body.summary ?? "Updated" })
+          return
+        }
+        if (req.method === "DELETE" && path === "/calendar/v3/calendars/primary/events/evt-2") {
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        if (req.method === "GET" && path === "/drive/v3/files") {
+          sendJson(res, 200, { files: [{ id: "file-1", name: "spec.txt" }] })
+          return
+        }
+        if (req.method === "GET" && path === "/drive/v3/files/file-1") {
+          res.writeHead(200, { "content-type": "text/plain" })
+          res.end("drive-file-contents")
+          return
+        }
+        if (req.method === "POST" && path === "/upload/drive/v3/files") {
+          const body = await readBody(req)
+          state.uploadedFiles.push(body)
+          sendJson(res, 200, { id: "file-2", name: "report.txt" })
+          return
+        }
+        if (req.method === "GET" && path === "/v2/spaces/abc-defg-hij") {
+          sendJson(res, 200, { name: "spaces/abc-defg-hij", meetingCode: "abc-defg-hij" })
+          return
+        }
+        if (req.method === "GET" && path === "/v1/people:searchContacts") {
+          sendJson(res, 200, { results: [{ person: { emailAddresses: [{ value: "ada@example.com" }] } }] })
+          return
+        }
+        sendJson(res, 404, { error: "not_found", path })
+      })()
+    })
+    await new Promise<void>((ready) => { server.listen(0, "127.0.0.1", () => ready()) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      state,
+      close: () => new Promise<void>((done) => { server.close(() => done()) }),
+    }
+  }
+}
+import { startLoopbackGoogle, type LoopbackGoogleServer } from node
+
+const OWNER_ID: UUID = stringToUuid("gws-owner")
+const OTHER_ID: UUID = stringToUuid("gws-other")
+const ROOM_ID: UUID = stringToUuid("gws-room")
+
+function makeMessage(entityId: UUID, text: string): Memory {
+  return { id: stringToUuid(`gws-msg-${entityId}-${text}`), entityId, roomId: ROOM_ID, content: { text } }
+}
+
+function loopbackEndpoints(origin: string): GoogleApiEndpoints {
+  return {
+    oauthAuthorizeUrl: `${origin}/auth`,
+    oauthTokenUrl: `${origin}/token`,
+    oauthRevokeUrl: `${origin}/revoke`,
+    gmailBaseUrl: origin,
+    calendarBaseUrl: origin,
+    driveBaseUrl: origin,
+    driveUploadBaseUrl: origin,
+    meetBaseUrl: origin,
+    peopleBaseUrl: origin,
+  }
+}
+
+async function createTestRuntime(origin: string) {
+  const runtime = new AgentRuntime({
+    character: {
+      name: "GoogleWorkspaceTestAgent",
+      bio: ["Google Workspace test agent"],
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        GOOGLE_CLIENT_ID: "google_test_client_id",
+        GOOGLE_CLIENT_SECRET: "google_test_client_secret",
+        GOOGLE_WORKSPACE_SEAL_KEY: "google_workspace_seal_key_32bytes!",
+        GOOGLE_CHAT_SERVICE_ACCOUNT_KEY: "google_chat_webhook_hmac_secret!",
+        GOOGLE_CHAT_APP_ID: "chat-app-1",
+        GOOGLE_CHAT_ALLOWED_SPACES: "spaces/team,spaces/ops",
+      },
+    },
+  })
+  await runtime.registerPlugin(googleWorkspacePlugin)
+  const started = await GoogleWorkspaceService.start(runtime)
+  runtime.services.set(googleWorkspaceServiceKey.key as ServiceTypeName, [started])
+  const svc = getGoogleWorkspaceService(runtime)
+  svc?.setEndpoints(loopbackEndpoints(origin))
+  return runtime
+}
+
+effect function withLoopbackWorkspace<A, E>(
+  run: (ctx: { readonly server: LoopbackGoogleServer; readonly runtime: AgentRuntime; readonly svc: GoogleWorkspaceService }) => A!E,
+) {
+  const server = try tryPromise(() => startLoopbackGoogle())
+  return try ensuring(effect {
+    const runtime = try tryPromise(() => createTestRuntime(server.origin))
+    const svc = getGoogleWorkspaceService(runtime)!
+    return try run({ server, runtime, svc })
+  }, promise(() => server.close()))
+}
+
+describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', () => {
+  it.live(`completes OAuth2 connect, callback, refresh, all Workspace APIs, and revocation over loopback HTTP (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts")`, () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
+        redirectUri: "http://127.0.0.1/callback",
+        scopes: ["GmailRead", "GmailWrite", "CalendarRead", "CalendarWrite", "DriveRead", "DriveWrite", "MeetRead", "ContactsRead"],
+      }))
+      try Effect.try(() => {
+        assert.strictEqual(started.connection.phase, "PendingOAuth")
+        assert.strictEqual(started.connection.credentialEpoch, 1)
+        assert.include(started.authorizeUrl, "client_id=google_test_client_id")
+      })
+      const badStateRejected = (tryPromise({
+        try: () => svc.completeConnect(OWNER_ID, "work", { state: "wrong-state", code: "code-1", redirectUri: "http://127.0.0.1/callback" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => assert.strictEqual(badStateRejected, "refused"))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", {
+        state: started.state,
+        code: "auth-code-123",
+        redirectUri: "http://127.0.0.1/callback",
+      }))
+      try Effect.try(() => {
+        assert.strictEqual(connected.phase, "Connected")
+        assert.strictEqual(connected.credentialEpoch, 2)
+        assert.include(connected.scopes, "GmailWrite")
+      })
+      const providerOut = try tryPromise(() => googleWorkspaceProvider.get(runtime, makeMessage(OWNER_ID, "accounts"), { values: {}, data: {}, text: "" }))
+      try Effect.try(() => assert.include(providerOut.text ?? "", "work (epoch 2)"))
+      const runAction = (parameters: Record<string, string | number | boolean>) => tryPromise(() =>
+        googleWorkspaceAction.handler(runtime, makeMessage(OWNER_ID, "workspace"), undefined, { parameters }),
+      )
+      const gmailSearch = try runAction({ action: "gmail_search", accountId: "work", query: "is:unread" })
+      const gmailSend = try runAction({ action: "gmail_send", accountId: "work", to: "ada@example.com", subject: "Hello", body: "Body", fromContact: false })
+      const gmailDraft = try runAction({ action: "gmail_draft", accountId: "work", to: "ada@example.com", subject: "Draft", body: "Draft body" })
+      const calList = try runAction({ action: "calendar_list", accountId: "work", calendarId: "primary" })
+      const calCreate = try runAction({ action: "calendar_create", accountId: "work", calendarId: "primary", summary: "Launch review", startIso: "2026-12-06T10:00:00Z", endIso: "2026-12-06T11:00:00Z" })
+      const calUpdate = try runAction({ action: "calendar_update", accountId: "work", calendarId: "primary", eventId: "evt-2", summary: "Launch review v2" })
+      const calDelete = try runAction({ action: "calendar_delete", accountId: "work", calendarId: "primary", eventId: "evt-2" })
+      const driveList = try runAction({ action: "drive_list", accountId: "work", query: "name contains 'spec'" })
+      const driveRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "file-1" })
+      const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain", content: "hello drive" })
+      const meetGet = try runAction({ action: "meet_get", accountId: "work", meetingCode: "abc-defg-hij" })
+      const contacts = try runAction({ action: "contacts_search", accountId: "work", query: "Ada" })
+      try Effect.try(() => {
+        for (const result of [gmailSearch, gmailSend, gmailDraft, calList, calCreate, calUpdate, calDelete, driveList, driveRead, driveUpload, meetGet, contacts]) {
+          assert.isTrue(result?.success)
+        }
+        assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
+        assert.strictEqual(server.state.sentMessages.length, 1)
+        assert.strictEqual(server.state.createdEvents.length, 1)
+        assert.strictEqual(server.state.uploadedFiles.length, 1)
+      })
+      const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
+      try Effect.try(() => {
+        assert.strictEqual(refreshed.phase, "Connected")
+        assert.strictEqual(refreshed.credentialEpoch, 3)
+      })
+      const staleRead = Effect.provide(
+        gmailReadMessage({ ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 }, "msg-101", loopbackEndpoints(server.origin)),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 3, ["GmailRead"])),
+          }),
+        ),
+      ) catch (err) => err._tag
+      try Effect.try(() => assert.strictEqual(staleRead, "WorkspaceAccessRefused"))
+      const guestValid = try tryPromise(() => googleWorkspaceAction.validate(runtime, makeMessage(OTHER_ID, "gmail")))
+      try Effect.try(() => assert.isFalse(guestValid))
+      const revoked = try tryPromise(() => svc.revokeConnection(OWNER_ID, "work"))
+      try Effect.try(() => {
+        assert.strictEqual(revoked.phase, "Revoked")
+        assert.strictEqual(revoked.credentialEpoch, 4)
+        assert.deepStrictEqual(revoked.scopes, [])
+        assert.strictEqual(server.state.revokedTokens.length, 1)
+        assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 0)
+      })
+  }))
+
+  it.live('enforces confirmed contact recipient selection and refuses conflicting or missing addresses (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
+      try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
+      try Effect.try(() => {
+        assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["ada@example.com"]), { tag: "ChosenAddress", email: "ada@example.com" })
+        assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]), { tag: "AddressConflict" })
+        assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "", ["ada@example.com"]), { tag: "NoAddress" })
+      })
+      const conflictErr = Effect.provide(
+        gmailSendMessage(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { claim: "ConfirmedContact", contactAddress: "ada@example.com", exactAddresses: ["spoof@evil.test"], subject: "Test", body: "Body" },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailWrite"])),
+          }),
+        ),
+      ) catch (err) => err._tag
+      try Effect.try(() => {
+        assert.strictEqual(conflictErr, "RecipientRefused")
+        assert.strictEqual(server.state.sentMessages.length, 0)
+      })
+  }))
+
+  it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ runtime }) => effect {
+      const chatKey = try Effect.try(() => runtime.getSecret(googleChatServiceAccountKey.instance, Schemas.SecretGoogleChatKey)!)
+      const validBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/team", eventId: "evt-900", text: "Hello team", sender: "users/1" })
+      const validSig = signGoogleChatPayload(validBody, chatKey)
+      const verified = try verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, validBody, validSig, chatKey)
+      const badSigErr = (verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, validBody, "0".repeat(64), chatKey)) catch (err) => err._tag
+      const badSpaceBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/unlisted", eventId: "evt-901", text: "Nope" })
+      const badSpaceSig = signGoogleChatPayload(badSpaceBody, chatKey)
+      const badSpaceErr = (verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, badSpaceBody, badSpaceSig, chatKey)) catch (err) => err._tag
+      const webhookRoute = googleWorkspaceRoutes.find((route) => route.path === "/api/google-workspace/chat/webhook")!
+      const okRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": validSig } }, runtime))
+      const badRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": "0".repeat(64) } }, runtime))
+      try Effect.try(() => {
+        assert.strictEqual(verified.delivery.eventId, "evt-900")
+        assert.strictEqual(verified.text, "Hello team")
+        assert.strictEqual(badSigErr, "ChatDeliveryRefused")
+        assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
+        assert.strictEqual(okRes.status, 200)
+        assert.strictEqual(badRes.status, 403)
+      })
+  }))
+})
