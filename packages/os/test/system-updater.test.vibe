@@ -1,108 +1,9 @@
 // spec/os/update/updater.md, "Story: Install a verified update once"
 import { assert, it } from "@effect/vitest"
 import { canRebootIntent, canReject, downloadAttempt, holdRestart, idlePhone, initial, rebootIntent, reject, restartBlocker, type DeviceConditions, type EngineStatus, type JournalPhase, type Offer, type PartialFile, type RestartHold, type SystemUpdate } from "../gen/os__update__updater.effect.vibe"
-import { SCRATCH_KEPT, SCRATCH_SLOT, type StorageRow } from "./support/system-update-hosts.ts"
+import { jsonJavaArtifact } from "./drivers/jvm-adapter.ts"
+import { SCRATCH_KEPT, SCRATCH_SLOT, ownerFixture, replayCacheRetention, replayDownloads, replayHeldVerification, replayOwnerResolution, replayPackageVerifier, replayRunnerFailure, type DownloadTrace, type Observation, type StorageRow } from "./support/system-update-hosts.ts"
 import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
-
-module node {
-  import { execFileSync } from "node:child_process"
-  import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
-  import { tmpdir } from "node:os"
-  import path from "node:path"
-  import { jsonJavaArtifact } from "./drivers/jvm-adapter.ts"
-  import { replayHeldVerification, replayPackageVerifier, replayRunnerFailure, tool } from "./support/system-update-hosts.ts"
-
-  export interface Observation {
-    readonly case: string
-    readonly operation: string
-    readonly partialBytes: number
-    readonly partialSha256: string | null
-    readonly zipBytes: number
-    readonly zipSha256: string | null
-    readonly requests: number
-    readonly rangeRequests: number
-    readonly success: boolean | null
-  }
-
-  export interface DownloadTrace {
-    readonly expectedBytes: number
-    readonly expectedSha256: string
-    readonly prefixSha256: string
-    readonly observations: readonly Observation[]
-  }
-
-  export interface CacheRetentionTrace {
-    readonly schema: string
-    readonly passed: readonly string[]
-    readonly failures: readonly string[]
-  }
-
-  const SOURCES = [
-    "test/fixtures/system-updater/android/os/Build.java",
-    "test/fixtures/system-updater/android/os/SystemClock.java",
-    "test/drivers/java/media-checks/android-stubs/android/util/AtomicFile.java",
-    "aosp/system-updater/src/ai/eliza/systemupdater/JournalStore.java",
-    "aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java",
-    "aosp/system-updater/src/ai/eliza/systemupdater/OwnerResolution.java",
-    "aosp/system-updater/host/ai/eliza/systemupdater/OwnerResolutionStore.java",
-    "aosp/system-updater/src/ai/eliza/systemupdater/UpdateCache.java",
-    "aosp/system-updater/src/ai/eliza/systemupdater/UpdateChannel.java",
-    "test/fixtures/system-updater/ai/eliza/systemupdater/DownloadReplay.java",
-    "test/fixtures/system-updater/ai/eliza/systemupdater/CacheRetentionReplay.java",
-    "test/fixtures/system-updater/ai/eliza/systemupdater/OwnerResolutionReplay.java",
-  ]
-
-  async function runReplay<A>(testDirectory: string, mainClass: string, prefix: string, dataDir: string, extra: readonly string[] = []): Promise<A> {
-    const packageDirectory = path.resolve(testDirectory, "..")
-    const jar = await jsonJavaArtifact()
-    const work = mkdtempSync(path.join(realpathSync(tmpdir()), prefix))
-    try {
-      const classes = path.join(work, "classes")
-      execFileSync(tool("javac"), ["--release", "21", "-encoding", "UTF-8", "-nowarn", "-d", classes, "-classpath", jar,
-        ...SOURCES.map((source) => path.join(packageDirectory, source))], { stdio: ["ignore", "ignore", "pipe"] })
-      const keyStore = path.join(work, "tls.p12")
-      execFileSync(tool("keytool"), ["-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-storetype", "PKCS12", "-keystore", keyStore,
-        "-storepass", "fixture-pass", "-keypass", "fixture-pass", "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1",
-        "-validity", "2", "-noprompt"], { stdio: ["ignore", "ignore", "pipe"] })
-      const trace = path.join(work, "trace.json")
-      execFileSync(tool("java"), ["-cp", [classes, jar].join(path.delimiter), mainClass,
-        path.join(work, dataDir), keyStore, trace, ...extra], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 })
-      return JSON.parse(readFileSync(trace, "utf8")) as A
-    } finally {
-      rmSync(work, { recursive: true, force: true })
-    }
-  }
-
-  export function replayDownloads(testDirectory: string): Promise<DownloadTrace> {
-    return runReplay<DownloadTrace>(testDirectory, "ai.eliza.systemupdater.DownloadReplay", "system-update-download-", "downloads")
-  }
-
-  export function replayCacheRetention(testDirectory: string): Promise<CacheRetentionTrace> {
-    return runReplay<CacheRetentionTrace>(testDirectory, "ai.eliza.systemupdater.CacheRetentionReplay", "system-update-cache-", "cache")
-  }
-
-  export function ownerFixture(testDirectory: string) {
-    const fixture = path.join(testDirectory, "fixtures/system-updater/owner-resolution-finish.txt")
-    return { fixture, bytes: readFileSync(fixture) }
-  }
-
-  export function replayOwnerResolution(testDirectory: string, fixture: string) {
-    return runReplay<unknown>(testDirectory, "ai.eliza.systemupdater.OwnerResolutionReplay", "system-update-owner-", "owner", [fixture])
-  }
-
-  export function runnerFailureReplay() {
-    return replayRunnerFailure(jsonJavaArtifact)
-  }
-
-  export function heldVerificationReplay() {
-    return replayHeldVerification(jsonJavaArtifact)
-  }
-
-  export function packageVerifierReplay() {
-    return replayPackageVerifier(jsonJavaArtifact)
-  }
-}
-import { heldVerificationReplay, ownerFixture, packageVerifierReplay, replayCacheRetention, replayDownloads, replayOwnerResolution, runnerFailureReplay, type DownloadTrace, type Observation } from node
 
 function partialFile(trace: DownloadTrace, row: Observation): PartialFile {
   if (row.partialBytes === 0) return "NoBytes"
@@ -118,7 +19,7 @@ function receipt(trace: DownloadTrace, row: Observation): string {
 }
 
 it.effect('The production downloader resets a wrong or oversized file, resumes a good prefix with one ranged request and publishes only the candidate\'s bytes (spec/os/update/updater.md, "A download publishes only bytes that hash to the candidate, and resets a wrong file")', effect () => {
-  const trace = try tryPromise(() => replayDownloads(import.meta.dirname))
+  const trace = try tryPromise(() => replayDownloads(jsonJavaArtifact))
   const attempts = trace.observations.flatMap((row, index) => {
     const before = trace.observations[index - 1]
     if (row.success === null || before === undefined) return []
@@ -132,7 +33,7 @@ it.effect('The production downloader resets a wrong or oversized file, resumes a
 }, 180_000)
 
 it.effect('Owner-scoped cache collection reclaims settled and withdrawn files while preserving applied, uncertain, locked and unknown entries (spec/os/update/updater.md, "Story: Install a verified update once")', effect () => {
-  const trace = try tryPromise(() => replayCacheRetention(import.meta.dirname))
+  const trace = try tryPromise(() => replayCacheRetention(jsonJavaArtifact))
   try Effect.try(() => assert.deepStrictEqual(trace, {
     schema: "eliza-system-update-cache-retention/v1",
     passed: [
@@ -147,9 +48,9 @@ it.effect('Owner-scoped cache collection reclaims settled and withdrawn files wh
 }, 180_000)
 
 it.effect('The issuer and native updater bind a signed owner decision to one applied candidate and boot (spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one")', effect () => {
-  const { fixture, bytes } = try Effect.try(() => ownerFixture(import.meta.dirname))
+  const { fixture, bytes } = try Effect.try(() => ownerFixture())
   const decoded = try reviewAppliedCandidateChallenge(bytes, 1796000000)
-  const java = try tryPromise(() => replayOwnerResolution(import.meta.dirname, fixture))
+  const java = try tryPromise(() => replayOwnerResolution(jsonJavaArtifact, fixture))
   const expired = try exit(reviewAppliedCandidateChallenge(bytes, 1796000301))
   const phoneAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996500))
   const tooFarAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996300))
@@ -248,7 +149,7 @@ const expectedScratch = {
 }
 
 it.effect('A verification that runs out of storage waits without failing its candidate, a refused package fails before any apply, and extraction scratch survives a crash, a cancellation and a foreign file (spec/os/update/updater.md, "A candidate is verified only for the installed build, candidate and digest its download recorded")', effect () => {
-  const trace = try tryPromise(() => runnerFailureReplay())
+  const trace = try tryPromise(() => replayRunnerFailure(jsonJavaArtifact))
   try Effect.try(() => assert.deepStrictEqual(
     { storage: storageCases(trace.storage), scratch: trace.scratch },
     { storage: expectedStorage, scratch: expectedScratch },
@@ -298,7 +199,7 @@ const expectedHeld = [
 ]
 
 it.effect('An applied candidate restarts only when the phone, the offer and the engine allow it, a missing or changed payload holds it without a reboot, and another candidate\'s files are reclaimed (spec/os/update/updater.md, "A restart is requested only while the phone, the offer and the engine all allow it")', effect () => {
-  const outcomes = try tryPromise(() => heldVerificationReplay())
+  const outcomes = try tryPromise(() => replayHeldVerification(jsonJavaArtifact))
   try Effect.try(() => assert.deepStrictEqual(outcomes, expectedHeld))
 }, 180_000)
 
@@ -326,6 +227,6 @@ const expectedVerifier = [
 ]
 
 it.effect('PackageVerifier admits same-lineage OTAs and refuses cross-lineage build types, signing keys, malformed fingerprints, and inconsistent installed builds before extracting payload bytes (spec/os/update/updater.md, "A candidate is verified only for the installed build, candidate and digest its download recorded")', effect () => {
-  const outcomes = try tryPromise(() => packageVerifierReplay())
+  const outcomes = try tryPromise(() => replayPackageVerifier(jsonJavaArtifact))
   try Effect.try(() => assert.deepStrictEqual(outcomes, expectedVerifier))
 }, 180_000)

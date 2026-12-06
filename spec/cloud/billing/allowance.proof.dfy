@@ -7,7 +7,7 @@ lemma lawGrantMonthNeverExceedsTheMonthlyAllowance_ensures(planKey: cloud__billi
   if validWindow(startsAt, endsAt) && endsAt <= fullEndsAt {
     reveal grantMonthAllowance, cloud__billing__plans_allowanceOf, cloud__billing__plans_termsOf;
     reveal cloud__billing__plans_freePlan, cloud__billing__plans_plusPlan, cloud__billing__plans_proPlan;
-    reveal quotient_cloud__billing__allowance, JSFloorDiv, MathAbs;
+    reveal quotient_cloud__billing__allowance;
     var minute := cloud__shared__types_millisPerMinute;
     var monthly := cloud__billing__plans_allowanceOf(planKey);
     assert monthly >= 0;
@@ -51,7 +51,7 @@ lemma lawUpgradeAddsAtMostTheDifference_ensures(previous: cloud__billing__plans_
   hide *;
   reveal lawUpgradeAddsAtMostTheDifference, upgradeAdjustment;
   reveal cloud__shared__types_millisPerMinute;
-  reveal quotient_cloud__billing__allowance, JSFloorDiv, MathAbs;
+  reveal quotient_cloud__billing__allowance;
   var minute := cloud__shared__types_millisPerMinute;
   var total := quotient_cloud__billing__allowance((endsAt - startsAt), minute);
   var left := quotient_cloud__billing__allowance((endsAt - effectiveAt), minute);
