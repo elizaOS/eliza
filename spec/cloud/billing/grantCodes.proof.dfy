@@ -38,7 +38,7 @@ lemma {:induction false} GrantCanonicalPrefix(units: seq<int>)
   }
 }
 
-lemma lawCanonicalCodesSurviveNormalization_ensures(units: seq<int>)
+lemma lawCanonicalCodesSurviveNormalization_ensures(units: SecretCodeUnits)
   ensures (lawCanonicalCodesSurviveNormalization(units) == true)
 {
   if declassifyGrantCodeValid(units) {
@@ -82,7 +82,7 @@ lemma GrantDrawPrefix(draws: seq<int>)
   }
 }
 
-lemma lawByteDrawsMakeCanonicalCodes_ensures(draws: seq<int>)
+lemma lawByteDrawsMakeCanonicalCodes_ensures(draws: SecretCodeUnits)
   ensures (lawByteDrawsMakeCanonicalCodes(draws) == true)
 {
   if |draws| == grantCodeLength && (forall code :: code in draws ==> 0 <= code <= 255) {
