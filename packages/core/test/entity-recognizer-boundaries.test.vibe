@@ -187,7 +187,7 @@ it.live(
 )
 
 it.live(
-  'CompositeEntityRecognizer and AgentRuntime.useModel trim padded spans before blocklist checks, drop blank or inverted spans, deduplicate exact trimmed unlocated duplicates, and preserve distinct-case unlocated variants so both cases are substituted',
+  'CompositeEntityRecognizer and AgentRuntime.useModel trim padded spans before blocklist checks, drop blank spans, keep spans with malformed offsets out of overlap resolution while still substituting their values, deduplicate exact trimmed unlocated duplicates, and preserve distinct-case unlocated variants so both cases are substituted',
   () =>
     effect {
       const noisyRecognizer: PiiEntityRecognizer = {
@@ -198,7 +198,10 @@ it.live(
             { kind: "B-PER", value: "  Eliza  ", start: 0, end: 9 },
             { kind: "person", value: "  ExemptVIP  " },
             { kind: "person", value: "   ", start: 0, end: 10 },
-            { kind: "person", value: "InvertedSpan", start: 12, end: 4 },
+            ...(claraIdx >= 0
+              ? [{ kind: "person", value: "Rory Williams", start: claraIdx + 8, end: claraIdx + 2 }]
+              : []),
+            { kind: "person", value: "Amy Pond", start: text.indexOf("Amy Pond") },
             { kind: "street_address", value: "  742 Evergreen Terrace  " },
             { kind: "person", value: "  CLARA OSWALD  " },
             ...(claraIdx >= 0
@@ -211,7 +214,7 @@ it.live(
       const composite = new CompositeEntityRecognizer([new RegexEntityRecognizer(), noisyRecognizer], {
         blocklist: ["Eliza", "ExemptVIP"],
       })
-      const sample = "Ask Eliza and ExemptVIP to meet Clara Oswald (attn: CLARA OSWALD) at 742 Evergreen Terrace."
+      const sample = "Ask Eliza and ExemptVIP to meet Clara Oswald (attn: CLARA OSWALD), Rory Williams and Amy Pond at 742 Evergreen Terrace."
       const compositeSpans = try host(() => composite.recognize(sample))
 
       const seenPrompts: string[] = []
@@ -240,6 +243,8 @@ it.live(
           [
             { kind: "address", value: "742 Evergreen Terrace" },
             { kind: "person", value: "Clara Oswald" },
+            { kind: "person", value: "Rory Williams" },
+            { kind: "person", value: "Amy Pond" },
             { kind: "person", value: "CLARA OSWALD" },
           ],
         )
@@ -249,6 +254,8 @@ it.live(
         assert.strictEqual(providerPrompt.includes("ExemptVIP"), true, "exempt value must remain unswapped")
         assert.strictEqual(providerPrompt.includes("Clara Oswald"), false, "trimmed located NER span must be swapped")
         assert.strictEqual(providerPrompt.includes("CLARA OSWALD"), false, "distinct-case unlocated NER span must also be swapped")
+        assert.strictEqual(providerPrompt.includes("Rory Williams"), false, "span with inverted offsets must still be swapped")
+        assert.strictEqual(providerPrompt.includes("Amy Pond"), false, "span with only a start offset must still be swapped")
         assert.strictEqual(providerPrompt.includes("742 Evergreen Terrace"), false, "address must be swapped")
         assert.strictEqual(restoredReply, `ACK: ${sample}`)
       })

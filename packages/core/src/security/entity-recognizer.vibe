@@ -194,9 +194,6 @@ function normalizeCandidateSpan(span: EntitySpan, text: string): EntitySpan | nu
   if (trimmed.length === 0) return null
   const kind = canonicalKind(span.kind)
 
-  if (span.start === undefined && span.end === undefined) {
-    return { ...span, kind, value: trimmed }
-  }
   if (
     typeof span.start !== "number"
     || typeof span.end !== "number"
@@ -206,7 +203,8 @@ function normalizeCandidateSpan(span: EntitySpan, text: string): EntitySpan | nu
     || span.end <= span.start
     || span.end > text.length
   ) {
-    return null
+    const { start: _start, end: _end, ...unlocated } = span
+    return { ...unlocated, kind, value: trimmed }
   }
 
   let start = span.start
