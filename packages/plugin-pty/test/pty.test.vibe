@@ -556,7 +556,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
       await svc.stop()
     }
     for (const bad of ["1.5", 1.5, "-1", -1, "2147483648", 2_147_483_648, "900000oops", "1e3", true]) {
-      await expect(PtyService.start(rt(bad as unknown as string))).rejects.toMatchObject({
+      await expect(PtyService.start(rt(bad))).rejects.toMatchObject({
         code: "PTY_IDLE_TIMEOUT_INVALID",
         severity: "fatal",
       } satisfies Partial<ElizaError>)
@@ -732,6 +732,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(ptySessionAction.contexts).toEqual(["code", "terminal"])
     expect(ptySessionAction.contextGate).toEqual({ anyOf: ["code", "terminal"] })
     expect(ptySessionAction.summarize?.(sendRes, { action: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
+    expect(ptyPlugin.name).toBe("@elizaos/plugin-pty")
     expect(ptyPlugin.actions).toEqual([ptySessionAction])
 
     const badRegex = await ptySessionAction.handler(h.runtime, owner, undefined, {
