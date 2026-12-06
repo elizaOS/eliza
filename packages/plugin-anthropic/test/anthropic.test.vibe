@@ -21,6 +21,11 @@ import {
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  getAnthropicModelOutputLimit,
+  isTemperatureLockedModel,
+  supportsExtendedEffort,
+} from "../src/config.vibe"
+import {
   AnthropicVisionProvider,
   clearTokenCache,
   handleActionPlanner,
@@ -61,10 +66,12 @@ module node {
       await writeFile(join(directory, "claude"), String.raw`#!/usr/bin/env node
 const run = async () => {
   const prompt = process.argv.at(-1)
-  const cap = prompt === "whole completion" ? "37" : "90000"
+  const whole = prompt === "whole completion"
+  const cap = whole ? "128000" : "90000"
   if (process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== cap) process.exit(8)
+  if (whole && process.argv[process.argv.indexOf("--model") + 1] !== "claude-sonnet-4.6") process.exit(9)
   const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
-  if (prompt === "whole completion") {
+  if (whole) {
     await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
     return
   }
@@ -371,7 +378,15 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
   it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     await withClaudeFixture(async () => {
       const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
-      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", maxTokens: 37 }), "whole reply")
+      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000 }), "whole reply")
+      const aboveCapacity = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_001,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.propertyVal(aboveCapacity, "code", "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
+      const malformedModel = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude.opus.4.8", maxTokens: 37,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.propertyVal(malformedModel, "code", "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       const stream = (await handleTextSmall(runtime, { prompt: "long completion", stream: true, maxTokens: 90_000 })) as TextStreamResult
       const text = await stream.text
       const usage = await stream.usage
@@ -507,6 +522,42 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }), { prompt: "do not fall back to a guessed CLI limit" }).then(() => undefined, (error: unknown) => error)
       assert.strictEqual((noCliCapacity as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       assert.strictEqual(server.requests.length, 9)
+
+      const effortModels = [
+        ["claude-opus-4.8", "xhigh"],
+        ["anthropic/claude-opus-4.7", "xhigh"],
+        ["anthropic.claude-opus-4-8", "xhigh"],
+        ["claude-opus-4.8junk", "high"],
+      ] as const
+      const firstEffortRequest = server.requests.length
+      for (const [model] of effortModels) {
+        await handleTextLarge(compatible, {
+          prompt: "Use the supported caller effort.",
+          model,
+          maxTokens: 37,
+          providerOptions: { anthropic: { effort: "xhigh" } },
+        })
+      }
+      assert.deepStrictEqual(
+        server.requests.slice(firstEffortRequest).map(({ json }) => [json?.model, json?.output_config]),
+        effortModels.map(([model, effort]) => [model, { effort }]),
+      )
+
+      const lockedModel = "claude-sonnet-4.6"
+      const providerAlias = `anthropic/${lockedModel}`
+      const locked = makeRuntime(server.baseUrl, {
+        ANTHROPIC_LARGE_MODEL: ` ${lockedModel} `,
+        ANTHROPIC_TEMPERATURE_LOCKED_MODELS: " unused, CLAUDE-SONNET-4.6 , ",
+      })
+      const firstTemperatureRequest = server.requests.length
+      await handleTextLarge(locked, { prompt: "Use the configured sampling limit.", temperature: 0.35, maxTokens: 37 })
+      await handleTextLarge(locked, {
+        prompt: "Keep the proxy model's sampling.", model: providerAlias, temperature: 0.35, maxTokens: 37,
+      })
+      assert.deepStrictEqual(
+        server.requests.slice(firstTemperatureRequest).map(({ json }) => [json?.model, json?.temperature]),
+        [[lockedModel, 1], [providerAlias, 0.35]],
+      )
     } finally {
       await server.close()
     }
@@ -1026,5 +1077,18 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     } finally {
       await server.close()
     }
+  })
+
+  it("normalizes dotted model ids in output limits, extended effort, and temperature-locked checks", () => {
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-opus-4.8"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-sonnet-4.6"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("anthropic/claude-opus-4.8"), 128_000)
+    assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.8"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.6"), false)
+    const runtime = makeRuntime("https://api.anthropic.com/v1", {
+      ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
+    })
+    assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
