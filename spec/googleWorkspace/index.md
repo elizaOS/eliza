@@ -104,6 +104,18 @@ pure def alwaysRevokedHasNoScopes(s: WorkspaceConnection): bool =
   s.phase == Revoked implies (s.scopes.size() == 0 and s.pendingState == "" and not(connectionAccount(s).connected))
 pure def stepCredentialEpochNeverRewinds(before: WorkspaceConnection, after: WorkspaceConnection): bool =
   before.credentialEpoch <= after.credentialEpoch
+```
+
+### Credential epoch is non-negative and pending OAuth flows carry owner, account and state
+
+Discovered by the proof: without stating that `credentialEpoch >= 0` and that a
+pending OAuth connection keeps a non-empty owner, account identifier and state
+token, induction over `completeConnect` could start from an unreachable
+`PendingOAuth` state with a negative epoch or blank identity.
+
+```quint
+pure def alwaysEpochNonNegativeAndPendingIdentified(s: WorkspaceConnection): bool =
+  s.credentialEpoch >= 0 and (s.phase == PendingOAuth implies (s.accountOwner != "" and s.accountId != "" and s.pendingState != ""))
 pure def sometimesWorkspaceConnected(s: WorkspaceConnection): bool =
   s.phase == Connected and s.credentialEpoch >= 3
 pure val eval_witness_sometimesWorkspaceConnected = (
