@@ -11,7 +11,7 @@ import { bearerToken, leaseAccessPattern } from "../identity/sessions.vibe"
 import { ownsPasswordBackupPath } from "../password-backup.vibe"
 import { inboxArrivalPath } from "../services/google/inbox-arrival.vibe"
 import { Store } from "../store/connection.vibe"
-import { limitedBody, WorkerHeaders, WorkerResponse, withRequestBody } from "../worker-platform.ts"
+import { limitedBody, WorkerHeaders, WorkerResponse, withRequestBody } from "../worker-platform.vibe"
 import { clientStore, withCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
 
 export type LegacyBindings = ClefEnv & IdentityEnv & GoogleEnv & WorkerDatabase

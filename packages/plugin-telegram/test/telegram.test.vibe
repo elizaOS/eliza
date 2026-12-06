@@ -1,9 +1,10 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/index.md, "Story: Read a Telegram chat and reply under its account and topic rules"; spec/telegram/index.md, "Story: Verify Bot API webhooks, deduplicate updates, and respect rate limits during graceful drain"; spec/telegram/outside.md, "Story: Read from outside"; spec/telegram/outside.md, "Story: Do something outside, once"; spec/telegram/outside.md, "Story: Confirm what was shown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, it } from "@effect/vitest"
-import { NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
+import { AgentRuntime, NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type Memory, type MessageConnectorRegistration, type NotificationInput, type UUID } from "@elizaos/core"
 import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
+import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
+import { host as telegramHostSender } from "../src/senders.auth.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -58,16 +59,10 @@ module host {
   }
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
+  /** @throws {never} */
+  export function noBinding(): never { throw new Error("unused") }
 }
-import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, scratch, sessionFile, sessionMode, sessionText, takeReply } from host
-
-const stories = {
-  signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
-  agent: 'spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"',
-  notices: 'spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"',
-  chats: 'spec/telegram/chats.md, "Story: Browse and search my Telegram chats"',
-  conversation: 'spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"',
-}
+import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, noBinding, scratch, sessionFile, sessionMode, sessionText, takeReply } from host
 
 interface Agent {
   readonly phone: TelegramAccountClient
@@ -99,19 +94,15 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   const proposed: NotificationInput[] = []
   const withdrawn: string[] = []
   const kept = new Map<string, unknown>()
-  const inbox = await NotificationService.start({
-    agentId: "00000000-0000-4000-8000-000000000001", getService: () => null, reportError: () => undefined,
-    getCache: (key: string) => Promise.resolve(kept.get(key)), setCache: (key: string, value: unknown) => { kept.set(key, value); return Promise.resolve(true) },
-  } as unknown as IAgentRuntime) as NotificationService
+  const agentId: UUID = "00000000-0000-4000-8000-000000000001"
+  const inboxRuntime = new AgentRuntime({ agentId, character: { name: "TelegramInbox", bio: [] }, logLevel: "fatal" })
+  inboxRuntime.getCache = <T>(key: string) => Promise.resolve(kept.get(key) as T | undefined)
+  inboxRuntime.setCache = <T>(key: string, value: T) => { kept.set(key, value); return Promise.resolve(true) }
+  const inbox = await NotificationService.start(inboxRuntime) as NotificationService
   const connectors = new Map<string, MessageConnectorRegistration>()
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001",
-    getSetting: () => undefined,
-    getService: (type: string) => type === NotificationService.serviceType && noticesUp ? notices : null,
-    registerMessageConnector: (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration) },
-    unregisterMessageConnector: (_source: string, accountId?: string) => connectors.delete(accountId ?? ""),
-    contexts: { tryRegister: () => undefined },
-  } as unknown as IAgentRuntime
+  const runtime = new AgentRuntime({ agentId, character: { name: "TelegramAgent", bio: [] }, logLevel: "fatal" })
+  runtime.registerMessageConnector = (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration) }
+  runtime.unregisterMessageConnector = (_source: string, accountId?: string) => connectors.delete(accountId ?? "")
   class RecordedNotices extends NotificationService {
     override async notify(input: NotificationInput): Promise<AgentNotification> {
       if (input.groupKey === "telegram:proposal") proposed.push(input)
@@ -124,7 +115,17 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
     }
   }
   const notices = new RecordedNotices(runtime)
-  const context = { runtime, stateDirectory, publishEvent: (stream: string, payload: unknown) => { if (stream === telegramAccountEvent) events.push(payload as AccountEvent) } } as unknown as ModuleContext
+  runtime.getService = (<T>(type: string) => (type === NotificationService.serviceType && noticesUp ? notices : null) as T | null)
+  const context: ModuleContext = {
+    runtime,
+    launch: { schema: 1, character: { name: "TelegramAgent", system: "Telegram test agent" }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } }, model: { backend: "none" }, embeddings: "none", callerRole: "owner" },
+    stateDirectory,
+    timeZone: "UTC",
+    epoch: 1,
+    ownerEntityId: agentId,
+    binding: noBinding,
+    publishEvent: (stream: string, payload: unknown) => { if (stream === telegramAccountEvent) events.push(payload as AccountEvent) },
+  }
   const api = mtcuteTelegram({ apiId: 1, apiHash: readSecretSetting(AccountSchemas.SecretTelegramApiHash, "0123456789abcdef0123456789abcdef") ?? assert.fail("the API hash reads as a secret"), deviceModel: "journey", appVersion: "1.0", keptFile: keptFile(stateDirectory), transport: fake.transport, middlewares: [fake.rpc] })
   const plugin = (await runPromise(telegramAccountModuleWith({ api })(context))).plugin
   await plugin.init?.({}, runtime)
@@ -201,7 +202,7 @@ async function until(check: () => boolean): Promise<void> {
   assert.isTrue(check())
 }
 
-it.live(`Meet Telegram's flood wait while signing in, and be refused until it passes, with no Telegram action offered (${stories.signIn}; ${stories.agent})`, () => effect {
+it.live('Meet Telegram\'s flood wait while signing in, and be refused until it passes, with no Telegram action offered (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -223,7 +224,7 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
   }), sync(() => forget(dir)))
 })
 
-it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"; spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage")`, () => effect {
+it.live('Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/outside.md, "Story: Read from outside"; spec/telegram/outside.md, "Story: Do something outside, once"; spec/telegram/outside.md, "Story: Confirm what was shown"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"; spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -631,7 +632,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
   }), sync(() => forget(dir)))
 })
 
-it.live(`A restart restores only a stored user session, catches up on what arrived while down, notices once the agent's notifications start, keeps the session while Telegram is unreachable, and wipes a revoked one (${stories.signIn}; ${stories.notices})`, () => effect {
+it.live('A restart restores only a stored user session, catches up on what arrived while down, notices once the agent\'s notifications start, keeps the session while Telegram is unreachable, and wipes a revoked one (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram({ qrReplies: [{ kind: "offer", lifetimeSeconds: 2 }, { kind: "offer", lifetimeSeconds: 2 }, { kind: "expired" }] })
@@ -685,7 +686,7 @@ it.live(`A restart restores only a stored user session, catches up on what arriv
   }), sync(() => forget(dir)))
 })
 
-it.live(`The owner's self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner's display name (${stories.chats}; ${stories.conversation})`, () => effect {
+it.live('The owner\'s self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner\'s display name (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram({ savedMessages: true })
@@ -723,7 +724,7 @@ const samplePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a,
 const sampleGifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
 const sampleWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
 
-it.live(`Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (${stories.conversation}; ${stories.agent}; ${stories.notices}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withAgent(async (agent, fake) => {
+it.live('Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")', () => withAgent(async (agent, fake) => {
   const { phone } = agent
   const jpegBytes = decodeFixtureJpeg()
   const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
@@ -835,7 +836,7 @@ it.live(`Message photos and allowed documents surface metadata, download within 
   assert.isAbove(fake.asked.get("channels.getMessages") ?? 0, channelLookupsBefore)
 }))
 
-it.live(`Photo downloads accept trailing JPEG bytes, sniff non-JPEG photo payloads, handle progressive and zero-sized photo metadata, and queue overlapping media reads (${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withAgent(async (agent, fake) => {
+it.live('Photo downloads accept trailing JPEG bytes, sniff non-JPEG photo payloads, handle progressive and zero-sized photo metadata, and queue overlapping media reads (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")', () => withAgent(async (agent, fake) => {
   const { phone } = agent
   const jpegBytes = decodeFixtureJpeg()
   const trailingJpegBytes = new Uint8Array([...jpegBytes, 0x00, 0x45, 0x78, 0x69, 0x66, 0x00])
@@ -895,3 +896,60 @@ it.live(`Photo downloads accept trailing JPEG bytes, sniff non-JPEG photo payloa
   assert.strictEqual(completed.length, 32)
   assert.isTrue(completed.every((item) => item?.mime === "image/jpeg" && item.base64 === fixtureJpeg))
 }))
+
+it.effect('Bot API webhook secret verification, monotonic offset deduplication, 429 retry-after cooldown, and graceful drain enforce reliability rules (spec/telegram/index.md, "Story: Verify Bot API webhooks, deduplicate updates, and respect rate limits during graceful drain"; spec/telegram/index.md, "Story: Read a Telegram chat and reply under its account and topic rules"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released")', () => effect {
+  const guard = createTelegramWebhookGuard()
+  try Effect.try(() => {
+    assert.isFalse(verifyTelegramWebhookSecret("", ""))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", undefined))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", "secret-toke"))
+    assert.isFalse(verifyTelegramWebhookSecret("secret-token", "secret-tokex"))
+    assert.isTrue(verifyTelegramWebhookSecret("secret-token", "secret-token"))
+
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 1, "secret-token"), { accepted: false, reason: "not_configured" })
+    guard.configure("bot-1", "secret-token")
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, undefined), { accepted: false, reason: "invalid_secret" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "wrong-secret"), { accepted: false, reason: "invalid_secret" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: true, lastUpdateId: 10 })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: false, reason: "duplicate_or_stale" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 9, "secret-token"), { accepted: false, reason: "duplicate_or_stale" })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 11, "secret-token"), { accepted: true, lastUpdateId: 11 })
+    assert.strictEqual(guard.state("bot-1").lastUpdateId, 11)
+
+    guard.configure("bot-unsigned", undefined, { allowUnsigned: true })
+    assert.deepStrictEqual(guard.verifyAndAccept("bot-unsigned", 1), { accepted: true, lastUpdateId: 1 })
+    assert.isTrue(guard.observeOffset("bot-poll", 4))
+    assert.isFalse(guard.observeOffset("bot-poll", 4))
+    assert.isFalse(guard.observeOffset("bot-poll", 3))
+    assert.isTrue(guard.observeOffset("bot-poll", 5))
+
+    assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
+    assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
+    assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Bad Request")))
+  })
+
+  const gate = try createTelegramDeliveryGate()
+  assert.strictEqual(try gate.tryAcquire(1000), "acquired")
+  const delayMs = try gate.recordRateLimit(2, 1000)
+  try Effect.try(() => assert.strictEqual(delayMs, 2000))
+  assert.strictEqual(try gate.tryAcquire(2500), "rate_limited")
+  assert.strictEqual(try gate.tryAcquire(3000), "acquired")
+  const draining = fork gate.drain()
+  try Effect.yieldNow
+  assert.strictEqual((try gate.state()).phase, "DeliveryDraining")
+  assert.strictEqual(try gate.tryAcquire(5000), "draining")
+  try gate.complete()
+  try join draining
+  const stopped = try gate.state()
+  try Effect.try(() => assert.deepStrictEqual([stopped.phase, stopped.inFlight, stopped.rateLimitHits], ["DeliveryStopped", 0, 1]))
+
+  const registry = createTelegramPollerRegistry()
+  const firstClaim = try registry.claim("cred-1", { instanceId: "p-1", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, telegramHostSender)
+  try Effect.try(() => assert.isDefined(firstClaim))
+  assert.isTrue(try registry.isOwner("cred-1", "p-1"))
+  const duplicate = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramFull" }, telegramHostSender)
+  try Effect.try(() => assert.isUndefined(duplicate))
+  assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
+  const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
+  try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})

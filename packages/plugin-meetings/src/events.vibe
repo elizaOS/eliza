@@ -1,0 +1,91 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { logger, type MeetingSession, type MeetingTranscriptEvent, type MeetingWsEvent, type Service, type ServiceTypeName } from "@elizaos/core"
+import { scheduleOnce, type CancelableHandle } from "./timing.vibe"
+
+export const TRANSCRIPT_EVENT_MIN_INTERVAL_MS = 500
+
+interface BroadcastLike {
+  broadcastWs(data: object): void
+}
+
+export interface MeetingEventRuntime {
+  readonly services?: ReadonlyMap<ServiceTypeName, Service[]>
+}
+
+interface PendingTranscriptEntry {
+  event: MeetingTranscriptEvent
+  handle: CancelableHandle
+}
+
+export class MeetingEventEmitter {
+  private readonly lastTranscriptEmitAt = new Map<string, number>()
+  private readonly pendingTranscript = new Map<string, PendingTranscriptEntry>()
+  private readonly runtime: MeetingEventRuntime
+  private readonly now: () => number
+
+  constructor(runtime: MeetingEventRuntime, now: () => number = Date.now) {
+    this.runtime = runtime
+    this.now = now
+  }
+
+  emitStatus(session: MeetingSession): void {
+    this.broadcast({ type: "meeting-status", session })
+  }
+
+  emitTranscript(event: MeetingTranscriptEvent): void {
+    const key = event.sessionId
+    const last = this.lastTranscriptEmitAt.get(key) ?? 0
+    const elapsed = this.now() - last
+    const queued = this.pendingTranscript.get(key)
+    if (elapsed >= TRANSCRIPT_EVENT_MIN_INTERVAL_MS && !queued) {
+      this.lastTranscriptEmitAt.set(key, this.now())
+      this.broadcast(event)
+      return
+    }
+    if (queued) {
+      queued.event = {
+        ...event,
+        confirmed: [...queued.event.confirmed, ...event.confirmed],
+      }
+      return
+    }
+    const delay = Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0)
+    const handle = scheduleOnce(delay, () => {
+      const entry = this.pendingTranscript.get(key)
+      this.pendingTranscript.delete(key)
+      if (!entry) return
+      this.lastTranscriptEmitAt.set(key, this.now())
+      this.broadcast(entry.event)
+    })
+    this.pendingTranscript.set(key, { event, handle })
+  }
+
+  dispose(sessionId: string): void {
+    const queued = this.pendingTranscript.get(sessionId)
+    if (queued) {
+      queued.handle.cancel()
+      this.pendingTranscript.delete(sessionId)
+      this.broadcast(queued.event)
+    }
+    this.lastTranscriptEmitAt.delete(sessionId)
+  }
+
+  disposeAll(): void {
+    for (const sessionId of Array.from(this.pendingTranscript.keys())) {
+      this.dispose(sessionId)
+    }
+    this.lastTranscriptEmitAt.clear()
+  }
+
+  private broadcast(event: MeetingWsEvent): void {
+    const candidate: unknown = this.runtime.services?.get("connector-setup" as ServiceTypeName)?.[0] ?? null
+    const setup = candidate && typeof candidate === "object" && "broadcastWs" in candidate && typeof candidate.broadcastWs === "function"
+      ? (candidate as BroadcastLike)
+      : null
+    if (!setup) {
+      logger.debug({ type: event.type }, "[MeetingService] connector-setup service unavailable — WS event dropped")
+      return
+    }
+    setup.broadcastWs(event)
+  }
+}

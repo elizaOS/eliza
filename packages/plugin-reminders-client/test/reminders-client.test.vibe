@@ -1,0 +1,400 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/app.md, "Story: Organize reminders across smart views and custom lists"; spec/reminders/app.md, "Story: Create, update, flag, move, complete and delete reminders with Undo"; spec/reminders/app.md, "Story: Sync with the resident agent and recover across restarts"; spec/reminders/editor.md, "Story: Create and edit a reminder safely"; spec/reminders/alerts.md, "Story: Alert on due reminders and act from the banner"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  readReminders,
+  readRemindersRequest,
+  RecurrenceRules,
+  refusalReason,
+  ReminderAlerts,
+  ReminderAttempt,
+  ReminderDraft,
+  ReminderEditor,
+  ReminderLists,
+  ReminderRead,
+  remindersContext,
+  remindersRoutePrefix,
+  RemindersScreen,
+  RemindersUnanswered,
+  ReminderUndo,
+  reminderWriteRequest,
+  writeReminder,
+  type ReminderItem,
+  type ReminderList,
+  type RemindersSnapshot,
+  type ReminderWrite,
+} from "../src/index.vibe"
+
+const sampleList: ReminderList = {
+  id: "default",
+  name: "Reminders",
+  color: "accent",
+  icon: "list",
+  isDefault: true,
+  order: 0,
+  createdAtMs: 1_700_000_000_000,
+  updatedAtMs: 1_700_000_000_000,
+}
+
+const workList: ReminderList = {
+  id: "list-work",
+  name: "Work",
+  color: "blue",
+  icon: "work",
+  isDefault: false,
+  order: 1,
+  createdAtMs: 1_700_000_001_000,
+  updatedAtMs: 1_700_000_001_000,
+}
+
+const sampleItem: ReminderItem = {
+  id: "rem-1",
+  listId: "default",
+  title: "Pay rent",
+  notes: "Online portal",
+  dueDate: "2026-12-01",
+  dueMinute: 540,
+  alertMinutes: 0,
+  recurrence: "monthly",
+  priority: "high",
+  flagged: true,
+  subtasks: [{ id: "sub-1", title: "Confirm receipt", done: false }],
+  completed: false,
+  completedAtMs: null,
+  snoozedUntilMs: null,
+  notifiedAtMs: null,
+  agentTaskId: "task-1",
+  revision: 2,
+  createdAtMs: 1_700_000_000_000,
+  updatedAtMs: 1_700_000_002_000,
+}
+
+const sampleSnapshot: RemindersSnapshot = {
+  version: 3,
+  updatedAtMs: 1_700_000_002_000,
+  lists: [sampleList, workList],
+  items: [sampleItem],
+  deletedAgentTaskIds: [],
+}
+
+module node {
+  /** @throws {never} */
+  export function webResponse(status: number, payload: string): Response {
+    return new Response(payload, { status, headers: { "content-type": "application/json" } })
+  }
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson, webResponse } from node
+
+function decodedBody(request: HttpClientRequest.HttpClientRequest): unknown {
+  return request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+}
+
+function stubHttp(
+  respond: (request: HttpClientRequest.HttpClientRequest, url: URL) => { readonly status: number; readonly body: unknown; readonly rawText?: string },
+): HttpClient.HttpClient {
+  return HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      const answered = respond(request, url)
+      const payload = answered.rawText ?? JSON.stringify(answered.body)
+      return HttpClientResponse.fromWeb(request, webResponse(answered.status, payload))
+    }),
+  ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("http://agent.test")))
+}
+
+it.effect("refusalReason and reminder requests build keyed route calls and map conflict codes (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it\")", () => effect {
+  const reasons = {
+    taskKept: refusalReason(409, "scheduled_task_kept"),
+    taskNotMade: refusalReason(409, "scheduled_task_not_made"),
+    itemExists: refusalReason(409, "reminder_id_exists"),
+    listExists: refusalReason(409, "reminder_list_id_exists"),
+    stale: refusalReason(409, "reminder_revision_changed"),
+    missing: refusalReason(404, "reminder_not_found"),
+    invalid: refusalReason(400, "invalid_reminder_due_date"),
+    unavailable: refusalReason(503, "reminders_unavailable"),
+    other: refusalReason(500, "unexpected"),
+  }
+  const readReq = readRemindersRequest()
+  const writes: readonly ReminderWrite[] = [
+    { kind: "createItem", item: { title: "Buy milk" }, createOnly: true },
+    { kind: "updateItem", id: "rem/1", item: { title: "Buy oat milk", expectedRevision: 2 } },
+    { kind: "completeItem", id: "rem-1" },
+    { kind: "reopenItem", id: "rem-1", reviewed: { expectedRevision: 2, dueDate: "2026-12-05", dueMinute: 600 } },
+    { kind: "snoozeItem", id: "rem-1", minutes: 15, expectedRevision: 2 },
+    { kind: "restoreItem", id: "rem-1", item: sampleItem },
+    { kind: "deleteItem", id: "rem-1" },
+    { kind: "createList", list: { name: "Errands", color: "green", icon: "shopping" } },
+    { kind: "updateList", id: "list-work", list: { name: "Office" } },
+    { kind: "deleteList", id: "list-work", removal: "cascade" },
+  ]
+  const built = writes.map((write, index) => {
+    const key = `idem-${index + 1}`
+    const req = reminderWriteRequest(write, key)
+    return {
+      kind: write.kind,
+      method: req.method,
+      url: req.url,
+      params: req.urlParams,
+      header: req.headers["idempotency-key"],
+      body: decodedBody(req),
+    }
+  })
+  try Effect.try(() => {
+    assert.strictEqual(remindersContext.id, "reminders")
+    assert.strictEqual(remindersRoutePrefix, "/api/reminders")
+    assert.deepStrictEqual(reasons, {
+      taskKept: "taskKept",
+      taskNotMade: "taskNotMade",
+      itemExists: "exists",
+      listExists: "exists",
+      stale: "stale",
+      missing: "missing",
+      invalid: "invalid",
+      unavailable: "unavailable",
+      other: "refused",
+    })
+    assert.deepStrictEqual({ method: readReq.method, url: readReq.url }, { method: "GET", url: "/api/reminders" })
+    assert.deepStrictEqual(
+      built.map((entry) => [entry.kind, entry.method, entry.url, entry.header]),
+      [
+        ["createItem", "POST", "/api/reminders/items", "idem-1"],
+        ["updateItem", "PATCH", "/api/reminders/items/rem%2F1", "idem-2"],
+        ["completeItem", "POST", "/api/reminders/items/rem-1/complete", "idem-3"],
+        ["reopenItem", "POST", "/api/reminders/items/rem-1/reopen", "idem-4"],
+        ["snoozeItem", "POST", "/api/reminders/items/rem-1/snooze", "idem-5"],
+        ["restoreItem", "POST", "/api/reminders/items/rem-1/restore", "idem-6"],
+        ["deleteItem", "DELETE", "/api/reminders/items/rem-1", "idem-7"],
+        ["createList", "POST", "/api/reminders/lists", "idem-8"],
+        ["updateList", "PATCH", "/api/reminders/lists/list-work", "idem-9"],
+        ["deleteList", "DELETE", "/api/reminders/lists/list-work", "idem-10"],
+      ],
+    )
+    assert.deepStrictEqual(built[0].body, { title: "Buy milk", createOnly: true, idempotencyKey: "idem-1" })
+    assert.deepStrictEqual(built[4].body, { minutes: 15, expectedRevision: 2, idempotencyKey: "idem-5" })
+    assert.strictEqual(built[6].body, undefined)
+    assert.deepStrictEqual(built[9].params.params, [["mode", "cascade"]])
+  })
+})
+
+it.effect("readReminders and writeReminder decode list, item, refusal, and unanswered responses (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const seen: string[] = []
+  const client = stubHttp((request, url) => {
+    seen.push(`${request.method} ${url.pathname}${url.search}`)
+    if (request.method === "GET" && url.pathname === "/api/reminders") {
+      return { status: 200, body: sampleSnapshot }
+    }
+    if (request.method === "POST" && url.pathname === "/api/reminders/lists") {
+      return { status: 201, body: { list: workList, snapshot: sampleSnapshot } }
+    }
+    if (request.method === "POST" && url.pathname === "/api/reminders/items/rem-1/complete") {
+      const nextItem: ReminderItem = { ...sampleItem, dueDate: "2027-01-01", revision: 3 }
+      return { status: 200, body: { item: sampleItem, nextItem, snapshot: sampleSnapshot } }
+    }
+    if (request.method === "DELETE" && url.pathname === "/api/reminders/items/rem-1") {
+      return { status: 409, body: { error: "scheduled_task_kept" } }
+    }
+    if (request.method === "PATCH" && url.pathname === "/api/reminders/items/rem-missing") {
+      return { status: 404, body: {}, rawText: "not json" }
+    }
+    return { status: 503, body: { error: "reminders_unavailable" } }
+  })
+
+  const happy = try effect {
+    provide HttpClient.HttpClient = client {
+      const snap = try readReminders()
+      const createdList = try writeReminder({ kind: "createList", list: { name: "Work" } }, "k-list")
+      const completed = try writeReminder({ kind: "completeItem", id: "rem-1" }, "k-complete")
+      const conflict = try writeReminder({ kind: "deleteItem", id: "rem-1" }, "k-delete")
+      const nonJsonRefusal = try writeReminder({ kind: "updateItem", id: "rem-missing", item: { title: "X" } }, "k-missing")
+      return { snap, createdList, completed, conflict, nonJsonRefusal }
+    }
+  }
+
+  const brokenClient = stubHttp((request) =>
+    request.method === "GET"
+      ? { status: 503, body: { error: "reminders_unavailable" } }
+      : { status: 200, body: { broken: true } },
+  )
+  const failed = try effect {
+    provide HttpClient.HttpClient = brokenClient {
+      const readTag = readReminders() catch (error) => match (error) {
+        when RemindersUnanswered: error._tag;
+      }
+      const writeTag = writeReminder({ kind: "createItem", item: { title: "Broken" } }, "k-bad") catch (error) => match (error) {
+        when RemindersUnanswered: error._tag;
+      }
+      return { readTag, writeTag }
+    }
+  }
+
+  try Effect.try(() => {
+    assert.strictEqual(happy.snap.version, 3)
+    assert.strictEqual(happy.createdList.kind, "list")
+    assert.strictEqual(happy.completed.kind, "item")
+    if (happy.completed.kind === "item") {
+      assert.strictEqual(happy.completed.nextItem?.dueDate, "2027-01-01")
+    }
+    assert.deepStrictEqual(happy.conflict, {
+      kind: "refused",
+      reason: "taskKept",
+      status: 409,
+      error: "scheduled_task_kept",
+    })
+    assert.deepStrictEqual(happy.nonJsonRefusal, {
+      kind: "refused",
+      reason: "missing",
+      status: 404,
+      error: "unknown",
+    })
+    assert.deepStrictEqual(failed, { readTag: "RemindersUnanswered", writeTag: "RemindersUnanswered" })
+    assert.deepStrictEqual(seen, [
+      "GET /api/reminders",
+      "POST /api/reminders/lists",
+      "POST /api/reminders/items/rem-1/complete",
+      "DELETE /api/reminders/items/rem-1",
+      "PATCH /api/reminders/items/rem-missing",
+    ])
+  })
+})
+
+it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine exports drive stored flows end to end (spec/reminders/app.md, \"Story: Organize reminders across smart views and custom lists\"; spec/reminders/app.md, \"Story: Create, update, flag, move, complete and delete reminders with Undo\"; spec/reminders/app.md, \"Story: Sync with the resident agent and recover across restarts\"; spec/reminders/editor.md, \"Story: Create and edit a reminder safely\"; spec/reminders/alerts.md, \"Story: Alert on due reminders and act from the banner\"; spec/reminders/recurrence.md, \"Story: Repeat reminders cleanly across months and leap years\")", () => effect {
+  const screenSummary = try effect {
+    provide Layer.provide(RemindersScreen.stored("screen-1"), KeyValueStore.layerMemory) {
+      const screen = try RemindersScreen.Machine
+      const refreshed = try screen.send({ type: "refresh" })
+      try screen.send({ type: "synced", ticket: 1, ok: true })
+      const madeList = try screen.send({ type: "createList" })
+      try screen.send({ type: "writeAnswered", attemptId: 1, confirmed: true, known: true })
+      try screen.send({ type: "selectCustomList", listId: 2 })
+      try screen.send({
+        type: "createItem",
+        spec: {
+          listId: 2,
+          hasDue: true,
+          dueDay: 10,
+          hasDueTime: true,
+          dueMinute: 540,
+          repeat: "Daily",
+          priority: "HighPriority",
+          flagged: true,
+        },
+      })
+      try screen.send({ type: "writeAnswered", attemptId: 2, confirmed: true, known: true })
+      const completed = try screen.send({ type: "toggleComplete", itemId: 1, nextDueDay: 11, at: 1000 })
+      try screen.send({ type: "writeAnswered", attemptId: 3, confirmed: true, known: true })
+      const undone = try screen.send({ type: "undoAction", now: 2000 })
+      try screen.send({ type: "writeAnswered", attemptId: 4, confirmed: true, known: true })
+      const hidden = try screen.send({ type: "deleteItem", itemId: 1, at: 3000 })
+      const expired = try screen.send({ type: "expireUndo", now: 8000 })
+      const reopened = try screen.send({ type: "reopen" })
+      return {
+        refreshOut: refreshed.out.map((fx) => fx.tag),
+        listCount: madeList.state.lists.length,
+        afterCompleteDay: completed.state.items[0]?.dueDay,
+        afterUndoDay: undone.state.items[0]?.dueDay,
+        hiddenId: hidden.state.hiddenId,
+        expiredOut: expired.out.map((fx) => fx.tag),
+        afterReopenWrite: reopened.state.write.outcome,
+        remainingItems: reopened.state.items.length,
+      }
+    }
+  }
+
+  const editorSummary = try effect {
+    provide Layer.provide(ReminderEditor.stored("editor-1"), KeyValueStore.layerMemory) {
+      const editor = try ReminderEditor.Machine
+      try editor.send({ type: "openNew", listId: 1 })
+      try editor.send({ type: "editTitle", ok: true })
+      try editor.send({ type: "toggleDueDate", on: true, dueDay: 10 })
+      try editor.send({ type: "toggleDueTime", on: true, dueMinute: 540 })
+      try editor.send({ type: "toggleRepeat", on: true })
+      try editor.send({ type: "addSubtask" })
+      const cleared = try editor.send({ type: "toggleDueDate", on: false, dueDay: 0 })
+      try editor.send({ type: "save" })
+      const collided = try editor.send({ type: "conflicted", held: 2 })
+      try editor.send({ type: "keepMine" })
+      const recovered = try editor.send({ type: "reopen" })
+      try editor.send({ type: "save" })
+      const landed = try editor.send({ type: "landed" })
+      return {
+        clearedTimeAndRepeat: [cleared.hasDueDate, cleared.hasDueTime, cleared.hasRepeat, cleared.subtaskCount],
+        conflictSync: collided.draft.sync,
+        recoveredSync: recovered.draft.sync,
+        landedOpen: landed.open,
+        savedCount: landed.savedCount,
+      }
+    }
+  }
+
+  const alertsSummary = try effect {
+    provide Layer.provide(ReminderAlerts.stored("alerts-1"), KeyValueStore.layerMemory) {
+      const alerts = try ReminderAlerts.Machine
+      const armed = try alerts.send({ type: "schedule", id: 1, dueAt: 100, revision: 1, now: 50 })
+      const rung = try alerts.send({ type: "fire", id: 1, now: 100 })
+      const staleTag = alerts.send({ type: "snoozeFromBanner", id: 1, expectedRevision: 99, until: 200, now: 100 }) catch (error) => match (error) {
+        when ReminderAlerts.Rejected: error._tag;
+      }
+      const snoozed = try alerts.send({ type: "snoozeFromBanner", id: 1, expectedRevision: 1, until: 200, now: 100 })
+      try alerts.send({ type: "syncAnswered", id: 1, attemptId: 1, confirmed: true, known: true })
+      try alerts.send({ type: "fire", id: 1, now: 200 })
+      const done = try alerts.send({ type: "completeFromBanner", id: 1, expectedRevision: 2 })
+      const reopened = try alerts.send({ type: "reopen" })
+      return {
+        armedOut: armed.out.map((fx) => fx.tag),
+        rungBanner: rung.state.bannerId,
+        staleTag,
+        snoozeOut: snoozed.out.map((fx) => fx.tag),
+        doneOut: done.out.map((fx) => fx.tag),
+        reopenOutcome: reopened.state.entries[0]?.attempt.outcome,
+      }
+    }
+  }
+
+  const leapNext = RecurrenceRules.nextOccurrence({ year: 2028, month: 2, day: 29 }, 2, "Yearly")
+  const listDeletion = ReminderLists.mayDeleteList(ReminderLists.defaultListId, true)
+  const sharedStates = [
+    ReminderRead.unread.status,
+    ReminderAttempt.plan(1).outcome,
+    ReminderUndo.free.holding,
+    ReminderDraft.blank.sync,
+  ]
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(screenSummary, {
+      refreshOut: ["SyncFetch"],
+      listCount: 2,
+      afterCompleteDay: 11,
+      afterUndoDay: 10,
+      hiddenId: 1,
+      expiredOut: ["CommitDelete"],
+      afterReopenWrite: "Unknown",
+      remainingItems: 0,
+    })
+    assert.deepStrictEqual(editorSummary, {
+      clearedTimeAndRepeat: [false, false, false, 1],
+      conflictSync: "Conflicted",
+      recoveredSync: "Edited",
+      landedOpen: false,
+      savedCount: 1,
+    })
+    assert.deepStrictEqual(alertsSummary, {
+      armedOut: ["Arm"],
+      rungBanner: 1,
+      staleTag: "Rejected",
+      snoozeOut: ["ClearBanner", "Arm", "SyncSnooze"],
+      doneOut: ["ClearBanner", "SyncComplete"],
+      reopenOutcome: "Unknown",
+    })
+    assert.deepStrictEqual(leapNext, { year: 2029, month: 2, day: 28 })
+    assert.strictEqual(listDeletion, false)
+    assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
+  })
+})

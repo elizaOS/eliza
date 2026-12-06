@@ -1,9 +1,10 @@
-// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
 export { addressBookPlugin, createAddressBookClient, createContactNames } from "@elizaos/os-bridges"
 export type { ContactId, ContactVersion, ContactCursor, ContactPhoneKind, ContactEmailKind, ContactCustomType, ContactPhoneType, ContactEmailType, AddressBookStatus, AddressBookContact, AddressBookIncompleteReason, IncompleteAddressBookContact, AddressBookRow, AddressBookPage, ContactPageAsk, ContactPhone, ContactEmail, ContactDetail, ReviewedContact, ContactDraft, ContactSaveResult, ContactRemoveResult, NameSurface, NameScreen, DisplayOnlyName, ContactName, ContactDraftProblem, ContactRequestProblem, AddressBookNativePlugin, AddressBookClientOptions, AddressBookClient, ContactNamesClient } from "@elizaos/os-bridges"
+export type { ContactCapability, ContactGrant, ContactPage } from "../gen/nativeContacts.effect.vibe"
 
 import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
-import type { AddressBookClient, ContactPageAsk } from "@elizaos/os-bridges"
+import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
 
 export error NativeContactsUnavailable
@@ -17,4 +18,10 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
     throw new NativeContactsUnavailable()
   }
   return page
+}
+
+export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
+  const status = try tryPromise(() => device.status())
+  if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
+  return try tryPromise(() => device.createContact(draft))
 }

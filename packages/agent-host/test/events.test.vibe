@@ -45,7 +45,7 @@ module node {
     for (;;) {
       const now = await storedNotices(runtime)
       if (now > before) return now
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await Effect.runPromise(Effect.sleep("100 millis"))
     }
   }
 
@@ -108,9 +108,10 @@ module node {
   }
 
   export function within<A>(ms: number, what: string, waited: Promise<A>): Promise<A> {
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what} did not happen within ${ms} ms`)), ms) })
-    return Promise.race([waited, late]).finally(() => clearTimeout(timer))
+    return Effect.runPromise(Effect.raceFirst(
+      Effect.tryPromise({ try: () => waited, catch: (cause) => cause instanceof Error ? cause : new Error(String(cause)) }),
+      Effect.andThen(Effect.sleep(ms), Effect.fail(new Error(`${what} did not happen within ${ms} ms`))),
+    ))
   }
 }
 

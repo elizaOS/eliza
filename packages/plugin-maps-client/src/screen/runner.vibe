@@ -12,14 +12,14 @@ import type { MapsReads } from "./reads.vibe"
 export type MapsScreenServices = MapsScreenHost | MapsScreenLocation | MapsGuidance | MapsReads | MapsHandoff | Atlas | KeyValueStore.KeyValueStore
 type Running = MapsScreenServices | Screen.Machine | Credits.Machine
 
-interface Steps<S, Ev extends { readonly type: string }, Moved, Spec extends string, Refused, Undecoded> {
+type MapsSteps<S, Ev extends { readonly type: string }, Moved, Spec extends string, Refused, Undecoded> = {
   readonly changes: Stream.Stream<S>
-  get(): S!!
-  send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused
-  receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded
+  readonly get: () => S!!
+  readonly send: <E extends Ev>(event: E, isCurrent?: (state: S) => boolean) => (Moved & Accepted<Spec, E>)!Refused
+  readonly receive: (input: unknown) => (Moved & Accepted<Spec, Ev>)!Undecoded
 }
 
-interface Reacting<S, Ev, Fx> {
+type MapsReactor<S, Ev, Fx> = {
   readonly scope: string
   readonly jobOf: (fx: Fx) => MapsJob<Ev, Running>
   readonly timersOf: (state: S) => ReadonlyArray<{ readonly key: string; readonly at: number; readonly event: Ev }>
@@ -27,6 +27,33 @@ interface Reacting<S, Ev, Fx> {
 
 function stamped<Ev>(event: Ev, now: number): Ev {
   return typeof event === "object" && event !== null && "now" in event ? { ...event, now } : event
+}
+
+effect function reconcileMapsTimers<Ev>(
+  running: FiberMap.FiberMap<string>,
+  scope: string,
+  scheduled: Map<string, string>,
+  entries: ReadonlyArray<{ readonly key: string; readonly at: number; readonly event: Ev }>,
+  deliver: (event: Ev) => boolean!!,
+): void!! {
+  const activeNames = new Set(entries.map((entry) => `${scope} timer ${entry.key}`))
+  for (const label of [...scheduled.keys()]) {
+    if (!activeNames.has(label)) {
+      scheduled.delete(label)
+      try FiberMap.remove(running, label)
+    }
+  }
+  for (const entry of entries) {
+    const label = `${scope} timer ${entry.key}`
+    const fingerprint = JSON.stringify([entry.at, entry.event])
+    if (scheduled.get(label) === fingerprint) continue
+    scheduled.set(label, fingerprint)
+    try FiberMap.run(running, label, effect {
+      try Effect.sleep(Math.max(0, entry.at - (try Clock.currentTimeMillis)))
+      scheduled.delete(label)
+      try deliver(entry.event)
+    }, { startImmediately: false })
+  }
 }
 
 export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, never, MapsScreenServices> = Layer.effectContext(effect {
@@ -38,10 +65,10 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
   const within = <A>(work: A!!Running): A!! => Effect.suspend(() => everything === undefined ? Effect.die("Maps is not running yet") : Effect.provideContext(work, everything))
 
   effect function reacting<S, Ev extends { readonly type: string }, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Spec extends string, Refused, Undecoded>(
-    inner: Steps<S, Ev, Moved, Spec, Refused, Undecoded>, { scope, jobOf, timersOf }: Reacting<S, Ev, Fx>,
-  ): Steps<S, Ev, Moved, Spec, Refused, Undecoded>!! {
-    const turn = try Semaphore.make(1)
-    const armed = new Map<string, string>()
+    inner: MapsSteps<S, Ev, Moved, Spec, Refused, Undecoded>, { scope, jobOf, timersOf }: MapsReactor<S, Ev, Fx>,
+  ): MapsSteps<S, Ev, Moved, Spec, Refused, Undecoded>!! {
+    const gate = try Semaphore.make(1)
+    const scheduled = new Map<string, string>()
 
     effect function taken(event: Ev): boolean!! {
       return effect { try send(event); return true } catch () => false
@@ -64,53 +91,29 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
         when { kind: "run", let work }: work;
       }
     }
-    effect function started(moved: Moved): void!! {
+    effect function dispatchEffects(moved: Moved): void!! {
       for (const fx of moved.out) {
         const job = jobOf(fx)
         try FiberMap.run(running, `${scope} ${job.key}`, within(carried(job)), { startImmediately: false })
       }
-      try arm(moved.state)
+      try reconcileMapsTimers(running, scope, scheduled, timersOf(moved.state), taken)
     }
-    effect function arm(state: S): void!! {
-      const due = timersOf(state)
-      const wanted = new Set(due.map(({ key }) => `${scope} timer ${key}`))
-      for (const name of [...armed.keys()]) {
-        if (wanted.has(name)) continue
-        armed.delete(name)
-        try FiberMap.remove(running, name)
-      }
-      for (const { key, at, event } of due) {
-        const name = `${scope} timer ${key}`
-        const signature = JSON.stringify([at, event])
-        if (armed.get(name) === signature) continue
-        armed.set(name, signature)
-        const waited = effect {
-          try Effect.sleep(Math.max(0, at - (try Clock.currentTimeMillis)))
-          armed.delete(name)
-          try taken(event)
+    effect function applyLocked<A, E>(step: (now: number) => (Moved & A)!E): (Moved & A)!E {
+      return try Semaphore.withPermit(gate, effect {
+        uninterruptible {
+          const moved = try step(try Clock.currentTimeMillis)
+          try dispatchEffects(moved)
+          return moved
         }
-        try FiberMap.run(running, name, waited, { startImmediately: false })
-      }
+      })
     }
     effect function send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused {
-      return try Semaphore.withPermit(turn, effect {
-        uninterruptible {
-          const moved = try inner.send(stamped(event, try Clock.currentTimeMillis), isCurrent)
-          try started(moved)
-          return moved
-        }
-      })
+      return try applyLocked((now) => inner.send(stamped(event, now), isCurrent))
     }
     effect function receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded {
-      return try Semaphore.withPermit(turn, effect {
-        uninterruptible {
-          const moved = try inner.receive(stamped(input, try Clock.currentTimeMillis))
-          try started(moved)
-          return moved
-        }
-      })
+      return try applyLocked((now) => inner.receive(stamped(input, now)))
     }
-    try arm(try inner.get())
+    try reconcileMapsTimers(running, scope, scheduled, timersOf(try inner.get()), taken)
     return { changes: inner.changes, get: () => inner.get(), send, receive }
   }
 

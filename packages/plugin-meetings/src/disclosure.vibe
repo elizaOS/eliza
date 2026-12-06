@@ -1,0 +1,142 @@
+// spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import {
+  normalizeTranscriptScope,
+  parseArtifactShareGrants,
+  resolveArtifactDisclosure,
+  type AccessContext,
+  type IAgentRuntime,
+  type MeetingSession,
+  type Memory,
+  type TranscriptScope,
+  type UUID,
+} from "@elizaos/core"
+import {
+  enabled,
+  initial,
+  projectSessionTranscript,
+  resolveSessionDisclosure,
+  step,
+  type DisclosureAudit,
+  type DisclosureVerdict,
+  type Event,
+  type ShareGrantKind,
+  type TranscriptScopeKind,
+} from "../gen/meetings__disclosure.effect.vibe"
+
+import { SpecMachineTracker } from "./types.vibe"
+
+function toSpecScope(scope: TranscriptScope): TranscriptScopeKind {
+  switch (scope) {
+    case "user-private":
+      return "UserPrivateScope"
+    case "agent-private":
+      return "AgentPrivateScope"
+    case "global":
+      return "GlobalScope"
+    default:
+      return "OwnerPrivateScope"
+  }
+}
+
+function toSpecVerdict(verdict: "full" | "redacted" | "none"): DisclosureVerdict {
+  if (verdict === "full") return "FullDisclosure"
+  if (verdict === "redacted") return "RedactedDisclosure"
+  return "NoDisclosure"
+}
+
+export function transcriptScopeFromRow(row: Memory): { readonly scope: TranscriptScope; readonly valid: boolean } {
+  const raw = (row.content as { readonly transcript?: unknown } | undefined)?.transcript
+  if (typeof raw !== "string") return { scope: "owner-private", valid: false }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== "object") return { scope: "owner-private", valid: false }
+    return {
+      scope: normalizeTranscriptScope((parsed as { readonly scope?: unknown }).scope),
+      valid: true,
+    }
+  } catch {
+    return { scope: "owner-private", valid: false }
+  }
+}
+
+export class DisclosureAuditTracker extends SpecMachineTracker<DisclosureAudit, Event> {
+  constructor(maxEntries = 500) {
+    super(initial, enabled, step, maxEntries)
+  }
+}
+
+function resolveRowVerdict(
+  runtime: Pick<IAgentRuntime, "agentId">,
+  accessContext: AccessContext,
+  row: Memory,
+): DisclosureVerdict {
+  const metadata = row.metadata as Record<string, unknown> | undefined
+  const scopedTo = metadata?.scopedToEntityId
+  const parsedScope = transcriptScopeFromRow(row)
+  const coreDisclosure = resolveArtifactDisclosure(
+    {
+      scope: parsedScope.valid ? parsedScope.scope : "owner-private",
+      scopedEntityId: typeof scopedTo === "string" ? (scopedTo as UUID) : row.entityId,
+      grants: parseArtifactShareGrants(metadata),
+    },
+    accessContext,
+    runtime.agentId as UUID,
+  )
+  return toSpecVerdict(coreDisclosure)
+}
+
+export function evaluateDisclosureVerdict(input: {
+  readonly hasAccessContext: boolean
+  readonly rowExists: boolean
+  readonly rowValid: boolean
+  readonly scope: TranscriptScope
+  readonly isOwner: boolean
+  readonly isScopedEntity: boolean
+  readonly grant: ShareGrantKind
+}): DisclosureVerdict {
+  return resolveSessionDisclosure(
+    input.hasAccessContext,
+    input.rowExists,
+    input.rowValid,
+    toSpecScope(input.scope),
+    input.isOwner,
+    input.isScopedEntity,
+    input.grant,
+  )
+}
+
+export async function selectSessionForViewer(
+  runtime: Pick<IAgentRuntime, "agentId" | "getMemoryById">,
+  accessContext: AccessContext | undefined,
+  session: MeetingSession,
+  audit?: DisclosureAuditTracker,
+): Promise<MeetingSession> {
+  if (!accessContext || !session.transcriptId) {
+    if (audit && session.transcriptId) {
+      audit.stepMachine(session.id, { type: "recordRead", viewerSessionId: session.id, verdict: "FullDisclosure" })
+    }
+    return session
+  }
+  const row = await runtime.getMemoryById(session.transcriptId as UUID)
+  const verdict = row ? resolveRowVerdict(runtime, accessContext, row) : "NoDisclosure"
+  audit?.stepMachine(session.id, { type: "recordRead", viewerSessionId: session.id, verdict })
+  const projection = projectSessionTranscript(true, verdict)
+  if (!projection.includeTranscriptId) {
+    const { transcriptId: _withheld, ...rest } = session
+    return rest
+  }
+  if (projection.transcriptRedacted) {
+    return { ...session, transcriptRedacted: true }
+  }
+  return session
+}
+
+export function canViewerReadTranscriptRow(
+  runtime: Pick<IAgentRuntime, "agentId">,
+  accessContext: AccessContext | undefined,
+  row: Memory | null,
+): DisclosureVerdict {
+  if (!accessContext) return "FullDisclosure"
+  if (!row) return "NoDisclosure"
+  return resolveRowVerdict(runtime, accessContext, row)
+}

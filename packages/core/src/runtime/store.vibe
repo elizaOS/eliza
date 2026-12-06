@@ -4,6 +4,7 @@ import { validateQueryEntitiesPagination, validateTaskQueryPagination, type Inva
 import { mergeWorldMetadataForLegacyWrite, worldMetadataValueEquals } from "../database/world-metadata-cas.vibe"
 import { foreign, foreignSync, runDetached, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import type { AgentRuntime } from "../runtime.vibe"
 import type { TaskService } from "../services/task.vibe"
 import { invalidateTurnMemoPrefix } from "../trajectory-context.vibe"
@@ -915,9 +916,15 @@ export effect function getTasks(params: { roomId?: UUID; worldId?: UUID; tags?: 
   return try foreign(() => runtime.adapter.getTasks({ ...params, agentIds: [runtime.agentId] }))
 }
 
+const dirtyableTaskServiceKey = serviceContractKey(
+  ServiceType.TASK,
+  (found): found is Pick<TaskService, "markDirty"> =>
+    typeof found === "object" && found !== null && "markDirty" in found && typeof found.markDirty === "function",
+)
+
 export effect function markLocalTasksDirty(): void!Foreign!RuntimeKernel {
   const { runtime } = try Host
-  try foreignSync(() => runtime.getService<TaskService>(ServiceType.TASK)?.markDirty())
+  try foreignSync(() => serviceOf(runtime, dirtyableTaskServiceKey)?.markDirty())
 }
 
 export effect function createTask(task: Task): UUID!StoreFailure!RuntimeKernel {

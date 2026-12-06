@@ -1,0 +1,79 @@
+// spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/arbitration.md, "A trusted owned browser can participate on-device, and the visible WebView is read first"; spec/browser/arbitration.md, "An operation uses the target it found before awaiting a visibility read"; spec/browser/arbitration.md, "A delayed binding response cannot restore a superseded or revoked numeric epoch"; spec/browser/arbitration.md, "Bounded local records and malformed numbers do not substitute for peer authority"; spec/browser/arbitration.md, "Revocation keeps the local fence and forwards the peer outcomes"
+import * as Arbitration from "../gen/browser__arbitration.effect.vibe"
+
+export const MAX_ARBITRATION_BINDINGS = 16
+export const MAX_ARBITRATION_FENCES = 64
+
+export type ArbitrationPeer = Arbitration.BrowserPeer
+export type ArbitrationGuideComposition = Arbitration.GuideComposition
+export type ArbitrationPageRead = Arbitration.PageRead
+export type ArbitrationPageRoute = Arbitration.PageRoute
+export type ArbitrationOperationRoute = Arbitration.OperationRoute
+export type ArbitrationOperationDispatch = Arbitration.OperationDispatch
+export type ArbitrationEpochFence = Arbitration.EpochFence
+export type ArbitrationBindPhase = Arbitration.BindPhase
+export type ArbitrationState = Arbitration.BrowserArbitration
+export type ArbitrationCompetingBinding = Arbitration.CompetingBinding
+export type ArbitrationRevokePeer = Arbitration.RevokePeer
+export type ArbitrationRevokeOutcome = Arbitration.RevokeOutcome
+export type ArbitrationEvent = Arbitration.Event
+
+export const initialArbitrationState: ArbitrationState = Arbitration.initial
+export const vacantArbitrationFence: ArbitrationEpochFence = Arbitration.vacantFence
+export const selectGuideComposition = Arbitration.guideComposition
+export const selectActivePeer = Arbitration.activePeer
+export const routeCurrentPageRead = Arbitration.pageRoute
+export const routePeerOperation = Arbitration.operationRoute
+export const isNumberedArbitrationEpoch = Arbitration.numberedEpoch
+export const arbitrationFenceAdmits = Arbitration.admitsEpoch
+export const arbitrationFenceKeeps = Arbitration.keepsEpoch
+export const advanceRevokeFence = Arbitration.revokeFence
+export const previousArbitrationPeerMatches = Arbitration.previousPeerMatches
+export const refreshArbitrationKeyOrder = Arbitration.refreshKey
+export const arbitrationOverflowKey = Arbitration.overflowKey
+export const trimArbitrationBindings = Arbitration.trimBindings
+export const arbitrationFenceEviction = Arbitration.fenceEviction
+export const malformedArbitrationRemovesBinding = Arbitration.malformedRemovesBinding
+export const isHardRevokeFailure = Arbitration.hardRevokeFailure
+export const resolveRevokeOutcome = Arbitration.revokeResult
+
+export interface ArbitrationModel {
+  state(): ArbitrationState!!
+  step(event: ArbitrationEvent): (ArbitrationState | undefined)!!
+  receive(input: unknown): (ArbitrationState | undefined)!!
+  beginBind(epoch: number): (ArbitrationState | undefined)!!
+  choosePeer(active: ArbitrationPeer): (ArbitrationState | undefined)!!
+  finishBind(peerAccepted: boolean): (ArbitrationState | undefined)!!
+  otherBind(competitor: ArbitrationCompetingBinding): (ArbitrationState | undefined)!!
+  revokeBrowser(epoch: number): (ArbitrationState | undefined)!!
+  stopTargets(): (ArbitrationState | undefined)!!
+}
+
+export effect function makeArbitrationModel(start: ArbitrationState = Arbitration.initial): ArbitrationModel!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(Arbitration.machine(start), scope)
+  const machine = Context.get(built, Arbitration.Machine)
+  effect function step(event: ArbitrationEvent): (ArbitrationState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      return next
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (ArbitrationState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    beginBind: (epoch) => step({ type: "beginBind", epoch }),
+    choosePeer: (active) => step({ type: "choosePeer", active }),
+    finishBind: (peerAccepted) => step({ type: "finishBind", peerAccepted }),
+    otherBind: (competitor) => step({ type: "otherBind", competitor }),
+    revokeBrowser: (epoch) => step({ type: "revokeBrowser", epoch }),
+    stopTargets: () => step({ type: "stopTargets" }),
+  }
+}

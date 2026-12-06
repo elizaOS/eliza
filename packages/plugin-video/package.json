@@ -1,4 +1,6 @@
 {
+  "name": "@elizaos/plugin-video",
+  "description": "Video metadata, bounded downloads, caption selection, content-addressed caching, conversion, and audio transcription.",
   "private": true,
   "version": "4.0.0-alpha.0",
   "type": "module",
@@ -29,6 +31,5 @@
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
     }
-  },
-  "name": "@elizaos/plugin-video"
+  }
 }
