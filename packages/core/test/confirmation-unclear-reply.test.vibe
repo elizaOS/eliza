@@ -1,0 +1,74 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+
+it('an unclear reply re-asks the original prompt without replacing the pending confirmation record, its metadata, or its expiry (spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending")', async () => {
+  const cache = new Map<string, unknown>()
+  const runtime = {
+    getCache: async (key: string) => cache.get(key),
+    setCache: async (key: string, value: unknown) => {
+      cache.set(key, value)
+      return true
+    },
+    deleteCache: async (key: string) => cache.delete(key),
+  } as unknown as IAgentRuntime
+  const prompts: string[] = []
+  const callback = async (content: { text?: string }) => {
+    prompts.push(content.text ?? "")
+    return []
+  }
+  const message = (id: string, text: string) =>
+    ({
+      id,
+      roomId: "room-1",
+      entityId: "user-1",
+      content: { text, source: "chat" },
+    }) as unknown as Memory
+  const ask = (
+    id: string,
+    text: string,
+    prompt: string,
+    metadata: Record<string, string>,
+  ) =>
+    requireConfirmationPromise({
+      runtime,
+      message: message(id, text),
+      actionName: "DELETE_FILE",
+      pendingKey: "file-a",
+      prompt,
+      metadata,
+      ttlMs: 5_000,
+      callback,
+    })
+
+  assert.deepStrictEqual(
+    await ask("m1", "delete file A", "Delete A?", { op: "A" }),
+    { status: "pending" },
+  )
+  const stored = [...cache.values()][0] as {
+    createdAt: number
+    metadata: Record<string, string>
+    prompt: string
+    requestMessageId: string
+  }
+  const agedCreatedAt = Date.now() - 4_000
+  stored.createdAt = agedCreatedAt
+
+  assert.deepStrictEqual(
+    await ask("m2", "hmm maybe", "Delete B?", { op: "B" }),
+    { status: "pending" },
+  )
+  assert.deepStrictEqual(prompts, ["Delete A?", "Delete A?"])
+  assert.strictEqual(stored.prompt, "Delete A?")
+  assert.deepStrictEqual(stored.metadata, { op: "A" })
+  assert.strictEqual(stored.createdAt, agedCreatedAt)
+  assert.strictEqual(stored.requestMessageId, "m1")
+
+  stored.createdAt = Date.now() - 6_000
+  assert.deepStrictEqual(
+    await ask("m3", "yes", "Delete B?", { op: "B" }),
+    { status: "pending" },
+  )
+})
