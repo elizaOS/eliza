@@ -129,7 +129,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     await page.getByLabel("Filter").fill("fixture");
     await page.evaluate(() => Object.assign(window, { consoleLoaded: "first" }));
     const kept = async () => ({
-      loaded: await page.evaluate(() => (window as unknown as { consoleLoaded?: string }).consoleLoaded),
+      loaded: await page.evaluate(() => Reflect.get(window, "consoleLoaded") as string | undefined),
       filter: await page.getByLabel("Filter").inputValue(),
       focused: await page.getByRole("button", { name: fixtureName }).getAttribute("aria-pressed"),
     });

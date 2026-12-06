@@ -443,6 +443,8 @@
         "//#typecheck",
         "//#test",
         "vibestack-studio#test",
+        "@repo/console#typecheck",
+        "@repo/console#test",
         "@elizaos/core#build",
         "@elizaos/core#typecheck",
         "@elizaos/core#test",

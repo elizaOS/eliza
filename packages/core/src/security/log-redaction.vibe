@@ -395,8 +395,7 @@ function redactObjectValue(
         ? redactWalkValue(value.cause, seen, depth + 1, shared)
         : SHARED_VALUE
     }
-    const target = clone as unknown as Record<string, unknown>
-    redactOwnPropertiesInto(value, target, seen, depth + 1, shared)
+    redactOwnPropertiesInto(value, clone, seen, depth + 1, shared)
     return clone
   }
 
@@ -458,7 +457,7 @@ function redactObjectValue(
 
 function redactOwnPropertiesInto(
   source: object,
-  target: Record<string, unknown>,
+  target: object,
   seen: WeakSet<object>,
   depth: number,
   shared: SharedReferenceBudget,

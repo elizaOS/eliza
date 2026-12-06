@@ -213,7 +213,6 @@ const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
   "packages/cloud-worker/src/services/google/mail-read.vibe": 1,
-  "packages/core/src/retrieval.vibe": 21,
 }
 const scheduled = {
   "packages/agent-host/src/access/socket.vibe": 2,
@@ -228,12 +227,9 @@ const scheduled = {
   "packages/agent-host/test/scheduled-tasks.test.vibe": 1,
   "packages/agent-host/test/transport.test.vibe": 2,
   "packages/agent/test/voice-recorded-transcription.test.vibe": 1,
-  "packages/core/src/runtime/provider-execution.vibe": 1,
-  "packages/core/src/services/task.vibe": 4,
-  "packages/core/src/utils/retry.vibe": 1,
 }
-const consoleCounts = { "packages/core/src/logger.vibe": 3 }
-const credentialReads = { "packages/core/test/core.test.vibe": 2 }
+const consoleCounts = {}
+const credentialReads = {}
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }
@@ -382,7 +378,7 @@ export default withWorkspaceBarrels(defineConfig(
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
   { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
-  { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  ...(Object.keys(consoleCounts).length ? [{ files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } }] : []),
   {
     files: own,
     ignores: ["**/test/**", "packages/core/src/kinds/service.vibe"],
@@ -422,28 +418,6 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
           "packages/agent-host/src/views/show-action.vibe": 2,
           "packages/agent-host/src/voice/live-asr.vibe": 1,
-          "packages/core/src/capabilities/router.vibe": 1,
-          "packages/core/src/connectors/account-manager.vibe": 2,
-          "packages/core/src/identity-clusters.vibe": 2,
-          "packages/core/src/messaging/interaction-host.vibe": 1,
-          "packages/core/src/roles.vibe": 2,
-          "packages/core/src/runtime.vibe": 4,
-          "packages/core/src/runtime/agent-settings.vibe": 1,
-          "packages/core/src/runtime/data-mutations.vibe": 1,
-          "packages/core/src/runtime/dispatch.vibe": 1,
-          "packages/core/src/runtime/embeddings.vibe": 1,
-          "packages/core/src/runtime/store.vibe": 1,
-          "packages/core/src/runtime/trajectory-semantic-stage-sink.vibe": 1,
-          "packages/core/src/security/pii-context-pack.vibe": 1,
-          "packages/core/src/services/agent-event-bridge.vibe": 2,
-          "packages/core/src/services/approval.vibe": 1,
-          "packages/core/src/services/notification.vibe": 3,
-          "packages/core/src/services/pairing-integration.vibe": 1,
-          "packages/core/src/services/pii-scrub.vibe": 1,
-          "packages/core/src/services/task.vibe": 1,
-          "packages/core/src/trajectory-utils.vibe": 2,
-          "packages/core/src/tunnel-service.vibe": 2,
-          "packages/core/src/types/swarm-coordinator.vibe": 1,
           "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
           "packages/plugin-agent-orchestrator/src/index.vibe": 3,
           "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
