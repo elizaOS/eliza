@@ -227,9 +227,19 @@ effect function requireConfirmation(
       try foreign(() => args.runtime.deleteCache(cacheKey))
       return { status, metadata: live.metadata }
     }
+    const reask = args.callback
+    if (reask) {
+      try foreign(() =>
+        reask({
+          text: live.prompt,
+          source: args.message.content.source,
+        })
+      )
+    }
+    return { status: "pending" }
   }
 
-  const record: PendingConfirmation = {
+    const record: PendingConfirmation = {
     actionName: args.actionName,
     pendingKey: args.pendingKey,
     prompt: args.prompt,
