@@ -85,6 +85,24 @@ memory_overflow() {
   fi
 }
 
+# -------------------------------------------------------------- toolchains
+# toolchain_homes: an image may keep Rust's toolchains outside the home
+# directory and find them through RUSTUP_HOME (/etc/environment). A tool that
+# passes on only part of its environment drops it (turbo's strict env mode),
+# and rustup then looks in ~/.rustup, finds no toolchain and runs no cargo.
+# ~/.rustup links to the image's, unless it holds toolchains of its own; one
+# without them (rustup writes a settings.toml there) is kept beside it.
+toolchain_homes() {
+  local image="${RUSTUP_HOME:-}" home="$HOME/.rustup"
+  if [ -z "$image" ] && [ -r /etc/environment ]; then
+    image="$(sed -n 's/^RUSTUP_HOME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/environment | tail -n 1)"
+  fi
+  if [ -z "$image" ] || ! [ -d "$image/toolchains" ] || [ "$image" = "$home" ] || [ -L "$home" ]; then return 0; fi
+  if [ -n "$(ls -A "$home/toolchains" 2>/dev/null)" ]; then return 0; fi
+  if [ -e "$home" ] && ! mv -T "$home" "$home.before-vibestack-$$" 2>/dev/null; then note "could not move $home aside"; return 0; fi
+  ln -s "$image" "$home" || note "could not link $home to $image"
+}
+
 # ---------------------------------------------------------------- bootstrap
 # bootstrap <node-version>: install the shared toolchain once per box.
 cmd_bootstrap() {
@@ -154,6 +172,7 @@ cmd_bootstrap() {
     fi
   fi
   memory_overflow
+  toolchain_homes
   # Services and `systemd-run --user` need a user manager that outlives SSH sessions.
   if command -v loginctl >/dev/null && [ -d /run/systemd/system ]; then
     sudo -n loginctl enable-linger "$USER" >/dev/null 2>&1 || true

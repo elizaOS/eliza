@@ -2083,7 +2083,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "5edd3ecfd782d094e39fbfbe371da1cc41da7fdccec3758d8b9104816f3c4edb" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "5c489f5bcd31d0b60ac48be6c9754b07a2c377578e97246ab2da9fca59642ee3" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -5348,6 +5348,27 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     assert.deepEqual(JSON.parse(read("spec/lock.json", root)).unproved, {});
     const checked = await run(root);
     assert.deepEqual(checked.failed, [], checked.text);
+  });
+
+  test("a run that wrote JSON that does not parse is not remembered, and a run asked for again runs and is remembered in place of the one kept", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(scratch({}), "lsc");
+    const log = path.join(root, "quint.log");
+    const { cli } = stockQuint(root, "");
+    // The first run writes what a bit flipped in memory makes of `true`; each later one writes how many ran before it.
+    fs.writeFileSync(cli, `
+      const fs = require("node:fs");
+      const before = fs.existsSync(${JSON.stringify(log)}) ? fs.readFileSync(${JSON.stringify(log)}, "utf8").length : 0;
+      fs.appendFileSync(${JSON.stringify(log)}, "x");
+      fs.writeFileSync("ir.json", before === 0 ? '{"value":trua}' : '{"value":' + before + '}');
+    `);
+    const r = await exec(process.execPath, ["--input-type=module", "--eval", `
+      const { act } = await import(${JSON.stringify(path.join(root, "vibestack/action.ts"))});
+      const memory = { root: ".", fresh: false, used: new Set() };
+      const ir = async (again) => (await act(memory, "quint", ["typecheck"], "typed", { "a.qnt": { text: "module a {}", key: "a" } }, { again })).files["ir.json"];
+      console.log(JSON.stringify([await ir(false), await ir(false), await ir(false), await ir(true), await ir(false)]));
+    `], root);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), ['{"value":trua}', '{"value":1}', '{"value":1}', '{"value":2}', '{"value":2}']);
   });
 
   test("every operator the translator supports is used by the ops fixture, which is simulated, replayed and proved; what the proof takes as given, Node's code checks", async () => {

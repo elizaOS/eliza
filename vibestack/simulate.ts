@@ -233,23 +233,31 @@ export async function simulate(harness: Harness, invariant: string, traces: numb
     const simRun = ["run", main, ...args, "--n-traces", String(traceCount), "--out-itf", useBundle ? bundleFile : "{seq}.itf.json"];
     const cliRun = ["run", main, ...args, "--n-traces", String(traceCount), "--out-itf", "{seq}.itf.json"];
     const where = shards === 1 ? dir : `${dir}/${k}`;
-    const evaluated = direct && await simulating(shardMemory.root, () => act(shardMemory, "simulator", simRun, where, direct));
-    const r = evaluated && (completed(evaluated) || evaluated.stopped) ? evaluated : await simulating(shardMemory.root, () => act(shardMemory, "quint", cliRun, where, files));
     const again = `seed ${derivedSeed}; to simulate again: pnpm exec quint run ${reproduceIn}/${main} ${args.join(" ")}`;
-    if (r.stopped && found?.signal.aborted && !memory.actionSignal?.aborted) return { broken: false, traces: [] as Step[][], again };
-    const broken = violated(r);
-    if (broken) found?.abort();
-    const bundled = r.files[bundleFile];
-    if (bundled !== undefined) {
-      const parsed = JSON.parse(bundled) as { states: any[] }[];
-      if ((!r.ok && !broken) || !Array.isArray(parsed) || !parsed.length) throw new Error(`quint run did not complete (${again}):\n${r.out.trim()}`);
-      return { broken, traces: parsed.map((obj) => readTraceObject(obj, model, witness, refusal)).filter((t) => t.length), again };
+    const simulated = async (fresh: boolean) => {
+      const evaluated = direct && await simulating(shardMemory.root, () => act(shardMemory, "simulator", simRun, where, direct, { again: fresh }));
+      const r = evaluated && (completed(evaluated) || evaluated.stopped) ? evaluated : await simulating(shardMemory.root, () => act(shardMemory, "quint", cliRun, where, files, { again: fresh }));
+      if (r.stopped && found?.signal.aborted && !memory.actionSignal?.aborted) return { broken: false, traces: [] as Step[][], again };
+      const broken = violated(r);
+      if (broken) found?.abort();
+      const bundled = r.files[bundleFile];
+      if (bundled !== undefined) {
+        const parsed = JSON.parse(bundled) as { states: any[] }[];
+        if ((!r.ok && !broken) || !Array.isArray(parsed) || !parsed.length) throw new Error(`quint run did not complete (${again}):\n${r.out.trim()}`);
+        return { broken, traces: parsed.map((obj) => readTraceObject(obj, model, witness, refusal)).filter((t) => t.length), again };
+      }
+      // In the order Quint wrote them, so that the same simulation always gives the traces in the same order.
+      const written = Object.keys(r.files).filter((f) => f.endsWith(".itf.json")).sort((x, y) => parseInt(x, 10) - parseInt(y, 10) || x.localeCompare(y));
+      // Anything other than "held" or "violated", each with a trace, is Quint failing to run.
+      if ((!r.ok && !broken) || !written.length) throw new Error(`quint run did not complete (${again}):\n${r.out.trim()}`);
+      return { broken, traces: written.map((f) => readTrace(r.files[f], model, witness, refusal)).filter((t) => t.length), again };
+    };
+    // A kept run whose trace does not parse was damaged where it ran, and is kept by every worktree and box that took
+    // it: running it again keeps the new run in its place.
+    try { return await simulated(false); } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return simulated(true);
     }
-    // In the order Quint wrote them, so that the same simulation always gives the traces in the same order.
-    const written = Object.keys(r.files).filter((f) => f.endsWith(".itf.json")).sort((x, y) => parseInt(x, 10) - parseInt(y, 10) || x.localeCompare(y));
-    // Anything other than "held" or "violated", each with a trace, is Quint failing to run.
-    if ((!r.ok && !broken) || !written.length) throw new Error(`quint run did not complete (${again}):\n${r.out.trim()}`);
-    return { broken, traces: written.map((f) => readTrace(r.files[f], model, witness, refusal)).filter((t) => t.length), again };
   });
   // Every run finishes before anything is said, so that none is left writing into gen/.
   const done = await allDone(runs);
