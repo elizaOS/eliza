@@ -105,13 +105,22 @@ export function sshRun(target: SshTarget, command: string, options: { input?: st
     child.stdin.on("error", () => undefined);
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    const timer = options.timeoutMs ? setTimeout(() => child.kill("SIGTERM"), options.timeoutMs) : null;
+    let killTimer: NodeJS.Timeout | null = null;
     const finish = (result: { code: number; stdout: Buffer; stderr: string }) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve(result);
     };
+    const timer = options.timeoutMs ? setTimeout(() => {
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        finish({ code: 124, stdout: Buffer.concat(out), stderr: stderr || `ssh timed out after ${options.timeoutMs}ms` });
+      }, 2000);
+      killTimer.unref();
+    }, options.timeoutMs) : null;
     child.on("error", (error) => finish({ code: 255, stdout: Buffer.alloc(0), stderr: error.message }));
     child.on("close", (code) => finish({ code: code ?? 255, stdout: Buffer.concat(out), stderr }));
     child.stdin.end(options.input ?? "");

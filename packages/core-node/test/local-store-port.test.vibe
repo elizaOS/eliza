@@ -1,0 +1,61 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { getEnvironment } from "@elizaos/core"
+import { getLocalServerUrl, trustedLocalMediaUrlOrThrow as trustedLocalMediaUrl } from "../src/media/local-store.vibe"
+
+module node {
+  const PORT_KEYS = ["ELIZA_API_PORT", "ELIZA_PORT", "SERVER_PORT"] as const
+  export type PortEnvOverrides = Partial<Record<(typeof PORT_KEYS)[number], string | undefined>>
+
+  /** @throws {never} */
+  export function savePortEnv(): Record<string, string | undefined> {
+    const saved: Record<string, string | undefined> = {}
+    for (const key of PORT_KEYS) {
+      saved[key] = process.env[key]
+    }
+    return saved
+  }
+
+  /** @throws {never} */
+  export function applyPortEnv(overrides: PortEnvOverrides): void {
+    for (const key of PORT_KEYS) {
+      const next = overrides[key]
+      if (next === undefined) {
+        delete process.env[key]
+      } else {
+        process.env[key] = next
+      }
+    }
+  }
+}
+import { applyPortEnv, savePortEnv } from node
+
+function setPorts(overrides: Parameters<typeof applyPortEnv>[0]): void {
+  applyPortEnv(overrides)
+  getEnvironment().clearCache()
+}
+
+it("Local media store validates port env vars against authority injection and invalid values (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  const hash = "a".repeat(64)
+  const mediaPath = `/api/media/${hash}.png`
+  const saved = savePortEnv()
+  try {
+    setPorts({ ELIZA_API_PORT: "3000@evil.com", ELIZA_PORT: undefined, SERVER_PORT: undefined })
+    assert.strictEqual(getLocalServerUrl(mediaPath), `http://localhost:3000${mediaPath}`)
+    assert.isNull(trustedLocalMediaUrl(`http://evil.com${mediaPath}`))
+    assert.strictEqual(trustedLocalMediaUrl(mediaPath)?.origin, "http://localhost:3000")
+
+    setPorts({ ELIZA_API_PORT: "   ", ELIZA_PORT: "4123", SERVER_PORT: undefined })
+    assert.strictEqual(getLocalServerUrl(mediaPath), `http://localhost:4123${mediaPath}`)
+    assert.strictEqual(trustedLocalMediaUrl(mediaPath)?.origin, "http://localhost:4123")
+
+    setPorts({ ELIZA_API_PORT: "70000", ELIZA_PORT: "0", SERVER_PORT: "3000/bad" })
+    assert.strictEqual(getLocalServerUrl(mediaPath), `http://localhost:3000${mediaPath}`)
+    assert.strictEqual(trustedLocalMediaUrl(mediaPath)?.origin, "http://localhost:3000")
+
+    setPorts({ ELIZA_API_PORT: " 65535 ", ELIZA_PORT: undefined, SERVER_PORT: undefined })
+    assert.strictEqual(getLocalServerUrl("api/health"), "http://localhost:65535/api/health")
+  } finally {
+    setPorts(saved)
+  }
+})

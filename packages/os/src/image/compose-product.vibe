@@ -26,6 +26,8 @@ import {
   type EnrollmentOutcome,
   type EnrollmentProblem,
   type LunchChoice,
+  type PixelTarget,
+  type ProductCharacteristics,
   type ProductDescriptor,
   type RecordClaim,
   type StagedArtifact,
@@ -310,20 +312,36 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/
 const RELEASE = /^[a-z0-9_]+$/
 const MIME = /^vnd\.android\.cursor\.dir\/vnd\.[a-z0-9][a-z0-9_.-]*$/
 const HEX64 = /^[0-9a-f]{64}$/
+const PRODUCT_PROPERTY = /^[a-zA-Z0-9._-]+=[^\r\n\0]+$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
 const REVIEWED_UPDATER_SHA256 = "366cdbfc8e15f684aed60aec23cccbf67e4bd6f73c28306b66e7ef5a1a2bce1d"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
-const CUTTLEFISH_PRODUCT = "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk"
-const PIXEL_PRODUCT = "vendor/google_devices/stallion/stallion.mk"
+const CUTTLEFISH_PRODUCTS: Readonly<Record<"CuttlefishX86_64" | "CuttlefishArm64", string>> = {
+  CuttlefishX86_64: "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk",
+  CuttlefishArm64: "device/google/cuttlefish/vsoc_arm64/phone/aosp_cf.mk",
+}
+const PIXEL_TARGETS: Readonly<Record<string, PixelTarget>> = {
+  pixel10a: "Pixel10a",
+  pixel10: "Pixel10",
+  pixel_tablet: "PixelTablet",
+}
+const PIXEL_TEMPLATE_DIRS: Readonly<Record<PixelTarget, string>> = {
+  Pixel10a: "pixel10a",
+  Pixel10: "pixel10",
+  PixelTablet: "pixel_tablet",
+}
 const TEMPLATE_PIXEL_CONFIG = { moduleName: "PixelConfig", packageName: "ai.eliza.hardware.pixelconfig", mimeType: "vnd.android.cursor.dir/vnd.eliza.pixel-flags" }
 const PART_EXTRAS = new Set(["trim.txt", "audio.wav"])
 const FONTS = ["clock_font.png", "progress_font.png"]
-const COMMON_KEYS = ["schemaVersion", "target", "sourceProfile", "vendorDirectory", "productName", "model", "brand", "manufacturer", "releaseConfig", "launcher", "listener", "systemUpdater", "firstRun", "bootAnimation", "description"]
+const COMMON_KEYS = ["schemaVersion", "target", "sourceProfile", "vendorDirectory", "productName", "model", "brand", "manufacturer", "releaseConfig", "launcher", "listener", "systemUpdater", "firstRun", "bootAnimation", "characteristics", "productProperties", "description"]
 const TARGET_KEYS: Readonly<Record<string, readonly string[]>> = {
   pixel10a: [...COMMON_KEYS, "pixelConfig"],
+  pixel10: [...COMMON_KEYS, "pixelConfig"],
+  pixel_tablet: [...COMMON_KEYS, "pixelConfig"],
   cuttlefish_x86_64: [...COMMON_KEYS, "hostPackages", "platformCertificateSha256"],
+  cuttlefish_arm64: [...COMMON_KEYS, "hostPackages", "platformCertificateSha256"],
 }
 const ALL_OUTPUTS: readonly CompositionOutput[] = ["ProductList", "ProductMakefile", "DeviceTemplates", "BrandAssets", "CompositionRecord", "SystemUpdaterSources", "FirstRunSources"]
 const ROLE_ORDER: readonly DefaultRole[] = ["HomeRole", "AssistantRole", "DialerRole", "SmsRole"]
@@ -357,23 +375,32 @@ function placeholderCount(value: unknown): number {
 }
 
 function deviceProfile(raw: RawRecord): DeviceProfile {
-  if (raw.target === "pixel10a") {
+  const pixelTarget = PIXEL_TARGETS[text(raw.target)]
+  if (pixelTarget !== undefined) {
     const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
-    return { tag: "PixelProfile", pixelConfig: { moduleName: text(config.moduleName), packageName: text(config.packageName), mimeType: text(config.mimeType) } }
+    return { tag: "PixelProfile", pixelTarget, pixelConfig: { moduleName: text(config.moduleName), packageName: text(config.packageName), mimeType: text(config.mimeType) } }
   }
   const hosts = Array.isArray(raw.hostPackages) ? raw.hostPackages : []
   return {
     tag: "CuttlefishProfile",
+    arch: raw.target === "cuttlefish_arm64" ? "CuttlefishArm64" : "CuttlefishX86_64",
     hostPackages: hosts.map((host: unknown) => (isRecord(host) ? { name: text(host.name), version: text(host.version), sha256: parseDigest(host.sha256) } : { name: "", version: "", sha256: parseDigest(undefined) })),
     platformCertificate: parseDigest(raw.platformCertificateSha256),
   }
 }
 
+function characteristicsOf(value: unknown): ProductCharacteristics {
+  if (value === "phone") return "PhoneCharacteristics"
+  if (value === "tablet") return "TabletCharacteristics"
+  return "DefaultCharacteristics"
+}
+
 function syntaxValid(raw: RawRecord): boolean {
   const keys = TARGET_KEYS[text(raw.target)]
-  const pixel = raw.target === "pixel10a"
+  const pixel = PIXEL_TARGETS[text(raw.target)] !== undefined
   const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
   const hosts = raw.hostPackages
+  const props = raw.productProperties
   return (
     keys !== undefined &&
     exactKeys(raw, keys) &&
@@ -385,6 +412,8 @@ function syntaxValid(raw: RawRecord): boolean {
     (raw.listener === undefined || identityValid(raw.listener)) &&
     optionalFlag(raw.systemUpdater) &&
     optionalFlag(raw.firstRun) &&
+    (raw.characteristics === undefined || raw.characteristics === "phone" || raw.characteristics === "tablet") &&
+    (props === undefined || (Array.isArray(props) && props.every((entry) => typeof entry === "string" && PRODUCT_PROPERTY.test(entry)))) &&
     (raw.bootAnimation === undefined || (exactKeys(raw.bootAnimation, ["sha256"]) && HEX64.test(text((raw.bootAnimation as RawRecord).sha256)))) &&
     (pixel
       ? exactKeys(raw.pixelConfig, ["moduleName", "packageName", "mimeType"]) && MODULE.test(text(config.moduleName)) && PACKAGE.test(text(config.packageName)) && MIME.test(text(config.mimeType))
@@ -396,6 +425,7 @@ export function productDescriptor(raw: unknown): ProductDescriptor | undefined {
   if (!isRecord(raw) || TARGET_KEYS[text(raw.target)] === undefined) return undefined
   const launcher = isRecord(raw.launcher) ? raw.launcher : {}
   const boot = isRecord(raw.bootAnimation) ? raw.bootAnimation : undefined
+  const props = Array.isArray(raw.productProperties) ? raw.productProperties.filter((entry): entry is string => typeof entry === "string") : []
   return {
     schemaVersion: typeof raw.schemaVersion === "number" ? raw.schemaVersion : 0,
     syntaxValid: syntaxValid(raw),
@@ -414,6 +444,8 @@ export function productDescriptor(raw: unknown): ProductDescriptor | undefined {
     systemUpdater: raw.systemUpdater === true,
     firstRun: raw.firstRun === true,
     bootAnimation: boot === undefined ? { tag: "StockBootAnimation" } : { tag: "PinnedBootAnimation", sha256: parseDigest(boot.sha256) },
+    characteristics: characteristicsOf(raw.characteristics),
+    productProperties: props,
   }
 }
 
@@ -429,7 +461,7 @@ function outputName(d: ProductDescriptor, output: CompositionOutput): string {
     case "ProductMakefile":
       return `${d.productName}.mk`
     case "DeviceTemplates":
-      return "stallion"
+      return deviceName(d)
     case "BrandAssets":
       return "brand"
     case "CompositionRecord":
@@ -487,11 +519,22 @@ function consumerProductPaths(features: boolean): readonly string[] {
 
 function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean; readonly features: boolean }): string {
   const vendor = `vendor/${d.vendorDirectory}`
-  const head = isPixel(d) ? `USE_STOCK_KERNEL := true\n$(call inherit-product, ${PIXEL_PRODUCT})\n` : `$(call inherit-product, ${CUTTLEFISH_PRODUCT})\n`
+  const device = deviceName(d)
+  const head = d.device.tag === "PixelProfile"
+    ? `USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/${device}/${device}.mk)\n`
+    : `$(call inherit-product, ${CUTTLEFISH_PRODUCTS[d.device.arch]})\n`
+  const characteristics = d.characteristics === "TabletCharacteristics"
+    ? "PRODUCT_CHARACTERISTICS := tablet,nosdcard\n"
+    : d.characteristics === "PhoneCharacteristics"
+      ? "PRODUCT_CHARACTERISTICS := nosdcard\n"
+      : ""
+  const properties = d.productProperties.map((entry) => `PRODUCT_PRODUCT_PROPERTIES += ${entry}\n`).join("")
   return [
     head,
     ...consumerProductPaths(parts.features).map((file) => `$(call inherit-product, ${vendor}/${file})\n\n`),
-    `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${deviceName(d)}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
+    `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${device}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
+    characteristics,
+    properties,
     isPixel(d) ? "" : "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n",
     parts.bootAnimation ? `PRODUCT_COPY_FILES += ${vendor}/brand/bootanimation.zip:${BOOT_ANIMATION_DESTINATION}\n` : "",
     parts.clock ? "PRODUCT_PACKAGES += DeskClock\n" : "",
@@ -508,14 +551,17 @@ function deviceTemplates(d: ProductDescriptor, templates: readonly SourceFile[])
   const device = d.device
   if (device.tag !== "PixelProfile") return []
   const config = device.pixelConfig
-  return templates.map((file) => {
-    const original = textOf(file.bytes)
-    let rendered = original.replaceAll("@VENDOR_DIRECTORY@", d.vendorDirectory).replaceAll("@PIXEL_CONFIG_MODULE@", config.moduleName)
-    if (file.path.startsWith("vendor-config/"))
-      rendered = rendered.replaceAll(TEMPLATE_PIXEL_CONFIG.moduleName, config.moduleName).replaceAll(TEMPLATE_PIXEL_CONFIG.packageName, config.packageName).replaceAll(TEMPLATE_PIXEL_CONFIG.mimeType, config.mimeType)
-    const relative = file.path.replace(`src/${TEMPLATE_PIXEL_CONFIG.packageName.replaceAll(".", "/")}/`, `src/${config.packageName.replaceAll(".", "/")}/`)
-    return { path: `stallion/${relative}`, bytes: rendered === original ? file.bytes : utf8(rendered), mode: file.mode }
-  })
+  const codename = deviceName(d)
+  return templates
+    .filter((file) => !file.path.startsWith("verified-boot/"))
+    .map((file) => {
+      const original = textOf(file.bytes)
+      let rendered = original.replaceAll("@VENDOR_DIRECTORY@", d.vendorDirectory).replaceAll("@PIXEL_CONFIG_MODULE@", config.moduleName)
+      if (file.path.startsWith("vendor-config/"))
+        rendered = rendered.replaceAll(TEMPLATE_PIXEL_CONFIG.moduleName, config.moduleName).replaceAll(TEMPLATE_PIXEL_CONFIG.packageName, config.packageName).replaceAll(TEMPLATE_PIXEL_CONFIG.mimeType, config.mimeType)
+      const relative = file.path.replace(`src/${TEMPLATE_PIXEL_CONFIG.packageName.replaceAll(".", "/")}/`, `src/${config.packageName.replaceAll(".", "/")}/`)
+      return { path: `${codename}/${relative}`, bytes: rendered === original ? file.bytes : utf8(rendered), mode: file.mode }
+    })
 }
 
 effect function packageAosp() {
@@ -569,7 +615,7 @@ export effect function prepareProductContribution<A, E, R>(render: (output: stri
 effect function readDescriptor(place: string) {
   const bytes = try readBytes(place)
   const descriptor = productDescriptor(parseJson(textOf(bytes)))
-  if (descriptor === undefined) throw new ProductRefused({ product: place, problems: ["DescriptorInvalid"], message: `${place} is not a product descriptor for pixel10a or cuttlefish_x86_64` })
+  if (descriptor === undefined) throw new ProductRefused({ product: place, problems: ["DescriptorInvalid"], message: `${place} is not a product descriptor for pixel10a, pixel10, pixel_tablet, cuttlefish_x86_64 or cuttlefish_arm64` })
   const read: ReadDescriptor = { descriptor, sha256: sha256Hex(bytes) }
   return read
 }
@@ -826,7 +872,7 @@ export effect function composeProduct(request: ComposeRequest) {
   const updater = d.systemUpdater ? try readSourceTree(path.join(aosp, "system-updater")) : []
   const firstRun = d.firstRun ? try readSourceTree(path.join(aosp, "first-run")) : []
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
-  const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
+  const templates = d.device.tag === "PixelProfile" ? try readSourceTree(path.join(aosp, "devices", PIXEL_TEMPLATE_DIRS[d.device.pixelTarget])) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
   const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), 0)
   const planned = new Map<string, StagedFile>()

@@ -3,7 +3,7 @@ import { assert, it, layer } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { CloudError } from "@elizaos/cloud"
 import { activityLabel, turnNotes } from "@elizaos/agent-host"
-import { ContextRegistry, sha256Hex, TurnControllerRegistry, type IAgentRuntime, type JsonObject, type Memory } from "@elizaos/core"
+import { actionToJsonSchema, ContextRegistry, sha256Hex, TurnControllerRegistry, type IAgentRuntime, type JsonObject, type Memory } from "@elizaos/core"
 import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
@@ -448,8 +448,41 @@ const mapsChatFixture = Layer.effect(MapsChatFixture, effect {
 })
 
 layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Maps recovery over the resident API", (it) => {
+  it.effect('Plan routes and hand off directions in the mode the owner named (spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise")', effect () => {
+    const { chat, bodies } = try MapsChatFixture
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const send = (text: string, operation: string, parameters: Record<string, string>, answer: string) => tryPromise(() => {
+      chat.script(mapsToolCall(operation, parameters), { content: answer })
+      return chat.post(`/api/conversations/${conversation.id}/messages`, { text })
+    })
+    const between = { origin: "Ferry Building", destination: "Coit Tower" }
+    const readReply = Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))
+    const first = bodies.length
+    const walk = try send("How far to walk from the Ferry Building to Coit Tower?", "MAPS_ROUTE", { ...between, travelMode: " WaLK " }, "Here is the walking route.")
+    const drive = try send("How far to drive between the same places?", "MAPS_ROUTE", { ...between, travelMode: " DRIVE " }, "Here is the driving route.")
+    const refused = try send("How far by transit between the same places?", "MAPS_ROUTE", { ...between, travelMode: " TRANSIT " }, "Cloud Maps does not plan transit routes.")
+    const directions = try send("Give me walking directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: " WALk " }, "Here are walking directions to Coit Tower.")
+    const cards = recognizedMapsCards((try readReply(directions.body)).text).map(({ card }) => card)
+    const handoff = cards.find((card) => card.kind === "handoff")
+    const routes = bodies.slice(first).filter(({ path }) => path.endsWith("/maps/routes")).map(({ body }) => body)
+    const modes = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mode: Schema.String })))(routes)
+    try Effect.try(() => {
+      const schemas = mapsPlugin.actions?.filter(({ name }) => name === "MAPS_ROUTE" || name === "MAPS_NAVIGATION_START")
+        .map((action) => actionToJsonSchema(action).properties.travelMode?.enum)
+      assert.deepStrictEqual({
+        statuses: [walk.status, drive.status, refused.status, directions.status], modes: modes.map(({ mode }) => mode),
+        walkingHandoff: handoff?.appleMapsUri?.endsWith("&dirflg=w"), schemas,
+      }, {
+        statuses: [200, 200, 200, 200], modes: ["walk", "drive"], walkingHandoff: true,
+        schemas: [["drive", "walk", "bicycle", "transit"], ["drive", "walk", "bicycle", "transit"]],
+      })
+    })
+  })
+
   it.effect('Recover directions from a phone Maps selection without asking for the named place again (spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/agent/conversation/planning.md, "A coaching response stays in the planner transcript")', effect () => {
     const { chat, bodies } = try MapsChatFixture
+    const requestsBefore = bodies.length
     const observed = try mapsObservation()
     try observed.publish({ query: "Coit Tower", area: "San Francisco", results: ["Coit Tower"], provider: "google", ready: true })
     const selectedObject = try observed.observe()
@@ -480,8 +513,9 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
     }))(chat.prompts.at(-3))
     try Effect.try(() => {
       const prompts = chat.prompts.slice(-3).map((body) => JSON.stringify(body))
-      const sentDetails = bodies.filter(({ path }) => path.endsWith("/places/details"))
-      const searches = bodies.filter(({ path }) => path.endsWith("/places/search"))
+      const recorded = bodies.slice(requestsBefore)
+      const sentDetails = recorded.filter(({ path }) => path.endsWith("/places/details"))
+      const searches = recorded.filter(({ path }) => path.endsWith("/places/search"))
       assert.deepStrictEqual({
         sawSelection: prompts[0]?.includes(selectedObject.id),
         priorPlace: planningRequest.messages.some(({ role, content }) => role === "user" && typeof content === "string" && content.endsWith("] Show me Coit Tower on the map.")),
@@ -711,6 +745,24 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const asked = try act("MAPS_PLACE", old, { query: "pharmacy", useCurrentLocation: true })
   const nearBy = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 }, "pharmacy near by"), { query: "pharmacy", useCurrentLocation: true })
   const route = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
+  const secondRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2 })
+  const thirdRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 3 })
+  const fractionalRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2.5 })
+  const zeroRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 0 })
+  const negativeRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: -1 })
+  const nanRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: NaN })
+  const stringRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: "2" })
+  const emptyRoutes = linkFake()
+  const noRoutesLink: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/routes") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google Maps Platform via Eliza Cloud", routes: [] } }
+      return emptyRoutes.link.request(request)
+    },
+  }
+  const noRoute = try actOn(pluginOver(noRoutesLink), "MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
+  const noRouteIndexed = try actOn(pluginOver(noRoutesLink), "MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 1 })
+  const routeCased = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: " WALK " })
+  const routeUnsupportedCased = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: " TRANSIT " })
   const fromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true })
   const fromHereWithStart = try act("MAPS_ROUTE", recent, { origin: "my current location", destination: "Coit Tower", useCurrentLocation: true })
   const unmeasured = try act("MAPS_ROUTE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 60_000 }), { destination: "Coit Tower", useCurrentLocation: true })
@@ -738,6 +790,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const namesakeFromHere = try act("MAPS_ROUTE", old, { destination: "Union Square", useCurrentLocation: true })
   const whichAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", near: "Union Square" })
   const second = try act("MAPS_PLACE", messageWith(undefined, "the second one"), { placeId: "union-sf" })
+  const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
   const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const ranksOf = (sent: typeof bodies, query: string) => [...new Set(sent.filter((made) => made.path === "/api/v1/maps/places/search" && (made.body as { readonly query: string }).query === query)
     .map((made) => (made.body as { readonly rank?: string }).rank))]
@@ -754,6 +807,16 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     asked: [asked.success, (asked.data as { readonly state: string }).state, recognizedMapsCards(asked.text ?? "")[0]?.card.kind],
     nearBy: [nearBy.success, nearByCard?.kind, nearByCard?.kind === "locate" ? nearByCard.query : undefined],
     route: [route.success, routeText.includes("Alternatives: 1. 20 min"), routeText.includes("Google Maps Platform via Eliza Cloud"), recognizedMapsCards(routeText).map((found) => found.card.kind === "route" ? found.card.warnings : found.card.kind)],
+    secondRoute: [secondRoute.success, (secondRoute.data as { readonly routeIndex?: number }).routeIndex, (secondRoute.text ?? "").includes("24 min"), (secondRoute.text ?? "").includes("(recommended)")],
+    thirdRoute: [thirdRoute.success, thirdRoute.text, (thirdRoute.data as { readonly code?: string }).code],
+    fractionalRoute: [fractionalRoute.success, fractionalRoute.text, (fractionalRoute.data as { readonly code?: string }).code],
+    zeroRoute: [zeroRoute.success, zeroRoute.text, (zeroRoute.data as { readonly code?: string }).code],
+    negativeRoute: [negativeRoute.success, negativeRoute.text, (negativeRoute.data as { readonly code?: string }).code],
+    nanRoute: [nanRoute.success, nanRoute.text, (nanRoute.data as { readonly code?: string }).code],
+    stringRoute: [stringRoute.success, stringRoute.text, (stringRoute.data as { readonly code?: string }).code],
+    noRoute: [noRoute.success, noRoute.text, (noRoute.data as { readonly code?: string }).code],
+    noRouteIndexed: [noRouteIndexed.success, noRouteIndexed.text, (noRouteIndexed.data as { readonly code?: string }).code],
+    routeCased: [routeCased.success, (routeCased.data as { readonly travelMode?: string }).travelMode, routeUnsupportedCased.success, (routeUnsupportedCased.data as { readonly code?: string }).code],
     plain: withoutMapsCards(routeText).includes("MAPSCARD"),
     fromHere: [fromHere.success, fromHere.text?.startsWith("By drive, from where you are to Coit Tower"), fromHere.text?.includes(String(here.latitude)), recognizedMapsCards(fromHere.text ?? "").length, (fromHere.data as { readonly origin?: unknown }).origin],
     fromHereWithStart: [fromHereWithStart.success, fromHereWithStart.text?.startsWith("By drive, from where you are to Coit Tower"), searchedFor("my current location")],
@@ -781,6 +844,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     fromHereCards: [locateCard(nearestFromHere), locateCard(namesakeFromHere)],
     whichAnchor: [whichAnchor.success, (whichAnchor.data as { readonly choice?: string }).choice],
     second: [second.success, (second.text ?? "").startsWith("Near Union Square:"), searchedNear("pharmacy")[4]],
+    freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
     ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
   }, {
     nearby: [true, ["near", "far"]],
@@ -788,6 +852,16 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     asked: [false, "awaiting-location", "locate"],
     nearBy: [false, "locate", "pharmacy"],
     route: [true, true, true, [["No live traffic."]]],
+    secondRoute: [true, 2, true, false],
+    thirdRoute: [false, "Route 3 is not available; this trip has only 2 routes.", "unsupported"],
+    fractionalRoute: [false, "Route 2.5 is not available; this trip has only 2 routes.", "unsupported"],
+    zeroRoute: [false, "Route 0 is not available; this trip has only 2 routes.", "unsupported"],
+    negativeRoute: [false, "Route -1 is not available; this trip has only 2 routes.", "unsupported"],
+    nanRoute: [false, "Route NaN is not available; this trip has only 2 routes.", "unsupported"],
+    stringRoute: [false, "Route \"2\" is not available; this trip has only 2 routes.", "unsupported"],
+    noRoute: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
+    noRouteIndexed: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
+    routeCased: [true, "walk", false, "unsupported"],
     plain: false,
     fromHere: [true, true, false, 0, "where you are"],
     fromHereWithStart: [true, true, 0],
@@ -811,6 +885,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     fromHereCards: [["route-origin", "pharmacy", undefined, "walk"], ["route-origin", "Union Square", undefined, undefined]],
     whichAnchor: [false, "place to search near"],
     second: [true, true, { latitude: 37.788, longitude: -122.4075 }],
+    freshAnchor: [false, "place to search near"],
     ranks: [["distance"], [undefined], [undefined], true, [undefined]],
   }))
 })
@@ -1032,7 +1107,15 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
   const savedAgain = try act("MAPS_SAVE", turn, { query: "Coit Tower", label: "Work" })
   const removedById = try act("MAPS_SAVED_REMOVE", turn, { savedPlaceId: office })
   const removedTwice = try act("MAPS_SAVED_REMOVE", turn, { savedPlaceId: office })
+  const committedRemovals = [removedByName, removedById].map((result) => {
+    const applied = result.effectReceipts?.[0]
+    return applied?.outcome === "applied"
+      ? [applied.operation, applied.resource.kind, applied.resource.id, applied.commit.kind, applied.receiptId === `maps:remove:${applied.commit.id}`, applied.observedAt === applied.commit.committedAt]
+      : undefined
+  })
+
   try Effect.try(() => assert.deepStrictEqual({
+    committedRemovals,
     removals: [[unheld.success, (unheld.data as { readonly code?: string }).code], [removedByName.success, receipt(removedByName), removedByName.text],
       (afterRemoval.data as { readonly count: number }).count, [savedAgain.success, receipt(savedAgain)], [removedById.success, receipt(removedById)], removedTwice.success],
     saves: [[work.success, receipt(work)], [again.success, receipt(again), again.text], [home.success, receipt(home)], [back.success, receipt(back)], [keyed.success, receipt(keyed)], reused.success],
@@ -1057,6 +1140,7 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
     elsewhere: elsewhere.success,
     nearSaved: [nearOffice.success, nearPlace(nearOffice), nearUnsaved.success, (nearUnsaved.data as { readonly missing?: string }).missing],
   }, {
+    committedRemovals: Array.from({ length: 2 }, () => ["maps.saved-place.remove", "maps.saved-place", office, "durable", true, true]),
     removals: [[false, "MAPS_SAVED_PLACE_MISSING"], [true, "applied", "Removed Office from the places saved with your assistant."], 0, [true, "applied"], [true, "applied"], false],
     saves: [[true, "applied"], [true, "noop", "Work was already saved."], [true, "applied"], [true, "applied"], [true, "applied"], false],
     reusedCanRetry: false,

@@ -63,7 +63,7 @@ export interface WorkflowHost {
   readonly google: ManagedGoogleReads | undefined
   readonly notify: (notice: WorkflowNotice) => void!!
   readonly scheduler: WorkflowScheduler
-  readonly nextCron: (expression: string, after: number, timeZone: string) => number | undefined
+  readonly nextCron: (expression: string, after: number, timeZone: string, before?: number) => number | undefined
   readonly processStartedAt: number
 }
 

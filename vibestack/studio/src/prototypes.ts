@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -207,18 +207,35 @@ function walkProtoFiles(realRoot: string): ScannedFile[] {
   return found;
 }
 
-export function prototypeStamps(root: string): PrototypeStamps {
-  let resolved: { protoDir: string; realRoot: string } | undefined;
-  try {
-    resolved = resolveProtoDir(root);
-  } catch {
-    return { combined: "invalid", filesStamp: "invalid", notesStamp: "invalid" };
+/** @throws {never} */
+export function makeProtoToken(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/** @throws {never} */
+export function matchesProtoToken(candidate: string, expected: string): boolean {
+  const a = Buffer.from(candidate, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
+}
+
+const TITLE_CACHE_LIMIT = 256;
+const titleCache = new Map<string, { readonly stamp: string; readonly title: string }>();
+
+function extractTitleCached(realFile: string, relPosix: string, stat: fs.BigIntStats): string {
+  const stamp = `${stat.ino}\0${stat.mtimeNs}\0${stat.ctimeNs}\0${stat.size}`;
+  const hit = titleCache.get(realFile);
+  if (hit && hit.stamp === stamp) return hit.title;
+  const title = extractTitle(realFile, relPosix);
+  if (titleCache.size >= TITLE_CACHE_LIMIT) {
+    const oldest = titleCache.keys().next().value;
+    if (oldest !== undefined) titleCache.delete(oldest);
   }
-  if (!resolved) {
-    return { combined: "missing", filesStamp: "missing", notesStamp: "missing" };
-  }
-  const { realRoot } = resolved;
-  const files = walkProtoFiles(realRoot);
+  titleCache.set(realFile, { stamp, title });
+  return title;
+}
+
+function stampsFromScan(realRoot: string, files: readonly ScannedFile[]): PrototypeStamps {
   const filesStamp = shortHash(
     files.map((f) => `${f.rel}\0${f.stat.ino}\0${f.stat.mtimeNs}\0${f.stat.ctimeNs}\0${f.stat.size}`).join("\n"),
   );
@@ -230,6 +247,145 @@ export function prototypeStamps(root: string): PrototypeStamps {
       ? "invalid"
       : shortHash(`${noteStat.ino}\0${noteStat.mtimeNs}\0${noteStat.ctimeNs}\0${noteStat.size}`);
   return { combined: shortHash(`${filesStamp}\0${notesStamp}`), filesStamp, notesStamp };
+}
+
+export function prototypeStamps(root: string): PrototypeStamps {
+  let resolved: { protoDir: string; realRoot: string } | undefined;
+  try {
+    resolved = resolveProtoDir(root);
+  } catch {
+    return { combined: "invalid", filesStamp: "invalid", notesStamp: "invalid" };
+  }
+  if (!resolved) {
+    return { combined: "missing", filesStamp: "missing", notesStamp: "missing" };
+  }
+  return stampsFromScan(resolved.realRoot, walkProtoFiles(resolved.realRoot));
+}
+
+function collectProtoDirs(realRoot: string): string[] {
+  const dirs: string[] = [realRoot];
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+      if (!entry.isDirectory()) continue;
+      const full = path.join(dir, entry.name);
+      try {
+        const realDir = fs.realpathSync(full);
+        if (realDir.startsWith(realRoot + path.sep)) {
+          dirs.push(realDir);
+          walk(realDir);
+        }
+      } catch {
+        continue;
+      }
+    }
+  };
+  walk(realRoot);
+  return dirs;
+}
+
+/** @throws {never} */
+export function watchPrototypeTree(root: string, onChange: () => void): { close(): void } {
+  const watchers = new Map<string, fs.FSWatcher>();
+  let parentWatch: fs.FSWatcher | undefined;
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  let lastStamp = prototypeStamps(root).combined;
+
+  const checkChanged = () => {
+    if (closed) return;
+    syncWatchers();
+    const next = prototypeStamps(root).combined;
+    if (next !== lastStamp) {
+      lastStamp = next;
+      onChange();
+    }
+  };
+
+  const closeDirWatchers = () => {
+    for (const w of watchers.values()) {
+      try { w.close(); } catch { continue; }
+    }
+    watchers.clear();
+  };
+
+  const syncWatchers = () => {
+    if (closed) return;
+    let resolved: { protoDir: string; realRoot: string } | undefined;
+    try {
+      resolved = resolveProtoDir(root);
+    } catch {
+      resolved = undefined;
+    }
+    if (!resolved) {
+      closeDirWatchers();
+      if (!pollTimer) {
+        pollTimer = setInterval(() => {
+          if (closed) return;
+          if (fs.existsSync(path.join(root, PROTO_DIR))) checkChanged();
+        }, 1500);
+        pollTimer.unref?.();
+      }
+      return;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+    const present = new Set(collectProtoDirs(resolved.realRoot));
+    for (const dir of present) {
+      if (watchers.has(dir)) continue;
+      try {
+        const w = fs.watch(dir, { recursive: false, persistent: false }, () => checkChanged());
+        w.on("error", () => {
+          if (watchers.get(dir) === w) watchers.delete(dir);
+          w.close();
+          checkChanged();
+        });
+        watchers.set(dir, w);
+      } catch {
+        continue;
+      }
+    }
+    for (const [dir, w] of watchers) {
+      if (!present.has(dir)) {
+        watchers.delete(dir);
+        w.close();
+      }
+    }
+  };
+
+  try {
+    parentWatch = fs.watch(root, { recursive: false, persistent: false }, (_ev, name) => {
+      if (!name || name === PROTO_DIR) checkChanged();
+    });
+    parentWatch.on("error", () => {
+      parentWatch?.close();
+      parentWatch = undefined;
+    });
+  } catch {
+    parentWatch = undefined;
+  }
+
+  syncWatchers();
+  return {
+    close() {
+      closed = true;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+      parentWatch?.close();
+      parentWatch = undefined;
+      closeDirWatchers();
+    },
+  };
 }
 
 function parsePctPoint(raw: unknown, field: string, status: number): PctPoint {
@@ -383,8 +539,7 @@ function nextNoteId(notes: readonly PrototypeNote[]): string {
   return `n${candidate}`;
 }
 
-export function listPrototypes(root: string, slot: number): PrototypesSnapshot {
-  const stamps = prototypeStamps(root);
+export function listPrototypes(root: string, slot: number, token = ""): PrototypesSnapshot {
   let resolved: { protoDir: string; realRoot: string } | undefined;
   try {
     resolved = resolveProtoDir(root);
@@ -392,9 +547,10 @@ export function listPrototypes(root: string, slot: number): PrototypesSnapshot {
     const message = e instanceof Error ? e.message : String(e);
     return {
       slot,
+      token,
       exists: false,
-      filesStamp: stamps.filesStamp,
-      notesStamp: stamps.notesStamp,
+      filesStamp: "invalid",
+      notesStamp: "invalid",
       files: [],
       notes: [],
       notesError: message,
@@ -403,14 +559,17 @@ export function listPrototypes(root: string, slot: number): PrototypesSnapshot {
   if (!resolved) {
     return {
       slot,
+      token,
       exists: false,
-      filesStamp: stamps.filesStamp,
-      notesStamp: stamps.notesStamp,
+      filesStamp: "missing",
+      notesStamp: "missing",
       files: [],
       notes: [],
     };
   }
-  const htmlFiles = walkProtoFiles(resolved.realRoot)
+  const scanned = walkProtoFiles(resolved.realRoot);
+  const stamps = stampsFromScan(resolved.realRoot, scanned);
+  const htmlFiles = scanned
     .filter((f) => /\.html?$/i.test(f.rel))
     .sort((a, b) => {
       if (a.rel === "index.html") return -1;
@@ -430,11 +589,12 @@ export function listPrototypes(root: string, slot: number): PrototypesSnapshot {
   }
   const files: PrototypeFile[] = htmlFiles.map((f) => ({
     file: f.rel,
-    title: extractTitle(f.real, f.rel),
+    title: extractTitleCached(f.real, f.rel, f.stat),
     openNotes: counts.get(f.rel) ?? 0,
   }));
   return {
     slot,
+    token,
     exists: true,
     filesStamp: stamps.filesStamp,
     notesStamp: stamps.notesStamp,
@@ -444,7 +604,7 @@ export function listPrototypes(root: string, slot: number): PrototypesSnapshot {
   };
 }
 
-export function mutateProtoNotes(root: string, rawBody: unknown, slot: number): ProtoNoteMutationResult {
+export function mutateProtoNotes(root: string, rawBody: unknown, slot: number, token = ""): ProtoNoteMutationResult {
   if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     throw new PrototypeError(400, "request body must be an object");
   }
@@ -475,7 +635,7 @@ export function mutateProtoNotes(root: string, rawBody: unknown, slot: number): 
     const id = nextNoteId(existing);
     const nextNotes = [...existing, canonicalNote({ id, file, xy, sel, txt, at, vp, note })];
     writeAtomic(notesPath, serializeNotes(nextNotes));
-    return { id, snapshot: listPrototypes(root, slot) };
+    return { id, snapshot: listPrototypes(root, slot, token) };
   }
 
   if (body.op === "edit") {
@@ -488,7 +648,7 @@ export function mutateProtoNotes(root: string, rawBody: unknown, slot: number): 
     if (index < 0) throw new PrototypeError(404, "note not found");
     const nextNotes = existing.map((entry, idx) => (idx === index ? canonicalNote({ ...entry, note }) : entry));
     writeAtomic(notesPath, serializeNotes(nextNotes));
-    return { id, snapshot: listPrototypes(root, slot) };
+    return { id, snapshot: listPrototypes(root, slot, token) };
   }
 
   if (body.op === "delete") {
@@ -504,7 +664,7 @@ export function mutateProtoNotes(root: string, rawBody: unknown, slot: number): 
     } else {
       writeAtomic(notesPath, serializeNotes(nextNotes));
     }
-    return { id, snapshot: listPrototypes(root, slot) };
+    return { id, snapshot: listPrototypes(root, slot, token) };
   }
 
   throw new PrototypeError(400, "invalid prototype note operation");
@@ -524,12 +684,16 @@ style.textContent=
 ".wrap{position:fixed;inset:0;pointer-events:none;font-family:system-ui,-apple-system,sans-serif;}"+
 ".hover{position:fixed;display:none;pointer-events:none;border:2px solid #2563eb;background:rgba(37,99,235,0.08);border-radius:4px;box-sizing:border-box;transition:all 40ms ease-out;}"+
 ".dark .hover{border-color:#60a5fa;background:rgba(96,165,250,0.12);}"+
-".pin{position:fixed;pointer-events:auto;cursor:pointer;transform:translate(-50%,-50%);min-width:22px;height:22px;padding:0 5px;border-radius:999px;border:2px solid #ffffff;background:#18181b;color:#ffffff;font-size:11px;font-weight:600;line-height:18px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:inline-flex;align-items:center;justify-content:center;}"+
+".pin{position:fixed;pointer-events:auto;cursor:pointer;transform:translate(-50%,-50%);min-width:24px;height:24px;padding:0 5px;border-radius:999px;border:2px solid #ffffff;background:#18181b;color:#ffffff;font-size:11px;font-weight:600;line-height:20px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:inline-flex;align-items:center;justify-content:center;}"+
+".pin::after{content:'';position:absolute;inset:-10px;}"+
+".pin:focus-visible{outline:2px solid #2563eb;outline-offset:2px;}"+
 ".dark .pin{border-color:#18181b;background:#fafafa;color:#18181b;}"+
+".dark .pin:focus-visible{outline-color:#60a5fa;}"+
 ".pin.active{background:#2563eb;color:#ffffff;border-color:#ffffff;transform:translate(-50%,-50%) scale(1.14);}"+
 ".dark .pin.active{background:#60a5fa;color:#09090b;border-color:#18181b;}"+
 "@keyframes vsPulse{0%{box-shadow:0 0 0 0 rgba(37,99,235,0.65);}70%{box-shadow:0 0 0 14px rgba(37,99,235,0);}100%{box-shadow:0 0 0 0 rgba(37,99,235,0);}}"+
-".pin.pulse{animation:vsPulse 850ms ease-out;}";
+".pin.pulse{animation:vsPulse 850ms ease-out;}"+
+"@media(prefers-reduced-motion:reduce){.hover{transition:none;}.pin.pulse{animation:none;}}";
 var wrap=document.createElement("div");
 wrap.className="wrap";
 var hoverBox=document.createElement("div");
@@ -635,33 +799,48 @@ function pinCoords(pin){
   var sz=docSize();
   return{x:(pin.xy[0]/100)*sz.w-window.scrollX,y:(pin.xy[1]/100)*sz.h-window.scrollY};
 }
+var pinButtons=new Map();
 function renderPins(){
   raf=0;
   mount();
   wrap.className=theme==="dark"?"wrap dark":"wrap";
   if(mode!=="comment")hoverBox.style.display="none";
-  while(pinLayer.firstChild)pinLayer.removeChild(pinLayer.firstChild);
+  var keep=new Set();
   for(var i=0;i<pins.length;i++){
     var p=pins[i];
+    keep.add(p.id);
     var pt=pinCoords(p);
-    var btn=document.createElement("button");
-    btn.type="button";
-    btn.className="pin"+(p.active?" active":"")+(pulseId===p.id?" pulse":"");
+    var btn=pinButtons.get(p.id);
+    if(!btn){
+      btn=document.createElement("button");
+      btn.type="button";
+      btn.dataset.pinId=p.id;
+      (function(id){
+        btn.addEventListener("click",function(ev){
+          ev.preventDefault();
+          ev.stopPropagation();
+          if(!token||window.parent===window)return;
+          window.parent.postMessage({type:"vs-proto:selectPin",token:token,id:id},ORIGIN);
+        });
+      })(p.id);
+      pinButtons.set(p.id,btn);
+      pinLayer.appendChild(btn);
+    }
+    var cls="pin"+(p.active?" active":"")+(pulseId===p.id?" pulse":"");
+    if(btn.className!==cls)btn.className=cls;
     btn.style.left=pt.x+"px";
     btn.style.top=pt.y+"px";
-    btn.textContent=String(p.num);
-    btn.setAttribute("aria-label","Note "+p.num);
-    btn.dataset.pinId=p.id;
-    (function(id){
-      btn.addEventListener("click",function(ev){
-        ev.preventDefault();
-        ev.stopPropagation();
-        if(!token||window.parent===window)return;
-        window.parent.postMessage({type:"vs-proto:selectPin",token:token,id:id},ORIGIN);
-      });
-    })(p.id);
-    pinLayer.appendChild(btn);
+    var txt=String(p.num);
+    if(btn.textContent!==txt)btn.textContent=txt;
+    var aria="Note "+p.num;
+    if(btn.getAttribute("aria-label")!==aria)btn.setAttribute("aria-label",aria);
   }
+  pinButtons.forEach(function(el,id){
+    if(!keep.has(id)){
+      el.remove();
+      pinButtons.delete(id);
+    }
+  });
 }
 function scheduleRender(){
   if(!raf)raf=window.requestAnimationFrame(renderPins);
@@ -785,21 +964,28 @@ if(document.readyState==="loading"){
 window.addEventListener("load",function(){if(!token)notifyReady();},{once:true});
 })`;
 
+function findLastClosingTagOutsideRaw(html: string, tagName: "body" | "html"): number {
+  const tokenRe = /<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<\/(body|html)\s*>/gi;
+  let last = -1;
+  for (const match of html.matchAll(tokenRe)) {
+    if (match[1]?.toLowerCase() === tagName) last = match.index!;
+  }
+  return last;
+}
+
 function injectBridge(html: string, file: string, studioOrigin: string): string {
   const payload = JSON.stringify({ file, studioOrigin })
     .replace(/</g, "\\u003c")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
   const script = `<script data-vs-proto-bridge>${BRIDGE_SOURCE}(${payload});</script>`;
-  const bodyMatches = [...html.matchAll(/<\/body\s*>/gi)];
-  if (bodyMatches.length > 0) {
-    const idx = bodyMatches[bodyMatches.length - 1].index!;
-    return `${html.slice(0, idx)}${script}${html.slice(idx)}`;
+  const bodyIdx = findLastClosingTagOutsideRaw(html, "body");
+  if (bodyIdx >= 0) {
+    return `${html.slice(0, bodyIdx)}${script}${html.slice(bodyIdx)}`;
   }
-  const htmlMatches = [...html.matchAll(/<\/html\s*>/gi)];
-  if (htmlMatches.length > 0) {
-    const idx = htmlMatches[htmlMatches.length - 1].index!;
-    return `${html.slice(0, idx)}${script}${html.slice(idx)}`;
+  const htmlIdx = findLastClosingTagOutsideRaw(html, "html");
+  if (htmlIdx >= 0) {
+    return `${html.slice(0, htmlIdx)}${script}${html.slice(htmlIdx)}`;
   }
   return `${html}${script}`;
 }

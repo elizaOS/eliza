@@ -1,0 +1,324 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { createReadStream } from "node:fs"
+  import { stat } from "node:fs/promises"
+
+  export async function hashFile(filePath: string): Promise<{ readonly sha256: string; readonly sizeBytes: number }> {
+    const info = await stat(filePath)
+    if (!info.isFile()) throw new Error(`Not a regular file: ${filePath}`)
+    const hash = createHash("sha256")
+    let sizeBytes = 0
+    for await (const chunk of createReadStream(filePath)) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      hash.update(buf)
+      sizeBytes += buf.byteLength
+    }
+    return { sha256: hash.digest("hex"), sizeBytes }
+  }
+
+  /** @throws {never} */
+  export function parseUrlParts(raw: string): { readonly protocol: string; readonly host: string } | undefined {
+    try {
+      const parsed = new URL(raw)
+      return { protocol: parsed.protocol.replace(/:$/, "").toLowerCase(), host: parsed.hostname.toLowerCase() }
+    } catch {
+      return undefined
+    }
+  }
+}
+import { hashFile, parseUrlParts } from node
+
+export const MAX_APK_BYTES = 2 * 1024 * 1024 * 1024
+export const MAX_OS_OTA_BYTES = 12 * 1024 * 1024 * 1024
+export const MAX_MANIFEST_BYTES = 65_536
+
+const HEX64 = /^[0-9a-f]{64}$/
+const APK_SCHEMA = /^[a-z][a-z0-9-]*-update\/v1$/
+const APK_INDEX_SCHEMA = /^[a-z][a-z0-9-]*-update\/index-v1$/
+const VARIANT = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const TOKEN = /^[a-z][a-z0-9_]*$/
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "10.0.2.2"])
+
+export interface ApkReleaseManifest {
+  readonly schema: string
+  readonly variant: string
+  readonly versionCode: number
+  readonly versionName: string
+  readonly apkUrl: string
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly signerSha256: string
+  readonly minSdk?: number
+  readonly publishedAt?: string
+  readonly releaseNotes?: string
+}
+
+export interface ApkIndexManifest {
+  readonly schema: string
+  readonly defaultVariant?: string
+  readonly variants: Readonly<Record<string, ApkReleaseManifest>>
+}
+
+export interface ApkManifestPolicy {
+  readonly allowedHosts: readonly string[]
+  readonly pinnedSignerSha256: string
+  readonly expectedSchema?: string
+  readonly expectedVariant?: string
+  readonly currentVersionCode?: number
+  readonly allowLoopbackHttp?: boolean
+}
+
+export interface OsOtaManifest {
+  readonly schema: 1
+  readonly product: string
+  readonly device: string
+  readonly url: string
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly buildFingerprint: string
+  readonly buildTimestamp: number
+}
+
+export interface OsManifestPolicy {
+  readonly allowedHosts: readonly string[]
+  readonly product: string
+  readonly device: string
+  readonly minBuildTimestamp?: number
+  readonly currentBuildFingerprint?: string
+  readonly allowLoopbackHttp?: boolean
+}
+
+export type ValidationResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly problems: readonly string[] }
+
+export error ManifestInvalid { problems: readonly string[]; message: string }
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase()
+}
+
+function normalizeSha256(value: string): string {
+  return value.trim().toLowerCase()
+}
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(normalizeHost(host))
+}
+
+export function validateOtaUrl(
+  rawUrl: string,
+  allowedHosts: readonly string[],
+  allowLoopbackHttp = false,
+): readonly string[] {
+  const problems: string[] = []
+  const allowed = new Set(allowedHosts.map(normalizeHost).filter((entry) => entry.length > 0))
+  if (allowed.size === 0) problems.push("allowedHosts must not be empty")
+  const parsed = parseUrlParts(rawUrl)
+  if (parsed === undefined) {
+    problems.push("URL is malformed")
+    return problems
+  }
+  const loopback = isLoopbackHost(parsed.host)
+  const schemeAllowed = parsed.protocol === "https" || (parsed.protocol === "http" && allowLoopbackHttp && loopback)
+  if (!schemeAllowed) {
+    problems.push(`URL must use https (got ${parsed.protocol})`)
+  }
+  if (!allowed.has(parsed.host)) {
+    problems.push(`URL host ${parsed.host} is not in allowedHosts`)
+  }
+  return problems
+}
+
+export function validateApkReleaseManifest(
+  raw: unknown,
+  policy: ApkManifestPolicy,
+): ValidationResult<ApkReleaseManifest> {
+  if (!isRecord(raw)) return { ok: false, problems: ["manifest must be a JSON object"] }
+  const problems: string[] = []
+  const schema = typeof raw.schema === "string" ? raw.schema.trim() : ""
+  if (policy.expectedSchema !== undefined) {
+    if (schema !== policy.expectedSchema) problems.push(`schema must be ${policy.expectedSchema}`)
+  } else if (!APK_SCHEMA.test(schema)) {
+    problems.push("schema must match <brand>-update/v1")
+  }
+  const variant = typeof raw.variant === "string" ? raw.variant.trim() : ""
+  if (!VARIANT.test(variant)) problems.push("variant is invalid")
+  if (policy.expectedVariant !== undefined && variant !== policy.expectedVariant) {
+    problems.push(`variant must be ${policy.expectedVariant}`)
+  }
+  const versionCode = typeof raw.versionCode === "number" ? raw.versionCode : -1
+  if (!Number.isInteger(versionCode) || versionCode <= 0 || versionCode > 2_100_000_000) {
+    problems.push("versionCode must be a positive 32-bit integer")
+  } else if (policy.currentVersionCode !== undefined && versionCode <= policy.currentVersionCode) {
+    problems.push(`versionCode ${versionCode} must be greater than currentVersionCode ${policy.currentVersionCode}`)
+  }
+  const versionName = typeof raw.versionName === "string" ? raw.versionName.trim() : ""
+  if (versionName.length === 0 || versionName.length > 128) problems.push("versionName must be non-empty")
+  const apkUrl = typeof raw.apkUrl === "string" ? raw.apkUrl.trim() : ""
+  problems.push(...validateOtaUrl(apkUrl, policy.allowedHosts, policy.allowLoopbackHttp === true))
+  const sha256 = typeof raw.sha256 === "string" ? normalizeSha256(raw.sha256) : ""
+  if (!HEX64.test(sha256)) problems.push("sha256 must be 64 lowercase hex characters")
+  const sizeBytes = typeof raw.sizeBytes === "number" ? raw.sizeBytes : -1
+  if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_APK_BYTES) {
+    problems.push(`sizeBytes must be between 1 and ${MAX_APK_BYTES}`)
+  }
+  const pinnedSigner = normalizeSha256(policy.pinnedSignerSha256)
+  if (!HEX64.test(pinnedSigner)) problems.push("policy pinnedSignerSha256 must be 64 lowercase hex characters")
+  const signerSha256 = typeof raw.signerSha256 === "string" ? normalizeSha256(raw.signerSha256) : ""
+  if (!HEX64.test(signerSha256)) problems.push("signerSha256 must be 64 lowercase hex characters")
+  else if (HEX64.test(pinnedSigner) && signerSha256 !== pinnedSigner) {
+    problems.push("signerSha256 does not match pinnedSignerSha256")
+  }
+  const minSdk = raw.minSdk === undefined ? undefined : typeof raw.minSdk === "number" ? raw.minSdk : -1
+  if (minSdk !== undefined && (!Number.isInteger(minSdk) || minSdk < 21 || minSdk > 100)) {
+    problems.push("minSdk must be an integer between 21 and 100")
+  }
+  const publishedAt = raw.publishedAt === undefined ? undefined : typeof raw.publishedAt === "string" ? raw.publishedAt : ""
+  if (raw.publishedAt !== undefined && (publishedAt === undefined || publishedAt.length === 0)) {
+    problems.push("publishedAt must be a non-empty string when provided")
+  }
+  const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? raw.releaseNotes : ""
+  if (raw.releaseNotes !== undefined && typeof raw.releaseNotes !== "string") {
+    problems.push("releaseNotes must be a string when provided")
+  }
+  if (problems.length > 0) return { ok: false, problems }
+  const manifest: ApkReleaseManifest = {
+    schema,
+    variant,
+    versionCode,
+    versionName,
+    apkUrl,
+    sha256,
+    sizeBytes,
+    signerSha256,
+    ...(minSdk === undefined ? {} : { minSdk }),
+    ...(publishedAt === undefined ? {} : { publishedAt }),
+    ...(releaseNotes === undefined ? {} : { releaseNotes }),
+  }
+  return { ok: true, value: manifest }
+}
+
+export effect function buildApkReleaseManifest(
+  input: ApkReleaseManifest,
+  policy: ApkManifestPolicy,
+) {
+  const verdict = validateApkReleaseManifest(input, policy)
+  if (!verdict.ok) {
+    throw new ManifestInvalid({
+      problems: verdict.problems,
+      message: `Invalid APK release manifest: ${verdict.problems.join("; ")}`,
+    })
+  }
+  return verdict.value
+}
+
+export function validateApkIndexManifest(
+  raw: unknown,
+  policy: ApkManifestPolicy & { readonly expectedIndexSchema?: string },
+): ValidationResult<ApkIndexManifest> {
+  if (!isRecord(raw)) return { ok: false, problems: ["index manifest must be a JSON object"] }
+  const problems: string[] = []
+  const schema = typeof raw.schema === "string" ? raw.schema.trim() : ""
+  if (policy.expectedIndexSchema !== undefined) {
+    if (schema !== policy.expectedIndexSchema) problems.push(`index schema must be ${policy.expectedIndexSchema}`)
+  } else if (!APK_INDEX_SCHEMA.test(schema)) {
+    problems.push("index schema must match <brand>-update/index-v1")
+  }
+  if (!isRecord(raw.variants) || Object.keys(raw.variants).length === 0) {
+    problems.push("variants must be a non-empty object")
+    return { ok: false, problems }
+  }
+  const variants: Record<string, ApkReleaseManifest> = {}
+  for (const [key, entry] of Object.entries(raw.variants)) {
+    const verdict = validateApkReleaseManifest(entry, { ...policy, expectedVariant: key })
+    if (!verdict.ok) {
+      problems.push(...verdict.problems.map((problem) => `variants.${key}: ${problem}`))
+    } else {
+      variants[key] = verdict.value
+    }
+  }
+  const defaultVariant = raw.defaultVariant === undefined ? undefined : typeof raw.defaultVariant === "string" ? raw.defaultVariant : ""
+  if (defaultVariant !== undefined && !Object.hasOwn(variants, defaultVariant)) {
+    problems.push(`defaultVariant ${defaultVariant} is not present in variants`)
+  }
+  if (problems.length > 0) return { ok: false, problems }
+  return {
+    ok: true,
+    value: {
+      schema,
+      ...(defaultVariant === undefined ? {} : { defaultVariant }),
+      variants,
+    },
+  }
+}
+
+export function validateOsOtaManifest(
+  raw: unknown,
+  policy: OsManifestPolicy,
+): ValidationResult<OsOtaManifest> {
+  if (!isRecord(raw)) return { ok: false, problems: ["OS OTA manifest must be a JSON object"] }
+  const problems: string[] = []
+  if (raw.schema !== 1) problems.push("schema must be 1")
+  const product = typeof raw.product === "string" ? raw.product.trim() : ""
+  if (!TOKEN.test(product)) problems.push("product must be a lowercase snake_case token")
+  else if (product !== policy.product) problems.push(`product ${product} does not match expected ${policy.product}`)
+  const device = typeof raw.device === "string" ? raw.device.trim() : ""
+  if (!TOKEN.test(device)) problems.push("device must be a lowercase snake_case token")
+  else if (device !== policy.device) problems.push(`device ${device} does not match expected ${policy.device}`)
+  const url = typeof raw.url === "string" ? raw.url.trim() : ""
+  problems.push(...validateOtaUrl(url, policy.allowedHosts, policy.allowLoopbackHttp === true))
+  const sha256 = typeof raw.sha256 === "string" ? normalizeSha256(raw.sha256) : ""
+  if (!HEX64.test(sha256)) problems.push("sha256 must be 64 lowercase hex characters")
+  const sizeBytes = typeof raw.sizeBytes === "number" ? raw.sizeBytes : -1
+  if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_OS_OTA_BYTES) {
+    problems.push(`sizeBytes must be between 1 and ${MAX_OS_OTA_BYTES}`)
+  }
+  const buildFingerprint = typeof raw.buildFingerprint === "string" ? raw.buildFingerprint.trim() : ""
+  if (buildFingerprint.length === 0 || buildFingerprint.length > 4096) {
+    problems.push("buildFingerprint must be non-empty and at most 4096 characters")
+  } else if (policy.currentBuildFingerprint !== undefined && buildFingerprint === policy.currentBuildFingerprint) {
+    problems.push("buildFingerprint equals currentBuildFingerprint")
+  }
+  const buildTimestamp = typeof raw.buildTimestamp === "number" ? raw.buildTimestamp : -1
+  if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) {
+    problems.push("buildTimestamp must be a positive integer epoch timestamp")
+  } else if (policy.minBuildTimestamp !== undefined && buildTimestamp <= policy.minBuildTimestamp) {
+    problems.push(`buildTimestamp ${buildTimestamp} must be greater than minBuildTimestamp ${policy.minBuildTimestamp}`)
+  }
+  if (problems.length > 0) return { ok: false, problems }
+  return {
+    ok: true,
+    value: {
+      schema: 1,
+      product,
+      device,
+      url,
+      sha256,
+      sizeBytes,
+      buildFingerprint,
+      buildTimestamp,
+    },
+  }
+}
+
+export effect function buildOsOtaManifest(input: OsOtaManifest, policy: OsManifestPolicy) {
+  const verdict = validateOsOtaManifest(input, policy)
+  if (!verdict.ok) {
+    throw new ManifestInvalid({
+      problems: verdict.problems,
+      message: `Invalid OS OTA manifest: ${verdict.problems.join("; ")}`,
+    })
+  }
+  return verdict.value
+}
+
+export effect function hashArtifactFile(filePath: string) {
+  return try tryPromise(() => hashFile(filePath))
+}

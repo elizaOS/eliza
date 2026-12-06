@@ -19,11 +19,19 @@ interface Span {
   lastToken: number;
 }
 
+let cachedRuntime: ParserRuntime | undefined;
+function parserRuntime(): ParserRuntime {
+  if (!cachedRuntime) {
+    const quintRequire = createRequire(import.meta.resolve("@informalsystems/quint/package.json"));
+    cachedRuntime = quintRequire("antlr4ts") as ParserRuntime;
+  }
+  return cachedRuntime;
+}
+
 export function ordinarySource({ source, module, guides }: { source: string; module: string; guides: readonly string[] }): string | undefined {
   const wanted = new Set(guides);
   if (!wanted.size || wanted.size !== guides.length || guides.some((name) => !/^\w+$/.test(name))) return;
-  const quintRequire = createRequire(import.meta.resolve("@informalsystems/quint/package.json"));
-  const { CharStreams, CommonTokenStream }: ParserRuntime = quintRequire("antlr4ts");
+  const { CharStreams, CommonTokenStream } = parserRuntime();
   let recovered = false;
   const errors = { syntaxError() { recovered = true; } };
   const lexer = new QuintLexer(CharStreams.fromString(source));

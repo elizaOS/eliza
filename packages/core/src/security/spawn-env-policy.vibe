@@ -70,6 +70,9 @@ export const BLOCKED_SPAWN_ENV_KEYS: ReadonlySet<string> = new Set([
   "NODE_PATH",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
+  "OPENSSL_CONF",
+  "OPENSSL_ENGINES",
+  "OPENSSL_MODULES",
   "CURL_CA_BUNDLE",
   "REQUESTS_CA_BUNDLE",
   "PATH",
@@ -78,6 +81,7 @@ export const BLOCKED_SPAWN_ENV_KEYS: ReadonlySet<string> = new Set([
 ])
 
 export const BLOCKED_SPAWN_ENV_PREFIXES = [
+  "LD_",
   "DYLD_",
   "NPM_CONFIG_",
   "PNPM_",
@@ -96,7 +100,14 @@ export const BLOCKED_SPAWN_ENV_PREFIXES = [
 ] as const
 
 export function isBlockedSpawnEnvKey(key: string): boolean {
-  const upper = key.toUpperCase()
+  if (typeof key !== "string") {
+    return true
+  }
+  const trimmed = key.trim()
+  if (trimmed.length === 0 || key.includes("=") || key.includes("\0")) {
+    return true
+  }
+  const upper = trimmed.toUpperCase()
   if (BLOCKED_SPAWN_ENV_KEYS.has(upper)) {
     return true
   }
@@ -111,7 +122,12 @@ export function sanitizeSpawnEnv(
     if (isBlockedSpawnEnvKey(key)) {
       continue
     }
-    out[key] = value
+    Object.defineProperty(out, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
   }
   return out
 }

@@ -61,6 +61,7 @@ effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOpt
 }
 
 const outcome = (result: ActionResult) => ({ success: result.success, text: result.text })
+const filedOf = (result: ActionResult) => (result.effectReceipts ?? []).map(({ operation, resource }) => [operation, resource.id])
 
 describe("List pull requests and triage notifications under the selected account (spec/github/index.md, \"Story: List pull requests and triage notifications under the selected account\")", () => {
   it.effect("Only the owner reads personal notifications, and a member can list the agent account's closed pull requests (spec/github/index.md, \"Only the configured owner may read from their personal GitHub account\"; spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
@@ -106,7 +107,7 @@ describe("Review the exact GitHub operation before it changes a repository (spec
       run(runtime, turn("00000000-0000-4000-8000-000000000022", "yes"), review, api.layer),
     ], { concurrency: "unbounded" })
     const applied = replies.filter(reply => reply.data?.receiptId === 9001)
-    const filed = replies.flatMap(reply => reply.effectReceipts ?? []).map(({ operation, resource }) => [operation, resource.id])
+    const filed = replies.flatMap(filedOf)
     try Effect.try(() => assert.deepStrictEqual({ refused: refused.success, preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: applied.map(outcome), filed, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
       refused: false,
       preview: { status: "pending" },
@@ -126,9 +127,10 @@ describe("Review the exact GitHub operation before it changes a repository (spec
     const assignment = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees } }
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000030", "assign Alice and Bob to issue 42"), assignment, api.layer)
     const result = try run(runtime, turn("00000000-0000-4000-8000-000000000031", "yes"), assignment, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, result: { ...outcome(result), data: result.data }, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, result: { ...outcome(result), data: result.data }, filed: filedOf(result), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
       preview: { status: "pending" },
-      result: { success: false, text: "GitHub did not assign Bob to #42.", data: { receiptId: 9002, notApplied: { assignees: ["Bob"] } } },
+      result: { success: true, text: "GitHub confirmed the operation for #42. GitHub did not assign Bob.", data: { receiptId: 9002, notApplied: { assignees: ["Bob"] } } },
+      filed: [["github.issue_assign", "octo/projects#42"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/assignees", body: { assignees } }],
     }))
     const rejectedApi = try Effect.try(() => githubApi({ "POST /repos/octo/projects/issues/42/assignees": { message: "Unprocessable Entity" } }, 422))
@@ -170,25 +172,28 @@ describe("Review the exact GitHub operation before it changes a repository (spec
 
     try Effect.try(() => assert.deepStrictEqual(
       {
-        partial: { ...outcome(labelResult), data: labelResult.data },
-        full: { ...outcome(fullLabelResult), data: fullLabelResult.data },
-        created: { ...outcome(createResult), data: createResult.data },
+        partial: { ...outcome(labelResult), data: labelResult.data, filed: filedOf(labelResult) },
+        full: { ...outcome(fullLabelResult), data: fullLabelResult.data, filed: filedOf(fullLabelResult) },
+        created: { ...outcome(createResult), data: createResult.data, filed: filedOf(createResult) },
       },
       {
         partial: {
-          success: false,
-          text: "GitHub did not apply security to #42.",
+          success: true,
+          text: "Updated labels on #42. GitHub did not label security.",
           data: { receiptId: 501, labels: ["bug", "triage"], notApplied: { labels: ["security"] } },
+          filed: [["github.issue_label", "octo/projects#42"]],
         },
         full: {
           success: true,
           text: "Updated labels on #42.",
-          data: { labels: ["bug", "triage"] },
+          data: { receiptId: 501, labels: ["bug", "triage"] },
+          filed: [["github.issue_label", "octo/projects#42"]],
         },
         created: {
           success: true,
-          text: "GitHub confirmed the operation for #99. https://github.com/octo/projects/issues/99",
+          text: "GitHub confirmed the operation for #99. GitHub did not label security or assign Bob. https://github.com/octo/projects/issues/99",
           data: { receiptId: 9003, notApplied: { labels: ["security"], assignees: ["Bob"] } },
+          filed: [["github.issue_create", "octo/projects#99"]],
         },
       },
     ))

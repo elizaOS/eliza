@@ -283,7 +283,7 @@ to fit: the client drops what is least useful first and says so in
 | `view`, `revision` | as the observation's |
 | `tab` | optional, the selected tab of the view, text of at most 120 characters, no control character |
 | `layer` | optional, the title of the dialog, sheet or menu in front of the view, as `tab`; the controls and text are then that layer's |
-| `controls` | at most 80 `{role, label, value?, disabled?, consequence?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes |
+| `controls` | at most 80 `{role, label, value?, disabled?, consequence?, answers?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes; `answers` only `true`, only on a `button` with a `consequence` and only while `layer` is given: that button answers the question the layer in front asks the owner ([screen press](../deviceActions/operations.md)) |
 | `text` | the visible text beside the controls, at most 2,000 characters; line breaks and tabs are its only control characters |
 | `truncated` | a boolean: whether the client left out controls or text to fit |
 
@@ -300,7 +300,13 @@ or switch to a listed control, the note tells the model to propose
 proposes it without asking in chat or telling the owner to tap it. The
 phone still decides whether pressing requires review. An earlier press
 does not act on the current screen. The note directs a request to find
-or show a contact to `contact_show`, even when its name is listed.
+or show a contact to `contact_show`, even when its name is listed. While
+the description lists an answer of the question in front, the note tells
+the model never to say it was answered and to press no answer the owner's
+words do not choose; when those words touch the screen or the question
+without choosing one, it also tells the model to tell the owner what the
+question asks and its choices and to wait for their answer. Each answer's
+line says that it answers the question.
 
 The description lists only what is visible. The note limits the model to
 describing or pressing what the description lists and tells it to say

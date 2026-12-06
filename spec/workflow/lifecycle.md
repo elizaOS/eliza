@@ -78,9 +78,9 @@ re-reads the owner's words to replace them, refuse them or route the
 request before the model has seen it. Whether "show my workflows" means the
 list or the Workflows view is the model's choice too. A name the planner
 passes is still held to the owner's workflows by the reference rule below,
-so a remove or rename never acts on part of a name, and to the owner's own
-words by the rule after it, so a remove or rename never acts on a name the
-owner did not say; a create never shares a name.
+so part of a name alone cannot authorize a remove or rename. The owner's
+own words must name the workflow in full or confirm the exact change
+under the rule below. A create never shares a name.
 
 ```quint
 type PlannerSource = ModelProposed | PreModelOverride
@@ -98,14 +98,19 @@ reading every other mark as a space, so a spoken "check in" names
 "Check-in". It names a workflow in full when it is that workflow's
 name, or the same once the, my, workflow(s) and automation(s) are set aside
 on both sides; it names it in part when it is whole words of the name,
-with a plural only after a word of four or more letters. The first of the
-two full tiers with a match wins. A planner ID that names a workflow
-chooses it, and a name the planner gives beside it must name that same
-workflow, or nothing changes. Without one, one full match is the workflow
-and several are ambiguous. One partial match is the
+with a plural only after a word of four or more letters. The first full
+tier with a match wins. If neither full tier matches, try both again with
+Latin accents folded. A full match wins over any partial match. When no
+full tier matches, try partial matches with accents intact before folding
+them. A planner ID that names a workflow chooses it only if any name
+given alongside it also matches that workflow in the winning tier. This
+lets the ID distinguish workflows that share a winning match. If the ID
+and name disagree, nothing changes. Without an ID, one full match is the
+workflow and several are ambiguous. One partial match is the
 workflow, except that a remove or rename asks the owner first and does
-nothing in the turn. Several partial matches are ambiguous, and no match
-lists the workflows. A restore looks a name up among removed workflows
+nothing in the turn. Once the owner confirms that exact change, it acts
+on the matched workflow's full identity. Several partial matches are
+ambiguous, and no match lists the workflows. A restore looks a name up among removed workflows
 only, and every other operation among current ones; an ID reads its
 workflow in either list, and an ID that names no workflow is read as a
 name. The workflow found is then answered by its state: a restore of a
@@ -162,16 +167,25 @@ automation(s) are set aside and compared as names are above, is a whole
 word of what the owner said, or the owner answers yes to the agent's own
 question about exactly that one. When what the planner found is not named
 so, nothing changes: the agent asks whether the owner means it, by its
-name and, for a new instruction, with that instruction, says that a yes or
-its name does it, and keeps that question for the conversation it was
-asked in. A yes counts only for that one and that change, in that
-conversation, within ten minutes of the question, and only as the owner's
-whole answer: a yes that also says no, not, don't, cancel, stop, wait or
-never, or that runs past eight words, is not one. A done change forgets
-the question. Every other operation acts as the planner read it.
+name and with the proposed new name or instruction and schedule, if any.
+It says that a yes or its full name does it, and keeps that question for
+the conversation it was asked in. A yes, or the full workflow name
+supplied as the answer to a partial match, counts only for that exact
+change and the same kind, ID, name and revision, in that conversation,
+within ten minutes of the question. A yes that also says no, not, don't,
+cancel, stop, wait or never, or that runs past eight words, is not one.
+When the Workflow action receives a refusal, it forgets the question even
+if the reply names the workflow. A yes without a question changes nothing.
+A confirmation answer that fails to match leaves the question as it was.
+Only a new request offers a different change. An accepted answer uses the
+question once. Every other operation acts as the planner read it.
 
 ```quint
 pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
+pure def currentWorkflowConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held == proposed and askedAt <= now and now - askedAt <= 600000
+pure def lawAChangedWorkflowProposalNeedsItsOwnConfirmation(held: str, proposed: str, askedAt: int, now: int): bool =
+  held != proposed implies not(currentWorkflowConfirmation(held, proposed, askedAt, now))
 pure def lawARemoveOrRenameActsOnlyOnWhatTheOwnerNamedOrConfirmed(ownerNamed: bool, answeredYes: bool): bool =
   ownerConfirmed(true, ownerNamed, answeredYes) iff (ownerNamed or answeredYes)
 pure def lawOtherOperationsActAsThePlannerRead(ownerNamed: bool, answeredYes: bool): bool = ownerConfirmed(false, ownerNamed, answeredYes)
@@ -212,9 +226,12 @@ model's reply, not the result's own sentence beside it.
 ### A search ranks workflows by how many of its words their name or description holds
 
 A search splits its words on spaces and scores each current workflow by how
-many of them its name or description contains, ignoring case, one point for
-each word. A workflow that holds none is left out, and the rest are listed
-highest score first, ties by ID. The workflows context the agent reads on a
+many of them its name or description contains, one point for each word.
+It ignores case, quotation marks, apostrophes and Latin accents and trims
+punctuation from the outside of a query word. Punctuation inside a word,
+such as the hyphen in "check-in", does not split it. A workflow that holds
+none is left out, and the rest are listed highest score first, ties by ID.
+The workflows context the agent reads on a
 turn whose words mention workflows or automations is that search over the
 owner's own words, and otherwise every current workflow.
 
@@ -240,18 +257,21 @@ triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
 The workflow action reads the other two through those modules' services
 and never restates their rules.
 
-A list names every current workflow, every prompt trigger, and each
-owner-visible scheduled task that still waits or repeats, each with its
-kind, whether it is on, and its schedule: its cron and zone or its one
-time, the times it runs on the day asked about, and its next run, and a
+A list reads current workflows, prompt triggers and owner-visible tasks
+that still wait or repeat. It shows up to the requested row limit, each
+with its kind, whether it is on, and its schedule: its cron and zone or its
+one time, the times it runs on the day asked about, and its next run, and a
 task also when it last ran or that it has not run yet; a time on the day
 is when a row is scheduled, never a claim that it ran. The day
 is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
 today. A row that is off has no times, a cron's times are found with the
-agent's own scheduler, at most twelve for a day, and the result ends by
-naming what is scheduled to run that day or saying that nothing is. A
-source that could not be read is named as unread, never as empty. The
-workflows context and the workflow status the agent reads on a turn name
+agent's own scheduler, at most twelve for a day. The day summary checks
+all matching rows even when the general list shows only a page. It shows
+up to the same limit of scheduled rows, reports how many scheduled rows
+it left out, and says when a row has more than twelve times. When no
+row is due, it says so only for the sources it read. An unread source is
+named as unread. The workflows context and the workflow status the agent
+reads on a turn name
 the prompts and tasks beside the workflows, at most twenty and without the
 reminders, which the reminders context holds, so the model never concludes
 from them that the list is empty while a prompt or a task is in it.
@@ -269,8 +289,9 @@ receipt.
 
 A remove, a switch off or on, a modify, a rename, a read of one row or of
 its runs whose name matches no workflow looks among them the same way, but
-for a remove or a rename only a row's whole name will do, as for a
-workflow, and only one the owner's own words name. A prompt is removed,
+for a remove or a rename the planner must name the prompt or task in
+full. The owner must name the prompt or confirm its exact change under
+the rule above. A prompt is removed,
 switched off or on, or edited at the revision the list read, and the
 result says what its triggers answered: done, already gone, refused with
 why, or changed since it was read. A modify of a prompt moves it to the
@@ -300,6 +321,23 @@ and delivery conversation, with the refusal reason when known and still
 off. An absent trigger is reported as gone. An unreadable or changed
 trigger leaves activation unconfirmed. A cron that is not five valid fields
 creates nothing. A create without a cron drafts a code workflow as before.
+
+### The day summary uses the full set of matching schedules and names unread sources
+
+The general list's page cannot decide whether there is work scheduled on a
+day. A due row from any readable source is included in the total even if
+it was outside that page. If there is no due row and a source was unread,
+the summary can only report on the sources it read.
+
+```quint
+type DaySummary = DueRows | NoDueRows | SomeSourcesUnread
+pure def daySummary(due: int, allSourcesRead: bool): DaySummary =
+  if (due > 0) DueRows else if (allSourcesRead) NoDueRows else SomeSourcesUnread
+pure def lawNoDueRowsRequiresAllSources(due: int, allSourcesRead: bool): bool =
+  daySummary(due, allSourcesRead) == NoDueRows implies allSourcesRead
+pure def lawAnyDueRowCounts(due: int, allSourcesRead: bool): bool =
+  (due > 0) implies daySummary(due, allSourcesRead) == DueRows
+```
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
