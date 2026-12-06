@@ -1,0 +1,263 @@
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, it } from "@effect/vitest"
+import {
+  CompositeEntityRecognizer,
+  type EntitySpan,
+  GazetteerEntityRecognizer,
+  type IAgentRuntime,
+  ModelType,
+  PII_ENTITY_RECOGNIZER_SERVICE,
+  type PiiEntityRecognizer,
+  type PiiEntityRecognizerService,
+  type Plugin,
+  privacyPlugin,
+  RegexEntityRecognizer,
+  Service,
+  withOwnerReplyScope,
+} from "../src/index.vibe"
+import { host, kernel } from "./support/kernel.vibe"
+
+function captureTextModelPlugin(name: string, seenPrompts: string[]): Plugin {
+  return {
+    name,
+    description: `Capture TEXT_LARGE prompts for ${name}`,
+    models: {
+      [ModelType.TEXT_LARGE]: async (_runtime, params) => {
+        const prompt = typeof (params as { prompt?: unknown })?.prompt === "string"
+          ? (params as { prompt: string }).prompt
+          : JSON.stringify(params)
+        seenPrompts.push(prompt)
+        return `ACK: ${prompt}`
+      },
+    },
+  }
+}
+
+function nerServicePlugin(name: string, recognizer: PiiEntityRecognizer): Plugin {
+  class StaticNerService extends Service implements PiiEntityRecognizerService {
+    static serviceType = PII_ENTITY_RECOGNIZER_SERVICE
+    capabilityDescription = `Test NER recognizer (${name})`
+    static async start(runtime: IAgentRuntime): Promise<StaticNerService> {
+      return new StaticNerService(runtime)
+    }
+    getRecognizer(): PiiEntityRecognizer {
+      return recognizer
+    }
+    async stop(): Promise<void> {}
+  }
+
+  return {
+    name,
+    description: `Host ${PII_ENTITY_RECOGNIZER_SERVICE} for ${name}`,
+    services: [StaticNerService],
+  }
+}
+
+it.live(
+  'AgentRuntime.useModel with privacyPlugin redacts comma-unit, ordinal/directional, multi-word, and accented street addresses without false-positiving on coordinates or prose (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")',
+  () =>
+    effect {
+      const seenPrompts: string[] = []
+      const runtime = try kernel({
+        plugins: [
+          privacyPlugin({ secretSwap: true, piiSwap: true }),
+          captureTextModelPlugin("er-address-provider", seenPrompts),
+        ],
+      })
+
+      const originalPrompt = [
+        "Deliver to 742 Evergreen Terrace, Apt 4-B, Springfield, IL 62704;",
+        "then stop at 350 5th Ave, New York, NY 10118 and 233 S. Wacker Dr, Floor 12, Chicago, IL 60606;",
+        "finally check 742 Cañon Dr, Beverly Hills, CA 90210, 500 Camino del Rio Rd, San Diego, CA 92108, and 100 Martin Luther King Jr. Blvd, Suite 200B, Atlanta, GA 30303.",
+        "Keep 2 ways and 5 Things the Way open near [MAPSCARD]{\"lat\":37.7749295,\"lng\":-122.4194093}[/MAPSCARD] at 100 percent.",
+      ].join(" ")
+
+      const restoredReply = try host(() =>
+        withOwnerReplyScope("er-address-room", (restore) =>
+          runtime
+            .useModel(ModelType.TEXT_LARGE, { prompt: originalPrompt }, "er-address-provider")
+            .then((reply) => restore(String(reply))),
+        ),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(seenPrompts.length, 1)
+        const providerPrompt = seenPrompts[0]!
+
+        for (const leakedFragment of [
+          "742 Evergreen Terrace",
+          "Apt 4-B",
+          "Springfield",
+          "62704",
+          "350 5th Ave",
+          "New York",
+          "10118",
+          "233 S. Wacker Dr",
+          "Floor 12",
+          "Chicago",
+          "60606",
+          "742 Cañon Dr",
+          "Beverly Hills",
+          "90210",
+          "500 Camino del Rio Rd",
+          "92108",
+          "Martin Luther King",
+          "Suite 200B",
+          "Atlanta",
+          "30303",
+        ]) {
+          assert.strictEqual(
+            providerPrompt.includes(leakedFragment),
+            false,
+            `provider prompt leaked address fragment ${JSON.stringify(leakedFragment)}: ${providerPrompt}`,
+          )
+        }
+
+        assert.strictEqual(providerPrompt.includes("Keep 2 ways and 5 Things the Way open"), true)
+        assert.strictEqual(providerPrompt.includes("37.7749295"), true)
+        assert.strictEqual(providerPrompt.includes("-122.4194093"), true)
+        assert.strictEqual(providerPrompt.includes("at 100 percent."), true)
+        assert.strictEqual(restoredReply, `ACK: ${originalPrompt}`)
+      })
+    },
+)
+
+it.live(
+  'AgentRuntime.useModel with GazetteerEntityRecognizer preserves offsets across Turkish dotted-I case-folding, retries overlapping repeats, and enforces Unicode script word boundaries (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")',
+  () =>
+    effect {
+      const gazetteer = new GazetteerEntityRecognizer([
+        { kind: "person", value: "Priya Raman" },
+        { kind: "person", value: "Lin Lin" },
+        { kind: "person", value: "Ren" },
+        { kind: "person", value: "محمد" },
+        { kind: "person", value: "أحمد" },
+        { kind: "person", value: "田中太郎" },
+      ])
+
+      const seenPrompts: string[] = []
+      const runtime = try kernel({
+        plugins: [
+          privacyPlugin({ secretSwap: false, piiSwap: true }),
+          nerServicePlugin("er-gazetteer-ner", gazetteer),
+          captureTextModelPlugin("er-gazetteer-provider", seenPrompts),
+        ],
+      })
+      try host(() => runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE))
+
+      const prompt =
+        "İstanbul desk (id_Lin Lin Lin): call Priya Raman and 担当の田中太郎さん about René, المحمدي, and أحمد."
+
+      const directSpans = try host(() => gazetteer.recognize(prompt))
+      const restoredReply = try host(() =>
+        withOwnerReplyScope("er-gazetteer-room", (restore) =>
+          runtime
+            .useModel(ModelType.TEXT_LARGE, { prompt }, "er-gazetteer-provider")
+            .then((reply) => restore(String(reply))),
+        ),
+      )
+
+      try Effect.try(() => {
+        for (const span of directSpans) {
+          assert.strictEqual(
+            prompt.slice(span.start, span.end),
+            span.value,
+            `span offset mismatch for ${JSON.stringify(span)}`,
+          )
+        }
+        assert.deepStrictEqual(
+          directSpans.map((s) => s.value),
+          ["Priya Raman", "Lin Lin", "أحمد", "田中太郎"],
+        )
+
+        const providerPrompt = seenPrompts[0]!
+        assert.strictEqual(providerPrompt.includes("Priya Raman"), false, `leaked Priya Raman: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("Lin Lin"), false, `leaked Lin Lin: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("أحمد"), false, `leaked أحمد: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("田中太郎"), false, `leaked 田中太郎: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("id_Lin "), true, `corrupted identifier prefix: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("İstanbul desk"), true)
+        assert.strictEqual(providerPrompt.includes("René"), true, `partially matched inside René: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("المحمدي"), true, `partially matched inside المحمدي: ${providerPrompt}`)
+        assert.strictEqual(providerPrompt.includes("担当の"), true)
+        assert.strictEqual(providerPrompt.includes("さん"), true)
+        assert.strictEqual(restoredReply, `ACK: ${prompt}`)
+      })
+    },
+)
+
+it.live(
+  'CompositeEntityRecognizer and AgentRuntime.useModel trim padded spans before blocklist checks, drop blank spans, keep spans with malformed offsets out of overlap resolution while still substituting their values, deduplicate exact trimmed unlocated duplicates, and preserve distinct-case unlocated variants so both cases are substituted (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")',
+  () =>
+    effect {
+      const noisyRecognizer: PiiEntityRecognizer = {
+        name: "noisy-llm-ner",
+        recognize(text: string): Promise<EntitySpan[]> {
+          const claraIdx = text.indexOf("Clara Oswald")
+          return Promise.resolve([
+            { kind: "B-PER", value: "  Eliza  ", start: 0, end: 9 },
+            { kind: "person", value: "  ExemptVIP  " },
+            { kind: "person", value: "   ", start: 0, end: 10 },
+            ...(claraIdx >= 0
+              ? [{ kind: "person", value: "Rory Williams", start: claraIdx + 8, end: claraIdx + 2 }]
+              : []),
+            { kind: "person", value: "Amy Pond", start: text.indexOf("Amy Pond") },
+            { kind: "street_address", value: "  742 Evergreen Terrace  " },
+            { kind: "person", value: "  CLARA OSWALD  " },
+            ...(claraIdx >= 0
+              ? [{ kind: "I-PER", value: "  Clara Oswald  ", start: Math.max(0, claraIdx - 1), end: claraIdx + "Clara Oswald".length + 1 }]
+              : []),
+          ])
+        },
+      }
+
+      const composite = new CompositeEntityRecognizer([new RegexEntityRecognizer(), noisyRecognizer], {
+        blocklist: ["Eliza", "ExemptVIP"],
+      })
+      const sample = "Ask Eliza and ExemptVIP to meet Clara Oswald (attn: CLARA OSWALD), Rory Williams and Amy Pond at 742 Evergreen Terrace."
+      const compositeSpans = try host(() => composite.recognize(sample))
+
+      const seenPrompts: string[] = []
+      const runtime = try kernel({
+        character: { name: "Eliza" },
+        settings: { ELIZA_PII_SWAP_EXEMPT_VALUES: "ExemptVIP" },
+        plugins: [
+          privacyPlugin({ secretSwap: false, piiSwap: true }),
+          nerServicePlugin("er-composite-ner", noisyRecognizer),
+          captureTextModelPlugin("er-composite-provider", seenPrompts),
+        ],
+      })
+      try host(() => runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE))
+
+      const restoredReply = try host(() =>
+        withOwnerReplyScope("er-composite-room", (restore) =>
+          runtime
+            .useModel(ModelType.TEXT_LARGE, { prompt: sample }, "er-composite-provider")
+            .then((reply) => restore(String(reply))),
+        ),
+      )
+
+      try Effect.try(() => {
+        assert.deepStrictEqual(
+          compositeSpans.map((s) => ({ kind: s.kind, value: s.value })),
+          [
+            { kind: "address", value: "742 Evergreen Terrace" },
+            { kind: "person", value: "Clara Oswald" },
+            { kind: "person", value: "Rory Williams" },
+            { kind: "person", value: "Amy Pond" },
+            { kind: "person", value: "CLARA OSWALD" },
+          ],
+        )
+
+        const providerPrompt = seenPrompts[0]!
+        assert.strictEqual(providerPrompt.includes("Eliza"), true, "blocklisted character name must remain unswapped")
+        assert.strictEqual(providerPrompt.includes("ExemptVIP"), true, "exempt value must remain unswapped")
+        assert.strictEqual(providerPrompt.includes("Clara Oswald"), false, "trimmed located NER span must be swapped")
+        assert.strictEqual(providerPrompt.includes("CLARA OSWALD"), false, "distinct-case unlocated NER span must also be swapped")
+        assert.strictEqual(providerPrompt.includes("Rory Williams"), false, "span with inverted offsets must still be swapped")
+        assert.strictEqual(providerPrompt.includes("Amy Pond"), false, "span with only a start offset must still be swapped")
+        assert.strictEqual(providerPrompt.includes("742 Evergreen Terrace"), false, "address must be swapped")
+        assert.strictEqual(restoredReply, `ACK: ${sample}`)
+      })
+    },
+)

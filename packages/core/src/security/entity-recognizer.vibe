@@ -36,7 +36,18 @@ export interface RegexEntityRecognizerOptions {
 }
 
 const STREET_ADDRESS =
-  /\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][A-Za-z.'-]+\s+){1,4}(?:Street|St|Avenue|Ave|Boulevard|Blvd|Road|Rd|Lane|Ln|Drive|Dr|Court|Ct|Way|Terrace|Ter|Place|Pl|Circle|Cir|Highway|Hwy|Parkway|Pkwy|Loop|Trail|Trl|Plaza|Square|Sq|Row|Alley|Crescent|Cres|Pike|Walk|Path)\b\.?(?:\s*(?:#|Apt\.?|Suite|Ste\.?|Unit)\s*\w+)?(?:,\s*[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*)?(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?/g
+  /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*|\d{1,4}(?:st|nd|rd|th|ST|ND|RD|TH))\s+(?:(?:(?:of|the|de|del|la|du|des|van|von)\s+)?(?:[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*|\d{1,4}(?:st|nd|rd|th|ST|ND|RD|TH))\s+){0,4}(?:(?:Street|Avenue|Boulevard|Road|Lane|Drive|Court|Way|Terrace|Place|Circle|Highway|Parkway|Loop|Trail|Plaza|Square|Row|Alley|Crescent|Pike|Walk|Path)\b|(?:St|Ave|Blvd|Rd|Ln|Dr|Ct|Ter|Pl|Cir|Hwy|Pkwy|Trl|Sq|Cres)\b\.?)(?:,?\s*(?:#\s*|(?:[Aa]pt|APT|[Ss]uite|SUITE|[Ss]te|STE|[Uu]nit|UNIT|[Ff]loor|FLOOR|[Ff]l|FL|[Bb]ldg|BLDG|[Rr]oom|ROOM|[Rr]m|RM)\b\.?\s+)[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*)?(?:,\s*[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*(?:\s+[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*){0,3})?(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?/gu
+
+const UNSPACED_SCRIPT_CHAR =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{Script=Bopomofo}\p{Script=Yi}\u30FC\u3005-\u3007]/u
+
+const SPACED_WORD_CHAR = /[\p{L}\p{M}\p{N}_]/u
+
+const COMBINING_MARK_CHAR = /\p{M}/u
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
 
 export class RegexEntityRecognizer implements PiiEntityRecognizer {
   readonly name = "regex"
@@ -64,10 +75,12 @@ export class RegexEntityRecognizer implements PiiEntityRecognizer {
       for (const { kind, pattern } of this.detectors) {
         pattern.lastIndex = 0
         for (const match of text.matchAll(pattern)) {
-          const value = match[0].trim()
+          const raw = match[0]
+          const leadingTrim = raw.length - raw.trimStart().length
+          const value = raw.trim()
           if (!value) continue
-          const start = match.index ?? 0
-          spans.push({ kind, value, start, end: start + match[0].length })
+          const start = (match.index ?? 0) + leadingTrim
+          spans.push({ kind, value, start, end: start + value.length })
         }
       }
       if (this.detectPhone) {
@@ -82,7 +95,7 @@ export class RegexEntityRecognizer implements PiiEntityRecognizer {
 
 export class GazetteerEntityRecognizer implements PiiEntityRecognizer {
   readonly name: string
-  private readonly terms: { kind: string; value: string; lower: string }[]
+  private readonly terms: { kind: string; value: string; pattern: RegExp }[]
   private readonly caseSensitive: boolean
 
   constructor(
@@ -91,12 +104,16 @@ export class GazetteerEntityRecognizer implements PiiEntityRecognizer {
   ) {
     this.name = options.name ?? "gazetteer"
     this.caseSensitive = options.caseSensitive ?? false
+    const flags = this.caseSensitive ? "gu" : "giu"
     this.terms = [...entries]
-      .map((e) => ({
-        kind: e.kind,
-        value: e.value,
-        lower: e.value.toLowerCase(),
-      }))
+      .map((e) => {
+        const trimmed = e.value.trim()
+        return {
+          kind: e.kind,
+          value: trimmed,
+          pattern: new RegExp(escapeRegExp(trimmed), flags),
+        }
+      })
       .filter((e) => e.value.length > 0)
       .sort((a, b) => b.value.length - a.value.length)
   }
@@ -104,36 +121,110 @@ export class GazetteerEntityRecognizer implements PiiEntityRecognizer {
   recognize(text: string): Promise<EntitySpan[]> {
     const spans: EntitySpan[] = []
     if (!text) return Promise.resolve(spans)
-    const haystack = this.caseSensitive ? text : text.toLowerCase()
     for (const term of this.terms) {
-      const needle = this.caseSensitive ? term.value : term.lower
-      let from = 0
+      term.pattern.lastIndex = 0
       for (;;) {
-        const idx = haystack.indexOf(needle, from)
-        if (idx === -1) break
-        if (isWordBoundary(text, idx, idx + term.value.length)) {
+        const match = term.pattern.exec(text)
+        if (!match) break
+        const idx = match.index
+        const matched = match[0]
+        const end = idx + matched.length
+        if (isWordBoundary(text, idx, end)) {
           spans.push({
             kind: term.kind,
-
-            value: text.slice(idx, idx + term.value.length),
+            value: matched,
             start: idx,
-            end: idx + term.value.length,
+            end,
             score: 1,
           })
+          term.pattern.lastIndex = end
+        } else {
+          const step = (text.codePointAt(idx) ?? 0) > 0xffff ? 2 : 1
+          term.pattern.lastIndex = idx + step
         }
-        from = idx + term.value.length
       }
     }
     return Promise.resolve(spans)
   }
 }
 
-function isWordChar(text: string, index: number): boolean {
-  return index >= 0 && index < text.length && /[A-Za-z0-9_]/.test(text[index])
+function codePointAtOffset(text: string, index: number): string | null {
+  if (index < 0 || index >= text.length) return null
+  const cp = text.codePointAt(index)
+  return cp === undefined ? null : String.fromCodePoint(cp)
+}
+
+function codePointBeforeOffset(text: string, index: number): string | null {
+  if (index <= 0 || index > text.length) return null
+  if (index >= 2) {
+    const hi = text.charCodeAt(index - 2)
+    const lo = text.charCodeAt(index - 1)
+    if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) {
+      return text.slice(index - 2, index)
+    }
+  }
+  return text.slice(index - 1, index)
+}
+
+function isSpacedWordChar(ch: string | null): boolean {
+  return ch !== null && SPACED_WORD_CHAR.test(ch) && !UNSPACED_SCRIPT_CHAR.test(ch)
 }
 
 function isWordBoundary(text: string, start: number, end: number): boolean {
-  return !isWordChar(text, start - 1) && !isWordChar(text, end)
+  const firstChar = codePointAtOffset(text, start)
+  const lastChar = codePointBeforeOffset(text, end)
+  const prevChar = codePointBeforeOffset(text, start)
+  const nextChar = codePointAtOffset(text, end)
+
+  if (nextChar !== null && COMBINING_MARK_CHAR.test(nextChar)) {
+    return false
+  }
+  const startOk =
+    (firstChar !== null && UNSPACED_SCRIPT_CHAR.test(firstChar))
+    || !isSpacedWordChar(prevChar)
+  const endOk =
+    (lastChar !== null && UNSPACED_SCRIPT_CHAR.test(lastChar))
+    || !isSpacedWordChar(nextChar)
+  return startOk && endOk
+}
+
+function normalizeCandidateSpan(span: EntitySpan, text: string): EntitySpan | null {
+  if (typeof span?.value !== "string") return null
+  const trimmed = span.value.trim()
+  if (trimmed.length === 0) return null
+  const kind = canonicalKind(span.kind)
+
+  if (
+    typeof span.start !== "number"
+    || typeof span.end !== "number"
+    || !Number.isFinite(span.start)
+    || !Number.isFinite(span.end)
+    || span.start < 0
+    || span.end <= span.start
+    || span.end > text.length
+  ) {
+    const { start: _start, end: _end, ...unlocated } = span
+    return { ...unlocated, kind, value: trimmed }
+  }
+
+  let start = span.start
+  let end = span.end
+  if (trimmed.length !== span.value.length) {
+    const windowSlice = text.slice(start, end)
+    const relIdx = windowSlice.indexOf(trimmed)
+    if (relIdx >= 0) {
+      start += relIdx
+      end = start + trimmed.length
+    } else {
+      const lead = span.value.length - span.value.trimStart().length
+      const trail = span.value.length - span.value.trimEnd().length
+      if (start + lead < end - trail) {
+        start += lead
+        end -= trail
+      }
+    }
+  }
+  return { ...span, kind, value: trimmed, start, end }
 }
 
 export class CompositeEntityRecognizer implements PiiEntityRecognizer {
@@ -147,7 +238,7 @@ export class CompositeEntityRecognizer implements PiiEntityRecognizer {
   ) {
     this.recognizers = recognizers
     this.blocklistLower = new Set(
-      [...(options.blocklist ?? [])].map((v) => v.trim().toLowerCase()),
+      [...(options.blocklist ?? [])].map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0),
     )
   }
 
@@ -169,7 +260,12 @@ effect function recognizeComposite(
     { concurrency: "unbounded" },
   )
   const candidates = batches
-    .flatMap((spans, order) => spans.map((span) => ({ span: { ...span, kind: canonicalKind(span.kind) }, order })))
+    .flatMap((spans, order) =>
+      spans
+        .map((raw) => normalizeCandidateSpan(raw, text))
+        .filter((span): span is EntitySpan => span !== null)
+        .map((span) => ({ span, order })),
+    )
     .filter(({ span }) => !blocklistLower.has(span.value.toLowerCase()))
 
   const located = candidates.filter(
