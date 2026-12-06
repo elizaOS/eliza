@@ -7842,6 +7842,13 @@ await win.close();
       "  export function readWhitespace() {}",
       "}",
     ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
+      'runtime["getSetting"]("FOO_API_KEY");',
+      "runtime.getSetting(`BAR_TOKEN`);",
+      'runtime[`getSetting`]("QUX_API_KEY");',
+      'runtime[getSetting]("BAZ_API_KEY");',
+      'core["defineAction"]({});',
+    ]), ["1 code/secret-settings", "2 code/secret-settings", "3 code/secret-settings", "5 code/kinds"]);
     const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "../gen/_machine.ts";']];
     assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
     assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
