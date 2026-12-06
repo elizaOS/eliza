@@ -7,6 +7,7 @@ import { emitSolidityModule } from "../../gen/solidity.ts";
 import type { Spec } from "../../parse.ts";
 import { checkWagmiAbiSync, parseForgeTestJson, parseHalmosOutput, solidityTarget } from "../solidity.ts";
 import {
+  HAS_FORGE,
   compileSpecMarkdown,
   createTempTracker,
   makeTestMemory,
@@ -364,7 +365,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(() => emitSolidityModule(badParam.ir)).toThrow(/transition add parameter delta.*std\/num\.md/);
   });
 
-  it("compiles emitted IVault.sol + ConformanceBase + implementing Vault contract with real forge build and forge test", async () => {
+  it.skipIf(!HAS_FORGE)("compiles emitted IVault.sol + ConformanceBase + implementing Vault contract with real forge build and forge test", async () => {
     const { specs, models } = await compileSpecMd("vault", VAULT_SPEC_MD);
     const root = makeTempDir("vs-sol-forge-");
     const contractsDir = path.join(root, "contracts");
@@ -428,7 +429,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(tests?.summary).toContain("passed");
   }, 120_000);
 
-  it("detects wagmi ABI drift and parses forge test + Halmos output", async () => {
+  it.skipIf(!HAS_FORGE)("detects wagmi ABI drift and parses forge test + Halmos output", async () => {
     const root = makeTempDir("vs-sol-wagmi-");
     const contractsDir = path.join(root, "contracts");
     const webDir = path.join(root, "apps", "web");
