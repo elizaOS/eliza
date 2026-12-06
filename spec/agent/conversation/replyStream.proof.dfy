@@ -651,7 +651,6 @@ lemma {:induction false} ReplyStreamAdmitShape(s: ReplyStream, verdict: agent__c
   reveal alwaysOnlyAStreamingTurnCarriesText();
   reveal isOpen();
   reveal isPreview();
- 
   assert s.phase == Open(Preview) && !s.inFlight;
   assert s.text == [] && s.shown == [] && !s.held && !s.shownHeld;
   assert s.ready.NotReady? && s.progress.NoProgress? && s.ack.Unacknowledged?;
@@ -709,7 +708,6 @@ lemma {:induction false} ReplyStreamAdmitState(s: ReplyStream, verdict: agent__c
   reveal isOpen();
   reveal isPreview();
   reveal settlementQueued();
- 
   reveal isFinishing();
   reveal isSent();
   if roleFor(verdict).Streams? {
@@ -1284,7 +1282,6 @@ lemma {:induction false} ReplyStreamFlushedTextShape(s: ReplyStream, base: Reply
   reveal canRestartText();
   reveal isPreview();
   reveal settlementQueued();
- 
   assert base.ack == s.ack;
   assert inv(base) && canRestartText(base);
 

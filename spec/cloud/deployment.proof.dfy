@@ -28,7 +28,7 @@ lemma lawServicesListEachEnabledCapabilityOnce_ensures(offered: seq<Capability>,
 
 lemma SweepRemainder(at: int, period: int)
   requires period > 0
-  ensures remainder_cloud__deployment(at, period) == (if at < 0 then -((-at) % period) else at % period)
+  ensures remainder_cloud__deployment(at, period) == (if at < 0 then -((if at < 0 then -at else at) % period) else (if at < 0 then -at else at) % period)
   ensures -period < remainder_cloud__deployment(at, period) < period
 {
   var magnitude := if at < 0 then -at else at;

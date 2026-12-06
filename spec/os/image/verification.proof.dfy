@@ -5,6 +5,8 @@ lemma ImageVerdictCharacterization(expectation: ImageExpectation, observation: I
 {
   var checks := requiredChecks(expectation);
   var outcomes := (var s_map := checks; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; checkOutcome(expectation, observation, c)));
+  assert CheckOutcome.Fail == CheckOutcome.Fail;
+  assert CheckOutcome.Unknown == CheckOutcome.Unknown;
   assert (exists c :: c in checks && checkOutcome(expectation, observation, c).Fail?) <==> (CheckOutcome.Fail in outcomes) by {
     if exists c :: c in checks && checkOutcome(expectation, observation, c).Fail? {
       var c :| c in checks && checkOutcome(expectation, observation, c).Fail?;

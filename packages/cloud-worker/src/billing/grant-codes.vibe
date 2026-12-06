@@ -40,43 +40,7 @@ interface SelectedGrant {
 error InvalidGrantCodeRequest { problem: string }
 error GrantRevocationMoved {}
 
-const codes = outputRows("grant_codes", Codes)
-export const grantCodeRows = codes
-
-export effect function stepGrantCode(tx: Tx, key: string, event: Codes.Event, now: number) {
-  if (event.type === "redeem") {
-    const loaded = try loadRow(tx, codes, key)
-    const decided = try Codes.apply(loaded.state, event)
-    const answer = decided.state.last
-    if (answer.tag === "Answered" && !answer.replayed && loaded.found) {
-      const stepped = (try stepRow(tx, codes, key, event, columnsAt(now))).out
-      const issued = Codes.grantOf(stepped.state, event.organizationId)
-      const planKey = wirePlanKey(stepped.state.planKey)
-      for (const emitted of stepped.out) {
-        if (emitted.tag === "OpenGrantMonths") {
-          try tx.query(
-            "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at, code_key, idempotency_key) VALUES ($1, $2, $3, $4, $5, $6, $5, $7, $8)",
-            [emitted.grantId, event.organizationId, stepped.state.family, planKey, issued.startsAt, issued.ends.tag === "EndsAt" ? issued.ends.endsAtMs : null, key, event.idempotencyKey]
-          )
-        }
-      }
-      return stepped
-    }
-    return decided
-  }
-  const stepped = (try stepRow(tx, codes, key, event, columnsAt(now))).out
-  if (event.type === "revokeGrant") {
-    for (const emitted of stepped.out) {
-      if (emitted.tag === "RetireGrantMonths") {
-        try tx.query(
-          "UPDATE grants SET revoked = true, revoked_at = $1 WHERE id = $2 AND organization_id = $3 AND code_key = $4 AND NOT revoked",
-          [event.now, emitted.grantId, event.organizationId, key]
-        )
-      }
-    }
-  }
-  return stepped
-}
+export const codes = outputRows("grant_codes", Codes)
 const RedeemBody = Schema.Struct({
   code: Schema.String,
   idempotencyKey: Schema.optionalKey(Schema.String),
@@ -119,7 +83,7 @@ function columnsAt(now: number) {
   })
 }
 
-effect function codeKey(canonical: string) {
+export effect function codeKey(canonical: string) {
   return try keyedDigest(`subscription-grant:${canonical}`)
 }
 
@@ -276,7 +240,7 @@ effect function lockOrganization(tx: Tx, organizationId: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
 }
 
-effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
+export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
   const { userId, organizationId } = caller
   try lockOrganization(tx, organizationId)
   const account = (try tx.query("SELECT status, email FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [userId, organizationId]))[0]

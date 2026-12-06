@@ -447,7 +447,7 @@ export function replayPackageVerifier(orgJson: () => Promise<string>): Promise<r
   });
 }
 
-export interface DownloadObservation {
+export interface Observation {
   readonly case: string;
   readonly operation: string;
   readonly partialBytes: number;
@@ -463,41 +463,57 @@ export interface DownloadTrace {
   readonly expectedBytes: number;
   readonly expectedSha256: string;
   readonly prefixSha256: string;
-  readonly observations: readonly DownloadObservation[];
+  readonly observations: readonly Observation[];
 }
 
-const DOWNLOAD_REPLAY_SOURCES = [
-  "test/fixtures/system-updater/android/os/Build.java",
-  "test/fixtures/system-updater/android/os/SystemClock.java",
-  ATOMIC_FILE,
-  production("JournalStore"),
-  production("UpdateJournal"),
-  production("OwnerResolution"),
-  OWNER_STORE,
-  production("UpdateCache"),
-  production("UpdateChannel"),
-  fixture("ai/eliza/systemupdater/DownloadReplay"),
-  fixture("ai/eliza/systemupdater/CacheRetentionReplay"),
-  fixture("ai/eliza/systemupdater/OwnerResolutionReplay"),
-] as const;
+interface CacheRetentionTrace {
+  readonly schema: string;
+  readonly passed: readonly string[];
+  readonly failures: readonly string[];
+}
 
-export async function replaySystemUpdateDownloads(testDirectory: string, orgJson: () => Promise<string>): Promise<DownloadTrace> {
-  const packageDirectory = path.resolve(testDirectory, "..");
+const CHANNEL_REPLAY_SOURCES = [
+  fixture("android/os/Build"),
+  fixture("android/os/SystemClock"),
+  ATOMIC_FILE,
+  ...["JournalStore", "UpdateJournal", "OwnerResolution", "UpdateCache", "UpdateChannel"].map(production),
+  OWNER_STORE,
+  ...["DownloadReplay", "CacheRetentionReplay", "OwnerResolutionReplay"].map((name) => fixture(`ai/eliza/systemupdater/${name}`)),
+];
+
+async function runChannelReplay<A>(orgJson: () => Promise<string>, mainClass: string, prefix: string, dataDir: string, extra: readonly string[] = []): Promise<A> {
   const jar = await orgJson();
-  const work = mkdtempSync(path.join(realpathSync(tmpdir()), "system-update-download-"));
+  const work = mkdtempSync(path.join(realpathSync(tmpdir()), prefix));
   try {
     const classes = path.join(work, "classes");
     execFileSync(tool("javac"), ["--release", "21", "-encoding", "UTF-8", "-nowarn", "-d", classes, "-classpath", jar,
-      ...DOWNLOAD_REPLAY_SOURCES.map((source) => path.join(packageDirectory, source))], { stdio: ["ignore", "ignore", "pipe"] });
+      ...CHANNEL_REPLAY_SOURCES.map((source) => path.join(PACKAGE, source))], { stdio: ["ignore", "ignore", "pipe"] });
     const keyStore = path.join(work, "tls.p12");
     execFileSync(tool("keytool"), ["-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-storetype", "PKCS12", "-keystore", keyStore,
       "-storepass", "fixture-pass", "-keypass", "fixture-pass", "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1",
       "-validity", "2", "-noprompt"], { stdio: ["ignore", "ignore", "pipe"] });
     const trace = path.join(work, "trace.json");
-    execFileSync(tool("java"), ["-cp", [classes, jar].join(path.delimiter), "ai.eliza.systemupdater.DownloadReplay",
-      path.join(work, "downloads"), keyStore, trace], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 });
-    return JSON.parse(readFileSync(trace, "utf8")) as DownloadTrace;
+    execFileSync(tool("java"), ["-cp", [classes, jar].join(path.delimiter), mainClass,
+      path.join(work, dataDir), keyStore, trace, ...extra], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 });
+    return JSON.parse(readFileSync(trace, "utf8")) as A;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+export function replayDownloads(orgJson: () => Promise<string>): Promise<DownloadTrace> {
+  return runChannelReplay<DownloadTrace>(orgJson, "ai.eliza.systemupdater.DownloadReplay", "system-update-download-", "downloads");
+}
+
+export function replayCacheRetention(orgJson: () => Promise<string>): Promise<CacheRetentionTrace> {
+  return runChannelReplay<CacheRetentionTrace>(orgJson, "ai.eliza.systemupdater.CacheRetentionReplay", "system-update-cache-", "cache");
+}
+
+export function ownerFixture() {
+  const fixture = path.join(PACKAGE, "test/fixtures/system-updater/owner-resolution-finish.txt");
+  return { fixture, bytes: readFileSync(fixture) };
+}
+
+export function replayOwnerResolution(orgJson: () => Promise<string>, fixture: string) {
+  return runChannelReplay<unknown>(orgJson, "ai.eliza.systemupdater.OwnerResolutionReplay", "system-update-owner-", "owner", [fixture]);
 }
