@@ -51,13 +51,15 @@ export interface MailReadStateGuard {
 export effect function mailReadStateGuard(): MailReadStateGuard!! {
   const kept = try Ref.make(initial)
   const view = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const generation = try Ref.make(0)
 
   effect function step(event: Event): (ReadStateView | undefined)!! {
     if (!enabled(try view.get(), event)) return undefined
     return try orDie(view.send(event))
   }
 
-  effect function settle(key: string, settlement: ChangeSettle): void!! {
+  effect function settle(key: string, settlement: ChangeSettle, capturedGeneration: number): void!! {
+    if ((try Ref.get(generation)) !== capturedGeneration) return
     try step({ type: "settleChange", key, settlement })
   }
 
@@ -71,14 +73,16 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
       if (decision === "ChangeBusy") return { status: "busy" } satisfies MailReadStateOutcome
       if (decision === "ChangeSkipped") return { status: "skipped" } satisfies MailReadStateOutcome
       if (decision === "ChangeNeedsFreshList") return { status: "needs-fresh-list" } satisfies MailReadStateOutcome
+      const capturedGeneration = try Ref.get(generation)
       try step({ type: "beginChange", key, explicit })
-      const attempt = onInterrupt(setGmailReadState(client, grantId, input), () => settle(key, "ChangeFailed"))
+      const attempt = onInterrupt(setGmailReadState(client, grantId, input), () => settle(key, "ChangeFailed", capturedGeneration))
       const outcome: MailReadStateOutcome = Effect.map(attempt, (changed): MailReadStateOutcome =>
         changed === null ? { status: "unconfirmed" } : { status: "changed", ...changed }) catch (error) => ({ status: "failed", error })
-      try settle(key, outcome.status === "changed" ? "ChangeConfirmed" : outcome.status === "unconfirmed" ? "ChangeUnconfirmed" : "ChangeFailed")
+      try settle(key, outcome.status === "changed" ? "ChangeConfirmed" : outcome.status === "unconfirmed" ? "ChangeUnconfirmed" : "ChangeFailed", capturedGeneration)
       return outcome
     },
     effect clear() {
+      try Ref.update(generation, (n) => n + 1)
       try step({ type: "forgetKeys" })
     },
     effect listReadAfresh() {

@@ -12,7 +12,7 @@ import {
 import { describeMaps, mapsProvider, providerKindOf, specModeOf, type MapsContext, type MapsProvider, type MapsReply, type MapsTile, type LostReplyRefusal, type ProviderRefusal } from "../providers/maps.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
 import { newId } from "../shared/sealing.vibe"
-import { MapsFundingRequired, markDispatchedIn, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settleIn, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { MapsFundingRequired, markDispatchedIn, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settleIn, settlementOf as meteredSettlementOf, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { countRateLimits } from "./inference-admission.vibe"
 import { dispatchCachedTile, reclaimFundingForMaps, type CachedInference } from "./inference-metering.vibe"
 import { admitAllIn, minute, perWindow } from "../shared/rate-limit.vibe"
@@ -89,15 +89,7 @@ function outcomeOf(reply: MapsReply<Answer>): MapsOutcome {
 }
 
 function meteringOf(settlement: MapsSettlement): Settlement {
-  switch (settlement.tag) {
-    case "ChargeObserved": return { kind: "known", actual: settlement.actual }
-    case "ChargeQuote": return { kind: "unknown" }
-    case "ReleaseUncharged": return { kind: "release" }
-    default: {
-      const _exhaustive: never = settlement
-      return _exhaustive
-    }
-  }
+  return meteredSettlementOf(settlement)
 }
 
 function statusOf(outcome: MapsOutcome): string {

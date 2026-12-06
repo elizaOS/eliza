@@ -30,15 +30,14 @@ type Origin = Unset | MyLocation | Coordinates | SomePlace
 type Guidance = Stopped | Going | Arrived
 type Service = Unstarted | Starting | Running
 type Fix = Along | Passed | Beyond | Strayed | There | Unusable
-type Travel = Drive | Transit | Walk | Bicycle
 type Trip = {
-  origin: Origin, travel: Travel, plan: R::Read, route: int, turns: int,
+  origin: Origin, travel: G::Travel, plan: R::Read, route: int, turns: int,
   guidance: Guidance, journey: int, turn: int, rerouting: bool,
   service: Service, away: bool, speaking: int, cleared: int,
 }
 
 pure val initial: Trip = {
-  origin: Unset, travel: Drive, plan: R::unread, route: 0, turns: 0,
+  origin: Unset, travel: G::Drive, plan: R::unread, route: 0, turns: 0,
   guidance: Stopped, journey: 0, turn: 0, rerouting: false,
   service: Unstarted, away: false, speaking: -1, cleared: 0,
 }
@@ -135,7 +134,7 @@ type Offer = { drive: bool, transit: bool, walk: bool, bicycle: bool }
 
 pure val noOffer: Offer = { drive: false, transit: false, walk: false, bicycle: false }
 
-pure def offers(o: Offer, travel: Travel): bool =
+pure def offers(o: Offer, travel: G::Travel): bool =
   match travel {
     | Drive => o.drive
     | Transit => o.transit
@@ -143,11 +142,11 @@ pure def offers(o: Offer, travel: Travel): bool =
     | Bicycle => o.bicycle
   }
 
-pure def canChooseTravel(t: Trip, travel: Travel): bool = t.guidance == Stopped and travel != t.travel
+pure def canChooseTravel(t: Trip, travel: G::Travel): bool = t.guidance == Stopped and travel != t.travel
 
-pure def chooseTravel(t: Trip, travel: Travel): Trip = { ...t, travel: travel }
+pure def chooseTravel(t: Trip, travel: G::Travel): Trip = { ...t, travel: travel }
 
-pure def lawNoOfferRoutesNothing(travel: Travel): bool = not(offers(noOffer, travel))
+pure def lawNoOfferRoutesNothing(travel: G::Travel): bool = not(offers(noOffer, travel))
 ```
 
 ### A route can be kept through a failed request

@@ -1,0 +1,324 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import {
+  assertPublicHttpsEndpoint,
+  ElizaError,
+  ModelType,
+  type IAgentRuntime,
+  type Media,
+} from "@elizaos/core"
+import {
+  contentTypeForMime,
+  describeImageCached,
+  fetchRemoteMedia,
+  resolveOutboundAttachmentBytes,
+} from "@elizaos/core-node"
+import type { Attachment, AttachmentPayload } from "discord.js"
+import { discordOutboundPayloadValid } from "../gen/discord.effect.vibe"
+import {
+  defaultDiscordStateDir,
+  fileExistsSyncSafe,
+  safeResolveChildPath,
+  sha256Hex,
+  writeBinaryFileAtomicSyncSafe,
+} from "./native.vibe"
+import {
+  asRecord,
+  isValidSnowflake,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+} from "./types.vibe"
+
+export const DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES = 64
+export const DISCORD_ATTACHMENT_CACHE_TTL_MS = 2 * 60 * 1000
+
+const ALLOWED_AVATAR_HOSTS: ReadonlySet<string> = new Set([
+  "cdn.discordapp.com",
+  "media.discordapp.net",
+])
+
+export function isDiscordAvatarUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === "https:" && ALLOWED_AVATAR_HOSTS.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+export function getDiscordAvatarCacheDir(baseDir = defaultDiscordStateDir()): string {
+  return `${baseDir}/avatars`
+}
+
+export function buildDiscordAvatarCacheFileName(userId: string, url: string): string {
+  const safeUser = isValidSnowflake(userId) ? userId : sha256Hex(userId).slice(0, 16)
+  const extMatch = url.split("?", 1)[0]?.match(/\.(png|jpg|jpeg|webp|gif)$/i)
+  const ext = extMatch ? extMatch[1].toLowerCase() : "png"
+  const hash = sha256Hex(url).slice(0, 12)
+  return `${safeUser}-${hash}.${ext}`
+}
+
+export function getDiscordAvatarCachePath(
+  userId: string,
+  url: string,
+  baseDir = defaultDiscordStateDir(),
+): string | undefined {
+  const fileName = buildDiscordAvatarCacheFileName(userId, url)
+  return safeResolveChildPath(getDiscordAvatarCacheDir(baseDir), fileName)
+}
+
+export async function cacheDiscordAvatarUrl(
+  userId: string,
+  url: string,
+  baseDir = defaultDiscordStateDir(),
+): Promise<string | null> {
+  if (!isDiscordAvatarUrl(url)) return null
+  const targetPath = getDiscordAvatarCachePath(userId, url, baseDir)
+  if (!targetPath) return null
+  if (fileExistsSyncSafe(targetPath)) return targetPath
+  try {
+    const fetched = await fetchRemoteMedia({ url, maxBytes: 2 * 1024 * 1024 })
+    const saved = writeBinaryFileAtomicSyncSafe(targetPath, fetched.buffer)
+    return saved ? targetPath : null
+  } catch {
+    return null
+  }
+}
+
+export function isSafeRemoteAttachmentUrl(url: string): boolean {
+  try {
+    assertPublicHttpsEndpoint(url, "Discord attachment")
+    return true
+  } catch {
+    return false
+  }
+}
+
+function normalizeMime(contentType?: string | null): string {
+  return (contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+}
+
+interface CachedAttachmentEntry {
+  readonly media: Media
+  readonly cachedAt: number
+}
+
+export class AttachmentManager {
+  private readonly attachmentCache = new Map<string, CachedAttachmentEntry>()
+
+  constructor(private readonly runtime: IAgentRuntime) {}
+
+  private sweepCache(now = Date.now()): void {
+    for (const [id, entry] of this.attachmentCache) {
+      if (now - entry.cachedAt > DISCORD_ATTACHMENT_CACHE_TTL_MS) {
+        this.attachmentCache.delete(id)
+      }
+    }
+  }
+
+  private readCached(id: string): Media | undefined {
+    this.sweepCache()
+    return this.attachmentCache.get(id)?.media
+  }
+
+  private storeCached(id: string, media: Media): void {
+    this.sweepCache()
+    this.attachmentCache.set(id, { media, cachedAt: Date.now() })
+    while (this.attachmentCache.size > DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES) {
+      const oldest = this.attachmentCache.keys().next().value
+      if (oldest === undefined) break
+      this.attachmentCache.delete(oldest)
+    }
+  }
+
+  async processAttachments(attachments: ReadonlyMap<string, Attachment> | readonly Attachment[]): Promise<Media[]> {
+    const list = Array.isArray(attachments) ? attachments : Array.from(attachments.values())
+    const results: Media[] = []
+    for (const attachment of list.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
+      const processed = await this.processAttachment(attachment)
+      if (processed) results.push(processed)
+    }
+    return results
+  }
+
+  async processAttachment(attachment: Attachment): Promise<Media | null> {
+    const cached = this.readCached(attachment.id)
+    if (cached) return cached
+
+    if (!isSafeRemoteAttachmentUrl(attachment.url)) {
+      return null
+    }
+    if (typeof attachment.size === "number" && attachment.size > MAX_ATTACHMENT_BYTES) {
+      return null
+    }
+
+    const mime = normalizeMime(attachment.contentType)
+    let media: Media
+    if (mime.startsWith("image/")) {
+      media = await this.processImageAttachment(attachment, mime)
+    } else if (mime.startsWith("audio/")) {
+      media = await this.processAudioAttachment(attachment, mime)
+    } else if (mime.startsWith("text/") || mime === "application/json") {
+      media = await this.processPlaintextAttachment(attachment, mime)
+    } else {
+      media = {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "attachment",
+        source: "discord",
+        description: `Attachment (${mime || "binary"}, ${attachment.size ?? 0} bytes)`,
+        contentType: contentTypeForMime(mime),
+        ...(mime ? { mimeType: mime } : {}),
+      }
+    }
+
+    this.storeCached(attachment.id, media)
+    return media
+  }
+
+  private async processImageAttachment(attachment: Attachment, mime: string): Promise<Media> {
+    try {
+      const described = await describeImageCached(
+        this.runtime,
+        attachment.url,
+        "Describe this Discord image attachment concisely.",
+      )
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: described?.title || attachment.name || "image",
+        source: "discord",
+        description: described?.description || `Image attachment (${mime})`,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    } catch {
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "image",
+        source: "discord",
+        description: `Image attachment (${mime})`,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    }
+  }
+
+  private async processAudioAttachment(attachment: Attachment, mime: string): Promise<Media> {
+    try {
+      const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: MAX_ATTACHMENT_BYTES })
+      const transcribed = await this.runtime.useModel(ModelType.TRANSCRIPTION, fetched.buffer).catch(() => "")
+      const text = typeof transcribed === "string" ? transcribed.trim() : ""
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "audio",
+        source: "discord",
+        description: text ? `Audio transcript: ${text}` : `Audio attachment (${mime})`,
+        text: text || undefined,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    } catch {
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "audio",
+        source: "discord",
+        description: `Audio attachment (${mime})`,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    }
+  }
+
+  private async processPlaintextAttachment(attachment: Attachment, mime: string): Promise<Media> {
+    try {
+      const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: 256 * 1024 })
+      const preview = new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer).slice(0, 4000)
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "document",
+        source: "discord",
+        description: `Text attachment (${mime})`,
+        text: preview,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    } catch {
+      return {
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name ?? "document",
+        source: "discord",
+        description: `Text attachment (${mime})`,
+        contentType: contentTypeForMime(mime),
+        mimeType: mime,
+      }
+    }
+  }
+}
+
+export async function prepareDiscordOutboundAttachments(
+  attachments: readonly Media[],
+  hasText: boolean,
+  maxBytes = MAX_ATTACHMENT_BYTES,
+): Promise<AttachmentPayload[]> {
+  if (!discordOutboundPayloadValid(hasText, attachments.length, attachments.length > 0 ? maxBytes : 0)) {
+    throw new ElizaError("Discord outbound payload violates text or attachment limits", {
+      code: "DISCORD_INVALID_OUTBOUND_PAYLOAD",
+      context: { hasText, count: attachments.length, maxBytes },
+    })
+  }
+  const payloads: AttachmentPayload[] = []
+  for (const attachment of attachments) {
+    const resolved = await resolveOutboundAttachmentBytes(attachment.url, { maxBytes })
+    payloads.push({
+      attachment: resolved.buffer,
+      name: resolved.fileName ?? attachment.title ?? "attachment",
+    })
+  }
+  return payloads
+}
+
+export function isCanonicalDiscordSource(source?: string | null): boolean {
+  const norm = (source ?? "").trim().toLowerCase()
+  return norm === "discord" || norm === "discord-local"
+}
+
+export function resolveDiscordMessageAuthorProfile(author: {
+  readonly id: string
+  readonly username: string
+  readonly displayName?: string | null
+  readonly avatarURL?: () => string | null
+}): {
+  readonly userId: string
+  readonly username: string
+  readonly displayName: string
+  readonly avatarUrl?: string
+} {
+  const avatarUrl = author.avatarURL?.() ?? undefined
+  return {
+    userId: author.id,
+    username: author.username,
+    displayName: author.displayName?.trim() || author.username,
+    ...(avatarUrl && isDiscordAvatarUrl(avatarUrl) ? { avatarUrl } : {}),
+  }
+}
+
+export function resolveDiscordRoomProfile(channel: unknown): {
+  readonly channelId: string
+  readonly name: string
+  readonly topic?: string
+} | null {
+  const rec = asRecord(channel)
+  if (!rec || typeof rec.id !== "string") return null
+  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.id
+  const topic = typeof rec.topic === "string" && rec.topic.trim() ? rec.topic.trim() : undefined
+  return {
+    channelId: rec.id,
+    name,
+    ...(topic ? { topic } : {}),
+  }
+}

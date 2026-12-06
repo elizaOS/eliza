@@ -1,0 +1,1172 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+import {
+  ChannelType,
+  createUniqueUuid,
+  ElizaError,
+  getConnectorAdminWhitelist,
+  isInAllowlist,
+  logger,
+  requireConfirmedSendHandlerDelivery,
+  Service,
+  type Content,
+  type IAgentRuntime,
+  type Media,
+  type Memory,
+  type SendHandlerOutcome,
+  type TargetInfo,
+  type UUID,
+} from "@elizaos/core"
+import { contentTypeForMime } from "@elizaos/core-node"
+import {
+  ChannelType as DiscordJsChannelType,
+  Client,
+  Events,
+  GatewayIntentBits,
+  Partials,
+  type AttachmentPayload,
+  type Guild,
+  type Interaction,
+  type Message,
+  type SendableChannels,
+} from "discord.js"
+import { fileReceipt } from "../gen/_machine.ts"
+import {
+  discordStalenessDecision,
+  enabled as sessionEnabled,
+  initial as initialSession,
+  machineOver,
+  Schemas,
+  step as sessionStep,
+  type DiscordCaller,
+  type DiscordEffect,
+  type DiscordPolicy,
+  type DiscordSession,
+  type Event as SessionEvent,
+  type Machine as DiscordMachine,
+  type SecretDiscordToken,
+} from "../gen/discord.effect.vibe"
+import { login } from "./login.egress.vibe"
+import * as From from "./senders.auth.vibe"
+import {
+  checkDiscordDmAccess,
+  DmChannelRegistry,
+  isAliasedDiscordEntityId,
+  resolveDiscordRuntimeEntityId,
+} from "./access.vibe"
+import {
+  DEFAULT_ACCOUNT_ID,
+  DiscordAccountClientPool,
+  getDiscordSettings,
+  isDiscordAccountDisabledByPolicy,
+  listEnabledDiscordAccounts,
+  normalizeAccountId,
+  persistDiscordAccountDisabled,
+  readDiscordAccountPolicy,
+  resolveDefaultDiscordAccountId,
+  resolveDiscordAccount,
+  type DiscordAccountClientState,
+} from "./accounts.vibe"
+import {
+  AttachmentManager,
+  isSafeRemoteAttachmentUrl,
+  prepareDiscordOutboundAttachments,
+} from "./attachments.vibe"
+import {
+  getRegisteredCommands,
+  handleSlashCommand,
+  slashRoleAllowed,
+  type SlashCommandRole,
+} from "./commands.vibe"
+import { DiscordGroupCoordinator } from "./coordination.vibe"
+import {
+  executeGuildManagement,
+  requiredDiscordPermissionForOperation,
+  resolveDiscordManageServerDestination,
+  resolveGuildManagementGates,
+  type GuildManagementExecutionInput,
+  type GuildManagementExecutionResult,
+  type GuildManagementOperation,
+  type ManageableGuildBackend,
+} from "./guild-management.vibe"
+import {
+  chunkDiscordText,
+  createChannelDebouncer,
+  createTurnDrainRegistry,
+  DiscordTurnStateTracker,
+  formatDiscordReactionEmoji,
+  normalizeDiscordMessageText,
+  recordDiscordChannelMessageSeen,
+  type ChannelDebouncer,
+  type DiscordDrainResult,
+  type DiscordTurnDrainRegistry,
+} from "./messaging.vibe"
+import { nextDiscordNonce } from "./native.vibe"
+import {
+  asRecord,
+  DISCORD_SERVICE_NAME,
+  isValidSnowflake,
+  lookupRuntimeServices,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_MESSAGE_LENGTH,
+  type DiscordDmPolicy,
+  type DiscordSettings,
+} from "./types.vibe"
+import { VoiceManager } from "./voice.vibe"
+
+export interface DiscordConnection {
+  readonly accountId: string
+  readonly token: Redacted.Redacted<SecretDiscordToken>
+  readonly channelIds: ReadonlySet<string>
+  readonly guildIds: ReadonlySet<string>
+  readonly directSenderIds: ReadonlySet<string>
+  readonly dmMode: DiscordPolicy["dmMode"]
+  readonly groupMode: DiscordPolicy["groupMode"]
+  readonly requireMention: boolean
+  readonly replyMode: "DiscordTagStale" | "DiscordSkipStale" | "DiscordIgnoreStale"
+  readonly replyThreshold: number
+  readonly allowAutoThreads: boolean
+}
+
+export error DiscordRequestFailed { stage: string }
+
+export effect function postDiscordPart(
+  channel: SendableChannels,
+  part: string,
+  files: readonly AttachmentPayload[],
+  replyToMessageId?: string,
+) {
+  const nonce = try Effect.try({
+    try: () => nextDiscordNonce(),
+    catch: () => new DiscordRequestFailed({ stage: "nonce" }),
+  })
+  const post: () => Promise<{ id: string }> = () => channel.send({
+    ...(part === "" ? {} : { content: part }),
+    ...(files.length > 0 ? { files: [...files] } : {}),
+    ...(replyToMessageId ? { reply: { messageReference: replyToMessageId, failIfNotExists: false } } : {}),
+    allowedMentions: { parse: [] },
+    nonce,
+    enforceNonce: true,
+  })
+  const answer = tryPromise(post) catch () => undefined
+  return answer === undefined || answer.id === "" ? undefined : answer.id
+}
+
+function dmModeToPolicy(mode: DiscordPolicy["dmMode"]): DiscordDmPolicy {
+  switch (mode) {
+    case "DiscordDmOpen":
+      return "open"
+    case "DiscordDmDisabled":
+      return "disabled"
+    case "DiscordDmAllowlist":
+      return "allowlist"
+    case "DiscordDmPairing":
+      return "pairing"
+  }
+}
+
+export effect function createDiscordAdmissionMachine() {
+  const state = try Ref.make(initialSession)
+  return try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+}
+
+export effect function dispatchDiscordInteraction(
+  runtime: IAgentRuntime,
+  config: DiscordConnection,
+  admission: DiscordMachine.Shape,
+  epoch: number,
+  interaction: Interaction,
+) {
+  const chat = Effect.try(() => (interaction.isChatInputCommand() ? interaction : null)) catch () => null
+  if (!chat) return
+  const isDirect = chat.guildId === null
+  const dmAccess = isDirect
+    ? tryPromise(() => checkDiscordDmAccess(runtime, {
+        dmPolicy: dmModeToPolicy(config.dmMode),
+        dmAllowFrom: Array.from(config.directSenderIds),
+        shouldIgnoreDirectMessages: config.dmMode === "DiscordDmDisabled",
+      }, {
+        id: chat.user.id,
+        username: chat.user.username,
+        displayName: chat.user.displayName,
+      })) catch () => undefined
+    : undefined
+  const inCoreAllowlist = isDirect && !config.directSenderIds.has(chat.user.id)
+    ? tryPromise(() => isInAllowlist(runtime, "discord", chat.user.id)) catch () => false
+    : false
+  const adminWhitelist = Effect.try(() => getConnectorAdminWhitelist(runtime)) catch () => undefined
+  const isOwner = Effect.try(() => isAliasedDiscordEntityId(runtime, chat.user.id)) catch () => false
+  const isAdmin = adminWhitelist?.discord?.includes(chat.user.id) === true
+  const role: SlashCommandRole = isOwner ? "OWNER" : isAdmin ? "ADMIN" : "USER"
+  const channelAllowed = config.channelIds.has(chat.channelId)
+  const policy: DiscordPolicy = {
+    dmMode: config.dmMode,
+    groupMode: config.groupMode,
+    guildAllowed: chat.guildId !== null && (config.guildIds.size === 0 || config.guildIds.has(chat.guildId)),
+    channelListConfigured: config.channelIds.size > 0,
+    channelAllowed,
+    actorAllowed: config.directSenderIds.has(chat.user.id) || inCoreAllowlist,
+    admin: isAdmin || isOwner,
+    paired: dmAccess?.allowed === true,
+    channelAddressing: "DiscordDefaultMention",
+    guildAddressing: "DiscordDefaultMention",
+    botAutoThread: false,
+  }
+  const targetCommand = getRegisteredCommands().get(chat.commandName.trim().toLowerCase())
+  const commandAllowed = targetCommand !== undefined && slashRoleAllowed(role, targetCommand.minRole ?? "USER")
+  const admitted = admission.send({
+    type: "admitDiscord",
+    inbound: {
+      accountId: config.accountId,
+      epoch,
+      channelId: chat.channelId,
+      messageId: chat.id,
+      senderId: chat.user.id,
+      scope: isDirect ? "DiscordDirect" : "DiscordGuild",
+      inboundKind: "DiscordSlashCommand",
+      mentioned: true,
+      commandAllowed,
+    },
+    policy,
+  }, From.gateway) catch () => undefined
+  if (admitted === undefined) {
+    const denial = dmAccess?.replyMessage ?? "Not authorized to run commands here."
+    tryPromise(() => chat.reply({ content: denial.slice(0, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
+    return
+  }
+  const opts: Record<string, string | number | boolean | undefined> = {}
+  for (const opt of chat.options.data) {
+    if (typeof opt.value === "string" || typeof opt.value === "number" || typeof opt.value === "boolean") {
+      opts[opt.name] = opt.value
+    }
+  }
+  tryPromise(() => handleSlashCommand(chat.commandName, {
+    runtime,
+    accountId: config.accountId,
+    userId: chat.user.id,
+    username: chat.user.username,
+    channelId: chat.channelId,
+    ...(chat.guildId ? { guildId: chat.guildId } : {}),
+    role,
+    options: opts,
+    reply: async (text, ephemeral) => {
+      if (chat.replied || chat.deferred) {
+        await chat.followUp({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+      } else {
+        await chat.reply({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+      }
+    },
+  })) catch () => undefined
+  for (const effectOut of admitted.out) fileReceipt("discord", effectOut.tag, admitted)
+}
+
+export effect function connectDiscordAccount(runtime: IAgentRuntime, config: DiscordConnection) {
+  const client = try Effect.try({
+    try: () => new Client({
+      intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.DirectMessages,
+        GatewayIntentBits.MessageContent,
+      ],
+      partials: [Partials.Channel],
+    }),
+    catch: () => new DiscordRequestFailed({ stage: "client" }),
+  })
+  const admission = try createDiscordAdmissionMachine()
+  const epoch = (try admission.send({ type: "connectDiscord", accountId: config.accountId }, From.gateway)).state.epoch
+  const sequence = new Map<string, number>()
+
+  effect function send(target: TargetInfo, content: Content): SendHandlerOutcome!DiscordRequestFailed {
+    const channelId = target.threadId ?? target.channelId
+    if (
+      channelId === undefined
+      || (target.accountId !== undefined && target.accountId !== config.accountId)
+      || !(try admission.get()).connected
+    ) {
+      return {
+        kind: "not_delivered",
+        code: "DISCORD_INVALID_TARGET",
+        message: "The selected Discord account or channel is unavailable.",
+      }
+    }
+    const text = normalizeDiscordMessageText(content.text ?? "")
+    const attachments = content.attachments ?? []
+    if ((text === "" && attachments.length === 0) || attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      return {
+        kind: "not_delivered",
+        code: "DISCORD_INVALID_CONTENT",
+        message: "Discord requires text or up to ten attachments.",
+      }
+    }
+    const files = attachments.length === 0
+      ? []
+      : try tryPromise({
+          try: () => prepareDiscordOutboundAttachments(attachments, text !== ""),
+          catch: () => new DiscordRequestFailed({ stage: "media" }),
+        })
+    const channel = try tryPromise({
+      try: () => client.channels.fetch(channelId),
+      catch: () => new DiscordRequestFailed({ stage: "channel" }),
+    })
+    if (!channel?.isSendable() || !(try admission.get()).connected) {
+      return {
+        kind: "not_delivered",
+        code: "DISCORD_CHANNEL_UNAVAILABLE",
+        message: "The selected Discord channel does not accept messages.",
+      }
+    }
+    const parts = text === ""
+      ? [""]
+      : try Effect.try({
+          try: () => chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH }),
+          catch: () => new DiscordRequestFailed({ stage: "text" }),
+        })
+    const ids: string[] = []
+    for (const [index, part] of parts.entries()) {
+      if (!(try admission.get()).connected) break
+      const id = try postDiscordPart(channel, part, index === 0 ? files : [])
+      if (id === undefined) break
+      ids.push(id)
+    }
+    const [first, ...rest] = ids
+    if (first === undefined) throw new DiscordRequestFailed({ stage: "delivery-unknown" })
+    const providerMessageIds: [string, ...string[]] = [first, ...rest]
+    const receipt = {
+      providerMessageIds,
+      acceptedAt: try Clock.currentTimeMillis,
+      persistence: { status: "not_attempted" as const, reason: "Discord returned provider message identifiers." },
+    }
+    return ids.length === parts.length
+      ? { kind: "delivered", receipt, memories: [] }
+      : {
+          kind: "partially_delivered",
+          receipt,
+          memories: [],
+          code: "DISCORD_PARTIAL_SEND",
+          message: "Discord confirmed part of the send. Repeating it may duplicate messages.",
+        }
+  }
+
+  effect function inbound(message: Message) {
+    const bot = client.user
+    const messageService = runtime.messageService
+    if (bot === null || message.author.bot || !messageService || message.system) return
+    const prior = (sequence.get(message.channelId) ?? 0) + 1
+    sequence.set(message.channelId, prior)
+    const thread = try Effect.orDie(Effect.try({
+      try: () => (message.channel.isThread() ? message.channel : undefined),
+      catch: (error) => error,
+    }))
+    const parentId = thread?.parentId
+    const channelAllowed = config.channelIds.has(message.channelId) || (parentId != null && config.channelIds.has(parentId))
+    const dmAccess = message.guildId === null
+      ? tryPromise(() => checkDiscordDmAccess(runtime, {
+          dmPolicy: dmModeToPolicy(config.dmMode),
+          dmAllowFrom: Array.from(config.directSenderIds),
+          shouldIgnoreDirectMessages: config.dmMode === "DiscordDmDisabled",
+        }, {
+          id: message.author.id,
+          username: message.author.username,
+          displayName: message.author.displayName,
+        })) catch () => undefined
+      : undefined
+    if (dmAccess?.replyMessage) {
+      send({ source: "discord", accountId: config.accountId, channelId: message.channelId }, { text: dmAccess.replyMessage }) catch () => undefined
+    }
+    const inCoreAllowlist = message.guildId === null && !config.directSenderIds.has(message.author.id)
+      ? tryPromise(() => isInAllowlist(runtime, "discord", message.author.id)) catch () => false
+      : false
+    const adminWhitelist = Effect.try(() => getConnectorAdminWhitelist(runtime)) catch () => undefined
+    const isAdmin = adminWhitelist?.discord?.includes(message.author.id) === true
+    const policy: DiscordPolicy = {
+      dmMode: config.dmMode,
+      groupMode: config.groupMode,
+      guildAllowed: message.guildId !== null && (config.guildIds.size === 0 || config.guildIds.has(message.guildId)),
+      channelListConfigured: config.channelIds.size > 0,
+      channelAllowed,
+      actorAllowed: config.directSenderIds.has(message.author.id) || inCoreAllowlist,
+      admin: isAdmin,
+      paired: dmAccess?.allowed === true,
+      channelAddressing: config.requireMention ? "DiscordRequireMention" : "DiscordDoNotRequireMention",
+      guildAddressing: "DiscordDefaultMention",
+      botAutoThread: config.allowAutoThreads && thread?.ownerId === bot.id,
+    }
+    const accepted = admission.send({
+      type: "admitDiscord",
+      inbound: {
+        accountId: config.accountId,
+        epoch,
+        channelId: message.channelId,
+        messageId: message.id,
+        senderId: message.author.id,
+        scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild",
+        inboundKind: "DiscordMessage",
+        mentioned: message.mentions.users.has(bot.id),
+        commandAllowed: false,
+      },
+      policy,
+    }, From.gateway) catch () => undefined
+    if (accepted === undefined) return
+    const scope = `discord:${config.accountId}`
+    const id = try Effect.try(() => createUniqueUuid(runtime, `${scope}:message:${message.id}`))
+    const entityId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:user:${message.author.id}`))
+    const roomId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:channel:${message.channelId}`))
+    const worldId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:world:${message.guildId ?? message.author.id}`))
+    const channelType = message.guildId === null ? ChannelType.DM : ChannelType.GROUP
+    try tryPromise(() => runtime.ensureConnection({
+      entityId,
+      roomId,
+      worldId,
+      source: "discord",
+      name: message.author.displayName,
+      userName: message.author.username,
+      channelId: message.channelId,
+      serverId: message.guildId ?? message.author.id,
+      type: channelType,
+      metadata: { accountId: config.accountId },
+    }))
+    const safeAttachments = Array.from(message.attachments.values())
+      .filter((attachment) => isSafeRemoteAttachmentUrl(attachment.url))
+      .map((attachment) => ({
+        id: attachment.id,
+        url: attachment.url,
+        title: attachment.name,
+        ...(attachment.contentType ? { contentType: contentTypeForMime(attachment.contentType), mimeType: attachment.contentType } : {}),
+        source: "discord",
+      }))
+    const incoming: Memory = {
+      id,
+      entityId,
+      roomId,
+      worldId,
+      agentId: runtime.agentId,
+      createdAt: message.createdTimestamp,
+      content: {
+        text: message.content,
+        source: "discord",
+        channelType,
+        attachments: safeAttachments,
+      },
+    }
+    try tryPromise(() => messageService.handleMessage(runtime, incoming, async (reply) => {
+      const decision = discordStalenessDecision(
+        config.replyMode,
+        true,
+        config.replyThreshold,
+        prior,
+        sequence.get(message.channelId) ?? prior,
+      )
+      if (decision !== "DiscordSuppressReply") {
+        const text = reply.text ?? ""
+        const content = decision === "DiscordSendTagged" && text !== "" && !/^\s*\(catching up:\)/i.test(text)
+          ? { ...reply, text: `(catching up:) ${text}` }
+          : reply
+        requireConfirmedSendHandlerDelivery(
+          await runPromise(send({ source: "discord", accountId: config.accountId, channelId: message.channelId }, content)),
+        )
+      }
+      return []
+    }))
+    for (const admitted of accepted.out) fileReceipt("discord", admitted.tag, accepted)
+  }
+
+  client.on(Events.MessageCreate, (message) => {
+    void runPromise(exit(inbound(message)))
+  })
+  client.on(Events.InteractionCreate, (interaction) => {
+    void runPromise(exit(dispatchDiscordInteraction(runtime, config, admission, epoch, interaction)))
+  })
+  try tryPromise({
+    try: () => login(client, config.token),
+    catch: () => new DiscordRequestFailed({ stage: "login" }),
+  })
+  try Effect.try({
+    try: () => runtime.registerMessageConnector({
+      source: "discord",
+      accountId: config.accountId,
+      accountRouting: "connector",
+      label: "Discord",
+      sendHandler: (_runtime, target, content) => runPromise(send(target, content)),
+    }),
+    catch: () => new DiscordRequestFailed({ stage: "registration" }),
+  })
+  return {
+    client,
+    send,
+    effect stop() {
+      admission.send({ type: "disconnectDiscord" }, From.gateway) catch () => undefined
+      try tryPromise({
+        try: () => client.destroy(),
+        catch: () => new DiscordRequestFailed({ stage: "stop" }),
+      })
+    },
+  }
+}
+
+export interface DiscordChannelMessageSnapshot {
+  readonly id: string
+  readonly channelId: string
+  readonly authorId: string
+  readonly authorName: string
+  readonly content: string
+  readonly createdTimestamp: number
+  readonly attachments: readonly Media[]
+}
+
+export interface DiscordGuildSummary {
+  readonly id: string
+  readonly name: string
+  readonly memberCount: number
+  readonly accountId: string
+}
+
+export interface DiscordChannelSummary {
+  readonly id: string
+  readonly name: string
+  readonly guildId?: string
+  readonly type: string
+  readonly topic?: string
+}
+
+export interface DiscordUserSummary {
+  readonly id: string
+  readonly username: string
+  readonly displayName: string
+  readonly bot: boolean
+}
+
+function hasThreadCreator(
+  value: unknown,
+): value is { create(opts: { name: string; startMessage?: string }): Promise<{ id: string; name: string }> } {
+  return typeof value === "object" && value !== null && "create" in value && typeof value.create === "function"
+}
+
+export class DiscordSessionController {
+  private readonly states = new Map<string, DiscordSession>()
+
+  private stateOf(key: string): DiscordSession {
+    const existing = this.states.get(key)
+    if (existing) return existing
+    this.states.set(key, initialSession)
+    return initialSession
+  }
+
+  stepMachine(
+    key: string,
+    event: SessionEvent,
+    by: DiscordCaller,
+  ): { readonly accepted: boolean; readonly state: DiscordSession; readonly out: readonly DiscordEffect[] } {
+    const current = this.stateOf(key)
+    if (!sessionEnabled(current, event, by)) {
+      return { accepted: false, state: current, out: [] }
+    }
+    const stepped = sessionStep(current, event, by)
+    this.states.set(key, stepped.state)
+    return { accepted: true, state: stepped.state, out: stepped.out }
+  }
+
+  getMachineState(key: string): DiscordSession {
+    return this.stateOf(key)
+  }
+}
+
+function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
+  return {
+    id: guild.id,
+    name: guild.name,
+    async createCategory(name, reason) {
+      const created = await guild.channels.create({ name, type: DiscordJsChannelType.GuildCategory, reason })
+      return { id: created.id, name: created.name }
+    },
+    async createChannel(input) {
+      const typeMap: Readonly<Record<string, DiscordJsChannelType>> = {
+        text: DiscordJsChannelType.GuildText,
+        voice: DiscordJsChannelType.GuildVoice,
+        announcement: DiscordJsChannelType.GuildAnnouncement,
+        forum: DiscordJsChannelType.GuildForum,
+        stage: DiscordJsChannelType.GuildStageVoice,
+      }
+      const created = await guild.channels.create({
+        name: input.name,
+        type: (typeMap[input.type] ?? DiscordJsChannelType.GuildText) as DiscordJsChannelType.GuildText,
+        ...(input.parentId ? { parent: input.parentId } : {}),
+        ...(input.topic ? { topic: input.topic } : {}),
+        reason: input.reason,
+      })
+      return { id: created.id, name: created.name }
+    },
+    async editChannel(channelId, patch) {
+      const ch = await guild.channels.fetch(channelId)
+      if (!ch || !("edit" in ch)) throw new ElizaError("Channel not found", { code: "DISCORD_CHANNEL_NOT_FOUND" })
+      const edited = await ch.edit({
+        ...(patch.name ? { name: patch.name } : {}),
+        ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
+        ...(patch.parentId ? { parent: patch.parentId } : {}),
+        reason: patch.reason,
+      })
+      return { id: edited.id, name: edited.name }
+    },
+    async deleteChannel(channelId, reason) {
+      const ch = await guild.channels.fetch(channelId)
+      if (ch) await ch.delete(reason)
+    },
+    async createRole(input) {
+      const created = await guild.roles.create({
+        name: input.name,
+        permissions: [...input.permissions] as never,
+        ...(input.color !== undefined ? { color: input.color } : {}),
+        ...(input.hoist !== undefined ? { hoist: input.hoist } : {}),
+        ...(input.mentionable !== undefined ? { mentionable: input.mentionable } : {}),
+        reason: input.reason,
+      })
+      return { id: created.id, name: created.name }
+    },
+    async editRole(roleId, patch) {
+      const role = await guild.roles.fetch(roleId)
+      if (!role) throw new ElizaError("Role not found", { code: "DISCORD_ROLE_NOT_FOUND" })
+      const edited = await role.edit({
+        ...(patch.name ? { name: patch.name } : {}),
+        ...(patch.permissions ? { permissions: [...patch.permissions] as never } : {}),
+        ...(patch.color !== undefined ? { color: patch.color } : {}),
+        reason: patch.reason,
+      })
+      return { id: edited.id, name: edited.name }
+    },
+    async deleteRole(roleId, reason) {
+      const role = await guild.roles.fetch(roleId)
+      if (role) await role.delete(reason)
+    },
+    async editPermissions(channelId, targetId, allow, deny, reason) {
+      const ch = await guild.channels.fetch(channelId)
+      if (!ch || !("permissionOverwrites" in ch) || !ch.permissionOverwrites) {
+        throw new ElizaError("Channel does not support permission overwrites", { code: "DISCORD_UNSUPPORTED_OVERWRITES" })
+      }
+      const patch: Record<string, boolean> = {}
+      for (const perm of allow) patch[perm] = true
+      for (const perm of deny) patch[perm] = false
+      await ch.permissionOverwrites.edit(targetId, patch, { reason })
+    },
+    async assignRole(memberId, roleId, reason) {
+      const member = await guild.members.fetch(memberId)
+      await member.roles.add(roleId, reason)
+    },
+    async removeRole(memberId, roleId, reason) {
+      const member = await guild.members.fetch(memberId)
+      await member.roles.remove(roleId, reason)
+    },
+    async createInvite(channelId, maxAgeSeconds, maxUses, reason) {
+      const ch = await guild.channels.fetch(channelId)
+      if (!ch || !("createInvite" in ch)) throw new ElizaError("Channel cannot create invites", { code: "DISCORD_UNSUPPORTED_INVITE" })
+      const invite = await (ch as { createInvite: (opts: Record<string, unknown>) => Promise<{ code: string; url: string }> }).createInvite({
+        maxAge: maxAgeSeconds,
+        maxUses,
+        reason,
+      })
+      return { code: invite.code, url: invite.url }
+    },
+    async kickMember(memberId, reason) {
+      const member = await guild.members.fetch(memberId)
+      await member.kick(reason)
+    },
+    async banMember(memberId, reason, deleteMessageSeconds) {
+      await guild.members.ban(memberId, { reason, ...(deleteMessageSeconds ? { deleteMessageSeconds } : {}) })
+    },
+    async unbanMember(userId, reason) {
+      await guild.members.unban(userId, reason)
+    },
+    async timeoutMember(memberId, durationSeconds, reason) {
+      const member = await guild.members.fetch(memberId)
+      await member.timeout(durationSeconds * 1000, reason)
+    },
+  }
+}
+
+export class DiscordService extends Service {
+  static override serviceType = DISCORD_SERVICE_NAME
+  override capabilityDescription = "Account-scoped Discord gateway, messaging, voice, and server management service"
+
+  readonly pool = new DiscordAccountClientPool()
+  readonly sessions = new DiscordSessionController()
+  readonly drainRegistry: DiscordTurnDrainRegistry = createTurnDrainRegistry()
+  readonly turnTracker = new DiscordTurnStateTracker()
+  readonly coordinator = new DiscordGroupCoordinator()
+  readonly dmRegistry: DmChannelRegistry
+  readonly voice: VoiceManager
+  readonly attachments: AttachmentManager
+
+  private readonly debouncers = new Map<string, ChannelDebouncer>()
+  private readonly closeHooks = new Map<string, () => Promise<void>>()
+  private readonly dynamicAllowedChannels = new Set<string>()
+  private cordoned = false
+  private defaultAccountId = DEFAULT_ACCOUNT_ID
+
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.dmRegistry = new DmChannelRegistry()
+    this.voice = new VoiceManager(runtime as IAgentRuntime)
+    this.attachments = new AttachmentManager(runtime as IAgentRuntime)
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<DiscordService> {
+    const service = new DiscordService(runtime)
+    service.defaultAccountId = resolveDefaultDiscordAccountId(runtime)
+    const policy = await readDiscordAccountPolicy(runtime).catch(() => ({}))
+    const accounts = listEnabledDiscordAccounts(runtime)
+    for (const account of accounts) {
+      if (isDiscordAccountDisabledByPolicy(policy, account)) continue
+      const settings = getDiscordSettings(runtime, account.config)
+      const state: DiscordAccountClientState = {
+        accountId: account.accountId,
+        account,
+        client: null,
+        settings,
+        ...(settings.allowedChannelIds ? { allowedChannelIds: [...settings.allowedChannelIds] } : {}),
+        ...(settings.listenChannelIds ? { listenChannelIds: [...settings.listenChannelIds] } : {}),
+        dynamicChannelIds: new Set(),
+        clientReadyPromise: null,
+        loginFailed: false,
+        connected: false,
+        epoch: 0,
+      }
+      service.pool.set(account.accountId, state)
+      try {
+        const secretToken = account.secretToken ?? (account.token ? Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(account.token)) : undefined)
+        if (!secretToken) continue
+        const connection = await runPromise(connectDiscordAccount(runtime, {
+          accountId: account.accountId,
+          token: secretToken,
+          channelIds: new Set(settings.allowedChannelIds ?? []),
+          guildIds: new Set(settings.guildIds ?? []),
+          directSenderIds: new Set(settings.dmAllowFrom),
+          dmMode: settings.dmPolicy === "open" ? "DiscordDmOpen" : settings.dmPolicy === "disabled" ? "DiscordDmDisabled" : settings.dmPolicy === "allowlist" ? "DiscordDmAllowlist" : "DiscordDmPairing",
+          groupMode: settings.groupPolicy === "open" ? "DiscordGroupOpen" : settings.groupPolicy === "disabled" ? "DiscordGroupDisabled" : "DiscordGroupAllowlist",
+          requireMention: settings.shouldRespondOnlyToMentions,
+          replyMode: settings.stalenessBehavior === "skip" ? "DiscordSkipStale" : settings.stalenessBehavior === "ignore" ? "DiscordIgnoreStale" : "DiscordTagStale",
+          replyThreshold: settings.stalenessThreshold,
+          allowAutoThreads: settings.allowAutoThreads,
+        }))
+        state.client = connection.client
+        state.connected = true
+        state.epoch += 1
+        service.closeHooks.set(account.accountId, () => runPromise(connection.stop()))
+      } catch (err) {
+        state.loginFailed = true
+        logger.warn(
+          { src: "plugin:discord", accountId: account.accountId, error: err instanceof Error ? err.message : String(err) },
+          "Discord account failed to connect during startup",
+        )
+      }
+    }
+    return service
+  }
+
+  getDefaultAccountId(): string {
+    return this.defaultAccountId
+  }
+
+  getAccountIds(): string[] {
+    return this.pool.accountIds()
+  }
+
+  getClient(accountId?: string | null): Client | null {
+    return this.pool.get(accountId ?? this.defaultAccountId)?.client ?? null
+  }
+
+  getAccountSettings(accountId?: string | null): DiscordSettings {
+    const state = this.pool.get(accountId ?? this.defaultAccountId)
+    if (state) return state.settings
+    return getDiscordSettings(this.runtime as IAgentRuntime)
+  }
+
+  updateAccountSetting(
+    accountId: string,
+    key: "shouldRespondOnlyToMentions" | "shouldIgnoreBotMessages",
+    value: boolean,
+  ): DiscordSettings | null {
+    const state = this.pool.get(accountId)
+    if (!state) return null
+    state.settings = { ...state.settings, [key]: value }
+    return state.settings
+  }
+
+  async hasLiveGuildPermission(
+    accountId: string,
+    guildId: string,
+    operation: GuildManagementOperation,
+  ): Promise<boolean> {
+    const needed = requiredDiscordPermissionForOperation(operation)
+    if (needed === null) return true
+    const client = this.getClient(accountId)
+    if (!client) return false
+    const guild = await client.guilds.fetch(guildId).catch(() => null)
+    if (!guild) return false
+    const me = guild.members.me ?? await guild.members.fetchMe().catch(() => null)
+    if (!me) return false
+    return me.permissions.has(needed as never)
+  }
+
+  attachClientForAccount(accountId: string, client: Client, settings?: DiscordSettings): void {
+    const id = normalizeAccountId(accountId)
+    const existing = this.pool.get(id)
+    if (existing) {
+      existing.client = client
+      existing.connected = true
+      existing.epoch += 1
+      if (settings) existing.settings = settings
+      return
+    }
+    const resolved = resolveDiscordAccount(this.runtime as IAgentRuntime, id)
+    this.pool.set(id, {
+      accountId: id,
+      account: resolved,
+      client,
+      settings: settings ?? getDiscordSettings(this.runtime as IAgentRuntime, resolved.config),
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 1,
+    })
+  }
+
+  isHealthy(): boolean {
+    const states = this.pool.list()
+    if (states.length === 0) return false
+    return states.some((s) => s.connected && !s.loginFailed)
+  }
+
+  isChannelAllowed(channelId: string, accountId?: string | null): boolean {
+    if (this.dynamicAllowedChannels.has(channelId)) return true
+    const state = this.pool.get(accountId ?? this.defaultAccountId)
+    if (!state?.allowedChannelIds || state.allowedChannelIds.length === 0) return true
+    return state.allowedChannelIds.includes(channelId) || state.dynamicChannelIds.has(channelId)
+  }
+
+  addAllowedChannel(channelId: string, accountId?: string | null): boolean {
+    if (!isValidSnowflake(channelId)) return false
+    this.dynamicAllowedChannels.add(channelId)
+    this.pool.get(accountId ?? this.defaultAccountId)?.dynamicChannelIds.add(channelId)
+    return true
+  }
+
+  removeAllowedChannel(channelId: string, accountId?: string | null): boolean {
+    const removedGlobal = this.dynamicAllowedChannels.delete(channelId)
+    const removedAcc = this.pool.get(accountId ?? this.defaultAccountId)?.dynamicChannelIds.delete(channelId) ?? false
+    return removedGlobal || removedAcc
+  }
+
+  getAllowedChannels(accountId?: string | null): string[] {
+    const state = this.pool.get(accountId ?? this.defaultAccountId)
+    return Array.from(new Set([
+      ...(state?.allowedChannelIds ?? []),
+      ...(state?.dynamicChannelIds ?? []),
+      ...this.dynamicAllowedChannels,
+    ]))
+  }
+
+  recordDmChannel(channelId: string, userId: string): void {
+    this.dmRegistry.record(channelId, userId)
+  }
+
+  resolveDiscordEntityId(userId: string, accountId?: string): UUID {
+    return resolveDiscordRuntimeEntityId(this.runtime as IAgentRuntime, userId, accountId ?? this.defaultAccountId)
+  }
+
+  isOwnerAliasedDiscordUser(userId: string): boolean {
+    return isAliasedDiscordEntityId(this.runtime as IAgentRuntime, userId)
+  }
+
+  admitInboundMessage(messageId: string, channelId: string): boolean {
+    if (this.cordoned || !messageId || !channelId) return false
+    recordDiscordChannelMessageSeen(this.runtime as object, channelId)
+    return true
+  }
+
+  cordonIngress(): void {
+    this.cordoned = true
+    this.drainRegistry.stepMachine(this.defaultAccountId, { type: "cordonIngress" })
+    for (const debouncer of this.debouncers.values()) {
+      debouncer.destroy()
+    }
+    this.debouncers.clear()
+  }
+
+  async sendConnectorMessage(params: {
+    readonly channelId: string
+    readonly text: string
+    readonly accountId?: string
+    readonly attachments?: readonly Media[]
+    readonly replyToMessageId?: string
+  }): Promise<{ readonly ok: boolean; readonly messageIds: readonly string[]; readonly error?: string }> {
+    const client = this.getClient(params.accountId)
+    if (!client) return { ok: false, messageIds: [], error: "Discord client is not connected." }
+    const channel = await client.channels.fetch(params.channelId).catch(() => null)
+    if (!channel || !channel.isSendable()) {
+      return { ok: false, messageIds: [], error: `Discord channel ${params.channelId} is not sendable.` }
+    }
+    const cleanText = normalizeDiscordMessageText(params.text)
+    const attachments = params.attachments ?? []
+    if (cleanText === "" && attachments.length === 0) {
+      return { ok: false, messageIds: [], error: "Message requires text or attachments." }
+    }
+    const files = attachments.length > 0
+      ? await prepareDiscordOutboundAttachments(attachments, cleanText !== "")
+      : []
+    const settings = this.getAccountSettings(params.accountId)
+    const parts = cleanText === "" ? [""] : chunkDiscordText(cleanText, { maxChars: settings.textChunkLimit, maxLines: settings.maxLinesPerMessage })
+    const messageIds: string[] = []
+    for (const [idx, part] of parts.entries()) {
+      const id = await runPromise(
+        postDiscordPart(channel, part, idx === 0 ? files : [], idx === 0 ? params.replyToMessageId : undefined),
+      )
+      if (!id) break
+      messageIds.push(id)
+    }
+    return {
+      ok: messageIds.length === parts.length && messageIds.length > 0,
+      messageIds,
+      ...(messageIds.length < parts.length ? { error: "Partial delivery occurred." } : {}),
+    }
+  }
+
+  async fetchConnectorMessages(params: {
+    readonly channelId: string
+    readonly limit?: number
+    readonly accountId?: string
+  }): Promise<DiscordChannelMessageSnapshot[]> {
+    const client = this.getClient(params.accountId)
+    if (!client) return []
+    const channel = await client.channels.fetch(params.channelId).catch(() => null)
+    if (!channel || !("messages" in channel)) return []
+    const boundedLimit = Math.max(1, Math.min(params.limit ?? 20, 50))
+    const fetched = await (channel as { messages: { fetch: (opts: { limit: number }) => Promise<Map<string, Message>> } }).messages.fetch({ limit: boundedLimit }).catch(() => new Map<string, Message>())
+    return Array.from(fetched.values())
+      .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+      .map((m) => ({
+        id: m.id,
+        channelId: m.channelId,
+        authorId: m.author.id,
+        authorName: m.author.displayName ?? m.author.username,
+        content: m.content,
+        createdTimestamp: m.createdTimestamp,
+        attachments: Array.from(m.attachments.values(), (att) => ({
+          id: att.id,
+          url: att.url,
+          title: att.name,
+          source: "discord",
+          ...(att.contentType ? { contentType: contentTypeForMime(att.contentType), mimeType: att.contentType } : {}),
+        })),
+      }))
+  }
+
+  async searchConnectorMessages(params: {
+    readonly channelId: string
+    readonly query: string
+    readonly limit?: number
+    readonly accountId?: string
+  }): Promise<DiscordChannelMessageSnapshot[]> {
+    const q = params.query.trim().toLowerCase()
+    if (!q) return []
+    const recent = await this.fetchConnectorMessages({ channelId: params.channelId, limit: 50, accountId: params.accountId })
+    const cap = Math.max(1, Math.min(params.limit ?? 10, 25))
+    return recent.filter((m) => m.content.toLowerCase().includes(q)).slice(-cap)
+  }
+
+  private async fetchChannelMessage(channelId: string, messageId: string, accountId?: string): Promise<Message | null> {
+    const client = this.getClient(accountId)
+    if (!client) return null
+    const ch = await client.channels.fetch(channelId).catch(() => null)
+    if (!ch || !("messages" in ch)) return null
+    return (ch as { messages: { fetch: (id: string) => Promise<Message> } }).messages.fetch(messageId).catch(() => null)
+  }
+
+  async reactConnectorMessage(channelId: string, messageId: string, emoji: string, accountId?: string): Promise<boolean> {
+    const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
+    if (!msg) return false
+    await msg.react(emoji)
+    return true
+  }
+
+  async editConnectorMessage(channelId: string, messageId: string, text: string, accountId?: string): Promise<boolean> {
+    const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
+    if (!msg) return false
+    const clean = chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH })[0]
+    if (!clean) return false
+    await msg.edit({ content: clean, allowedMentions: { parse: [] } })
+    return true
+  }
+
+  async deleteConnectorMessage(channelId: string, messageId: string, accountId?: string): Promise<boolean> {
+    const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
+    if (!msg) return false
+    await msg.delete()
+    return true
+  }
+
+  async pinConnectorMessage(channelId: string, messageId: string, accountId?: string): Promise<boolean> {
+    const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
+    if (!msg) return false
+    await msg.pin()
+    return true
+  }
+
+  async createConnectorThread(params: {
+    readonly channelId: string
+    readonly name: string
+    readonly messageId?: string
+    readonly accountId?: string
+  }): Promise<{ readonly id: string; readonly name: string } | null> {
+    const client = this.getClient(params.accountId)
+    if (!client) return null
+    const ch = await client.channels.fetch(params.channelId).catch(() => null)
+    if (!ch || !("threads" in ch)) return null
+    const threads: unknown = ch.threads
+    if (!hasThreadCreator(threads)) return null
+    const created = await threads.create({
+      name: params.name.trim().slice(0, 100),
+      ...(params.messageId ? { startMessage: params.messageId } : {}),
+    })
+    return { id: created.id, name: created.name }
+  }
+
+  async listConnectorServers(accountId?: string): Promise<DiscordGuildSummary[]> {
+    const ids = accountId ? [normalizeAccountId(accountId)] : this.getAccountIds()
+    const out: DiscordGuildSummary[] = []
+    for (const id of ids) {
+      const client = this.getClient(id)
+      if (!client) continue
+      for (const guild of client.guilds.cache.values()) {
+        out.push({ id: guild.id, name: guild.name, memberCount: guild.memberCount, accountId: id })
+      }
+    }
+    return out
+  }
+
+  async listConnectorRooms(guildId?: string, accountId?: string): Promise<DiscordChannelSummary[]> {
+    const client = this.getClient(accountId)
+    if (!client) return []
+    const out: DiscordChannelSummary[] = []
+    for (const ch of client.channels.cache.values()) {
+      const rec = asRecord(ch)
+      if (!rec || typeof rec.id !== "string") continue
+      const gId = typeof rec.guildId === "string" ? rec.guildId : undefined
+      if (guildId && gId !== guildId) continue
+      out.push({
+        id: rec.id,
+        name: typeof rec.name === "string" ? rec.name : rec.id,
+        ...(gId ? { guildId: gId } : {}),
+        type: String(rec.type ?? "unknown"),
+        ...(typeof rec.topic === "string" && rec.topic ? { topic: rec.topic } : {}),
+      })
+    }
+    return out
+  }
+
+  async getConnectorUser(userId: string, accountId?: string): Promise<DiscordUserSummary | null> {
+    const client = this.getClient(accountId)
+    if (!client || !isValidSnowflake(userId)) return null
+    const user = await client.users.fetch(userId).catch(() => null)
+    if (!user) return null
+    return {
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName ?? user.username,
+      bot: user.bot,
+    }
+  }
+
+  async getChannelTopic(channelId: string, accountId?: string): Promise<string | undefined> {
+    const client = this.getClient(accountId)
+    if (!client) return undefined
+    const ch = await client.channels.fetch(channelId).catch(() => null)
+    const rec = asRecord(ch)
+    return typeof rec?.topic === "string" ? rec.topic : undefined
+  }
+
+  resolveManageConnectorServerDestination(params: { readonly target?: TargetInfo; readonly serverId: string }, accountId?: string) {
+    return resolveDiscordManageServerDestination(this.runtime as IAgentRuntime, params, normalizeAccountId(accountId ?? this.defaultAccountId))
+  }
+
+  async manageConnectorServer(
+    input: Omit<GuildManagementExecutionInput, "gates">,
+    customBackend?: ManageableGuildBackend,
+  ): Promise<GuildManagementExecutionResult> {
+    const settings = this.getAccountSettings(input.accountId)
+    const gates = resolveGuildManagementGates(settings.actions)
+    let backend = customBackend
+    if (!backend) {
+      const client = this.getClient(input.accountId)
+      const guild = client ? await client.guilds.fetch(input.guildId).catch(() => null) : null
+      if (!guild) {
+        return {
+          ok: false,
+          operation: input.operation,
+          guildId: input.guildId,
+          summary: `Guild ${input.guildId} is unavailable on account ${input.accountId}.`,
+          error: "DISCORD_GUILD_NOT_FOUND",
+        }
+      }
+      backend = wrapDiscordGuildBackend(guild)
+    }
+    return executeGuildManagement(backend, { ...input, gates })
+  }
+
+  getOrCreateDebouncer(
+    accountId: string,
+    onFlush: (messages: readonly Message[]) => void,
+  ): ChannelDebouncer {
+    const id = normalizeAccountId(accountId)
+    const existing = this.debouncers.get(id)
+    if (existing) return existing
+    const settings = this.getAccountSettings(id)
+    const created = createChannelDebouncer(onFlush, {
+      debounceMs: settings.debounceMs,
+      coalesceEnabled: settings.coalesceEnabled,
+      shouldRespondOnlyToMentions: settings.shouldRespondOnlyToMentions,
+      getBotUserId: () => this.getClient(id)?.user?.id,
+    })
+    this.debouncers.set(id, created)
+    return created
+  }
+
+  async disconnectAccount(accountId: string, persistDisable = false): Promise<void> {
+    const id = normalizeAccountId(accountId)
+    const state = this.pool.get(id)
+    if (persistDisable && state && this.runtime) {
+      await persistDiscordAccountDisabled(this.runtime, state.account)
+    }
+    const closeHook = this.closeHooks.get(id)
+    if (closeHook) {
+      this.closeHooks.delete(id)
+      await closeHook().catch(() => undefined)
+    }
+    if (state?.client) {
+      await state.client.destroy().catch(() => undefined)
+      state.client = null
+      state.connected = false
+    }
+    this.debouncers.get(id)?.destroy()
+    this.debouncers.delete(id)
+  }
+
+  async drainInFlightTurns(timeoutMs?: number): Promise<DiscordDrainResult> {
+    this.cordonIngress()
+    return this.drainRegistry.drain(timeoutMs)
+  }
+
+  override async stop(): Promise<void> {
+    await this.drainInFlightTurns()
+    await this.voice.stopAll()
+    for (const id of this.getAccountIds()) {
+      await this.disconnectAccount(id, false)
+    }
+    this.pool.clear()
+  }
+
+  static formatReactionEmoji = formatDiscordReactionEmoji
+}
+
+export function lookupDiscordService(runtime: IAgentRuntime): DiscordService | null {
+  const found: unknown = lookupRuntimeServices(runtime, DISCORD_SERVICE_NAME)[0]
+  return found instanceof DiscordService ? found : null
+}

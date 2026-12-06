@@ -194,7 +194,11 @@ pure def leadsToReadEnds(s: ChatList, after: ChatList): bool =
 pure val fair_listed = "weak"
 
 pure def sometimesSearchShown(s: ChatList): bool = s.selected.query != "" and s.list.status == O::Loaded and s.total > 0
+pure val eval_witness_sometimesSearchShown = (("sessionChanged", 1, true), ("search", "alex"), ("listed", 2, ListOk({ found: 1, following: "", unread: 1, mentions: 0, now: 5, seen: Set("user:1"), muted: Set() })))
 pure def sometimesSecondPageLoaded(s: ChatList): bool = s.pages >= 2
+pure val eval_witness_sometimesSecondPageLoaded = (("sessionChanged", 1, true), ("listed", 1, ListOk({ found: 2, following: "p1", unread: 2, mentions: 1, now: 5, seen: Set("user:1"), muted: Set() })), "loadMore", ("listed", 2, ListOk({ found: 1, following: "", unread: 1, mentions: 0, now: 5, seen: Set("channel:2"), muted: Set() })))
 pure def sometimesHomeAttentionReady(s: ChatList): bool = attention(s).standing == Ready and attention(s).unread > 0
+pure val eval_witness_sometimesHomeAttentionReady = (("sessionChanged", 1, true), ("listed", 1, ListOk({ found: 2, following: "", unread: 2, mentions: 1, now: 5, seen: Set("user:1"), muted: Set() })))
 pure def sometimesMutedChat(s: ChatList): bool = s.mutedChats.size() > 0
+pure val eval_witness_sometimesMutedChat = (("sessionChanged", 1, true), ("toggleMute", "user:1", true), ("muteAnswered", 1, "user:1", true, true, true))
 ```

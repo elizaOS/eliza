@@ -1,0 +1,105 @@
+// spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"
+import type { IAgentRuntime } from "@elizaos/core"
+import { cloudTextReadiness, effectiveCloudModel, type CatalogState, type EffectiveCloudModel, type TextReadiness } from "../gen/elizaCloud.effect.vibe"
+
+export const DEFAULT_CLOUD_BASE_URL = "https://api.elizaos.cloud"
+export const DEFAULT_CLOUD_SMALL_MODEL = "gpt-4.1-mini"
+export const DEFAULT_CLOUD_LARGE_MODEL = "gpt-4.1"
+export const DEFAULT_CLOUD_EMBEDDING_MODEL = "text-embedding-3-small"
+const DEFAULT_CLOUD_IMAGE_MODEL = "gpt-image-1"
+const DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"
+export const DEFAULT_CLOUD_TTS_VOICE = "alloy"
+const DEFAULT_CLOUD_TRANSCRIPTION_MODEL = "whisper-1"
+
+const QUALIFIED_PREFIXES = ["openai/", "anthropic/", "google/", "meta-llama/", "elizaos/", "eliza/", "deepseek/", "x-ai/"] as const
+
+export interface EffectiveCloudModels {
+  readonly small: EffectiveCloudModel
+  readonly large: EffectiveCloudModel
+  readonly embedding: EffectiveCloudModel
+  readonly image: EffectiveCloudModel
+  readonly tts: EffectiveCloudModel
+  readonly transcription: EffectiveCloudModel
+}
+
+export function readCloudTextSetting(runtime: IAgentRuntime, key: string): string {
+  const value = runtime.getSetting(key)
+  return typeof value === "string" ? value.trim() : ""
+}
+
+export function normalizeCloudModelIdentifier(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === "") return ""
+  const colonAt = trimmed.indexOf("::")
+  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
+  return withoutProviderColon.toLowerCase()
+}
+
+export function expandCatalogAliases(identifiers: readonly string[]): string[] {
+  const expanded = new Set<string>()
+  for (const raw of identifiers) {
+    const normalized = normalizeCloudModelIdentifier(raw)
+    if (normalized === "") continue
+    expanded.add(normalized)
+    for (const prefix of QUALIFIED_PREFIXES) {
+      if (normalized.startsWith(prefix) && normalized.length > prefix.length) {
+        expanded.add(normalized.slice(prefix.length))
+      }
+    }
+    const slashAt = normalized.indexOf("/")
+    if (slashAt > 0 && slashAt + 1 < normalized.length) {
+      expanded.add(normalized.slice(slashAt + 1))
+    }
+  }
+  return [...expanded]
+}
+
+export function resolveEffectiveCloudModels(runtime: IAgentRuntime): EffectiveCloudModels {
+  return {
+    small: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"),
+      readCloudTextSetting(runtime, "SMALL_MODEL"),
+      DEFAULT_CLOUD_SMALL_MODEL,
+    ),
+    large: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_LARGE_MODEL"),
+      readCloudTextSetting(runtime, "LARGE_MODEL"),
+      DEFAULT_CLOUD_LARGE_MODEL,
+    ),
+    embedding: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_MODEL"),
+      readCloudTextSetting(runtime, "EMBEDDING_MODEL"),
+      DEFAULT_CLOUD_EMBEDDING_MODEL,
+    ),
+    image: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_IMAGE_MODEL"),
+      readCloudTextSetting(runtime, "IMAGE_MODEL"),
+      DEFAULT_CLOUD_IMAGE_MODEL,
+    ),
+    tts: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL"),
+      readCloudTextSetting(runtime, "TTS_MODEL"),
+      DEFAULT_CLOUD_TTS_MODEL,
+    ),
+    transcription: effectiveCloudModel(
+      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TRANSCRIPTION_MODEL"),
+      readCloudTextSetting(runtime, "TRANSCRIPTION_MODEL"),
+      DEFAULT_CLOUD_TRANSCRIPTION_MODEL,
+    ),
+  }
+}
+
+export function evaluateCloudTextReadiness(
+  catalogState: CatalogState,
+  listedIds: readonly string[],
+  smallModelId: string,
+  largeModelId: string,
+): TextReadiness {
+  const aliases = expandCatalogAliases(listedIds)
+  return cloudTextReadiness(
+    catalogState,
+    aliases,
+    normalizeCloudModelIdentifier(smallModelId),
+    normalizeCloudModelIdentifier(largeModelId),
+  )
+}
