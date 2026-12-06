@@ -10,6 +10,7 @@ import {
   HAS_FORGE,
   compileSpecMarkdown,
   createTempTracker,
+  fixtureCitation,
   makeTestMemory,
   makeTestOwnerConfig,
 } from "./_helpers.ts";
@@ -338,7 +339,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(emitted.conformanceContent).toContain("vm.readFile");
     expect(emitted.conformanceContent).toContain("vm.parseJson");
     expect(emitted.conformanceContent).toContain("vm.prank");
-    expect(emitted.conformanceContent).toContain('spec/vault.md, "Rules / Total assets remain non-negative"');
+    expect(emitted.conformanceContent).toContain(fixtureCitation("spec/vault.md", "Rules / Total assets remain non-negative"));
     expect(emitted.conformanceContent).toContain("function invariant_alwaysNonNegativeAssets() public view virtual");
     expect(emitted.conformanceContent).toContain('require((snap.totalAssets >= 0), "alwaysNonNegativeAssets violated");');
 
