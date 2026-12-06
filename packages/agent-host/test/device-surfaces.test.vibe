@@ -394,7 +394,7 @@ module node {
     const archive = { layer: "Archive 1 email?", controls: [button("No"), answering("Yes", "outward")] }
     const trash = { layer: "Move to Trash 1 email?", controls: [button("No"), answering("Yes")] }
     const all = { layer: "Delete all?", controls: [button("Keep"), answering("Delete")] }
-const both = { layer: "Delete both?", controls: [button("Keep"), answering("Delete")] } 
+    const both = { layer: "Delete both?", controls: [button("Keep"), answering("Delete")] }
     const plan = { layer: "Cancel your plan?", controls: [button("Keep plan"), answering("Confirm cancellation")] }
     const conflict = { layer: "Name conflict", controls: [button("Back"), answering("Replace"), answering("Keep both", "outward")] }
     const list = { layer: "Delete “QA Pantry”?", controls: [button("Cancel delete list"), answering("Delete list")] }
@@ -466,7 +466,7 @@ const both = { layer: "Delete both?", controls: [button("Keep"), answering("Dele
         await respond("Yes", conflict, "Keep both"),
         await respond("Delete the pantry", list, "Delete list"),
         await respond("Delete it", list, "Delete list"),
-await respond("Delete it", both, "Delete"),
+        await respond("Delete it", both, "Delete"),
       ],
     }
     const relay = "Their words choose none: press nothing, tell them what it asks and its choices (“Keep” or “Discard”), and wait for their answer."
