@@ -16,11 +16,11 @@ lemma ScanHit(lookups: seq<FeedLookup>)
 }
 
 lemma LookalikeFold(host: string, references: seq<string>)
-  ensures var r := Std.Collections.Seq.FoldLeft((found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found), typed2_os__browser__protection(Lookalike.NotLookalike), references); r.LooksLike? ==> r.suggested in references
+  ensures var r := Std.Collections.Seq.FoldLeft((found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found), Lookalike.NotLookalike, references); r.LooksLike? ==> r.suggested in references
   decreases |references|
 {
   var f := (found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found);
-  var start := typed2_os__browser__protection(Lookalike.NotLookalike);
+  var start := Lookalike.NotLookalike;
   if |references| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {
@@ -43,7 +43,7 @@ lemma OldestPublicationFold(publications: seq<Publication>)
     var last := publications[|publications| - 1];
     assert publications == prefix + [last];
     OldestPublicationFold(prefix);
-    var start := typed0_os__browser__protection(Publication.UnknownPublication);
+    var start := Publication.UnknownPublication;
     ProofLib.FoldLeftAppend(earlierPublication, start, prefix, last);
     var prior := oldestKnownPublication(prefix);
     var oldest := oldestKnownPublication(publications);
