@@ -3,9 +3,9 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Deferred, Fiber } from "effect"
 import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, ownerApprovals, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
-import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
+import { readOperation, type CheckedOperation, admitRoute, encodeTurnContext, type ScreenControl } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, drainPostDeliveryTasks, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
@@ -993,14 +993,29 @@ function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number
 
 const isoDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/New_York" })
 
-it.effect(`The model reads a trip, a return and the owner's own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")`, effect () => {
+const notesControls: readonly ScreenControl[] = [{ role: "field", label: "Search your notes" }, { role: "button", label: "Back" }]
+function notesScreen(controls: readonly ScreenControl[] = notesControls, sensitive = false) {
+  const { observation, screen } = encodeTurnContext({
+    observation: { view: "notes", revision: 1, sensitive },
+    screen: { view: "notes", layer: "notes-list", revision: 1, controls, text: "", truncated: false },
+  }, { optionalFields: true })
+  return { observation, ...(screen === undefined ? {} : { screen: { ...screen, controls: [...screen.controls] } }) }
+}
+
+it.effect(`The model reads a trip, a return and the owner's own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "The model reads eligible owner messages for a zone or trip, and refuses answers of any other shape"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")`, effect () => {
   const owner = ownerTurnRuntime()
   const seen = ports()
   const evaluators = personalAssistantPlugin.evaluators
   const state = { values: {}, data: {}, text: "" }
-  const said = (id: string, text: string, travel: unknown, zone: unknown) => effect {
+  const said = (id: string, text: string, travel: unknown, zone: unknown, screen?: ReturnType<typeof notesScreen>) => effect {
+    const message = heard(id, text)
     owner.answers.push({ PERSONAL_ASSISTANT_OWNER_TRAVEL: travel, PERSONAL_ASSISTANT_OWNER_TIMEZONE: zone })
-    const run = try runEvaluators({ runtime: owner.runtime, message: heard(id, text), state, options: {}, evaluators, postTurn: false })
+    const run = try runEvaluators({
+      runtime: owner.runtime,
+      message: screen === undefined ? message : { ...message, content: { ...message.content, source: "device", metadata: screen } },
+      state, options: {}, evaluators, postTurn: false,
+    })
+    owner.answers.length = 0
     const facts = try tryPromise(() => onAgent(owner.runtime, ownerFacts()))
     const receipts = run.results.flatMap((result) => result.effectReceipts ?? []).length
     return { invalid: run.errors.filter(({ error }) => error.includes("missing or invalid")).map(({ evaluatorName }) => evaluatorName), facts, receipts }
@@ -1019,6 +1034,23 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
     const guest = try runEvaluators({ runtime: owner.runtime, message: { ...heard("guest-turn", "I moved to Central time"), entityId: "guest-1" as UUID }, state, options: {}, evaluators, postTurn: false })
     const guestPrompted = owner.prompts.length !== beforeGuest
     const back = try said("t6", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
+    const screen = notesScreen()
+    const beforeScreen = owner.prompts.length
+    const typed = try said("screen-fill", "Fill Search your notes with my timezone is Europe/Paris and I am away",
+      { signal: "away", until: inThreeDays }, { zone: "Europe/Paris" }, screen)
+    const pressed = try said("screen-press", "Press Back", { signal: "away", until: inThreeDays }, { zone: "Europe/Paris" }, screen)
+    const viewed = try said("screen-read", "What controls are visible?", { signal: "away", until: inThreeDays }, { zone: "Europe/Paris" }, screen)
+    const screenPrompts = owner.prompts.length - beforeScreen
+    const noted = try said("same-screen-facts", "My timezone is America/Toronto and I am away",
+      { signal: "away", until: inThreeDays }, { zone: "America/Toronto" }, screen)
+    const mixed = try said("mixed-screen-facts", "Press Back, and my timezone is America/Chicago",
+      { signal: "none", until: "" }, { zone: "America/Chicago" }, screen)
+    const mixedFill = try said("mixed-fill-facts", 'Fill Search your notes with "coffee", and my timezone is America/Denver',
+      { signal: "none", until: "" }, { zone: "America/Denver" }, screen)
+    const ambiguous = try said("ambiguous-control", "Press Back", { signal: "none", until: "" }, { zone: "Europe/Berlin" },
+      notesScreen([...notesControls, { role: "button", label: "Back" }]))
+    const withheld = try said("withheld-screen", "What controls are visible?", { signal: "none", until: "" }, { zone: "Europe/London" },
+      notesScreen(notesControls, true))
     const tripDay = (facts: typeof away.facts) => facts.travel === undefined || facts.travel.endAt === 0 ? undefined : isoDay(facts.travel.endAt)
     try equal({
       prompt: [asked.includes(JSON.stringify("I'm traveling until Friday")), asked.includes(`${today} (today)`), asked.includes(`is ${inThreeDays};`), asked.includes("someone else's trip")],
@@ -1026,15 +1058,80 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       zone: [zone.facts.zone, zone.receipts], unknownZone: [unknownZone.facts.zone, unknownZone.receipts],
       wrongShape: [wrongShape.invalid, tripDay(wrongShape.facts), wrongShape.facts.zone, wrongShape.receipts],
       guest: [guest.activeEvaluators, guest.results, guestPrompted], back: [tripDay(back.facts), back.facts.travel?.endAt],
+      screen: [screenPrompts, [typed, pressed, viewed].map(({ facts }) => [facts.zone, tripDay(facts)])],
+      sameScreenFacts: [noted.facts.zone, tripDay(noted.facts), mixed.facts.zone, mixedFill.facts.zone, ambiguous.facts.zone, withheld.facts.zone],
     }, {
       prompt: [true, true, true, true],
       away: inThreeDays, someoneElse: inThreeDays, unread: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, ""],
       zone: ["America/Los_Angeles", 1], unknownZone: ["America/Los_Angeles", 0],
       wrongShape: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, "America/Los_Angeles", 0],
       guest: [[], [], false], back: [undefined, 0],
+      screen: [0, Array.from({ length: 3 }, () => ["America/Los_Angeles", undefined])],
+      sameScreenFacts: ["America/Toronto", inThreeDays, "America/Chicago", "America/Denver", "Europe/Berlin", "Europe/London"],
     })
   }
 })
+
+module notesWire {
+  import { ConversationRecord } from "@elizaos/agent"
+  import { assert } from "@effect/vitest"
+  import { Schema } from "effect"
+
+  export async function speakWithNotesVisible(port: number, token: string, metadata: unknown) {
+    const post = (path: string, body: object) => fetch(`http://127.0.0.1:${port}${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+    })
+    const created = await post("/api/conversations", {})
+    assert.equal(created.status, 201)
+    const { conversation } = Schema.decodeUnknownSync(Schema.Struct({ conversation: ConversationRecord }))(await created.json())
+    const told = await post(`/api/conversations/${conversation.id}/messages`, {
+      text: "My timezone is America/Toronto and I am away", metadata,
+    })
+    const reply = Schema.decodeUnknownSync(Schema.Struct({ text: Schema.String }))(await told.json())
+    return { status: told.status, text: reply.text }
+  }
+}
+import { speakWithNotesVisible } from notesWire
+
+it.live('Keep a real owner fact from conversation with Notes in front after the reply is delivered (spec/assistant/travel.md, "Story: Tell the assistant my zone and my trips in conversation"; spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "assistant-notes-facts-" })
+    const token = "test-owner-notes-facts".repeat(3)
+    const assistant = { ...personalAssistantPlugin, actions: personalAssistantPlugin.actions.map((action) => ({ ...action })) }
+    const launch = try parseLaunch(JSON.stringify({
+      schema: 1, character: { name: "Eliza", system: "Help the owner." },
+      policy: { actions: { allowed: ["REPLY"] }, plugins: { load: ["@elizaos/agent/scheduled-tasks", assistant.name] } },
+      model: { backend: "none" }, embeddings: "none", timeZone: "UTC", callerRole: "owner",
+    }), JSON.stringify({ version: 1, token, epoch: 1 }))
+    const { binding, runtime } = try acquireRelease(
+      startAgent({ ...launch, stateDirectory, binding: { kind: "http", port: 0 }, bundled: new Map([[assistant.name, assistant]]) }),
+      (agent) => Effect.promise(() => agent.stop()),
+    )
+    if (binding.kind !== "http") return try Effect.die("Expected the local owner HTTP binding")
+    const learning = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    runtime.registerModel(ModelType.TEXT_LARGE, async () => "[answer] I heard you.", "assistant-facts-test")
+    runtime.registerModel(ModelType.TEXT_SMALL, async () => {
+      learning.resolve()
+      await release.promise
+      return JSON.stringify({
+        PERSONAL_ASSISTANT_OWNER_TRAVEL: { signal: "away", until: "" },
+        PERSONAL_ASSISTANT_OWNER_TIMEZONE: { zone: "America/Toronto" },
+      })
+    }, "assistant-facts-test")
+    try ensuring(effect {
+      const delivered = try tryPromise(() => speakWithNotesVisible(binding.port, token, notesScreen()))
+      try equal(delivered, { status: 200, text: "I heard you." })
+      try timeout(tryPromise(() => learning.promise), "5 seconds")
+      try equal(try tryPromise(() => onAgent(runtime, ownerFacts())), { zone: "" })
+    }, sync(() => release.resolve()))
+    try tryPromise(() => drainPostDeliveryTasks(runtime))
+    const facts = try tryPromise(() => onAgent(runtime, ownerFacts()))
+    try equal([facts.zone, (facts.travel?.endAt ?? 0) > Date.now()], ["America/Toronto", true])
+  }
+}, 30_000)
 
 const routineCall = (method: string, target: string) => admitRoute(routineRoutes(() => undefined).map(({ method, path }) => ({ method, path })), {
   method, target, streamed: false, body: method === "DELETE" ? undefined : new TextEncoder().encode("{}"),
