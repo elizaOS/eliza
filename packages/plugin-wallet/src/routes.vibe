@@ -114,6 +114,7 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         return replied(Effect.map(wallet.ask({
           family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim(),
           ...(sent.account === undefined ? {} : { account: sent.account }),
+          ...(sent.service === undefined ? {} : { service: sent.service }),
         }, "OwnerAsks"), ({ request }) => request), signal)
       },
     },
