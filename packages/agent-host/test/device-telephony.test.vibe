@@ -711,6 +711,8 @@ it(`A denial or a report of an emergency is never itself an emergency request, w
     ["I didn't say that I need an ambulance", false], ["I did not say that I need an ambulance", false], ["I didn't say you need an ambulance", false],
     ["we don't think they need an ambulance", false], ["I don't feel I need an ambulance", false], ["I don't suppose I need an ambulance", false],
     ["I don't think I need an ambulance. Can you ask the doctor to call me?", false],
+    ["I don't need an ambulance, can you call the pharmacy back?", false],
+    ["I don't think I need an ambulance, can you call the pharmacy back?", false],
     ["I never said I need an ambulance", false], ["I never thought I need an ambulance", false], ["I never felt I need an ambulance", false], ["I never believed I need an ambulance", false],
     ["no I don't need an ambulance", false], ["no need for an ambulance", false], ["no need an ambulance", false],
     ["they called the police yesterday", false], ["don't call the police", false], ["do not call 911", false],

@@ -186,7 +186,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   if ((labelled.length === 1 && labelled[0] === control) || (pressed !== undefined && namesControl(phraseOf(pressed), control, screen))) return "ScreenExplicit"
   if (answersOf(screen).length !== 1 || screen.truncated) return "ScreenUnclear"
   const words = keptWords(wordsOf(target))
-  if (words.length === 0) return unaffirmed !== said && quotesQuestion(turn.replyBefore, layer) ? "ScreenExplicit" : "ScreenUnclear"
+  if (words.length === 0) return unaffirmed !== said && target === unaffirmed && quotesQuestion(turn.replyBefore, layer) ? "ScreenExplicit" : "ScreenUnclear"
   const question = questionWords(layer)
   const labelWords = wordsOf(control.label).filter((word) => !fillerWords.has(word))
   const leads = [question[0], affirmingWords.has(labelWords[0] ?? "") ? undefined : keptWords(labelWords)[0]]

@@ -265,11 +265,15 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
 }
 
 effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
-  if (ownerConfirmed(true, matches === undefined && ask.answer !== "declined" && namedInWords(target.name, ask.words), false)) return undefined
+  const answer = confirmationAnswer(ask.words, target.name)
+  if (ownerConfirmed(true, matches === undefined && answer !== "declined" && namedInWords(target.name, ask.words), false)) return undefined
   const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
-  const answersQuestion = ask.answer === "yes" || (ask.answer === "none" && (replyName === "exact" || replyName === "bare"))
+  const answersQuestion = answer === "yes" || (answer === "none" && (replyName === "exact" || replyName === "bare"))
   const pending = ask.pending
-  if (ask.answer === "declined") return unconfirmedChange(matches)
+  if (answer === "declined") {
+    try consumeConfirmation(ask)
+    return unconfirmedChange(matches)
+  }
   const fingerprint = try workflowSha({ target, change })
   if (answersQuestion) {
     if (pending === undefined || !currentWorkflowConfirmation(pending.fingerprint, fingerprint, pending.at, ask.nowMs)) return unconfirmedChange(matches)
@@ -333,7 +337,8 @@ effect function changeBeside(
   if (found.kind === "answered") return found.result
   const { row } = found
   const strict: StrictVerb | undefined = row.kind !== "prompt" ? undefined : op === "remove" ? "remove" : op === "activate" && !row.on ? "switchOn" : undefined
-  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined || !namedInWords(row.name, ask.words))) return unconfirmedChange()
+  const answer = confirmationAnswer(ask.words, row.name)
+  if (answer !== "none" && strict === undefined && (answer === "declined" || (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs)) || !namedInWords(row.name, ask.words))) return unconfirmedChange()
   if (strict !== undefined) {
     const confirmation = try confirmChange(ask, promptTarget(row), { verb: strict })
     if (confirmation !== undefined) return confirmation
@@ -362,7 +367,8 @@ effect function editBeside(
   const strict: StrictChange | undefined = row.kind !== "prompt" ? undefined
     : op === "rename" && name !== undefined ? { verb: "rename", name }
     : instruction === undefined ? undefined : { verb: "rewrite", instruction, cron, zone: row.timeZone }
-  if (ask.answer !== "none" && strict === undefined && (ask.answer === "declined" || ask.pending !== undefined || !namedInWords(row.name, ask.words))) return unconfirmedChange()
+  const answer = confirmationAnswer(ask.words, row.name)
+  if (answer !== "none" && strict === undefined && (answer === "declined" || (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs)) || !namedInWords(row.name, ask.words))) return unconfirmedChange()
   if (strict !== undefined) {
     const confirmation = try confirmChange(ask, promptTarget(row), strict)
     if (confirmation !== undefined) return confirmation
@@ -476,7 +482,7 @@ effect function renameWorkflow(
   const changedVersion = row.origin === "generated"
     ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
     : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
-  if (ask.answer === "none") try consumeConfirmation(ask)
+  if (confirmationAnswer(ask.words, current.name) === "none") try consumeConfirmation(ask)
   const workflow = (try readBack(service.detail(current.id))) as WorkflowView
   return {
     success: true, text: `Renamed ${current.name} to “${workflow.name}”.${current.active && !workflow.active ? " Its schedule is now paused. Turn it on again in Workflows." : ""}`,
@@ -500,7 +506,7 @@ effect function changeWorkflowLifecycle(
   const operation = op === "remove" ? "remove" : "restore"
   const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
   if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
-  if (op === "remove" && ask.answer === "none") try consumeConfirmation(ask)
+  if (op === "remove" && confirmationAnswer(ask.words, current.name) === "none") try consumeConfirmation(ask)
   const versionId = String((receipt as Bag).versionId)
   return {
     success: true, text: op === "remove" ? `Removed ${current.name}. Its schedule is off. You can restore it later.` : `Restored ${current.name}. It is off until you turn it on.`,
@@ -518,7 +524,7 @@ effect function perform(
   const zone = ownerZone(runtime, message)
   const reading = { timeZone: zone }
   const ask = try asking(runtime, message, try ownerWords(message), nowMs)
-  if (ask.answer === "declined" && ask.pending !== undefined) {
+  if (ask.answer === "declined" && ask.pending !== undefined && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") {
     try consumeConfirmation(ask)
     if (!READ_OPS.includes(op)) return unconfirmedChange()
   }
@@ -603,7 +609,8 @@ effect function perform(
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) return try editBeside(runtime, service, params, zone, resolved.failure, op, at, ask)
       const current = resolved.success
-      if (ask.answer === "declined" || (ask.pending !== undefined && ask.answer !== "none") || (ask.answer === "yes" && !namedInWords(current.name, ask.words))) return unconfirmedChange()
+      const answer = confirmationAnswer(ask.words, current.name)
+      if (answer === "declined" || (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs) && answer !== "none") || (answer === "yes" && !namedInWords(current.name, ask.words))) return unconfirmedChange()
       if (current.origin !== "generated") return notApplied("WORKFLOW_EDIT_IN_VIEW", `${current.name} was built in the Workflows view. Open it there to change its steps or schedule. From chat you can rename, pause, run or remove it.`)
       const instruction = text(params.instruction) ?? request
       const drafted = try instance.generated.draft({ prompt: instruction, workflowId: current.id })
