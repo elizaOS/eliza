@@ -66,7 +66,8 @@ export default {
     "packages/plugin-goals/src/index.vibe": ["duplicates"],
     "packages/plugin-google-workspace/src/index.vibe": ["duplicates"],
     "packages/plugin-health/src/index.vibe": ["duplicates"],
-    "packages/plugin-knowledge/src/index.vibe": ["duplicates"]
+    "packages/plugin-knowledge/src/index.vibe": ["duplicates"],
+    "packages/plugin-blocker/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {
