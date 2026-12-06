@@ -77,6 +77,17 @@ type CalculateActionInput = | Calculate({ expression: str })
 pure val calculateAction: Action = { name: "CALCULATE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
+### PROPOSE_DEVICE_ACTION offers one typed device operation for the owner and runs nothing itself
+
+`PROPOSE_DEVICE_ACTION` is offered in the general context to the owner. It
+takes one device operation to propose to the enrolled device, narrows its
+offered forms to the turn, and performs no device operation itself.
+
+```quint
+type DeviceProposalActionInput = | Propose({ operation: str })
+pure val deviceProposalAction: Action = { name: "PROPOSE_DEVICE_ACTION", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### Storage, the cloud link and the privacy service are reserved and cannot be listed
 
 They are the agent's own; a load list that names one, or a product plugin

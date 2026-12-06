@@ -4,7 +4,7 @@ import { host, scratch } from "./support/kernel.vibe"
 
 module node {
   import { connect, type Socket } from "node:net"
-  import { Redacted } from "effect"
+  import { Effect, Redacted } from "effect"
   import { createRouter } from "../src/access/router.vibe"
   import { listenOnSocket } from "../src/access/socket.vibe"
   import type { AgentEvent, EventSubscriptions } from "../src/access/events-port.vibe"
@@ -162,7 +162,7 @@ module node {
     await bench.started("hang")
     hung.socket.destroy()
     await hung.closed
-    for (let tries = 0; tries < 50 && !bench.aborts.includes("hang"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    for (let tries = 0; tries < 50 && !bench.aborts.includes("hang"); tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
     return { frames: hung.frames, aborts: [...bench.aborts] }
   }
 
@@ -181,7 +181,7 @@ module node {
     const heard = [await first.next(), await second.next()]
     first.close()
     second.close()
-    for (let tries = 0; tries < 50 && bench.hub.open() > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    for (let tries = 0; tries < 50 && bench.hub.open() > 0; tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
     const anonymous = await sendRaw(bench.path, JSON.stringify({ id: "feed-4", method: "events_subscribe", payload: { streams: ["conversation"] } }))
     const unnamed = await sendRaw(bench.path, JSON.stringify({ id: "feed-5", method: "events_subscribe", payload: { streams: [], headers: { authorization: `Bearer ${token}` } } }))
     const unknown = await sendRaw(bench.path, JSON.stringify({ id: "feed-6", method: "events_subscribe", payload: { streams: ["unknown"], headers: { authorization: `Bearer ${token}` } } }))
