@@ -1,6 +1,8 @@
 // spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/travel.md, "A return ends the trip, a trip starts at the message, and anything else leaves the trip as it was"; spec/assistant/timezone.md, "Whether a name is a zone is the host's zone database to say, and the empty name never is"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"; spec/assistant/timezone.md, "The calendar reads the stored zone, or the agent's zone when none is stored"; spec/assistant/timezone.md, "At a tick, the owner's clock is the travel zone while travelling, else the first zone known"
 import { Machine, calendarZone, opaque, ownerClockZone, stored, type ClockFacts } from "../gen/assistant__timezone.effect.vibe"
-import { travellingAt } from "../gen/assistant__travel.effect.vibe"
+// spec/assistant/travel.md, "The model reads eligible owner messages for a zone or trip, and refuses answers of any other shape"
+import { readsOwnerFacts, travellingAt } from "../gen/assistant__travel.effect.vibe"
+import { deviceTurnFor, exactScreenIntentOf } from "@elizaos/agent-host"
 import { resolveCanonicalOwnerIdForMessage, type EvaluatorRunContext } from "@elizaos/core"
 import { Facts, readRecord, writeRecord } from "./host.vibe"
 
@@ -52,7 +54,9 @@ export interface OwnerFacts {
 
 export async function isOwnerFactTurn({ runtime, message }: Pick<EvaluatorRunContext, "runtime" | "message">): Promise<boolean> {
   if (message.entityId === runtime.agentId || typeof message.content.text !== "string" || message.content.text.trim() === "") return false
-  return message.entityId === await resolveCanonicalOwnerIdForMessage(runtime, message)
+  const original = deviceTurnFor(runtime, message)?.message ?? message
+  const owner = await resolveCanonicalOwnerIdForMessage(runtime, message)
+  return readsOwnerFacts(message.entityId === owner, exactScreenIntentOf(original) !== undefined)
 }
 
 export effect function ownerFacts() {
