@@ -264,7 +264,8 @@ export effect function readToolSetEffect(
 ): (NormalizedAnthropicTool[] | undefined)!ElizaError {
   if (!value) return undefined
   const isArr = Array.isArray(value)
-  const container = value as unknown as Record<string | symbol, unknown>
+  if (!isArr && typeof value !== "object") return undefined
+  const container: object = value
   const entries: Array<[string, unknown]> = []
 
   let keys: string[]
@@ -272,7 +273,7 @@ export effect function readToolSetEffect(
     const lengthField = try readOwnDataDescriptor(container, "length", "ANTHROPIC_UNSAFE_TOOL_CONTAINER")
     if (!lengthField.present || typeof lengthField.value !== "number") return undefined
     keys = Array.from({ length: lengthField.value }, (_, index) => String(index))
-  } else if (typeof value === "object") {
+  } else {
     keys = try Effect.try({
       try: () => Object.keys(container),
       catch: (cause) =>
@@ -282,8 +283,6 @@ export effect function readToolSetEffect(
           cause,
         }),
     })
-  } else {
-    return undefined
   }
   for (const key of keys) {
     const entry = try readOwnDataDescriptor(container, key, "ANTHROPIC_UNSAFE_TOOL_CONTAINER")

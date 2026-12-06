@@ -26,8 +26,22 @@ module browser {
     endedAt: number | undefined
   }
 
+  export type VoiceMachine = Effect.Success<ReturnType<typeof openVoiceMachineEffect>>
+
+  const openVoiceMachineEffect = () => Effect.provide(Machine, machine())
+
+  export function openVoiceMachine(): VoiceMachine {
+    return Effect.runSync(openVoiceMachineEffect())
+  }
+
+  export function advanceVoiceMachine(held: VoiceMachine, event: Event): SessionState | undefined {
+    const before = Effect.runSync(held.get())
+    if (!enabled(before, event)) return undefined
+    return Effect.runSync(held.send(event))
+  }
+
   export class VoiceSession implements RecognizerPort {
-    readonly #machine = Effect.runSync(Effect.provide(Machine, machine()))
+    readonly #machine = openVoiceMachine()
     #capture: Capture | undefined
     #score: AbortController | undefined
     #turn: AbortController | undefined
@@ -91,8 +105,8 @@ module browser {
 
     #send(event: Event): boolean {
       const before = this.state
-      if (!enabled(before, event)) return false
-      const after = Effect.runSync(this.#machine.send(event))
+      const after = advanceVoiceMachine(this.#machine, event)
+      if (after === undefined) return false
       if (before.utterance === "AskingEndOfTurn" && after.utterance !== "AskingEndOfTurn") this.#cancelScore()
       if (before.turn === "AwaitingReply" && after.turn === "NoTurn" && after.lastEnd === "TurnAborted") {
         if (after.rejoined > 0) this.#text = [this.#sent?.text, this.#text].filter(Boolean).join(" ")
@@ -242,4 +256,4 @@ module browser {
     }
   }
 }
-export { VoiceSession } from browser
+export { VoiceSession, advanceVoiceMachine, openVoiceMachine, type VoiceMachine } from browser

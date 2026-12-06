@@ -1,0 +1,453 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+import type { IAgentRuntime } from "@elizaos/core"
+import {
+  audioLaneDucksLower,
+  audioLanePriority,
+  enabled as voiceEnabled,
+  initial as initialVoice,
+  step as voiceStep,
+  type AudioLane,
+  type Event as VoiceEvent,
+  type VoiceChannelState,
+} from "../gen/discord__voice.effect.vibe"
+import {
+  discordPcmToPipelineFrame,
+  loadOptionalDiscordVoiceModule,
+  pcm16ToFloat32,
+  resampleLinear,
+  type DynamicVoiceModule,
+} from "./native.vibe"
+import { parseBoolSetting } from "./types.vibe"
+
+export const DISCORD_AUDIO_LANE_TTS = "tts" as const
+export const DISCORD_AUDIO_LANE_MUSIC = "music" as const
+export const DISCORD_AUDIO_LANE_SFX = "sfx" as const
+export const DISCORD_AUDIO_LANE_AMBIENT = "ambient" as const
+
+export type DiscordAudioLane =
+  | typeof DISCORD_AUDIO_LANE_TTS
+  | typeof DISCORD_AUDIO_LANE_MUSIC
+  | typeof DISCORD_AUDIO_LANE_SFX
+  | typeof DISCORD_AUDIO_LANE_AMBIENT
+
+export interface DiscordAudioLaneConfig {
+  readonly lane: DiscordAudioLane
+  readonly priority: number
+  readonly ducksLowerLanes: boolean
+  readonly duckGain: number
+  readonly defaultVolume: number
+}
+
+export type DiscordAudioLaneConfigMap = Readonly<Record<DiscordAudioLane, DiscordAudioLaneConfig>>
+
+function toSpecLane(lane: DiscordAudioLane): AudioLane {
+  if (lane === "tts") return "LaneTts"
+  if (lane === "sfx") return "LaneSfx"
+  if (lane === "music") return "LaneMusic"
+  return "LaneAmbient"
+}
+
+export const DEFAULT_DISCORD_AUDIO_LANES: DiscordAudioLaneConfigMap = {
+  tts: {
+    lane: "tts",
+    priority: audioLanePriority("LaneTts"),
+    ducksLowerLanes: audioLaneDucksLower("LaneTts"),
+    duckGain: 1.0,
+    defaultVolume: 1.0,
+  },
+  sfx: {
+    lane: "sfx",
+    priority: audioLanePriority("LaneSfx"),
+    ducksLowerLanes: audioLaneDucksLower("LaneSfx"),
+    duckGain: 0.7,
+    defaultVolume: 0.9,
+  },
+  music: {
+    lane: "music",
+    priority: audioLanePriority("LaneMusic"),
+    ducksLowerLanes: audioLaneDucksLower("LaneMusic"),
+    duckGain: 0.25,
+    defaultVolume: 0.5,
+  },
+  ambient: {
+    lane: "ambient",
+    priority: audioLanePriority("LaneAmbient"),
+    ducksLowerLanes: audioLaneDucksLower("LaneAmbient"),
+    duckGain: 0.2,
+    defaultVolume: 0.35,
+  },
+}
+
+export function normalizeDiscordAudioLane(raw?: string | null): DiscordAudioLane {
+  const norm = (raw ?? "").trim().toLowerCase()
+  if (norm === "music") return "music"
+  if (norm === "sfx") return "sfx"
+  if (norm === "ambient") return "ambient"
+  return "tts"
+}
+
+export function getDiscordAudioLaneConfig(lane?: string | null): DiscordAudioLaneConfig {
+  return DEFAULT_DISCORD_AUDIO_LANES[normalizeDiscordAudioLane(lane)]
+}
+
+export type DiscordAudioSinkStatus = "idle" | "playing" | "stopped"
+
+export interface DiscordAudioPlaybackHandle {
+  readonly id: string
+  readonly lane: DiscordAudioLane
+  stop(): Promise<void>
+}
+
+export interface DiscordAudioSinkPlayOptions {
+  readonly lane?: DiscordAudioLane
+  readonly volume?: number
+  readonly title?: string
+}
+
+export interface IDiscordAudioSink {
+  readonly targetId: string
+  getStatus(): DiscordAudioSinkStatus
+  play(audio: Uint8Array | string, options?: DiscordAudioSinkPlayOptions): Promise<DiscordAudioPlaybackHandle>
+  stop(lane?: DiscordAudioLane): Promise<void>
+}
+
+export interface DiscordVoiceTargetRegistration {
+  readonly targetId: string
+  readonly accountId: string
+  readonly guildId: string
+  readonly channelId: string
+  readonly channelName?: string
+  readonly disconnect?: () => Promise<void>
+}
+
+export interface DiscordVoiceTarget extends DiscordVoiceTargetRegistration {
+  readonly joinedAt: number
+  readonly transcribing: boolean
+  readonly activeLane: DiscordAudioLane | null
+}
+
+export class DiscordVoiceTargetRegistry {
+  private readonly targets = new Map<string, DiscordVoiceTargetRegistration>()
+  private readonly states = new Map<string, VoiceChannelState>()
+
+  private keyFor(guildId: string, channelId: string): string {
+    return `${guildId}:${channelId}`
+  }
+
+  private stateFor(key: string): VoiceChannelState {
+    const existing = this.states.get(key)
+    if (existing) return existing
+    this.states.set(key, initialVoice)
+    return initialVoice
+  }
+
+  stepMachine(key: string, event: VoiceEvent): { readonly accepted: boolean; readonly state: VoiceChannelState } {
+    const current = this.stateFor(key)
+    if (!voiceEnabled(current, event)) return { accepted: false, state: current }
+    const next = voiceStep(current, event)
+    this.states.set(key, next)
+    return { accepted: true, state: next }
+  }
+
+  getMachineState(key: string): VoiceChannelState {
+    return this.stateFor(key)
+  }
+
+  register(reg: DiscordVoiceTargetRegistration): boolean {
+    const channelKey = this.keyFor(reg.guildId, reg.channelId)
+    const stepped = this.stepMachine(channelKey, { type: "joinVoice", account: reg.accountId })
+    if (!stepped.accepted) return false
+    this.targets.set(reg.targetId, reg)
+    return true
+  }
+
+  unregister(targetId: string): DiscordVoiceTargetRegistration | undefined {
+    const reg = this.targets.get(targetId)
+    if (!reg) return undefined
+    const channelKey = this.keyFor(reg.guildId, reg.channelId)
+    this.stepMachine(channelKey, { type: "leaveVoice", account: reg.accountId })
+    this.targets.delete(targetId)
+    return reg
+  }
+
+  isClaimed(guildId: string, channelId: string): boolean {
+    return this.stateFor(this.keyFor(guildId, channelId)).claimed
+  }
+
+  get(query: { readonly targetId?: string; readonly guildId?: string; readonly channelId?: string; readonly accountId?: string }): DiscordVoiceTarget | undefined {
+    const list = this.list(query)
+    return list[0]
+  }
+
+  list(query?: { readonly targetId?: string; readonly guildId?: string; readonly channelId?: string; readonly accountId?: string }): DiscordVoiceTarget[] {
+    const out: DiscordVoiceTarget[] = []
+    for (const reg of this.targets.values()) {
+      if (query?.targetId && reg.targetId !== query.targetId) continue
+      if (query?.guildId && reg.guildId !== query.guildId) continue
+      if (query?.channelId && reg.channelId !== query.channelId) continue
+      if (query?.accountId && reg.accountId !== query.accountId) continue
+      const st = this.stateFor(this.keyFor(reg.guildId, reg.channelId))
+      out.push({
+        ...reg,
+        joinedAt: Date.now(),
+        transcribing: st.transcribing,
+        activeLane: st.playing
+          ? (st.activeLane === "LaneTts" ? "tts" : st.activeLane === "LaneSfx" ? "sfx" : st.activeLane === "LaneMusic" ? "music" : "ambient")
+          : null,
+      })
+    }
+    return out
+  }
+
+  clear(): void {
+    for (const reg of this.targets.values()) {
+      this.stepMachine(this.keyFor(reg.guildId, reg.channelId), { type: "leaveVoice", account: reg.accountId })
+    }
+    this.targets.clear()
+  }
+}
+
+export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
+  private status: DiscordAudioSinkStatus = "idle"
+  private playSeq = 0
+
+  constructor(
+    readonly targetId: string,
+    private readonly registry: DiscordVoiceTargetRegistry,
+    private readonly guildId: string,
+    private readonly channelId: string,
+    private readonly accountId: string,
+  ) {}
+
+  getStatus(): DiscordAudioSinkStatus {
+    return this.status
+  }
+
+  async play(_audio: Uint8Array | string, options: DiscordAudioSinkPlayOptions = {}): Promise<DiscordAudioPlaybackHandle> {
+    const lane = normalizeDiscordAudioLane(options.lane)
+    const key = `${this.guildId}:${this.channelId}`
+    const res = this.registry.stepMachine(key, { type: "startPlayback", account: this.accountId, lane: toSpecLane(lane) })
+    if (!res.accepted) {
+      throw new Error(`Voice audio lane "${lane}" cannot preempt active playback on ${this.targetId}.`)
+    }
+    this.status = "playing"
+    this.playSeq += 1
+    const id = `${this.targetId}:play:${this.playSeq}`
+    return {
+      id,
+      lane,
+      stop: async () => {
+        await this.stop(lane)
+      },
+    }
+  }
+
+  async stop(_lane?: DiscordAudioLane): Promise<void> {
+    const key = `${this.guildId}:${this.channelId}`
+    this.registry.stepMachine(key, { type: "stopPlayback", account: this.accountId })
+    this.status = "stopped"
+  }
+}
+
+export class AudioMonitor {
+  private readonly chunks: Uint8Array[] = []
+  private totalBytes = 0
+  private ended = false
+  private flaggedIndex = -1
+
+  constructor(private readonly maxBytes = 2 * 1024 * 1024) {}
+
+  push(chunk: Uint8Array): void {
+    if (this.ended || chunk.byteLength === 0) return
+    this.chunks.push(chunk)
+    this.totalBytes += chunk.byteLength
+    while (this.totalBytes > this.maxBytes && this.chunks.length > 0) {
+      const dropped = this.chunks.shift()
+      if (!dropped) break
+      this.totalBytes -= dropped.byteLength
+      if (this.flaggedIndex > 0) this.flaggedIndex -= 1
+    }
+  }
+
+  flag(): void {
+    if (this.flaggedIndex < 0) {
+      this.flaggedIndex = Math.max(0, this.chunks.length - 1)
+    }
+  }
+
+  isFlagged(): boolean {
+    return this.flaggedIndex >= 0
+  }
+
+  isEnded(): boolean {
+    return this.ended
+  }
+
+  getBufferFromStart(): Uint8Array {
+    const out = new Uint8Array(this.totalBytes)
+    let offset = 0
+    for (const chunk of this.chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
+  }
+
+  reset(): void {
+    this.chunks.length = 0
+    this.totalBytes = 0
+    this.flaggedIndex = -1
+  }
+
+  stop(): void {
+    this.ended = true
+    this.reset()
+  }
+}
+
+export const MEETING_PIPELINE_SAMPLE_RATE = 16000
+export const DISCORD_VOICE_TRANSCRIPTS_SETTING = "DISCORD_VOICE_TRANSCRIPTS"
+
+export function isVoiceTranscriptsSettingEnabled(runtime: IAgentRuntime): boolean {
+  return parseBoolSetting(runtime.getSetting(DISCORD_VOICE_TRANSCRIPTS_SETTING), false)
+}
+
+export interface VoiceTranscriptEntry {
+  readonly speakerId: string
+  readonly speakerName: string
+  readonly text: string
+  readonly timestamp: number
+}
+
+export interface VoiceTranscriptSession {
+  readonly channelId: string
+  readonly guildId: string
+  readonly accountId: string
+  readonly startedAt: number
+  readonly entries: readonly VoiceTranscriptEntry[]
+}
+
+export { discordPcmToPipelineFrame, pcm16ToFloat32, resampleLinear }
+
+export async function loadDiscordVoiceModule(): Promise<DynamicVoiceModule | null> {
+  return loadOptionalDiscordVoiceModule()
+}
+
+export class VoiceManager {
+  readonly registry = new DiscordVoiceTargetRegistry()
+  private readonly sinks = new Map<string, DiscordVoiceTargetAudioSink>()
+  private readonly monitors = new Map<string, AudioMonitor>()
+  private readonly transcripts = new Map<string, VoiceTranscriptEntry[]>()
+  private readonly maxTranscriptEntries = 200
+
+  constructor(private readonly runtime: IAgentRuntime) {}
+
+  async joinChannel(params: {
+    readonly accountId: string
+    readonly guildId: string
+    readonly channelId: string
+    readonly channelName?: string
+    readonly startTranscription?: boolean
+    readonly disconnect?: () => Promise<void>
+  }): Promise<{ readonly ok: boolean; readonly targetId: string; readonly error?: string }> {
+    const targetId = `${params.accountId}:${params.guildId}:${params.channelId}`
+    const ok = this.registry.register({
+      targetId,
+      accountId: params.accountId,
+      guildId: params.guildId,
+      channelId: params.channelId,
+      ...(params.channelName ? { channelName: params.channelName } : {}),
+      ...(params.disconnect ? { disconnect: params.disconnect } : {}),
+    })
+    if (!ok) {
+      return { ok: false, targetId, error: "Voice channel is already claimed by another account." }
+    }
+    const sink = new DiscordVoiceTargetAudioSink(targetId, this.registry, params.guildId, params.channelId, params.accountId)
+    this.sinks.set(targetId, sink)
+    if (params.startTranscription || isVoiceTranscriptsSettingEnabled(this.runtime)) {
+      this.startTranscription(params.accountId, params.guildId, params.channelId)
+    }
+    return { ok: true, targetId }
+  }
+
+  async leaveChannel(accountId: string, guildId: string, channelId: string): Promise<boolean> {
+    const targetId = `${accountId}:${guildId}:${channelId}`
+    const sink = this.sinks.get(targetId)
+    if (sink) {
+      await sink.stop().catch(() => undefined)
+      this.sinks.delete(targetId)
+    }
+    const monitor = this.monitors.get(targetId)
+    if (monitor) {
+      monitor.stop()
+      this.monitors.delete(targetId)
+    }
+    const reg = this.registry.unregister(targetId)
+    if (!reg) return false
+    if (reg.disconnect) {
+      await reg.disconnect().catch(() => undefined)
+    }
+    return true
+  }
+
+  startTranscription(accountId: string, guildId: string, channelId: string): boolean {
+    const key = `${guildId}:${channelId}`
+    const res = this.registry.stepMachine(key, { type: "startTranscription", account: accountId })
+    if (!res.accepted) return false
+    if (!this.transcripts.has(key)) {
+      this.transcripts.set(key, [])
+    }
+    return true
+  }
+
+  stopTranscription(accountId: string, guildId: string, channelId: string): VoiceTranscriptEntry[] {
+    const key = `${guildId}:${channelId}`
+    this.registry.stepMachine(key, { type: "stopTranscription", account: accountId })
+    const entries = [...(this.transcripts.get(key) ?? [])]
+    this.transcripts.delete(key)
+    return entries
+  }
+
+  recordTranscriptUtterance(
+    guildId: string,
+    channelId: string,
+    entry: VoiceTranscriptEntry,
+  ): void {
+    const key = `${guildId}:${channelId}`
+    if (!this.registry.getMachineState(key).transcribing) return
+    const list = this.transcripts.get(key) ?? []
+    list.push(entry)
+    if (list.length > this.maxTranscriptEntries) {
+      list.splice(0, list.length - this.maxTranscriptEntries)
+    }
+    this.transcripts.set(key, list)
+  }
+
+  getTranscriptSnapshot(guildId: string, channelId: string, limit = 20): readonly VoiceTranscriptEntry[] {
+    const list = this.transcripts.get(`${guildId}:${channelId}`) ?? []
+    return list.slice(-Math.max(1, limit))
+  }
+
+  getAudioSink(targetId: string): DiscordVoiceTargetAudioSink | undefined {
+    return this.sinks.get(targetId)
+  }
+
+  getMonitor(targetId: string): AudioMonitor {
+    let monitor = this.monitors.get(targetId)
+    if (!monitor) {
+      monitor = new AudioMonitor()
+      this.monitors.set(targetId, monitor)
+    }
+    return monitor
+  }
+
+  async stopAll(): Promise<void> {
+    for (const target of this.registry.list()) {
+      await this.leaveChannel(target.accountId, target.guildId, target.channelId)
+    }
+    this.sinks.clear()
+    for (const monitor of this.monitors.values()) monitor.stop()
+    this.monitors.clear()
+    this.transcripts.clear()
+  }
+}

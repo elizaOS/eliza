@@ -1,0 +1,495 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"
+import type { Content, HandlerCallback, IAgentRuntime, Memory, Plugin, UUID } from "@elizaos/core"
+import type { SecretXCredential, XDmMode, XSession, XWritePolicy } from "../gen/x.effect.vibe"
+
+export const X_DEFAULT_ACCOUNT_ID = "default"
+export const X_TWEET_MAX_LENGTH = 280
+export const X_QUOTE_LINK_WEIGHT = 24
+export const X_MAX_DM_LENGTH = 10_000
+export const X_MAX_RESULTS_PER_PAGE = 100
+export const X_RECENT_SEARCH_MIN_RESULTS = 10
+export const X_USER_TWEETS_MIN_RESULTS = 5
+export const X_BROKER_FETCH_TIMEOUT_MS = 30_000
+export const X_BROKER_RESPONSE_MAX_BYTES = 16 * 1024
+export const X_MEDIA_MAX_BYTES = 15 * 1024 * 1024
+export const X_CONNECTOR_CONTEXTS = ["social", "connectors", "messaging", "x"] as const
+export const X_CONNECTOR_CAPABILITIES = [
+  "send_dm",
+  "read_dms",
+  "post",
+  "reply",
+  "quote",
+  "engage",
+  "read_feed",
+  "search",
+] as const
+
+export type TwitterAuthMode = "env" | "oauth" | "broker"
+export type TwitterDmPolicy = "open" | "pairing" | "allowlist" | "disabled"
+
+export type XAccountCapability =
+  | "post"
+  | "reply"
+  | "dm"
+  | "read_timeline"
+  | "read_mentions"
+  | "search"
+  | "engage"
+
+export interface XAccountCapabilityStatus {
+  readonly capability: XAccountCapability
+  readonly available: boolean
+  readonly reason?: string
+}
+
+export interface XAccountStatus {
+  readonly accountId: string
+  readonly authMode: TwitterAuthMode
+  readonly configured: boolean
+  readonly connected: boolean
+  readonly profile?: TwitterProfile
+  readonly missingSettings: readonly string[]
+  readonly capabilities: readonly XAccountCapabilityStatus[]
+  readonly dryRun: boolean
+  readonly dmPolicy: TwitterDmPolicy
+  readonly rateLimitBackoffSec: number
+}
+
+export type XCredentials =
+  | {
+      readonly kind: "oauth1"
+      readonly appKey: Redacted.Redacted<SecretXCredential>
+      readonly appSecret: Redacted.Redacted<SecretXCredential>
+      readonly accessToken: Redacted.Redacted<SecretXCredential>
+      readonly accessSecret: Redacted.Redacted<SecretXCredential>
+    }
+  | {
+      readonly kind: "oauth2"
+      readonly accessToken: Redacted.Redacted<SecretXCredential>
+    }
+
+export interface OAuth1Credentials {
+  readonly appKey: Redacted.Redacted<SecretXCredential>
+  readonly appSecret: Redacted.Redacted<SecretXCredential>
+  readonly accessToken: Redacted.Redacted<SecretXCredential>
+  readonly accessSecret: Redacted.Redacted<SecretXCredential>
+}
+
+export type BrokerAuthCredentials =
+  | { readonly kind: "oauth1"; readonly credentials: OAuth1Credentials }
+  | { readonly kind: "oauth2"; readonly accessToken: Redacted.Redacted<SecretXCredential> }
+
+export interface StoredOAuth2Tokens {
+  readonly access_token: string
+  readonly refresh_token?: string
+  readonly expires_at: number
+  readonly scope?: string
+  readonly token_type?: string
+}
+
+export interface TokenStore {
+  load(): Promise<StoredOAuth2Tokens | null>
+  save(tokens: StoredOAuth2Tokens): Promise<void>
+  clear(): Promise<void>
+}
+
+export interface XAccount {
+  readonly binding: XSession
+  readonly credentials: XCredentials
+  readonly policy: XWritePolicy
+  readonly dmMode: XDmMode
+  readonly allowedSenders: ReadonlySet<string>
+  readonly pollSeconds: number
+  readonly apiBaseUrl?: string
+}
+
+export interface TwitterClientState {
+  readonly accountId?: string
+  readonly TWITTER_ACCOUNT_ID?: string
+  readonly TWITTER_DEFAULT_ACCOUNT_ID?: string
+  readonly TWITTER_AUTH_MODE?: TwitterAuthMode
+  readonly TWITTER_API_KEY?: string
+  readonly TWITTER_API_SECRET_KEY?: string
+  readonly TWITTER_ACCESS_TOKEN?: string
+  readonly TWITTER_ACCESS_TOKEN_SECRET?: string
+  readonly secretAppKey?: Redacted.Redacted<SecretXCredential>
+  readonly secretAppSecret?: Redacted.Redacted<SecretXCredential>
+  readonly secretAccessToken?: Redacted.Redacted<SecretXCredential>
+  readonly secretAccessSecret?: Redacted.Redacted<SecretXCredential>
+  readonly secretBrokerToken?: Redacted.Redacted<SecretXCredential>
+  readonly TWITTER_CLIENT_ID?: string
+  readonly TWITTER_REDIRECT_URI?: string
+  readonly TWITTER_SCOPES?: string
+  readonly TWITTER_BROKER_URL?: string
+  readonly TWITTER_BROKER_TOKEN?: string
+  readonly TWITTER_PERSONAL_DM_ROUTER_URL?: string
+  readonly TWITTER_DRY_RUN?: string | boolean
+  readonly TWITTER_TARGET_USERS?: string
+  readonly TWITTER_ENABLE_POST?: string | boolean
+  readonly TWITTER_ENABLE_REPLIES?: string | boolean
+  readonly TWITTER_ENABLE_DMS?: string | boolean
+  readonly TWITTER_ENABLE_ACTIONS?: string | boolean
+  readonly TWITTER_ENABLE_DISCOVERY?: string | boolean
+  readonly TWITTER_POST_IMMEDIATELY?: string | boolean
+  readonly TWITTER_DM_POLICY?: string
+  readonly TWITTER_DM_POLL_INTERVAL_SECONDS?: string
+  readonly TWITTER_POST_INTERVAL_MIN?: string
+  readonly TWITTER_POST_INTERVAL_MAX?: string
+  readonly TWITTER_ENGAGEMENT_INTERVAL_MIN?: string
+  readonly TWITTER_ENGAGEMENT_INTERVAL_MAX?: string
+  readonly TWITTER_DISCOVERY_INTERVAL_MIN?: string
+  readonly TWITTER_DISCOVERY_INTERVAL_MAX?: string
+  readonly TWITTER_API_BASE_URL?: string
+  readonly TWITTER_ALLOWED_DM_SENDERS?: string
+  readonly [key: string]: unknown
+}
+
+export interface TwitterProfile {
+  readonly id: string
+  readonly username: string
+  readonly screenName: string
+  readonly bio: string
+  readonly nicknames: readonly string[]
+  readonly followersCount?: number
+  readonly followingCount?: number
+  readonly tweetsCount?: number
+  readonly avatar?: string
+}
+
+export interface TwitterAccountSession {
+  readonly accountId: string
+  readonly epoch: number
+  readonly profile: TwitterProfile
+  readonly authMode: TwitterAuthMode
+}
+
+export interface Mention {
+  readonly id: string
+  readonly username?: string
+  readonly name?: string
+}
+
+export interface Photo {
+  readonly id: string
+  readonly url: string
+  readonly alt_text?: string
+}
+
+export interface Video {
+  readonly id: string
+  readonly preview: string
+  readonly url?: string
+}
+
+export interface PollOption {
+  readonly position?: number
+  readonly label: string
+  readonly votes?: number
+}
+
+export interface PollData {
+  readonly id?: string
+  readonly options: readonly PollOption[]
+  readonly duration_minutes?: number
+  readonly end_datetime?: string
+  readonly voting_status?: string
+}
+
+export interface Tweet {
+  readonly id: string
+  readonly text: string
+  readonly userId: string
+  readonly username: string
+  readonly name: string
+  readonly conversationId?: string
+  readonly timestamp?: number
+  readonly permanentUrl: string
+  readonly hashtags: readonly string[]
+  readonly mentions: readonly Mention[]
+  readonly urls: readonly string[]
+  readonly photos: readonly Photo[]
+  readonly videos: readonly Video[]
+  readonly poll: PollData | null
+  readonly thread: readonly Tweet[]
+  readonly likes: number
+  readonly retweets: number
+  readonly replies: number
+  readonly quotes: number
+  readonly views: number
+  readonly isReply: boolean
+  readonly isRetweet: boolean
+  readonly isQuoted: boolean
+  readonly inReplyToStatusId?: string
+  readonly quotedStatusId?: string
+  readonly retweetedStatusId?: string
+}
+
+export interface Retweeter {
+  readonly rest_id: string
+  readonly screen_name: string
+  readonly name: string
+  readonly description?: string
+}
+
+export interface QueryTweetsResponse {
+  readonly tweets: readonly Tweet[]
+  readonly next?: string
+  readonly previous?: string
+}
+
+export interface QueryProfilesResponse {
+  readonly profiles: readonly TwitterProfile[]
+  readonly next?: string
+}
+
+export enum SearchMode {
+  Top = 0,
+  Latest = 1,
+  Photos = 2,
+  Videos = 3,
+  Users = 4,
+}
+
+export interface DirectMessageEvent {
+  readonly id: string
+  readonly text?: string
+  readonly sender_id?: string
+  readonly dm_conversation_id?: string
+  readonly created_at?: string
+  readonly event_type?: string
+  readonly participant_ids?: readonly string[]
+}
+
+export interface SentTweet {
+  readonly id: string
+  readonly text?: string
+  readonly edit_history_tweet_ids?: readonly string[]
+}
+
+export interface TweetThreadReceipt {
+  readonly id: string
+  readonly text: string
+}
+
+export interface ActionResponse {
+  readonly like: boolean
+  readonly retweet: boolean
+  readonly quote: boolean
+  readonly reply: boolean
+}
+
+export interface MediaData {
+  readonly data: Uint8Array
+  readonly mediaType: string
+  readonly altText?: string
+}
+
+export enum MessageType {
+  POST = "post",
+  DIRECT_MESSAGE = "dm",
+  MENTION = "mention",
+  REPLY = "reply",
+  QUOTE = "quote",
+}
+
+export interface Message {
+  readonly id: string
+  readonly agentId: UUID
+  readonly roomId: UUID
+  readonly userId: string
+  readonly username: string
+  readonly text: string
+  readonly type: MessageType
+  readonly timestamp: number
+  readonly inReplyTo?: string
+  readonly metadata?: Record<string, unknown>
+}
+
+export interface GetMessagesOptions {
+  readonly agentId: UUID
+  readonly roomId?: UUID
+  readonly type?: MessageType
+  readonly limit?: number
+  readonly before?: string
+  readonly after?: string
+  readonly includeReplies?: boolean
+}
+
+export interface SendMessageOptions {
+  readonly agentId: UUID
+  readonly roomId: UUID
+  readonly text: string
+  readonly type: MessageType
+  readonly replyToId?: string
+  readonly metadata?: Record<string, unknown>
+}
+
+export interface IMessageService {
+  getMessages(options: GetMessagesOptions): Promise<Message[]>
+  sendMessage(options: SendMessageOptions): Promise<Message>
+  deleteMessage(messageId: string, agentId: UUID): Promise<void>
+  getMessage(messageId: string, agentId: UUID): Promise<Message | null>
+  markAsRead(messageIds: string[], agentId: UUID): Promise<void>
+}
+
+export interface PostMetrics {
+  readonly likes: number
+  readonly reposts: number
+  readonly replies: number
+  readonly quotes: number
+  readonly views?: number
+}
+
+export interface MediaAttachment {
+  readonly type: "image" | "video" | "gif"
+  readonly url: string
+  readonly thumbnailUrl?: string
+  readonly altText?: string
+}
+
+export interface Post {
+  readonly id: string
+  readonly agentId: UUID
+  readonly roomId: UUID
+  readonly userId: string
+  readonly username: string
+  readonly text: string
+  readonly timestamp: number
+  readonly inReplyTo?: string
+  readonly quotedPostId?: string
+  readonly metrics?: PostMetrics
+  readonly media?: readonly MediaAttachment[]
+  readonly metadata?: Record<string, unknown>
+}
+
+export interface CreatePostOptions {
+  readonly agentId: UUID
+  readonly roomId: UUID
+  readonly text: string
+  readonly inReplyTo?: string
+  readonly media?: readonly MediaData[]
+  readonly quotedPostId?: string
+}
+
+export interface GetPostsOptions {
+  readonly agentId: UUID
+  readonly roomId?: UUID
+  readonly userId?: string
+  readonly limit?: number
+  readonly before?: string
+  readonly after?: string
+  readonly includeReplies?: boolean
+  readonly includeReposts?: boolean
+}
+
+export interface IPostService {
+  createPost(options: CreatePostOptions): Promise<Post>
+  deletePost(postId: string, agentId: UUID): Promise<void>
+  getPost(postId: string, agentId: UUID): Promise<Post | null>
+  getPosts(options: GetPostsOptions): Promise<Post[]>
+  likePost(postId: string, agentId: UUID): Promise<void>
+  unlikePost(postId: string, agentId: UUID): Promise<void>
+  repost(postId: string, agentId: UUID): Promise<void>
+  unrepost(postId: string, agentId: UUID): Promise<void>
+  getMentions(agentId: UUID, options?: Partial<GetPostsOptions>): Promise<Post[]>
+}
+
+export enum TwitterEventTypes {
+  MESSAGE_RECEIVED = "TWITTER_MESSAGE_RECEIVED",
+  MESSAGE_SENT = "TWITTER_MESSAGE_SENT",
+  REACTION_RECEIVED = "TWITTER_REACTION_RECEIVED",
+  LIKE_RECEIVED = "TWITTER_LIKE_RECEIVED",
+  RETWEET_RECEIVED = "TWITTER_RETWEET_RECEIVED",
+  QUOTE_RECEIVED = "TWITTER_QUOTE_RECEIVED",
+  WORLD_JOINED = "TWITTER_WORLD_JOINED",
+  ENTITY_JOINED = "TWITTER_ENTITY_JOINED",
+  ENTITY_LEFT = "TWITTER_ENTITY_LEFT",
+  USER_FOLLOWED = "TWITTER_USER_FOLLOWED",
+  USER_UNFOLLOWED = "TWITTER_USER_UNFOLLOWED",
+  THREAD_CREATED = "TWITTER_THREAD_CREATED",
+  THREAD_UPDATED = "TWITTER_THREAD_UPDATED",
+  MENTION_RECEIVED = "TWITTER_MENTION_RECEIVED",
+}
+
+export interface TwitterInteractionPayload {
+  readonly id: string
+  readonly type: "like" | "retweet" | "quote"
+  readonly userId: string
+  readonly username: string
+  readonly name: string
+  readonly targetTweetId: string
+  readonly targetTweet: Tweet
+  readonly quoteTweet?: Tweet
+  readonly retweetId?: string
+}
+
+export interface XMessageRef {
+  readonly id: string
+  readonly source: "twitter"
+  readonly channelId?: string
+  readonly worldId?: string
+  readonly senderId: string
+  readonly senderName?: string
+  readonly text: string
+  readonly receivedAtMs: number
+  readonly isGroup?: boolean
+}
+
+export interface XDraftRequest {
+  readonly to: readonly { readonly identifier: string }[]
+  readonly body: string
+  readonly worldId?: string
+}
+
+export interface XListMessagesOptions {
+  readonly limit?: number
+  readonly sinceMs?: number
+  readonly channelIds?: readonly string[]
+  readonly worldIds?: readonly string[]
+}
+
+export interface XRouteRequest {
+  readonly method: string
+  readonly path: string
+  readonly query?: Record<string, string | undefined>
+  readonly body?: unknown
+  readonly headers?: Record<string, string | undefined>
+}
+
+export interface XRouteResponse {
+  readonly status: number
+  readonly body: Record<string, unknown>
+}
+
+export interface XRoute {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly description: string
+  readonly handler: (runtime: IAgentRuntime, req: XRouteRequest) => Promise<XRouteResponse>
+}
+
+export type XPluginDefinition = Plugin & {
+  readonly routes: readonly XRoute[]
+}
+
+export interface XActionHandlerContext {
+  readonly runtime: IAgentRuntime
+  readonly message: Memory
+  readonly callback?: HandlerCallback
+  readonly content?: Content
+}
+
+export type RequestRetryPolicy =
+  | { readonly kind: "never" }
+  | { readonly kind: "transient-read" }
+
+export const NO_REQUEST_RETRY: RequestRetryPolicy = { kind: "never" }
+export const RETRY_TRANSIENT_X_READ: RequestRetryPolicy = { kind: "transient-read" }
+
+export interface XParityEntry {
+  readonly area: string
+  readonly v3Source: string
+  readonly vibestackTarget: string
+  readonly specRef: string
+  readonly status: "migrated" | "optimized"
+}

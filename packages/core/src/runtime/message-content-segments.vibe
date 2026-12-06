@@ -219,7 +219,7 @@ effect function buildSource(args: {
           catch: (cause) => new Foreign({ cause }),
         }),
       },
-      metadata: metadata as unknown as Memory["metadata"],
+      metadata: { ...metadata },
     })
     start = end
   }

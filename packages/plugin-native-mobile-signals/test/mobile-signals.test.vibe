@@ -1,0 +1,215 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"; spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases"
+import { assert, it } from "@effect/vitest"
+import {
+  MobileMonitorRefused,
+  MobileObservationRefused,
+  classifyMobileSignal,
+  currentMobileMonitor,
+  mobileSignalsMachine,
+  observeMobileSignals,
+  readMobileSignalSnapshot,
+  type MobileSignal,
+  type MobileSignalsHealthSnapshot,
+  type MobileSignalsPlugin,
+  type MobileSignalsSignal,
+  type MobileSignalsSnapshot,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const deviceWake: MobileSignalsSnapshot = {
+  source: "mobile_device",
+  platform: "ios",
+  state: "active",
+  observedAt: 1000,
+  idleState: "active",
+  idleTimeSeconds: 0,
+  onBattery: null,
+  metadata: {},
+}
+
+const deviceLock: MobileSignalsSnapshot = {
+  ...deviceWake,
+  state: "locked",
+  idleState: "locked",
+  observedAt: 2000,
+}
+
+const deviceBattery: MobileSignalsSnapshot = {
+  ...deviceWake,
+  onBattery: true,
+  observedAt: 3000,
+}
+
+const healthBase: MobileSignalsHealthSnapshot = {
+  source: "mobile_health",
+  platform: "ios",
+  state: "sleeping",
+  observedAt: 4000,
+  idleState: "idle",
+  idleTimeSeconds: 120,
+  onBattery: true,
+  healthSource: "healthkit",
+  screenTime: {
+    supported: true,
+    hostEnvironment: "device",
+    availability: "report-available",
+    requirements: {
+      entitlements: { familyControls: "com.apple.developer.family-controls" },
+      frameworks: ["FamilyControls"],
+      deviceActivityReportExtension: true,
+      deviceActivityMonitorExtension: true,
+    },
+    entitlements: { familyControls: true },
+    provisioning: { satisfied: true, status: "verified", inspected: "code-signature", reason: null },
+    authorization: { status: "approved", canRequest: false },
+    reportAvailable: true,
+    coarseSummaryAvailable: true,
+    thresholdEventsAvailable: true,
+    rawUsageExportAvailable: false,
+    reason: null,
+  },
+  permissions: { sleep: true, biometrics: true },
+  sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+  biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
+  warnings: [],
+  metadata: {},
+}
+
+const screenTimeSignal: MobileSignalsHealthSnapshot = {
+  ...healthBase,
+  permissions: { sleep: false, biometrics: false },
+  observedAt: 5000,
+}
+
+function makeFakeSignalsPort(supported = true) {
+  let listener: ((signal: MobileSignalsSignal) => void) | undefined
+  let stops = 0
+  let listenerRemoved = 0
+  const port: MobileSignalsPlugin = {
+    async checkPermissions() {
+      throw new Error("unused")
+    },
+    async requestPermissions() {
+      throw new Error("unused")
+    },
+    async openSettings() {
+      return { opened: false, target: "app", actualTarget: "app", reason: null }
+    },
+    async presentScreenTimeReport() {
+      return { presented: false, reason: null }
+    },
+    async startMonitoring() {
+      return { enabled: supported, supported, platform: "ios", snapshot: deviceBattery, healthSnapshot: healthBase }
+    },
+    async stopMonitoring() {
+      stops += 1
+      return { stopped: true }
+    },
+    async getSnapshot() {
+      return { supported, snapshot: deviceBattery, healthSnapshot: healthBase }
+    },
+    async scheduleBackgroundRefresh() {
+      return { scheduled: false }
+    },
+    async cancelBackgroundRefresh() {
+      return { cancelled: false }
+    },
+    async addListener(_name, fn) {
+      listener = fn
+      return {
+        remove: async () => {
+          listenerRemoved += 1
+          listener = undefined
+        },
+      }
+    },
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitSignal: (signal: MobileSignalsSignal) => listener?.(signal),
+    getStops: () => stops,
+    getListenerRemoved: () => listenerRemoved,
+  }
+}
+
+it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-data status and stops retired generations (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"; spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases")', effect () => {
+  const { port, emitSignal, getStops, getListenerRemoved } = makeFakeSignalsPort(true)
+  const { port: unsupportedPort } = makeFakeSignalsPort(false)
+  let grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: false,
+    healthAllowed: true,
+    protectedDataAvailable: false,
+  }
+  const seen: MobileSignal[] = []
+
+  provide mobileSignalsMachine() {
+    const unsupportedStart = Effect.scoped(observeMobileSignals(() => grants, () => undefined, undefined, unsupportedPort)) catch (error) => error instanceof MobileMonitorRefused ? "unsupported" : "other"
+
+    let healthDeniedWhileLocked = ""
+    let healthAllowedWhenUnlocked = false
+    let deviceSnapshotOk = false
+
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (_sig, kind) => {
+        seen.push(kind)
+      }, { emitInitial: false }, port)
+
+      emitSignal(deviceWake)
+      emitSignal(deviceLock)
+      emitSignal(deviceBattery)
+      emitSignal(screenTimeSignal)
+      emitSignal(healthBase)
+
+      const lockedResult = readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) => error instanceof MobileObservationRefused ? "protected-denied" : "other"
+      healthDeniedWhileLocked = typeof lockedResult === "string" ? lockedResult : "unexpected"
+
+      grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true }
+      emitSignal(screenTimeSignal)
+      emitSignal(healthBase)
+
+      const healthSnap = try readMobileSignalSnapshot(() => grants, "HealthSignal", port)
+      healthAllowedWhenUnlocked = healthSnap.source === "mobile_health"
+      const deviceSnap = try readMobileSignalSnapshot(() => grants, "DeviceBattery", port)
+      deviceSnapshotOk = deviceSnap.source === "mobile_device"
+    })
+
+    const afterStop = try currentMobileMonitor()
+    emitSignal(deviceWake)
+
+    try equal({
+      kinds: [
+        classifyMobileSignal(deviceWake),
+        classifyMobileSignal(deviceLock),
+        classifyMobileSignal(deviceBattery),
+        classifyMobileSignal(screenTimeSignal),
+        classifyMobileSignal(healthBase),
+      ],
+      unsupportedStart,
+      seen,
+      healthDeniedWhileLocked,
+      healthAllowedWhenUnlocked,
+      deviceSnapshotOk,
+      afterRunning: afterStop.running,
+      afterGeneration: afterStop.generation,
+      stops: getStops(),
+      listenerRemoved: getListenerRemoved(),
+    }, {
+      kinds: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
+      unsupportedStart: "unsupported",
+      seen: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
+      healthDeniedWhileLocked: "protected-denied",
+      healthAllowedWhenUnlocked: true,
+      deviceSnapshotOk: true,
+      afterRunning: false,
+      afterGeneration: 1,
+      stops: 1,
+      listenerRemoved: 1,
+    })
+  }
+})

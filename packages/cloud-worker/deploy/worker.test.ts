@@ -12,6 +12,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime"
 import { Client } from "pg"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect, test as vitestTest } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
+import { coreDeploymentChecks } from "./checks.ts"
 import { addCredits } from "../dist/src/billing/funds.js"
 import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
@@ -317,38 +318,11 @@ test(
       verifyDeploymentEndpoints(
         url,
         [
-          {
-            path: "/api/health",
-            expectedStatus: 200,
-            expectJson: (parsed) =>
-              typeof parsed === "object" && parsed !== null && (parsed as { status?: unknown }).status === "ok"
-                ? true
-                : "health response missing status=ok",
-          },
-          {
-            path: "/api/public/service",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { success?: unknown; version?: unknown } | null
-              return typeof body === "object" && body !== null && body.success === true && body.version === 1
-                ? true
-                : "public service response invalid"
-            },
-          },
-          {
-            path: "/api/v1/auth/methods",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { email?: unknown; sms?: unknown; google?: unknown } | null
-              return typeof body === "object"
-                && body !== null
-                && body.email === true
-                && body.sms === false
-                && body.google === true
-                ? true
-                : `unexpected auth methods: ${JSON.stringify(parsed)}`
-            },
-          },
+          ...coreDeploymentChecks({
+            publicServiceError: "public service response invalid",
+            authMethodsCheck: (body) => body.email === true && body.sms === false && body.google === true,
+            authMethodsError: (parsed) => `unexpected auth methods: ${JSON.stringify(parsed)}`,
+          }),
           {
             path: "/api/v1/subscriptions/checkout/payer?outcome=paid",
             expectedStatus: 404,

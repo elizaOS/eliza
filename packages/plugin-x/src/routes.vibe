@@ -1,0 +1,192 @@
+// spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X connector service is reached through its declared service key"
+import { getConnectorAccountManager, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { createOAuthState, createXConnectorAccountProvider } from "./auth.vibe"
+import { xServiceKey } from "./service.vibe"
+import type { XRoute, XRouteRequest, XRouteResponse } from "./types.vibe"
+
+export type XRouteDescriptor = XRoute
+
+const X_ROUTE_SPECS: readonly {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly description: string
+}[] = [
+  { method: "GET", path: "/api/x/status", description: "Return active X account status and capabilities." },
+  { method: "GET", path: "/api/x/accounts", description: "List configured X accounts and their status." },
+  { method: "POST", path: "/api/x/oauth/start", description: "Start a PKCE OAuth2 flow for an X account." },
+  { method: "POST", path: "/api/x/oauth/callback", description: "Validate OAuth2 state/code and complete account binding." },
+  { method: "POST", path: "/api/x/posts", description: "Create an X post, reply, or quote thread under write policy." },
+  { method: "POST", path: "/api/x/dms", description: "Send an X direct message under DM write policy and no-replay journal." },
+]
+
+export const xRoutes: readonly XRoute[] = X_ROUTE_SPECS.map((spec) => ({
+  ...spec,
+  handler: (runtime, req) => handleXRoute(runtime, req),
+}))
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
+}
+
+export async function handleXRoute(
+  runtime: IAgentRuntime,
+  req: XRouteRequest,
+  options: {
+    readonly fetchImpl?: typeof globalThis.fetch
+    readonly tokenUrl?: string
+    readonly meUrl?: string
+  } = {},
+): Promise<XRouteResponse> {
+  const service = serviceOf(runtime, xServiceKey)
+  if (!service) {
+    return { status: 503, body: { ok: false, code: "X_SERVICE_UNAVAILABLE", error: "X service is not running." } }
+  }
+  const method = req.method.toUpperCase()
+  const pathname = req.path.split("?")[0] ?? req.path
+  const body = asRecord(req.body)
+
+  try {
+    if (method === "GET" && pathname === "/api/x/status") {
+      const accountId = asString(req.query?.accountId)
+      const status = await service.getAccountStatus(accountId)
+      return { status: 200, body: { ok: true, status } }
+    }
+    if (method === "GET" && pathname === "/api/x/accounts") {
+      const ids = service.listConfiguredAccountIds()
+      const accounts = await Promise.all(ids.map((id) => service.getAccountStatus(id)))
+      return { status: 200, body: { ok: true, accounts } }
+    }
+    if (method === "POST" && pathname === "/api/x/oauth/start") {
+      const provider = createXConnectorAccountProvider(runtime, options)
+      if (!provider.startOAuth) {
+        return { status: 501, body: { ok: false, error: "OAuth start unsupported." } }
+      }
+      const manager = getConnectorAccountManager(runtime)
+      const now = Date.now()
+      const state = createOAuthState()
+      const flow = {
+        id: asString(body.flowId) ?? `flow-${now}`,
+        provider: "x",
+        state,
+        redirectUri: asString(body.redirectUri),
+        accountId: asString(body.accountId),
+        status: "pending" as const,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now + 300_000,
+      }
+      const started = await provider.startOAuth(
+        {
+          provider: "x",
+          flow,
+          accountId: flow.accountId,
+          redirectUri: flow.redirectUri,
+        },
+        manager,
+      )
+      const storedFlow = {
+        ...flow,
+        codeVerifier: started.codeVerifier,
+        redirectUri: started.redirectUri ?? flow.redirectUri,
+      }
+      await runtime.setCache(`twitter/oauth_flow/${state}`, storedFlow)
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          state,
+          authUrl: started.authUrl,
+          redirectUri: storedFlow.redirectUri,
+        },
+      }
+    }
+    if (method === "POST" && pathname === "/api/x/oauth/callback") {
+      const provider = createXConnectorAccountProvider(runtime, options)
+      if (!provider.completeOAuth) {
+        return { status: 501, body: { ok: false, error: "OAuth callback unsupported." } }
+      }
+      const manager = getConnectorAccountManager(runtime)
+      const code = asString(body.code)
+      const receivedState = asString(body.state)
+      if (!receivedState) {
+        return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth state." } }
+      }
+      const cacheKey = `twitter/oauth_flow/${receivedState}`
+      const storedFlow = await runtime.getCache<{
+        readonly id: string
+        readonly provider: string
+        readonly state: string
+        readonly codeVerifier?: string
+        readonly redirectUri?: string
+        readonly accountId?: string
+        readonly status: "pending"
+        readonly createdAt: number
+        readonly updatedAt: number
+        readonly expiresAt: number
+      }>(cacheKey)
+      await runtime.deleteCache(cacheKey)
+      if (!storedFlow || storedFlow.state !== receivedState || storedFlow.expiresAt < Date.now()) {
+        return {
+          status: 400,
+          body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Unknown or expired OAuth flow." },
+        }
+      }
+      const completed = await provider.completeOAuth(
+        {
+          provider: "x",
+          code,
+          query: {
+            ...(code ? { code } : {}),
+            state: receivedState,
+          },
+          flow: storedFlow,
+        },
+        manager,
+      )
+      return { status: 200, body: { ok: true, ...completed } }
+    }
+    if (method === "POST" && pathname === "/api/x/posts") {
+      const text = asString(body.text)
+      if (!text) return { status: 400, body: { ok: false, error: "text is required." } }
+      const post = await service.createPostForAccount(asString(body.accountId), {
+        text,
+        inReplyTo: asString(body.inReplyTo),
+        quotedPostId: asString(body.quotedPostId),
+        checkDuplicate: body.checkDuplicate === true,
+      })
+      return { status: 200, body: { ok: true, post } }
+    }
+    if (method === "POST" && pathname === "/api/x/dms") {
+      const text = asString(body.text)
+      const participantId = asString(body.participantId)
+      const conversationId = asString(body.conversationId)
+      if (!text || (!participantId && !conversationId)) {
+        return {
+          status: 400,
+          body: { ok: false, error: "text and participantId or conversationId are required." },
+        }
+      }
+      const result = await service.sendDirectMessageForAccount(asString(body.accountId), {
+        participantId,
+        conversationId,
+        text,
+      })
+      return { status: result.ok ? 200 : 422, body: { ...result } }
+    }
+    return { status: 404, body: { ok: false, error: `Unknown X route: ${method} ${pathname}` } }
+  } catch (error) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    }
+  }
+}
