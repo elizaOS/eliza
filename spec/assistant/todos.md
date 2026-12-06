@@ -162,7 +162,12 @@ pure def alwaysCompletionTimeMatchesStatus(s: Todos): bool = s.todos.every(t => 
 A clear asked for by the agent first records a preview of the items it
 would remove. Only a reply to that preview that the same reader takes
 for a yes removes them; any other reply, a refusal after an opening yes
-included, cancels the clear. Items added after the preview stay.
+included, cancels the clear. Items added after the preview stay. A
+clear of an empty list previews nothing and awaits no reply, so a
+later clear previews the items then on the list. A stored preview of
+an empty list from an earlier version also awaits no reply. A preview
+that captured items still awaits confirmation if those items later leave
+the list.
 
 ```quint
 pure val previewRequest: TodoRequest = { op: PreviewClearOp, requestContent: "", requestStatus: TodoPending, affirmed: false, requestRenamed: "" }
@@ -170,15 +175,16 @@ pure def confirmRequest(affirmed: bool): TodoRequest = { op: ConfirmClearOp, req
 pure def canPreviewClear(s: Todos, key: str): bool = keyAdmits(s, key, previewRequest)
 pure def previewClear(s: Todos, key: str): Todos =
   if (replayed(s, key)) s
-  else recordMutation(key, previewRequest, { ...s, clearPreviewed: true, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
-pure def canConfirmClear(s: Todos, key: str, affirmed: bool): bool = s.clearPreviewed and keyAdmits(s, key, confirmRequest(affirmed))
+  else recordMutation(key, previewRequest, { ...s, clearPreviewed: s.todos.length() > 0, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
+pure def awaitsClearConfirmation(s: Todos): bool = s.clearPreviewed and s.previewIds.size() > 0
+pure def canConfirmClear(s: Todos, key: str, affirmed: bool): bool = awaitsClearConfirmation(s) and keyAdmits(s, key, confirmRequest(affirmed))
 pure def confirmClear(s: Todos, key: str, affirmed: bool): Todos =
   if (replayed(s, key)) s
   else recordMutation(key, confirmRequest(affirmed),
     { ...s, clearPreviewed: false, previewIds: Set(), todos: if (affirmed) s.todos.select(t => not(s.previewIds.contains(t.todoId))) else s.todos }, Applied)
 pure def stepItemsLeaveOnlyByDeleteOrConfirmedClear(before: Todos, via: str, after: Todos): bool =
   after.todos.length() < before.todos.length() implies
-    ((via == "deleteTodo" and after.todos.length() == before.todos.length() - 1) or (via == "confirmClear" and before.clearPreviewed))
+    ((via == "deleteTodo" and after.todos.length() == before.todos.length() - 1) or (via == "confirmClear" and awaitsClearConfirmation(before)))
 pure def stepClearKeepsUnpreviewedItems(before: Todos, via: str, after: Todos): bool =
   via == "confirmClear" implies before.todos.every(t => before.previewIds.contains(t.todoId) or after.todos.includes(t))
 ```

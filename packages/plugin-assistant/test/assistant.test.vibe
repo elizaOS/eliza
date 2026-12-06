@@ -750,6 +750,22 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
     try equal([replies.map(outcomeOf).map(({ outcome }) => outcome ?? "added"), outcomeOf(kept).outcome, (try currentTodos()).todos.length], [
       ["duplicate", "duplicate", "duplicate", "duplicate", "added", "duplicate", "added"], "cancelled", 3,
     ])
+    try changeTodos({ op: "clear" }, heard("c10", "clear my list"))
+    try changeTodos({ op: "clear" }, heard("c11", "yes"))
+    const emptyClear = try changeTodos({ op: "clear" }, heard("c12", "clear my list"))
+    try changeTodos({ op: "create", content: "stretch" }, heard("c13", "add stretch"))
+    const againClear = try changeTodos({ op: "clear" }, heard("c14", "clear my list"))
+    try equal([emptyClear.text, againClear.data?.outcome, againClear.text], [
+      "Your to-do list is already empty.", "preview", "This clears 1 to-do. Reply yes to clear them, or anything else to keep them.",
+    ])
+    const beforeRecovery = try currentTodos()
+    try writeRecord("todos", { ...beforeRecovery, clearPreviewed: true, previewIds: [] })
+    const recoveredClear = try changeTodos({ op: "clear" }, heard("c15", "clear my list"))
+    try equal([recoveredClear.data?.outcome, recoveredClear.data?.previewIds, recoveredClear.data?.awaitingUserInput], ["preview", beforeRecovery.todos.map(({ todoId }) => todoId), true])
+    try changeTodos({ op: "delete", target: "stretch" }, heard("c16", "delete stretch"))
+    try changeTodos({ op: "create", content: "walk" }, heard("c17", "add walk"))
+    const confirmedClear = try changeTodos({ op: "clear" }, heard("c18", "yes"))
+    try equal([confirmedClear.effectReceipts?.[0]?.outcome, (try currentTodos()).todos.map(({ content }) => content)], ["applied", ["walk"]])
   }
 })
 
