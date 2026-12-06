@@ -1,0 +1,1650 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+module node {
+  import { randomUUID } from "node:crypto"
+  import type { DatabaseSync, SQLInputValue } from "node:sqlite"
+  import {
+    DatabaseAdapter,
+    ElizaError,
+    encodeCacheCasValue,
+    filterMemoryReadByAccessContext,
+    rerankMemories,
+    type Agent,
+    type Component,
+    type EntitiesForRoomsResult,
+    type Entity,
+    type IDatabaseAdapter,
+    type Log,
+    type Memory,
+    type MemoryEmbeddingUpdate,
+    type MessageContentPublicationParams,
+    type MessageContentPublicationResult,
+    type MessageSearchHit,
+    type PairingAllowlistEntry,
+    type PairingAllowlistQuery,
+    type PairingAllowlistsResult,
+    type PairingRequest,
+    type PairingRequestQuery,
+    type PairingRequestsResult,
+    type Participant,
+    type ParticipantsForRoomsResult,
+    type ParticipantUserState,
+    type PatchOp,
+    type Relationship,
+    type Room,
+    type Task,
+    type UUID,
+    type World,
+  } from "@elizaos/core"
+
+  export const SQLITE_CORE_SCHEMA_SQL = `
+    CREATE TABLE IF NOT EXISTS eliza_agents (
+      id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS eliza_entities (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_entities_agent ON eliza_entities(agent_id);
+    CREATE TABLE IF NOT EXISTS eliza_worlds (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS eliza_rooms (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      world_id TEXT,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_rooms_world ON eliza_rooms(world_id);
+    CREATE TABLE IF NOT EXISTS eliza_participants (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      user_state TEXT,
+      metadata TEXT,
+      created_at INTEGER NOT NULL,
+      UNIQUE(room_id, entity_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_participants_entity ON eliza_participants(entity_id);
+    CREATE TABLE IF NOT EXISTS eliza_components (
+      id TEXT PRIMARY KEY,
+      entity_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      world_id TEXT NOT NULL,
+      source_entity_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_components_entity ON eliza_components(entity_id, type);
+    CREATE TABLE IF NOT EXISTS eliza_memories (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      world_id TEXT,
+      table_name TEXT NOT NULL,
+      is_unique INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      embedding TEXT,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_memories_table_room ON eliza_memories(table_name, room_id, created_at);
+    CREATE TABLE IF NOT EXISTS eliza_relationships (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      source_entity_id TEXT NOT NULL,
+      target_entity_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_relationships_pair ON eliza_relationships(source_entity_id, target_entity_id);
+    CREATE TABLE IF NOT EXISTS eliza_tasks (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      room_id TEXT,
+      world_id TEXT,
+      entity_id TEXT,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_tasks_name ON eliza_tasks(name);
+    CREATE TABLE IF NOT EXISTS eliza_logs (
+      id TEXT PRIMARY KEY,
+      entity_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_eliza_logs_room ON eliza_logs(room_id, created_at);
+    CREATE TABLE IF NOT EXISTS eliza_caches (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS eliza_pairing_requests (
+      id TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS eliza_pairing_allowlist (
+      id TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS eliza_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `
+
+  function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
+    if (left.length === 0 || left.length !== right.length) return -1
+    let dot = 0
+    let normLeft = 0
+    let normRight = 0
+    for (let i = 0; i < left.length; i += 1) {
+      const a = left[i]
+      const b = right[i]
+      dot += a * b
+      normLeft += a * a
+      normRight += b * b
+    }
+    const denom = Math.sqrt(normLeft) * Math.sqrt(normRight)
+    return denom === 0 ? -1 : dot / denom
+  }
+
+  function levenshtein(left: string, right: string): number {
+    const m = left.length
+    const n = right.length
+    if (m === 0) return n
+    if (n === 0) return m
+    let prev = Array.from({ length: n + 1 }, (_, i) => i)
+    let curr = new Array<number>(n + 1)
+    for (let i = 1; i <= m; i += 1) {
+      curr[0] = i
+      for (let j = 1; j <= n; j += 1) {
+        const cost = left.charCodeAt(i - 1) === right.charCodeAt(j - 1) ? 0 : 1
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+      }
+      const swap = prev
+      prev = curr
+      curr = swap
+    }
+    return prev[n]
+  }
+
+  function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
+    const next: Record<string, unknown> = structuredClone(base)
+    for (const op of ops) {
+      const segments = op.path.split(".").filter((s) => s.length > 0)
+      if (segments.length === 0) continue
+      let target = next
+      for (let i = 0; i < segments.length - 1; i += 1) {
+        const key = segments[i]
+        const child = target[key]
+        if (child === null || typeof child !== "object" || Array.isArray(child)) {
+          target[key] = {}
+        }
+        target = target[key] as Record<string, unknown>
+      }
+      const leaf = segments[segments.length - 1]
+      if (op.op === "set") {
+        target[leaf] = op.value
+      } else if (op.op === "remove") {
+        delete target[leaf]
+      } else if (op.op === "increment") {
+        const current = typeof target[leaf] === "number" ? target[leaf] : 0
+        const delta = typeof op.value === "number" ? op.value : 1
+        target[leaf] = current + delta
+      } else if (op.op === "push") {
+        const existing = Array.isArray(target[leaf]) ? [...target[leaf]] : []
+        existing.push(op.value)
+        target[leaf] = existing
+      }
+    }
+    return next
+  }
+
+  function parseJson<T>(raw: unknown): T {
+    return JSON.parse(String(raw)) as T
+  }
+
+  function placeholders(count: number): string {
+    return Array.from({ length: count }, () => "?").join(", ")
+  }
+
+  function unsupported(operation: string) {
+    return (..._args: unknown[]): Promise<never> =>
+      Promise.reject(new ElizaError(`SQLite adapter does not support ${operation}`, { code: "SQLITE_UNSUPPORTED_OPERATION" }))
+  }
+
+  function matchesFilter(record: Record<string, unknown> | undefined, filter: Record<string, unknown> | undefined): boolean {
+    if (!filter) return true
+    if (!record) return false
+    for (const [key, expected] of Object.entries(filter)) {
+      if (JSON.stringify(record[key]) !== JSON.stringify(expected)) return false
+    }
+    return true
+  }
+
+  export class SqliteDatabaseAdapter extends DatabaseAdapter<DatabaseSync> {
+    readonly messageContentSegmentCapability = 1 as const
+    readonly documentListQueryCapability = 4 as const
+
+    private closed = false
+    private txDepth = 0
+    private embeddingDimension: number | undefined
+
+    constructor(
+      database: DatabaseSync,
+      private readonly agentId: UUID,
+    ) {
+      super()
+      this.db = database
+      this.db.exec(SQLITE_CORE_SCHEMA_SQL)
+      const dimRow = this.db.prepare("SELECT value FROM eliza_meta WHERE key = 'embedding_dimension'").get()
+      if (dimRow && typeof dimRow.value === "string") {
+        const parsed = Number(dimRow.value)
+        if (Number.isSafeInteger(parsed) && parsed > 0) this.embeddingDimension = parsed
+      }
+    }
+
+    private requireOpen(): DatabaseSync {
+      if (this.closed) throw new ElizaError("SQLite database adapter is closed", { code: "SQLITE_CLOSED" })
+      return this.db
+    }
+
+    private own(candidate: UUID | undefined): UUID {
+      const target = candidate ?? this.agentId
+      if (target !== this.agentId) {
+        throw new ElizaError("Record belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
+      }
+      return target
+    }
+
+    async initialize(): Promise<void> {
+      this.requireOpen()
+    }
+
+    async runPluginMigrations(
+      plugins: Array<{ name: string; schema?: Record<string, unknown> }>,
+    ): Promise<void> {
+      this.requireOpen()
+      for (const plugin of plugins) {
+        if (plugin.schema && Object.keys(plugin.schema).length > 0) {
+          throw new ElizaError(`SQLite adapter does not run dynamic plugin schemas for ${plugin.name}`, {
+            code: "SQLITE_UNSUPPORTED_PLUGIN_SCHEMA",
+          })
+        }
+      }
+    }
+
+    async isReady(): Promise<boolean> {
+      return !this.closed
+    }
+
+    async close(): Promise<void> {
+      if (this.closed) return
+      if (this.txDepth > 0) {
+        throw new ElizaError("Cannot close SQLite database while a transaction is active", { code: "SQLITE_TX_ACTIVE" })
+      }
+      this.closed = true
+      this.db.close()
+    }
+
+    async getConnection(): Promise<DatabaseSync> {
+      return this.requireOpen()
+    }
+
+    async transaction<T>(
+      callback: (tx: IDatabaseAdapter<DatabaseSync>) => Promise<T>,
+    ): Promise<T> {
+      const db = this.requireOpen()
+      const depth = this.txDepth
+      const savepoint = `eliza_sp_${depth}`
+      if (depth === 0) db.exec("BEGIN IMMEDIATE")
+      else db.exec(`SAVEPOINT ${savepoint}`)
+      this.txDepth += 1
+      try {
+        const result = await callback(this)
+        this.txDepth -= 1
+        if (depth === 0) db.exec("COMMIT")
+        else db.exec(`RELEASE SAVEPOINT ${savepoint}`)
+        return result
+      } catch (error) {
+        this.txDepth -= 1
+        if (depth === 0) db.exec("ROLLBACK")
+        else {
+          db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+          db.exec(`RELEASE SAVEPOINT ${savepoint}`)
+        }
+        throw error
+      }
+    }
+
+    async getAgents(): Promise<Partial<Agent>[]> {
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT data FROM eliza_agents ORDER BY created_at, id").all()
+      return rows.map((row) => parseJson<Agent>(row.data))
+    }
+
+    async getAgentsByIds(agentIds: UUID[]): Promise<Agent[]> {
+      if (agentIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_agents WHERE id IN (${placeholders(agentIds.length)})`).all(...agentIds)
+      return rows.map((row) => parseJson<Agent>(row.data))
+    }
+
+    async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("INSERT OR IGNORE INTO eliza_agents (id, created_at, data) VALUES (?, ?, ?)")
+      const ids: UUID[] = []
+      for (const agent of agents) {
+        const id = this.own(agent.id)
+        const createdAt = Number(agent.createdAt ?? Date.now())
+        const record = { ...agent, id, createdAt, updatedAt: Number(agent.updatedAt ?? createdAt) }
+        const res = stmt.run(id, createdAt, JSON.stringify(record))
+        if (Number(res.changes) > 0) ids.push(id)
+      }
+      return ids
+    }
+
+    async updateAgents(updates: Array<{ agentId: UUID; agent: Partial<Agent> }>): Promise<boolean> {
+      const db = this.requireOpen()
+      const select = db.prepare("SELECT data FROM eliza_agents WHERE id = ?")
+      const update = db.prepare("UPDATE eliza_agents SET data = ? WHERE id = ?")
+      let updated = false
+      for (const entry of updates) {
+        const id = this.own(entry.agentId)
+        const row = select.get(id)
+        if (!row) continue
+        const existing = parseJson<Agent>(row.data)
+        const merged = { ...existing, ...entry.agent, id, updatedAt: Date.now() }
+        update.run(JSON.stringify(merged), id)
+        updated = true
+      }
+      return updated
+    }
+
+    async upsertAgents(agents: Partial<Agent>[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_agents (id, created_at, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+      )
+      for (const agent of agents) {
+        const id = this.own(agent.id)
+        const createdAt = Number(agent.createdAt ?? Date.now())
+        stmt.run(id, createdAt, JSON.stringify({ ...agent, id, createdAt, updatedAt: Number(agent.updatedAt ?? Date.now()) }))
+      }
+    }
+
+    async deleteAgents(agentIds: UUID[]): Promise<boolean> {
+      if (agentIds.length === 0) return false
+      const db = this.requireOpen()
+      const res = db.prepare(`DELETE FROM eliza_agents WHERE id IN (${placeholders(agentIds.length)})`).run(...agentIds)
+      return Number(res.changes) > 0
+    }
+
+    async countAgents(): Promise<number> {
+      const db = this.requireOpen()
+      const row = db.prepare("SELECT COUNT(*) AS count FROM eliza_agents").get()
+      return Number(row?.count ?? 0)
+    }
+
+    async cleanupAgents(): Promise<void> {
+      this.requireOpen()
+    }
+
+    async createEntities(entities: Entity[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("INSERT OR IGNORE INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)")
+      const ids: UUID[] = []
+      for (const entity of entities) {
+        const agentId = this.own(entity.agentId)
+        const id = entity.id ?? (randomUUID() as UUID)
+        const stored: Entity = { ...entity, id, agentId }
+        const res = stmt.run(id, agentId, Date.now(), JSON.stringify(stored))
+        if (Number(res.changes) > 0) ids.push(id)
+      }
+      return ids
+    }
+
+    async upsertEntities(entities: Entity[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_entities (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+      )
+      for (const entity of entities) {
+        const agentId = this.own(entity.agentId)
+        const id = entity.id ?? (randomUUID() as UUID)
+        stmt.run(id, agentId, Date.now(), JSON.stringify({ ...entity, id, agentId }))
+      }
+    }
+
+    async getEntitiesByIds(entityIds: UUID[]): Promise<Entity[]> {
+      if (entityIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_entities WHERE id IN (${placeholders(entityIds.length)})`).all(...entityIds)
+      return rows.map((row) => parseJson<Entity>(row.data))
+    }
+
+    async updateEntities(entities: Entity[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_entities SET data = ? WHERE id = ? AND agent_id = ?")
+      for (const entity of entities) {
+        if (!entity.id) continue
+        const agentId = this.own(entity.agentId)
+        stmt.run(JSON.stringify({ ...entity, agentId }), entity.id, agentId)
+      }
+    }
+
+    async deleteEntities(entityIds: UUID[]): Promise<void> {
+      if (entityIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_entities WHERE id IN (${placeholders(entityIds.length)})`).run(...entityIds)
+    }
+
+    async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
+      const agentId = this.own(params.agentId)
+      const db = this.requireOpen()
+      const q = params.query.trim().toLowerCase()
+      const rows = db.prepare("SELECT data FROM eliza_entities WHERE agent_id = ? ORDER BY created_at, id").all(agentId)
+      const matched = rows
+        .map((row) => parseJson<Entity>(row.data))
+        .filter((entity) => entity.names.some((name) => name.toLowerCase().includes(q)))
+      return params.limit === undefined ? matched : matched.slice(0, params.limit)
+    }
+
+    async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
+      const agentId = this.own(params.agentId)
+      const db = this.requireOpen()
+      const wanted = new Set(params.names.map((n) => n.toLowerCase()))
+      const rows = db.prepare("SELECT data FROM eliza_entities WHERE agent_id = ? ORDER BY created_at, id").all(agentId)
+      return rows
+        .map((row) => parseJson<Entity>(row.data))
+        .filter((entity) => entity.names.some((name) => wanted.has(name.toLowerCase())))
+    }
+
+    async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
+      const agentId = this.own(params.agentId)
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT data FROM eliza_entities WHERE agent_id = ? ORDER BY created_at, id").all(agentId)
+      let entities = rows.map((row) => parseJson<Entity>(row.data))
+      if (params.entityIds && params.entityIds.length > 0) {
+        const allow = new Set(params.entityIds)
+        entities = entities.filter((e) => e.id !== undefined && allow.has(e.id))
+      }
+      if (params.componentType || params.componentDataFilter || params.worldId || params.includeAllComponents) {
+        const entityIds = entities.flatMap((e) => (e.id ? [e.id] : []))
+        const allComponents = await this.getComponentsForEntities(entityIds, params.worldId)
+        const byEntity = new Map<UUID, Component[]>()
+        for (const comp of allComponents) {
+          const list = byEntity.get(comp.entityId) ?? []
+          list.push(comp)
+          byEntity.set(comp.entityId, list)
+        }
+        entities = entities
+          .filter((entity) => {
+            if (!params.componentType && !params.componentDataFilter) return true
+            const comps = entity.id ? (byEntity.get(entity.id) ?? []) : []
+            return comps.some(
+              (c) =>
+                (!params.componentType || c.type === params.componentType)
+                && matchesFilter(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
+            )
+          })
+          .map((entity) =>
+            params.includeAllComponents && entity.id
+              ? { ...entity, components: byEntity.get(entity.id) ?? [] }
+              : entity,
+          )
+      }
+      const offset = params.offset ?? 0
+      return entities.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getEntitiesForRooms(roomIds: UUID[], includeComponents = false): Promise<EntitiesForRoomsResult> {
+      const participants = await this.getParticipantsForRooms(roomIds)
+      const allIds = [...new Set(participants.flatMap((p) => p.entityIds))]
+      const entities = await this.getEntitiesByIds(allIds)
+      const comps = includeComponents ? await this.getComponentsForEntities(allIds) : []
+      const byEntity = new Map<UUID, Component[]>()
+      for (const comp of comps) {
+        const list = byEntity.get(comp.entityId) ?? []
+        list.push(comp)
+        byEntity.set(comp.entityId, list)
+      }
+      const byId = new Map<UUID, Entity>(
+        entities.flatMap((e) => (e.id ? [[e.id, includeComponents ? { ...e, components: byEntity.get(e.id) ?? [] } : e]] : [])),
+      )
+      return participants.map(({ roomId, entityIds }) => ({
+        roomId,
+        entities: entityIds.flatMap((id) => {
+          const found = byId.get(id)
+          return found ? [found] : []
+        }),
+      }))
+    }
+
+    async createComponents(components: Component[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT OR IGNORE INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        const id = comp.id ?? (randomUUID() as UUID)
+        const stored: Component = { ...comp, id, agentId }
+        const res = stmt.run(id, comp.entityId, agentId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify(stored))
+        if (Number(res.changes) > 0) ids.push(id)
+      }
+      return ids
+    }
+
+    async getComponentsByIds(componentIds: UUID[]): Promise<Component[]> {
+      if (componentIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_components WHERE id IN (${placeholders(componentIds.length)})`).all(...componentIds)
+      return rows.map((row) => parseJson<Component>(row.data))
+    }
+
+    async getComponentsForEntities(entityIds: UUID[], worldId?: UUID, sourceEntityId?: UUID): Promise<Component[]> {
+      if (entityIds.length === 0) return []
+      const db = this.requireOpen()
+      const clauses = [`entity_id IN (${placeholders(entityIds.length)})`]
+      const args: SQLInputValue[] = [...entityIds]
+      if (worldId !== undefined) {
+        clauses.push("world_id = ?")
+        args.push(worldId)
+      }
+      if (sourceEntityId !== undefined) {
+        clauses.push("source_entity_id = ?")
+        args.push(sourceEntityId)
+      }
+      const rows = db.prepare(`SELECT data FROM eliza_components WHERE ${clauses.join(" AND ")} ORDER BY created_at, id`).all(...args)
+      return rows.map((row) => parseJson<Component>(row.data))
+    }
+
+    async getComponentsByNaturalKeys(
+      keys: Array<{ entityId: UUID; type: string; worldId?: UUID; sourceEntityId?: UUID }>,
+    ): Promise<(Component | null)[]> {
+      const db = this.requireOpen()
+      const results: (Component | null)[] = []
+      for (const key of keys) {
+        const clauses = ["entity_id = ?", "type = ?"]
+        const args: SQLInputValue[] = [key.entityId, key.type]
+        if (key.worldId !== undefined) {
+          clauses.push("world_id = ?")
+          args.push(key.worldId)
+        }
+        if (key.sourceEntityId !== undefined) {
+          clauses.push("source_entity_id = ?")
+          args.push(key.sourceEntityId)
+        }
+        const row = db.prepare(`SELECT data FROM eliza_components WHERE ${clauses.join(" AND ")} LIMIT 1`).get(...args)
+        results.push(row ? parseJson<Component>(row.data) : null)
+      }
+      return results
+    }
+
+    async updateComponents(components: Component[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        stmt.run(JSON.stringify({ ...comp, agentId }), comp.id, agentId)
+      }
+    }
+
+    async upsertComponents(components: Component[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        `INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type`,
+      )
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        const id = comp.id ?? (randomUUID() as UUID)
+        stmt.run(id, comp.entityId, agentId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId }))
+      }
+    }
+
+    async patchComponents(updates: Array<{ componentId: UUID; ops: PatchOp[] }>): Promise<void> {
+      await this.transaction(async () => {
+        const db = this.requireOpen()
+        const select = db.prepare("SELECT data FROM eliza_components WHERE id = ?")
+        const update = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ?")
+        for (const item of updates) {
+          const row = select.get(item.componentId)
+          if (!row) continue
+          const comp = parseJson<Component>(row.data)
+          const patched = applyPatchOps((comp.data ?? {}) as Record<string, unknown>, item.ops)
+          update.run(JSON.stringify({ ...comp, data: patched }), item.componentId)
+        }
+      })
+    }
+
+    async deleteComponents(componentIds: UUID[]): Promise<void> {
+      if (componentIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_components WHERE id IN (${placeholders(componentIds.length)})`).run(...componentIds)
+    }
+
+    async getAllWorlds(): Promise<World[]> {
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT data FROM eliza_worlds WHERE agent_id = ? ORDER BY created_at, id").all(this.agentId)
+      return rows.map((row) => parseJson<World>(row.data))
+    }
+
+    async getWorldsByIds(worldIds: UUID[]): Promise<World[]> {
+      if (worldIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_worlds WHERE id IN (${placeholders(worldIds.length)})`).all(...worldIds)
+      return rows.map((row) => parseJson<World>(row.data))
+    }
+
+    async createWorlds(worlds: World[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("INSERT OR IGNORE INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)")
+      const ids: UUID[] = []
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        const res = stmt.run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId }))
+        if (Number(res.changes) > 0) ids.push(world.id)
+      }
+      return ids
+    }
+
+    async upsertWorlds(worlds: World[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+      )
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        stmt.run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId }))
+      }
+    }
+
+    async updateWorlds(worlds: World[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_worlds SET data = ? WHERE id = ? AND agent_id = ?")
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        stmt.run(JSON.stringify({ ...world, agentId }), world.id, agentId)
+      }
+    }
+
+    async deleteWorlds(worldIds: UUID[]): Promise<void> {
+      if (worldIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_worlds WHERE id IN (${placeholders(worldIds.length)})`).run(...worldIds)
+    }
+
+    async getRoomsByIds(roomIds: UUID[]): Promise<Room[]> {
+      if (roomIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_rooms WHERE id IN (${placeholders(roomIds.length)})`).all(...roomIds)
+      return rows.map((row) => parseJson<Room>(row.data))
+    }
+
+    async getRoomsByWorlds(worldIds: UUID[], limit?: number, offset = 0): Promise<Room[]> {
+      if (worldIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db
+        .prepare(`SELECT data FROM eliza_rooms WHERE world_id IN (${placeholders(worldIds.length)}) ORDER BY created_at, id`)
+        .all(...worldIds)
+      const rooms = rows.map((row) => parseJson<Room>(row.data))
+      return rooms.slice(offset, limit === undefined ? undefined : offset + limit)
+    }
+
+    async createRooms(rooms: Room[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("INSERT OR IGNORE INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?)")
+      const ids: UUID[] = []
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        const stored: Room = { ...room, agentId }
+        const res = stmt.run(room.id, agentId, room.worldId ?? null, Date.now(), JSON.stringify(stored))
+        if (Number(res.changes) > 0) ids.push(room.id)
+      }
+      return ids
+    }
+
+    async upsertRooms(rooms: Room[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_rooms (id, agent_id, world_id, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET world_id = excluded.world_id, data = excluded.data",
+      )
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        stmt.run(room.id, agentId, room.worldId ?? null, Date.now(), JSON.stringify({ ...room, agentId }))
+      }
+    }
+
+    async updateRooms(rooms: Room[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_rooms SET world_id = ?, data = ? WHERE id = ? AND agent_id = ?")
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        stmt.run(room.worldId ?? null, JSON.stringify({ ...room, agentId }), room.id, agentId)
+      }
+    }
+
+    async deleteRooms(roomIds: UUID[]): Promise<void> {
+      if (roomIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_rooms WHERE id IN (${placeholders(roomIds.length)})`).run(...roomIds)
+    }
+
+    async deleteRoomsByWorldIds(worldIds: UUID[]): Promise<void> {
+      if (worldIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_rooms WHERE world_id IN (${placeholders(worldIds.length)})`).run(...worldIds)
+    }
+
+    async createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
+      return this.transaction(async () => {
+        const db = this.requireOpen()
+        const stmt = db.prepare(
+          "INSERT OR IGNORE INTO eliza_participants (id, room_id, entity_id, user_state, metadata, created_at) VALUES (?, ?, ?, NULL, NULL, ?)",
+        )
+        const select = db.prepare("SELECT id FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
+        const ids: UUID[] = []
+        for (const entityId of entityIds) {
+          const newId = randomUUID() as UUID
+          stmt.run(newId, roomId, entityId, Date.now())
+          const row = select.get(roomId, entityId)
+          if (row && typeof row.id === "string") ids.push(row.id as UUID)
+        }
+        return ids
+      })
+    }
+
+    async deleteParticipants(participants: Array<{ entityId: UUID; roomId: UUID }>): Promise<boolean> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("DELETE FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
+      let deleted = false
+      for (const p of participants) {
+        const res = stmt.run(p.roomId, p.entityId)
+        if (Number(res.changes) > 0) deleted = true
+      }
+      return deleted
+    }
+
+    async updateParticipants(
+      participants: Array<{ entityId: UUID; roomId: UUID; updates: Parameters<IDatabaseAdapter["updateParticipants"]>[0][number]["updates"] }>,
+    ): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_participants SET user_state = COALESCE(?, user_state), metadata = COALESCE(?, metadata) WHERE room_id = ? AND entity_id = ?")
+      for (const p of participants) {
+        stmt.run(
+          p.updates.roomState !== undefined ? p.updates.roomState : null,
+          p.updates.metadata !== undefined ? JSON.stringify(p.updates.metadata) : null,
+          p.roomId,
+          p.entityId,
+        )
+      }
+    }
+
+    async getRoomsForParticipants(entityIds: UUID[]): Promise<UUID[]> {
+      if (entityIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db
+        .prepare(`SELECT DISTINCT room_id FROM eliza_participants WHERE entity_id IN (${placeholders(entityIds.length)})`)
+        .all(...entityIds)
+      return rows.map((row) => String(row.room_id) as UUID)
+    }
+
+    async getParticipantsForEntities(entityIds: UUID[]): Promise<Participant[]> {
+      if (entityIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db
+        .prepare(`SELECT id, entity_id FROM eliza_participants WHERE entity_id IN (${placeholders(entityIds.length)})`)
+        .all(...entityIds)
+      const entities = await this.getEntitiesByIds(entityIds)
+      const byId = new Map<UUID, Entity>(entities.flatMap((e) => (e.id ? [[e.id, e]] : [])))
+      return rows.flatMap((row) => {
+        const entity = byId.get(String(row.entity_id) as UUID)
+        return entity ? [{ id: String(row.id) as UUID, entity }] : []
+      })
+    }
+
+    async getParticipantsForRooms(roomIds: UUID[]): Promise<ParticipantsForRoomsResult> {
+      if (roomIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db
+        .prepare(`SELECT room_id, entity_id FROM eliza_participants WHERE room_id IN (${placeholders(roomIds.length)}) ORDER BY created_at, id`)
+        .all(...roomIds)
+      const map = new Map<UUID, UUID[]>()
+      for (const row of rows) {
+        const roomId = String(row.room_id) as UUID
+        const list = map.get(roomId) ?? []
+        list.push(String(row.entity_id) as UUID)
+        map.set(roomId, list)
+      }
+      return roomIds.map((roomId) => ({ roomId, entityIds: map.get(roomId) ?? [] }))
+    }
+
+    async areRoomParticipants(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<boolean[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("SELECT 1 FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
+      return pairs.map((p) => stmt.get(p.roomId, p.entityId) !== undefined)
+    }
+
+    async getParticipantUserStates(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<ParticipantUserState[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("SELECT user_state FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
+      return pairs.map((p) => {
+        const row = stmt.get(p.roomId, p.entityId)
+        if (!row || row.user_state === null || row.user_state === undefined) return null
+        return row.user_state === "FOLLOWED" || row.user_state === "MUTED" ? row.user_state : null
+      })
+    }
+
+    async updateParticipantUserStates(
+      updates: Array<{ roomId: UUID; entityId: UUID; state: ParticipantUserState }>,
+    ): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_participants SET user_state = ? WHERE room_id = ? AND entity_id = ?")
+      for (const u of updates) {
+        stmt.run(u.state, u.roomId, u.entityId)
+      }
+    }
+
+    private normalizeMemory(memory: Memory, tableName: string, unique?: boolean): { id: UUID; stored: Memory; embeddingJson: string | null } {
+      const agentId = this.own(memory.agentId)
+      if (tableName.length === 0) throw new ElizaError("Memory tableName is required", { code: "SQLITE_INVALID_TABLE" })
+      if (memory.embedding) {
+        if (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension) {
+          throw new ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
+        }
+        if (!memory.embedding.every(Number.isFinite)) {
+          throw new ElizaError("Memory embedding contains non-finite numbers", { code: "SQLITE_INVALID_EMBEDDING" })
+        }
+      }
+      const id = memory.id ?? (randomUUID() as UUID)
+      const createdAt = memory.createdAt ?? Date.now()
+      const stored: Memory = { ...memory, id, agentId, createdAt, unique: unique ?? memory.unique }
+      return { id, stored, embeddingJson: stored.embedding ? JSON.stringify(stored.embedding) : null }
+    }
+
+    async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT OR IGNORE INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const item of memories) {
+        const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName, item.unique)
+        const res = stmt.run(
+          id,
+          stored.agentId ?? this.agentId,
+          stored.entityId,
+          stored.roomId,
+          stored.worldId ?? null,
+          item.tableName,
+          stored.unique ? 1 : 0,
+          stored.createdAt ?? Date.now(),
+          embeddingJson,
+          JSON.stringify(stored),
+        )
+        if (Number(res.changes) > 0) ids.push(id)
+      }
+      return ids
+    }
+
+    async upsertMemories(memories: Array<{ memory: Memory; tableName: string }>): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        `INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET table_name = excluded.table_name, is_unique = excluded.is_unique, embedding = excluded.embedding, data = excluded.data`,
+      )
+      for (const item of memories) {
+        const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName)
+        stmt.run(
+          id,
+          stored.agentId ?? this.agentId,
+          stored.entityId,
+          stored.roomId,
+          stored.worldId ?? null,
+          item.tableName,
+          stored.unique ? 1 : 0,
+          stored.createdAt ?? Date.now(),
+          embeddingJson,
+          JSON.stringify(stored),
+        )
+      }
+    }
+
+    async updateMemories(memories: Array<Partial<Memory> & { id: UUID }>): Promise<void> {
+      await this.transaction(async () => {
+        const db = this.requireOpen()
+        const select = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ?")
+        const update = db.prepare("UPDATE eliza_memories SET is_unique = ?, embedding = ?, data = ? WHERE id = ?")
+        for (const patch of memories) {
+          const row = select.get(patch.id)
+          if (!row) continue
+          const existing = parseJson<Memory>(row.data)
+          const merged: Memory = { ...existing, ...patch, id: patch.id }
+          const { stored, embeddingJson } = this.normalizeMemory(merged, String(row.table_name))
+          update.run(stored.unique ? 1 : 0, embeddingJson, JSON.stringify(stored), patch.id)
+        }
+      })
+    }
+
+    async updateMemoryEmbedding(update: MemoryEmbeddingUpdate): Promise<boolean> {
+      const db = this.requireOpen()
+      if (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension) {
+        throw new ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
+      }
+      const row = db.prepare("SELECT data FROM eliza_memories WHERE id = ?").get(update.id)
+      if (!row) return false
+      const existing = parseJson<Memory>(row.data)
+      if (
+        existing.agentId !== update.expected.agentId
+        || existing.roomId !== update.expected.roomId
+        || existing.entityId !== update.expected.entityId
+        || existing.content.text !== update.expected.text
+      ) {
+        return false
+      }
+      const next: Memory = { ...existing, embedding: [...update.embedding] }
+      const res = db
+        .prepare("UPDATE eliza_memories SET embedding = ?, data = ? WHERE id = ?")
+        .run(JSON.stringify(update.embedding), JSON.stringify(next), update.id)
+      return Number(res.changes) > 0
+    }
+
+    async getMemoriesByIds(memoryIds: UUID[], tableName?: string): Promise<Memory[]> {
+      if (memoryIds.length === 0) return []
+      const db = this.requireOpen()
+      const sql = tableName
+        ? `SELECT id, data FROM eliza_memories WHERE id IN (${placeholders(memoryIds.length)}) AND table_name = ?`
+        : `SELECT id, data FROM eliza_memories WHERE id IN (${placeholders(memoryIds.length)})`
+      const args: SQLInputValue[] = tableName ? [...memoryIds, tableName] : [...memoryIds]
+      const rows = db.prepare(sql).all(...args)
+      const byId = new Map<UUID, Memory>(rows.map((r) => [String(r.id) as UUID, parseJson<Memory>(r.data)]))
+      return memoryIds.flatMap((id) => {
+        const m = byId.get(id)
+        return m ? [m] : []
+      })
+    }
+
+    async getMemories(params: Parameters<IDatabaseAdapter["getMemories"]>[0]): Promise<Memory[]> {
+      if (params.agentId !== undefined) this.own(params.agentId)
+      if (params.cursor && params.offset !== undefined) {
+        throw new ElizaError("Choose cursor or offset, not both", { code: "SQLITE_INVALID_PAGINATION" })
+      }
+      const db = this.requireOpen()
+      const clauses = ["table_name = ?", "agent_id = ?"]
+      const args: SQLInputValue[] = [params.tableName, this.agentId]
+      if (params.roomId !== undefined) {
+        clauses.push("room_id = ?")
+        args.push(params.roomId)
+      }
+      if (params.worldId !== undefined) {
+        clauses.push("world_id = ?")
+        args.push(params.worldId)
+      }
+      if (params.unique) clauses.push("is_unique = 1")
+      if (params.start !== undefined) {
+        clauses.push("created_at >= ?")
+        args.push(params.start)
+      }
+      if (params.end !== undefined) {
+        clauses.push("created_at <= ?")
+        args.push(params.end)
+      }
+      const dir = params.orderDirection === "asc" ? "ASC" : "DESC"
+      const rows = db
+        .prepare(`SELECT data FROM eliza_memories WHERE ${clauses.join(" AND ")} ORDER BY created_at ${dir}, id ${dir}`)
+        .all(...args)
+      const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
+      const text = params.textContains?.trim().toLowerCase()
+      const ascending = params.orderDirection === "asc"
+      let memories = rows.map((row) => parseJson<Memory>(row.data)).filter((memory) => {
+        const recorded = memory.createdAt ?? 0
+        const tie = (memory.id ?? "").localeCompare(params.cursor?.id ?? "")
+        const afterCursor = params.cursor === undefined
+          || (ascending
+            ? recorded > params.cursor.createdAt || (recorded === params.cursor.createdAt && tie > 0)
+            : recorded < params.cursor.createdAt || (recorded === params.cursor.createdAt && tie < 0))
+        return afterCursor
+          && (memberRooms === undefined || memberRooms.has(memory.roomId))
+          && (params.authorEntityIds === undefined || params.authorEntityIds.includes(memory.entityId))
+          && !(params.excludeRoomIds?.includes(memory.roomId))
+          && (!text || memory.content.text?.toLowerCase().includes(text))
+          && matchesFilter(memory.metadata as Record<string, unknown> | undefined, params.metadata)
+      })
+      if (params.accessContext) {
+        memories = filterMemoryReadByAccessContext(
+          memories,
+          params.accessContext,
+          this.agentId,
+          params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+        )
+      }
+      const offset = params.offset ?? 0
+      const limit = params.limit ?? params.count
+      return memories
+        .slice(offset, limit === undefined ? undefined : offset + limit)
+        .map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
+    }
+
+    async getMemoriesByRoomIds(params: Parameters<IDatabaseAdapter["getMemoriesByRoomIds"]>[0]): Promise<Memory[]> {
+      if (params.roomIds.length === 0) return []
+      const all = await this.getMemories({
+        tableName: params.tableName,
+        textContains: params.textContains,
+        includeEmbedding: params.includeEmbedding,
+        accessContext: params.accessContext,
+      })
+      const roomSet = new Set(params.roomIds)
+      const offset = params.offset ?? 0
+      return all.filter((m) => roomSet.has(m.roomId)).slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getMemoriesByWorldId(params: { worldIds?: UUID[]; limit?: number; tableName?: string }): Promise<Memory[]> {
+      const db = this.requireOpen()
+      const clauses = ["agent_id = ?"]
+      const args: SQLInputValue[] = [this.agentId]
+      if (params.worldIds && params.worldIds.length > 0) {
+        clauses.push(`world_id IN (${placeholders(params.worldIds.length)})`)
+        args.push(...params.worldIds)
+      }
+      if (params.tableName) {
+        clauses.push("table_name = ?")
+        args.push(params.tableName)
+      }
+      const rows = db.prepare(`SELECT data FROM eliza_memories WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`).all(...args)
+      const memories = rows.map((r) => parseJson<Memory>(r.data))
+      return params.limit === undefined ? memories : memories.slice(0, params.limit)
+    }
+
+    async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
+      const db = this.requireOpen()
+      const clauses = ["table_name = ?", "agent_id = ?", "embedding IS NOT NULL"]
+      const args: SQLInputValue[] = [params.tableName, this.agentId]
+      if (params.roomId !== undefined) {
+        clauses.push("room_id = ?")
+        args.push(params.roomId)
+      }
+      if (params.worldId !== undefined) {
+        clauses.push("world_id = ?")
+        args.push(params.worldId)
+      }
+      if (params.entityId !== undefined) {
+        clauses.push("entity_id = ?")
+        args.push(params.entityId)
+      }
+      if (params.unique) clauses.push("is_unique = 1")
+      const rows = db.prepare(`SELECT data, embedding FROM eliza_memories WHERE ${clauses.join(" AND ")}`).all(...args)
+      const excluded = new Set(params.excludeRoomIds ?? [])
+      const threshold = params.match_threshold ?? Number.NEGATIVE_INFINITY
+      const scored = rows
+        .map((row) => {
+          const memory = parseJson<Memory>(row.data)
+          const vector = parseJson<number[]>(row.embedding)
+          const similarity = cosineSimilarity(params.embedding, vector)
+          return { ...memory, similarity }
+        })
+        .filter((m) => !excluded.has(m.roomId) && m.similarity >= threshold)
+        .sort((a, b) => (b.similarity - a.similarity) || ((b.createdAt ?? 0) - (a.createdAt ?? 0)))
+      const readable = params.accessContext
+        ? filterMemoryReadByAccessContext(
+            scored,
+            params.accessContext,
+            this.agentId,
+            params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+          )
+        : scored
+      const offset = params.offset ?? 0
+      const limit = params.count ?? params.limit
+      const sliced = readable.slice(offset, limit === undefined ? undefined : offset + limit)
+      return rerankMemories(params.query, sliced).map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
+    }
+
+    async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
+      const q = params.query.trim().toLowerCase()
+      if (q.length === 0 || params.roomIds.length === 0) return []
+      const memories = await this.getMemoriesByRoomIds({
+        roomIds: params.roomIds,
+        tableName: params.tableName ?? "messages",
+        accessContext: params.accessContext,
+      })
+      const hits: MessageSearchHit[] = memories
+        .filter((m) => {
+          const at = m.createdAt ?? 0
+          return (params.since === undefined || at >= params.since)
+            && (params.until === undefined || at <= params.until)
+            && (m.content.text?.toLowerCase().includes(q) ?? false)
+        })
+        .map((memory) => ({ memory, ftsRank: 1, trigramSimilarity: 1 }))
+      const offset = params.offset ?? 0
+      return hits.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
+      const db = this.requireOpen()
+      const rows = db
+        .prepare("SELECT data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL")
+        .all(params.query_table_name)
+      const results: Array<{ embedding: number[]; levenshtein_score: number }> = []
+      for (const row of rows) {
+        const memory = parseJson<Memory>(row.data)
+        const fieldObj = Reflect.get(memory, params.query_field_name)
+        const value = fieldObj && typeof fieldObj === "object" ? Reflect.get(fieldObj, params.query_field_sub_name) : undefined
+        if (typeof value !== "string") continue
+        const distance = levenshtein(params.query_input, value)
+        if (distance <= params.query_threshold) {
+          results.push({ embedding: parseJson<number[]>(row.embedding), levenshtein_score: distance })
+        }
+      }
+      return results.sort((a, b) => a.levenshtein_score - b.levenshtein_score).slice(0, params.query_match_count)
+    }
+
+    async deleteMemories(memoryIds: UUID[]): Promise<void> {
+      if (memoryIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_memories WHERE id IN (${placeholders(memoryIds.length)})`).run(...memoryIds)
+    }
+
+    async deleteAllMemories(roomIds: UUID[], tableName: string): Promise<void> {
+      if (roomIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${placeholders(roomIds.length)})`).run(
+        tableName,
+        ...roomIds,
+      )
+    }
+
+    async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
+      if (params.agentId !== undefined) this.own(params.agentId)
+      const db = this.requireOpen()
+      const clauses = ["agent_id = ?"]
+      const args: SQLInputValue[] = [this.agentId]
+      if (params.tableName) {
+        clauses.push("table_name = ?")
+        args.push(params.tableName)
+      }
+      if (params.roomIds && params.roomIds.length > 0) {
+        clauses.push(`room_id IN (${placeholders(params.roomIds.length)})`)
+        args.push(...params.roomIds)
+      }
+      if (params.entityId) {
+        clauses.push("entity_id = ?")
+        args.push(params.entityId)
+      }
+      if (params.unique) clauses.push("is_unique = 1")
+      const rows = db.prepare(`SELECT data FROM eliza_memories WHERE ${clauses.join(" AND ")}`).all(...args)
+      return rows.filter((row) => matchesFilter(parseJson<Memory>(row.data).metadata as Record<string, unknown> | undefined, params.metadata)).length
+    }
+
+    async ensureEmbeddingDimension(dimension: number): Promise<void> {
+      const db = this.requireOpen()
+      if (!Number.isSafeInteger(dimension) || dimension <= 0) {
+        throw new ElizaError("Embedding dimension must be a positive integer", { code: "SQLITE_INVALID_DIMENSION" })
+      }
+      this.embeddingDimension = dimension
+      db.prepare(
+        "INSERT INTO eliza_meta (key, value) VALUES ('embedding_dimension', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run(String(dimension))
+    }
+
+    async clearEmbeddingsOutsideActiveDimension(): Promise<UUID[]> {
+      if (this.embeddingDimension === undefined) return []
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT id, embedding, data FROM eliza_memories WHERE embedding IS NOT NULL").all()
+      const cleared: UUID[] = []
+      const update = db.prepare("UPDATE eliza_memories SET embedding = NULL, data = ? WHERE id = ?")
+      for (const row of rows) {
+        const vec = parseJson<number[]>(row.embedding)
+        if (vec.length !== this.embeddingDimension) {
+          const memory = parseJson<Memory>(row.data)
+          update.run(JSON.stringify({ ...memory, embedding: undefined }), String(row.id))
+          cleared.push(String(row.id) as UUID)
+        }
+      }
+      return cleared
+    }
+
+    async createRelationships(
+      relationships: Array<{ sourceEntityId: UUID; targetEntityId: UUID; tags?: string[]; metadata?: Relationship["metadata"] }>,
+    ): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_relationships (id, agent_id, source_entity_id, target_entity_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const rel of relationships) {
+        const id = randomUUID() as UUID
+        const now = Date.now()
+        const stored: Relationship = {
+          id,
+          agentId: this.agentId,
+          sourceEntityId: rel.sourceEntityId,
+          targetEntityId: rel.targetEntityId,
+          tags: rel.tags ?? [],
+          metadata: rel.metadata,
+          createdAt: new Date(now).toISOString(),
+        }
+        stmt.run(id, this.agentId, rel.sourceEntityId, rel.targetEntityId, now, JSON.stringify(stored))
+        ids.push(id)
+      }
+      return ids
+    }
+
+    async getRelationshipsByIds(relationshipIds: UUID[]): Promise<Relationship[]> {
+      if (relationshipIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db
+        .prepare(`SELECT data FROM eliza_relationships WHERE id IN (${placeholders(relationshipIds.length)})`)
+        .all(...relationshipIds)
+      return rows.map((r) => parseJson<Relationship>(r.data))
+    }
+
+    async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: UUID; targetEntityId: UUID }>): Promise<(Relationship | null)[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "SELECT data FROM eliza_relationships WHERE agent_id = ? AND source_entity_id = ? AND target_entity_id = ? LIMIT 1",
+      )
+      return pairs.map((pair) => {
+        const row = stmt.get(this.agentId, pair.sourceEntityId, pair.targetEntityId)
+        return row ? parseJson<Relationship>(row.data) : null
+      })
+    }
+
+    async getRelationships(params: { entityIds?: UUID[]; tags?: string[]; limit?: number; offset?: number }): Promise<Relationship[]> {
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT data FROM eliza_relationships WHERE agent_id = ? ORDER BY created_at, id").all(this.agentId)
+      const entities = new Set(params.entityIds ?? [])
+      const matched = rows
+        .map((r) => parseJson<Relationship>(r.data))
+        .filter(
+          (rel) =>
+            (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
+            && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
+        )
+      const offset = params.offset ?? 0
+      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async updateRelationships(relationships: Relationship[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "UPDATE eliza_relationships SET source_entity_id = ?, target_entity_id = ?, data = ? WHERE id = ? AND agent_id = ?",
+      )
+      for (const rel of relationships) {
+        const agentId = this.own(rel.agentId)
+        stmt.run(rel.sourceEntityId, rel.targetEntityId, JSON.stringify({ ...rel, agentId }), rel.id, agentId)
+      }
+    }
+
+    async deleteRelationships(relationshipIds: UUID[]): Promise<void> {
+      if (relationshipIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_relationships WHERE id IN (${placeholders(relationshipIds.length)})`).run(...relationshipIds)
+    }
+
+    async createTasks(tasks: Task[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT OR IGNORE INTO eliza_tasks (id, agent_id, name, room_id, world_id, entity_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const task of tasks) {
+        const agentId = this.own(task.agentId)
+        const id = task.id ?? (randomUUID() as UUID)
+        const createdAt = Number(task.createdAt ?? Date.now())
+        const stored: Task = { ...task, id, agentId, createdAt }
+        const res = stmt.run(id, agentId, task.name, task.roomId ?? null, task.worldId ?? null, task.entityId ?? null, createdAt, JSON.stringify(stored))
+        if (Number(res.changes) > 0) ids.push(id)
+      }
+      return ids
+    }
+
+    async getTasksByIds(taskIds: UUID[]): Promise<Task[]> {
+      if (taskIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_tasks WHERE id IN (${placeholders(taskIds.length)})`).all(...taskIds)
+      return rows.map((r) => parseJson<Task>(r.data))
+    }
+
+    async getTasksByName(name: string): Promise<Task[]> {
+      const db = this.requireOpen()
+      const rows = db.prepare("SELECT data FROM eliza_tasks WHERE agent_id = ? AND name = ? ORDER BY created_at, id").all(this.agentId, name)
+      return rows.map((r) => parseJson<Task>(r.data))
+    }
+
+    async getTasks(params: Parameters<IDatabaseAdapter["getTasks"]>[0]): Promise<Task[]> {
+      if (params.agentIds.length > 0 && !params.agentIds.includes(this.agentId)) return []
+      const db = this.requireOpen()
+      const clauses = ["agent_id = ?"]
+      const args: SQLInputValue[] = [this.agentId]
+      if (params.roomId !== undefined) {
+        clauses.push("room_id = ?")
+        args.push(params.roomId)
+      }
+      if (params.worldId !== undefined) {
+        clauses.push("world_id = ?")
+        args.push(params.worldId)
+      }
+      if (params.entityId !== undefined) {
+        clauses.push("entity_id = ?")
+        args.push(params.entityId)
+      }
+      const rows = db.prepare(`SELECT data FROM eliza_tasks WHERE ${clauses.join(" AND ")} ORDER BY created_at, id`).all(...args)
+      const matched = rows
+        .map((r) => parseJson<Task>(r.data))
+        .filter((task) => (params.tags ?? []).every((t) => task.tags?.includes(t)))
+      const offset = params.offset ?? 0
+      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async updateTasks(updates: Array<{ id: UUID; task: Partial<Task> }>): Promise<void> {
+      await this.transaction(async () => {
+        const db = this.requireOpen()
+        const select = db.prepare("SELECT data FROM eliza_tasks WHERE id = ? AND agent_id = ?")
+        const update = db.prepare("UPDATE eliza_tasks SET name = ?, room_id = ?, world_id = ?, entity_id = ?, data = ? WHERE id = ? AND agent_id = ?")
+        for (const item of updates) {
+          const row = select.get(item.id, this.agentId)
+          if (!row) continue
+          const merged: Task = { ...parseJson<Task>(row.data), ...item.task, id: item.id, agentId: this.agentId }
+          update.run(merged.name, merged.roomId ?? null, merged.worldId ?? null, merged.entityId ?? null, JSON.stringify(merged), item.id, this.agentId)
+        }
+      })
+    }
+
+    async deleteTasks(taskIds: UUID[]): Promise<void> {
+      if (taskIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_tasks WHERE id IN (${placeholders(taskIds.length)})`).run(...taskIds)
+    }
+
+    async createLogs(params: Parameters<IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("INSERT INTO eliza_logs (id, entity_id, room_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
+      for (const entry of params) {
+        const id = randomUUID() as UUID
+        const at = entry.createdAt ?? new Date()
+        const stored = { id, entityId: entry.entityId, roomId: entry.roomId, type: entry.type, body: entry.body, createdAt: at.toISOString() }
+        stmt.run(id, entry.entityId, entry.roomId, entry.type, at.getTime(), JSON.stringify(stored))
+      }
+    }
+
+    async getLogs(params: Parameters<IDatabaseAdapter["getLogs"]>[0]): Promise<Log[]> {
+      const db = this.requireOpen()
+      const clauses: string[] = []
+      const args: SQLInputValue[] = []
+      if (params.entityId !== undefined) {
+        clauses.push("entity_id = ?")
+        args.push(params.entityId)
+      }
+      if (params.roomId !== undefined) {
+        clauses.push("room_id = ?")
+        args.push(params.roomId)
+      }
+      if (params.type !== undefined) {
+        clauses.push("type = ?")
+        args.push(params.type)
+      }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""
+      const rows = db.prepare(`SELECT data FROM eliza_logs ${where} ORDER BY created_at DESC, id DESC`).all(...args)
+      const offset = params.offset ?? 0
+      return rows
+        .slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+        .map((row) => {
+          const parsed = parseJson<Omit<Log, "createdAt"> & { createdAt: string }>(row.data)
+          return { ...parsed, createdAt: new Date(parsed.createdAt) }
+        })
+    }
+
+    async getLogsByIds(logIds: UUID[]): Promise<Log[]> {
+      if (logIds.length === 0) return []
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT data FROM eliza_logs WHERE id IN (${placeholders(logIds.length)})`).all(...logIds)
+      return rows.map((row) => {
+        const parsed = parseJson<Omit<Log, "createdAt"> & { createdAt: string }>(row.data)
+        return { ...parsed, createdAt: new Date(parsed.createdAt) }
+      })
+    }
+
+    async getLogInventory(params: { excludeTypes?: readonly string[] }) {
+      const excluded = new Set(params.excludeTypes ?? [])
+      return (await this.getLogs({}))
+        .filter((log) => !excluded.has(log.type))
+        .map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
+    }
+
+    async updateLogs(logs: Array<{ id: UUID; updates: Partial<Log> }>): Promise<void> {
+      const db = this.requireOpen()
+      const select = db.prepare("SELECT data FROM eliza_logs WHERE id = ?")
+      const update = db.prepare("UPDATE eliza_logs SET data = ? WHERE id = ?")
+      for (const item of logs) {
+        const row = select.get(item.id)
+        if (!row) continue
+        const existing = parseJson<Omit<Log, "createdAt"> & { createdAt: string }>(row.data)
+        const nextCreatedAt = item.updates.createdAt ? item.updates.createdAt.toISOString() : existing.createdAt
+        update.run(JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), item.id)
+      }
+    }
+
+    async deleteLogs(logIds: UUID[]): Promise<void> {
+      if (logIds.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_logs WHERE id IN (${placeholders(logIds.length)})`).run(...logIds)
+    }
+
+    async getCaches<T>(keys: string[]): Promise<Map<string, T>> {
+      if (keys.length === 0) return new Map()
+      const db = this.requireOpen()
+      const rows = db.prepare(`SELECT key, value FROM eliza_caches WHERE key IN (${placeholders(keys.length)})`).all(...keys)
+      return new Map(rows.map((row) => [String(row.key), parseJson<T>(row.value)]))
+    }
+
+    async setCaches<T>(entries: Array<{ key: string; value: T }>): Promise<boolean> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT INTO eliza_caches (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      const now = Date.now()
+      for (const entry of entries) {
+        stmt.run(entry.key, JSON.stringify(entry.value), now)
+      }
+      return true
+    }
+
+    async deleteCaches(keys: string[]): Promise<boolean> {
+      if (keys.length === 0) return false
+      const db = this.requireOpen()
+      const res = db.prepare(`DELETE FROM eliza_caches WHERE key IN (${placeholders(keys.length)})`).run(...keys)
+      return Number(res.changes) > 0
+    }
+
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T): Promise<boolean> {
+      const encodedReplacement = encodeCacheCasValue(replacement)
+      const encodedExpected = expected === undefined ? undefined : encodeCacheCasValue(expected)
+      return this.transaction(async () => {
+        const db = this.requireOpen()
+        const row = db.prepare("SELECT value FROM eliza_caches WHERE key = ?").get(key)
+        if (encodedExpected === undefined) {
+          if (row !== undefined) return false
+          db.prepare("INSERT INTO eliza_caches (key, value, updated_at) VALUES (?, ?, ?)").run(key, encodedReplacement, Date.now())
+          return true
+        }
+        if (row === undefined) return false
+        const currentCanonical = encodeCacheCasValue(parseJson<unknown>(row.value))
+        if (currentCanonical !== encodedExpected) return false
+        db.prepare("UPDATE eliza_caches SET value = ?, updated_at = ? WHERE key = ?").run(encodedReplacement, Date.now(), key)
+        return true
+      })
+    }
+
+    async getPairingRequests(queries: PairingRequestQuery[]): Promise<PairingRequestsResult> {
+      const db = this.requireOpen()
+      const results: PairingRequestsResult = []
+      for (const query of queries) {
+        const rows = db
+          .prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
+          .all(query.channel, query.agentId)
+        let items = rows.map((row) => {
+          const parsed = parseJson<Omit<PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>(row.data)
+          return { ...parsed, createdAt: new Date(parsed.createdAt), lastSeenAt: new Date(parsed.lastSeenAt) }
+        })
+        if (query.createdAfter) {
+          const cutoff = query.createdAfter.getTime()
+          items = items.filter((r) => r.createdAt.getTime() > cutoff)
+        }
+        if (query.order === "newest") items.reverse()
+        const offset = query.offset ?? 0
+        const paged = items.slice(offset, query.limit === undefined ? undefined : offset + query.limit)
+        results.push({ channel: query.channel, agentId: query.agentId, requests: paged })
+      }
+      return results
+    }
+
+    async getPairingAllowlists(queries: PairingAllowlistQuery[]): Promise<PairingAllowlistsResult> {
+      const db = this.requireOpen()
+      const results: PairingAllowlistsResult = []
+      for (const query of queries) {
+        const rows = db
+          .prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
+          .all(query.channel, query.agentId)
+        const items = rows.map((row) => {
+          const parsed = parseJson<Omit<PairingAllowlistEntry, "createdAt"> & { createdAt: string }>(row.data)
+          return { ...parsed, createdAt: new Date(parsed.createdAt) }
+        })
+        if (query.order === "newest") items.reverse()
+        const offset = query.offset ?? 0
+        const paged = items.slice(offset, query.limit === undefined ? undefined : offset + query.limit)
+        results.push({ channel: query.channel, agentId: query.agentId, entries: paged })
+      }
+      return results
+    }
+
+    async createPairingRequests(requests: PairingRequest[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT OR IGNORE INTO eliza_pairing_requests (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const req of requests) {
+        const res = stmt.run(
+          req.id,
+          req.channel,
+          req.agentId,
+          req.senderId,
+          req.createdAt.getTime(),
+          JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }),
+        )
+        if (Number(res.changes) > 0) ids.push(req.id)
+      }
+      return ids
+    }
+
+    async updatePairingRequests(requests: PairingRequest[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
+      for (const req of requests) {
+        stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
+      }
+    }
+
+    async deletePairingRequests(ids: UUID[]): Promise<void> {
+      if (ids.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_pairing_requests WHERE id IN (${placeholders(ids.length)})`).run(...ids)
+    }
+
+    async createPairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<UUID[]> {
+      const db = this.requireOpen()
+      const stmt = db.prepare(
+        "INSERT OR IGNORE INTO eliza_pairing_allowlist (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      const ids: UUID[] = []
+      for (const entry of entries) {
+        const res = stmt.run(
+          entry.id,
+          entry.channel,
+          entry.agentId,
+          entry.senderId,
+          entry.createdAt.getTime(),
+          JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }),
+        )
+        if (Number(res.changes) > 0) ids.push(entry.id)
+      }
+      return ids
+    }
+
+    async updatePairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<void> {
+      const db = this.requireOpen()
+      const stmt = db.prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
+      for (const entry of entries) {
+        stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
+      }
+    }
+
+    async deletePairingAllowlistEntries(ids: UUID[]): Promise<void> {
+      if (ids.length === 0) return
+      const db = this.requireOpen()
+      db.prepare(`DELETE FROM eliza_pairing_allowlist WHERE id IN (${placeholders(ids.length)})`).run(...ids)
+    }
+
+    async publishMessageContentSegments(input: MessageContentPublicationParams): Promise<MessageContentPublicationResult> {
+      return this.transaction(async () => {
+        const parentId = input.mode === "create" ? input.parent.id : input.messageId
+        const agentId = input.mode === "create" ? input.parent.agentId : input.agentId
+        if (agentId !== this.agentId) throw new ElizaError("Message content belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
+        const [existing] = await this.getMemoriesByIds([parentId], "messages")
+        if (input.mode === "create" && existing) return { status: "conflict" }
+        const removed = input.mode === "replace" ? input.removeSegmentIds : []
+        if (input.mode === "replace") {
+          if (!existing) return { status: "not_found" }
+          if (JSON.stringify(existing.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+        }
+        await this.deleteMemories(removed)
+        await this.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
+        const parent: Memory = input.mode === "create"
+          ? { ...input.parent, unique: input.parent.unique ?? true }
+          : { ...existing!, id: parentId, content: input.replacementContent }
+        await this.upsertMemories([{ memory: parent, tableName: "messages" }])
+        const [stored] = await this.getMemoriesByIds([parentId], "messages")
+        if (!stored) throw new ElizaError("Message publication failed", { code: "SQLITE_PUBLICATION_FAILED" })
+        return { status: input.mode === "create" ? "created" : "updated", parent: stored, removedSegmentIds: [...removed] }
+      })
+    }
+
+    readonly readMessageContentRange = unsupported("readMessageContentRange")
+    readonly queryDocuments = unsupported("queryDocuments")
+    readonly getDocument = unsupported("getDocument")
+    readonly queryDocumentFragments = unsupported("queryDocumentFragments")
+    readonly compareAndSwapDocument = unsupported("compareAndSwapDocument")
+    readonly updateDocumentDirectGrants = unsupported("updateDocumentDirectGrants")
+    readonly replaceDocumentRevision = unsupported("replaceDocumentRevision")
+    readonly deleteDocumentWithSnapshot = unsupported("deleteDocumentWithSnapshot")
+  }
+}
+
+import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from node
+export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL }
