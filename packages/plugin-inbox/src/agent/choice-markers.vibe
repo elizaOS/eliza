@@ -1,0 +1,53 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import type { TriageEntry } from "../inbox/types.vibe"
+
+function replaceControlChars(value: string): string {
+  let out = ""
+  let inRun = false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) {
+      if (!inRun) {
+        out += " "
+        inRun = true
+      }
+    } else {
+      out += value[i] ?? ""
+      inRun = false
+    }
+  }
+  return out
+}
+
+function choiceLabelText(value: string): string {
+  return replaceControlChars(value).replace(/[\r\n=[\]]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60)
+}
+
+function safeChoiceId(value: string): string {
+  return value.replace(/[^A-Za-z0-9._:-]/gu, "")
+}
+
+export function appendInboxDraftChoiceMarker(text: string, entryId: string): string {
+  const id = safeChoiceId(entryId)
+  return `${text}
+[CHOICE:inbox-draft-${id} id=${id}]
+inbox approve ${id}=Send
+inbox archive ${id}=Archive
+[/CHOICE]`
+}
+
+export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
+  const bounded = entries.slice(0, maxEntries)
+  if (bounded.length === 0) return text
+  const blocks = bounded.map((entry) => {
+    const id = safeChoiceId(entry.id)
+    const sender = choiceLabelText(entry.senderName ?? entry.channelName) || "sender"
+    return `[CHOICE:inbox-thread-${id} id=${id}]
+inbox reply ${id}=Reply to ${sender}
+inbox snooze ${id}=Snooze
+inbox archive ${id}=Archive
+[/CHOICE]`
+  })
+  return `${text}
+${blocks.join("\n")}`
+}
