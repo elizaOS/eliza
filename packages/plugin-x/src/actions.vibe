@@ -1,0 +1,458 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/engagement.md, "The X action and providers are offered to the owner in social, connectors, messaging and x contexts"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import {
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  defineAction,
+  promoteSubactionsToActions,
+  serviceOf,
+  truncateWellFormed,
+  type Action,
+  type ActionModelClass,
+  type Handled,
+  type IAgentRuntime,
+  type Refused,
+  type SubactionPromotionOverrides,
+} from "@elizaos/core"
+import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
+import type { XReadKind as SpecXReadKind } from "../gen/x.effect.vibe"
+import {
+  xBoundedWindowCount,
+  xConnectorAction,
+  xOpModelClass,
+  type MaybeXReadKind,
+  type XEngageVerb as SpecXEngageVerb,
+} from "../gen/x__engagement.effect.vibe"
+import { xServiceKey } from "./service.vibe"
+import { SearchMode } from "./types.vibe"
+
+export const X_SUPPORTED_OPS = [
+  "post",
+  "reply",
+  "quote",
+  "dm",
+  "engage",
+  "read",
+  "status",
+] as const
+
+export type XOp = (typeof X_SUPPORTED_OPS)[number]
+
+type XEngageVerb = "like" | "unlike" | "repost" | "unrepost" | "delete" | "follow"
+type XReadKind = "timeline" | "mentions" | "search" | "post" | "profile" | "dms"
+
+const ENGAGE_VERB_WIRE: Readonly<Record<SpecXEngageVerb, XEngageVerb>> = {
+  Like: "like",
+  Unlike: "unlike",
+  Repost: "repost",
+  Unrepost: "unrepost",
+  Delete: "delete",
+  Follow: "follow",
+}
+
+const READ_KIND_WIRE: Readonly<Record<SpecXReadKind, XReadKind>> = {
+  Timeline: "timeline",
+  Mentions: "mentions",
+  Search: "search",
+  Post: "post",
+  Profile: "profile",
+  Dms: "dms",
+}
+
+function toSpecOp(op: XOp) {
+  switch (op) {
+    case "post":
+      return "XOpPost" as const
+    case "reply":
+      return "XOpReply" as const
+    case "quote":
+      return "XOpQuote" as const
+    case "dm":
+      return "XOpDm" as const
+    case "engage":
+      return "XOpEngage" as const
+    case "read":
+      return "XOpRead" as const
+    case "status":
+      return "XOpStatus" as const
+  }
+}
+
+export function modelClassForXOp(op: XOp): ActionModelClass {
+  return xOpModelClass(toSpecOp(op)) === "XTextSmall" ? "TEXT_SMALL" : "TEXT_LARGE"
+}
+
+function normalizeXOp(params: Record<string, unknown>): XOp {
+  const candidate = typeof params.action === "string" ? params.action : params.op
+  const raw = typeof candidate === "string" ? candidate.trim().toLowerCase() : ""
+  const found = X_SUPPORTED_OPS.find((item) => item === raw)
+  return found ?? "status"
+}
+
+function maybeText(value: MaybeText): string | undefined {
+  if (value.tag !== "SomeText") return undefined
+  const trimmed = value.given.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function maybeInt(value: MaybeInt): number | undefined {
+  return value.tag === "SomeInt" ? value.given : undefined
+}
+
+function maybeReadKind(value: MaybeXReadKind): XReadKind {
+  return value.tag === "SomeXReadKind" ? READ_KIND_WIRE[value.given] : "timeline"
+}
+
+function strParam(params: Record<string, unknown>, key: string): string | undefined {
+  const value = params[key]
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function refusedResult(op: XOp, code: string, message: string): Refused {
+  return {
+    refused: message,
+    data: { actionName: "X", op, code },
+  }
+}
+
+function compactTweetRow(tweet: {
+  readonly id: string
+  readonly username: string
+  readonly text: string
+  readonly likes: number
+  readonly retweets: number
+}) {
+  return {
+    id: tweet.id,
+    u: tweet.username,
+    t: truncateWellFormed(tweet.text.replace(/\s+/gu, " ").trim(), 180),
+    l: tweet.likes,
+    r: tweet.retweets,
+  }
+}
+
+async function runReadAction(
+  runtime: IAgentRuntime,
+  input: {
+    readonly readKind: MaybeXReadKind
+    readonly targetId: MaybeText
+    readonly username: MaybeText
+    readonly query: MaybeText
+    readonly conversationId: MaybeText
+    readonly cursor: MaybeText
+    readonly limit: MaybeInt
+    readonly accountId: MaybeText
+  },
+): Promise<Handled<readonly []> | Refused> {
+  const service = serviceOf(runtime, xServiceKey)
+  if (!service) return refusedResult("read", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+  const accountId = maybeText(input.accountId)
+  const kind = maybeReadKind(input.readKind)
+  const rawLimit = maybeInt(input.limit)
+  const limit = xBoundedWindowCount(
+    rawLimit !== undefined && rawLimit > 0 ? Math.floor(rawLimit) : 10,
+    25,
+  )
+  const cursor = maybeText(input.cursor)
+  try {
+    if (kind === "post") {
+      const targetId = maybeText(input.targetId)
+      if (!targetId) return refusedResult("read", "X_TARGET_REQUIRED", "targetId is required.")
+      const postService = await service.getPostService(accountId)
+      const post = await postService.getPost(targetId, runtime.agentId)
+      if (!post) return refusedResult("read", "X_POST_NOT_FOUND", `Post ${targetId} not found.`)
+      const compact = {
+        id: post.id,
+        u: post.username,
+        t: truncateWellFormed(post.text.replace(/\s+/gu, " ").trim(), 280),
+        ts: post.timestamp,
+        ...(post.metrics ? { m: post.metrics } : {}),
+      }
+      return { text: JSON.stringify(compact), data: { post: compact }, filed: [] }
+    }
+    if (kind === "profile") {
+      const username = maybeText(input.username)
+      if (!username) return refusedResult("read", "X_USERNAME_REQUIRED", "username is required.")
+      const targets = await service.resolveConnectorTargets(username, accountId)
+      return { text: JSON.stringify(targets), data: { profiles: targets }, filed: [] }
+    }
+    if (kind === "mentions") {
+      const postService = await service.getPostService(accountId)
+      const mentions = (await postService.getMentions(runtime.agentId, { limit, before: cursor })).slice(0, limit)
+      const compact = mentions.map((m) => ({
+        id: m.id,
+        u: m.username,
+        t: truncateWellFormed(m.text.replace(/\s+/gu, " ").trim(), 180),
+      }))
+      return { text: JSON.stringify(compact), data: { count: compact.length, mentions: compact }, filed: [] }
+    }
+    if (kind === "search") {
+      const query = maybeText(input.query)
+      if (!query) return refusedResult("read", "X_QUERY_REQUIRED", "query is required for search.")
+      const res = await service.searchPostsForAccount(accountId, query, {
+        limit,
+        mode: SearchMode.Latest,
+        cursor,
+      })
+      const compact = res.tweets.slice(0, limit).map(compactTweetRow)
+      return {
+        text: JSON.stringify({ count: compact.length, next: res.next, items: compact }),
+        data: { count: compact.length, next: res.next, items: compact },
+        filed: [],
+      }
+    }
+    if (kind === "dms") {
+      const conversationId = maybeText(input.conversationId)
+      const memories = await service.fetchDirectMessagesForAccount(accountId, {
+        limit,
+        conversationId,
+      })
+      const compact = memories.slice(0, limit).map((m) => ({
+        id: (m.content.metadata as { dmEventId?: string } | undefined)?.dmEventId ?? String(m.id ?? ""),
+        t: truncateWellFormed((m.content.text ?? "").replace(/\s+/gu, " ").trim(), 180),
+      }))
+      return {
+        text: JSON.stringify({ count: compact.length, items: compact }),
+        data: { count: compact.length, items: compact },
+        filed: [],
+      }
+    }
+    const feed = await service.fetchFeedForAccount(accountId, { limit, cursor })
+    const compact = feed.tweets.slice(0, limit).map(compactTweetRow)
+    return {
+      text: JSON.stringify({ count: compact.length, next: feed.next, items: compact }),
+      data: { count: compact.length, next: feed.next, items: compact },
+      filed: [],
+    }
+  } catch (error) {
+    return refusedResult("read", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+  }
+}
+
+export const xAction: Action = defineAction(xConnectorAction, {
+  private: true,
+  description:
+    "Interact with X (Twitter): post/thread, reply, quote, send DM, engage (like/repost/delete/follow), read (timeline/mentions/search/post/profile/dms), or inspect account status.",
+  descriptionCompressed: "X ops: post, reply, quote, dm, engage, read, status.",
+  similes: ["TWITTER", "X_SOCIAL", "TWEET", "X_DM", "X_TIMELINE"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  cacheScope: "agent",
+  modelClass: "TEXT_LARGE",
+  describe: {
+    action: "X operation: post|reply|quote|dm|engage|read|status.",
+    accountId: "Account id (defaults to active X account).",
+    conversationId: "Group DM conversation id.",
+    cursor: "Pagination cursor token.",
+    limit: "Max items to return (1-25).",
+    query: "Search query text.",
+    readKind: "Read view: timeline|mentions|search|post|profile|dms.",
+    recipientId: "Target X user id for DM.",
+    targetId: "Tweet or user id for reply, quote, engage, or post read.",
+    text: "Post, reply, quote, or DM body.",
+    username: "X handle for profile lookup.",
+    verb: "Engage verb: like|unlike|repost|unrepost|delete|follow.",
+  },
+  bounds: {
+    limit: { minimum: 1, maximum: 25 },
+  },
+  inferSubaction: (params) => normalizeXOp(params),
+  summarize: (result, params) => {
+    const op = normalizeXOp(params)
+    const status = result?.success ? "ok" : "err"
+    const target =
+      strParam(params, "targetId") ??
+      strParam(params, "recipientId") ??
+      strParam(params, "conversationId") ??
+      strParam(params, "username") ??
+      strParam(params, "readKind") ??
+      "-"
+    return `X.${op} [${status}] target=${target}`
+  },
+  validate: (runtime) => Promise.resolve(serviceOf(runtime, xServiceKey) !== null),
+  handle: {
+    Status: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("status", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      try {
+        const status = await service.getAccountStatus(maybeText(given.accountId))
+        return {
+          text: `X(${status.accountId}): mode=${status.authMode} configured=${status.configured} connected=${status.connected} dryRun=${status.dryRun} dm=${status.dmPolicy}`,
+          data: { status },
+          filed: [],
+        }
+      } catch (error) {
+        return refusedResult("status", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Post: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("post", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      const text = given.text.trim()
+      if (!text) return refusedResult("post", "X_TEXT_REQUIRED", "Post text is required.")
+      try {
+        const post = await service.createPostForAccount(maybeText(given.accountId), {
+          text,
+          checkDuplicate: true,
+        })
+        return { text: `Posted ${post.id} (@${post.username})`, data: { post }, filed: [] }
+      } catch (error) {
+        return refusedResult("post", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Reply: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("reply", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      const targetId = given.targetId.trim()
+      const text = given.text.trim()
+      if (!targetId || !text) {
+        return refusedResult("reply", "X_PARAMS_REQUIRED", "targetId and text are required for reply.")
+      }
+      try {
+        const post = await service.createPostForAccount(maybeText(given.accountId), { text, inReplyTo: targetId })
+        return { text: `Replied ${post.id} -> ${targetId}`, data: { post }, filed: [] }
+      } catch (error) {
+        return refusedResult("reply", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Quote: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("quote", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      const targetId = given.targetId.trim()
+      const text = given.text.trim()
+      if (!targetId || !text) {
+        return refusedResult("quote", "X_PARAMS_REQUIRED", "targetId and text are required for quote.")
+      }
+      try {
+        const post = await service.createPostForAccount(maybeText(given.accountId), {
+          text,
+          quotedPostId: targetId,
+        })
+        return { text: `Quoted ${targetId} as ${post.id}`, data: { post }, filed: [] }
+      } catch (error) {
+        return refusedResult("quote", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Dm: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("dm", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      const text = given.text.trim()
+      const recipientId = maybeText(given.recipientId)
+      const conversationId = maybeText(given.conversationId)
+      if (!text || (!recipientId && !conversationId)) {
+        return refusedResult(
+          "dm",
+          "X_DM_PARAMS_REQUIRED",
+          "text and recipientId or conversationId are required for DM.",
+        )
+      }
+      try {
+        const sent = await service.sendDirectMessageForAccount(maybeText(given.accountId), {
+          participantId: recipientId,
+          conversationId,
+          text,
+        })
+        if (!sent.ok) {
+          return refusedResult("dm", "X_DM_FAILED", sent.reason ?? "Failed to send X direct message.")
+        }
+        return { text: `DM sent (${sent.messageId ?? "ok"})`, data: { ...sent }, filed: [] }
+      } catch (error) {
+        return refusedResult("dm", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Engage: async (given, { runtime }) => {
+      const service = serviceOf(runtime, xServiceKey)
+      if (!service) return refusedResult("engage", "X_SERVICE_UNAVAILABLE", "X service is not running.")
+      const targetId = given.targetId.trim()
+      const verb = ENGAGE_VERB_WIRE[given.verb]
+      if (!targetId) {
+        return refusedResult(
+          "engage",
+          "X_ENGAGE_PARAMS_REQUIRED",
+          "targetId and valid verb (like|unlike|repost|unrepost|delete|follow) are required.",
+        )
+      }
+      try {
+        const res = await service.engageTweetForAccount(maybeText(given.accountId), { verb, targetId })
+        if (!res.ok) return refusedResult("engage", "X_ENGAGE_REFUSED", res.reason ?? "Engagement refused.")
+        return {
+          text: `X.${verb} ${targetId}${res.alreadyEngaged ? " (already)" : res.dryRun ? " (dry-run)" : ""}`,
+          data: { ...res, verb, targetId },
+          filed: [],
+        }
+      } catch (error) {
+        return refusedResult("engage", "X_ACTION_FAILED", error instanceof Error ? error.message : String(error))
+      }
+    },
+    Read: (given, { runtime }) => runReadAction(runtime, given),
+  },
+})
+
+const PROMOTED_DESCRIPTIONS: Readonly<Record<XOp, { readonly full: string; readonly compressed: string }>> = {
+  post: {
+    full: "Publish a post or ordered thread on X with duplicate-post and weighted-length checks.",
+    compressed: "Post or thread on X.",
+  },
+  reply: {
+    full: "Reply to an existing X post by targetId.",
+    compressed: "Reply to X post.",
+  },
+  quote: {
+    full: "Quote an X post by targetId with 256-char first-chunk URL reservation.",
+    compressed: "Quote X post.",
+  },
+  dm: {
+    full: "Send an X direct message to recipientId or group conversationId with no-replay journal.",
+    compressed: "Send X DM.",
+  },
+  engage: {
+    full: "Like, unlike, repost, unrepost, delete a post, or follow a user on X.",
+    compressed: "Engage on X (like/repost/delete/follow).",
+  },
+  read: {
+    full: "Read bounded X timeline, mentions, search results, post, profile, or DMs.",
+    compressed: "Read X timeline/mentions/search/post/profile/dms.",
+  },
+  status: {
+    full: "Inspect configured X account status, auth mode, policy, and capabilities.",
+    compressed: "Check X account status.",
+  },
+}
+
+export function buildPromotedXActions(): Action[] {
+  const overrides: Record<string, SubactionPromotionOverrides> = {}
+  for (const op of X_SUPPORTED_OPS) {
+    overrides[op] = {
+      description: PROMOTED_DESCRIPTIONS[op].full,
+      descriptionCompressed: PROMOTED_DESCRIPTIONS[op].compressed,
+      modelClass: modelClassForXOp(op),
+      summarize: xAction.summarize,
+    }
+  }
+  return [...promoteSubactionsToActions(xAction, { overrides })]
+}
+
+export function measureXActionSchemaOptimization(): {
+  readonly umbrellaChars: number
+  readonly publicPromotedChars: number
+  readonly publicActionCount: number
+  readonly textSmallCount: number
+  readonly textLargeCount: number
+  readonly umbrellaPrivate: boolean
+} {
+  const actions = buildPromotedXActions()
+  const umbrella = actions.find((a) => a.name === "X")
+  const publicActions = actions.filter((a) => !a.private)
+  const umbrellaChars = JSON.stringify(umbrella?.parameters ?? []).length + (umbrella?.description.length ?? 0)
+  const publicPromotedChars = publicActions.reduce(
+    (sum, a) => sum + JSON.stringify(a.parameters ?? []).length + (a.descriptionCompressed ?? a.description).length,
+    0,
+  )
+  return {
+    umbrellaChars,
+    publicPromotedChars,
+    publicActionCount: publicActions.length,
+    textSmallCount: publicActions.filter((a) => a.modelClass === "TEXT_SMALL").length,
+    textLargeCount: publicActions.filter((a) => a.modelClass === "TEXT_LARGE").length,
+    umbrellaPrivate: umbrella?.private === true,
+  }
+}

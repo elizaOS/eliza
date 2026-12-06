@@ -1,7 +1,10 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/index.md, "Only the owner directs coding agents, and a message without a session id reaches only its own room's subagents"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"; spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
 import {
+  defineAction,
   hasOwnerAccess,
   promoteSubactionsToActions,
+  serviceContractKey,
+  serviceOf,
   type Action,
   type ActionParameter,
   type ActionResult,
@@ -11,6 +14,7 @@ import {
   type State,
 } from "@elizaos/core"
 import { implicitTargetReachable, taskOpAllowed } from "../gen/agentOrchestrator.effect.vibe"
+import { tasksAction as tasksActionSpec } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
 import {
   ACP_SUBPROCESS_SERVICE_TYPE,
   AcpService,
@@ -31,13 +35,13 @@ import {
 } from "./workspace.vibe"
 import {
   WAVE_SUPERVISOR_SERVICE_TYPE,
+  WaveSupervisor,
   createDeterministicLanePlan,
   laneReadiness,
   pickSubAgentName,
   validateLaneDependencyGraph,
   type LanePlan,
   type LaneSpec,
-  type WaveSupervisor,
 } from "./routing.vibe"
 import {
   buildCompactSessionDigest,
@@ -161,19 +165,36 @@ export function normalizeTaskOp(bag: Bag): TaskOp {
   return matched ?? "create"
 }
 
+export const acpServiceKey = serviceContractKey(
+  ACP_SUBPROCESS_SERVICE_TYPE,
+  (svc: unknown): svc is AcpService => svc instanceof AcpService,
+)
+
+export const orchestratorTaskServiceKey = serviceContractKey(
+  ORCHESTRATOR_TASK_SERVICE_TYPE,
+  (svc: unknown): svc is OrchestratorTaskService => svc instanceof OrchestratorTaskService,
+)
+
+export const codingWorkspaceServiceKey = serviceContractKey(
+  CODING_WORKSPACE_SERVICE_TYPE,
+  (svc: unknown): svc is CodingWorkspaceService => svc instanceof CodingWorkspaceService,
+)
+
+export const waveSupervisorServiceKey = serviceContractKey(
+  WAVE_SUPERVISOR_SERVICE_TYPE,
+  (svc: unknown): svc is WaveSupervisor => svc instanceof WaveSupervisor,
+)
+
 export function getAcpService(runtime: IAgentRuntime): AcpService | undefined {
-  const svc: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
-  return svc instanceof AcpService ? svc : undefined
+  return serviceOf(runtime, acpServiceKey) ?? undefined
 }
 
 function getTaskService(runtime: IAgentRuntime): OrchestratorTaskService | undefined {
-  const svc: unknown = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
-  return svc instanceof OrchestratorTaskService ? svc : undefined
+  return serviceOf(runtime, orchestratorTaskServiceKey) ?? undefined
 }
 
 function getWorkspaceService(runtime: IAgentRuntime): CodingWorkspaceService | undefined {
-  const svc: unknown = runtime.getService(CODING_WORKSPACE_SERVICE_TYPE)
-  return svc instanceof CodingWorkspaceService ? svc : undefined
+  return serviceOf(runtime, codingWorkspaceServiceKey) ?? undefined
 }
 
 function buildReceipt(op: TaskOp, resourceId: string, outcome: "applied" | "noop" | "failed"): EffectReceipt {
@@ -316,7 +337,7 @@ async function handleCreate(
   const resolved = resolveCodingBackendLogged({ runtime, explicit: explicitBackend, tag, plannerGuess: "elizaos" })
   if (!resolved) return failResult("create", "BACKEND_NOT_ALLOWED", "No allowed coding backend matches this request; check the operator allow-list.")
   const agentType = resolved.agentType
-  const waves = runtime.getService(WAVE_SUPERVISOR_SERVICE_TYPE) as WaveSupervisor | null
+  const waves = serviceOf(runtime, waveSupervisorServiceKey)
   if (!waves) return failResult("create", "WAVE_SUPERVISOR_UNAVAILABLE", "The wave supervisor service is not running.")
   const requestedBudget = numParam(bag, "budgetCents")
   const plannedCost = plan.lanes.reduce((sum, lane) => sum + lane.estimatedCostCents, 0)
@@ -1270,19 +1291,20 @@ export const manageIssuesAction = tasksAction
 export const archiveCodingTaskAction = tasksAction
 export const reopenCodingTaskAction = tasksAction
 
-export const tasksSandboxStubAction: Action = {
-  name: "TASKS",
+export const tasksSandboxStubAction: Action = defineAction(tasksActionSpec, {
   description: "Coding agent orchestration is unavailable in sandboxed store builds.",
   descriptionCompressed: "Coding agents disabled in sandbox build.",
   similes: [...TASKS_SIMILES],
   suppressPostActionContinuation: true,
-  validate: async () => true,
-  handler: async () => ({
-    success: false,
-    text: "Coding agents are unavailable in this sandboxed build.",
-    data: { actionName: "TASKS", reason: "STORE_BUILD_BLOCKED" },
-  }),
-}
+  describe: {},
+  assumed: "RunTasks",
+  handle: {
+    RunTasks: async () => ({
+      refused: "Coding agents are unavailable in this sandboxed build.",
+      data: { actionName: "TASKS", reason: "STORE_BUILD_BLOCKED" },
+    }),
+  },
+})
 
 export function createTerminalUnsupportedTasksAction(support: OrchestratorTerminalSupport): Action {
   const reason = support.reason === "vanilla_mobile"
@@ -1292,17 +1314,18 @@ export function createTerminalUnsupportedTasksAction(support: OrchestratorTermin
       : support.reason === "missing_shell"
         ? "AOSP_TERMINAL_MISSING_SHELL"
         : "TERMINAL_UNSUPPORTED"
-  return {
-    name: "TASKS",
+  return defineAction(tasksActionSpec, {
     description: `Coding agent orchestration is unavailable on this platform (${reason}).`,
     descriptionCompressed: `Coding agents unavailable (${reason}).`,
     similes: [...TASKS_SIMILES],
     suppressPostActionContinuation: true,
-    validate: async () => true,
-    handler: async () => ({
-      success: false,
-      text: `Coding agent terminal execution is unsupported here (${reason}).`,
-      data: { actionName: "TASKS", reason },
-    }),
-  }
+    describe: {},
+    assumed: "RunTasks",
+    handle: {
+      RunTasks: async () => ({
+        refused: `Coding agent terminal execution is unsupported here (${reason}).`,
+        data: { actionName: "TASKS", reason },
+      }),
+    },
+  })
 }

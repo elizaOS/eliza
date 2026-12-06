@@ -4,7 +4,7 @@ import { attachmentMark } from "../../gen/inbox__reads.effect.vibe"
 import { reviewOpaqueAttachment, type MailAttachmentReviewer, type OpaqueMailAttachment, type ReviewedMailAttachment } from "../mailbox/attachments.vibe"
 import { utf8Length } from "../mailbox/digest.vibe"
 import { MailProtocolFailed, type MailFailure, type MailUnreachable } from "../mailbox/failures.vibe"
-import { linkifyMailText } from "../mailbox/links.vibe"
+import { extractMailLinks } from "../mailbox/links.vibe"
 import type {
   GmailAccount, GmailDraftContent, GmailDraftSummary, GmailInboxCapabilities, GmailInboxOperationKind, GmailInboxReceipt, GmailMessage,
   GmailReadResult, GmailSearchPage, GmailThreadPage, GoogleConnection,
@@ -79,7 +79,7 @@ function accountOf(row: typeof ConnectionWire.Type): GmailAccount {
 }
 
 effect function readOf(value: typeof MessageWire.Type, historyId: string | null): GmailReadResult!MailProtocolFailed {
-  const links = linkifyMailText(value.bodyText)
+  const extracted = extractMailLinks(value.bodyText, maxLinks)
   const html = value.bodyHtml
   const shownHtml = html !== null && value.bodyHtmlStatus === "available" && utf8Length(html) <= maxHtmlBytes ? html : undefined
   return {
@@ -87,8 +87,8 @@ effect function readOf(value: typeof MessageWire.Type, historyId: string | null)
     bodyText: value.bodyText,
     ...(shownHtml === undefined ? {} : { bodyHtml: shownHtml }),
     ...(shownHtml === undefined && (value.bodyHtmlStatus === "too_large" || html !== null) ? { bodyHtmlOmitted: true } : {}),
-    links: links.slice(0, maxLinks),
-    ...(links.length > maxLinks ? { omittedLinks: links.length - maxLinks } : {}),
+    links: extracted.links,
+    ...(extracted.omitted > 0 ? { omittedLinks: extracted.omitted } : {}),
     historyId,
     attachments: value.attachments.map((row) => ({ ...row })),
     authenticationResults: value.authenticationResults ?? null,

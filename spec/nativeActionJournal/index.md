@@ -75,3 +75,16 @@ pure val entryValues = Set(Vacant,
   Reserved({ ownerScope: "owner", proposalId: "proposal", operationId: "op", operationHash: "hash", recordDigest: "record" }),
   Applying({ reserved: { ownerScope: "other-owner", proposalId: "proposal", operationId: "op", operationHash: "other-hash", recordDigest: "record" }, attemptId: "desktop" }))
 ```
+
+### Every non-vacant journal entry holds a valid reservation and applying attempt identity
+
+No transition can place an empty scope, proposal, operation, hash, or digest into a non-vacant slot, and an applying entry always carries a non-empty attempt identifier.
+
+```quint
+pure def alwaysNonVacantHasValidReservation(entry: Entry): bool = match entry {
+  | Vacant => true
+  | Reserved(saved) => validReservation({ ownerScope: saved.ownerScope, proposalId: saved.proposalId, operationId: saved.operationId, operationHash: saved.operationHash, recordDigest: saved.recordDigest })
+  | Applying(saved) => validReservation(saved.reserved) and saved.attemptId != ""
+  | Terminal(saved) => validReservation(saved.reserved)
+}
+```

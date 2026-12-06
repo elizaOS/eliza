@@ -1,17 +1,24 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
 import { assert, it } from "@effect/vitest"
 import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
-import type { IAgentRuntime, Memory } from "@elizaos/core"
-import { readReminders, writeReminder, ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import type { Memory } from "@elizaos/core"
+import { readReminders, writeReminder, ReminderItem as ReminderItemSchema, RemindersSnapshot as RemindersSnapshotSchema, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
+import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecordsUnavailable } from "../src/index.vibe"
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
 
 module node {
-  import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+  /** @throws {never} */
+  export function remindersRuntime(): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "Eliza", bio: [] }, logLevel: "fatal" })
+  }
   /** @throws {never} */
   export function scratch(): string {
     return mkdtempSync(join(tmpdir(), "reminders-"))
@@ -34,8 +41,13 @@ module node {
     writeFileSync(file, typeof document === "string" ? document : JSON.stringify(document))
     return file
   }
+  /** @throws {never} */
+  export function writeCorruptDeliveries(dir: string, text: string): void {
+    mkdirSync(join(dir, "reminders"), { recursive: true })
+    writeFileSync(join(dir, "reminders", "deliveries.json"), text)
+  }
 }
-import { jsonResponse, savedDocument, scratch, sentJson, writeEarlier } from node
+import { jsonResponse, remindersRuntime, savedDocument, scratch, sentJson, writeCorruptDeliveries, writeEarlier } from node
 
 const zone = "America/New_York"
 const start = Date.parse("2026-11-30T14:00:00.000Z")
@@ -122,7 +134,8 @@ function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string, t
   return { book, clock, call }
 }
 
-const runtime = { getService: () => null } as unknown as IAgentRuntime
+const runtime = remindersRuntime()
+const bodySnapshot = (answered: { readonly body: Record<string, unknown> }): RemindersSnapshot => Schema.decodeUnknownSync(RemindersSnapshotSchema)(answered.body)
 const owner = { id: "11111111-1111-4111-8111-111111111111", agentId: "22222222-2222-4222-8222-222222222222", roomId: "33333333-3333-4333-8333-333333333333", entityId: "44444444-4444-4444-8444-444444444444" } as const
 const message = (selectedId?: string): Memory => ({
   ...owner, content: { text: "reminders", ...(selectedId === undefined ? {} : { metadata: { observation: { view: "reminders", revision: 1, sensitive: false, selectedObject: { kind: "reminder", id: selectedId } } } }) },
@@ -174,7 +187,7 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     const repeatingTaskAtCreate = scheduled.tasks.get(repeating.agentTaskId ?? "")?.trigger
     const advanced = await phone.call("POST", `/api/reminders/items/${repeating.id}/complete`, {})
     const reread = await phone.call("GET", "/api/reminders")
-    const watering = (reread.body as unknown as RemindersSnapshot).items.filter((entry) => entry.title === "Water the plants")
+    const watering = bodySnapshot(reread).items.filter((entry) => entry.title === "Water the plants")
     return {
       created: { status: created.status, listId: item.listId, dueDate: item.dueDate, hasTask: item.agentTaskId !== null, firesAt: taskAtCreate?.trigger },
       duplicateCreation: [duplicateList.status, duplicateItem.status, retryItem.status, itemOf(retryItem).id === item.id, oldTaskKept],
@@ -218,7 +231,7 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     const refused = await phone.call("DELETE", "/api/reminders/lists/" + cascadeId + "?mode=cascade")
     scheduled.down.create = false
     const restored = await phoneOver(dir, scheduled.port).call("GET", "/api/reminders")
-    const snapshot = restored.body as unknown as RemindersSnapshot
+    const snapshot = bodySnapshot(restored)
     const recovered = snapshot.items.find((entry) => entry.id === first.id)
     return {
       refused: refused.status,
@@ -361,7 +374,7 @@ it.effect("Keep the reminders I saved before this version (spec/reminders/lists.
     writeEarlier(adoptedDir, { ...earlier, items: [] })
     const second = await phoneOver(adoptedDir, scheduler().port, file).call("GET", "/api/reminders")
     const unreadable = await phoneOver(unreadableDir, scheduler().port, writeEarlier(unreadableDir, "{not json")).call("GET", "/api/reminders")
-    return { first: first.body, second: (second.body as unknown as RemindersSnapshot).items.map((entry) => entry.id), unreadable: unreadable.status }
+    return { first: first.body, second: bodySnapshot(second).items.map((entry) => entry.id), unreadable: unreadable.status }
   })
   try Effect.try(() => assert.deepStrictEqual(said, { first: { ...earlier }, second: ["rem-1"], unreadable: 503 }))
 })
@@ -431,7 +444,7 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
   }
   const phone = phoneOver(dir, scheduled.port, writeEarlier(dir, earlier))
   const said = try tryPromise(async () => {
-    const read = async () => ((await phone.call("GET", "/api/reminders")).body as unknown as RemindersSnapshot).items
+    const read = async () => bodySnapshot(await phone.call("GET", "/api/reminders")).items
     const first = await read()
     const flagged = { status: (await phone.call("PATCH", "/api/reminders/items/rem-task-cron-1", { flagged: true })).status, cron: scheduled.tasks.get("cron-1")?.status }
     const plants = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Water plants", dueDate: "2026-12-01", dueMinute: 8 * 60, alertMinutes: 0, recurrence: "daily" }))
@@ -472,12 +485,17 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
   }))
 })
 
-it.effect("An invalid due time, written or numeric, leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\"; spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+const setupActionPhone = () => {
   const dir = scratch()
   const scheduled = scheduler()
   const phone = phoneOver(dir, scheduled.port)
   const action = remindersAction(phone.book)
   const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  return { dir, scheduled, phone, run }
+}
+
+it.effect("An invalid due time, written or numeric, leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\"; spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const { dir, scheduled, phone, run } = setupActionPhone()
   const dueDate = "2026-12-04"
   const items = "/api/reminders/items"
   const results = try tryPromise(async () => {
@@ -565,11 +583,7 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
 
 it.effect("An impossible civil due date is refused instead of rolling into the next month (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
   effect {
-  const dir = scratch()
-  const scheduled = scheduler()
-  const phone = phoneOver(dir, scheduled.port)
-  const action = remindersAction(phone.book)
-  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const { dir, scheduled, phone, run } = setupActionPhone()
   const dueTime = "9am"
   const impossible = "2026-02-30"
   const items = "/api/reminders/items"
@@ -640,7 +654,7 @@ it.effect("Reopening a completed reminder to a past due time is refused (spec/ca
     const before = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
     const reopened = await phone.call("POST", `${items}/${created.id}/reopen`, { dueDate: "2026-11-30", dueMinute: 8 * 60, expectedRevision: completed.revision })
     const atNow = await phone.call("POST", `${items}/${created.id}/reopen`, { dueDate: "2026-11-30", dueMinute: 9 * 60, expectedRevision: completed.revision })
-    const reread = (await phone.call("GET", "/api/reminders")).body as unknown as RemindersSnapshot
+    const reread = bodySnapshot(await phone.call("GET", "/api/reminders"))
     const item = reread.items.find((entry) => entry.id === created.id)
     return {
       reopened: [reopened.status, reopened.body.error],
@@ -659,11 +673,7 @@ it.effect("Reopening a completed reminder to a past due time is refused (spec/ca
 
 it.effect("A due date that states no year is refused instead of silently resolving to 2001 (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
   effect {
-  const dir = scratch()
-  const scheduled = scheduler()
-  const phone = phoneOver(dir, scheduled.port)
-  const action = remindersAction(phone.book)
-  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const { dir, scheduled, phone, run } = setupActionPhone()
   const dueTime = "9am"
   const items = "/api/reminders/items"
   const results = try tryPromise(async () => {
@@ -694,4 +704,65 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     kept: true,
     control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
+})
+
+it.effect("Preserve reminder delivery records across restarts without replacing existing rows or escalating dismissed or early reminders (spec/reminders/index.md, \"Story: Preserve a reminder and its escalation policy\"; spec/reminders/index.md, \"A legacy reminder is imported only into the matching owner without replacing a current row\"; spec/reminders/index.md, \"A pending reminder escalates when its escalation deadline has arrived\")", () => effect {
+  const dir = scratch()
+  const pending = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const duplicate = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 9999, deliveryStatus: "ReminderDismissed" as const, attempt: 3 }
+  const snoozed = { ownerId: "owner-1", reminderId: "rem-snoozed", scheduledAt: 1000, escalationAt: 3000, deliveryStatus: "ReminderSnoozed" as const, attempt: 1 }
+  const dismissed = { ownerId: "owner-1", reminderId: "rem-dismissed", scheduledAt: 1000, escalationAt: 1500, deliveryStatus: "ReminderDismissed" as const, attempt: 2 }
+  const otherOwner = { ownerId: "owner-2", reminderId: "rem-other", scheduledAt: 1000, escalationAt: 1500, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const firstRun = try effect {
+    provide reminderRecordsStore(dir) {
+      const importedPending = try importReminder("owner-1", pending)
+      const importedDuplicate = try importReminder("owner-1", duplicate)
+      const importedWrongOwner = try importReminder("owner-1", otherOwner)
+      const importedSnoozed = try importReminder("owner-1", snoozed)
+      const importedDismissed = try importReminder("owner-1", dismissed)
+      const importedOtherOwner = try importReminder("owner-2", otherOwner)
+      return { importedPending, importedDuplicate, importedWrongOwner, importedSnoozed, importedDismissed, importedOtherOwner }
+    }
+  }
+  try TestClock.setTime(1999)
+  const beforeDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return {
+        emptyOwner: try overdueReminders(""),
+        ownerOne: (try overdueReminders("owner-1")).map((row) => row.reminderId),
+        ownerTwo: (try overdueReminders("owner-2")).map((row) => row.reminderId),
+      }
+    }
+  }
+  try TestClock.setTime(2500)
+  const afterPendingDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return (try overdueReminders("owner-1")).map((row) => ({ id: row.reminderId, status: row.deliveryStatus, escalationAt: row.escalationAt }))
+    }
+  }
+  try TestClock.setTime(3000)
+  const afterSnoozeDeadline = try effect {
+    provide reminderRecordsStore(dir) {
+      return (try overdueReminders("owner-1")).map((row) => row.reminderId)
+    }
+  }
+  const corruptDir = scratch()
+  writeCorruptDeliveries(corruptDir, "{not valid json")
+  const corruptTag = try effect {
+    provide reminderRecordsStore(corruptDir) {
+      return overdueReminders("owner-1") catch (error) => match (error) {
+        when ReminderRecordsUnavailable: error._tag;
+      }
+    }
+  }
+  try Effect.try(() => assert.deepStrictEqual(
+    { firstRun, beforeDeadline, afterPendingDeadline, afterSnoozeDeadline, corruptTag },
+    {
+      firstRun: { importedPending: true, importedDuplicate: false, importedWrongOwner: false, importedSnoozed: true, importedDismissed: true, importedOtherOwner: true },
+      beforeDeadline: { emptyOwner: [], ownerOne: [], ownerTwo: ["rem-other"] },
+      afterPendingDeadline: [{ id: "rem-pending", status: "ReminderPending", escalationAt: 2000 }],
+      afterSnoozeDeadline: ["rem-pending", "rem-snoozed"],
+      corruptTag: "ReminderRecordsUnavailable",
+    },
+  ))
 })
