@@ -408,20 +408,14 @@ effect function cancelAnthropicRun(run: Machine.Shape): void!! {
 }
 
 export function createAnthropicSession(): AnthropicRunSession {
-  const runtime = ManagedRuntime.make(machine())
+  const managed = ManagedRuntime.make(machine())
   return {
-    dispatch: async (event) => {
-      const outcome = await runtime.runPromiseExit(effect {
-        const run = try Machine
-        return try stepAnthropicRun(run, event)
-      })
-      return Exit.isSuccess(outcome) ? "accepted" : "refused"
-    },
-    observe: () => runtime.runPromise(effect {
-      const run = try Machine
-      return try run.get()
-    }),
-    dispose: () => runtime.dispose(),
+    dispose: () => managed.dispose(),
+    observe: () => managed.runPromise(effect { return try (try Machine).get() }),
+    dispatch: (event) =>
+      managed
+        .runPromiseExit(effect { return try stepAnthropicRun(try Machine, event) })
+        .then((res) => (Exit.isSuccess(res) ? "accepted" : "refused")),
   }
 }
 
@@ -1216,39 +1210,24 @@ effect function inference(
   }
 }
 
+type AnthropicTextHandler = {
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly stream: true }): Promise<TextStreamResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly [MODEL_USAGE_RESULT]: true }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly messages: NonNullable<GenerateTextParams["messages"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly responseSchema: NonNullable<GenerateTextParams["responseSchema"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string | TextStreamResult>
+}
+
 function makeTextHandler(
   resolveDefaultModel: (runtime: IAgentRuntime) => string,
   modelSize: ModelSize,
   modelType: ModelTypeName,
-) {
-  function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams & { readonly stream: true },
-  ): Promise<TextStreamResult>
-  function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams & { readonly [MODEL_USAGE_RESULT]: true },
-  ): Promise<GenerateTextResult>
-  function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> },
-  ): Promise<GenerateTextResult>
-  function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams & { readonly messages: NonNullable<GenerateTextParams["messages"]> },
-  ): Promise<GenerateTextResult>
-  function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams & { readonly responseSchema: NonNullable<GenerateTextParams["responseSchema"]> },
-  ): Promise<GenerateTextResult>
-  function handle(
+): AnthropicTextHandler {
+  const handle = async (
     runtime: IAgentRuntime,
     params: GenerateTextParams,
-  ): Promise<string | TextStreamResult>
-  async function handle(
-    runtime: IAgentRuntime,
-    params: GenerateTextParams,
-  ): Promise<string | GenerateTextResult | TextStreamResult> {
+  ): Promise<string | GenerateTextResult | TextStreamResult> => {
     const modelName = resolveRequestedModelName(params, resolveDefaultModel(runtime) as never)
     const answer = await runDetached(
       inference(runtime, params, modelName, modelSize, modelType),
@@ -1280,7 +1259,7 @@ function makeTextHandler(
       providerMetadata: { modelName },
     }
   }
-  return handle
+  return handle as AnthropicTextHandler
 }
 
 export const handleTextNano = makeTextHandler(getNanoModel, "small", ModelType.TEXT_NANO)

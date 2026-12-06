@@ -329,6 +329,34 @@ function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
   return { installation, allowedSpaces }
 }
 
+function postOAuthRoute<A>(
+  path: string,
+  bodySchema: Schema.Codec<A, unknown>,
+  invalidMsg: string,
+  failureStatus: number,
+  failureMsg: string,
+  run: (svc: GoogleWorkspaceService, ownerId: string, body: A) => Promise<unknown>,
+): GoogleWorkspaceRoute {
+  return {
+    method: "POST",
+    path,
+    handler: async (req, runtime) => {
+      const ownerId = ownerIdOf(runtime)
+      const svc = getGoogleWorkspaceService(runtime)
+      if (ownerId === undefined || svc === undefined) {
+        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
+      }
+      const decoded = Schema.decodeUnknownExit(bodySchema)(req.body)
+      if (Exit.isFailure(decoded)) return { status: 400, body: { error: invalidMsg } }
+      try {
+        return { status: 200, body: await run(svc, ownerId, decoded.value) }
+      } catch {
+        return { status: failureStatus, body: { error: failureMsg } }
+      }
+    },
+  }
+}
+
 export const googleWorkspaceRoutes: readonly GoogleWorkspaceRoute[] = [
   {
     method: "GET",
@@ -342,76 +370,15 @@ export const googleWorkspaceRoutes: readonly GoogleWorkspaceRoute[] = [
       return { status: 200, body: { accounts: svc.listConnectedAccounts(ownerId) } }
     },
   },
-  {
-    method: "POST",
-    path: "/api/google-workspace/oauth/connect",
-    handler: async (req, runtime) => {
-      const ownerId = ownerIdOf(runtime)
-      const svc = getGoogleWorkspaceService(runtime)
-      if (ownerId === undefined || svc === undefined) {
-        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
-      }
-      const decoded = Schema.decodeUnknownExit(ConnectStartBody)(req.body)
-      if (Exit.isFailure(decoded)) {
-        return { status: 400, body: { error: "Invalid connect payload." } }
-      }
-      try {
-        const started = await svc.beginConnect(ownerId, decoded.value.accountId, {
-          redirectUri: decoded.value.redirectUri,
-          scopes: filterScopes(decoded.value.scopes),
-        })
-        return { status: 200, body: started }
-      } catch {
-        return { status: 409, body: { error: "Could not start Google Workspace OAuth flow." } }
-      }
-    },
-  },
-  {
-    method: "POST",
-    path: "/api/google-workspace/oauth/callback",
-    handler: async (req, runtime) => {
-      const ownerId = ownerIdOf(runtime)
-      const svc = getGoogleWorkspaceService(runtime)
-      if (ownerId === undefined || svc === undefined) {
-        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
-      }
-      const decoded = Schema.decodeUnknownExit(ConnectCallbackBody)(req.body)
-      if (Exit.isFailure(decoded)) {
-        return { status: 400, body: { error: "Invalid OAuth callback payload." } }
-      }
-      try {
-        const connection = await svc.completeConnect(ownerId, decoded.value.accountId, {
-          state: decoded.value.state,
-          code: decoded.value.code,
-          redirectUri: decoded.value.redirectUri,
-        })
-        return { status: 200, body: { connection } }
-      } catch {
-        return { status: 403, body: { error: "Google Workspace OAuth callback refused." } }
-      }
-    },
-  },
-  {
-    method: "POST",
-    path: "/api/google-workspace/oauth/revoke",
-    handler: async (req, runtime) => {
-      const ownerId = ownerIdOf(runtime)
-      const svc = getGoogleWorkspaceService(runtime)
-      if (ownerId === undefined || svc === undefined) {
-        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
-      }
-      const decoded = Schema.decodeUnknownExit(RevokeBody)(req.body)
-      if (Exit.isFailure(decoded)) {
-        return { status: 400, body: { error: "Invalid revoke payload." } }
-      }
-      try {
-        const connection = await svc.revokeConnection(ownerId, decoded.value.accountId)
-        return { status: 200, body: { connection } }
-      } catch {
-        return { status: 409, body: { error: "Could not revoke Google Workspace account." } }
-      }
-    },
-  },
+  postOAuthRoute("/api/google-workspace/oauth/connect", ConnectStartBody, "Invalid connect payload.", 409, "Could not start Google Workspace OAuth flow.", async (svc, ownerId, body) =>
+    svc.beginConnect(ownerId, body.accountId, { redirectUri: body.redirectUri, scopes: filterScopes(body.scopes) }),
+  ),
+  postOAuthRoute("/api/google-workspace/oauth/callback", ConnectCallbackBody, "Invalid OAuth callback payload.", 403, "Google Workspace OAuth callback refused.", async (svc, ownerId, body) => ({
+    connection: await svc.completeConnect(ownerId, body.accountId, { state: body.state, code: body.code, redirectUri: body.redirectUri }),
+  })),
+  postOAuthRoute("/api/google-workspace/oauth/revoke", RevokeBody, "Invalid revoke payload.", 409, "Could not revoke Google Workspace account.", async (svc, ownerId, body) => ({
+    connection: await svc.revokeConnection(ownerId, body.accountId),
+  })),
   {
     method: "POST",
     path: "/api/google-workspace/chat/webhook",

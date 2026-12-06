@@ -70,6 +70,14 @@ const AppleSourceRevision = Schema.Struct({
   })),
 })
 
+const ScreenClassificationFields = {
+  appId: Schema.optionalKey(Schema.String),
+  classification: Schema.optionalKey(Schema.String),
+  screenOn: Schema.optionalKey(Schema.Boolean),
+  deviceLocked: Schema.optionalKey(Schema.Boolean),
+  foreground: Schema.optionalKey(Schema.Boolean),
+}
+
 const AppleSample = Schema.Struct({
   type: Schema.String,
   startDate: TimestampInput,
@@ -79,12 +87,8 @@ const AppleSample = Schema.Struct({
   sourceId: Schema.optionalKey(Schema.String),
   device: Schema.optionalKey(Schema.String),
   sourceRevision: Schema.optionalKey(AppleSourceRevision),
-  appId: Schema.optionalKey(Schema.String),
   bundleId: Schema.optionalKey(Schema.String),
-  classification: Schema.optionalKey(Schema.String),
-  screenOn: Schema.optionalKey(Schema.Boolean),
-  deviceLocked: Schema.optionalKey(Schema.Boolean),
-  foreground: Schema.optionalKey(Schema.Boolean),
+  ...ScreenClassificationFields,
 })
 
 const AppleWorkout = Schema.Struct({
@@ -120,12 +124,8 @@ const HealthConnectScreenEvent = Schema.Struct({
   endTime: TimestampInput,
   sourceId: Schema.optionalKey(Schema.String),
   metadata: Schema.optionalKey(HealthConnectMetadata),
-  appId: Schema.optionalKey(Schema.String),
   packageName: Schema.optionalKey(Schema.String),
-  classification: Schema.optionalKey(Schema.String),
-  screenOn: Schema.optionalKey(Schema.Boolean),
-  deviceLocked: Schema.optionalKey(Schema.Boolean),
-  foreground: Schema.optionalKey(Schema.Boolean),
+  ...ScreenClassificationFields,
 })
 
 const HealthConnectPayload = Schema.Struct({

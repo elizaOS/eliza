@@ -149,15 +149,31 @@ export effect function prepareSqlClient(
   })
 }
 
-export effect function prepareEmbeddedPostgres(dataDir: string, tenantTables: readonly string[], desired: readonly SqlMigration[]) {
+effect function openPgliteClient(dataDir?: string) {
   const db = try tryPromise({
-    try: () => PGlite.create({ dataDir, extensions: { vector } }),
+    try: () => PGlite.create(dataDir ? { dataDir, extensions: { vector } } : { extensions: { vector } }),
     catch: () => new SqlMigrationFailed({ reason: "PGlite open failed" }),
   })
-  const client = try Effect.try({
+  return try Effect.try({
     try: () => createPgliteClient(db),
     catch: () => new SqlMigrationFailed({ reason: "PGlite client creation failed" }),
   })
+}
+
+effect function createAndInitSqlAdapter(client: SqlQueryClient, actor: SqlActor, ownsClient: boolean) {
+  const adapter = try Effect.try({
+    try: () => new SqlDatabaseAdapter(client, actor, ownsClient),
+    catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialization failed" }),
+  })
+  try tryPromise({
+    try: () => adapter.initialize(),
+    catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialize failed" }),
+  })
+  return adapter
+}
+
+export effect function prepareEmbeddedPostgres(dataDir: string, tenantTables: readonly string[], desired: readonly SqlMigration[]) {
+  const client = try openPgliteClient(dataDir)
   return try ensuring(prepareSqlClient(client, tenantTables, desired, true), effect {
     tryPromise(() => client.close()) catch () => undefined
   })
@@ -171,27 +187,13 @@ export interface EmbeddedPostgresAdapterOptions {
 }
 
 export effect function openEmbeddedPostgresAdapter(options: EmbeddedPostgresAdapterOptions) {
-  const db = try tryPromise({
-    try: () => PGlite.create(options.dataDir ? { dataDir: options.dataDir, extensions: { vector } } : { extensions: { vector } }),
-    catch: () => new SqlMigrationFailed({ reason: "PGlite open failed" }),
-  })
-  const client = try Effect.try({
-    try: () => createPgliteClient(db),
-    catch: () => new SqlMigrationFailed({ reason: "PGlite client creation failed" }),
-  })
+  const client = try openPgliteClient(options.dataDir)
   let ready = false
   return try ensuring(effect {
     const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, true)
-    const adapter = try Effect.try({
-      try: () => new SqlDatabaseAdapter(client, options.actor, true),
-      catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialization failed" }),
-    })
-    try tryPromise({
-      try: () => adapter.initialize(),
-      catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialize failed" }),
-    })
+    const adapter = try createAndInitSqlAdapter(client, options.actor, true)
     ready = true
     return adapter
   }, effect {
@@ -225,14 +227,7 @@ export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
     const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, options.ensureVectorExtension ?? true)
-    const adapter = try Effect.try({
-      try: () => new SqlDatabaseAdapter(client, options.actor, !isSqlQueryClient(options.connection)),
-      catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialization failed" }),
-    })
-    try tryPromise({
-      try: () => adapter.initialize(),
-      catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialize failed" }),
-    })
+    const adapter = try createAndInitSqlAdapter(client, options.actor, !isSqlQueryClient(options.connection))
     ready = true
     return adapter
   }, effect {
@@ -278,19 +273,9 @@ export class SqlAdapterSessionController {
     }
     if (event.type === "attachAdapter") {
       if (this.sharedClient) {
-        const client = this.sharedClient
-        const adapter = try Effect.try({
-          try: () => new SqlDatabaseAdapter(client, event.actor, false),
-          catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialization failed" }),
-        })
-        try tryPromise({
-          try: () => adapter.initialize(),
-          catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialize failed" }),
-        })
-        this.adapter = adapter
+        this.adapter = try createAndInitSqlAdapter(this.sharedClient, event.actor, false)
       } else {
-        const adapter = try openEmbeddedPostgresAdapter({ actor: event.actor })
-        this.adapter = adapter
+        this.adapter = try openEmbeddedPostgresAdapter({ actor: event.actor })
       }
       this.state = next
       return this.state

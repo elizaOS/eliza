@@ -115,12 +115,13 @@ export interface WorkspaceConnectionModel {
 }
 
 export effect function workspaceConnectionModel(start: WorkspaceConnection = initial): WorkspaceConnectionModel!! {
-  const kept = try Ref.make(start)
-  const machine: Machine.Shape = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const ref = try Ref.make(start)
+  const m: Machine.Shape = try machineOver(() => Ref.get(ref), (value) => Ref.set(ref, value))
+  const runOpt = <A>(work: A!unknown) => Effect.map(Effect.option(work), Option.getOrUndefined)
   return {
-    state: () => machine.get(),
-    step: (event) => effect { return machine.send(event) catch () => undefined },
-    receive: (input) => effect { return machine.receive(input) catch () => undefined },
+    state: () => m.get(),
+    step: (event) => runOpt(m.send(event)),
+    receive: (input) => runOpt(m.receive(input)),
   }
 }
 

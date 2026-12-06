@@ -43,7 +43,7 @@ import {
   type IntervalSummary,
   type RuntimeHealthStore,
 } from "./connectors.vibe"
-import { healthRoutes, type HealthRoute, type HealthRouteContext, type HealthRouteInput, type HealthRouteReply } from "./routes.vibe"
+import { healthRoutes, summarizeHealthKinds, type HealthRoute, type HealthRouteContext, type HealthRouteInput, type HealthRouteReply } from "./routes.vibe"
 import {
   RecordedScreenEvent,
   ScreenEventInput,
@@ -139,13 +139,7 @@ async function summarizeKinds(
   window: HealthWindow,
   kinds: readonly ObservationKind[],
 ): Promise<{ readonly summaries: Record<string, IntervalSummary>; readonly sources: readonly string[]; readonly lines: readonly string[] } | undefined> {
-  const summaries = await runPromise(Effect.orElseSucceed(effect {
-    provide HealthConnector = store {
-      const entries: Record<string, IntervalSummary> = {}
-      for (const kind of kinds) entries[kind] = try summarizeIntervals(ownerId, window, kind)
-      return entries
-    }
-  }, () => undefined))
+  const summaries = await summarizeHealthKinds(store, ownerId, window, kinds)
   if (summaries === undefined) return undefined
   const sources = [...new Set(Object.values(summaries).flatMap((summary) => summary.observations.map((item) => item.sourceId)))].sort()
   const lines = kinds.map((kind) => {

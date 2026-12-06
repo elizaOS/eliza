@@ -157,6 +157,17 @@ pure def stepTickEpochNeverDecreases(before: SchedulerSpine, after: SchedulerSpi
   after.tickEpoch >= before.tickEpoch
 pure def sometimesAnchorClaimedDuringTick(s: SchedulerSpine): bool =
   s.tickRunning and s.anchor.consumed and s.anchor.anchorRevision >= 2
+pure val eval_witness_sometimesAnchorClaimedDuringTick = (
+  "beginTick",
+  ("claimTaskAnchor", TaskPolicy::initial, "dossier", TaskPolicy::initial.revision, 1, false, 10),
+)
 pure def sometimesRefreshedAfterClaim(s: SchedulerSpine): bool =
   not(s.anchor.consumed) and s.anchor.anchorOccurrence >= 2 and s.tickHooksRegistered >= 1
+pure val eval_witness_sometimesRefreshedAfterClaim = (
+  "beginTick",
+  ("claimTaskAnchor", TaskPolicy::initial, "dossier", TaskPolicy::initial.revision, 1, false, 10),
+  "endTick",
+  ("refreshAnchor", 2, true),
+  "registerTickHook",
+)
 ```

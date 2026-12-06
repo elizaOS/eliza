@@ -4,29 +4,24 @@ import type { Event, TrajectoryBuffer } from "../../gen/trajectoryLogger.ts"
 import { Effect } from "effect"
 import { TrajectoryLoggerService } from "../../src/index.vibe"
 
-const services = new Map<string, TrajectoryLoggerService>()
+const loggers = new Map<string, TrajectoryLoggerService>()
 
-function getOrCreate(key: string): TrajectoryLoggerService {
-  const existing = services.get(key)
-  if (existing) return existing
-  const created = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
-  services.set(key, created)
-  return created
-}
-
-export const driver: Driver = {
-  reset() {
-    services.clear()
-    return Promise.resolve()
-  },
-  async dispatch(key: string, event: Event) {
-    const service = getOrCreate(key)
-    const outcome = await Effect.runPromise(Effect.exit(service.dispatchBufferEvent(event)))
-    return outcome._tag === "Success" ? "accepted" : "refused"
-  },
-  observe(key: string): Promise<TrajectoryBuffer> {
-    return Promise.resolve(getOrCreate(key).getBufferState())
-  },
+const loggerFor = (id: string): TrajectoryLoggerService => {
+  let instance = loggers.get(id)
+  if (!instance) {
+    instance = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    loggers.set(id, instance)
+  }
+  return instance
 }
 
 export const options = { keys: ["logger-a", "logger-b"] }
+
+export const driver: Driver = {
+  observe: (id: string): Promise<TrajectoryBuffer> => Promise.resolve(loggerFor(id).getBufferState()),
+  reset: () => Promise.resolve(loggers.clear()),
+  dispatch: async (id: string, ev: Event) => {
+    const res = await Effect.runPromise(Effect.exit(loggerFor(id).dispatchBufferEvent(ev)))
+    return res._tag === "Success" ? "accepted" : "refused"
+  },
+}

@@ -39,10 +39,7 @@ module node {
 
   /** @throws {never} */
   export function makeBaseRuntime(): CoreIAgentRuntime {
-    return new CoreAgentRuntime({
-      logLevel: "fatal",
-      character: { name: "Agent", bio: [] },
-    })
+    return new CoreAgentRuntime({ enableAutonomy: false, logLevel: "fatal", character: { name: "Agent", bio: [] } })
   }
 
   export interface CapturedRequest {
@@ -73,13 +70,13 @@ module node {
   ): Promise<EmbeddingTestServer> {
     const requests: CapturedRequest[] = []
     const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      const payloadBuffers: Buffer[] = []
+      req.on("data", (piece: Buffer) => payloadBuffers.push(piece))
       req.on("end", () => {
         const captured: CapturedRequest = {
           path: req.url ?? "",
           authorization: req.headers.authorization,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body: Buffer.concat(payloadBuffers).toString("utf8"),
         }
         requests.push(captured)
         onRequest(captured, req, res)

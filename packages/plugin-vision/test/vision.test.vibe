@@ -1,7 +1,7 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType, Service, type Memory, type UUID } from "@elizaos/core"
-import { plugin, visionAction, VisionRefused, VisionService } from "../src/index.vibe"
+import { plugin, resolveCaptureCommand, visionAction, VisionRefused, VisionService } from "../src/index.vibe"
 
 const OWNER_ID = "11111111-1111-4111-8111-111111111111" as UUID
 const GUEST_ID = "22222222-2222-4222-8222-222222222222" as UUID
@@ -38,7 +38,7 @@ function makeMessage(entityId: UUID): Memory {
 }
 
 describe('Control visual sources and grounded screen reads (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', () => {
-  it('drives persistent revisions, retires captures, enforces screen protection and opt-in image release, and gates VISION to owner', async () => {
+  it('drives persistent revisions, retires captures, enforces screen protection and opt-in image release, and gates VISION to owner (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
     const protection = new ProtectionStub()
     let failNextCapture = false
     const runtime = new AgentRuntime({
@@ -69,10 +69,13 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       },
     })
     const originalGetService = runtime.getService.bind(runtime)
+    const testServices = new Map<string, Service>([
+      ["screen-capture-protection", protection],
+      ["vision", service],
+    ])
     runtime.getService = (<T extends Service>(name: string): T | null => {
-      if (name === "screen-capture-protection") return protection as unknown as T
-      if (name === "vision") return service as unknown as T
-      return originalGetService<T>(name)
+      const found = testServices.get(name)
+      return found ? (found as T) : originalGetService<T>(name)
     }) as typeof runtime.getService
 
     try {
@@ -214,6 +217,44 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     } finally {
       await service.stop()
       await runtime.stop()
+    }
+  })
+
+  it('resolves macOS, Linux, and Windows screen and camera capture commands including DirectShow dshow (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+    const macScreen = resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png")
+    assert.strictEqual(macScreen.bin, "/usr/sbin/screencapture")
+    assert.deepStrictEqual(macScreen.args, ["-x", "-t", "png", "/tmp/a.png"])
+
+    const macCam = resolveCaptureCommand("darwin", "CameraSource", "0", "/tmp/a.png")
+    assert.deepStrictEqual(macCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", "0", "-frames:v", "1", "/tmp/a.png"] })
+
+    const linuxScreen = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png", {
+      linuxScreenTool: { bin: "/usr/bin/grim", args: (f) => [f] },
+    })
+    assert.deepStrictEqual(linuxScreen, { bin: "/usr/bin/grim", args: ["/tmp/a.png"] })
+
+    const linuxCam = resolveCaptureCommand("linux", "CameraSource", "/dev/video0", "/tmp/a.png")
+    assert.deepStrictEqual(linuxCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] })
+
+    const winScreen = resolveCaptureCommand("win32", "ScreenSource", "Integrated Webcam", "C:\\tmp\\cap.png", {
+      windowsScreenTool: { bin: "ffmpeg.exe", args: (f) => ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", f] },
+    })
+    assert.deepStrictEqual(winScreen, { bin: "ffmpeg.exe", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    const winCam = resolveCaptureCommand("win32", "CameraSource", "Integrated Webcam", "C:\\tmp\\cap.png")
+    assert.deepStrictEqual(winCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=Integrated Webcam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    const winCamPrefixed = resolveCaptureCommand("win32", "CameraSource", "video=USB Cam", "C:\\tmp\\cap.png")
+    assert.deepStrictEqual(winCamPrefixed, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    for (const source of ["ScreenSource", "CameraSource"] as const) {
+      let thrown: unknown
+      try {
+        resolveCaptureCommand("freebsd", source, "0", "/tmp/a.png")
+      } catch (err) {
+        thrown = err
+      }
+      assert.ok(thrown instanceof Error && /not supported/.test(thrown.message))
     }
   })
 })

@@ -107,6 +107,13 @@ module node {
     }
   }
 
+  function resolveExecOutcome<T>(err: Error | null, stdout: T, stderr: string): { readonly stdout: T; readonly stderr: string; readonly exitCode: number } {
+    if (!err) return { stdout, stderr, exitCode: 0 }
+    const rawCode = (err as { readonly code?: unknown }).code
+    const code = typeof rawCode === "number" ? rawCode : 1
+    return { stdout, stderr: stderr || err.message, exitCode: code }
+  }
+
   /** @throws {never} */
   export function runNativeCommand(
     command: string,
@@ -125,14 +132,7 @@ module node {
           maxBuffer: 16 * 1024 * 1024,
         },
         (err, stdout, stderr) => {
-          if (!err) {
-            resolve({ stdout: stdout ?? "", stderr: stderr ?? "", exitCode: 0 })
-            return
-          }
-          const code = typeof (err as { readonly code?: unknown }).code === "number"
-            ? (err as { readonly code: number }).code
-            : 1
-          resolve({ stdout: stdout ?? "", stderr: stderr || err.message, exitCode: code })
+          resolve(resolveExecOutcome(err, stdout ?? "", stderr ?? ""))
         },
       )
       if (options.input !== undefined && child.stdin) {
@@ -161,14 +161,7 @@ module node {
         (err, stdout, stderr) => {
           const out = Buffer.isBuffer(stdout) ? new Uint8Array(stdout) : new Uint8Array()
           const errText = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : ""
-          if (!err) {
-            resolve({ stdout: out, stderr: errText, exitCode: 0 })
-            return
-          }
-          const code = typeof (err as { readonly code?: unknown }).code === "number"
-            ? (err as { readonly code: number }).code
-            : 1
-          resolve({ stdout: out, stderr: errText || err.message, exitCode: code })
+          resolve(resolveExecOutcome(err, out, errText))
         },
       )
     })
@@ -476,86 +469,44 @@ module node {
   }
 }
 
-import {
-  appendNativeFile,
-  base64ToBytes,
-  bigIntBit,
-  bytesToBase64,
-  clearCommandExistsCache,
-  commandExists,
-  createDeferredPromise,
-  createNativeDir,
-  currentPlatform,
-  deleteNativeDir,
-  deleteNativeFile,
-  fetchJsonOverHttp,
-  findLocalBrowserExecutable,
-  getEnvValue,
-  getProcessEnvSnapshot,
-  inflateZlib,
-  isHeadfulGuiAvailable,
-  isWaylandSession,
-  listNativeDirectory,
-  makeTempFilePath,
-  nextUniqueId,
-  ownProcessNames,
-  parseJsonSafe,
-  readFileBytesAndRemove,
-  readNativeBytes,
-  readNativeFile,
-  resolveCanonicalPath,
-  runNativeCommand,
-  runNativeCommandBuffer,
-  runNativeCommandSync,
-  sendCdpCommand,
-  sha256Hex,
-  spawnDetachedApp,
-  statNativePath,
-  utf8ByteLength,
-  writeNativeBytes,
-  writeNativeFile,
-  type CommandBufferResult,
-  type CommandRunResult,
-} from node
+import * as nativeNode from node
 
-export {
-  appendNativeFile,
-  base64ToBytes,
-  bigIntBit,
-  bytesToBase64,
-  clearCommandExistsCache,
-  commandExists,
-  createDeferredPromise,
-  createNativeDir,
-  currentPlatform,
-  deleteNativeDir,
-  deleteNativeFile,
-  fetchJsonOverHttp,
-  findLocalBrowserExecutable,
-  getEnvValue,
-  getProcessEnvSnapshot,
-  inflateZlib,
-  isHeadfulGuiAvailable,
-  isWaylandSession,
-  listNativeDirectory,
-  makeTempFilePath,
-  nextUniqueId,
-  ownProcessNames,
-  parseJsonSafe,
-  readFileBytesAndRemove,
-  readNativeBytes,
-  readNativeFile,
-  resolveCanonicalPath,
-  runNativeCommand,
-  runNativeCommandBuffer,
-  runNativeCommandSync,
-  sendCdpCommand,
-  sha256Hex,
-  spawnDetachedApp,
-  statNativePath,
-  utf8ByteLength,
-  writeNativeBytes,
-  writeNativeFile,
-  type CommandBufferResult,
-  type CommandRunResult,
-}
+export type CommandBufferResult = nativeNode.CommandBufferResult
+export type CommandRunResult = nativeNode.CommandRunResult
+export const appendNativeFile = nativeNode.appendNativeFile
+export const base64ToBytes = nativeNode.base64ToBytes
+export const bigIntBit = nativeNode.bigIntBit
+export const bytesToBase64 = nativeNode.bytesToBase64
+export const clearCommandExistsCache = nativeNode.clearCommandExistsCache
+export const commandExists = nativeNode.commandExists
+export const createDeferredPromise = nativeNode.createDeferredPromise
+export const createNativeDir = nativeNode.createNativeDir
+export const currentPlatform = nativeNode.currentPlatform
+export const deleteNativeDir = nativeNode.deleteNativeDir
+export const deleteNativeFile = nativeNode.deleteNativeFile
+export const fetchJsonOverHttp = nativeNode.fetchJsonOverHttp
+export const findLocalBrowserExecutable = nativeNode.findLocalBrowserExecutable
+export const getEnvValue = nativeNode.getEnvValue
+export const getProcessEnvSnapshot = nativeNode.getProcessEnvSnapshot
+export const inflateZlib = nativeNode.inflateZlib
+export const isHeadfulGuiAvailable = nativeNode.isHeadfulGuiAvailable
+export const isWaylandSession = nativeNode.isWaylandSession
+export const listNativeDirectory = nativeNode.listNativeDirectory
+export const makeTempFilePath = nativeNode.makeTempFilePath
+export const nextUniqueId = nativeNode.nextUniqueId
+export const ownProcessNames = nativeNode.ownProcessNames
+export const parseJsonSafe = nativeNode.parseJsonSafe
+export const readFileBytesAndRemove = nativeNode.readFileBytesAndRemove
+export const readNativeBytes = nativeNode.readNativeBytes
+export const readNativeFile = nativeNode.readNativeFile
+export const resolveCanonicalPath = nativeNode.resolveCanonicalPath
+export const runNativeCommand = nativeNode.runNativeCommand
+export const runNativeCommandBuffer = nativeNode.runNativeCommandBuffer
+export const runNativeCommandSync = nativeNode.runNativeCommandSync
+export const sendCdpCommand = nativeNode.sendCdpCommand
+export const sha256Hex = nativeNode.sha256Hex
+export const spawnDetachedApp = nativeNode.spawnDetachedApp
+export const statNativePath = nativeNode.statNativePath
+export const utf8ByteLength = nativeNode.utf8ByteLength
+export const writeNativeBytes = nativeNode.writeNativeBytes
+export const writeNativeFile = nativeNode.writeNativeFile

@@ -291,17 +291,25 @@ export class TrajectoryLoggerService extends Service {
     return stepId
   }
 
+  private recordActiveTrace(
+    trajectoryId: string | undefined,
+    kind: TraceKind,
+    patch: (record: TrajectoryRecord) => TrajectoryRecord,
+  ): MutableTrajectory | undefined {
+    if (!trajectoryId) return undefined
+    const target = this.activeMap.get(trajectoryId)
+    if (!target || !this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return undefined
+    const lastIdx = target.records.length - 1
+    if (lastIdx >= 0) target.records[lastIdx] = patch(target.records[lastIdx])
+    return target
+  }
+
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
-    if (!trajectoryId) return
-    const target = this.activeMap.get(trajectoryId)
-    if (!target) return
-    const label = normalizedLlmLabel(params)
-    const kind: TraceKind = { tag: "ModelCall", label }
-    if (!this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return
-    const last = target.records[target.records.length - 1]
-    if (last) {
-      target.records[target.records.length - 1] = {
+    const target = this.recordActiveTrace(
+      trajectoryId,
+      { tag: "ModelCall", label: normalizedLlmLabel(params) },
+      (last) => ({
         ...last,
         stepId: params.stepId,
         details: {
@@ -312,8 +320,9 @@ export class TrajectoryLoggerService extends Service {
           completionTokens: params.completionTokens,
           latencyMs: params.latencyMs,
         },
-      }
-    }
+      }),
+    )
+    if (!target || !trajectoryId) return
     const step = target.steps.find((s) => s.stepId === params.stepId)
     if (step) {
       step.llmCalls = [
@@ -336,19 +345,17 @@ export class TrajectoryLoggerService extends Service {
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
-    if (!trajectoryId) return
-    const target = this.activeMap.get(trajectoryId)
-    if (!target) return
-    if (!this.applySync({ type: "recordTrace", runId: trajectoryId, kind: { tag: "ProviderRead" } })) return
-    const last = target.records[target.records.length - 1]
-    if (last) {
-      target.records[target.records.length - 1] = {
+    const target = this.recordActiveTrace(
+      trajectoryId,
+      { tag: "ProviderRead" },
+      (last) => ({
         ...last,
         label: params.providerName,
         stepId: params.stepId,
         details: { purpose: params.purpose, durationMs: params.durationMs, tokenCount: params.tokenCount },
-      }
-    }
+      }),
+    )
+    if (!target || !trajectoryId) return
     const step = target.steps.find((s) => s.stepId === params.stepId)
     if (step) {
       step.providerAccesses = [
@@ -368,19 +375,12 @@ export class TrajectoryLoggerService extends Service {
 
   annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
     const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
-    if (!trajectoryId) return
-    const target = this.activeMap.get(trajectoryId)
-    if (!target) return
     const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
-    if (!this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return
-    const last = target.records[target.records.length - 1]
-    if (last) {
-      target.records[target.records.length - 1] = {
-        ...last,
-        label: params.evaluatorName ?? params.actionName ?? last.label,
-        stepId: params.stepId,
-      }
-    }
+    this.recordActiveTrace(trajectoryId, kind, (last) => ({
+      ...last,
+      label: params.evaluatorName ?? params.actionName ?? last.label,
+      stepId: params.stepId,
+    }))
   }
 
   completeStep(
@@ -389,18 +389,13 @@ export class TrajectoryLoggerService extends Service {
     action: { readonly actionName: string; readonly actionType?: string; readonly success: boolean; readonly error?: string },
     reward?: number,
   ): void {
-    const target = this.activeMap.get(trajectoryId)
+    const target = this.recordActiveTrace(trajectoryId, { tag: "ToolInvocation" }, (last) => ({
+      ...last,
+      label: action.actionName,
+      stepId,
+      details: { success: action.success, error: action.error },
+    }))
     if (!target) return
-    if (!this.applySync({ type: "recordTrace", runId: trajectoryId, kind: { tag: "ToolInvocation" } })) return
-    const last = target.records[target.records.length - 1]
-    if (last) {
-      target.records[target.records.length - 1] = {
-        ...last,
-        label: action.actionName,
-        stepId,
-        details: { success: action.success, error: action.error },
-      }
-    }
     if (typeof reward === "number" && Number.isFinite(reward)) {
       target.reward += reward
     }
@@ -630,10 +625,15 @@ export function handleTrajectoryInspectorRequest(
   return jsonResponse(404, { error: "Unknown trajectory inspector route" })
 }
 
-export const trajectoryLoggerPlugin: Plugin = {
+export interface TrajectoryLoggerPlugin extends Plugin {
+  readonly routes: readonly TrajectoryInspectorRoute[]
+}
+
+export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
   name: "@elizaos/plugin-trajectory-logger",
   description: "Realtime trajectory inspector and bounded ring-buffer logger with HANDLE / PLAN / ACTION / EVALUATE phase drilldowns",
   services: [TrajectoryLoggerService],
+  routes: trajectoryInspectorRoutes,
   events: {
     RUN_STARTED: [
       async (payload) => {

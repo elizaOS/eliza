@@ -6,73 +6,60 @@ import { openNetworkOperation } from "../../src/index.vibe"
 import * as From from "../../src/senders.auth.vibe"
 
 type Operation = Effect.Success<ReturnType<typeof openNetworkOperation>>
+const networkSlots = new Map<string, { readonly op: Operation; effects: readonly NetworkEffect[] }>()
 
-interface Slot {
-  readonly operation: Operation
-  out: readonly NetworkEffect[]
+async function entryFor(key: string) {
+  let found = networkSlots.get(key)
+  if (!found) {
+    found = { op: await Effect.runPromise(openNetworkOperation()), effects: [] }
+    networkSlots.set(key, found)
+  }
+  return found
 }
 
-const slots = new Map<string, Slot>()
-
-async function slotOf(key: string): Promise<Slot> {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const operation = await Effect.runPromise(openNetworkOperation())
-  const created: Slot = { operation, out: [] }
-  slots.set(key, created)
-  return created
-}
-
-async function applyStep(slot: Slot, work: Effect.Effect<{ readonly out: readonly NetworkEffect[] }, unknown>): Promise<"accepted" | "refused"> {
-  const result = await Effect.runPromise(Effect.option(work))
-  if (result._tag === "None") {
-    slot.out = []
+async function runTransition(
+  entry: { effects: readonly NetworkEffect[] },
+  allowed: boolean,
+  step: () => Effect.Effect<{ readonly out: readonly NetworkEffect[] }, unknown>,
+): Promise<"accepted" | "refused"> {
+  if (!allowed) {
+    entry.effects = []
     return "refused"
   }
-  slot.out = [...result.value.out]
-  return "accepted"
+  return Effect.runPromise(Effect.match(step(), {
+    onFailure: () => {
+      entry.effects = []
+      return "refused" as const
+    },
+    onSuccess: (moved) => {
+      entry.effects = [...moved.out]
+      return "accepted" as const
+    },
+  }))
 }
 
 export const driver: Driver<NetworkOperation> = {
   reset() {
-    slots.clear()
+    networkSlots.clear()
   },
   async dispatch(key: string, event: Event, by?: unknown) {
-    const slot = await slotOf(key)
+    const entry = await entryFor(key)
     switch (event.type) {
       case "bindNetworkTurn":
-        if (by !== "NetworkHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.bind(event.turn, From.host))
+        return runTransition(entry, by === "NetworkHost", () => entry.op.bind(event.turn, From.host))
       case "setNetworkAvailability":
-        if (by !== "NetworkHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.requestAvailability(event.availabilityRequest, From.host))
+        return runTransition(entry, by === "NetworkHost", () => entry.op.requestAvailability(event.availabilityRequest, From.host))
       case "relayNetwork":
-        if (by !== "NetworkHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.requestRelay(event.itemId, From.host))
+        return runTransition(entry, by === "NetworkHost", () => entry.op.requestRelay(event.itemId, From.host))
       case "observeNetworkAction":
-        if (by !== "NetworkService") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.observe(event.turn, event.operation, event.result, From.service))
+        return runTransition(entry, by === "NetworkService", () => entry.op.observe(event.turn, event.operation, event.result, From.service))
     }
   },
   async observe(key: string): Promise<NetworkOperation> {
-    const slot = await slotOf(key)
-    return await Effect.runPromise(slot.operation.state())
+    return Effect.runPromise((await entryFor(key)).op.state())
   },
   async observeOutput(key: string): Promise<readonly NetworkEffect[]> {
-    const slot = await slotOf(key)
-    return slot.out
+    return (await entryFor(key)).effects
   },
 }
 

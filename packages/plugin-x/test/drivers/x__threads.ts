@@ -2,21 +2,7 @@
 import type { Driver } from "../../gen/x__threads.conformance.ts"
 import type { Event, XThreadState } from "../../gen/x__threads.ts"
 import { XThreadController } from "../../src/loops.vibe"
+import { xControllerDriver } from "../controller-driver.ts"
 
-let controller = new XThreadController()
-
-export const driver: Driver = {
-  reset() {
-    controller = new XThreadController()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const res = controller.step(key, event)
-    return Promise.resolve(res.accepted ? "accepted" : "refused")
-  },
-  observe(key: string): Promise<XThreadState> {
-    return Promise.resolve(controller.getState(key))
-  },
-}
-
+export const driver: Driver = xControllerDriver<XThreadState, Event>(() => new XThreadController())
 export const options = { keys: ["a", "b"] }

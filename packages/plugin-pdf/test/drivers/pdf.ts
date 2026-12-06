@@ -3,75 +3,47 @@ import type { Driver } from "../../gen/pdf.conformance.ts"
 import type { Event, PdfRead } from "../../gen/pdf.ts"
 import { PdfReadSession } from "../../src/index.vibe"
 
-const sessions = new Map<string, PdfReadSession>()
+const pdfSessions = new Map<string, PdfReadSession>()
 
-function sessionFor(key: string): PdfReadSession {
-  const existing = sessions.get(key)
-  if (existing !== undefined) return existing
-  const created = new PdfReadSession()
-  sessions.set(key, created)
-  return created
+const getPdfSession = (docKey: string): PdfReadSession => {
+  let session = pdfSessions.get(docKey)
+  if (!session) {
+    session = new PdfReadSession()
+    pdfSessions.set(docKey, session)
+  }
+  return session
 }
 
-export const driver: Driver<PdfRead> = {
-  async reset() {
-    for (const session of sessions.values()) {
-      await session.dispose()
-    }
-    sessions.clear()
-  },
-  async dispatch(key: string, event: Event) {
-    const session = sessionFor(key)
-    try {
-      if (event.type === "beginPdfRead") {
-        await session.begin({
-          kind: event.kind,
-          document: event.document,
-          first: event.first,
-          lastPage: event.lastPage,
-          pageCount: event.pageCount,
-          authorized: event.authorized,
-        })
-        return "accepted"
-      }
-      if (event.type === "recordPdfPage") {
-        await session.recordPage({
-          document: event.document,
-          pageNumber: event.pageNumber,
-          visualSucceeded: event.visualSucceeded,
-          authorized: event.authorized,
-        })
-        return "accepted"
-      }
-      if (event.type === "failPdfRead") {
-        await session.fail()
-        return "accepted"
-      }
-      if (event.type === "cancelPdfRead") {
-        await session.cancel()
-        return "accepted"
-      }
-      if (event.type === "publishPdfRead") {
-        await session.publish(event.authorized)
-        return "accepted"
-      }
-      return "refused"
-    } catch {
-      return "refused"
-    }
-  },
-  async receive(key: string, raw: unknown) {
-    const session = sessionFor(key)
-    try {
-      await session.receive(raw)
-      return "accepted"
-    } catch {
-      return "refused"
-    }
-  },
-  observe(key: string) {
-    return sessionFor(key).state()
-  },
+async function applyPdfEvent(session: PdfReadSession, ev: Event): Promise<boolean> {
+  switch (ev.type) {
+    case "beginPdfRead":
+      await session.begin({ kind: ev.kind, document: ev.document, first: ev.first, lastPage: ev.lastPage, pageCount: ev.pageCount, authorized: ev.authorized })
+      return true
+    case "recordPdfPage":
+      await session.recordPage({ document: ev.document, pageNumber: ev.pageNumber, visualSucceeded: ev.visualSucceeded, authorized: ev.authorized })
+      return true
+    case "failPdfRead":
+      await session.fail()
+      return true
+    case "cancelPdfRead":
+      await session.cancel()
+      return true
+    case "publishPdfRead":
+      await session.publish(ev.authorized)
+      return true
+    default:
+      return false
+  }
 }
 
 export const options = { keys: ["doc-a", "doc-b"] }
+
+export const driver: Driver<PdfRead> = {
+  observe: (docKey) => getPdfSession(docKey).state(),
+  reset: async () => {
+    await Promise.all([...pdfSessions.values()].map((s) => s.dispose()))
+    pdfSessions.clear()
+  },
+  dispatch: (docKey, ev) => applyPdfEvent(getPdfSession(docKey), ev).then((ok) => (ok ? "accepted" : "refused"), () => "refused"),
+  receive: (docKey, raw) => getPdfSession(docKey).receive(raw).then(() => "accepted", () => "refused"),
+}

@@ -239,30 +239,13 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(session.platform, "google_meet"))
       try Effect.try(() => assert.strictEqual(session.nativeMeetingId, "abc-defg-hij"))
 
-      const dupErr = try Effect.tryPromise(async () => {
-        try {
-          await service.requestJoin({
-            platform: "google_meet",
-            meetingUrl: "https://meet.google.com/abc-defg-hij",
-          })
-          return null
-        } catch (err) {
-          return err
-        }
-      })
+      const expectJoinError = (svc: MeetingService, req: Parameters<MeetingService["requestJoin"]>[0]) =>
+        Effect.tryPromise(() => svc.requestJoin(req).then(() => null, (err: unknown) => err))
+
+      const dupErr = try expectJoinError(service, { platform: "google_meet", meetingUrl: "https://meet.google.com/abc-defg-hij" })
       try Effect.try(() => assert.ok(dupErr instanceof MeetingJoinError && dupErr.code === "already_joined"))
 
-      const discordErr = try Effect.tryPromise(async () => {
-        try {
-          await service.requestJoin({
-            platform: "discord",
-            meetingUrl: "https://meet.google.com/xyz-abcd-efg",
-          })
-          return null
-        } catch (err) {
-          return err
-        }
-      })
+      const discordErr = try expectJoinError(service, { platform: "discord", meetingUrl: "https://meet.google.com/xyz-abcd-efg" })
       try Effect.try(() => assert.ok(discordErr instanceof MeetingJoinError && discordErr.code === "unsupported_platform"))
 
       const stopped = service.stopSession(session.id as UUID)
@@ -285,31 +268,10 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([["google_meet", scriptedMeetAdapter]]),
         createPipeline: (opts) => createMeetingTranscriptionPipeline(opts, fakeAsr),
       })
-      const policyErr = try Effect.tryPromise(async () => {
-        try {
-          await cloudSvc.requestJoin({
-            platform: "google_meet",
-            meetingUrl: "https://meet.google.com/abc-defg-hij",
-          })
-          return null
-        } catch (err) {
-          return err
-        }
-      })
+      const policyErr = try expectJoinError(cloudSvc, { platform: "google_meet", meetingUrl: "https://meet.google.com/abc-defg-hij" })
       try Effect.try(() => assert.ok(policyErr instanceof MeetingJoinError && policyErr.code === "policy_blocked"))
 
-      const capErr = try Effect.tryPromise(async () => {
-        try {
-          await service.requestJoin({
-            platform: "google_meet",
-            meetingUrl: "https://meet.google.com/zzz-yyyy-xxx",
-            maxDurationMs: -5,
-          })
-          return null
-        } catch (err) {
-          return err
-        }
-      })
+      const capErr = try expectJoinError(service, { platform: "google_meet", meetingUrl: "https://meet.google.com/zzz-yyyy-xxx", maxDurationMs: -5 })
       try Effect.try(() => assert.ok(capErr instanceof MeetingJoinError && capErr.code === "invalid_duration_cap"))
 
       try Effect.tryPromise(() => service.stop())

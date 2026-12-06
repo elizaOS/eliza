@@ -136,50 +136,41 @@ export interface GmailSendInput {
   readonly body: string
 }
 
+effect function postConfirmedGmail(
+  principal: WorkspacePrincipal,
+  input: GmailSendInput,
+  path: string,
+  wrapRaw: (raw: string) => unknown,
+  endpoints: GoogleApiEndpoints,
+) {
+  const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
+  if (decision.tag !== "ChosenAddress") throw new RecipientRefused({ decision: decision.tag })
+  const raw = buildRfc2822Raw(decision.email, input.subject, input.body)
+  const url = `${endpoints.gmailBaseUrl}${path}`
+  return try authorizedWorkspaceRequest(principal, ["GmailWrite"], "gmail", (token) =>
+    googleAuthorized(HttpClientRequest.post(url), token).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyText(JSON.stringify(wrapRaw(raw)), "application/json"),
+    ),
+  )
+}
+
 export effect function gmailSendMessage(
   principal: WorkspacePrincipal,
   input: GmailSendInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
-  if (decision.tag !== "ChosenAddress") {
-    throw new RecipientRefused({ decision: decision.tag })
-  }
-  const raw = buildRfc2822Raw(decision.email, input.subject, input.body)
-  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/send`
-  return try authorizedWorkspaceRequest(principal, ["GmailWrite"], "gmail", (token) =>
-    googleAuthorized(HttpClientRequest.post(url), token).pipe(
-      HttpClientRequest.acceptJson,
-      HttpClientRequest.bodyText(JSON.stringify({ raw }), "application/json"),
-    ),
-  )
+  return try postConfirmedGmail(principal, input, "/gmail/v1/users/me/messages/send", (raw) => ({ raw }), endpoints)
 }
 
-export interface GmailDraftInput {
-  readonly claim: MailboxClaim
-  readonly contactAddress: string
-  readonly exactAddresses: readonly string[]
-  readonly subject: string
-  readonly body: string
-}
+export type GmailDraftInput = GmailSendInput
 
 export effect function gmailCreateDraft(
   principal: WorkspacePrincipal,
   input: GmailDraftInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
-  if (decision.tag !== "ChosenAddress") {
-    throw new RecipientRefused({ decision: decision.tag })
-  }
-  const raw = buildRfc2822Raw(decision.email, input.subject, input.body)
-  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/drafts`
-  return try authorizedWorkspaceRequest(principal, ["GmailWrite"], "gmail", (token) =>
-    googleAuthorized(HttpClientRequest.post(url), token).pipe(
-      HttpClientRequest.acceptJson,
-      HttpClientRequest.bodyText(JSON.stringify({ message: { raw } }), "application/json"),
-    ),
-  )
+  return try postConfirmedGmail(principal, input, "/gmail/v1/users/me/drafts", (raw) => ({ message: { raw } }), endpoints)
 }
 
 export interface CalendarEventCreateInput {

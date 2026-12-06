@@ -51,15 +51,19 @@ export const DEFAULT_ALLOWED_STDIO_COMMANDS = ["node", "npx", "uvx", "python", "
 
 const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$include"])
 
-const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
-  node: new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader", "--inspect", "--inspect-brk"]),
-  bun: new Set(["-e", "--eval", "-p", "--print", "-r", "--preload", "--inspect", "--inspect-brk"]),
-  python: new Set(["-c", "--command"]),
-  python3: new Set(["-c", "--command"]),
-  npx: new Set(["-c", "--call", "--shell"]),
-  uvx: new Set(["-c", "--call", "--shell"]),
-  deno: new Set(["-A", "--allow-all"]),
-}
+const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
+  (
+    [
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
+      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["python", "-c --command"],
+      ["python3", "-c --command"],
+      ["npx", "-c --call --shell"],
+      ["uvx", "-c --call --shell"],
+      ["deno", "-A --allow-all"],
+    ] as const
+  ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
+)
 
 const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
   deno: new Set(["eval", "repl"]),

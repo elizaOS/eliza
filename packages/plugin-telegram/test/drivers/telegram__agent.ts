@@ -169,6 +169,24 @@ async function drainSession(session: Session): Promise<void> {
   }
 }
 
+async function runUntilPaused(
+  setNotify: (cb: (() => void) | undefined) => void,
+  start: () => Promise<{ readonly _tag: "Success" | "Failure" }>,
+  attachDone: (done: Promise<void>) => void,
+): Promise<"accepted" | "refused"> {
+  const gate = Promise.withResolvers<void>()
+  setNotify(gate.resolve)
+  const work = start()
+  const outcome = await Promise.race([
+    gate.promise.then(() => "paused" as const),
+    work.then((res) => (res._tag === "Success" ? "done" as const : "refused" as const)),
+  ])
+  setNotify(undefined)
+  if (outcome === "refused") return "refused"
+  if (outcome === "paused") attachDone(work.then(() => undefined))
+  return "accepted"
+}
+
 export const driver: Driver<AgentTelegram> = {
   async reset() {
     for (const session of sessions.values()) await drainSession(session)
@@ -207,20 +225,11 @@ export const driver: Driver<AgentTelegram> = {
         if (actor !== "Owner") return "refused"
         const realId = session.idMap.get(event.id)
         if (realId === undefined) return "refused"
-        let notifyPaused!: () => void
-        const paused = new Promise<void>((res) => { notifyPaused = res })
-        session.onSendPaused = notifyPaused
-        const work = Effect.runPromise(Effect.result(session.agent.approve(realId, event.revision)))
-        const outcome = await Promise.race([
-          paused.then(() => "paused" as const),
-          work.then((res) => res._tag === "Success" ? "done" as const : "refused" as const),
-        ])
-        session.onSendPaused = undefined
-        if (outcome === "refused") return "refused"
-        if (outcome === "paused" && session.pendingSend !== undefined) {
-          session.pendingSend.done = work.then(() => undefined)
-        }
-        return "accepted"
+        return runUntilPaused(
+          (cb) => { session.onSendPaused = cb },
+          () => Effect.runPromise(Effect.result(session.agent.approve(realId, event.revision))),
+          (done) => { if (session.pendingSend !== undefined) session.pendingSend.done = done },
+        )
       }
       case "decline": {
         if (actor !== "Owner") return "refused"
@@ -243,29 +252,19 @@ export const driver: Driver<AgentTelegram> = {
       }
       case "readBackSend": {
         if (actor !== "Agent") return "refused"
-        let notifyPaused!: () => void
-        const paused = new Promise<void>((res) => { notifyPaused = res })
-        session.onReadBackPaused = notifyPaused
-        const work = Effect.runPromise(Effect.result(session.agent.readBack(() => Effect.suspend(() => {
-          const ticket = Effect.runSync(session.agent.state()).readback.ticket
-          let resolve!: (message: number | undefined) => void
-          const wait = new Promise<number | undefined>((res) => { resolve = res })
-          session.pendingReadBack = { ticket, resolve, done: Promise.resolve() }
-          const notify = session.onReadBackPaused
-          session.onReadBackPaused = undefined
-          notify?.()
-          return Effect.promise(() => wait)
-        }))))
-        const outcome = await Promise.race([
-          paused.then(() => "paused" as const),
-          work.then((res) => res._tag === "Success" ? "done" as const : "refused" as const),
-        ])
-        session.onReadBackPaused = undefined
-        if (outcome === "refused") return "refused"
-        if (outcome === "paused" && session.pendingReadBack !== undefined) {
-          session.pendingReadBack.done = work.then(() => undefined)
-        }
-        return "accepted"
+        return runUntilPaused(
+          (cb) => { session.onReadBackPaused = cb },
+          () => Effect.runPromise(Effect.result(session.agent.readBack(() => Effect.suspend(() => {
+            const ticket = Effect.runSync(session.agent.state()).readback.ticket
+            const gate = Promise.withResolvers<number | undefined>()
+            session.pendingReadBack = { ticket, resolve: gate.resolve, done: Promise.resolve() }
+            const notify = session.onReadBackPaused
+            session.onReadBackPaused = undefined
+            notify?.()
+            return Effect.promise(() => gate.promise)
+          })))),
+          (done) => { if (session.pendingReadBack !== undefined) session.pendingReadBack.done = done },
+        )
       }
       case "readBackAnswered": {
         if (actor !== "Network") return "refused"

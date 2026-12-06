@@ -51,14 +51,14 @@ module node {
   export async function startLoopbackNetwork(
     secret: string,
     respond: (path: string, body: Record<string, unknown>) => { readonly status?: number; readonly body: unknown },
-    signal: AbortSignal,
+    _signal: AbortSignal,
   ): Promise<{ readonly baseUrl: string; readonly requests: LoopbackRequest[]; stop(): Promise<void> }> {
     const requests: LoopbackRequest[] = []
     const server = createHttpServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
       req.on("end", () => {
-        const rawBody = Buffer.concat(chunks).toString("utf8")
+        const rawBody = Buffer.concat(parts).toString("utf8")
         const path = req.url ?? ""
         const ts = String(req.headers["x-ntwrk-svc-ts"] ?? "")
         const requestId = String(req.headers["x-ntwrk-svc-id"] ?? "")
@@ -68,22 +68,15 @@ module node {
         const signed = ts !== "" && requestId !== "" && sig === expected
         const parsed = JSON.parse(rawBody || "{}") as Record<string, unknown>
         requests.push({ path, requestId, signed, body: parsed })
-        if (!signed) {
-          res.writeHead(401, { "Content-Type": "application/json" })
-          res.end(JSON.stringify({ error: "bad_signature" }))
-          return
-        }
-        const reply = respond(path, parsed)
-        res.writeHead(reply.status ?? 200, { "Content-Type": "application/json" })
-        res.end(JSON.stringify(reply.body))
+        const reply = signed ? respond(path, parsed) : { status: 401, body: { error: "bad_signature" } }
+        res.writeHead(reply.status ?? 200, { "Content-Type": "application/json" }).end(JSON.stringify(reply.body))
       })
     })
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening", { signal })
-    const address = server.address()
-    if (address === null || typeof address === "string") throw new Error("Could not bind loopback network server")
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()) })
+    const addr = server.address()
+    if (!addr || typeof addr === "string") throw new Error("Could not bind loopback network server")
     return {
-      baseUrl: `http://127.0.0.1:${address.port}`,
+      baseUrl: `http://127.0.0.1:${addr.port}`,
       requests,
       stop: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
     }
@@ -222,6 +215,22 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
     ])
   }), 20_000)
 
+  const openLoopbackHarness = (
+    secretText: string,
+    seed: string,
+    respond: (path: string, body: Record<string, unknown>) => { readonly status?: number; readonly body: unknown },
+  ) => effect {
+    const server = try acquireRelease(
+      tryPromise(signal => startLoopbackNetwork(secretText, respond, signal)),
+      started => promise(() => started.stop()),
+    )
+    const service = { baseUrl: server.baseUrl, secret: Redacted.make(secretText) }
+    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    const entityId = try Effect.try(() => stringToUuid(`${seed}-member`))
+    const roomId = try Effect.try(() => stringToUuid(`${seed}-room`))
+    return { server, service, runtime, entityId, roomId }
+  }
+
   it.live(`RELAY files a receipt only when delivery is confirmed and refuses held, blocked, unconfirmed, stale, single-player, or unknown-item requests (spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => scoped(effect {
     const secretText = "network-local-loopback-secret-32-bytes"
     const replies: Record<string, { readonly decision: "pass" | "hold" | "block" | "none"; readonly senderNotice: string; readonly delivered: boolean; readonly replayed: boolean }> = {
@@ -230,14 +239,11 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
       "relay-blocked": { decision: "block", senderNotice: "Blocked by safety.", delivered: false, replayed: false },
       "relay-unconfirmed": { decision: "pass", senderNotice: "", delivered: false, replayed: false },
     }
-    const server = try acquireRelease(
-      tryPromise(signal => startLoopbackNetwork(secretText, (_path, body) => ({ body: replies[String(body.messageId)] ?? { decision: "none", senderNotice: "No relay requested.", delivered: false, replayed: false } }), signal)),
-      started => promise(() => started.stop()),
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      secretText,
+      "test-network-relay",
+      (_path, body) => ({ body: replies[String(body.messageId)] ?? { decision: "none", senderNotice: "No relay requested.", delivered: false, replayed: false } }),
     )
-    const service = { baseUrl: server.baseUrl, secret: Redacted.make(secretText) }
-    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
-    const entityId = try Effect.try(() => stringToUuid("test-network-relay-member"))
-    const roomId = try Effect.try(() => stringToUuid("test-network-relay-room"))
     const runRelay = (args: { readonly messageId: string; readonly text: string; readonly messageText?: string; readonly itemId?: string; readonly singlePlayer?: boolean }) => effect {
       const plugin = createNetworkEdgePlugin({ service, authority: {
         turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId: args.messageId, activeItemIds: ["match-1"], messageUnits: [] },
@@ -305,14 +311,11 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
         { updateId: "upd-foreign", forMember: "other-member", summary: "Not for this member.", seen: false },
       ],
     }
-    const server = try acquireRelease(
-      tryPromise(signal => startLoopbackNetwork(secretText, (_path, body) => ({ body: { items: batches[String(body.messageId)] ?? [] } }), signal)),
-      started => promise(() => started.stop()),
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      secretText,
+      "test-network-updates",
+      (_path, body) => ({ body: { items: batches[String(body.messageId)] ?? [] } }),
     )
-    const service = { baseUrl: server.baseUrl, secret: Redacted.make(secretText) }
-    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
-    const entityId = try Effect.try(() => stringToUuid("test-network-updates-member"))
-    const roomId = try Effect.try(() => stringToUuid("test-network-updates-room"))
     const runUpdates = (messageId: string) => effect {
       const text = "Check my updates"
       const plugin = createNetworkEdgePlugin({ service, authority: {

@@ -3,27 +3,26 @@ import type { Driver, Options } from "../../gen/openai.conformance.ts"
 import type { Event, OpenAiRun } from "../../gen/openai.ts"
 import { createOpenAiSession, type OpenAiRunSession } from "../../src/index.vibe"
 
-const sessions = new Map<string, OpenAiRunSession>()
+const openaiPool = new Map<string, OpenAiRunSession>()
 
-function sessionFor(key: string): OpenAiRunSession {
-  const existing = sessions.get(key)
-  if (existing !== undefined) return existing
-  const created = createOpenAiSession()
-  sessions.set(key, created)
-  return created
+function openAiFor(key: string): OpenAiRunSession {
+  const hit = openaiPool.get(key)
+  if (hit) return hit
+  const next = createOpenAiSession()
+  openaiPool.set(key, next)
+  return next
 }
 
 export const driver: Driver<OpenAiRun> = {
-  async reset() {
-    const active = [...sessions.values()]
-    sessions.clear()
-    await Promise.all(active.map((session) => session.dispose()))
-  },
   dispatch(key: string, event: Event) {
-    return sessionFor(key).dispatch(event)
+    return openAiFor(key).dispatch(event)
   },
   observe(key: string): Promise<OpenAiRun> {
-    return sessionFor(key).observe()
+    return openAiFor(key).observe()
+  },
+  async reset() {
+    await Promise.all([...openaiPool.values()].map((entry) => entry.dispose()))
+    openaiPool.clear()
   },
 }
 

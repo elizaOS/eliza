@@ -180,26 +180,6 @@ module node {
       updated_at BIGINT NOT NULL,
       PRIMARY KEY (tenant_id, agent_id, key)
     );
-    CREATE TABLE IF NOT EXISTS eliza_pairing_requests (
-      tenant_id TEXT NOT NULL,
-      agent_id TEXT NOT NULL,
-      id TEXT NOT NULL,
-      channel TEXT NOT NULL,
-      sender_id TEXT NOT NULL,
-      created_at BIGINT NOT NULL,
-      data JSONB NOT NULL,
-      PRIMARY KEY (tenant_id, agent_id, id)
-    );
-    CREATE TABLE IF NOT EXISTS eliza_pairing_allowlist (
-      tenant_id TEXT NOT NULL,
-      agent_id TEXT NOT NULL,
-      id TEXT NOT NULL,
-      channel TEXT NOT NULL,
-      sender_id TEXT NOT NULL,
-      created_at BIGINT NOT NULL,
-      data JSONB NOT NULL,
-      PRIMARY KEY (tenant_id, agent_id, id)
-    );
     CREATE TABLE IF NOT EXISTS eliza_sql_meta (
       tenant_id TEXT NOT NULL,
       agent_id TEXT NOT NULL,
@@ -207,7 +187,19 @@ module node {
       value TEXT NOT NULL,
       PRIMARY KEY (tenant_id, agent_id, key)
     );
-  ` + SQL_TENANT_TABLES.map(
+  ` + ["eliza_pairing_requests", "eliza_pairing_allowlist"].map(
+    (table) => `
+    CREATE TABLE IF NOT EXISTS ${table} (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );`,
+  ).join("\n") + SQL_TENANT_TABLES.map(
     (table) => `
     ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
     DROP POLICY IF EXISTS ${table}_tenant_isolation ON ${table};
@@ -413,11 +405,6 @@ module node {
       if (JSON.stringify(record[key]) !== JSON.stringify(expected)) return false
     }
     return true
-  }
-
-  function unsupported(operation: string) {
-    return (..._args: unknown[]): Promise<never> =>
-      Promise.reject(new ElizaError(`SQL adapter does not support ${operation}`, { code: "SQL_UNSUPPORTED_OPERATION" }))
   }
 
   interface ScopedDataRow<T> {
@@ -662,34 +649,40 @@ module node {
       )
     }
 
-    async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
-      this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
+    private async listScopedEntities(): Promise<Entity[]> {
       const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
         "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
         [this.actor.tenantId, this.actor.agentId],
       )
-      const matched = this.filterVisible(res.rows).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      return this.filterVisible(res.rows)
+    }
+
+    private groupComponentsByEntity(comps: readonly Component[]): Map<UUID, Component[]> {
+      const byEntity = new Map<UUID, Component[]>()
+      for (const comp of comps) {
+        const list = byEntity.get(comp.entityId) ?? []
+        list.push(comp)
+        byEntity.set(comp.entityId, list)
+      }
+      return byEntity
+    }
+
+    async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
+      this.own(params.agentId)
+      const q = params.query.trim().toLowerCase()
+      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
       this.own(params.agentId)
       const wanted = new Set(params.names.map((n) => n.toLowerCase()))
-      const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
-        "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
-        [this.actor.tenantId, this.actor.agentId],
-      )
-      return this.filterVisible(res.rows).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
+      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
     }
 
     async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
       this.own(params.agentId)
-      const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
-        "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
-        [this.actor.tenantId, this.actor.agentId],
-      )
-      let entities = this.filterVisible(res.rows)
+      let entities = await this.listScopedEntities()
       if (params.entityIds && params.entityIds.length > 0) {
         const allow = new Set(params.entityIds)
         entities = entities.filter((e) => e.id !== undefined && allow.has(e.id))
@@ -699,12 +692,7 @@ module node {
           entities.flatMap((e) => (e.id ? [e.id] : [])),
           params.worldId,
         )
-        const byEntity = new Map<UUID, Component[]>()
-        for (const comp of comps) {
-          const list = byEntity.get(comp.entityId) ?? []
-          list.push(comp)
-          byEntity.set(comp.entityId, list)
-        }
+        const byEntity = this.groupComponentsByEntity(comps)
         entities = entities
           .filter((entity) => {
             if (!params.componentType && !params.componentDataFilter) return true
@@ -725,13 +713,7 @@ module node {
       const participants = await this.getParticipantsForRooms(roomIds)
       const allIds = [...new Set(participants.flatMap((p) => p.entityIds))]
       const entities = await this.getEntitiesByIds(allIds)
-      const comps = includeComponents ? await this.getComponentsForEntities(allIds) : []
-      const byEntity = new Map<UUID, Component[]>()
-      for (const comp of comps) {
-        const list = byEntity.get(comp.entityId) ?? []
-        list.push(comp)
-        byEntity.set(comp.entityId, list)
-      }
+      const byEntity = this.groupComponentsByEntity(includeComponents ? await this.getComponentsForEntities(allIds) : [])
       const byId = new Map<UUID, Entity>(
         entities.flatMap((e) => (e.id ? [[e.id, includeComponents ? { ...e, components: byEntity.get(e.id) ?? [] } : e]] : [])),
       )
@@ -1127,27 +1109,35 @@ module node {
       return { id, stored, embeddingJson: stored.embedding ? JSON.stringify(stored.embedding) : null }
     }
 
+    private memoryRowParams(item: { memory: Memory; tableName: string; unique?: boolean }): { id: UUID; values: readonly unknown[] } {
+      const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName, item.unique)
+      return {
+        id,
+        values: [
+          this.actor.tenantId,
+          this.actor.agentId,
+          id,
+          stored.entityId,
+          stored.roomId,
+          stored.worldId ?? null,
+          item.tableName,
+          stored.unique === true,
+          stored.createdAt ?? Date.now(),
+          embeddingJson,
+          JSON.stringify(stored),
+        ],
+      }
+    }
+
     async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const item of memories) {
-        const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName, item.unique)
+        const { values } = this.memoryRowParams(item)
         const res = await client.query<{ id: UUID }>(
           `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
-          [
-            this.actor.tenantId,
-            this.actor.agentId,
-            id,
-            stored.entityId,
-            stored.roomId,
-            stored.worldId ?? null,
-            item.tableName,
-            stored.unique === true,
-            stored.createdAt ?? Date.now(),
-            embeddingJson,
-            JSON.stringify(stored),
-          ],
+          values,
         )
         if (res.rows[0]) ids.push(res.rows[0].id)
       }
@@ -1157,25 +1147,13 @@ module node {
     async upsertMemories(memories: Array<{ memory: Memory; tableName: string }>): Promise<void> {
       const client = this.requireOpen()
       for (const item of memories) {
-        const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName)
+        const { values } = this.memoryRowParams(item)
         await client.query(
           `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
            ON CONFLICT (tenant_id, agent_id, id) DO UPDATE
            SET table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
-          [
-            this.actor.tenantId,
-            this.actor.agentId,
-            id,
-            stored.entityId,
-            stored.roomId,
-            stored.worldId ?? null,
-            item.tableName,
-            stored.unique === true,
-            stored.createdAt ?? Date.now(),
-            embeddingJson,
-            JSON.stringify(stored),
-          ],
+          values,
         )
       }
     }
@@ -1805,27 +1783,29 @@ module node {
       return results
     }
 
-    async createPairingRequests(requests: PairingRequest[]): Promise<UUID[]> {
+    private async insertPairingRows<T extends { readonly id: UUID; readonly agentId: UUID; readonly channel: string; readonly senderId: string; readonly createdAt: Date }>(
+      table: "eliza_pairing_requests" | "eliza_pairing_allowlist",
+      rows: readonly T[],
+      encode: (item: T, agentId: UUID) => string,
+    ): Promise<UUID[]> {
       const client = this.requireOpen()
       const ids: UUID[] = []
-      for (const req of requests) {
-        const agentId = this.own(req.agentId)
+      for (const item of rows) {
+        const agentId = this.own(item.agentId)
         const res = await client.query<{ id: UUID }>(
-          `INSERT INTO eliza_pairing_requests (tenant_id, agent_id, id, channel, sender_id, created_at, data)
+          `INSERT INTO ${table} (tenant_id, agent_id, id, channel, sender_id, created_at, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
-          [
-            this.actor.tenantId,
-            agentId,
-            req.id,
-            req.channel,
-            req.senderId,
-            req.createdAt.getTime(),
-            JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }),
-          ],
+          [this.actor.tenantId, agentId, item.id, item.channel, item.senderId, item.createdAt.getTime(), encode(item, agentId)],
         )
         if (res.rows[0]) ids.push(res.rows[0].id)
       }
       return ids
+    }
+
+    async createPairingRequests(requests: PairingRequest[]): Promise<UUID[]> {
+      return this.insertPairingRows("eliza_pairing_requests", requests, (req, agentId) =>
+        JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }),
+      )
     }
 
     async updatePairingRequests(requests: PairingRequest[]): Promise<void> {
@@ -1848,26 +1828,9 @@ module node {
     }
 
     async createPairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<UUID[]> {
-      const client = this.requireOpen()
-      const ids: UUID[] = []
-      for (const entry of entries) {
-        const agentId = this.own(entry.agentId)
-        const res = await client.query<{ id: UUID }>(
-          `INSERT INTO eliza_pairing_allowlist (tenant_id, agent_id, id, channel, sender_id, created_at, data)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
-          [
-            this.actor.tenantId,
-            agentId,
-            entry.id,
-            entry.channel,
-            entry.senderId,
-            entry.createdAt.getTime(),
-            JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }),
-          ],
-        )
-        if (res.rows[0]) ids.push(res.rows[0].id)
-      }
-      return ids
+      return this.insertPairingRows("eliza_pairing_allowlist", entries, (entry, agentId) =>
+        JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }),
+      )
     }
 
     async updatePairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<void> {
@@ -1913,33 +1876,20 @@ module node {
       })
     }
 
-    readonly readMessageContentRange = unsupported("readMessageContentRange")
-    readonly queryDocuments = unsupported("queryDocuments")
-    readonly getDocument = unsupported("getDocument")
-    readonly queryDocumentFragments = unsupported("queryDocumentFragments")
-    readonly compareAndSwapDocument = unsupported("compareAndSwapDocument")
-    readonly updateDocumentDirectGrants = unsupported("updateDocumentDirectGrants")
-    readonly replaceDocumentRevision = unsupported("replaceDocumentRevision")
-    readonly deleteDocumentWithSnapshot = unsupported("deleteDocumentWithSnapshot")
+    private rejectUnsupported(operation: string): Promise<never> {
+      return Promise.reject(new ElizaError(`SQL adapter does not support ${operation}`, { code: "SQL_UNSUPPORTED_OPERATION" }))
+    }
+
+    readMessageContentRange(): Promise<never> { return this.rejectUnsupported("readMessageContentRange") }
+    queryDocuments(): Promise<never> { return this.rejectUnsupported("queryDocuments") }
+    getDocument(): Promise<never> { return this.rejectUnsupported("getDocument") }
+    queryDocumentFragments(): Promise<never> { return this.rejectUnsupported("queryDocumentFragments") }
+    compareAndSwapDocument(): Promise<never> { return this.rejectUnsupported("compareAndSwapDocument") }
+    updateDocumentDirectGrants(): Promise<never> { return this.rejectUnsupported("updateDocumentDirectGrants") }
+    replaceDocumentRevision(): Promise<never> { return this.rejectUnsupported("replaceDocumentRevision") }
+    deleteDocumentWithSnapshot(): Promise<never> { return this.rejectUnsupported("deleteDocumentWithSnapshot") }
   }
 }
 
-import {
-  createPgliteClient,
-  createPostgresClient,
-  SQL_CORE_SCHEMA_SQL,
-  SQL_TENANT_TABLES,
-  SqlDatabaseAdapter,
-  type SqlQueryClient,
-  type SqlQueryResult,
-} from node
-
-export {
-  createPgliteClient,
-  createPostgresClient,
-  SQL_CORE_SCHEMA_SQL,
-  SQL_TENANT_TABLES,
-  SqlDatabaseAdapter,
-  type SqlQueryClient,
-  type SqlQueryResult,
-}
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }

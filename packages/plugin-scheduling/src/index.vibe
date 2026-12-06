@@ -87,7 +87,9 @@ export function makeMemoryScheduleAnchorsLayer(seed: Readonly<Record<string, Anc
 
 const decodeAnchor = Schema.decodeUnknownOption(Schemas.AnchorState)
 
-export function makeDatabaseScheduleAnchors(adapter: IDatabaseAdapter, keyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
+export type ScheduleAnchorCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches" | "compareAndSetCache">
+
+export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
   return {
     effect read(taskId: string) {
       const key = `${keyPrefix}${taskId}`
@@ -118,7 +120,7 @@ export function makeDatabaseScheduleAnchors(adapter: IDatabaseAdapter, keyPrefix
   }
 }
 
-export function makeDatabaseScheduleAnchorsLayer(adapter: IDatabaseAdapter, keyPrefix = "eliza:scheduling:anchor:") {
+export function makeDatabaseScheduleAnchorsLayer(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:") {
   return Layer.succeed(ScheduleAnchors, makeDatabaseScheduleAnchors(adapter, keyPrefix))
 }
 

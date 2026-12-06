@@ -146,25 +146,14 @@ it.effect('reconcileFocus resolves persisted ApplyingBlock and ClearingBlock sta
     }))
     const applied = try reconcileFocus("owner-rec", "WebsiteBlock")
 
-    try store.set("focus:WebsiteBlock:owner-rec", JSON.stringify({
-      phase: "ClearingBlock",
-      ownerId: "owner-rec",
-      blockKind: "WebsiteBlock",
-      targets: ["social.example"],
-      generation: 1,
-      expiry: 60_000,
+    const seedClearing = () => store.set("focus:WebsiteBlock:owner-rec", JSON.stringify({
+      phase: "ClearingBlock", ownerId: "owner-rec", blockKind: "WebsiteBlock", targets: ["social.example"], generation: 1, expiry: 60_000,
     }))
+    try seedClearing()
     const stillActive = try reconcileFocus("owner-rec", "WebsiteBlock")
 
     deviceActive = false
-    try store.set("focus:WebsiteBlock:owner-rec", JSON.stringify({
-      phase: "ClearingBlock",
-      ownerId: "owner-rec",
-      blockKind: "WebsiteBlock",
-      targets: ["social.example"],
-      generation: 1,
-      expiry: 60_000,
-    }))
+    try seedClearing()
     const cleared = try reconcileFocus("owner-rec", "WebsiteBlock")
 
     try store.set("focus:ApplicationBlock:owner-rec", JSON.stringify({

@@ -328,29 +328,25 @@ export const driver: Driver<Auth> & { [Symbol.asyncDispose](): Promise<void> } =
         session.now = event.now
         return startPaused(session, session.account.signIn({ kind: "qr" }))
       }
-      case "qrOffered": {
-        if (state.work !== "PollingQr" || state.ticket !== event.ticket) return "refused"
-        const pending = session.pending
-        if (pending === undefined || pending.kind !== "qr" || pending.ticket !== event.ticket) return "refused"
-        session.pending = undefined
-        session.now = event.now
-        pending.resolve({ kind: "qr", url: "tg://login?token=drv", expiresAt: event.expiresAt } satisfies QrAnswer)
-        await pending.done
-        return "accepted"
-      }
-      case "checkQr": {
-        if (state.stage !== "QrPending" || state.qrExpiresAt <= 0) return "refused"
-        session.now = event.now
-        return startPaused(session, session.account.signIn({ kind: "qr" }))
-      }
+      case "qrOffered":
       case "qrAnswered": {
         if (state.work !== "PollingQr" || state.ticket !== event.ticket) return "refused"
         const pending = session.pending
         if (pending === undefined || pending.kind !== "qr" || pending.ticket !== event.ticket) return "refused"
         session.pending = undefined
         session.now = event.now
-        await resolveAuthOutcome(session, pending, event.authOutcome, false)
+        if (event.type === "qrOffered") {
+          pending.resolve({ kind: "qr", url: "tg://login?token=drv", expiresAt: event.expiresAt } satisfies QrAnswer)
+          await pending.done
+        } else {
+          await resolveAuthOutcome(session, pending, event.authOutcome, false)
+        }
         return "accepted"
+      }
+      case "checkQr": {
+        if (state.stage !== "QrPending" || state.qrExpiresAt <= 0) return "refused"
+        session.now = event.now
+        return startPaused(session, session.account.signIn({ kind: "qr" }))
       }
       case "backToPhone": {
         const res = await runWith(session, Effect.result(session.account.signIn({ kind: "back" })))

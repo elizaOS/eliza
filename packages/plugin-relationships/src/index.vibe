@@ -85,7 +85,9 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
   return Layer.succeed(GraphStore, makeMemoryGraphStore(start))
 }
 
-export function makeDatabaseGraphStore(adapter: IDatabaseAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
+
+export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
   const load = effect {
     const map = try tryPromise({
       try: () => adapter.getCaches<unknown>([cacheKey]),
@@ -135,7 +137,7 @@ export function makeDatabaseGraphStore(adapter: IDatabaseAdapter, cacheKey = GRA
   }
 }
 
-export function makeDatabaseGraphStoreLayer(adapter: IDatabaseAdapter, cacheKey = GRAPH_CACHE_KEY) {
+export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY) {
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
@@ -254,6 +256,15 @@ function tenantOf(runtime: IAgentRuntime): string {
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
 }
 
+async function withTenantGraph<R>(
+  runtime: IAgentRuntime,
+  run: (service: RelationshipsService, tenant: string) => Promise<R>,
+): Promise<R | { readonly refused: string }> {
+  const service = getService(runtime)
+  if (!service) return { refused: "Relationships service is unavailable." }
+  return run(service, tenantOf(runtime))
+}
+
 export const relationshipsAction = defineAction(relationshipsActionInstance, {
   description: "Manage non-identity entities and relationships inside the active tenant's relationship graph.",
   similes: ["MANAGE_RELATIONSHIPS", "GRAPH_RELATIONS", "ADD_RELATIONSHIP"],
@@ -268,66 +279,58 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
     identityValue: "Canonical identity value within the namespace.",
   },
   handle: {
-    AddEntity: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Relationships service is unavailable." }
-      const tenant = tenantOf(tools.runtime)
-      try {
-        const graph = await service.addEntity(tenant, input.entityId, input.entityName)
-        return {
-          filed: [],
-          text: `Added entity "${input.entityName}" (${input.entityId}).`,
-          data: { revision: graph.revision, entityId: input.entityId },
+    AddEntity: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        try {
+          const graph = await service.addEntity(tenant, input.entityId, input.entityName)
+          return {
+            filed: [] as const,
+            text: `Added entity "${input.entityName}" (${input.entityId}).`,
+            data: { revision: graph.revision, entityId: input.entityId },
+          }
+        } catch {
+          return { refused: `Entity "${input.entityId}" could not be added.` }
         }
-      } catch {
-        return { refused: `Entity "${input.entityId}" could not be added.` }
-      }
-    },
-    AddRelationship: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Relationships service is unavailable." }
-      const tenant = tenantOf(tools.runtime)
-      try {
-        const graph = await service.addRelationship({
-          edgeSpace: tenant,
-          fromId: input.fromId,
-          toId: input.toId,
-          relation: input.relation,
-        })
-        return {
-          filed: [],
-          text: `Recorded relationship ${input.fromId} -[${input.relation}]-> ${input.toId}.`,
-          data: { revision: graph.revision },
+      }),
+    AddRelationship: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        try {
+          const graph = await service.addRelationship({
+            edgeSpace: tenant,
+            fromId: input.fromId,
+            toId: input.toId,
+            relation: input.relation,
+          })
+          return {
+            filed: [] as const,
+            text: `Recorded relationship ${input.fromId} -[${input.relation}]-> ${input.toId}.`,
+            data: { revision: graph.revision },
+          }
+        } catch {
+          return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
         }
-      } catch {
-        return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
-      }
-    },
-    ListRelationships: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Relationships service is unavailable." }
-      const tenant = tenantOf(tools.runtime)
-      const edges = await service.listRelationships(tenant)
-      const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
-      const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
-      const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
-      return {
-        filed: [],
-        text: lines.length === 0 ? "No relationships recorded." : lines.join("\n"),
-        data: { count: filtered.length },
-      }
-    },
-    ResolveIdentity: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Relationships service is unavailable." }
-      const tenant = tenantOf(tools.runtime)
-      const resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
-      return {
-        filed: [],
-        text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
-        data: { entityId: resolved ?? null },
-      }
-    },
+      }),
+    ListRelationships: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        const edges = await service.listRelationships(tenant)
+        const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
+        const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
+        const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
+        return {
+          filed: [] as const,
+          text: lines.length === 0 ? "No relationships recorded." : lines.join("\n"),
+          data: { count: filtered.length },
+        }
+      }),
+    ResolveIdentity: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        const resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
+        return {
+          filed: [] as const,
+          text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
+          data: { entityId: resolved ?? null },
+        }
+      }),
   },
 })
 

@@ -75,6 +75,14 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     return run(service, viewer)
   }
 
+  const withDoc = (
+    input: KnowledgeRouteInput,
+    run: (service: KnowledgeRouteService, viewer: string, docId: string) => Promise<KnowledgeRouteReply>,
+  ) => withService(input.principalId, (service, viewer) => {
+    const docId = (input.parameters.get("docId") ?? "").trim()
+    return docId === "" ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
+  })
+
   return [
     {
       method: "GET",
@@ -88,9 +96,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     {
       method: "GET",
       path: `${base}/documents/:docId`,
-      handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
-        if (docId === "") return refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")
+      handler: (input) => withDoc(input, async (service, viewer, docId) => {
         const detail = await service.readDocument(viewer, docId)
         if (detail === undefined) return refused(404, "KNOWLEDGE_NOT_FOUND", "Document was not found or is not accessible.")
         return {
@@ -183,9 +189,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     {
       method: "DELETE",
       path: `${base}/documents/:docId`,
-      handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
-        if (docId === "") return refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")
+      handler: (input) => withDoc(input, async (service, viewer, docId) => {
         const removed = await service.removeDocument(viewer, docId).catch(() => undefined)
         if (removed === undefined) return refused(403, "KNOWLEDGE_REMOVE_REFUSED", "Document removal was refused.")
         return {

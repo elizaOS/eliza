@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
-import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
+import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type Memory, type TargetInfo } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { SlackAccountsWire, SlackDraftWire, slackAgent, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
 import {
@@ -28,6 +28,7 @@ module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
   import { Redacted, Schema } from "effect"
+  import { AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
   import type { FetchLike } from "@elizaos/core-node"
   import { Schemas, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
@@ -115,28 +116,30 @@ module node {
       })
     }
   }
+  /** @throws {never} */
+  export function slackRuntime(handled: Memory[]): IAgentRuntime {
+    const memories = new Map<string, Memory>()
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "SlackTest", bio: [] }, logLevel: "fatal" })
+    runtime.ensureConnection = async () => undefined
+    runtime.createMemory = async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) }
+    runtime.getMemoryById = async (id: UUID) => memories.get(id) ?? null
+    runtime.messageService = {
+      handleMessage: async (_rt, memory, callback) => {
+        handled.push(memory)
+        if (callback) await callback({ text: `ack:${memory.content.text ?? ""}` })
+        return { outcome: { status: "completed", effects: [] }, didRespond: true, responseContent: null, responseMessages: [], mode: "simple" }
+      },
+      shouldRespond: () => ({ shouldRespond: true, skipEvaluation: true, reason: "test" }),
+      deleteMessage: async () => undefined,
+      clearChannel: async () => undefined,
+    }
+    return runtime
+  }
 }
-import { makeMockFileFetch, noteBytes, outcome, slackApi, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
-
-function slackRuntime(handled: Memory[]): IAgentRuntime {
-  const memories = new Map<string, Memory>()
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
-    ensureConnection: async () => undefined,
-    createMemory: async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) },
-    getMemoryById: async (id: UUID) => memories.get(id) ?? null,
-    messageService: {
-      handleMessage: async (_rt: IAgentRuntime, memory: Memory, callback: (reply: Content) => Promise<Memory[]>) => {
-        handled.push(memory)
-        await callback({ text: `ack:${memory.content.text ?? ""}` })
-      },
-    },
-  }
-  return runtime as unknown as IAgentRuntime
-}
 
 function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
   return {
@@ -253,7 +256,7 @@ const openServedAgent = (routes: Parameters<typeof serve>[0]) => effect {
 }
 
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
-  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
+  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\"; spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\"; spec/slack/reviewedSend.md, \"Story: Send what I approved to Slack, once, and tell me what happened\"; spec/slack/activity.md, \"Story: Be told when someone needs me on Slack\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const defaultRedirect = "app.example://slack/oauth/callback"

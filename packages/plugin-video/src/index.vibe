@@ -295,6 +295,41 @@ effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
   })
 }
 
+effect function transcribeResolvedSource(
+  runtime: IAgentRuntime,
+  url: URL | undefined,
+  source: string,
+  allowedLocalRoot?: string,
+) {
+  let text: string
+  if (url !== undefined && supportedVideoPage(url)) {
+    const { metadata, audio } = try inspectVideoPage(url)
+    text = (extractCaption(metadata)) catch () => ""
+    if (text === "") {
+      if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+      text = try transcribeMedia(runtime, try readRemoteVideo(audio.href, "VideoPage"))
+    }
+  } else if (url !== undefined) {
+    text = try transcribeMedia(runtime, try readRemoteVideo(url.href, "DirectVideo"))
+  } else {
+    const local = try readLocalVideo(source, allowedLocalRoot)
+    text = try transcribeMedia(runtime, local.bytes)
+  }
+  if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
+  return text
+}
+
+effect function withVideoFailureCleanup<A, E>(work: A!E!Machine) {
+  const run = try Machine
+  return try onExit(work, (outcome) => effect {
+    if (Exit.isSuccess(outcome)) return
+    const current = try run.get()
+    if (current.phase === "ProcessingVideo") {
+      (run.send({ type: "failVideo" })) catch () => undefined
+    }
+  })
+}
+
 effect function transcribeOnMachine(runtime: IAgentRuntime, source: string, allowedLocalRoot?: string) {
   const url = approvedVideoSource(source)
   const localPath = url === undefined ? parseLocalVideoPath(source) : undefined
@@ -302,31 +337,10 @@ effect function transcribeOnMachine(runtime: IAgentRuntime, source: string, allo
   const sourceRef = url !== undefined ? url.href : localPath!
   const run = try Machine
   try run.send({ type: "beginVideo", sourceRef, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
-  const work = effect {
-    let text: string
-    if (url !== undefined && supportedVideoPage(url)) {
-      const { metadata, audio } = try inspectVideoPage(url)
-      text = (extractCaption(metadata)) catch () => ""
-      if (text === "") {
-        if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
-        text = try transcribeMedia(runtime, try readRemoteVideo(audio.href, "VideoPage"))
-      }
-    } else if (url !== undefined) {
-      text = try transcribeMedia(runtime, try readRemoteVideo(url.href, "DirectVideo"))
-    } else {
-      const local = try readLocalVideo(source, allowedLocalRoot)
-      text = try transcribeMedia(runtime, local.bytes)
-    }
-    if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
+  return try withVideoFailureCleanup(effect {
+    const text = try transcribeResolvedSource(runtime, url, source, allowedLocalRoot)
     try run.send({ type: "publishVideo", sourceRef, job: "BuildTranscript", formatName: "text", artifactRef: artifactCacheKey(sourceRef, "BuildTranscript", "text"), verified: true })
     return text
-  }
-  return try onExit(work, (outcome) => effect {
-    if (Exit.isSuccess(outcome)) return
-    const current = try run.get()
-    if (current.phase === "ProcessingVideo") {
-      (run.send({ type: "failVideo" })) catch () => undefined
-    }
   })
 }
 
@@ -463,7 +477,7 @@ export class VideoService extends Service {
       effect {
         const run = try Machine
         try run.send({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
-        const work = effect {
+        return try withVideoFailureCleanup(effect {
           const produced = try produce()
           if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
           try tryPromise({
@@ -472,13 +486,6 @@ export class VideoService extends Service {
           })
           try run.send({ type: "publishVideo", sourceRef, job, formatName, artifactRef: key, verified: true })
           return produced
-        }
-        return try onExit(work, (outcome) => effect {
-          if (Exit.isSuccess(outcome)) return
-          const current = try run.get()
-          if (current.phase === "ProcessingVideo") {
-            (run.send({ type: "failVideo" })) catch () => undefined
-          }
         })
       },
       signal,
@@ -575,21 +582,7 @@ export class VideoService extends Service {
       "BuildTranscript",
       "text",
       () => effect {
-        let text: string
-        if (url !== undefined && supportedVideoPage(url)) {
-          const { metadata, audio } = try inspectVideoPage(url)
-          text = (extractCaption(metadata)) catch () => ""
-          if (text === "") {
-            if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
-            text = try transcribeMedia(this.runtime, try readRemoteVideo(audio.href, "VideoPage"))
-          }
-        } else if (url !== undefined) {
-          text = try transcribeMedia(this.runtime, try readRemoteVideo(url.href, "DirectVideo"))
-        } else {
-          const local = try readLocalVideo(source, this.#allowedLocalRoot)
-          text = try transcribeMedia(this.runtime, local.bytes)
-        }
-        if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
+        const text = try transcribeResolvedSource(this.runtime, url, source, this.#allowedLocalRoot)
         return new TextEncoder().encode(text)
       },
       signal,

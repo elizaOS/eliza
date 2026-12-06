@@ -1,6 +1,6 @@
 // spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "Story: Guide a conversational form through agent actions, context, evaluation, and service"
 import { assert, describe, it } from "@effect/vitest"
-import { serviceOf, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { serviceOf, type Memory, type State, type UUID } from "@elizaos/core"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   editForm,
@@ -22,38 +22,44 @@ import {
   type FormDefinitionInput,
 } from "../src/index.vibe"
 
-function formRuntime(nowMs: () => number) {
-  const cache = new Map<string, unknown>()
-  const services = new Map<string, unknown>()
-  const runtimeStub = {
-    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
-    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
-    setCache: async <T,>(key: string, value: T) => {
-      cache.set(key, value)
-      return true
-    },
-    getService: (type: string) => services.get(type) ?? null,
-    getServiceLoadPromise: async (type: string) => services.get(type) ?? null,
+module node {
+  import { AgentRuntime, type IAgentRuntime, type UUID } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeFormStubRuntime(
+    entries: Map<string, unknown>,
+    getSvc: (name: string) => unknown,
+  ): IAgentRuntime {
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "FormTest", bio: [] }, logLevel: "fatal" })
+    runtime.getCache = async <T,>(k: string) => entries.get(k) as T | undefined
+    runtime.setCache = async <T,>(k: string, v: T) => { entries.set(k, v); return true }
+    runtime.getService = (<T,>(name: string) => (getSvc(name) ?? null) as T | null)
+    runtime.getServiceLoadPromise = (<T,>(name: string) => Promise.resolve(getSvc(name) as T))
+    return runtime
   }
-  const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
-  const formService = new FormService(runtime, {
-    getCache: (key) => runtime.getCache(key),
-    setCache: (key, value) => runtime.setCache(key, value),
-    now: sync(nowMs),
-  })
-  services.set(FormService.serviceType, formService)
+}
+import { makeFormStubRuntime } from node
+
+function formRuntime(nowMs: () => number) {
+  const entries = new Map<string, unknown>()
+  let activeService: FormService | null = null
+  const runtime = makeFormStubRuntime(entries, (name) => (name === FormService.serviceType ? activeService : null))
+  const formService = new FormService(runtime, { getCache: (k) => runtime.getCache(k), setCache: (k, v) => runtime.setCache(k, v), now: sync(nowMs) })
+  activeService = formService
   return { runtime, formService }
 }
 
-const participantMessage = (entityId: string, text: string): Memory => ({
-  id: "00000000-0000-4000-8000-000000000099" as UUID,
-  entityId: entityId as UUID,
-  roomId: "00000000-0000-4000-8000-0000000000bb" as UUID,
-  agentId: "00000000-0000-4000-8000-000000000001" as UUID,
-  content: { text, source: "client_chat" },
-})
+const emptyState: State = { text: "", values: {}, data: {} }
 
-const emptyState: State = { values: {}, data: {}, text: "" }
+function participantMessage(entityId: string, text: string): Memory {
+  return {
+    content: { text, source: "client_chat" },
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    roomId: "00000000-0000-4000-8000-0000000000bb" as UUID,
+    entityId: entityId as UUID,
+    id: "00000000-0000-4000-8000-000000000099" as UUID,
+  }
+}
 
 describe("Composite controls and dependency graph (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => {
   it.effect("Normalizes nested composite control paths, evaluates acyclic dependencies, and rejects cycles (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => effect {

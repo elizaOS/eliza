@@ -4,90 +4,35 @@ import type { Driver, Options } from "../../gen/github.conformance.ts"
 import type { Event, GitHubEffect, GitHubOperation } from "../../gen/github.ts"
 import { openGitHubOperation } from "../../src/index.vibe"
 import * as From from "../../src/senders.auth.vibe"
+import { createSlotRegistry } from "../driver-slot.ts"
 
-type Operation = Effect.Success<ReturnType<typeof openGitHubOperation>>
-
-interface Slot {
-  readonly operation: Operation
-  out: readonly GitHubEffect[]
-}
-
-const slots = new Map<string, Slot>()
-
-async function slotOf(key: string): Promise<Slot> {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const operation = await Effect.runPromise(openGitHubOperation())
-  const created: Slot = { operation, out: [] }
-  slots.set(key, created)
-  return created
-}
-
-async function applyStep(slot: Slot, work: Effect.Effect<{ readonly out: readonly GitHubEffect[] }, unknown>): Promise<"accepted" | "refused"> {
-  const result = await Effect.runPromise(Effect.option(work))
-  if (result._tag === "None") {
-    slot.out = []
-    return "refused"
-  }
-  slot.out = [...result.value.out]
-  return "accepted"
-}
+const registry = createSlotRegistry<Effect.Success<ReturnType<typeof openGitHubOperation>>, GitHubEffect>(openGitHubOperation)
 
 export const driver: Driver<GitHubOperation> = {
-  reset() {
-    slots.clear()
-  },
+  reset: registry.clear,
   async dispatch(key: string, event: Event, by?: unknown) {
-    const slot = await slotOf(key)
+    const slot = await registry.get(key)
     switch (event.type) {
       case "previewGitHub":
-        if (by !== "GitHubAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.preview(event.proposal, From.adapter))
+        return registry.guarded(slot, by === "GitHubAdapter", () => slot.handle.preview(event.proposal, From.adapter))
       case "decideGitHub":
-        if (by !== "GitHubOwner") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.decide(event.proposal, event.approve, event.activeEpoch, From.owner))
+        return registry.guarded(slot, by === "GitHubOwner", () => slot.handle.decide(event.proposal, event.approve, event.activeEpoch, From.owner))
       case "reserveGitHub":
-        if (by !== "GitHubAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.reserve(event.activeEpoch, From.adapter))
+        return registry.guarded(slot, by === "GitHubAdapter", () => slot.handle.reserve(event.activeEpoch, From.adapter))
       case "dispatchGitHub":
-        if (by !== "GitHubAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.dispatch(event.activeEpoch, From.adapter))
+        return registry.guarded(slot, by === "GitHubAdapter", () => slot.handle.dispatch(event.activeEpoch, From.adapter))
       case "retireGitHub":
-        if (by !== "GitHubAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.retire(event.activeEpoch, From.adapter))
+        return registry.guarded(slot, by === "GitHubAdapter", () => slot.handle.retire(event.activeEpoch, From.adapter))
       case "observeGitHub":
-        if (by !== "GitHubAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.operation.observe(event.proposal, event.observation, From.adapter))
+        return registry.guarded(slot, by === "GitHubAdapter", () => slot.handle.observe(event.proposal, event.observation, From.adapter))
     }
   },
   async observe(key: string): Promise<GitHubOperation> {
-    const slot = await slotOf(key)
-    return await Effect.runPromise(slot.operation.state())
+    return Effect.runPromise((await registry.get(key)).handle.state())
   },
   async observeOutput(key: string): Promise<readonly GitHubEffect[]> {
-    const slot = await slotOf(key)
-    return slot.out
+    return (await registry.get(key)).out
   },
 }
 
-export const options: Options<GitHubOperation> = {
-  keys: ["op-a", "op-b"],
-}
+export const options: Options<GitHubOperation> = { keys: ["op-a", "op-b"] }

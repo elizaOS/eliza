@@ -660,12 +660,21 @@ export function createTrajectoryMiddleware(sink: Array<Record<string, unknown>>)
   }
 }
 
-let registeredActor: Actor = new OcrCoordinateGroundingActor()
+const actorsByScope = new WeakMap<object, Actor>()
 
-export function setActor(actor: Actor): void {
-  registeredActor = actor
+export function setActor(actor: Actor | null, scope?: object): void {
+  if (!scope) return
+  if (actor) {
+    actorsByScope.set(scope, actor)
+  } else {
+    actorsByScope.delete(scope)
+  }
 }
 
-export function getRegisteredActor(): Actor {
-  return registeredActor
+export function getRegisteredActor(scope?: object): Actor {
+  if (scope) {
+    const found = actorsByScope.get(scope)
+    if (found) return found
+  }
+  return new OcrCoordinateGroundingActor()
 }

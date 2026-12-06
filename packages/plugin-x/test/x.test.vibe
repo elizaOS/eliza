@@ -310,16 +310,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
 
         try ensuring(
           effect {
-            const { runtime } = makeRuntime({
-              TWITTER_AUTH_MODE: "env",
-              TWITTER_API_KEY: "k",
-              TWITTER_API_SECRET_KEY: "s",
-              TWITTER_ACCESS_TOKEN: "t",
-              TWITTER_ACCESS_TOKEN_SECRET: "ts",
-              TWITTER_ENABLE_POST: "true",
-              TWITTER_ENABLE_ACTIONS: "true",
-              TWITTER_API_BASE_URL: server.baseUrl,
+            const envSettings = (extra: Record<string, string> = {}) => ({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_ACTIONS: "true", TWITTER_API_BASE_URL: server.baseUrl, ...extra,
             })
+            const { runtime } = makeRuntime(envSettings({ TWITTER_ENABLE_POST: "true" }))
             const service = new XService(runtime, { allowLoopback: true })
             runtime.registerServiceInstance(XService.serviceType, service)
 
@@ -616,14 +612,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         try ensuring(
           effect {
             const { runtime } = makeRuntime({
-              TWITTER_AUTH_MODE: "env",
-              TWITTER_API_KEY: "k",
-              TWITTER_API_SECRET_KEY: "s",
-              TWITTER_ACCESS_TOKEN: "t",
-              TWITTER_ACCESS_TOKEN_SECRET: "ts",
-              TWITTER_ENABLE_POST: "true",
-              TWITTER_ENABLE_ACTIONS: "true",
-              TWITTER_ENABLE_DMS: "true",
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_POST: "true", TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true",
               TWITTER_API_BASE_URL: server.baseUrl,
             })
             const service = new XService(runtime, { allowLoopback: true })
@@ -822,16 +813,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         try ensuring(
           effect {
             const { runtime } = makeRuntime({
-              TWITTER_AUTH_MODE: "env",
-              TWITTER_API_KEY: "k",
-              TWITTER_API_SECRET_KEY: "s",
-              TWITTER_ACCESS_TOKEN: "t",
-              TWITTER_ACCESS_TOKEN_SECRET: "ts",
-              TWITTER_CLIENT_ID: "cid-sec",
-              TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
-              TWITTER_ENABLE_ACTIONS: "true",
-              TWITTER_ENABLE_DMS: "true",
-              TWITTER_API_BASE_URL: server.baseUrl,
+              TWITTER_CLIENT_ID: "cid-sec", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true", TWITTER_API_BASE_URL: server.baseUrl,
             })
 
             let stored: StoredOAuth2Tokens | null = {
@@ -867,39 +852,24 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const service = new XService(runtime, { allowLoopback: true })
             runtime.registerServiceInstance(XService.serviceType, service)
 
-            const forgedCb = try promise(() =>
+            const postCallback = (body: Record<string, unknown>) => tryPromise(() =>
               handleXRoute(
                 runtime,
-                {
-                  method: "POST",
-                  path: "/api/x/oauth/callback",
-                  body: {
-                    code: "forged-code",
-                    state: "forged-state",
-                    flow: { state: "forged-state", codeVerifier: "forged-verifier" },
-                  },
-                },
+                { method: "POST", path: "/api/x/oauth/callback", body },
                 { tokenUrl: `${server.baseUrl}/2/oauth2/token`, meUrl: `${server.baseUrl}/2/users/me` },
               ),
             )
+            const forgedCb = try postCallback({
+              code: "forged-code",
+              state: "forged-state",
+              flow: { state: "forged-state", codeVerifier: "forged-verifier" },
+            })
             const startedOauth = try promise(() =>
               handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/start", body: {} }),
             )
             const realState = String(startedOauth.body.state ?? "")
-            const validCb = try promise(() =>
-              handleXRoute(
-                runtime,
-                { method: "POST", path: "/api/x/oauth/callback", body: { code: "real-code", state: realState } },
-                { tokenUrl: `${server.baseUrl}/2/oauth2/token`, meUrl: `${server.baseUrl}/2/users/me` },
-              ),
-            )
-            const replayCb = try promise(() =>
-              handleXRoute(
-                runtime,
-                { method: "POST", path: "/api/x/oauth/callback", body: { code: "real-code", state: realState } },
-                { tokenUrl: `${server.baseUrl}/2/oauth2/token`, meUrl: `${server.baseUrl}/2/users/me` },
-              ),
-            )
+            const validCb = try postCallback({ code: "real-code", state: realState })
+            const replayCb = try postCallback({ code: "real-code", state: realState })
 
             const prodService = new XService(runtime)
             const ssrfProdErr = try promise(() =>

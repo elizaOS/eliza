@@ -192,8 +192,8 @@ module node {
     })
     server.listen(0, "127.0.0.1")
     await once(server, "listening")
-    const address = server.address()
-    const port = typeof address === "object" && address !== null ? address.port : 0
+    const listeningAddress = server.address()
+    const port = listeningAddress && typeof listeningAddress === "object" ? listeningAddress.port : 0
     const client = new Client({
       intents: [],
       rest: { api: `http://127.0.0.1:${port}/api`, ...(lost === "timeout" ? { timeout: 300 } : {}) },

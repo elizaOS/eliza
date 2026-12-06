@@ -52,6 +52,7 @@ pure def sometimesIMessageCursorAdvances(s: IMessageCursor): bool = s.committedR
 pure def sometimesIMessageWriteRetries(s: IMessageCursor): bool = s.writeAttempts == 4
 pure def sometimesIMessageToleratesMissingMedia(s: IMessageCursor): bool = s.tolerateMissingMedia
 pure val eval_refuse_canObserveIMessageRow = { rowId: 0, nativeResult: IMessageNativeSaved }
+pure val eval_witness_sometimesIMessageCursorAdvances = ("observeIMessageRow", 1, IMessageNativeSaved)
 pure val eval_witness_sometimesIMessageWriteRetries = (("observeIMessageRow", 1, IMessageNativeRetryWrite), ("observeIMessageRow", 1, IMessageNativeRetryWrite), ("observeIMessageRow", 1, IMessageNativeRetryWrite), ("observeIMessageRow", 1, IMessageNativeRetryWrite))
 pure val eval_witness_sometimesIMessageToleratesMissingMedia = (("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia))
 ```

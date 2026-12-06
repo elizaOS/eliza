@@ -1480,14 +1480,7 @@ export class IMessageService extends Service implements IIMessageService {
       try {
         storedReceipt = await this.runtime.getCache<unknown>(receiptKey)
       } catch (cause) {
-        const error = new ElizaError("Blooio durable dispatch receipt could not be read", {
-          code: "IMESSAGE_BLOOIO_RECEIPT_READ_FAILED",
-          cause,
-          context: { receiptDigest },
-          severity: "ephemeral",
-        })
-        this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
-        return runSync(Effect.fail(error))
+        return this.failBlooioWebhook("Blooio durable dispatch receipt could not be read", "IMESSAGE_BLOOIO_RECEIPT_READ_FAILED", receiptDigest, cause)
       }
       const now = Date.now()
       const receiptState = classifyBlooioDispatchReceipt(storedReceipt, now)
@@ -2305,6 +2298,12 @@ export class IMessageService extends Service implements IIMessageService {
     }
   }
 
+  private failBlooioWebhook(message: string, code: string, receiptDigest: string, cause: unknown): never {
+    const error = new ElizaError(message, { code, cause, context: { receiptDigest }, severity: "ephemeral" })
+    this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
+    return runSync(Effect.fail(error))
+  }
+
   private async scheduleBlooioReceiptCleanup(
     receiptKey: string,
     receiptDigest: string,
@@ -2328,14 +2327,7 @@ export class IMessageService extends Service implements IIMessageService {
         dueAt: acceptedAt + BLOOIO_RECEIPT_RETENTION_MS,
       })
     } catch (cause) {
-      const error = new ElizaError("Blooio receipt cleanup task could not be scheduled", {
-        code: "IMESSAGE_BLOOIO_RECEIPT_CLEANUP_SCHEDULE_FAILED",
-        cause,
-        context: { receiptDigest },
-        severity: "ephemeral",
-      })
-      this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
-      return runSync(Effect.fail(error))
+      return this.failBlooioWebhook("Blooio receipt cleanup task could not be scheduled", "IMESSAGE_BLOOIO_RECEIPT_CLEANUP_SCHEDULE_FAILED", receiptDigest, cause)
     }
     const updated = await this.runtime.setCache<BlooioDispatchReceipt>(receiptKey, {
       version: 1,

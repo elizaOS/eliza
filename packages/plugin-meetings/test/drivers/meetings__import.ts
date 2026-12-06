@@ -2,21 +2,7 @@
 import type { Driver } from "../../gen/meetings__import.conformance.ts"
 import type { CloudImportJob, Event } from "../../gen/meetings__import.ts"
 import { CloudImportTracker } from "../../src/zoom-import.vibe"
+import { meetingMachineDriver } from "../meeting-driver.ts"
 
-let tracker = new CloudImportTracker()
-
-export const driver: Driver = {
-  reset() {
-    tracker = new CloudImportTracker()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const res = tracker.stepMachine(key, event)
-    return Promise.resolve(res.accepted ? "accepted" : "refused")
-  },
-  observe(key: string): Promise<CloudImportJob> {
-    return Promise.resolve(tracker.getState(key))
-  },
-}
-
+export const driver: Driver = meetingMachineDriver<CloudImportJob, Event>(() => new CloudImportTracker())
 export const options = { keys: ["a", "b"] }
