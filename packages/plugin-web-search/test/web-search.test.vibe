@@ -18,6 +18,7 @@ import {
   webSearchPlugin,
   webSearchSourceEvidence,
   webSearchSourceUrls,
+  WebSearchSession,
 } from "../src/index.vibe"
 
 module node {
@@ -529,5 +530,62 @@ describe("Authorized browser-first web search", () => {
     })
     expect(fallbackResult.success).toBe(true)
     expect(fallbackResult.data?.provider).toBe("parallel")
+
+    const keylessFoundSession = new WebSearchSession()
+    const keylessNoHitsSession = new WebSearchSession()
+    const keylessFailedSession = new WebSearchSession()
+    const browserFailedSession = new WebSearchSession()
+    try {
+      const keylessFound = await searchBrowserFirstWeb(runtime, "train schedules", {
+        session: keylessFoundSession,
+        fetchImpl: async () => mcpResponse(JSON.stringify({ results: [{ url: "https://fallback.example/a" }, { url: "https://fallback.example/b" }] })),
+      })
+      expect(keylessFound?.provider).toBe("parallel")
+      expect(await keylessFoundSession.state()).toMatchObject({
+        phase: "Found",
+        route: { tag: "Keyless" },
+        hits: 2,
+      })
+
+      const keylessEmpty = await searchBrowserFirstWeb(runtime, "train schedules", {
+        session: keylessNoHitsSession,
+        fetchImpl: async () => mcpResponse(JSON.stringify({ search_id: "empty-1", results: [] })),
+      })
+      expect(keylessEmpty).toBeNull()
+      expect(await keylessNoHitsSession.state()).toMatchObject({
+        phase: "NoHits",
+        route: { tag: "Keyless" },
+        hits: 0,
+      })
+
+      await expect(
+        searchBrowserFirstWeb(runtime, "train schedules", {
+          session: keylessFailedSession,
+          fetchImpl: async () => httpResponse("rate limited", { status: 429 }),
+        }),
+      ).rejects.toBeInstanceOf(KeylessWebSearchUnavailableError)
+      expect(await keylessFailedSession.state()).toMatchObject({
+        phase: "SearchFailed",
+        route: { tag: "Keyless" },
+        hits: 0,
+      })
+
+      profileNow = "owner-profile"
+      snapshotLinks = []
+      await expect(
+        searchBrowserFirstWeb(runtime, "train schedules", { session: browserFailedSession }),
+      ).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+      expect(await browserFailedSession.state()).toMatchObject({
+        phase: "SearchFailed",
+        route: { tag: "Browser", target: "chromium-device", profile: "owner-profile" },
+        tabId: "42",
+        hits: 0,
+      })
+    } finally {
+      await keylessFoundSession.dispose()
+      await keylessNoHitsSession.dispose()
+      await keylessFailedSession.dispose()
+      await browserFailedSession.dispose()
+    }
   })
 })
