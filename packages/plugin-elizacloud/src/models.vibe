@@ -60,7 +60,7 @@ export function readCloudApiKey(runtime: IAgentRuntime): Redacted.Redacted<Secre
   return runtime.getSecret(elizaCloudApiKey.instance, Schemas.SecretElizaCloudKey)
 }
 
-export function readCloudEmbeddingKey(runtime: IAgentRuntime): Redacted.Redacted<SecretElizaCloudKey> | undefined {
+function readCloudEmbeddingKey(runtime: IAgentRuntime): Redacted.Redacted<SecretElizaCloudKey> | undefined {
   return runtime.getSecret(elizaCloudEmbeddingApiKey.instance, Schemas.SecretElizaCloudKey) ?? readCloudApiKey(runtime)
 }
 
