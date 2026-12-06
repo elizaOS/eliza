@@ -1,0 +1,258 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
+import {
+  TalkSessionRefused,
+  forwardBrowserTalkSpeech,
+  isCapturingTalkAudioFrames,
+  observeTalkAudio,
+  observeTalkPlaybackFrames,
+  observeTalkTranscript,
+  resolveTalkRecognizer,
+  speakTalkMode,
+  startTalkAudioFrames,
+  startTalkMode,
+  stopTalkAudioFrames,
+  stopTalkMode,
+  talkListenerEntry,
+  type TTSCompleteEvent,
+  type TTSSpeakingEvent,
+  type TalkModeAudioFrameEvent,
+  type TalkModeErrorEvent,
+  type TalkModePlaybackFrameEvent,
+  type TalkModePlaybackStartEvent,
+  type TalkModePlugin,
+  type TalkModeStateEvent,
+  type TalkModeTranscriptEvent,
+  type TalkSession,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface TalkListenerMap {
+  stateChange: TalkModeStateEvent
+  transcript: TalkModeTranscriptEvent
+  speaking: TTSSpeakingEvent
+  speakComplete: TTSCompleteEvent
+  error: TalkModeErrorEvent
+  playbackStart: TalkModePlaybackStartEvent
+  playbackFrame: TalkModePlaybackFrameEvent
+  audioFrame: TalkModeAudioFrameEvent
+}
+
+type TalkSubscription = {
+  [K in keyof TalkListenerMap]: [eventName: K, listener: (event: TalkListenerMap[K]) => void]
+}[keyof TalkListenerMap]
+
+function createFakeTalkMode() {
+  const calls: string[] = []
+  let capturing = false
+  let transcriptHandler: ((event: TalkModeTranscriptEvent) => void) | undefined
+  let audioHandler: ((event: TalkModeAudioFrameEvent) => void) | undefined
+  let playbackHandler: ((event: TalkModePlaybackFrameEvent) => void) | undefined
+  const removed = { transcript: 0, audio: 0, playback: 0 }
+
+  async function addListener(...args: TalkSubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "transcript") {
+      transcriptHandler = args[1]
+      return { remove: async () => { removed.transcript += 1; transcriptHandler = undefined } }
+    }
+    if (args[0] === "audioFrame") {
+      audioHandler = args[1]
+      return { remove: async () => { removed.audio += 1; audioHandler = undefined } }
+    }
+    if (args[0] === "playbackFrame") {
+      playbackHandler = args[1]
+      return { remove: async () => { removed.playback += 1; playbackHandler = undefined } }
+    }
+    return { remove: async () => {} }
+  }
+
+  const port: TalkModePlugin = {
+    start: async () => {
+      calls.push("start")
+      return { started: true }
+    },
+    stop: async () => {
+      capturing = false
+      calls.push("stop")
+    },
+    isEnabled: async () => ({ enabled: calls.includes("start") && !calls.includes("stop") }),
+    getState: async () => ({ state: "listening", statusText: "Listening" }),
+    updateConfig: async () => {},
+    speak: async ({ text }) => {
+      calls.push(`speak:${text}`)
+      return { completed: true, interrupted: false, usedSystemTts: false }
+    },
+    stopSpeaking: async () => ({}),
+    isSpeaking: async () => ({ speaking: false }),
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    requestPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    startAudioFrames: async (options) => {
+      capturing = true
+      const sampleRate = options?.sampleRate ?? 16000
+      const frameMs = options?.frameMs ?? 20
+      const frameSamples = Math.trunc((sampleRate * frameMs) / 1000)
+      calls.push(`startAudioFrames:${sampleRate}:${frameSamples}`)
+      return { started: true, sampleRate, frameSamples, suspendedStt: true }
+    },
+    stopAudioFrames: async () => {
+      capturing = false
+      calls.push("stopAudioFrames")
+    },
+    isCapturingAudioFrames: async () => ({ capturing }),
+    addListener,
+    removeAllListeners: async () => {},
+  }
+
+  return {
+    port,
+    calls,
+    emitTranscript: (event: TalkModeTranscriptEvent) => { transcriptHandler?.(event) },
+    emitAudio: (event: TalkModeAudioFrameEvent) => { audioHandler?.(event) },
+    emitPlayback: (event: TalkModePlaybackFrameEvent) => { playbackHandler?.(event) },
+    removed: () => ({ ...removed }),
+  }
+}
+
+it.effect('Active talk conversation runs start, audio frames, transcripts, playback frames, and stops cleanly while retiring old sessions (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls, emitTranscript, emitAudio, emitPlayback, removed } = createFakeTalkMode()
+  let session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const transcripts: TalkModeTranscriptEvent[] = []
+  const audioFrames: TalkModeAudioFrameEvent[] = []
+  const playbackFrames: TalkModePlaybackFrameEvent[] = []
+
+  const started = try startTalkMode(session, { config: { mode: "hands-free" } }, port)
+  const audioStart = try startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port)
+  const capturingDuring = try isCapturingTalkAudioFrames(port)
+  const spoken = try speakTalkMode(session, { text: "Hello there" }, port)
+
+  try scoped(effect {
+    try observeTalkTranscript(() => session, (event) => { transcripts.push(event) }, port)
+    try observeTalkAudio(() => session, (event) => { audioFrames.push(event) }, port)
+    try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
+
+    emitTranscript({ transcript: "what time is it", isFinal: true })
+    emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
+
+    session = { ...session, conversationId: "talk-2" }
+
+    emitTranscript({ transcript: "stale session", isFinal: true })
+    emitAudio({ pcm16: "CCCC", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 1040, frameIndex: 1 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "DDDD", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1060, frameIndex: 1 })
+  })
+
+  try stopTalkAudioFrames(port)
+  const capturingAfter = try isCapturingTalkAudioFrames(port)
+  const retired = try stopTalkMode(session, port)
+
+  try equal({
+    started: started.started,
+    audioStart,
+    capturingDuring: capturingDuring.capturing,
+    capturingAfter: capturingAfter.capturing,
+    spokenCompleted: spoken.completed,
+    transcriptCount: transcripts.length,
+    audioCount: audioFrames.length,
+    playbackCount: playbackFrames.length,
+    retiredActive: retired.active,
+    calls,
+    removed: removed(),
+  }, {
+    started: true,
+    audioStart: { started: true, sampleRate: 16000, frameSamples: 320, suspendedStt: true },
+    capturingDuring: true,
+    capturingAfter: false,
+    spokenCompleted: true,
+    transcriptCount: 1,
+    audioCount: 1,
+    playbackCount: 1,
+    retiredActive: false,
+    calls: ["start", "startAudioFrames:16000:320", "speak:Hello there", "stopAudioFrames", "stop"],
+    removed: { transcript: 1, audio: 1, playback: 1 },
+  })
+})
+
+it.effect('Call occupancy suspends capture and playback and shared-types browser speech respects conversation leases (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port } = createFakeTalkMode()
+  const onCallSession: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: true,
+  }
+  const closedSession: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: false,
+    captureLease: false,
+    outputFocus: false,
+    onCall: false,
+  }
+  const activeSession: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+
+  const speakOnCall = speakTalkMode(onCallSession, { text: "blocked during call" }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const audioOnCall = startTalkAudioFrames(onCallSession, undefined, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const lowSampleRate = startTalkAudioFrames(activeSession, { sampleRate: 4000, frameMs: 20 }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const highFrameMs = startTalkAudioFrames(activeSession, { sampleRate: 16000, frameMs: 250 }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const lateSpeakClosed = speakTalkMode(closedSession, { text: "late reply" }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+
+  const forwarded: TalkModeTranscriptEvent[] = []
+  const entry = talkListenerEntry("transcript", () => activeSession, "talk-1", "TalkTranscript", (event: TalkModeTranscriptEvent) => {
+    forwarded.push(event)
+  })
+  const speechEvent: SpeechRecognitionResultEvent = {
+    resultIndex: 1,
+    results: {
+      length: 2,
+      0: { isFinal: true, 0: { transcript: "old utterance", confidence: 0.9 } },
+      1: { isFinal: true, 0: { transcript: "check calendar", confidence: 0.92 } },
+    },
+  }
+
+  const deliveredActive = forwardBrowserTalkSpeech(() => activeSession, "talk-1", speechEvent, entry.callback)
+  const deliveredOnCall = forwardBrowserTalkSpeech(() => onCallSession, "talk-1", speechEvent, entry.callback)
+  const missingRecognizer = resolveTalkRecognizer({})
+
+  try equal({
+    speakOnCall,
+    audioOnCall,
+    lowSampleRate,
+    highFrameMs,
+    lateSpeakClosed,
+    entryEvent: entry.eventName,
+    deliveredActive,
+    deliveredOnCall,
+    forwardedTranscripts: forwarded.map((item) => item.transcript),
+    missingRecognizer,
+  }, {
+    speakOnCall: "TalkPlaybackFrame",
+    audioOnCall: "TalkAudioFrame",
+    lowSampleRate: "TalkAudioFrame",
+    highFrameMs: "TalkAudioFrame",
+    lateSpeakClosed: "TalkPlaybackFrame",
+    entryEvent: "transcript",
+    deliveredActive: 1,
+    deliveredOnCall: 0,
+    forwardedTranscripts: ["check calendar"],
+    missingRecognizer: undefined,
+  })
+})

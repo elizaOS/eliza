@@ -6,14 +6,6 @@ import type { ProviderResult } from "../types/components.vibe"
 import { whenAborted } from "../utils/retry.vibe"
 import { TurnAbortedError } from "./turn-aborted-error.vibe"
 
-module node {
-  /** @throws {never} */
-  export function nextMicrotask(run: () => void): void {
-    queueMicrotask(run)
-  }
-}
-import { nextMicrotask } from node
-
 export type ProviderExecutionOutcome = "success" | "error" | "aborted"
 
 export interface ProviderExecutionRecord extends ProviderResult {
@@ -110,7 +102,7 @@ export effect function runProviderExecution<T>(
   signal: AbortSignal,
 ): T!Foreign {
   const invoke = effect {
-    try callback<void>((resume) => nextMicrotask(() => resume(Effect.void)))
+    try Effect.yieldNow
     if (signal.aborted) throw abortedProviderExecution(signal.reason)
     return try foreign(() => run())
   }

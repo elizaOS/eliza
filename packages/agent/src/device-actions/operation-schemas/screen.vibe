@@ -13,8 +13,15 @@ const ControlLabel = Schema.String.check(Schema.makeFilter(oneLine)).pipe(Schema
 ))
 const FilledValue = Schema.String.check(Schema.isMaxLength(screenValueUnits), Schema.makeFilter(typedLines))
 
-const ScreenPress = Schema.Struct({ type: Schema.Literal("screen_press"), label: ControlLabel })
-const ScreenFill = Schema.Struct({ type: Schema.Literal("screen_fill"), label: ControlLabel, value: FilledValue })
+schema ScreenPress {
+  readonly type: "screen_press"
+  readonly label: ControlLabel
+}
+schema ScreenFill {
+  readonly type: "screen_fill"
+  readonly label: ControlLabel
+  readonly value: FilledValue
+}
 
 export const screenOperations = {
   screen_press: withoutResult(ScreenPress, "ScreenPress"),

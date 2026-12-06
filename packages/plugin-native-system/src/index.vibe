@@ -1,3 +1,126 @@
-// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
-export { createSystemLauncherBridge, deviceSetupClient, deviceSetupPlugin, System, systemClient, systemPlugin } from "@elizaos/os-bridges"
-export type { AndroidRoleName, AndroidRoleStatus, SystemStatus, AndroidRoleRequestResult, RoleAnswer, RoleRequestReport, SystemVolumeStream, SystemVolumeStatus, DeviceSettingsStatus, ControlReading, SwitchState, VolumeChange, BrightnessChange, FlashlightStatus, InterruptionFilter, SystemFacts, SystemSwitch, SystemSwitchStates, SystemSettingsPage, SystemSettingsPageResult, SettingsHandoff, NotificationShadeOutcome, ShadeHandoff, LauncherProfile, LauncherApp, InstalledApp, LauncherRefusalCode, LauncherAppsChange, DefaultAppRole, DefaultAppStatus, SystemBuildInfo, SystemLaunchInfo, SystemLocaleInfo, LaunchTarget, SystemPlugin, AppInfoRefusal, AppInfoHandoff, ClockRequest, ClockStatus, ClockReply, ClockHandoff, NativeCrashSource, RendererFailureKind, CrashExitReason, NativeCrashEntry, CrashLogRead, SystemHostPlugin, DeviceSetupReadiness, DeviceSetupTarget, DeviceSetupOutcome, DeviceSetup, DeviceSetupHandoff, SystemClient, LauncherBridge, SystemLauncherPlugin, LauncherStatus, LauncherError, BuiltinView, LauncherSnapshot, Launcher } from "@elizaos/os-bridges"
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+export { createSystemLauncherBridge, DATA_RESET_UNCONFIRMED, deviceSetupClient, deviceSetupPlugin, resetPlugin, reviewDataReset, reviewReset, System, systemClient, systemPlugin } from "@elizaos/os-bridges"
+export type { AndroidRoleName, AndroidRoleStatus, SystemStatus, AndroidRoleRequestResult, RoleAnswer, RoleRequestReport, SystemVolumeStream, SystemVolumeStatus, DeviceSettingsStatus, ControlReading, SwitchState, VolumeChange, BrightnessChange, FlashlightStatus, InterruptionFilter, SystemFacts, SystemSwitch, SystemSwitchStates, SystemSettingsPage, SystemSettingsPageResult, SettingsHandoff, NotificationShadeOutcome, ShadeHandoff, LauncherProfile, LauncherApp, InstalledApp, LauncherRefusalCode, LauncherAppsChange, DefaultAppRole, DefaultAppStatus, SystemBuildInfo, SystemLaunchInfo, SystemLocaleInfo, LaunchTarget, SystemPlugin, AppInfoRefusal, AppInfoHandoff, ClockRequest, ClockStatus, ClockReply, ClockHandoff, NativeCrashSource, RendererFailureKind, CrashExitReason, NativeCrashEntry, CrashLogRead, SystemHostPlugin, DeviceSetupReadiness, DeviceSetupTarget, DeviceSetupOutcome, DeviceSetup, DeviceSetupHandoff, SystemClient, LauncherBridge, SystemLauncherPlugin, LauncherStatus, LauncherError, BuiltinView, LauncherSnapshot, Launcher, DataResetPlugin, DataResetReviewResult } from "@elizaos/os-bridges"
+export type { SystemAuthority, SystemOperation } from "../gen/nativeSystem.effect.vibe"
+
+import { resetPlugin, reviewReset, System } from "@elizaos/os-bridges"
+import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, SystemSettingsPage } from "@elizaos/os-bridges"
+import { isSystemHandoff, mayUseSystemSurface, type SystemAuthority, type SystemOperation } from "../gen/nativeSystem.effect.vibe"
+
+export error SystemSurfaceRefused { operation: SystemOperation; authority: SystemAuthority }
+
+export interface NativeLocaleResult {
+  readonly locale: string
+  readonly hour24: boolean
+  readonly source: "native" | "web-fallback"
+  readonly nativeAvailable: boolean
+}
+
+effect function requireSystemSurface(authority: SystemAuthority, operation: SystemOperation): void!SystemSurfaceRefused {
+  if (!mayUseSystemSurface(authority, operation)) {
+    throw new SystemSurfaceRefused({ operation, authority })
+  }
+}
+
+effect function webLocaleFallback(options: { readonly fallbackLocale?: string; readonly fallbackHour24?: boolean }): NativeLocaleResult!! {
+  const detected = Effect.try(() => {
+    const resolved = Intl.DateTimeFormat().resolvedOptions()
+    return {
+      locale: resolved.locale || "en-US",
+      hour24: resolved.hourCycle === "h23" || resolved.hourCycle === "h24",
+    }
+  }) catch () => ({ locale: "en-US", hour24: false })
+  return {
+    locale: options.fallbackLocale ?? detected.locale,
+    hour24: options.fallbackHour24 ?? detected.hour24,
+    source: "web-fallback",
+    nativeAvailable: false,
+  }
+}
+
+export effect function readNativeLocale(
+  device: SystemClient = System,
+  options: { readonly registered?: boolean; readonly fallbackLocale?: string; readonly fallbackHour24?: boolean } = {},
+): NativeLocaleResult!! {
+  if (options.registered === false) {
+    return try webLocaleFallback(options)
+  }
+  const native = tryPromise(() => device.getLocaleInfo()) catch () => undefined
+  if (native === undefined) {
+    return try webLocaleFallback(options)
+  }
+  return {
+    locale: native.locale,
+    hour24: native.hour24,
+    source: "native",
+    nativeAvailable: true,
+  }
+}
+
+export effect function checkNativeSystemRole(
+  role: AndroidRoleName,
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "CheckSystemRole")
+  const status = try tryPromise(() => device.getStatus())
+  const entry = status.roles.find((candidate) => candidate.role === role)
+  return { status, role: entry, handoff: isSystemHandoff("CheckSystemRole") }
+}
+
+export effect function requestNativeSystemRole(
+  role: AndroidRoleName,
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "RequestSystemRole")
+  const report = try tryPromise(() => device.requestRole({ role }))
+  return { report, handoff: isSystemHandoff("RequestSystemRole") }
+}
+
+export effect function launchNativeApp(
+  target: LaunchTarget,
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "LaunchNativeApp")
+  try tryPromise(() => device.launchApp(target))
+  return { target, handoff: isSystemHandoff("LaunchNativeApp") }
+}
+
+export effect function readNativeDeviceFacts(
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "ReadDeviceFacts")
+  const facts = try tryPromise(() => device.getSystemFacts())
+  return { facts, handoff: isSystemHandoff("ReadDeviceFacts") }
+}
+
+export effect function openNativeSystemSettings(
+  page: SystemSettingsPage,
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "OpenSystemSettings")
+  const result = try tryPromise(() => device.openSettingsPage({ page }))
+  return { result, handoff: isSystemHandoff("OpenSystemSettings") }
+}
+
+export effect function showNativeNotificationShade(
+  authority: SystemAuthority,
+  device: SystemClient = System,
+) {
+  try requireSystemSurface(authority, "ShowNotificationShade")
+  const result = try tryPromise(() => device.openNotificationShade())
+  return { result, handoff: isSystemHandoff("ShowNotificationShade") }
+}
+
+export effect function requestNativeDataReset(
+  authority: SystemAuthority,
+  resetDevice: DataResetPlugin = resetPlugin(),
+) {
+  try requireSystemSurface(authority, "ResetApplicationData")
+  const review = try reviewReset(resetDevice)
+  return { review, handoff: isSystemHandoff("ResetApplicationData") }
+}

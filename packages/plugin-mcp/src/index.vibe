@@ -1,217 +1,73 @@
-// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
-import type { Action, ActionParameter, ActionParameterSchema, ActionResult } from "@elizaos/core"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { Ajv } from "ajv"
-import { anyValueNestsArray, connectionAllowed, Machine, machine, type McpServer, projectShape, type ShapeFacet } from "../gen/mcp.effect.vibe"
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import type { Action, ActionResult } from "@elizaos/core"
+import type { McpServer } from "../gen/mcp.effect.vibe"
+import { callMcpTool, createMcpInvocationSession, listMcpTools, type McpInvocationSession } from "./client.vibe"
+import {
+  createMcpConnectionPolicy,
+  DEFAULT_ALLOWED_STDIO_COMMANDS,
+  filterMcpEnv,
+  isAllowedStdioCommand,
+  McpConnectionPolicy,
+  McpRefused,
+  McpUnavailable,
+  normalizeMcpCommand,
+  validateMcpHttpUrl,
+  validateStdioArgs,
+  type McpConnection,
+  type McpConnectionPolicyOptions,
+  type McpHttpServerConfig,
+  type McpServerConfig,
+  type McpStdioServerConfig,
+} from "./policy.vibe"
+import { isSchemaNode, mcpToolParameters, projectMcpSchema, type SchemaNode } from "./schema.vibe"
+import {
+  createMcpPlugin,
+  mcpPlugin,
+  mcpProvider,
+  McpService,
+  mcpServiceKey,
+  parseMcpServersSetting,
+  type McpDiscoveredTool,
+  type McpServerConnectionStatus,
+  type McpServerSnapshot,
+  type McpServiceOptions,
+} from "./service.vibe"
 
-export error McpUnavailable { serverId: string; operation: string }
-export error McpRefused { serverId: string; reason: string }
-
-export type McpConnection =
-  | { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch }
-  | { readonly kind: "stdio"; readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
-
-export service McpConnectionPolicy {
-  admit(server: McpServer): (McpConnection | undefined)!McpRefused
+export {
+  callMcpTool,
+  createMcpConnectionPolicy,
+  createMcpInvocationSession,
+  createMcpPlugin,
+  DEFAULT_ALLOWED_STDIO_COMMANDS,
+  filterMcpEnv,
+  isAllowedStdioCommand,
+  listMcpTools,
+  McpConnectionPolicy,
+  mcpPlugin,
+  mcpProvider,
+  McpRefused,
+  McpService,
+  mcpServiceKey,
+  mcpToolParameters,
+  McpUnavailable,
+  normalizeMcpCommand,
+  parseMcpServersSetting,
+  projectMcpSchema,
+  validateMcpHttpUrl,
+  validateStdioArgs,
 }
-
-effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => A!E!R) {
-  const policy = try McpConnectionPolicy
-  const connection = try policy.admit(server)
-  if (connection === undefined || !connectionAllowed(server, true) ||
-    ((server.transport === "HttpTransport") !== (connection.kind === "http"))) {
-    throw new McpRefused({ serverId: server.serverId, reason: "connection not authorized" })
-  }
-  const session = try Effect.try({
-    try: () => ({
-      client: new Client({ name: "eliza", version: "4.0.0" }),
-      transport: connection.kind === "http"
-        ? new StreamableHTTPClientTransport(connection.url, { fetch: connection.fetch })
-        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "pipe" }),
-    }),
-    catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
-  })
-  return try ensuring(effect {
-    try tryPromise({
-      try: () => session.client.connect(session.transport),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
-    })
-    return try run(session.client)
-  }, effect {
-    tryPromise({ try: () => session.client.close(), catch: () => undefined }) catch () => undefined
-  })
-}
-
-export effect function listMcpTools(server: McpServer) {
-  return try withClient(server, effect (client) =>
-    try tryPromise({ try: () => client.listTools(), catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }) }))
-}
-
-export effect function callMcpTool(server: McpServer, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
-  return try withClient(server, effect (client) => {
-    const listed = try tryPromise({
-      try: () => client.listTools(),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
-    })
-    const matches = listed.tools.filter((tool) => tool.name === toolName)
-    const tool = matches[0]
-    if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
-    const validate = try Effect.try({
-      try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false }).compile(tool.inputSchema),
-      catch: () => new McpRefused({ serverId: server.serverId, reason: "unsupported tool input schema" }),
-    })
-    provide machine() {
-      const invocation = try Machine
-      for (const candidate of argumentsToTry) {
-        const valid = try Effect.try({
-          try: () => validate(candidate),
-          catch: () => new McpRefused({ serverId: server.serverId, reason: "argument validation failed" }),
-        })
-        const result = try invocation.send({ type: "observeArguments", valid })
-        if (result.phase === "InvocationRefused") break
-        if (result.phase !== "ReadyToInvoke") continue
-        try invocation.send({ type: "authorizeInvocation" })
-        return try tryPromise({
-          try: () => client.callTool({ name: toolName, arguments: { ...candidate } }),
-          catch: () => new McpUnavailable({ serverId: server.serverId, operation: "invoke tool" }),
-        })
-      }
-      throw new McpRefused({ serverId: server.serverId, reason: "invalid tool arguments" })
-    }
-  })
-}
-
-type SchemaNode = Readonly<Record<string, unknown>>
-
-const VALUE_TYPES = ["string", "number", "integer", "boolean", "object", "array"] as const
-const WIRE_KEYWORDS = new Set(["type", "nullable", "properties", "required", "additionalProperties", "items", "description", "title"])
-
-function isSchemaNode(value: unknown): value is SchemaNode {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function unionBranches(node: SchemaNode): readonly SchemaNode[] | undefined {
-  if (node.type !== undefined) return undefined
-  const branches = node.anyOf ?? node.oneOf
-  return Array.isArray(branches) && branches.length > 0 && branches.every(isSchemaNode) ? branches : undefined
-}
-
-function directTypeNames(node: SchemaNode): string[] | undefined {
-  if (typeof node.type === "string") return [node.type]
-  if (Array.isArray(node.type) && node.type.length > 0 && node.type.every((name): name is string => typeof name === "string")) return node.type
-  return undefined
-}
-
-function isTypedSchema(node: SchemaNode): boolean {
-  const direct = directTypeNames(node)
-  if (direct !== undefined) return direct.every((name) => name === "null" || VALUE_TYPES.some((type) => type === name))
-  const union = unionBranches(node)
-  return union !== undefined && union.every(isTypedSchema)
-}
-
-function anyValue(depth: number): ActionParameterSchema {
-  return {
-    anyOf: [
-      { type: "string" },
-      { type: "number" },
-      { type: "boolean" },
-      { type: "null" },
-      { type: "object", additionalProperties: true },
-      ...(anyValueNestsArray(depth) ? [{ type: "array", items: anyValue(depth + 1) }] : []),
-    ],
-  }
-}
-
-function declaredFacets(node: SchemaNode): ShapeFacet[] {
-  return [
-    ...(isSchemaNode(node.properties) ? ["NestedProperties" as const] : []),
-    ...(Array.isArray(node.required) ? ["RequiredNames" as const] : []),
-    ...(node.additionalProperties !== undefined || node.patternProperties !== undefined ? ["OtherNames" as const] : []),
-    ...(isSchemaNode(node.items) && node.prefixItems === undefined ? ["ArrayItems" as const] : []),
-  ]
-}
-
-function parameterShape(node: unknown, depth: number, inUnion = false): ActionParameterSchema {
-  if (!isSchemaNode(node)) return anyValue(depth)
-  const typed = isTypedSchema(node)
-  const shape = projectShape(declaredFacets(node), typed, depth)
-  if (shape.anyValue) return anyValue(depth)
-  const description = (depth > 0 || inUnion) && typeof node.description === "string" ? { description: node.description } : {}
-  const union = unionBranches(node)
-  if (union !== undefined) {
-    const branches: ActionParameterSchema[] = []
-    const pushBranch = (entry: ActionParameterSchema) => {
-      if (entry.type === "null" && entry.description === undefined && branches.some((existing) => existing.type === "null" && existing.description === undefined)) return
-      branches.push(entry)
-    }
-    for (const branch of union) {
-      const projected = parameterShape(branch, depth, true)
-      if (projected.anyOf !== undefined && projected.description === undefined) projected.anyOf.forEach(pushBranch)
-      else pushBranch(projected)
-    }
-    return branches.length === 1 ? { ...branches[0], ...description } : { anyOf: branches, ...description }
-  }
-  const names = directTypeNames(node) ?? []
-  const has = (facet: ShapeFacet) => shape.facets.includes(facet)
-  const branches: ActionParameterSchema[] = VALUE_TYPES.filter((type) => names.includes(type)).map((type) => {
-    if (type === "object") {
-      const properties = has("NestedProperties") && isSchemaNode(node.properties) ? node.properties : {}
-      const required = has("RequiredNames") && Array.isArray(node.required) ? node.required : []
-      return {
-        type,
-        properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1)])),
-        required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
-        additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
-          ? true
-          : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1) : false,
-      }
-    }
-    if (type === "array") return { type, items: has("ArrayItems") ? parameterShape(node.items, depth + 1) : anyValue(depth + 1) }
-    return { type }
-  })
-  if (names.includes("null") || node.nullable === true) branches.push({ type: "null" })
-  return branches.length === 1 ? { ...branches[0], ...description } : { anyOf: branches, ...description }
-}
-
-function omitsConstraints(node: unknown, depth: number): boolean {
-  if (node === false) return true
-  if (!isSchemaNode(node)) return false
-  const shape = projectShape(declaredFacets(node), isTypedSchema(node), depth)
-  if (shape.anyValue) return Object.keys(node).some((keyword) => keyword !== "description" && keyword !== "title")
-  return Object.entries(node).some(([keyword, value]) =>
-    !WIRE_KEYWORDS.has(keyword) ||
-    (keyword === "required" && Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) ||
-    (keyword === "properties" && isSchemaNode(value) && Object.values(value).some((child) => omitsConstraints(child, depth + 1))) ||
-    (keyword === "items" && omitsConstraints(value, depth + 1)) ||
-    (keyword === "additionalProperties" && isSchemaNode(value) && omitsConstraints(value, depth + 1)))
-}
-
-function parameterDescription(node: unknown): string {
-  const stated = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
-  if (!omitsConstraints(node, 0)) return stated
-  const original = serialized(node)
-  return original === undefined ? stated : `${stated} JSON schema: ${original}`.trim()
-}
-
-function serialized(node: unknown): string | undefined {
-  try {
-    return JSON.stringify(node)
-  } catch {
-    return undefined
-  }
-}
-
-export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
-  const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
-  const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
-  return Object.entries(properties).map(([name, node]) => ({
-    name,
-    description: parameterDescription(node),
-    required: required.includes(name),
-    schema: parameterShape(node, 0),
-  }))
+export type {
+  McpConnection,
+  McpConnectionPolicyOptions,
+  McpDiscoveredTool,
+  McpHttpServerConfig,
+  McpInvocationSession,
+  McpServerConfig,
+  McpServerConnectionStatus,
+  McpServerSnapshot,
+  McpServiceOptions,
+  McpStdioServerConfig,
+  SchemaNode,
 }
 
 function actionName(serverId: string, toolName: string, taken: Set<string>): string {
@@ -255,3 +111,5 @@ export effect function mcpToolActions(server: McpServer) {
     }),
   }))
 }
+
+export default mcpPlugin

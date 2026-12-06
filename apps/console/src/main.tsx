@@ -1,3 +1,4 @@
+// spec/console/index.md, "Story: See each saved change reach my running agent"
 import { Layer, ManagedRuntime } from "effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { StrictMode } from "react";
