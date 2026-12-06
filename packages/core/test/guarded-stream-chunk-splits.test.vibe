@@ -242,7 +242,7 @@ const credentialBoundarySamples: {
   },
 ]
 
-it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer/Authorization tails, and lowercase spaced IBANs across chunk boundaries", effect () => {
+it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer/Authorization tails, and lowercase spaced IBANs across chunk boundaries (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
   for (const sample of credentialBoundarySamples) {
     const text = `Here it is:\n${sample.text}\nthanks`
     const whole = try scan([text])
@@ -313,7 +313,7 @@ it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer
   }
 })
 
-it.effect("GuardedStreamScanner bounds repeated opener walk-backs in O(window) per push without leaking trailing secrets", effect () => {
+it.effect("GuardedStreamScanner bounds repeated opener walk-backs in O(window) per push without leaking trailing secrets (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
   const secretBearer = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
   const secretEscaped = "inner_perf_secret_987654"
   const secretSingle = "single_perf_secret_987654"
