@@ -85,17 +85,22 @@ pure def sometimesResumedWithoutTheDismissedSlot(s: Goal): bool = s.status == Go
 > towards that same goal, and never folded into another goal whose title
 > only contains its words.
 
-### A new goal is refused only when an active goal has the same title
+### A new goal is refused only when its title is blank or an active goal has the same title
 
-Titles are compared without case and without the spaces around them. A
-title that is part of a longer one names another goal: "Run a marathon"
-is saved beside "Run a half marathon". A paused, archived or satisfied
-goal never stops a new goal with its title.
+Titles are compared without case and without the spaces around them, so
+a title of only spaces is blank and saves nothing. A title that is part
+of a longer one names another goal: "Run a marathon" is saved beside
+"Run a half marathon". A paused, archived or satisfied goal never stops a
+new goal with its title.
 
 ```quint
 pure def duplicatesGoal(status: GoalStatus, title: str, requested: str): bool = status == GoalActive and title == requested
+pure def createGoalAdmitted(requested: str, takenByAnActiveGoal: bool): bool = requested != "" and not(takenByAnActiveGoal)
 pure def lawOnlyAnActiveGoalIsADuplicate(status: GoalStatus, title: str): bool = duplicatesGoal(status, title, title) iff status == GoalActive
 pure def lawADifferentTitleIsNeverADuplicate(status: GoalStatus, title: str, requested: str): bool = title != requested implies not(duplicatesGoal(status, title, requested))
+pure def lawABlankTitleNeverCreatesAGoal(takenByAnActiveGoal: bool): bool = not(createGoalAdmitted("", takenByAnActiveGoal))
+pure def lawATitleAnActiveGoalHasNeverCreatesAGoal(requested: str): bool = not(createGoalAdmitted(requested, true))
+pure def lawANonblankTitleNoActiveGoalHasCreatesAGoal(requested: str): bool = requested != "" implies createGoalAdmitted(requested, false)
 ```
 
 ### A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has

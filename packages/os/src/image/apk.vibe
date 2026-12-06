@@ -604,6 +604,37 @@ export effect function listAndroidArtifactEntries(artifact: string, options: Art
   return (try archiveOf(artifact, options)).entries.map(({ entry }) => entry)
 }
 
+export effect function apkSigningContentSha256(artifact: string) {
+  const archive = try archiveOf(artifact, {})
+  const names = new Map(archive.entries.map((entry) => [entry.entry.toUpperCase(), entry]))
+  const signatureEntries = new Set<string>()
+  for (const name of names.keys()) {
+    const block = /^(META-INF\/[^/]+)\.(?:RSA|DSA|EC)$/.exec(name)
+    if (block?.[1] === undefined) continue
+    const sf = names.get(`${block[1]}.SF`)
+    if (sf === undefined || sf.size > MAX_ANDROID_EXTRACTED_ENTRY_BYTES) continue
+    const header = expandArchiveEntry(archive.bytes, sf)
+    if (header.kind !== "bytes" || !/^Signature-Version: 1\.0\r?\n/i.test(new TextDecoder().decode(header.bytes.subarray(0, 32)))) continue
+    signatureEntries.add(name)
+    signatureEntries.add(`${block[1]}.SF`)
+    signatureEntries.add("META-INF/MANIFEST.MF")
+  }
+  let size = 0
+  const contents: [string, string][] = []
+  for (const entry of archive.entries) {
+    if ((entry.entry.endsWith("/") && entry.size === 0) || signatureEntries.has(entry.entry.toUpperCase())) continue
+    size += entry.size
+    if (entry.size > MAX_ANDROID_EXTRACTED_ENTRY_BYTES || size > MAX_ANDROID_EXTRACTED_TOTAL_BYTES) {
+      throw new ArchiveInvalid({ artifact, entry: entry.entry, message: "APK content exceeds the signing audit limit" })
+    }
+    const file = expandArchiveEntry(archive.bytes, entry)
+    if (file.kind === "invalid") throw new ArchiveInvalid({ artifact, entry: entry.entry, message: file.message })
+    contents.push([entry.entry, sha256Hex(file.bytes)])
+  }
+  contents.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  return sha256Hex(new TextEncoder().encode(JSON.stringify(contents)))
+}
+
 export effect function readAndroidArtifactEntryBuffers(artifact: string, entries: readonly string[], options: ArtifactReadOptions = {}) {
   const label = options.label ?? "artifact policy"
   const maxEntryBytes = options.maxEntryBytes ?? MAX_ANDROID_EXTRACTED_ENTRY_BYTES
