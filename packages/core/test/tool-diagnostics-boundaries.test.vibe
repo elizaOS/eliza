@@ -1,0 +1,250 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "A secret never appears in a log line"
+import { Effect, Result } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+import {
+  composeToolDiagnosticRedactor,
+  projectCompleteToolArgsForModel,
+  projectCompleteToolValueForModel,
+  projectModelCallDiagnosticValueOrThrow,
+  projectProtectedModelCallValueOrThrow,
+  projectToolDiagnosticArgs,
+  projectToolDiagnosticValue,
+  TOOL_DIAGNOSTIC_MASK,
+} from "../src/security/tool-diagnostics.vibe"
+
+function runCompleteValue(value: unknown, redact: ReturnType<typeof composeToolDiagnosticRedactor>): unknown {
+  return Effect.runSync(projectCompleteToolValueForModel(value, redact))
+}
+
+function runCompleteArgs(
+  args: Record<string, unknown> | undefined,
+  redact: ReturnType<typeof composeToolDiagnosticRedactor>,
+): Record<string, unknown> | undefined {
+  return Effect.runSync(projectCompleteToolArgsForModel(args, redact))
+}
+
+describe('tool-diagnostics binary redaction, prototype safety, Error cause/name scrubbing, and O(V+E) complete DAG projection (spec/core/security.md, "A secret never appears in a log line")', () => {
+  const redact = composeToolDiagnosticRedactor({
+    redactSecrets: (text) => text.replaceAll("rt_known_secret_value", "[REDACTED:RT_SECRET]"),
+  })
+
+  it("redacts binary buffers/views instead of leaking raw byte maps and scrubs URLSearchParams, RegExp, Map, and Set values", () => {
+    const rawSecret = "Authorization: Bearer sk-live-secret-token-1234567890abcdef"
+    const uint8 = new TextEncoder().encode(rawSecret)
+    const buf = BufferUtils.fromString(rawSecret, "utf8")
+    const ab = uint8.slice().buffer
+    const sab = new SharedArrayBuffer(uint8.byteLength)
+    new Uint8Array(sab).set(uint8)
+
+    for (const project of [
+      (v: unknown) => projectToolDiagnosticValue(v, redact),
+      (v: unknown) => runCompleteValue(v, redact),
+    ]) {
+      assert.strictEqual(project(uint8), `[BUFFER REDACTED ${uint8.byteLength} bytes]`)
+      assert.strictEqual(project(buf), `[BUFFER REDACTED ${buf.byteLength} bytes]`)
+      assert.strictEqual(project(ab), `[BUFFER REDACTED ${ab.byteLength} bytes]`)
+      assert.strictEqual(project(sab), `[BUFFER REDACTED ${sab.byteLength} bytes]`)
+
+      const params = new URLSearchParams([
+        ["api_key", "short12"],
+        ["note", "rt_known_secret_value"],
+        ["page", "2"],
+      ])
+      assert.deepStrictEqual(project(params), {
+        type: "URLSearchParams",
+        entries: [
+          ["api_key", TOOL_DIAGNOSTIC_MASK],
+          ["note", "[REDACTED:RT_SECRET]"],
+          ["page", "2"],
+        ],
+      })
+
+      const regex = /password=rt_known_secret_value/gi
+      const pRegex = project(regex)
+      assert.isString(pRegex)
+      assert.isFalse(String(pRegex).includes("rt_known_secret_value"), `RegExp leaked secret: ${String(pRegex)}`)
+
+      const map = new Map<unknown, unknown>([
+        ["clientSecret", "short12"],
+        ["message", "rt_known_secret_value"],
+      ])
+      assert.deepStrictEqual(project(map), {
+        type: "Map",
+        entries: [
+          ["clientSecret", TOOL_DIAGNOSTIC_MASK],
+          ["message", "[REDACTED:RT_SECRET]"],
+        ],
+      })
+
+      const set = new Set<unknown>(["rt_known_secret_value", 42])
+      assert.deepStrictEqual(project(set), {
+        type: "Set",
+        values: ["[REDACTED:RT_SECRET]", 42],
+      })
+    }
+  })
+
+  it("defines __proto__ as an own property without mutating projected object prototypes across data and schemas", () => {
+    const protoInner = { polluted: true, apiKey: "short12" }
+    const payload = Object.fromEntries([
+      ["__proto__", protoInner],
+      ["token", "short12"],
+      ["safe", "ok"],
+    ]) as Record<string, unknown>
+
+    const diag = projectToolDiagnosticArgs(payload, redact) as Record<string, unknown>
+    const complete = runCompleteArgs(payload, redact) as Record<string, unknown>
+
+    for (const out of [diag, complete]) {
+      assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+      assert.isUndefined(out.polluted)
+      assert.strictEqual(out.token, TOOL_DIAGNOSTIC_MASK)
+      assert.strictEqual(out.safe, "ok")
+      const protoDesc = Object.getOwnPropertyDescriptor(out, "__proto__")
+      assert.isDefined(protoDesc)
+      assert.deepStrictEqual(protoDesc?.value, {
+        polluted: true,
+        apiKey: TOOL_DIAGNOSTIC_MASK,
+      })
+    }
+
+    const schemaInner = Object.fromEntries([
+      ["type", "object"],
+      ["__proto__", { pollutedSchema: true }],
+      ["description", "rt_known_secret_value"],
+    ])
+    const schemaPayload = { responseSchema: schemaInner }
+    const projectedCall = projectProtectedModelCallValueOrThrow(schemaPayload, redact)
+    const projectedSchema = projectedCall.responseSchema as Record<string, unknown>
+    assert.strictEqual(Object.getPrototypeOf(projectedSchema), Object.prototype)
+    assert.isUndefined(projectedSchema.pollutedSchema)
+    assert.strictEqual(projectedSchema.description, "[REDACTED:RT_SECRET]")
+  })
+
+  it("scrubs Error.name, Error.cause, and sensitive own properties on Error instances", () => {
+    const inner = new Error("inner secret rt_known_secret_value")
+    const outer = new Error("request failed", { cause: inner })
+    outer.name = "ProviderError(rt_known_secret_value)"
+    Object.assign(outer, {
+      apiKey: "short12",
+      detail: "header rt_known_secret_value",
+      statusCode: 401,
+    })
+
+    const projected = runCompleteValue(outer, redact) as Error & Record<string, unknown>
+    assert.instanceOf(projected, Error)
+    assert.strictEqual(projected.name, "ProviderError([REDACTED:RT_SECRET])")
+    assert.instanceOf(projected.cause, Error)
+    assert.strictEqual((projected.cause as Error).message, "inner secret [REDACTED:RT_SECRET]")
+    assert.strictEqual(projected.apiKey, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(projected.detail, "header [REDACTED:RT_SECRET]")
+    assert.strictEqual(projected.statusCode, 401)
+  })
+
+  it("projects shared acyclic DAGs in bounded time across complete and diagnostic modes while rejecting true cycles and excessive depth with ElizaError", () => {
+    let dag: Record<string, unknown> = {
+      apiKey: "short12",
+      note: "rt_known_secret_value",
+      ok: 7,
+    }
+    for (let level = 0; level < 22; level += 1) {
+      dag = { left: dag, right: dag }
+    }
+
+    const t0 = Date.now()
+    const projected = runCompleteValue(dag, redact) as Record<string, unknown>
+    const elapsedMs = Date.now() - t0
+    assert.isBelow(elapsedMs, 1000, `22-level shared DAG took ${elapsedMs}ms (expected O(V+E))`)
+
+    let cursor: Record<string, unknown> = projected
+    for (let level = 0; level < 22; level += 1) {
+      assert.strictEqual(cursor.left, cursor.right)
+      cursor = cursor.left as Record<string, unknown>
+    }
+    assert.strictEqual(cursor.apiKey, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(cursor.note, "[REDACTED:RT_SECRET]")
+    assert.strictEqual(cursor.ok, 7)
+
+    let diagDag: Record<string, unknown> = {
+      apiKey: "short12",
+      note: "rt_known_secret_value",
+      ok: 9,
+    }
+    for (let level = 0; level < 9; level += 1) {
+      const nextNode: Record<string, unknown> = {}
+      for (let branch = 0; branch < 8; branch += 1) {
+        nextNode[`k${branch}`] = diagDag
+      }
+      diagDag = nextNode
+    }
+
+    const diagT0 = Date.now()
+    const diagProjected = projectToolDiagnosticValue(diagDag, redact) as Record<string, unknown>
+    const diagElapsedMs = Date.now() - diagT0
+    assert.isBelow(diagElapsedMs, 1000, `9-level 8-way diagnostic DAG took ${diagElapsedMs}ms (expected O(depth*(V+E)))`)
+
+    let diagCursor: unknown = diagProjected
+    for (let level = 0; level < 7; level += 1) {
+      const rec = diagCursor as Record<string, unknown>
+      assert.strictEqual(rec.k0, rec.k7)
+      diagCursor = rec.k0
+    }
+    assert.strictEqual((diagCursor as Record<string, unknown>).k0, TOOL_DIAGNOSTIC_MASK)
+
+    const cycA: Record<string, unknown> = {}
+    const cycB: Record<string, unknown> = { a: cycA, note: "rt_known_secret_value" }
+    cycA.b = cycB
+    const mixedDiag = projectToolDiagnosticValue({ p1: cycA, p2: { inner: cycB } }, redact) as {
+      p1: { b: { a: unknown; note: string } }
+      p2: { inner: { a: { b: unknown }; note: string } }
+    }
+    assert.strictEqual(mixedDiag.p1.b.a, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(mixedDiag.p1.b.note, "[REDACTED:RT_SECRET]")
+    assert.strictEqual(mixedDiag.p2.inner.a.b, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(mixedDiag.p2.inner.note, "[REDACTED:RT_SECRET]")
+
+    const cyclic: Record<string, unknown> = { ok: 1 }
+    cyclic.self = cyclic
+    const cycRes = Effect.runSync(Effect.result(projectCompleteToolValueForModel(cyclic, redact)))
+    assert.isTrue(Result.isFailure(cycRes))
+    if (Result.isFailure(cycRes)) {
+      assert.isTrue(cycRes.failure instanceof ElizaError && cycRes.failure.code === "MODEL_TOOL_DATA_CYCLE")
+    }
+
+    let deepChain: Record<string, unknown> = { leaf: "ok" }
+    for (let i = 0; i < 1000; i += 1) {
+      deepChain = { next: deepChain }
+    }
+    const deepRes = Effect.runSync(Effect.result(projectCompleteToolValueForModel(deepChain, redact)))
+    assert.isTrue(Result.isFailure(deepRes))
+    if (Result.isFailure(deepRes)) {
+      assert.isTrue(deepRes.failure instanceof ElizaError && deepRes.failure.code === "MODEL_TOOL_DATA_CYCLE")
+    }
+
+    let tail500: Record<string, unknown> = { leaf: "ok" }
+    for (let i = 0; i < 500; i += 1) {
+      tail500 = { next: tail500 }
+    }
+    let prefix100: Record<string, unknown> = tail500
+    for (let i = 0; i < 100; i += 1) {
+      prefix100 = { next: prefix100 }
+    }
+    const shortcut600 = { fast: tail500, deep: prefix100 }
+    const shortcutRes = Effect.runSync(Effect.result(projectCompleteToolValueForModel(shortcut600, redact)))
+    assert.isTrue(Result.isFailure(shortcutRes))
+    if (Result.isFailure(shortcutRes)) {
+      assert.isTrue(shortcutRes.failure instanceof ElizaError && shortcutRes.failure.code === "MODEL_TOOL_DATA_CYCLE")
+    }
+
+    const unchanged = { a: 1, nested: { b: "clean", list: [1, 2, 3] } }
+    assert.strictEqual(projectToolDiagnosticArgs(unchanged, redact), unchanged)
+    assert.strictEqual(runCompleteArgs(unchanged, redact), unchanged)
+    const call = {
+      messages: [{ role: "user", content: "hello" }],
+      responseSchema: { type: "object", properties: { apiKey: { type: "string" } } },
+    }
+    assert.deepStrictEqual(projectModelCallDiagnosticValueOrThrow(call, redact), call)
+  })
+})
