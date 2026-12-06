@@ -981,6 +981,14 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     rename: ["Garden journal", true, "Daily journal", false],
     remove: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", afterRename.versionId, false, true, true],
   }))
+  const bill = (try saved(rig, manual("Never miss a bill", greeting.steps))).receipt
+  const partialBillRemove = { action: "remove", workflowName: "bill" }
+  const billRemoveQuestion = try act(partialBillRemove, requestingRoom.id, "Remove my bill workflow")
+  const billRemoved = try act(partialBillRemove, requestingRoom.id, "Never miss a bill")
+  const afterBillRemove = try rig.client.detail(bill.workflowId)
+  try check(() => assert.deepStrictEqual(
+    [code(billRemoveQuestion), billRemoveQuestion.data?.matches, billRemoved.success, afterBillRemove.removed],
+    ["WORKFLOW_CONFIRM_TARGET", [{ id: bill.workflowId, name: "Never miss a bill", active: false }], true, true]))
   const answers: ActionResult[] = []
   const previousWrites = activationWrites.length
   for (const outcome of activationCases) {
