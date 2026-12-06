@@ -1706,6 +1706,10 @@
         "7817739e4d12",
         "3ec17d52dbb4"
       ],
+      "Story: Ask the agent to do something and hear what happened / A failed lookup tells the model to look in the other places the turn offers before it answers": [
+        "7e3fc1325273",
+        "28972bae466b"
+      ],
       "Story: Ask the agent to do something and hear what happened / A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them": [
         "f98aa39398d1",
         "f85efe5392d2",
@@ -2143,7 +2147,7 @@
         "ff976709e07c"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card": [
-        "7ea59f3cd6bc",
+        "8d937c84cf40",
         "0f703479f629"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal's identity is its request message and its operation, so a repeat returns the same request": [
@@ -2440,14 +2444,14 @@
         "0a221ec8a187"
       ],
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
-        "7654933b9e2d",
-        "88d52e8c6163",
+        "7b01e5d1fe3b",
+        "9258792a7cae",
         "da28d73983e9"
       ],
       "Story: Propose only operations the device can check / Only a read whose result answers the owner's request completes that request": [
         "31997858d434",
         "323484104247",
-        "2e06998e4370"
+        "67b506f9a58f"
       ],
       "## Story: Learn exactly what the device did": [
         "becbbe76c01b"
@@ -2475,7 +2479,7 @@
       "Story: Learn exactly what the device did / Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied": [
         "8b61f1b47627",
         "99982084b1c4",
-        "fa2b15d6f115"
+        "5f59a07582d6"
       ]
     },
     "spec/agent/deviceActions/replyDraft.md": {
@@ -6384,7 +6388,7 @@
         "31f25bbe3a6b"
       ],
       "Story: Propose on my phone only the Calendar request I made / The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words": [
-        "803d951f54ef",
+        "a81bc7025955",
         "4ab2744886e2"
       ],
       "Story: Propose on my phone only the Calendar request I made / An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone": [
