@@ -81731,9 +81731,9 @@
     },
     {
       "path": "packages/core/src/catalog/generated.json",
-      "bytes": 125628,
-      "lines": 4435,
-      "sha256": "7c2c97b8236449d186c7ec59c1e7cc69a8246dbbb79a407103f0460938e03725",
+      "bytes": 127974,
+      "lines": 4516,
+      "sha256": "348688bd6f0c39b571cdcc88c6c36385b18311e5321f7842430e021cc68823b2",
       "category": "source"
     },
     {
@@ -81773,9 +81773,9 @@
     },
     {
       "path": "packages/core/src/catalog/short-id-plugin-map.json",
-      "bytes": 864,
-      "lines": 23,
-      "sha256": "85bcd47b0d6362b13ff571b79dc2834d4425efd87cc495a97bf3e1b54e102e6e",
+      "bytes": 1149,
+      "lines": 28,
+      "sha256": "c8a109917b07fa8bff4e68bba03190ed313c95f548bdd1a7b9f5b137faf1d349",
       "category": "source"
     },
     {
@@ -222121,9 +222121,9 @@
             },
             {
               "path": "packages/core/src/catalog/generated.json",
-              "sha256": "7c2c97b8236449d186c7ec59c1e7cc69a8246dbbb79a407103f0460938e03725",
-              "bytes": 125628,
-              "lines": 4435
+              "sha256": "348688bd6f0c39b571cdcc88c6c36385b18311e5321f7842430e021cc68823b2",
+              "bytes": 127974,
+              "lines": 4516
             },
             {
               "path": "packages/core/src/catalog/provider-plugin-map.json",
@@ -222133,9 +222133,9 @@
             },
             {
               "path": "packages/core/src/catalog/short-id-plugin-map.json",
-              "sha256": "85bcd47b0d6362b13ff571b79dc2834d4425efd87cc495a97bf3e1b54e102e6e",
-              "bytes": 864,
-              "lines": 23
+              "sha256": "c8a109917b07fa8bff4e68bba03190ed313c95f548bdd1a7b9f5b137faf1d349",
+              "bytes": 1149,
+              "lines": 28
             }
           ],
           "observedGeneratedRecords": 57,

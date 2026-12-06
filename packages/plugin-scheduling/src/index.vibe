@@ -1,11 +1,35 @@
-// spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"
-import { classifyAnchor, classifyManualRun, nextAnchor, type AnchorState } from "../gen/scheduling.effect.vibe"
+// spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import {
+  computeNextCronRunAtMs,
+  Service,
+  type IAgentRuntime,
+  type IDatabaseAdapter,
+  type Plugin,
+} from "@elizaos/core"
+import {
+  apply,
+  classifyAnchor,
+  classifyManualRun,
+  initial,
+  nextAnchor,
+  nextIntervalFireAt,
+  Schemas,
+  triggerDue,
+  type AnchorState,
+  type ClaimDecision,
+  type Event,
+  type RegistryKind,
+  type SchedulerSpine,
+  type TriggerInput,
+} from "../gen/scheduling.effect.vibe"
 import type { ScheduledTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
 
 export error AnchorStoreUnavailable { reason: string }
+export error SchedulerSpineRefused { reason: string }
 
 export service ScheduleAnchors {
   read(taskId: string): (AnchorState | undefined)!AnchorStoreUnavailable
+  write(taskId: string, anchor: AnchorState): void!AnchorStoreUnavailable
   compareAndSwap(taskId: string, seenTaskRevision: number, current: AnchorState, replacement: AnchorState): boolean!AnchorStoreUnavailable
 }
 
@@ -26,5 +50,330 @@ export effect function claimScheduledTask(request: AnchorClaim) {
   const decision = classifyAnchor(request.task, request.taskId, anchor, request.taskRevision, request.anchorRevision, request.manual, now)
   if (decision !== "ClaimAnchor") return decision
   const applied = try anchors.compareAndSwap(request.taskId, request.taskRevision, anchor, nextAnchor(anchor, decision))
-  return applied ? decision : "ClaimRaced" as const
+  return applied ? decision : ("ClaimRaced" as const)
 }
+
+function sameAnchor(left: AnchorState, right: AnchorState): boolean {
+  return (
+    left.anchorTask === right.anchorTask
+    && left.anchorRevision === right.anchorRevision
+    && left.anchorOccurrence === right.anchorOccurrence
+    && left.eligible === right.eligible
+    && left.consumed === right.consumed
+  )
+}
+
+export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
+  const table = new Map<string, AnchorState>(Object.entries(seed))
+  return {
+    effect read(taskId: string) {
+      return table.get(taskId)
+    },
+    effect write(taskId: string, anchor: AnchorState) {
+      table.set(taskId, anchor)
+    },
+    effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      const existing = table.get(taskId)
+      if (!existing || !sameAnchor(existing, current)) return false
+      table.set(taskId, replacement)
+      return true
+    },
+  }
+}
+
+export function makeMemoryScheduleAnchorsLayer(seed: Readonly<Record<string, AnchorState>> = {}) {
+  return Layer.succeed(ScheduleAnchors, makeMemoryScheduleAnchors(seed))
+}
+
+const decodeAnchor = Schema.decodeUnknownOption(Schemas.AnchorState)
+
+export type ScheduleAnchorCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches" | "compareAndSetCache">
+
+export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
+  return {
+    effect read(taskId: string) {
+      const key = `${keyPrefix}${taskId}`
+      const map = try tryPromise({
+        try: () => adapter.getCaches<unknown>([key]),
+        catch: () => new AnchorStoreUnavailable({ reason: "Failed to read anchor from database cache" }),
+      })
+      const raw = map.get(key)
+      if (raw === undefined) return undefined
+      const decoded = decodeAnchor(raw)
+      if (Option.isNone(decoded)) throw new AnchorStoreUnavailable({ reason: "Stored anchor is malformed" })
+      return decoded.value
+    },
+    effect write(taskId: string, anchor: AnchorState) {
+      const key = `${keyPrefix}${taskId}`
+      try tryPromise({
+        try: () => adapter.setCaches([{ key, value: anchor }]),
+        catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
+      })
+    },
+    effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      const key = `${keyPrefix}${taskId}`
+      return try tryPromise({
+        try: () => adapter.compareAndSetCache(key, current, replacement),
+        catch: () => new AnchorStoreUnavailable({ reason: "Failed to compare-and-swap anchor in database cache" }),
+      })
+    },
+  }
+}
+
+export function makeDatabaseScheduleAnchorsLayer(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:") {
+  return Layer.succeed(ScheduleAnchors, makeDatabaseScheduleAnchors(adapter, keyPrefix))
+}
+
+export type ScheduleTriggerSpec =
+  | { readonly kind: "cron"; readonly expression: string; readonly timeZone?: string; readonly scheduledAt?: number }
+  | { readonly kind: "interval"; readonly intervalMs: number; readonly lastFiredAt?: number }
+  | { readonly kind: "once"; readonly atMs: number; readonly lastFiredAt?: number }
+  | { readonly kind: "event"; readonly eventName: string; readonly matched: boolean }
+  | { readonly kind: "after_task"; readonly dependsOnTaskId: string; readonly dependencyCompleted: boolean }
+  | { readonly kind: "relative_to_anchor"; readonly anchorName: string; readonly anchorTimeMs: number; readonly offsetMs: number }
+  | { readonly kind: "during_window"; readonly windowStartMs: number; readonly windowEndMs: number }
+
+export interface TriggerEvaluation {
+  readonly due: boolean
+  readonly nextFireAtMs: number | null
+}
+
+function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput {
+  const base: TriggerInput = {
+    kind: "OnceTrigger",
+    now: nowMs,
+    scheduledAt: 0,
+    lastFiredAt: 0,
+    intervalMs: 0,
+    windowStart: 0,
+    windowEnd: 0,
+    eventMatched: false,
+    dependencyCompleted: false,
+    anchorTime: 0,
+    offsetMs: 0,
+  }
+  switch (spec.kind) {
+    case "cron": {
+      const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, spec.timeZone ?? "UTC") ?? 0
+      return { ...base, kind: "CronTrigger", scheduledAt }
+    }
+    case "interval":
+      return { ...base, kind: "IntervalTrigger", intervalMs: spec.intervalMs, lastFiredAt: spec.lastFiredAt ?? 0 }
+    case "once":
+      return { ...base, kind: "OnceTrigger", scheduledAt: spec.atMs, lastFiredAt: spec.lastFiredAt ?? 0 }
+    case "event":
+      return { ...base, kind: "EventTrigger", eventMatched: spec.matched }
+    case "after_task":
+      return { ...base, kind: "AfterTaskTrigger", dependencyCompleted: spec.dependencyCompleted }
+    case "relative_to_anchor":
+      return { ...base, kind: "RelativeToAnchorTrigger", anchorTime: spec.anchorTimeMs, offsetMs: spec.offsetMs }
+    case "during_window":
+      return { ...base, kind: "DuringWindowTrigger", windowStart: spec.windowStartMs, windowEnd: spec.windowEndMs }
+  }
+}
+
+export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
+  const input = toTriggerInput(spec, nowMs)
+  const due = triggerDue(input)
+  if (spec.kind === "cron") {
+    const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
+    return { due, nextFireAtMs: next ?? null }
+  }
+  if (spec.kind === "interval") {
+    const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
+    return { due, nextFireAtMs: next > 0 ? next : null }
+  }
+  if (spec.kind === "once") {
+    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+  }
+  if (spec.kind === "relative_to_anchor") {
+    const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
+    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+  }
+  if (spec.kind === "during_window") {
+    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+  }
+  return { due, nextFireAtMs: null }
+}
+
+export interface ScheduleGate {
+  readonly id: string
+  evaluate(context: { readonly taskId: string; readonly nowMs: number }): boolean | Promise<boolean>
+}
+
+export interface CompletionCheck {
+  readonly id: string
+  isCompleted(context: { readonly taskId: string; readonly nowMs: number }): boolean | Promise<boolean>
+}
+
+export interface EscalationLadder {
+  readonly id: string
+  readonly delaysMs: readonly number[]
+  readonly maxSteps: number
+}
+
+export interface AnchorProvider {
+  readonly id: string
+  resolveAnchorTimeMs(taskId: string, nowMs: number): number | null | Promise<number | null>
+}
+
+export interface ConsolidationPolicy {
+  readonly id: string
+  consolidate(taskIds: readonly string[]): readonly string[]
+}
+
+export interface TickHook {
+  readonly id: string
+  onTick(context: { readonly epoch: number; readonly nowMs: number }): void | Promise<void>
+}
+
+export interface TickSummary {
+  readonly epoch: number
+  readonly hooksExecuted: number
+}
+
+export class SchedulingService extends Service {
+  static override serviceType = "scheduling"
+  capabilityDescription = "Storage-agnostic scheduling spine with trigger evaluation, CAS anchors, registries, and exclusive tick-hook runner"
+
+  private spine: SchedulerSpine = initial
+  private readonly anchors: ScheduleAnchors.Shape
+  private readonly gates = new Map<string, ScheduleGate>()
+  private readonly completionChecks = new Map<string, CompletionCheck>()
+  private readonly escalationLadders = new Map<string, EscalationLadder>()
+  private readonly anchorProviders = new Map<string, AnchorProvider>()
+  private readonly consolidationPolicies = new Map<string, ConsolidationPolicy>()
+  private readonly tickHooks = new Map<string, TickHook>()
+
+  constructor(runtime?: IAgentRuntime, anchors?: ScheduleAnchors.Shape) {
+    super(runtime)
+    const adapter = runtime?.adapter
+    this.anchors = anchors ?? (adapter ? makeDatabaseScheduleAnchors(adapter) : makeMemoryScheduleAnchors({ dossier: initial.anchor }))
+  }
+
+  static override start(runtime: IAgentRuntime): Promise<SchedulingService> {
+    return Promise.resolve(new SchedulingService(runtime))
+  }
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  getSpineState(): SchedulerSpine {
+    return this.spine
+  }
+
+  getAnchors(): ScheduleAnchors.Shape {
+    return this.anchors
+  }
+
+  effect step(event: Event): SchedulerSpine!SchedulerSpineRefused {
+    const next = apply(this.spine, event) catch effect () => {
+      throw new SchedulerSpineRefused({ reason: `Scheduler spine refused ${event.type}` })
+    }
+    this.spine = next
+    return this.spine
+  }
+
+  private stepSync(event: Event): boolean {
+    const outcome = runSync(exit(this.step(event)))
+    return Exit.isSuccess(outcome)
+  }
+
+  registerGate(gate: ScheduleGate): boolean {
+    if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
+    this.gates.set(gate.id, gate)
+    return true
+  }
+
+  registerCompletionCheck(check: CompletionCheck): boolean {
+    if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
+    this.completionChecks.set(check.id, check)
+    return true
+  }
+
+  registerEscalationLadder(ladder: EscalationLadder): boolean {
+    if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
+    this.escalationLadders.set(ladder.id, ladder)
+    return true
+  }
+
+  registerAnchorProvider(provider: AnchorProvider): boolean {
+    if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
+    this.anchorProviders.set(provider.id, provider)
+    return true
+  }
+
+  registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
+    this.consolidationPolicies.set(policy.id, policy)
+    return true
+  }
+
+  registerTickHook(hook: TickHook): boolean {
+    if (!this.stepSync({ type: "registerTickHook" })) return false
+    this.tickHooks.set(hook.id, hook)
+    return true
+  }
+
+  async evaluateGates(taskId: string, nowMs: number): Promise<boolean> {
+    for (const gate of this.gates.values()) {
+      if (!(await gate.evaluate({ taskId, nowMs }))) return false
+    }
+    return true
+  }
+
+  async isTaskAlreadyCompleted(taskId: string, nowMs: number): Promise<boolean> {
+    for (const check of this.completionChecks.values()) {
+      if (await check.isCompleted({ taskId, nowMs })) return true
+    }
+    return false
+  }
+
+  resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
+    const ladder = this.escalationLadders.get(ladderId)
+    if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
+    const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
+    return ladder.delaysMs[index]
+  }
+
+  async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
+    const provider = this.anchorProviders.get(providerId)
+    if (!provider) return null
+    return provider.resolveAnchorTimeMs(taskId, nowMs)
+  }
+
+  consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
+    const policy = this.consolidationPolicies.get(policyId)
+    return policy ? policy.consolidate(taskIds) : [...taskIds]
+  }
+
+  async claim(request: AnchorClaim): Promise<ClaimDecision> {
+    return runPromise(Effect.provideService(claimScheduledTask(request), ScheduleAnchors, this.anchors))
+  }
+
+  async runTick(nowMs = Date.now()): Promise<TickSummary | null> {
+    if (!this.stepSync({ type: "beginTick" })) return null
+    const epoch = this.spine.tickEpoch
+    let hooksExecuted = 0
+    try {
+      for (const hook of this.tickHooks.values()) {
+        await hook.onTick({ epoch, nowMs })
+        hooksExecuted += 1
+      }
+      return { epoch, hooksExecuted }
+    } finally {
+      this.stepSync({ type: "endTick" })
+    }
+  }
+}
+
+export const schedulingPlugin: Plugin = {
+  name: "@elizaos/plugin-scheduling",
+  description: "Scheduling spine with trigger evaluation, CAS anchor admission, registries, and exclusive tick-hook runner",
+  services: [SchedulingService],
+}
+
+export default schedulingPlugin
+
+export type { AnchorState, ClaimDecision, RegistryKind, SchedulerSpine, TriggerInput }

@@ -9,6 +9,7 @@ import { worldMetadataValueEquals } from "./database/world-metadata-cas.vibe"
 import { failingAs, type Foreign, foreign, foreignSync, promised, thrown, thrownValue } from "./edge.vibe"
 import { createUniqueUuid } from "./entities.vibe"
 import { ElizaError } from "./errors.vibe"
+import { serviceContractKey, serviceOf } from "./kinds/service.vibe"
 import { logger } from "./logger.vibe"
 import type {
   IDatabaseAdapter,
@@ -24,7 +25,7 @@ import {
   MESSAGE_SOURCE_CODING_AGENT,
   MESSAGE_SOURCE_SUB_AGENT,
 } from "./types/message-source.vibe"
-import type { Metadata, UUID } from "./types/primitives.vibe"
+import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { ServiceType } from "./types/service.vibe"
 import { formatError } from "./utils/errors.vibe"
@@ -452,13 +453,18 @@ effect function getConfirmedLinkedEntityIds(
   }
 }
 
+const principalServiceKey = serviceContractKey(
+  ServiceType.PRINCIPAL,
+  (found): found is PrincipalService =>
+    typeof found === "object" && found !== null,
+)
+
 effect function resolveIdentityOwnerBinding(
   runtime: IAgentRuntime,
   entityId: UUID,
   ownerIds: readonly UUID[],
 ): (boolean | null)!! {
-  if (typeof runtime.getService !== "function") return null
-  const service = runtime.getService<PrincipalService>(ServiceType.PRINCIPAL)
+  const service = serviceOf(runtime, principalServiceKey)
   if (!service) return null
   return try Effect.catchCause(verifyOwnerBinding(runtime, service, entityId, ownerIds), (cause) => sync(() => {
     runtime.reportError("Roles.evaluateOwnerBinding", thrownValue(Cause.squash(cause)), { entityId })
@@ -706,9 +712,7 @@ effect function resolveExplicitGrantedRole(
     return { role: directRole, source: "manual" }
   }
 
-  const principalService = typeof runtime.getService === "function"
-    ? runtime.getService<PrincipalService>(ServiceType.PRINCIPAL)
-    : null
+  const principalService = serviceOf(runtime, principalServiceKey)
   if (principalService) return null
 
   const linkedIds = try getConfirmedLinkedEntityIds(runtime, entityId)
@@ -1298,8 +1302,8 @@ effect function setEntityRoleCas(
     const result = try foreign(() =>
       adapter.compareAndSwapWorldMetadata({
         worldId: world.id,
-        expectedMetadata: expectedSnapshot as unknown as Metadata,
-        replacementMetadata: replacement as unknown as Metadata,
+        expectedMetadata: { ...expectedSnapshot },
+        replacementMetadata: { ...replacement },
         audit: {
           actorEntityId: message.entityId,
           targetEntityId: targetUuid,

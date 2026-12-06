@@ -1,4 +1,4 @@
-// spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"
+// spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"; spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
 export { curatedModels, isCatalogId, modelNamed, type Catalog, type CatalogId, type CatalogModel, type EmbeddingSpace, type ModelSource, type PublishedFile } from "./catalog.vibe"
 export { EmbeddingRefused, embedText, embeddingsOwnedBy, type EmbeddingChoice } from "./embeddings.vibe"
 export {
@@ -12,3 +12,9 @@ export {
 export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider } from "./plugin.vibe"
 export { endOfTurnPath, localInferenceRoutes } from "./routes.vibe"
 export { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"
+export {
+  TranscriptPrivacyRefused, defaultTranscriptRedactor, openTranscriptPrivacy,
+  type AudioRedaction, type CaptureConsent, type DisclosedTranscript, type OriginalTranscript, type RedactedTranscriptVariant,
+  type RedactedVariant, type Requester, type ShareMode, type TextRedaction, type TranscriptGrant, type TranscriptPrivacy,
+  type TranscriptPrivacyApi, type TranscriptRedactionPorts,
+} from "./transcript-privacy.vibe"

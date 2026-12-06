@@ -1,0 +1,425 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"
+import {
+  DEFAULT_CONNECTOR_ACCOUNT_ID,
+  ElizaError,
+  normalizeConnectorAccountId,
+  selectDefaultConnectorAccountId,
+  type IAgentRuntime,
+} from "@elizaos/core"
+import type { Client as DiscordJsClient } from "discord.js"
+import { discordApiToken, Schemas, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+import { accountDisabledByTokenPolicy } from "../gen/discord__coordination.effect.vibe"
+import { fingerprintDiscordToken } from "./login.egress.vibe"
+import { readEnvValue, sha256Hex } from "./native.vibe"
+import {
+  asRecord,
+  DISCORD_DEFAULTS,
+  parseBoolSetting,
+  parseIntSetting,
+  parseStringListSetting,
+  type DiscordAccountConfig,
+  type DiscordDmPolicy,
+  type DiscordGroupPolicy,
+  type DiscordMultiAccountConfig,
+  type DiscordSettings,
+  type DiscordStalenessBehavior,
+  type DiscordTokenResolution,
+  type ResolvedDiscordAccount,
+} from "./types.vibe"
+
+export const DEFAULT_ACCOUNT_ID = DEFAULT_CONNECTOR_ACCOUNT_ID
+export const DISCORD_ACCOUNT_POLICY_CACHE_KEY = "discord/connector-account-policy/v1"
+
+export interface DiscordDisabledAccountPolicy {
+  readonly tokenFingerprint: string
+  readonly disabledAt: number
+}
+
+export type DiscordAccountPolicy = Record<string, DiscordDisabledAccountPolicy>
+
+export interface DiscordAccountClientState {
+  readonly accountId: string
+  readonly account: ResolvedDiscordAccount
+  client: DiscordJsClient | null
+  settings: DiscordSettings
+  allowedChannelIds?: string[]
+  listenChannelIds?: string[]
+  readonly dynamicChannelIds: Set<string>
+  clientReadyPromise: Promise<void> | null
+  loginFailed: boolean
+  connected: boolean
+  epoch: number
+}
+
+export function normalizeAccountId(accountId?: string | null): string {
+  return normalizeConnectorAccountId(accountId)
+}
+
+export function normalizeDiscordToken(raw?: string | null): string | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim().replace(/^Bot\s+/i, "").trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function resolveDiscordDmPolicy(raw?: unknown): DiscordDmPolicy {
+  if (typeof raw !== "string") return DISCORD_DEFAULTS.DM_POLICY
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "open") return "open"
+  if (normalized === "disabled") return "disabled"
+  if (normalized === "allowlist") return "allowlist"
+  if (normalized === "pairing") return "pairing"
+  return DISCORD_DEFAULTS.DM_POLICY
+}
+
+export function resolveDiscordGroupPolicy(raw?: unknown): DiscordGroupPolicy {
+  if (typeof raw !== "string") return DISCORD_DEFAULTS.GROUP_POLICY
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "open") return "open"
+  if (normalized === "disabled") return "disabled"
+  if (normalized === "allowlist") return "allowlist"
+  return DISCORD_DEFAULTS.GROUP_POLICY
+}
+
+export function resolveDiscordStalenessBehavior(raw?: unknown): DiscordStalenessBehavior {
+  if (typeof raw !== "string") return "tag"
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "skip") return "skip"
+  if (normalized === "ignore") return "ignore"
+  return "tag"
+}
+
+export function getMultiAccountConfig(runtime: IAgentRuntime): DiscordMultiAccountConfig {
+  const settings = asRecord(runtime.character?.settings)
+  const discordBlock = asRecord(settings?.discord)
+  const channels = asRecord(settings?.channels)
+  const channelDiscord = asRecord(channels?.discord)
+  const merged = { ...(channelDiscord ?? {}), ...(discordBlock ?? {}) }
+  return merged as DiscordMultiAccountConfig
+}
+
+function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, string>> {
+  const raw = runtime.getSetting("DISCORD_BOT_TOKENS") ?? readEnvValue("DISCORD_BOT_TOKENS")
+  if (typeof raw !== "string" || raw.trim() === "") return {}
+  const trimmed = raw.trim()
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = asRecord(JSON.parse(trimmed))
+      if (!parsed) return {}
+      const result: Record<string, string> = {}
+      for (const [key, val] of Object.entries(parsed)) {
+        if (typeof val === "string") {
+          const tok = normalizeDiscordToken(val)
+          if (tok) result[normalizeAccountId(key)] = tok
+        }
+      }
+      return result
+    } catch {
+      return {}
+    }
+  }
+  const result: Record<string, string> = {}
+  for (const segment of trimmed.split(",")) {
+    const idx = segment.indexOf(":")
+    if (idx <= 0) continue
+    const id = normalizeAccountId(segment.slice(0, idx))
+    const tok = normalizeDiscordToken(segment.slice(idx + 1))
+    if (tok) result[id] = tok
+  }
+  return result
+}
+
+function toSecretDiscordToken(raw: string): Redacted.Redacted<SecretDiscordToken> {
+  return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(raw))
+}
+
+export function resolveDiscordToken(
+  runtime: IAgentRuntime,
+  accountId?: string | null,
+): DiscordTokenResolution {
+  const normalizedId = normalizeAccountId(accountId)
+  const multi = getMultiAccountConfig(runtime)
+  const accountCfg = multi.accounts?.[normalizedId]
+  const accountToken = normalizeDiscordToken(accountCfg?.token)
+  if (accountToken) return { token: accountToken, secretToken: toSecretDiscordToken(accountToken), source: "config" }
+
+  const poolTokens = readTokenPoolSetting(runtime)
+  if (poolTokens[normalizedId]) {
+    const tok = poolTokens[normalizedId]
+    return { token: tok, secretToken: toSecretDiscordToken(tok), source: "env" }
+  }
+
+  if (normalizedId === DEFAULT_ACCOUNT_ID) {
+    const baseToken = normalizeDiscordToken(multi.token)
+    if (baseToken) return { token: baseToken, secretToken: toSecretDiscordToken(baseToken), source: "character" }
+    const secretToken = typeof runtime.getSecret === "function"
+      ? runtime.getSecret(discordApiToken.instance, Schemas.SecretDiscordToken)
+      : undefined
+    if (secretToken !== undefined) return { token: "", secretToken, source: "character" }
+    const envToken = normalizeDiscordToken(readEnvValue("DISCORD_API_TOKEN"))
+    if (envToken) return { token: envToken, secretToken: toSecretDiscordToken(envToken), source: "env" }
+  }
+
+  return { token: "", source: "none" }
+}
+
+export function listDiscordAccountIds(runtime: IAgentRuntime): string[] {
+  const multi = getMultiAccountConfig(runtime)
+  const ids = new Set<string>()
+  if (multi.accounts) {
+    for (const key of Object.keys(multi.accounts)) {
+      ids.add(normalizeAccountId(key))
+    }
+  }
+  for (const key of Object.keys(readTokenPoolSetting(runtime))) {
+    ids.add(key)
+  }
+  const defaultTok = resolveDiscordToken(runtime, DEFAULT_ACCOUNT_ID)
+  if (defaultTok.token || defaultTok.secretToken !== undefined || ids.size === 0) {
+    ids.add(DEFAULT_ACCOUNT_ID)
+  }
+  return Array.from(ids).sort()
+}
+
+export function resolveDefaultDiscordAccountId(runtime: IAgentRuntime): string {
+  const ids = listDiscordAccountIds(runtime)
+  return selectDefaultConnectorAccountId(ids)
+}
+
+export function resolveDiscordAccount(
+  runtime: IAgentRuntime,
+  accountId?: string | null,
+): ResolvedDiscordAccount {
+  const normalizedId = normalizeAccountId(accountId)
+  const multi = getMultiAccountConfig(runtime)
+  const perAccount = multi.accounts?.[normalizedId]
+  const mergedConfig: DiscordAccountConfig = {
+    ...multi,
+    ...(perAccount ?? {}),
+    dm: { ...(multi.dm ?? {}), ...(perAccount?.dm ?? {}) },
+    guilds: { ...(multi.guilds ?? {}), ...(perAccount?.guilds ?? {}) },
+    actions: { ...(multi.actions ?? {}), ...(perAccount?.actions ?? {}) },
+  }
+  const tokenRes = resolveDiscordToken(runtime, normalizedId)
+  const enabled = mergedConfig.enabled !== false && (tokenRes.token.length > 0 || tokenRes.secretToken !== undefined)
+  return {
+    accountId: normalizedId,
+    enabled,
+    ...(mergedConfig.name ? { name: mergedConfig.name } : {}),
+    token: tokenRes.token,
+    ...(tokenRes.secretToken ? { secretToken: tokenRes.secretToken } : {}),
+    tokenSource: tokenRes.source,
+    config: mergedConfig,
+  }
+}
+
+export function listEnabledDiscordAccounts(runtime: IAgentRuntime): ResolvedDiscordAccount[] {
+  return listDiscordAccountIds(runtime)
+    .map((id) => resolveDiscordAccount(runtime, id))
+    .filter((acc) => acc.enabled)
+}
+
+export function getDiscordSettings(
+  runtime: IAgentRuntime,
+  accountConfig?: DiscordAccountConfig,
+): DiscordSettings {
+  const multi = accountConfig ?? getMultiAccountConfig(runtime)
+  const envChannels = parseStringListSetting(runtime.getSetting("CHANNEL_IDS") ?? readEnvValue("CHANNEL_IDS"))
+  const cfgChannels = [...(multi.allowedChannelIds ?? []), ...(multi.channelIds ?? [])]
+  const allowedChannelIds = cfgChannels.length > 0 ? cfgChannels : envChannels.length > 0 ? envChannels : undefined
+
+  const envListen = parseStringListSetting(
+    runtime.getSetting("DISCORD_LISTEN_CHANNEL_IDS") ?? readEnvValue("DISCORD_LISTEN_CHANNEL_IDS"),
+  )
+  const listenChannelIds = (multi.listenChannelIds?.length ?? 0) > 0
+    ? [...(multi.listenChannelIds ?? [])]
+    : envListen.length > 0
+      ? envListen
+      : undefined
+
+  const envGuilds = parseStringListSetting(
+    runtime.getSetting("DISCORD_GUILD_IDS") ?? readEnvValue("DISCORD_GUILD_IDS"),
+  )
+  const guildIds = (multi.guildIds?.length ?? 0) > 0
+    ? [...(multi.guildIds ?? [])]
+    : envGuilds.length > 0
+      ? envGuilds
+      : undefined
+
+  const dmAllowRaw = multi.dm?.allowFrom?.map(String) ?? parseStringListSetting(
+    runtime.getSetting("DISCORD_ALLOW_FROM") ?? readEnvValue("DISCORD_ALLOW_FROM"),
+  )
+
+  return {
+    ...(allowedChannelIds ? { allowedChannelIds } : {}),
+    ...(listenChannelIds ? { listenChannelIds } : {}),
+    ...(guildIds ? { guildIds } : {}),
+    shouldIgnoreBotMessages: multi.shouldIgnoreBotMessages ?? parseBoolSetting(
+      runtime.getSetting("DISCORD_SHOULD_IGNORE_BOT_MESSAGES"),
+      true,
+    ),
+    shouldIgnoreDirectMessages: multi.shouldIgnoreDirectMessages ?? parseBoolSetting(
+      runtime.getSetting("DISCORD_SHOULD_IGNORE_DIRECT_MESSAGES"),
+      false,
+    ),
+    shouldRespondOnlyToMentions: multi.shouldRespondOnlyToMentions ?? parseBoolSetting(
+      runtime.getSetting("DISCORD_SHOULD_RESPOND_ONLY_TO_MENTIONS") ?? runtime.getSetting("DISCORD_REQUIRE_MENTION"),
+      true,
+    ),
+    dmPolicy: resolveDiscordDmPolicy(multi.dm?.policy ?? runtime.getSetting("DISCORD_DM_POLICY")),
+    groupPolicy: resolveDiscordGroupPolicy(multi.groupPolicy ?? runtime.getSetting("DISCORD_GROUP_POLICY")),
+    dmAllowFrom: dmAllowRaw,
+    allowAutoThreads: multi.allowAutoThreads ?? parseBoolSetting(runtime.getSetting("DISCORD_ALLOW_AUTO_THREADS"), false),
+    textChunkLimit: parseIntSetting(multi.textChunkLimit, DISCORD_DEFAULTS.TEXT_CHUNK_LIMIT, 200, 2000),
+    maxLinesPerMessage: parseIntSetting(multi.maxLinesPerMessage, DISCORD_DEFAULTS.MAX_LINES_PER_MESSAGE, 5, 100),
+    mediaMaxMb: parseIntSetting(multi.mediaMaxMb, DISCORD_DEFAULTS.MEDIA_MAX_MB, 1, 25),
+    historyLimit: parseIntSetting(multi.historyLimit, DISCORD_DEFAULTS.HISTORY_LIMIT, 1, 100),
+    dmHistoryLimit: parseIntSetting(multi.dmHistoryLimit, DISCORD_DEFAULTS.DM_HISTORY_LIMIT, 1, 50),
+    stalenessBehavior: resolveDiscordStalenessBehavior(runtime.getSetting("DISCORD_STALENESS_BEHAVIOR")),
+    stalenessThreshold: parseIntSetting(
+      runtime.getSetting("DISCORD_STALENESS_THRESHOLD"),
+      DISCORD_DEFAULTS.STALENESS_THRESHOLD,
+      0,
+      50,
+    ),
+    debounceMs: parseIntSetting(runtime.getSetting("DISCORD_DEBOUNCE_MS"), DISCORD_DEFAULTS.DEBOUNCE_MS, 0, 30_000),
+    coalesceEnabled: parseBoolSetting(runtime.getSetting("DISCORD_COALESCE_MESSAGES"), false),
+    syncProfile: parseBoolSetting(runtime.getSetting("DISCORD_SYNC_PROFILE"), DISCORD_DEFAULTS.SYNC_PROFILE),
+    voiceTranscripts: parseBoolSetting(runtime.getSetting("DISCORD_VOICE_TRANSCRIPTS"), false),
+    ...(multi.guilds ? { guilds: multi.guilds } : {}),
+    ...(multi.actions ? { actions: multi.actions } : {}),
+  }
+}
+
+export function validateDiscordConfig(runtime: IAgentRuntime): {
+  readonly valid: boolean
+  readonly tokenPresent: boolean
+  readonly accountIds: readonly string[]
+  readonly errors: readonly string[]
+} {
+  const accountIds = listDiscordAccountIds(runtime)
+  const enabled = listEnabledDiscordAccounts(runtime)
+  const errors: string[] = []
+  if (enabled.length === 0) {
+    errors.push("DISCORD_API_TOKEN or account token is required to connect Discord.")
+  }
+  return {
+    valid: errors.length === 0,
+    tokenPresent: enabled.length > 0,
+    accountIds,
+    errors,
+  }
+}
+
+export function shouldEnable(
+  env: Record<string, string | undefined>,
+  config: Record<string, unknown>,
+): boolean {
+  if (normalizeDiscordToken(env.DISCORD_API_TOKEN)) return true
+  if (typeof env.DISCORD_BOT_TOKENS === "string" && env.DISCORD_BOT_TOKENS.trim().length > 0) return true
+  if (typeof env.DISCORD_LOCAL_CLIENT_ID === "string" && env.DISCORD_LOCAL_CLIENT_ID.trim().length > 0) return true
+  const connectors = asRecord(config.connectors)
+  const discordConnector = asRecord(connectors?.discord)
+  if (discordConnector?.enabled === true) return true
+  return normalizeDiscordToken(typeof discordConnector?.token === "string" ? discordConnector.token : undefined) !== undefined
+}
+
+export function discordTokenFingerprint(token: string | undefined): string {
+  if (!token) return ""
+  return sha256Hex(token).slice(0, 32)
+}
+
+function isPolicyEntry(value: unknown): value is DiscordDisabledAccountPolicy {
+  const rec = asRecord(value)
+  return rec !== undefined && typeof rec.tokenFingerprint === "string" && typeof rec.disabledAt === "number"
+}
+
+export async function readDiscordAccountPolicy(
+  runtime: Pick<IAgentRuntime, "getCache">,
+): Promise<DiscordAccountPolicy> {
+  const stored = await runtime.getCache<unknown>(DISCORD_ACCOUNT_POLICY_CACHE_KEY)
+  if (stored === undefined || stored === null) return {}
+  const rec = asRecord(stored)
+  if (!rec) {
+    throw new ElizaError("Stored Discord account policy is malformed", {
+      code: "DISCORD_ACCOUNT_POLICY_INVALID",
+      severity: "fatal",
+    })
+  }
+  const policy: DiscordAccountPolicy = {}
+  for (const [accountId, entry] of Object.entries(rec)) {
+    if (!isPolicyEntry(entry)) {
+      throw new ElizaError("Stored Discord account policy is malformed", {
+        code: "DISCORD_ACCOUNT_POLICY_INVALID",
+        context: { accountId },
+        severity: "fatal",
+      })
+    }
+    policy[normalizeAccountId(accountId)] = entry
+  }
+  return policy
+}
+
+export async function persistDiscordAccountDisabled(
+  runtime: Pick<IAgentRuntime, "getCache" | "setCache">,
+  account: Pick<ResolvedDiscordAccount, "accountId" | "token" | "secretToken">,
+  now = Date.now(),
+): Promise<DiscordDisabledAccountPolicy> {
+  const accountId = normalizeAccountId(account.accountId)
+  const policy = await readDiscordAccountPolicy(runtime)
+  const entry: DiscordDisabledAccountPolicy = {
+    tokenFingerprint: account.secretToken ? fingerprintDiscordToken(account.secretToken) : discordTokenFingerprint(account.token),
+    disabledAt: now,
+  }
+  policy[accountId] = entry
+  const saved = await runtime.setCache(DISCORD_ACCOUNT_POLICY_CACHE_KEY, policy)
+  if (!saved) {
+    throw new ElizaError("Failed to persist the Discord account policy", {
+      code: "DISCORD_ACCOUNT_POLICY_WRITE_FAILED",
+      context: { accountId },
+      severity: "ephemeral",
+    })
+  }
+  return entry
+}
+
+export function isDiscordAccountDisabledByPolicy(
+  policy: DiscordAccountPolicy,
+  account: Pick<ResolvedDiscordAccount, "accountId" | "token" | "secretToken">,
+): boolean {
+  const entry = policy[normalizeAccountId(account.accountId)]
+  if (!entry) return false
+  const currentFingerprint = account.secretToken ? fingerprintDiscordToken(account.secretToken) : discordTokenFingerprint(account.token)
+  return accountDisabledByTokenPolicy(true, entry.tokenFingerprint, currentFingerprint)
+}
+
+export class DiscordAccountClientPool {
+  private readonly states = new Map<string, DiscordAccountClientState>()
+
+  set(accountId: string, state: DiscordAccountClientState): void {
+    this.states.set(normalizeAccountId(accountId), state)
+  }
+
+  get(accountId?: string | null): DiscordAccountClientState | undefined {
+    return this.states.get(normalizeAccountId(accountId))
+  }
+
+  has(accountId?: string | null): boolean {
+    return this.states.has(normalizeAccountId(accountId))
+  }
+
+  delete(accountId: string): boolean {
+    return this.states.delete(normalizeAccountId(accountId))
+  }
+
+  list(): DiscordAccountClientState[] {
+    return Array.from(this.states.values())
+  }
+
+  accountIds(): string[] {
+    return Array.from(this.states.keys()).sort()
+  }
+
+  clear(): void {
+    this.states.clear()
+  }
+}

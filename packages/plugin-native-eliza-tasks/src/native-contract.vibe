@@ -29,6 +29,8 @@ export interface ElizaTasksScheduleResult {
   identifier: ElizaTaskIdentifier;
   earliestBeginAtMs: number | null;
   reason: string | null;
+  processingScheduled?: boolean;
+  processingReason?: string | null;
 }
 
 export interface ElizaTasksStatus {

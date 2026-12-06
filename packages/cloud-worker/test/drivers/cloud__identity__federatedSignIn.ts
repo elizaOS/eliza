@@ -2,11 +2,9 @@
 import type { Driver, Options } from "../../gen/cloud__identity__federatedSignIn.conformance.ts";
 import type { Event, GoogleAttempt } from "../../gen/cloud__identity__federatedSignIn.ts";
 import { attemptRows } from "../../src/identity/federated.vibe";
-import { loadRow, stepRow } from "../../src/store/rows.vibe";
-import { identityDriverLedger, within } from "../support/ledger.ts";
+import { stepRow } from "../../src/store/rows.vibe";
+import { createIdentityRowDriver } from "./_cloud-driver-harness.ts";
 
-const cloud = identityDriverLedger();
-const keys = ["a", "b"];
 const attempt = (key: string) => `attempt-${key}`;
 
 function columns(state: GoogleAttempt) {
@@ -20,25 +18,17 @@ function columns(state: GoogleAttempt) {
   };
 }
 
-async function dispatch(key: string, event: Event) {
-  return cloud.dispatch(key, within((tx) => stepRow(tx, attemptRows, attempt(key), { event, now: 0 }, columns)), (value) => value.out.out);
-}
-
-async function observe(key: string): Promise<GoogleAttempt> {
-  const done = await cloud.run(within((tx) => loadRow(tx, attemptRows, attempt(key), false)));
-  if (done.kind === "failed") throw new Error(`reading the attempt failed with ${done.tag}`, { cause: done.error });
-  return done.value.state;
-}
-
-export const driver: Driver & AsyncDisposable = {
-  reset: async () => {
+const built = createIdentityRowDriver({
+  label: "attempt",
+  rows: attemptRows,
+  rowKey: (key) => attempt(key),
+  step: (tx, key, event: Event) => stepRow(tx, attemptRows, attempt(key), { event, now: 0 }, columns),
+  output: (value) => value.out.out,
+  reset: async (cloud) => {
     await cloud.reset([]);
     await cloud.sql("TRUNCATE oauth_attempts");
   },
-  dispatch,
-  observe,
-  observeOutput: cloud.observeOutput,
-  [Symbol.asyncDispose]: () => cloud.dispose(),
-};
+});
 
-export const options: Options = { keys };
+export const driver: Driver & AsyncDisposable = built.driver;
+export const options: Options = built.options;

@@ -7,8 +7,10 @@ import { emitSolidityModule } from "../../gen/solidity.ts";
 import type { Spec } from "../../parse.ts";
 import { checkWagmiAbiSync, parseForgeTestJson, parseHalmosOutput, solidityTarget } from "../solidity.ts";
 import {
+  HAS_FORGE,
   compileSpecMarkdown,
   createTempTracker,
+  fixtureCitation,
   makeTestMemory,
   makeTestOwnerConfig,
 } from "./_helpers.ts";
@@ -337,7 +339,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(emitted.conformanceContent).toContain("vm.readFile");
     expect(emitted.conformanceContent).toContain("vm.parseJson");
     expect(emitted.conformanceContent).toContain("vm.prank");
-    expect(emitted.conformanceContent).toContain('spec/vault.md, "Rules / Total assets remain non-negative"');
+    expect(emitted.conformanceContent).toContain(fixtureCitation("spec/vault.md", "Rules / Total assets remain non-negative"));
     expect(emitted.conformanceContent).toContain("function invariant_alwaysNonNegativeAssets() public view virtual");
     expect(emitted.conformanceContent).toContain('require((snap.totalAssets >= 0), "alwaysNonNegativeAssets violated");');
 
@@ -364,7 +366,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(() => emitSolidityModule(badParam.ir)).toThrow(/transition add parameter delta.*std\/num\.md/);
   });
 
-  it("compiles emitted IVault.sol + ConformanceBase + implementing Vault contract with real forge build and forge test", async () => {
+  it.skipIf(!HAS_FORGE)("compiles emitted IVault.sol + ConformanceBase + implementing Vault contract with real forge build and forge test", async () => {
     const { specs, models } = await compileSpecMd("vault", VAULT_SPEC_MD);
     const root = makeTempDir("vs-sol-forge-");
     const contractsDir = path.join(root, "contracts");
@@ -428,7 +430,7 @@ describe("Mode-2 EVM/Solidity emitter and TargetBackend", () => {
     expect(tests?.summary).toContain("passed");
   }, 120_000);
 
-  it("detects wagmi ABI drift and parses forge test + Halmos output", async () => {
+  it.skipIf(!HAS_FORGE)("detects wagmi ABI drift and parses forge test + Halmos output", async () => {
     const root = makeTempDir("vs-sol-wagmi-");
     const contractsDir = path.join(root, "contracts");
     const webDir = path.join(root, "apps", "web");
