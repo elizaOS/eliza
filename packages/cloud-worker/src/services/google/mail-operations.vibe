@@ -1,12 +1,13 @@
 // spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { type Rejected, type NotAState, apply, decodeState, elapse, initial, isUnknown, canReceiveReply, canResolve, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt, type RefusalCause } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { millisPerDay, millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
-import { draftBytesMatch } from "../../../gen/cloud__services__google__mailOperations.effect.vibe"
+import { apply as applyMailOperation, decodeState as decodeMailOperation, draftBytesMatch, initial as initialMailOperation, type Event as MailOperationEvent } from "../../../gen/cloud__services__google__mailOperations.effect.vibe"
+import type { MailOperationKind } from "../../../gen/cloud__services__google__mailRead.ts"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refused, type Refused } from "../../http/refusal.vibe"
 import { json, jsonBody, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
-import { requestDigest } from "../../shared/dispatch-once.vibe"
+import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
@@ -19,7 +20,7 @@ import { composeMessage } from "./mail-compose.vibe"
 export type LabelKind = "archive" | "unarchive" | "trash" | "untrash" | "mark-read" | "mark-unread" | "star" | "unstar"
 export type ComposeKind = "send" | "draft-create" | "draft-replace"
 export type OperationKind = ComposeKind | "draft-delete" | LabelKind
-type WireState = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
+type WireState = ReceiptWirePhase
 
 interface Owner {
   readonly organizationId: string
@@ -168,19 +169,7 @@ function at(receipt: Receipt, now: number): Receipt {
 const toNow = (now: number) => (receipt: Receipt): Event | undefined => now > receipt.session.now ? { type: "elapse", elapsed: now - receipt.session.now } : undefined
 
 function wireState(receipt: Receipt): WireState {
-  const status = receiptStatus(receipt)
-  switch (status) {
-    case "StatusAbsent":
-    case "StatusPrepared": return "prepared"
-    case "StatusDispatched": return "dispatched"
-    case "StatusUnknown": return "outcome-unknown"
-    case "StatusSucceeded": return "succeeded"
-    case "StatusRejected": return "rejected"
-    default: {
-      const _exhaustive: never = status
-      return _exhaustive
-    }
-  }
+  return receiptWirePhase(receiptStatus(receipt))
 }
 
 function rejectionCode(receipt: Receipt): string | null {
@@ -605,3 +594,78 @@ export const mailOperationRoutes: ReadonlyArray<Route> = [
 export const mailOperationSweeps: ReadonlyArray<Sweep> = [
   { name: "mail operations past their stale time", everyMs: 60 * millisPerSecond, run: sweepStaleOperations() }
 ]
+
+const wireKindOfSpecKind: Readonly<Record<MailOperationKind, OperationKind>> = {
+  SendKind: "send",
+  DraftCreateKind: "draft-create",
+  DraftReplaceKind: "draft-replace",
+  DraftDeleteKind: "draft-delete",
+  ArchiveKind: "archive",
+  UnarchiveKind: "unarchive",
+  TrashKind: "trash",
+  UntrashKind: "untrash",
+  MarkReadKind: "mark-read",
+  MarkUnreadKind: "mark-unread",
+  StarKind: "star",
+  UnstarKind: "unstar"
+}
+
+const specKindOfWireKind: Readonly<Record<string, MailOperationKind>> = {
+  send: "SendKind",
+  "draft-create": "DraftCreateKind",
+  "draft-replace": "DraftReplaceKind",
+  "draft-delete": "DraftDeleteKind",
+  archive: "ArchiveKind",
+  unarchive: "UnarchiveKind",
+  trash: "TrashKind",
+  untrash: "UntrashKind",
+  "mark-read": "MarkReadKind",
+  "mark-unread": "MarkUnreadKind",
+  star: "StarKind",
+  unstar: "UnstarKind"
+}
+
+export effect function readMailOperationState(tx: Tx, key: string, fallbackNow = 0) {
+  const row: Row | undefined = (try tx.query("SELECT state, kind, provider_result FROM mail_operations WHERE key = $1", [key]))[0]
+  if (row === undefined) {
+    if (fallbackNow <= 0) return initialMailOperation
+    return {
+      ...initialMailOperation,
+      receipt: { ...initialMailOperation.receipt, session: { ...initialMailOperation.receipt.session, now: fallbackNow } }
+    }
+  }
+  const receipt = try decodeState(row.state)
+  const specKind = specKindOfWireKind[toText(row.kind) ?? ""]
+  const slot = specKind === undefined ? { tag: "NoKind" as const } : { tag: "KindOf" as const, kind: specKind }
+  const result = row.provider_result === null || row.provider_result === undefined ? { tag: "NoResult" as const } : row.provider_result
+  return try decodeMailOperation({ slot, result, receipt })
+}
+
+export effect function stepMailOperationState(tx: Tx, key: string, event: MailOperationEvent, by: Sender<SessionOwner>, fallbackNow = 0) {
+  const current = try readMailOperationState(tx, key, fallbackNow)
+  const next = try applyMailOperation(current, event, by)
+  if (next.slot.tag === "NoKind") return next
+  const wireKind = wireKindOfSpecKind[next.slot.kind]
+  const now = next.receipt.session.now
+  const phase = wireState(next.receipt)
+  const dispatchedAt = next.receipt.claimedAt > 0 ? next.receipt.claimedAt : null
+  const providerResult = next.result.tag === "Shown" ? JSON.stringify(next.result) : null
+  const existing = try tx.query("SELECT revision FROM mail_operations WHERE key = $1 FOR UPDATE", [key])
+  const revision = existing.length === 0 ? 1 : Number(existing[0]?.revision ?? 0) + 1
+  if (existing.length === 0) {
+    try tx.query(
+      `INSERT INTO mail_operations (key, state, revision, organization_id, user_id, grant_id, request_id, kind, review_digest, phase, dispatched_at, provider_result, updated_at)
+       VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)`,
+      [
+        key, JSON.stringify(next.receipt), revision, next.receipt.session.owner.agentId, next.receipt.session.owner.actorId,
+        "g1", key, wireKind, next.receipt.digest, phase, dispatchedAt, providerResult, now
+      ]
+    )
+  } else {
+    try tx.query(
+      "UPDATE mail_operations SET state = $2::jsonb, revision = $3, phase = $4, dispatched_at = $5, provider_result = $6::jsonb, updated_at = $7 WHERE key = $1",
+      [key, JSON.stringify(next.receipt), revision, phase, dispatchedAt, providerResult, now]
+    )
+  }
+  return next
+}

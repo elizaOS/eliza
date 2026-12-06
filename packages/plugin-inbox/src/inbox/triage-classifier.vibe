@@ -1,0 +1,202 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { ModelType, parseJsonModelArray, parseJsonModelRecord, runWithTrajectoryPurpose, type IAgentRuntime } from "@elizaos/core"
+import { compactMailSnippet } from "@elizaos/plugin-inbox-client"
+import { readableTriageAnswer, type TriageWrapper } from "../../gen/inbox__triage.effect.vibe"
+import type { InboundMessage, InboxTriageConfig, TriageClassification, TriageExample, TriageResult, TriageUrgency } from "./types.vibe"
+
+export error InboxTriageClassificationError { readonly message: string }
+
+export const INBOX_TRIAGE_INSTRUCTIONS = [
+  "Classify each message into one category: ignore | info | notify | needs_reply | urgent.",
+  "When uncertain about a terse or unrecognized sender who could be a real contact, choose notify or needs_reply with lower confidence rather than ignore.",
+  "Return a JSON array of objects in input order with keys: classification, urgency (low|medium|high), confidence (0..1), reasoning, suggestedResponse (optional).",
+].join("\n")
+
+const VALID_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
+const VALID_URGENCIES = new Set<TriageUrgency>(["low", "medium", "high"])
+const REASONING_OPEN_START = /^<(think|thinking|reasoning|analysis)\b[^>]*>/i
+const REASONING_OPEN_ANY = /<(think|thinking|reasoning|analysis)\b[^>]*>/gi
+
+function formatScalar(value: unknown, maxLen = 180): string {
+  if (value === null || value === undefined) return ""
+  return compactMailSnippet(String(value), maxLen)
+}
+
+function inspectReasoningAndWrapper(raw: string): {
+  readonly hasReasoningTag: boolean
+  readonly reasoningClosed: boolean
+  readonly wrapper: TriageWrapper
+  readonly body: string
+} {
+  let body = raw.trim()
+  let hasReasoningTag = false
+  let reasoningClosed = true
+
+  for (let openMatch = REASONING_OPEN_START.exec(body); openMatch !== null; openMatch = REASONING_OPEN_START.exec(body)) {
+    hasReasoningTag = true
+    const tag = openMatch[1] ?? "think"
+    const closePattern = new RegExp(`</${tag}>`, "i")
+    const afterOpen = body.slice(openMatch[0].length)
+    const closeMatch = closePattern.exec(afterOpen)
+    if (closeMatch === null) {
+      reasoningClosed = false
+      break
+    }
+    body = afterOpen.slice(closeMatch.index + closeMatch[0].length).trim()
+  }
+
+  if (reasoningClosed) {
+    REASONING_OPEN_ANY.lastIndex = 0
+    for (const match of body.matchAll(REASONING_OPEN_ANY)) {
+      const idx = match.index ?? 0
+      const tag = match[1] ?? "think"
+      const closePattern = new RegExp(`</${tag}>`, "i")
+      if (!closePattern.test(body.slice(idx + match[0].length))) {
+        hasReasoningTag = true
+        reasoningClosed = false
+        break
+      }
+    }
+  }
+
+  const wrapper: TriageWrapper =
+    body.startsWith("[") || body.startsWith("{")
+      ? "BareJson"
+      : /^```(?:json5?|JSON5?)?\s*[\r\n][\s\S]*```$/u.test(body)
+        ? "WholeCodeFence"
+        : "ArbitraryProse"
+  return { hasReasoningTag, reasoningClosed, wrapper, body }
+}
+
+function parseObjectArray(raw: string): unknown[] | null {
+  const parsed = parseJsonModelRecord<Record<string, unknown>>(raw)
+  if (!parsed) return null
+  const direct = [parsed.results, parsed.messages, parsed.items, parsed.classifications].find((candidate) => Array.isArray(candidate))
+  if (Array.isArray(direct)) return direct
+  if (!Array.isArray(parsed.classification)) return null
+  const urgencies = Array.isArray(parsed.urgency) ? parsed.urgency : []
+  const confidences = Array.isArray(parsed.confidence) ? parsed.confidence : []
+  const reasonings = Array.isArray(parsed.reasoning) ? parsed.reasoning : []
+  const suggested = Array.isArray(parsed.suggestedResponse) ? parsed.suggestedResponse
+    : Array.isArray(parsed.suggested_response) ? parsed.suggested_response : []
+  return parsed.classification.map((classification, index) => ({
+    classification,
+    urgency: urgencies[index],
+    confidence: confidences[index],
+    reasoning: reasonings[index],
+    suggestedResponse: suggested[index],
+  }))
+}
+
+export effect function parseTriageResults(raw: string, expectedCount: number): TriageResult[]!InboxTriageClassificationError {
+  if (raw.trim() === "") throw new InboxTriageClassificationError({ message: "Inbox classification returned an empty response." })
+  const shape = inspectReasoningAndWrapper(raw)
+  const parsed = shape.reasoningClosed ? (parseObjectArray(shape.body) ?? parseJsonModelArray(shape.body)) : null
+  const admitted = readableTriageAnswer({
+    hasReasoningTag: shape.hasReasoningTag,
+    reasoningClosed: shape.reasoningClosed,
+    wrapper: shape.wrapper,
+    itemCount: parsed ? parsed.length : 0,
+    expectedCount,
+  })
+  if (!admitted || !parsed) {
+    throw new InboxTriageClassificationError({ message: "Inbox classification did not return a valid structured JSON array." })
+  }
+  const results: TriageResult[] = []
+  for (let i = 0; i < expectedCount; i += 1) {
+    const item = parsed[i]
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new InboxTriageClassificationError({ message: "Inbox classification omitted one or more messages." })
+    }
+    const rec = item as Record<string, unknown>
+    const cls = typeof rec.classification === "string" ? rec.classification.trim().toLowerCase() as TriageClassification : null
+    const urg = typeof rec.urgency === "string" ? rec.urgency.trim().toLowerCase() as TriageUrgency : null
+    const numConf = typeof rec.confidence === "string" && rec.confidence.trim() !== "" ? Number(rec.confidence.trim()) : rec.confidence
+    if (!cls || !VALID_CLASSIFICATIONS.has(cls) || !urg || !VALID_URGENCIES.has(urg) || typeof numConf !== "number" || !Number.isFinite(numConf) || numConf < 0 || numConf > 1) {
+      throw new InboxTriageClassificationError({ message: "Inbox classification returned invalid structured fields." })
+    }
+    const rawSuggested = rec.suggestedResponse ?? rec.suggested_response
+    const suggested = typeof rawSuggested === "string" && rawSuggested.trim() !== "" && rawSuggested.trim().toLowerCase() !== "null"
+      ? rawSuggested.trim()
+      : undefined
+    results.push({
+      classification: cls,
+      urgency: urg,
+      confidence: numConf,
+      reasoning: typeof rec.reasoning === "string" ? rec.reasoning.trim() : "",
+      ...(suggested === undefined ? {} : { suggestedResponse: suggested }),
+    })
+  }
+  return results
+}
+
+export function buildTriagePrompt(
+  messages: readonly InboundMessage[],
+  opts: {
+    readonly config?: InboxTriageConfig
+    readonly examples?: readonly TriageExample[]
+    readonly ownerContext?: string
+  } = {},
+): string {
+  const sections: string[] = [INBOX_TRIAGE_INSTRUCTIONS]
+  if (opts.ownerContext) sections.push("", `Owner context: ${formatScalar(opts.ownerContext, 400)}`)
+  if (opts.config?.prioritySenders.length) {
+    sections.push("", `Priority senders: ${opts.config.prioritySenders.slice(0, 20).map((s) => formatScalar(s, 80)).join(", ")}`)
+  }
+  if (opts.config?.priorityChannels.length) {
+    sections.push("", `Priority channels: ${opts.config.priorityChannels.slice(0, 20).map((c) => formatScalar(c, 80)).join(", ")}`)
+  }
+  if (opts.examples && opts.examples.length > 0) {
+    sections.push("", "Past corrections:")
+    for (const ex of opts.examples.slice(0, 8)) {
+      sections.push(`- [${ex.source}] "${formatScalar(ex.snippet, 120)}" -> ${ex.ownerClassification ?? ex.classification}`)
+    }
+  }
+  sections.push("", "Messages:")
+  for (const [index, msg] of messages.entries()) {
+    const hints: string[] = []
+    if (msg.gmailIsImportant) hints.push("important")
+    if (msg.gmailLikelyReplyNeeded) hints.push("reply-likely")
+    const hintText = hints.length > 0 ? ` hints=${hints.join(",")}` : ""
+    sections.push(
+      `[${index}] src=${msg.source} ch="${formatScalar(msg.channelName, 80)}" type=${msg.channelType} from="${formatScalar(msg.senderName, 80)}"${hintText} text="${formatScalar(msg.text || msg.snippet, 240)}"`,
+    )
+  }
+  return sections.join("\n")
+}
+
+effect function classifyBatch(
+  runtime: IAgentRuntime,
+  messages: readonly InboundMessage[],
+  opts: {
+    readonly config?: InboxTriageConfig
+    readonly examples?: readonly TriageExample[]
+    readonly ownerContext?: string
+  },
+): TriageResult[]!InboxTriageClassificationError {
+  const prompt = buildTriagePrompt(messages, opts)
+  const raw = try tryPromise({
+    try: () => Promise.resolve(runWithTrajectoryPurpose("inbox_triage", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt }))),
+    catch: () => new InboxTriageClassificationError({ message: "Inbox classification model call failed." }),
+  })
+  return try parseTriageResults(typeof raw === "string" ? raw : "", messages.length)
+}
+
+export effect function classifyMessages(
+  runtime: IAgentRuntime,
+  messages: readonly InboundMessage[],
+  opts: {
+    readonly config?: InboxTriageConfig
+    readonly examples?: readonly TriageExample[]
+    readonly ownerContext?: string
+  } = {},
+): TriageResult[]!InboxTriageClassificationError {
+  if (messages.length === 0) return []
+  const results: TriageResult[] = []
+  const batchSize = 10
+  for (let i = 0; i < messages.length; i += batchSize) {
+    const batch = messages.slice(i, i + batchSize)
+    results.push(...(try classifyBatch(runtime, batch, opts)))
+  }
+  return results
+}

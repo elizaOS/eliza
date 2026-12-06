@@ -1,0 +1,33 @@
+{
+  "origin": "model path \"beginSignIn -> beginSignIn -> codeReturned -> granted -> rotated -> beginSignIn -> codeReturned\"",
+  "seed": 1,
+  "trace": [
+    [
+      "a",
+      {
+        "type": "beginSignIn",
+        "nonce": 2,
+        "at": 1,
+        "callback": "default"
+      }
+    ],
+    [
+      "a",
+      {
+        "type": "beginSignIn",
+        "nonce": 1,
+        "at": 700,
+        "callback": "default"
+      }
+    ],
+    [
+      "a",
+      {
+        "type": "beginSignIn",
+        "nonce": 2,
+        "at": 0,
+        "callback": "default"
+      }
+    ]
+  ]
+}

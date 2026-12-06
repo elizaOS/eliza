@@ -1,5 +1,4 @@
 // spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"; spec/kinds/service.md, "Another package may make these calls and no others"
-import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { Service, ServiceTypeName } from "../types/service.vibe"
 
 export interface ServiceInstance {
@@ -29,17 +28,39 @@ type ViewOf<C extends ServiceClass, I extends ServiceInstance> = Pick<InstanceTy
 
 export error ServiceNotLoaded { key: string; cause?: unknown }
 
+export type ServiceLookupRuntime = {
+  readonly getService?: (serviceType: string) => unknown
+}
+
+export type ServiceListRuntime = {
+  readonly getServicesByType?: (serviceType: string) => readonly unknown[]
+}
+
+export type ServiceLoadRuntime = {
+  readonly getServiceLoadPromise: (serviceType: string) => Promise<Service>
+}
+
 export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
   const made: ServiceClass = of
   return { [minted]: true as const, key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
 }
 
-export function serviceOf<V>(runtime: IAgentRuntime, key: ServiceKey<string, V>): V | null {
+export function serviceContractKey<K extends string, V>(key: K, holds: (found: unknown) => found is V): ServiceKey<K, V> {
+  return { [minted]: true as const, key, holds }
+}
+
+export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<string, V>): V | null {
+  if (typeof runtime.getService !== "function") return null
   const found: unknown = runtime.getService(key.key)
   return key.holds(found) ? found : null
 }
 
-export effect function loadService<V>(runtime: IAgentRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
+export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
+  if (typeof runtime.getServicesByType !== "function") return []
+  return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
+}
+
+export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
   const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(key.key), catch: (cause) => new ServiceNotLoaded({ key: key.key, cause }) })
   if (!key.holds(found)) throw new ServiceNotLoaded({ key: key.key })
   return found

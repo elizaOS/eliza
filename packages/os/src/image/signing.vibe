@@ -121,7 +121,7 @@ export effect function parseArgs(argv: readonly string[]) {
 }
 
 const pathText = Schema.String.check(Schema.isMinLength(1))
-const pinnedFile = Schema.Struct({ file: pathText, sha256: digest })
+schema pinnedFile { readonly file: pathText; readonly sha256: digest }
 const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   descriptor: pathText, product: pathText, channel: pathText, keyManifest: pathText, keysDir: pathText, releasetools: pathText,
   targetFiles: pathText, targetFilesSha256: digest, out: pathText,

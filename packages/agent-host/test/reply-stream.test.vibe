@@ -1,7 +1,7 @@
 // spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
 import { assert, describe, it } from "@effect/vitest"
 import { held, insufficientCredits, partial, text, toolCalls } from "./support/cloud-fake.ts"
-import { call, cloudFake, deviceKey, host, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { call, host, startCloudOwner, stream, type InProcess } from "./support/kernel.vibe"
 import { conversation, streamingConversation } from "./support/streaming.vibe"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
@@ -266,14 +266,10 @@ for (const transport of ["socket", "http"] as const) {
 }
 
 it.live('A turn writes the reply it decided once without the mark, after its tools and its reply check and before reply_ready, and nothing before it is unmarked (spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")', effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+    { modules: builtinModuleFactories },
+  )
   const { id } = try conversation(agent)
   const turn = effect (words: string) => settledOrder(framesOf(try send(agent, id, { text: words })))
 

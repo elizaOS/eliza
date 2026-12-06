@@ -1,4 +1,3 @@
-/// <reference types="vite/client" />
 // spec/cloud/client.md, "Story: Use the cloud from the device as configured"
 import { assert, describe, expect, it } from "vitest"
 import { createCloudClient } from "../src/index.vibe"

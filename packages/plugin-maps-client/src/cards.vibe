@@ -32,8 +32,7 @@ export type MapsCardPlace = typeof MapsCardPlace.Type
 
 const Attribution = Schema.NullOr(Text(2000))
 
-export const MapsCardRouteOption = Schema.Struct({ distanceMeters: Nonnegative, durationSeconds: Nonnegative, recommended: Schema.Boolean })
-export type MapsCardRouteOption = typeof MapsCardRouteOption.Type
+export schema MapsCardRouteOption { distanceMeters: Nonnegative; durationSeconds: Nonnegative; recommended: boolean }
 
 export const MapsCard = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("place"), place: MapsCardPlace, attribution: Attribution }),
