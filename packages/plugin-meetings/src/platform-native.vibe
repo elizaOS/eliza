@@ -206,12 +206,13 @@ module node {
   export function detectSystemBrowser(
     prefer: BrowserChannel = "chrome",
     platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
   ): string | null {
     const chrome = SYSTEM_CHROME_PATHS[platform] ?? []
     const edge = SYSTEM_EDGE_PATHS[platform] ?? []
     const ordered = prefer === "msedge" ? [...edge, ...chrome] : [...chrome, ...edge]
     for (const candidate of ordered) {
-      if (existsSync(candidate)) return candidate
+      if (pathExists(candidate)) return candidate
     }
     return null
   }
@@ -220,20 +221,21 @@ module node {
     channel: BrowserChannel = "chrome",
     env: Readonly<Record<string, string | undefined>> = process.env,
     platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
   ): ResolvedChromium {
     const override = env.ELIZA_MEETINGS_CHROMIUM_PATH?.trim()
     if (override) {
-      if (!existsSync(override)) {
+      if (!pathExists(override)) {
         throw new Error(`[MeetingSupport] ELIZA_MEETINGS_CHROMIUM_PATH does not exist: ${override}`)
       }
       return { source: "override", executablePath: override }
     }
-    const system = detectSystemBrowser(channel, platform)
+    const system = detectSystemBrowser(channel, platform, pathExists)
     if (system) return { source: "system", executablePath: system }
     try {
-      if (!env.PLAYWRIGHT_BROWSERS_PATH || existsSync(env.PLAYWRIGHT_BROWSERS_PATH)) {
+      if (!env.PLAYWRIGHT_BROWSERS_PATH || pathExists(env.PLAYWRIGHT_BROWSERS_PATH)) {
         const bundled = chromium.executablePath()
-        if (bundled && existsSync(bundled)) {
+        if (bundled && pathExists(bundled)) {
           return { source: "bundled", executablePath: bundled }
         }
       }
@@ -276,6 +278,7 @@ module node {
     _runtime?: unknown,
     env: Readonly<Record<string, string | undefined>> = process.env,
     platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
   ): MeetingRuntimeSupport {
     const headless = resolveHeadlessMode(env, platform)
     if (isMobileHostEnv(env)) {
@@ -287,7 +290,7 @@ module node {
     }
     let resolved: ResolvedChromium
     try {
-      resolved = chromiumExecutable("chrome", env, platform)
+      resolved = chromiumExecutable("chrome", env, platform, pathExists)
     } catch (error) {
       return {
         supported: false,
