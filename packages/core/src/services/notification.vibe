@@ -1,5 +1,5 @@
 // spec/core/notifications/index.md, "Inbox mutations retain stable IDs and increasing sequence coordinates"; spec/core/notifications/index.md, "Acknowledgement publishes success while ambiguity requires reconciliation"; spec/core/notifications/index.md, "Read fences use quiescent durable state and restart reloads that state"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"; spec/core/notifications/index.md, "Group count and expiry use the current row and commit time"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"; spec/core/notifications/recovery.md, "Availability and in-flight ownership decide recovery admission"; spec/core/notifications/recovery.md, "Failure cleanup retains attempt ownership and elapsed time controls the next retry"; spec/core/notifications/recoveryOwners.md, "A successful old callback clears the map only if its own identity is still mapped"; spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { delayMs } from "../../gen/core__notifications__recovery.effect.vibe"
 import { keptLink, nativeRoute, type LinkText, type RouteText } from "../../gen/core__notifications.effect.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
@@ -269,7 +269,7 @@ effect function recover(
           agentId: runtime.agentId,
           attempt,
           retryAfterSeconds: retryAfterSeconds(delay),
-          error: errorText(error),
+          error: formatError(error),
         },
         "NotificationService recovery failed; backing off",
       )

@@ -3,6 +3,10 @@ import { Effect } from "effect"
 import { assert, describe, it } from "vitest"
 import { browserCaptureAudio, encodeMonoPcm16WavChunks, startCumulativeMicrophoneCapture } from "../src/index.vibe"
 
+const blockSamples = 2048
+const toneRms = Math.SQRT1_2
+const toneRmsTolerance = 0.05
+
 async function runToneCapture(sharedContext: AudioContext | undefined) {
   const sourceContext = new AudioContext()
   const destination = sourceContext.createMediaStreamDestination()
@@ -14,7 +18,7 @@ async function runToneCapture(sharedContext: AudioContext | undefined) {
   const sampleRate = sharedContext?.sampleRate ?? sourceContext.sampleRate
   const metered: Array<{ readonly level: number; readonly endSample: number; readonly sampleRate: number }> = []
   const previews: Array<{ readonly samples: number; readonly sampleRate: number; readonly wavBytes: number }> = []
-  const firstMeter = Promise.withResolvers<void>()
+  const toneMetered = Promise.withResolvers<void>()
   const firstPreview = Promise.withResolvers<void>()
 
   const capture = await Effect.runPromise(startCumulativeMicrophoneCapture({
@@ -22,13 +26,13 @@ async function runToneCapture(sharedContext: AudioContext | undefined) {
     stream: destination.stream,
     sampleRate,
     maxSeconds: 2,
-    minimumNewSamples: 2048,
+    minimumNewSamples: blockSamples,
     previewIntervalMs: 50,
     speechThreshold: 0.001,
     ...(sharedContext === undefined ? {} : { sharedContext }),
     meter: (level, endSample, rate) => {
       metered.push({ level, endSample, sampleRate: rate })
-      if (endSample >= 2048) firstMeter.resolve()
+      if (Math.abs(level - toneRms) < toneRmsTolerance) toneMetered.resolve()
     },
     onPreview: async (chunks, rate) => {
       const wav = await Effect.runPromise(encodeMonoPcm16WavChunks(chunks, rate))
@@ -40,11 +44,11 @@ async function runToneCapture(sharedContext: AudioContext | undefined) {
 
   try {
     await Effect.runPromise(Effect.raceFirst(
-      Effect.promise(() => Promise.all([firstMeter.promise, firstPreview.promise])),
-      Effect.andThen(Effect.sleep("5 seconds"), Effect.fail(new Error("AudioWorklet capture did not deliver samples in Chromium"))),
+      Effect.promise(() => Promise.all([toneMetered.promise, firstPreview.promise])),
+      Effect.andThen(Effect.sleep("5 seconds"), Effect.fail(new Error("AudioWorklet capture did not meter the tone and offer a preview in Chromium"))),
     ))
     const snap = await capture.snapshot()
-    return { capture, metered, previews, snap }
+    return { capture, metered, previews, snap, sampleRate }
   } finally {
     capture.close()
     oscillator.stop()
@@ -63,9 +67,12 @@ describe("Browser voice capture in Chromium", () => {
     assert.isAbove(openedRate, 0)
 
     const ownedRun = await runToneCapture(undefined)
-    assert.isAbove(ownedRun.metered.length, 0)
-    assert.isAbove(ownedRun.metered[0].level, 0)
-    assert.strictEqual(ownedRun.metered[0].endSample, 2048)
+    assert.isTrue(ownedRun.metered.some(({ level }) => Math.abs(level - toneRms) < toneRmsTolerance))
+    assert.deepStrictEqual(
+      ownedRun.metered.map(({ endSample, sampleRate }) => ({ endSample, sampleRate })),
+      ownedRun.metered.map((_, index) => ({ endSample: (index + 1) * blockSamples, sampleRate: ownedRun.sampleRate })),
+    )
+    assert.isTrue(ownedRun.metered.every(({ level }) => level >= 0 && level <= 1))
     assert.isAbove(ownedRun.previews.length, 0)
     assert.strictEqual(ownedRun.previews[0].wavBytes, 44 + ownedRun.previews[0].samples * 2)
 

@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { type Foreign, foreign, foreignSync, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { extractorResendWait, type ExtractorRefusal } from "../../gen/core__models.effect.vibe"
@@ -126,7 +126,7 @@ export effect function runExtractorPipeline<TParsed>(
       args.runtime.logger.warn(
         {
           src: "lifeops:extractor-pipeline",
-          error: errorText(thrown),
+          error: formatError(thrown),
         },
         "Extractor pipeline model call failed",
       )

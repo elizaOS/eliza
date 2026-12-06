@@ -162,6 +162,7 @@ export interface ReminderRequest {
 
 export type ReminderOutcome =
   | { readonly kind: "malformed" }
+  | { readonly kind: "blankTitle"; readonly intent: ReminderIntent }
   | { readonly kind: "notRequested"; readonly intent: ReminderIntent }
   | { readonly kind: "unverified"; readonly intent: ReminderIntent }
   | { readonly kind: "badTime"; readonly intent: ReminderIntent }
@@ -234,6 +235,7 @@ export effect function createReminder(request: ReminderRequest) {
     if (checked.reminderPhase !== "IntentReady") {
       return { kind: verified ? "notRequested" : "unverified", intent: checked } satisfies ReminderOutcome
     }
+    if (plan.title.trim() === "") return { kind: "blankTitle", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
@@ -287,6 +289,7 @@ export effect function createReminder(request: ReminderRequest) {
 export function reminderReply(outcome: ReminderOutcome): ActionResult {
   switch (outcome.kind) {
     case "malformed": return { success: false, text: "The reminder plan was incomplete, so no reminder was saved.", data: { outcome: "REMINDER_PLAN_INVALID" } }
+    case "blankTitle": return { success: false, text: "What should the reminder be called?", data: { outcome: "REMINDER_TITLE_MISSING" } }
     case "notRequested": return { success: false, text: "I didn't save a reminder because your message didn't ask me to remind you.", data: { outcome: "OWNER_REMINDER_INTENT_MISMATCH" } }
     case "unverified": return { success: false, text: "I couldn't confirm from your message that you asked for a reminder, so no reminder was saved.", data: { outcome: "OWNER_REMINDER_INTENT_UNVERIFIED" } }
     case "badTime": return { success: false, text: "I couldn't read that reminder time. When should I remind you?", data: { outcome: "REMINDER_TIME_INVALID" } }

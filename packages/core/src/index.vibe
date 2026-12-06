@@ -1213,7 +1213,6 @@ export {
 } from "./runtime/agent-settings.vibe"
 export { getAmbientSingleton } from "./ambient-context.vibe"
 export { own } from "./owned.vibe"
-export { errorText } from "./utils/errors.vibe"
 export { failWhenAborted, timerDelay } from "./utils/retry.vibe"
 export { processEnv, rawEnv } from "./utils/environment.vibe"
 export { parseJSONObjectFromText } from "./utils/json5-model-output.vibe"
