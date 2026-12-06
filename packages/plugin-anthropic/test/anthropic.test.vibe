@@ -38,7 +38,6 @@ import {
 } from "../src/index.vibe"
 
 module node {
-  import { once } from "node:events"
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { tmpdir } from "node:os"
@@ -47,10 +46,8 @@ module node {
 
   /** @throws {never} */
   export function makeBaseRuntime(): CoreIAgentRuntime {
-    return new CoreAgentRuntime({
-      logLevel: "fatal",
-      character: { name: "Ada", bio: [] },
-    })
+    const character = { name: "Ada", bio: [] as string[] }
+    return new CoreAgentRuntime({ character, logLevel: "fatal" })
   }
 
   /** @throws {never} */
@@ -151,11 +148,11 @@ void run()
   ): Promise<CapturedAnthropicServer> {
     const requests: CapturedRequest[] = []
     const modelRequests: CapturedRequest[] = []
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+    const srv = createServer((req, res) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
       req.on("end", () => {
-        const raw = Buffer.concat(chunks)
+        const raw = Buffer.concat(parts)
         let json: Record<string, unknown> | undefined
         if (raw.length > 0) {
           try {
@@ -188,15 +185,14 @@ void run()
         respond(entry, req, res)
       })
     })
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    const addr = server.address()
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    await new Promise<void>((ready) => { srv.listen(0, "127.0.0.1", ready) })
+    const bound = srv.address()
+    const listenPort = bound && typeof bound === "object" ? bound.port : 0
     return {
-      baseUrl: `http://127.0.0.1:${port}/v1`,
+      baseUrl: `http://127.0.0.1:${listenPort}/v1`,
       requests,
       modelRequests,
-      close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+      close: () => new Promise<void>((done) => { srv.close(() => done()) }),
     }
   }
 }

@@ -4,9 +4,12 @@ import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.e
 import {
   claimScheduledTask,
   evaluateTrigger,
+  makeDatabaseScheduleAnchors,
+  makeDatabaseScheduleAnchorsLayer,
   makeMemoryScheduleAnchorsLayer,
   schedulingPlugin,
   SchedulingService,
+  type ScheduleAnchorCacheAdapter,
 } from "../src/index.vibe"
 
 it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically")`, effect () => {
@@ -103,5 +106,68 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
     assert.isNull(nestedTickResult)
     assert.deepStrictEqual(hookEpochs, [1])
     assert.strictEqual(schedulingPlugin.name, "@elizaos/plugin-scheduling")
+  })
+})
+
+it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseScheduleAnchors (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  try TestClock.adjust("1 second")
+  const cache = new Map<string, unknown>()
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+
+  const store = makeDatabaseScheduleAnchors(adapter, "sched:test:")
+  try store.write("dossier", {
+    anchorTask: "dossier",
+    anchorRevision: 1,
+    anchorOccurrence: 1,
+    eligible: true,
+    consumed: false,
+  })
+
+  provide makeDatabaseScheduleAnchorsLayer(adapter, "sched:test:") {
+    const firstClaim = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const secondClaim = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const persisted = try store.read("dossier")
+    try Effect.try(() => {
+      assert.strictEqual(firstClaim, "ClaimAnchor")
+      assert.strictEqual(secondClaim, "ClaimRaced")
+      assert.strictEqual(persisted?.consumed, true)
+      assert.strictEqual(persisted?.anchorRevision, 2)
+    })
+  }
+
+  cache.set("sched:test:dossier", { malformed: 42 })
+  const malformedErr = try Effect.flip(store.read("dossier"))
+  try Effect.try(() => {
+    assert.strictEqual(malformedErr._tag, "AnchorStoreUnavailable")
+    assert.include(malformedErr.reason, "malformed")
   })
 })

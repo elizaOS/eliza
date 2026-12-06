@@ -66,11 +66,17 @@ function wordsOf(text: string): Set<string> {
 }
 
 export function nearMissTodos(list: Todos, target: string): readonly Todo[] {
-  const asked = wordsOf(target)
-  return list.todos.filter((todo) => {
-    const kept = wordsOf(todo.content)
-    return nearMiss([...asked].filter((word) => kept.has(word)).length, asked.size, kept.size)
-  })
+  const askedWords = wordsOf(target)
+  const matches: Todo[] = []
+  for (const item of list.todos) {
+    const itemWords = wordsOf(item.content)
+    let shared = 0
+    for (const token of askedWords) {
+      if (itemWords.has(token)) shared += 1
+    }
+    if (nearMiss(shared, askedWords.size, itemWords.size)) matches.push(item)
+  }
+  return matches
 }
 
 export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}): TodoStore.Shape {
@@ -101,7 +107,9 @@ export function makeMemoryTodoStoreLayer(seed: Readonly<Record<string, Todos>> =
   return Layer.succeed(TodoStore, makeMemoryTodoStore(seed))
 }
 
-export function makeDatabaseTodoStore(adapter: IDatabaseAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
+export type TodoCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
+
+export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
   const load = effect (ownerId: string): Todos!TodoStoreUnavailable => {
     const key = `${keyPrefix}${ownerId}`
     const map = try tryPromise({
@@ -139,7 +147,7 @@ export function makeDatabaseTodoStore(adapter: IDatabaseAdapter, keyPrefix = "el
   }
 }
 
-export function makeDatabaseTodoStoreLayer(adapter: IDatabaseAdapter, keyPrefix = "eliza:todos:") {
+export function makeDatabaseTodoStoreLayer(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:") {
   return Layer.succeed(TodoStore, makeDatabaseTodoStore(adapter, keyPrefix))
 }
 
@@ -289,6 +297,49 @@ function ownerOf(runtime: IAgentRuntime): string {
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
 }
 
+async function withOwnerTodos<R>(
+  runtime: IAgentRuntime,
+  run: (service: TodosService, ownerId: string) => Promise<R>,
+): Promise<R | { readonly refused: string }> {
+  const service = getService(runtime)
+  if (!service) return { refused: "Todos service is unavailable." }
+  return run(service, ownerOf(runtime))
+}
+
+async function runTodoTargetMutation(
+  runtime: IAgentRuntime,
+  messageId: string | undefined,
+  actionTag: string,
+  target: string,
+  mutate: (ctx: {
+    readonly service: TodosService
+    readonly ownerId: string
+    readonly before: Todos
+    readonly content: string
+    readonly todoId: number
+    readonly key: string
+  }) => Promise<Todos>,
+  formatSuccess: (content: string) => string,
+  suggestNearMiss = false,
+) {
+  return withOwnerTodos(runtime, async (service, ownerId) => {
+    const before = await runPromise(service.getState(ownerId))
+    const { content, todoId } = parseTarget(target, before)
+    const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const after = await mutate({ service, ownerId, before, content, todoId, key })
+    if (after.lastOutcome === "Missed") {
+      if (suggestNearMiss) {
+        const offered = nearMissTodos(before, content)
+        if (offered.length > 0) {
+          return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
+        }
+      }
+      return { refused: `No to-do matches "${target}".` }
+    }
+    return { filed: [] as const, text: formatSuccess(content), data: { outcome: after.lastOutcome } }
+  })
+}
+
 export const todosAction = defineAction(todoActionInstance, {
   description: "Owner's persistent to-do list. Supports create, start, complete, cancel, reopen, rename, delete, list_todos, and two-step clear.",
   similes: ["TODOS", "CREATE_TODO", "COMPLETE_TODO", "CANCEL_TODO", "RENAME_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
@@ -300,125 +351,106 @@ export const todosAction = defineAction(todoActionInstance, {
     confirmed: "Explicit owner confirmation when completing a previewed clear.",
   },
   handle: {
-    Create: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const content = input.content.trim()
-      if (content === "") return { refused: "To-do content cannot be blank." }
-      const key = `${tools.message.id ?? "msg"}:create:${content}`
-      const affirmed = isAffirmativeConfirmationReply(tools.message)
-      const after = await service.create(ownerId, key, content, affirmed)
-      if (after.lastOutcome === "Duplicate") {
-        return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
-      }
-      return { filed: [], text: `Added "${content}".`, data: { outcome: "applied", count: after.todos.length } }
-    },
-    Start: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const key = `${tools.message.id ?? "msg"}:start:${todoId || content}`
-      const after = await service.setStatus(ownerId, key, content, todoId, "TodoInProgress", Date.now())
-      if (after.lastOutcome === "Missed") {
-        const offered = nearMissTodos(before, content)
-        return { refused: offered.length > 0 ? `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` : `No to-do matches "${input.target}".` }
-      }
-      return { filed: [], text: `"${content}" is now in progress.`, data: { outcome: after.lastOutcome } }
-    },
-    Complete: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const key = `${tools.message.id ?? "msg"}:complete:${todoId || content}`
-      const after = await service.setStatus(ownerId, key, content, todoId, "TodoCompleted", Date.now())
-      if (after.lastOutcome === "Missed") return { refused: `No to-do matches "${input.target}".` }
-      return { filed: [], text: `"${content}" is now completed.`, data: { outcome: after.lastOutcome } }
-    },
-    Cancel: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const key = `${tools.message.id ?? "msg"}:cancel:${todoId || content}`
-      const after = await service.setStatus(ownerId, key, content, todoId, "TodoCancelled", Date.now())
-      if (after.lastOutcome === "Missed") return { refused: `No to-do matches "${input.target}".` }
-      return { filed: [], text: `"${content}" is now cancelled.`, data: { outcome: after.lastOutcome } }
-    },
-    Reopen: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const key = `${tools.message.id ?? "msg"}:reopen:${todoId || content}`
-      const after = await service.setStatus(ownerId, key, content, todoId, "TodoPending", Date.now())
-      if (after.lastOutcome === "Missed") return { refused: `No to-do matches "${input.target}".` }
-      return { filed: [], text: `"${content}" is open again.`, data: { outcome: after.lastOutcome } }
-    },
-    Rename: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const renamed = input.content.trim()
-      if (renamed === "") return { refused: "New to-do text cannot be blank." }
-      const key = `${tools.message.id ?? "msg"}:rename:${todoId || content}`
-      const after = await service.rename(ownerId, key, content, todoId, renamed)
-      if (after.lastOutcome === "Missed") return { refused: `No to-do matches "${input.target}".` }
-      return { filed: [], text: `Renamed "${content}" to "${renamed}".`, data: { outcome: after.lastOutcome } }
-    },
-    Delete: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const { content, todoId } = parseTarget(input.target, before)
-      const key = `${tools.message.id ?? "msg"}:delete:${todoId || content}`
-      const after = await service.delete(ownerId, key, content, todoId)
-      if (after.lastOutcome === "Missed") return { refused: `No to-do matches "${input.target}".` }
-      return { filed: [], text: `Deleted "${content}".`, data: { outcome: after.lastOutcome } }
-    },
-    ListTodos: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
-      const rows = await service.list(ownerId, filter)
-      const todos = rows.map((r) => r.value)
-      return {
-        filed: [],
-        text: renderTodos(todos, true) || "Your to-do list is empty.",
-        data: { count: todos.length },
-      }
-    },
-    Clear: async (input, tools) => {
-      const service = getService(tools.runtime)
-      if (!service) return { refused: "Todos service is unavailable." }
-      const ownerId = ownerOf(tools.runtime)
-      const before = await runPromise(service.getState(ownerId))
-      const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
-      if (!before.clearPreviewed) {
-        const previewed = await service.previewClear(ownerId, key)
-        return {
-          asked: `This clears ${previewed.previewIds.length} to-dos. Reply yes to confirm.`,
-          data: { outcome: "preview", count: previewed.previewIds.length },
+    Create: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const content = input.content.trim()
+        if (content === "") return { refused: "To-do content cannot be blank." }
+        const key = `${tools.message.id ?? "msg"}:create:${content}`
+        const affirmed = isAffirmativeConfirmationReply(tools.message)
+        const after = await service.create(ownerId, key, content, affirmed)
+        if (after.lastOutcome === "Duplicate") {
+          return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
         }
-      }
-      const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
-      const after = await service.confirmClear(ownerId, key, affirmed)
-      return {
-        filed: [],
-        text: affirmed ? `Cleared ${before.todos.length - after.todos.length} to-dos.` : "Kept your to-do list as it was.",
-        data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.length },
-      }
+        return { filed: [] as const, text: `Added "${content}".`, data: { outcome: "applied", count: after.todos.length } }
+      }),
+    Start: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "start",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoInProgress", Date.now()),
+        (content) => `"${content}" is now in progress.`,
+        true,
+      ),
+    Complete: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "complete",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCompleted", Date.now()),
+        (content) => `"${content}" is now completed.`,
+      ),
+    Cancel: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "cancel",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCancelled", Date.now()),
+        (content) => `"${content}" is now cancelled.`,
+      ),
+    Reopen: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "reopen",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoPending", Date.now()),
+        (content) => `"${content}" is open again.`,
+      ),
+    Rename: (input, tools) => {
+      const renamed = input.content.trim()
+      if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
+      return runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "rename",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
+        (content) => `Renamed "${content}" to "${renamed}".`,
+      )
     },
+    Delete: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "delete",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.delete(ownerId, key, content, todoId),
+        (content) => `Deleted "${content}".`,
+      ),
+    ListTodos: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
+        const rows = await service.list(ownerId, filter)
+        const todos = rows.map((r) => r.value)
+        return {
+          filed: [] as const,
+          text: renderTodos(todos, true) || "Your to-do list is empty.",
+          data: { count: todos.length },
+        }
+      }),
+    Clear: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const before = await runPromise(service.getState(ownerId))
+        const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
+        if (!before.clearPreviewed) {
+          const previewed = await service.previewClear(ownerId, key)
+          return {
+            asked: `This clears ${previewed.previewIds.length} to-dos. Reply yes to confirm.`,
+            data: { outcome: "preview", count: previewed.previewIds.length },
+          }
+        }
+        const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
+        const after = await service.confirmClear(ownerId, key, affirmed)
+        return {
+          filed: [] as const,
+          text: affirmed ? `Cleared ${before.todos.length - after.todos.length} to-dos.` : "Kept your to-do list as it was.",
+          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.length },
+        }
+      }),
   },
 })
 

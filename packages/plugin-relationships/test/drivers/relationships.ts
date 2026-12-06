@@ -4,28 +4,27 @@ import type { Event, RelationshipGraph } from "../../gen/relationships.ts"
 import { Effect } from "effect"
 import { RelationshipsService } from "../../src/index.vibe"
 
-const services = new Map<string, RelationshipsService>()
+const graphs = new Map<string, RelationshipsService>()
 
-function getOrCreate(key: string): RelationshipsService {
-  const existing = services.get(key)
-  if (existing) return existing
-  const created = new RelationshipsService()
-  services.set(key, created)
-  return created
+function graphService(key: string): RelationshipsService {
+  const existing = graphs.get(key)
+  if (existing !== undefined) return existing
+  const service = new RelationshipsService()
+  graphs.set(key, service)
+  return service
 }
 
 export const driver: Driver = {
-  reset() {
-    services.clear()
+  reset: () => {
+    graphs.clear()
     return Promise.resolve()
   },
   async dispatch(key: string, event: Event) {
-    const service = getOrCreate(key)
-    const outcome = await Effect.runPromise(Effect.exit(service.step(event)))
-    return outcome._tag === "Success" ? "accepted" : "refused"
+    const exit = await Effect.runPromise(Effect.exit(graphService(key).step(event)))
+    return exit._tag === "Success" ? "accepted" : "refused"
   },
   observe(key: string): Promise<RelationshipGraph> {
-    return Effect.runPromise(getOrCreate(key).getGraph())
+    return Effect.runPromise(graphService(key).getGraph())
   },
 }
 

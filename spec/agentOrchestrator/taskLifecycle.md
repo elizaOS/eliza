@@ -138,3 +138,19 @@ pure def sometimesTaskReopened(t: TaskLifecycle): bool =
   t.status == TaskOpen and t.generation > 1
 pure val eval_witness_sometimesTaskReopened = ("activateTask", "archiveTask", "reopenTask")
 ```
+
+### The TASKS action is offered in coding and connector contexts to the owner alone
+
+```quint
+import agent.* from "../kinds/agent"
+type TasksActionInput = | RunTasks
+pure val tasksAction: Action = {
+  name: "TASKS",
+  contexts: Set(C::Code, C::Automation, C::AgentInternal, C::Connectors),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: List(),
+}
+```

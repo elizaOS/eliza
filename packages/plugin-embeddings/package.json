@@ -29,5 +29,6 @@
       "default": "./dist/src/index.js"
     }
   },
-  "name": "@elizaos/plugin-embeddings"
+  "name": "@elizaos/plugin-embeddings",
+  "description": "Text and batch embedding provider plugin with primary/fallback routing and dimension validation"
 }

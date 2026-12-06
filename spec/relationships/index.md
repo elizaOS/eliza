@@ -114,8 +114,19 @@ pure def alwaysEdgesAreDistinct(s: RelationshipGraph): bool =
   s.edges.every(e => s.edges.select(o => sameEdge(o, e)).length() == 1)
 pure def sometimesMergedAfterEdgeAdded(s: RelationshipGraph): bool =
   s.revision >= 4 and s.entities.length() >= 1 and s.identities.length() >= 1
+pure val eval_witness_sometimesMergedAfterEdgeAdded = (
+  ("addEntity", "owner", "ada", "Ada"),
+  ("addEntity", "owner", "grace", "Grace"),
+  ("addRelationship", { edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }),
+  ("recordIdentity", { tenant: "owner", entity: "grace", identitySource: "email", identityValue: "grace@example.com" }),
+  ("mergeGraphEntities", "owner", "ada", Set("grace")),
+)
 pure def sometimesMultiTenantGraph(s: RelationshipGraph): bool =
   s.entities.some(e => e.space == "owner") and s.entities.some(e => e.space == "other")
+pure val eval_witness_sometimesMultiTenantGraph = (
+  ("addEntity", "owner", "ada", "Ada"),
+  ("addEntity", "other", "ada", "Ada"),
+)
 ```
 
 ### RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them

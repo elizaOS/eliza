@@ -85,5 +85,18 @@ pure def alwaysCompletedRunsAreFinished(s: TrajectoryBuffer): bool = s.completed
 pure def alwaysEvictionsAreNonNegative(s: TrajectoryBuffer): bool = s.totalEvicted >= 0
 pure def stepEvictionsNeverDecrease(before: TrajectoryBuffer, after: TrajectoryBuffer): bool = after.totalEvicted >= before.totalEvicted
 pure def sometimesRunRecordedAndCompleted(s: TrajectoryBuffer): bool = s.completed.some(e => e.records.length() >= 1)
+pure val eval_witness_sometimesRunRecordedAndCompleted = (
+  ("startRun", "run-1", "agent-1"),
+  ("recordTrace", "run-1", ProviderRead),
+  ("finishRun", "run-1", false),
+)
 pure def sometimesRingBufferEvicted(s: TrajectoryBuffer): bool = s.totalEvicted >= 1 and s.completed.length() == s.maxCompleted
+pure val eval_witness_sometimesRingBufferEvicted = (
+  ("startRun", "run-1", "agent-1"),
+  ("finishRun", "run-1", false),
+  ("startRun", "run-2", "agent-1"),
+  ("finishRun", "run-2", false),
+  ("startRun", "run-3", "agent-1"),
+  ("finishRun", "run-3", false),
+)
 ```

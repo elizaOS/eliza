@@ -29,5 +29,6 @@
       "default": "./dist/src/index.js"
     }
   },
-  "name": "@elizaos/plugin-anthropic"
+  "name": "@elizaos/plugin-anthropic",
+  "description": "Anthropic Claude model provider plugin with streaming, prompt caching, and OAuth/API key authentication"
 }

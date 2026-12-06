@@ -75,6 +75,16 @@ pure def alwaysWrittenRowsHaveNonEmptyScope(s: SqlAdapterState): bool =
   s.rowScopes.every(r => r.rowTenant != "" and r.rowAgent != "")
 pure def sometimesScopedRowWrittenInTransaction(s: SqlAdapterState): bool =
   s.open and s.inTransaction and s.rowScopes.length() >= 1
+pure val eval_witness_sometimesScopedRowWrittenInTransaction = (
+  ("attachAdapter", List({ revision: 1, checksum: "sha256-1" }), List({ revision: 1, checksum: "sha256-1" }), true, true, { tenantId: "tenant", agentId: "agent" }),
+  "beginSqlTx",
+  ("writeScopedRow", { rowTenant: "tenant", rowAgent: "agent" }),
+)
 pure def sometimesAdapterClosedAfterWrite(s: SqlAdapterState): bool =
   not(s.open) and s.rowScopes.length() >= 1
+pure val eval_witness_sometimesAdapterClosedAfterWrite = (
+  ("attachAdapter", List({ revision: 1, checksum: "sha256-1" }), List({ revision: 1, checksum: "sha256-1" }), true, true, { tenantId: "tenant", agentId: "agent" }),
+  ("writeScopedRow", { rowTenant: "tenant", rowAgent: "agent" }),
+  "closeAdapter",
+)
 ```

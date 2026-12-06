@@ -70,6 +70,21 @@ module node {
     rmSync(dir, { recursive: true, force: true })
   }
 
+  /** @throws {never} */
+  export function createDeferredPrompt(): {
+    promise: Promise<{ readonly output: string; readonly stopReason: string }>
+    release: (value: { readonly output: string; readonly stopReason: string }) => void
+    fail: (cause: Error) => void
+  } {
+    let release!: (value: { readonly output: string; readonly stopReason: string }) => void
+    let fail!: (cause: Error) => void
+    const promise = new Promise<{ readonly output: string; readonly stopReason: string }>((resolve, reject) => {
+      release = resolve
+      fail = reject
+    })
+    return { promise, release, fail }
+  }
+
   const FAKE_ACP_AGENT = [
     'let buffer = ""',
     'const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n")',
@@ -128,25 +143,25 @@ module node {
   export async function startFakeCerebras(content: string): Promise<FakeCerebras> {
     const requests: CerebrasRequest[] = []
     const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      const bodyParts: Buffer[] = []
+      req.on("data", (piece: Buffer) => bodyParts.push(piece))
       req.on("end", () => {
-        requests.push({ path: req.url ?? "", authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) })
+        requests.push({ path: req.url ?? "", authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(bodyParts).toString("utf8")) })
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens_details: { cached_tokens: 64 } } }))
       })
     })
     await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()) })
-    const bound = server.address()
-    const port = typeof bound === "object" && bound !== null ? bound.port : 0
+    const addr = server.address()
+    const listenPort = addr && typeof addr === "object" ? addr.port : 0
     return {
-      endpoint: `http://127.0.0.1:${port}/v1`,
+      endpoint: `http://127.0.0.1:${listenPort}/v1`,
       requests,
-      stop: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+      stop: async () => new Promise<void>((done) => { server.close(() => done()) }),
     }
   }
 }
-import { initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
+import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
 import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
 import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
@@ -583,13 +598,35 @@ it.effect('A queued coding task attaches to its task document when a freed slot 
   })
 })
 
-it.effect('A spawn held by the worker cap reports that it queued instead of claiming a session spawned (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+function makeReadySessionInfo(id: string, label: string, workdir: string): SessionInfo {
+  return {
+    id,
+    name: label,
+    label,
+    agentType: "elizaos",
+    workdir,
+    status: "ready",
+    createdAt: new Date().toISOString(),
+    lastActivityAt: Date.now(),
+    approvalPreset: "standard",
+    slotClass: "worker",
+    metadata: {},
+  }
+}
+
+function makeFakeTaskHarness(withWaves = true) {
   const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
   const tasks = new OrchestratorTaskService()
   const runtime = makeMockRuntime({
     [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
     [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    ...(withWaves ? { [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor() } : {}),
   })
+  return { acp, tasks, runtime }
+}
+
+it.effect('A spawn held by the worker cap reports that it queued instead of claiming a session spawned (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const { runtime } = makeFakeTaskHarness(false)
   const workdir = try ensureTaskWorkdir("orch-test-queued-spawn")
   const spawnParams = (task: string) => ({ parameters: { action: "spawn_agent", task, requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir } })
   const firstRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn one"), undefined, spawnParams("Build packages/a/src/one.ts")))
@@ -614,19 +651,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   const acp = new AcpService(undefined, { transport })
   const events: string[] = []
   acp.onSessionEvent((sessionId, event) => { events.push(`${sessionId}:${event}`) })
-  const session: SessionInfo = {
-    id: "sess-real",
-    name: "Ada",
-    label: "Ada",
-    agentType: "elizaos",
-    workdir: dir,
-    status: "ready",
-    createdAt: new Date().toISOString(),
-    lastActivityAt: Date.now(),
-    approvalPreset: "standard",
-    slotClass: "worker",
-    metadata: {},
-  }
+  const session = makeReadySessionInfo("sess-real", "Ada", dir)
   acp.store.create(session)
   try acp.admissionStep({ type: "spawnWorker" })
   transport.spawn(session, { PATH: "/usr/bin:/bin" }, command)
@@ -1075,21 +1100,8 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
   const command = writeFakeAcpAgent(dir)
   const transport = new NativeStdioAcpTransport()
   const acp = new AcpService(undefined, { transport })
-  const makeSession = (id: string): SessionInfo => ({
-    id,
-    name: id,
-    label: id,
-    agentType: "elizaos",
-    workdir: dir,
-    status: "ready",
-    createdAt: new Date().toISOString(),
-    lastActivityAt: Date.now(),
-    approvalPreset: "standard",
-    slotClass: "worker",
-    metadata: {},
-  })
   const spawnReal = (id: string) => effect {
-    const sess = makeSession(id)
+    const sess = makeReadySessionInfo(id, id, dir)
     acp.store.create(sess)
     try acp.admissionStep({ type: "spawnWorker" })
     transport.spawn(sess, { PATH: "/usr/bin:/bin" }, command)
@@ -1126,9 +1138,9 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       })
     },
     Effect.ignore(effect {
-      try tryPromise(() => transport.close(makeSession("sess-timeout")))
-      try tryPromise(() => transport.close(makeSession("sess-exit42")))
-      try tryPromise(() => transport.close(makeSession("sess-garbage")))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-timeout", "sess-timeout", dir)))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-exit42", "sess-exit42", dir)))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-garbage", "sess-garbage", dir)))
       removeTempDir(dir)
     }),
   )
@@ -1140,10 +1152,10 @@ it.effect('Cancelling a running coding session keeps it cancelled when its in-fl
     id: "gated",
     spawn() { return { ok: true } },
     prompt() {
-      return new Promise<{ readonly output: string, readonly stopReason: string }>((resolve, reject) => {
-        turn.release = resolve
-        turn.fail = reject
-      })
+      const deferred = createDeferredPrompt()
+      turn.release = deferred.release
+      turn.fail = deferred.fail
+      return deferred.promise
     },
     async cancel() { return },
     async close() { return },
@@ -1174,15 +1186,9 @@ it.effect('Cancelling a running coding session keeps it cancelled when its in-fl
   assert.strictEqual(acp.getCapacity().activeWorkers, 0)
 })
 
-it.effect('Resuming a paused task whose session errored reports the ended session instead of resuming it (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
-  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
-  const tasks = new OrchestratorTaskService()
-  const runtime = makeMockRuntime({
-    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
-    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
-    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
-  })
-  const workdir = try ensureTaskWorkdir("orch-test-resume-crash")
+effect function createPausedErroredTask(slug: string) {
+  const { acp, tasks, runtime } = makeFakeTaskHarness()
+  const workdir = try ensureTaskWorkdir(slug)
   const createRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
     parameters: { action: "create", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
   }))
@@ -1192,6 +1198,11 @@ it.effect('Resuming a paused task whose session errored reports the ended sessio
   const sessionLabel = acp.getSession(sessionId)!.label
   const pauseRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("pause"), undefined, { parameters: { action: "control", controlAction: "pause", taskId } }))
   try tryPromise(() => acp.handleAgentExit(sessionId, "agent exited"))
+  return { acp, tasks, runtime, createRes, pauseRes, taskId, sessionId, sessionLabel }
+}
+
+it.effect('Resuming a paused task whose session errored reports the ended session instead of resuming it (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const { acp, tasks, runtime, createRes, pauseRes, taskId, sessionId, sessionLabel } = try createPausedErroredTask("orch-test-resume-crash")
   const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId, instruction: "continue after crash" } }))
   const historyRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
 
@@ -1208,13 +1219,7 @@ it.effect('Resuming a paused task whose session errored reports the ended sessio
 })
 
 it.effect('Resuming with an instruction on an unknown task reports the task as not found instead of a send failure (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
-  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
-  const tasks = new OrchestratorTaskService()
-  const runtime = makeMockRuntime({
-    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
-    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
-    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
-  })
+  const { runtime } = makeFakeTaskHarness()
   const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId: "task-missing", instruction: "continue" } }))
 
   try Effect.try(() => {
@@ -1224,22 +1229,7 @@ it.effect('Resuming with an instruction on an unknown task reports the task as n
 })
 
 it.effect('Resuming an archived task with an instruction reports the refused transition without rewriting its session history (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
-  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
-  const tasks = new OrchestratorTaskService()
-  const runtime = makeMockRuntime({
-    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
-    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
-    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
-  })
-  const workdir = try ensureTaskWorkdir("orch-test-resume-archived")
-  const createRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
-    parameters: { action: "create", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
-  }))
-  const taskId = (createRes.promptData as { taskId: string }).taskId
-  const listRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
-  const sessionId = (listRes.data as { sessions: { id: string }[] }).sessions[0]!.id
-  const pauseRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("pause"), undefined, { parameters: { action: "control", controlAction: "pause", taskId } }))
-  try tryPromise(() => acp.handleAgentExit(sessionId, "agent exited"))
+  const { tasks, runtime, createRes, pauseRes, taskId } = try createPausedErroredTask("orch-test-resume-archived")
   const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "control", controlAction: "archive", taskId } }))
   const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId, instruction: "continue after crash" } }))
 

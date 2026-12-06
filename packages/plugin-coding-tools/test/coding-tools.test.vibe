@@ -62,10 +62,8 @@ module node {
 
   /** @throws {never} */
   export function makeBaseRuntime(): CoreIAgentRuntime {
-    return new CoreAgentRuntime({
-      logLevel: "fatal",
-      character: { name: "CodingToolsTest", bio: [] },
-    })
+    const character = { name: "CodingToolsTest", bio: [] as string[] }
+    return new CoreAgentRuntime({ character, logLevel: "fatal" })
   }
 
   export async function makeTempWorkspace(prefix: string): Promise<string> {
@@ -165,18 +163,34 @@ class MockDeviceFilesystemService extends Service {
 
   override async stop(): Promise<void> {}
 
-  async read(filePath: string): Promise<string> {
+  async read(filePath: string, encoding?: "utf8" | "base64"): Promise<string> {
     const found = this.files.get(filePath)
     if (this.shouldFail() || found === undefined) throw new Error(`ENOENT: ${filePath}`)
-    return found
+    if (encoding !== "base64") return found
+    const bytes = new TextEncoder().encode(found)
+    let binary = ""
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    }
+    return btoa(binary)
   }
 
   async write(filePath: string, content: string): Promise<void> {
     this.files.set(filePath, content)
   }
 
-  async list(): Promise<readonly { readonly name: string; readonly type: "file" | "directory" }[]> {
-    return [...this.files.keys()].map((name) => ({ name, type: "file" as const }))
+  async list(dir: string): Promise<readonly { readonly name: string; readonly type: "file" | "directory" }[]> {
+    const prefix = dir === "." || dir === "" || dir === "/" ? "" : `${dir.replace(/\/+$/u, "")}/`
+    const entries: { readonly name: string; readonly type: "file" | "directory" }[] = []
+    for (const key of this.files.keys()) {
+      if (prefix === "") {
+        if (!key.includes("/")) entries.push({ name: key, type: "file" })
+      } else if (key.startsWith(prefix)) {
+        const rest = key.slice(prefix.length)
+        if (!rest.includes("/")) entries.push({ name: rest, type: "file" })
+      }
+    }
+    return entries
   }
 }
 
@@ -677,22 +691,11 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }, owner.callback))
       const ownerReply = makeMessage("room-shell-journey", "owner-1", "msg-shell-2", `confirm ${challenge}`)
       const strangerReply = makeMessage("room-shell-journey", "stranger-1", "msg-shell-3", `confirm ${challenge}`)
-      const strangerConfirmed = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
+      const confirmOpts = { command: `rm -rf "${targetDir}"`, confirm: true, confirmation_challenge: challenge }
+      const strangerConfirmed = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, confirmOpts, owner.callback))
       const survivedSelfConfirm = try tryPromise(() => pathExists(targetDir))
-      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
-      const replayBlocked = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
+      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
+      const replayBlocked = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
       const keptDir = joinFs(root, "kept")
       try tryPromise(() => writeDiskFile(joinFs(keptDir, "k.txt"), "keep"))
       const bypassAttempts = [
@@ -1177,32 +1180,25 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       )
       const schemaOk = Schema.is(CodingAgentContextSchema)(ctx)
 
-      const compressedSchemaChars = (codingToolsPlugin.actions ?? []).reduce((acc, action) => {
-        return acc + JSON.stringify({
-          name: action.name,
-          description: action.descriptionCompressed ?? action.description,
-          parameters: (action.parameters ?? []).map((p) => ({
-            name: p.name,
-            description: p.descriptionCompressed ?? p.description,
-            required: p.required,
-            schema: p.schema,
-          })),
-        }).length
-      }, 0)
-      const piCoreChars = (codingToolsPlugin.actions ?? [])
-        .filter((a) => a.name === "READ" || a.name === "WRITE" || a.name === "EDIT" || a.name === "SHELL")
-        .reduce((acc, action) => {
-          return acc + JSON.stringify({
-            name: action.name,
-            description: action.descriptionCompressed ?? action.description,
-            parameters: (action.parameters ?? []).map((p) => ({
-              name: p.name,
-              description: p.descriptionCompressed ?? p.description,
-              required: p.required,
-              schema: p.schema,
-            })),
-          }).length
-        }, 0)
+      const schemaCharCount = (actions: typeof codingToolsPlugin.actions) =>
+        (actions ?? []).reduce(
+          (acc, action) =>
+            acc + JSON.stringify({
+              name: action.name,
+              description: action.descriptionCompressed ?? action.description,
+              parameters: (action.parameters ?? []).map((p) => ({
+                name: p.name,
+                description: p.descriptionCompressed ?? p.description,
+                required: p.required,
+                schema: p.schema,
+              })),
+            }).length,
+          0,
+        )
+      const compressedSchemaChars = schemaCharCount(codingToolsPlugin.actions)
+      const piCoreChars = schemaCharCount(
+        (codingToolsPlugin.actions ?? []).filter((a) => a.name === "READ" || a.name === "WRITE" || a.name === "EDIT" || a.name === "SHELL"),
+      )
 
       const execSvc = env.runtime.getService(EXEC_APPROVAL_SERVICE) as ExecApprovalService
       execSvc.addAllowlistEntry("pnpm test")
@@ -2071,26 +2067,28 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
         ["ansi.log", new TextEncoder().encode("\u001b[31mERROR\u001b[0m build failed\n\u001b[32mOK\u001b[0m done")],
         ["page.txt", new TextEncoder().encode("page one\fpage two")],
       ])
-      const deviceRuntime = {
-        ...env.runtime,
-        getService: (type: string) => type === "device_filesystem"
-          ? {
-              read: async (filePath: string, encoding?: string) => {
-                const found = deviceBytes.get(filePath)
-                if (found === undefined) throw new Error(`ENOENT: ${filePath}`)
-                return encoding === "base64"
-                  ? btoa(String.fromCharCode(...found))
-                  : new TextDecoder("utf-8").decode(found)
-              },
-              write: async (filePath: string, content: string, encoding?: string) => {
-                deviceBytes.set(filePath, encoding === "base64"
-                  ? Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0))
-                  : new TextEncoder().encode(content))
-              },
-              list: async () => [...deviceBytes.keys()].map((name) => ({ name, type: "file" as const })),
-            }
-          : env.runtime.getService(type),
-      } as unknown as IAgentRuntime
+      class MockByteDeviceFilesystemService extends Service {
+        static override serviceType = "device_filesystem"
+        override capabilityDescription = "In-memory byte device filesystem bridge for tests."
+        override async stop(): Promise<void> {}
+        async read(filePath: string, encoding?: string): Promise<string> {
+          const found = deviceBytes.get(filePath)
+          if (found === undefined) throw new Error(`ENOENT: ${filePath}`)
+          return encoding === "base64"
+            ? btoa(String.fromCharCode(...found))
+            : new TextDecoder("utf-8").decode(found)
+        }
+        async write(filePath: string, content: string, encoding?: string): Promise<void> {
+          deviceBytes.set(filePath, encoding === "base64"
+            ? Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0))
+            : new TextEncoder().encode(content))
+        }
+        async list(): Promise<readonly { readonly name: string; readonly type: "file" | "directory" }[]> {
+          return [...deviceBytes.keys()].map((name) => ({ name, type: "file" as const }))
+        }
+      }
+      env.services.set("device_filesystem", new MockByteDeviceFilesystemService(env.runtime))
+      const deviceRuntime = env.runtime
       const deviceFile = (params: Record<string, unknown>) => tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, { target: "device", ...params }))
       const binaryRead = try deviceFile({ action: "read", file_path: "img.png" })
       const binaryOverwrite = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })

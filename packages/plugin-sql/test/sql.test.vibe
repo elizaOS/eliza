@@ -4,9 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { PGlite } from "@electric-sql/pglite"
 import { vector } from "@electric-sql/pglite/vector"
 import { ChannelType, type UUID } from "@elizaos/core"
+import { Pool, type Client, type PoolClient } from "pg"
 import {
   CORE_SCHEMA_MIGRATION,
   createPgliteClient,
+  createPostgresClient,
   createSqlAdapter,
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
@@ -132,4 +134,91 @@ it.effect(`Detect migration checksum conflicts and support durable PGlite reopen
       }), orDie(tryPromise(() => pluginAdapter.close())))
     })
   }
+})
+
+it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings with transactions and savepoints (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  try tryPromise(async () => {
+    const executed: string[] = []
+    let released = 0
+    let ended = 0
+    const mockQuery = async (sql: string, _params?: readonly unknown[]) => {
+      executed.push(sql)
+      return { rows: [{ ok: true }], rowCount: 1 }
+    }
+    const poolClient = {
+      query: mockQuery,
+      release: () => { released += 1 },
+    }
+    const fakePool = Object.assign(Object.create(Pool.prototype) as Pool, {
+      query: mockQuery,
+      connect: async () => poolClient as PoolClient,
+      end: async () => { ended += 1 },
+    })
+
+    const pgPoolClient = createPostgresClient(fakePool)
+    assert.strictEqual(pgPoolClient.kind, "postgres")
+    const qRes = await pgPoolClient.query<{ ok: boolean }>("SELECT 1")
+    assert.strictEqual(qRes.rows[0]?.ok, true)
+    assert.strictEqual(qRes.affectedRows, 1)
+    await pgPoolClient.exec("SELECT 2")
+
+    const txVal = await pgPoolClient.transaction(async (tx) => {
+      await tx.query("INSERT INTO demo VALUES ($1)", ["a"])
+      return await tx.transaction(async (nested) => {
+        await nested.exec("UPDATE demo SET v = 1")
+        return "committed"
+      })
+    })
+    assert.strictEqual(txVal, "committed")
+    assert.strictEqual(released, 1)
+    assert.isTrue(executed.includes("BEGIN"))
+    assert.isTrue(executed.includes("COMMIT"))
+    assert.isTrue(executed.some((s) => s.startsWith("SAVEPOINT sp_")))
+    assert.isTrue(executed.some((s) => s.startsWith("RELEASE SAVEPOINT sp_")))
+
+    let poolRollbackCaught = false
+    try {
+      await pgPoolClient.transaction(async (tx) => {
+        await tx.transaction(async () => {
+          throw new Error("nested abort")
+        })
+      })
+    } catch {
+      poolRollbackCaught = true
+    }
+    assert.isTrue(poolRollbackCaught)
+    assert.strictEqual(released, 2)
+    assert.isTrue(executed.some((s) => s.startsWith("ROLLBACK TO SAVEPOINT sp_")))
+    assert.isTrue(executed.includes("ROLLBACK"))
+    await pgPoolClient.close()
+    assert.strictEqual(ended, 1)
+
+    const clientSql: string[] = []
+    let clientEnded = 0
+    const fakeClient = {
+      query: async (sql: string) => {
+        clientSql.push(sql)
+        return { rows: [{ n: 7 }], rowCount: 1 }
+      },
+      end: async () => { clientEnded += 1 },
+    }
+    const pgDirect = createPostgresClient(fakeClient as Client)
+    assert.strictEqual((await pgDirect.query<{ n: number }>("SELECT 7")).rows[0]?.n, 7)
+    await pgDirect.exec("SELECT 8")
+    await pgDirect.transaction(async (tx) => { await tx.query("SELECT 9") })
+    let directRollback = false
+    try {
+      await pgDirect.transaction(async () => { throw new Error("client rollback") })
+    } catch {
+      directRollback = true
+    }
+    assert.isTrue(directRollback)
+    await pgDirect.close()
+    assert.strictEqual(clientEnded, 1)
+    assert.isTrue(clientSql.includes("BEGIN") && clientSql.includes("COMMIT") && clientSql.includes("ROLLBACK"))
+
+    const fromUrl = createPostgresClient("postgres://localhost:5432/eliza_test")
+    assert.strictEqual(fromUrl.kind, "postgres")
+    await fromUrl.close()
+  })
 })

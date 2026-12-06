@@ -14,13 +14,17 @@ const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
 
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
 it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
-      const fs = try FileSystem.FileSystem
-      const path = try Path.Path
-      const folder = try fs.makeTempDirectoryScoped()
-      const databasePath = path.join(folder, "agent.sqlite")
+      const databasePath = try tempDbPath("agent.sqlite")
       const lease = { processKey: "fixture", leaseGeneration: 1 }
       const firstMigration = { revision: 1, sql: "CREATE TABLE todo (id integer primary key, body text not null)" }
       const secondMigration = { revision: 2, sql: "ALTER TABLE todo ADD COLUMN completed integer not null default 0" }
@@ -38,10 +42,7 @@ it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/
 it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
-      const fs = try FileSystem.FileSystem
-      const path = try Path.Path
-      const folder = try fs.makeTempDirectoryScoped()
-      const databasePath = path.join(folder, "fenced.sqlite")
+      const databasePath = try tempDbPath("fenced.sqlite")
       const lease1 = { processKey: "host-1", leaseGeneration: 1 }
       const lease2 = { processKey: "host-2", leaseGeneration: 2 }
 
@@ -68,10 +69,7 @@ it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/in
 it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart recovery (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
-      const fs = try FileSystem.FileSystem
-      const path = try Path.Path
-      const folder = try fs.makeTempDirectoryScoped()
-      const databasePath = path.join(folder, "full.sqlite")
+      const databasePath = try tempDbPath("full.sqlite")
 
       const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
       try ensuring(effect {
@@ -110,16 +108,11 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           assert.deepStrictEqual(comp?.data, { visits: 3, tags: ["eng", "math"] })
 
           await adapter.ensureEmbeddingDimension(3)
-          await adapter.createMemories([
-            {
-              tableName: "messages",
-              memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
-            },
-            {
-              tableName: "messages",
-              memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "beta vector" }, embedding: [0, 1, 0], createdAt: 20 },
-            },
-          ])
+          const seededMemories = [
+            { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
+            { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "beta vector" }, embedding: [0, 1, 0], createdAt: 20 },
+          ]
+          await adapter.createMemories(seededMemories.map((memory) => ({ tableName: "messages", memory })))
           const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0.5, count: 1 })
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)

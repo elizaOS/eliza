@@ -4,7 +4,6 @@ import { AgentRuntime, Service, stringToUuid, validateToolArgs, type IAgentRunti
 import { admitRoute } from "@elizaos/agent-host"
 import { base64ToBytes, makeTempFilePath, makeTestPngBase64 } from "./support/png.ts"
 import { createFileJourneyFixture, startClosingCdpWsServer } from "./support/native-fixtures.ts"
-import { sendCdpCommand } from "../src/platform-native.ts"
 import {
   AppControlCoordinator,
   BoundComputerHost,
@@ -60,6 +59,7 @@ import {
   sanitizeChildEnv,
   sceneProvider,
   selectOcrProvider,
+  sendCdpCommand,
   serializeSceneForPrompt,
   setAndroidBridge,
   setIosBridge,
@@ -347,15 +347,17 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
     },
   )
 
+effect function makeGradientService(config: { readonly approvalMode: "smart_approve" | "full_control"; readonly screenshotAfterAction?: boolean }) {
+  const log: string[] = []
+  const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
+  const service = new ComputerUseService(undefined, { config, driver: makeFakeDriver(png, log) })
+  const runtime = try makeFakeRuntime(service)
+  return { log, png, service, runtime }
+}
+
   it.effect('Gate computer-use commands by approval mode and operator decisions (spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions")', () =>
     effect {
-      const log: string[] = []
-      const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
-      const service = new ComputerUseService(undefined, {
-        config: { approvalMode: "smart_approve" },
-        driver: makeFakeDriver(png, log),
-      })
-      const runtime = try makeFakeRuntime(service)
+      const { log, service, runtime } = try makeGradientService({ approvalMode: "smart_approve" })
       const dispatchApproval = async (action: string, message: Memory) => {
         const validation = validateToolArgs(useComputerAction, { action })
         const admitted = validation.args?.action
@@ -469,13 +471,7 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
 
   it.effect('Execute a bounded sequence of desktop actions in a single LLM turn (spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn")', () =>
     effect {
-      const log: string[] = []
-      const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
-      const service = new ComputerUseService(undefined, {
-        config: { approvalMode: "full_control", screenshotAfterAction: true },
-        driver: makeFakeDriver(png, log),
-      })
-      const runtime = try makeFakeRuntime(service)
+      const { log, service, runtime } = try makeGradientService({ approvalMode: "full_control", screenshotAfterAction: true })
       const ocrMissing = try promise(() => service.executeDesktopAction({ action: "ocr" }))
       const openInjected = try promise(() => service.executeDesktopAction({ action: "open", target: "https://x.test/&calc" }))
       try Effect.try(() => {
@@ -908,10 +904,10 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
       const visionAskFirst = try promise(() => visionSvc.getContext())
       service.setApprovalMode("full_control")
 
-      _resetOcrProvidersForTests()
-      setAndroidBridge(null)
-      setIosBridge(null)
-      registerOcrProvider(createIosVisionOcrProvider(null))
+      _resetOcrProvidersForTests(runtime)
+      setAndroidBridge(null, runtime)
+      setIosBridge(null, runtime)
+      registerOcrProvider(createIosVisionOcrProvider(null, runtime), runtime)
       const axNode = normalizeAndroidAxNode({ id: "1", className: "EditText", text: "secret", bounds: [0, 0, 100, 40], clickable: true, editable: true, password: true })
 
       const parity = validateParityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
@@ -935,10 +931,10 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
         assert.strictEqual(visionOff.focusedWindow, null)
         assert.deepStrictEqual(visionAskFirst.openApps, [])
         assert.strictEqual(visionAskFirst.focusedWindow, null)
-        assert.strictEqual(androidFeatureCheck().available, false)
-        assert.strictEqual(iosFeatureCheck().intentCount >= 4, true)
+        assert.strictEqual(androidFeatureCheck(runtime).available, false)
+        assert.strictEqual(iosFeatureCheck(runtime).intentCount >= 4, true)
         assert.strictEqual(findIosAppIntent("com.apple.shortcuts.run")?.bundleId, "com.apple.shortcuts")
-        assert.strictEqual(selectOcrProvider(), undefined)
+        assert.strictEqual(selectOcrProvider(runtime), undefined)
         assert.strictEqual(axNode.label, "[REDACTED_SECURE_FIELD]")
         assert.strictEqual(parity.valid, true)
         assert.ok(parityMatrixSummary().have >= 20)

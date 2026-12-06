@@ -1,5 +1,5 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
   canContinueRead,
@@ -75,7 +75,6 @@ import {
   splitShellArgs,
   traversesBlockedPath,
   type ShellDialect,
-  type StdinTarget,
 } from "../lib/security.vibe"
 import {
   BACKGROUND_SHELL_SERVICE,
@@ -576,11 +575,9 @@ export class FileStateService extends Service {
     return meta
   }
 
-  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
-    const stat = statOverride ?? (await statPathNode(absPath))
-    const revision = fileRevision(stat)
+  private recordSessionRead(conversationId: string, key: string, stat: FileStatInfo, revision: string): FileMeta {
     const map = this.convMap(conversationId)
-    const prev = map.get(absPath)
+    const prev = map.get(key)
     let nextSession = prev ? prev.session : initialFileSession
     if (!nextSession.fileExists) {
       nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
@@ -591,7 +588,12 @@ export class FileStateService extends Service {
     if (canReadFile(nextSession)) {
       nextSession = stepReadFile(nextSession)
     }
-    return this.saveEntry(map, absPath, stat, revision, nextSession)
+    return this.saveEntry(map, key, stat, revision, nextSession)
+  }
+
+  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
+    const stat = statOverride ?? (await statPathNode(absPath))
+    return this.recordSessionRead(conversationId, absPath, stat, fileRevision(stat))
   }
 
   async recordWrite(conversationId: string, absPath: string, mode: "write" | "edit" = "write"): Promise<FileMeta> {
@@ -648,20 +650,12 @@ export class FileStateService extends Service {
   }
 
   recordDeviceRead(conversationId: string, devicePath: string, revision: string, size: number): FileMeta {
-    const key = this.deviceKey(devicePath)
-    const map = this.convMap(conversationId)
-    const prev = map.get(key)
-    let nextSession = prev ? prev.session : initialFileSession
-    if (!nextSession.fileExists) {
-      nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
-    }
-    if (prev && prev.meta.revision !== revision && nextSession.fileExists) {
-      nextSession = externalModify(nextSession)
-    }
-    if (canReadFile(nextSession)) {
-      nextSession = stepReadFile(nextSession)
-    }
-    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 }, revision, nextSession)
+    return this.recordSessionRead(
+      conversationId,
+      this.deviceKey(devicePath),
+      { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 },
+      revision,
+    )
   }
 
   deviceReadMatches(conversationId: string, devicePath: string, currentRevision: string): boolean {
@@ -810,7 +804,7 @@ export function resolveInputPath(
   const expanded = expandHome(trimmed)
   if (isUncPath(expanded)) return failure("path_blocked", "UNC paths are not allowed")
   if (isAbsolutePath(expanded)) return success(pathResolve(expanded))
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   const base = session ? session.getCwd(conversationId) : currentProcessCwd()
   return success(pathResolve(base, expanded))
 }
@@ -1230,22 +1224,20 @@ export class BackgroundShellService extends Service {
     return { ok: true, result: { snapshot: this.toSnapshot(session), stdout, stderr } }
   }
 
-  describe(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
+  private withSession<R>(
+    args: { readonly conversationId: string; readonly handle: string },
+    run: (session: InternalBgSession) => R,
+  ): R | { readonly ok: false; readonly message: string } {
     const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    return { ok: true, snapshot: this.toSnapshot(found.session) }
+    return found.ok ? run(found.session) : found
   }
 
-  stdinTarget(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly target: StdinTarget } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    return { ok: true, target: classifyStdinTarget(found.session.command) }
+  describe(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => ({ ok: true as const, snapshot: this.toSnapshot(session) }))
+  }
+
+  stdinTarget(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => ({ ok: true as const, target: classifyStdinTarget(session.command) }))
   }
 
   write(args: {
@@ -1253,33 +1245,28 @@ export class BackgroundShellService extends Service {
     readonly handle: string
     readonly stdin: string
   }): { readonly ok: true; readonly bytesWritten: number } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    const { session } = found
-    if (session.status !== "running") {
-      return { ok: false, message: `background session is not running: ${args.handle}` }
-    }
-    const ok = session.child.writeStdin(args.stdin)
-    if (!ok) return { ok: false, message: `failed to write stdin to ${args.handle}` }
-    return { ok: true, bytesWritten: new TextEncoder().encode(args.stdin).byteLength }
+    return this.withSession(args, (session) => {
+      if (session.status !== "running") {
+        return { ok: false as const, message: `background session is not running: ${args.handle}` }
+      }
+      const ok = session.child.writeStdin(args.stdin)
+      if (!ok) return { ok: false as const, message: `failed to write stdin to ${args.handle}` }
+      return { ok: true as const, bytesWritten: new TextEncoder().encode(args.stdin).byteLength }
+    })
   }
 
-  kill(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    const { session } = found
-    if (session.status === "running") {
-      session.child.kill("SIGTERM")
-      session.status = "killed"
-      session.endedAt = Date.now()
-      if (canKillBackground(session.specState)) {
-        session.specState = killBackground(session.specState)
+  kill(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => {
+      if (session.status === "running") {
+        session.child.kill("SIGTERM")
+        session.status = "killed"
+        session.endedAt = Date.now()
+        if (canKillBackground(session.specState)) {
+          session.specState = killBackground(session.specState)
+        }
       }
-    }
-    return { ok: true, snapshot: this.toSnapshot(session) }
+      return { ok: true as const, snapshot: this.toSnapshot(session) }
+    })
   }
 
   list(conversationId: string): BackgroundShellSessionSnapshot[] {
@@ -1435,6 +1422,14 @@ export function detectTerminalSupported(env: Readonly<Record<string, string | un
   if (!mobile) return true
   return platform === "android" && (env.ELIZA_RUNTIME_MODE ?? "").trim().toLowerCase() === "local-yolo"
 }
+
+export const sandboxServiceKey = serviceContractKey(SANDBOX_SERVICE, (found: unknown): found is SandboxService => found instanceof SandboxService)
+export const fileStateServiceKey = serviceContractKey(FILE_STATE_SERVICE, (found: unknown): found is FileStateService => found instanceof FileStateService)
+export const sessionCwdServiceKey = serviceContractKey(SESSION_CWD_SERVICE, (found: unknown): found is SessionCwdService => found instanceof SessionCwdService)
+export const execApprovalServiceKey = serviceContractKey(EXEC_APPROVAL_SERVICE, (found: unknown): found is ExecApprovalService => found instanceof ExecApprovalService)
+export const ripgrepServiceKey = serviceContractKey(RIPGREP_SERVICE, (found: unknown): found is RipgrepService => found instanceof RipgrepService)
+export const backgroundShellServiceKey = serviceContractKey(BACKGROUND_SHELL_SERVICE, (found: unknown): found is BackgroundShellService => found instanceof BackgroundShellService)
+export const shellServiceKey = serviceContractKey(SHELL_SERVICE, (found: unknown): found is ShellService => found instanceof ShellService)
 
 export function platformShellDialect(): ShellDialect {
   return osPlatform() === "win32" ? "powershell" : "posix"

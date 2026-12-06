@@ -3,28 +3,25 @@ import type { Driver, Options } from "../../gen/anthropic.conformance.ts"
 import type { AnthropicRun, Event } from "../../gen/anthropic.ts"
 import { createAnthropicSession, type AnthropicRunSession } from "../../src/index.vibe"
 
-const sessions = new Map<string, AnthropicRunSession>()
+const anthropicPool = new Map<string, AnthropicRunSession>()
 
-function sessionFor(key: string): AnthropicRunSession {
-  const existing = sessions.get(key)
-  if (existing !== undefined) return existing
-  const created = createAnthropicSession()
-  sessions.set(key, created)
-  return created
-}
-
-export const driver: Driver<AnthropicRun> = {
-  async reset() {
-    const active = [...sessions.values()]
-    sessions.clear()
-    await Promise.all(active.map((session) => session.dispose()))
-  },
-  dispatch(key: string, event: Event) {
-    return sessionFor(key).dispatch(event)
-  },
-  observe(key: string): Promise<AnthropicRun> {
-    return sessionFor(key).observe()
-  },
+const getAnthropic = (id: string): AnthropicRunSession => {
+  let item = anthropicPool.get(id)
+  if (!item) {
+    item = createAnthropicSession()
+    anthropicPool.set(id, item)
+  }
+  return item
 }
 
 export const options: Options<AnthropicRun> = { keys: ["req-a", "req-b"] }
+
+export const driver: Driver<AnthropicRun> = {
+  observe: (id) => getAnthropic(id).observe(),
+  dispatch: (id, ev: Event) => getAnthropic(id).dispatch(ev),
+  reset: async () => {
+    const prev = Array.from(anthropicPool.values())
+    anthropicPool.clear()
+    for (const s of prev) await s.dispose()
+  },
+}

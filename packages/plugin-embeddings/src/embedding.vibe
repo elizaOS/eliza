@@ -312,20 +312,20 @@ effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
 }
 
 export function createEmbeddingSession(): EmbeddingRunSession {
-  const runtime = ManagedRuntime.make(machine())
+  const rt = ManagedRuntime.make(machine())
   return {
-    dispatch: async (event) => {
-      const outcome = await runtime.runPromiseExit(effect {
-        const run = try Machine
-        return try stepEmbeddingRun(run, event)
-      })
-      return Exit.isSuccess(outcome) ? "accepted" : "refused"
-    },
-    observe: () => runtime.runPromise(effect {
-      const run = try Machine
-      return try run.get()
+    observe: () => rt.runPromise(effect {
+      const m = try Machine
+      return try m.get()
     }),
-    dispose: () => runtime.dispose(),
+    dispatch: async (ev) => {
+      const ex = await rt.runPromiseExit(effect {
+        const m = try Machine
+        return try stepEmbeddingRun(m, ev)
+      })
+      return Exit.isSuccess(ex) ? "accepted" : "refused"
+    },
+    dispose: () => rt.dispose(),
   }
 }
 

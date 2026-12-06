@@ -1,5 +1,5 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
-import { defineAction, ModelType, resolveCanonicalOwnerId, Service, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused } from "@elizaos/core"
+import { defineAction, ModelType, resolveCanonicalOwnerId, Service, serviceContractKey, serviceOf, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { MaybeFlag, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import {
   Machine,
@@ -118,6 +118,11 @@ module node {
     return undefined
   }
 
+  export interface CaptureCommandSpec {
+    readonly bin: string
+    readonly args: readonly string[]
+  }
+
   function resolveLinuxScreenTool(): { readonly bin: string; readonly args: (file: string) => readonly string[] } | undefined {
     const grim = findExecutable("grim")
     if (grim !== undefined) return { bin: grim, args: (file) => [file] }
@@ -128,10 +133,72 @@ module node {
     return undefined
   }
 
+  function resolveWindowsScreenTool(): { readonly bin: string; readonly args: (file: string) => readonly string[] } | undefined {
+    const ffmpeg = findExecutable("ffmpeg.exe") ?? findExecutable("ffmpeg")
+    if (ffmpeg !== undefined) {
+      return { bin: ffmpeg, args: (file) => ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
+    }
+    const powershell = findExecutable("powershell.exe") ?? findExecutable("pwsh.exe")
+    if (powershell !== undefined) {
+      return {
+        bin: powershell,
+        args: (file) => [
+          "-NoProfile",
+          "-Command",
+          `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()`,
+        ],
+      }
+    }
+    return undefined
+  }
+
+  /** @throws {Error} */
+  export function resolveCaptureCommand(
+    targetPlatform: string,
+    source: CaptureSource,
+    camera: string,
+    file: string,
+    overrides?: {
+      readonly linuxScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
+      readonly windowsScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
+    },
+  ): CaptureCommandSpec {
+    if (source === "ScreenSource") {
+      if (targetPlatform === "darwin") {
+        return { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", file] }
+      }
+      if (targetPlatform === "linux") {
+        const tool = overrides?.linuxScreenTool ?? resolveLinuxScreenTool()
+        if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
+        return { bin: tool.bin, args: tool.args(file) }
+      }
+      if (targetPlatform === "win32") {
+        const tool = overrides?.windowsScreenTool ?? resolveWindowsScreenTool()
+        if (tool === undefined) {
+          return { bin: "ffmpeg", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
+        }
+        return { bin: tool.bin, args: tool.args(file) }
+      }
+      throw new Error("Desktop screen capture is not supported on this platform.")
+    }
+    if (targetPlatform === "darwin") {
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
+    }
+    if (targetPlatform === "win32") {
+      const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
+    }
+    if (targetPlatform === "linux") {
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
+    }
+    throw new Error("Camera capture is not supported on this platform.")
+  }
+
   /** @throws {never} */
   export function hasDesktopCapture(): boolean {
     if (platform === "darwin") return existsSync("/usr/sbin/screencapture")
     if (platform === "linux") return resolveLinuxScreenTool() !== undefined
+    if (platform === "win32") return resolveWindowsScreenTool() !== undefined
     return false
   }
 
@@ -140,20 +207,8 @@ module node {
     const file = join(directory, "capture.png")
     try {
       const limits = { signal, timeout: 20000, maxBuffer: 2097152 }
-      if (source === "ScreenSource") {
-        if (platform === "darwin") {
-          await run("/usr/sbin/screencapture", ["-x", "-t", "png", file], limits)
-        } else if (platform === "linux") {
-          const tool = resolveLinuxScreenTool()
-          if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
-          await run(tool.bin, [...tool.args(file)], limits)
-        } else {
-          throw new Error("Desktop screen capture is not supported on this platform.")
-        }
-      } else {
-        const [format, input] = platform === "darwin" ? ["avfoundation", camera] : ["v4l2", camera]
-        await run("ffmpeg", ["-nostdin", "-f", format, "-i", input, "-frames:v", "1", file], limits)
-      }
+      const cmd = resolveCaptureCommand(platform, source, camera, file)
+      await run(cmd.bin, [...cmd.args], limits)
       const bytes = await readFile(file)
       const image = await sharp(bytes, { limitInputPixels: 33554432 }).resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .png().toBuffer({ resolveWithObject: true })
@@ -164,7 +219,8 @@ module node {
     }
   }
 }
-import { captureIdentity, captureNative, hasDesktopCapture } from node
+import { captureIdentity, captureNative, hasDesktopCapture, resolveCaptureCommand, type CaptureCommandSpec } from node
+export { resolveCaptureCommand, type CaptureCommandSpec }
 
 export error VisionRefused { reason: string }
 
@@ -172,9 +228,14 @@ interface ScreenProtection extends Service {
   isScreenProtected(): Promise<boolean>
 }
 
-function protectionService(runtime: IAgentRuntime) {
-  const service = runtime.getService<ScreenProtection>("screen-capture-protection")
-  return service !== null && typeof service.isScreenProtected === "function" ? service : undefined
+const screenProtectionServiceKey = serviceContractKey(
+  "screen-capture-protection",
+  (found: unknown): found is ScreenProtection =>
+    typeof found === "object" && found !== null && typeof (found as { readonly isScreenProtected?: unknown }).isScreenProtected === "function",
+)
+
+function protectionService(runtime: IAgentRuntime): ScreenProtection | undefined {
+  return serviceOf(runtime, screenProtectionServiceKey) ?? undefined
 }
 
 function readSetting(runtime: IAgentRuntime, key: string): string {

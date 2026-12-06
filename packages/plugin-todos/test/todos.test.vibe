@@ -8,6 +8,8 @@ import {
   deleteTodoItem,
   findTodo,
   listTodos,
+  makeDatabaseTodoStore,
+  makeDatabaseTodoStoreLayer,
   makeMemoryTodoStoreLayer,
   previewClearTodos,
   renameTodoItem,
@@ -15,6 +17,7 @@ import {
   todosAction,
   todosPlugin,
   TodosService,
+  type TodoCacheAdapter,
 } from "../src/index.vibe"
 
 const AGENT_ID = "00000000-0000-0000-0000-000000000601" as UUID
@@ -63,33 +66,130 @@ it.effect(`Keep owner lists isolated across full CRUD, idempotent replay, and co
   }
 })
 
-it.effect(`Drive TODO umbrella action and currentTodosProvider through TodosService (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
+it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider through TodosService (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
   const runtime = makeRuntime("owner-1")
   const service = new TodosService(runtime)
   void service
-  const msg = (id: UUID, text: string): Memory => ({ id, entityId: ENTITY_ID, roomId: ROOM_ID, content: { text } })
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
 
   try tryPromise(async () => {
-    const created = await todosAction.handler(runtime, msg("00000000-0000-0000-0000-000000000610" as UUID, "add milk"), undefined, {
+    const created = await todosAction.handler(runtime, msg(10, "add milk"), undefined, {
       parameters: { action: "create", content: "Buy oat milk" },
     })
     assert.isTrue(created?.success)
 
-    const started = await todosAction.handler(runtime, msg("00000000-0000-0000-0000-000000000611" as UUID, "start milk"), undefined, {
+    const created2 = await todosAction.handler(runtime, msg(11, "add bread"), undefined, {
+      parameters: { action: "create", content: "Buy sourdough bread" },
+    })
+    assert.isTrue(created2?.success)
+
+    const dupAsk = await todosAction.handler(runtime, msg(12, "add milk again"), undefined, {
+      parameters: { action: "create", content: "Buy oat milk" },
+    })
+    assert.include(dupAsk?.text ?? "", "already on your list")
+
+    const nearMiss = await todosAction.handler(runtime, msg(13, "start oat"), undefined, {
+      parameters: { action: "start", target: "Buy oat" },
+    })
+    assert.isFalse(nearMiss?.success)
+    assert.include(nearMiss?.text ?? "", "Did you mean")
+
+    const started = await todosAction.handler(runtime, msg(14, "start milk"), undefined, {
       parameters: { action: "start", target: "t-1" },
     })
     assert.isTrue(started?.success)
 
-    const ctx = await currentTodosProvider.get(runtime, msg("00000000-0000-0000-0000-000000000612" as UUID, "show"), { values: {}, data: {}, text: "" })
+    const ctx = await currentTodosProvider.get(runtime, msg(15, "show"), { values: {}, data: {}, text: "" })
     assert.include(ctx.text ?? "", "Buy oat milk (t-1)")
 
-    const completed = await todosAction.handler(runtime, msg("00000000-0000-0000-0000-000000000613" as UUID, "done"), undefined, {
+    const completed = await todosAction.handler(runtime, msg(16, "done"), undefined, {
       parameters: { action: "complete", target: "t-1" },
     })
     assert.isTrue(completed?.success)
 
-    const afterDoneCtx = await currentTodosProvider.get(runtime, msg("00000000-0000-0000-0000-000000000614" as UUID, "show"), { values: {}, data: {}, text: "" })
-    assert.strictEqual(afterDoneCtx.text, "")
+    const reopened = await todosAction.handler(runtime, msg(17, "reopen"), undefined, {
+      parameters: { action: "reopen", target: "t-1" },
+    })
+    assert.isTrue(reopened?.success)
+
+    const renamed = await todosAction.handler(runtime, msg(18, "rename"), undefined, {
+      parameters: { action: "rename", target: "t-1", content: "Buy organic oat milk" },
+    })
+    assert.isTrue(renamed?.success)
+
+    const cancelled = await todosAction.handler(runtime, msg(19, "cancel"), undefined, {
+      parameters: { action: "cancel", target: "t-1" },
+    })
+    assert.isTrue(cancelled?.success)
+
+    const listedCancelled = await todosAction.handler(runtime, msg(20, "list cancelled"), undefined, {
+      parameters: { action: "list_todos", status: "cancelled" },
+    })
+    assert.isTrue(listedCancelled?.success)
+    assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
+
+    const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
+      parameters: { action: "delete", target: "t-1" },
+    })
+    assert.isTrue(deleted?.success)
+
+    const clearPreview = await todosAction.handler(runtime, msg(22, "clear"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(clearPreview?.text ?? "", "Reply yes to confirm")
+
+    const clearConfirm = await todosAction.handler(runtime, msg(23, "yes"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.isTrue(clearConfirm?.success)
+    assert.include(clearConfirm?.text ?? "", "Cleared 1")
+
+    const afterClearCtx = await currentTodosProvider.get(runtime, msg(24, "show"), { values: {}, data: {}, text: "" })
+    assert.strictEqual(afterClearCtx.text, "")
     assert.strictEqual(todosPlugin.name, "@elizaos/plugin-todos")
+  })
+})
+
+it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeDatabaseTodoStore (spec/todos/index.md, "A lookup uses the owner and the item identifier together")`, effect () => {
+  const storeMap = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return keys.reduce((acc, k) => {
+        if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) storeMap.set(item.key, item.value)
+      return true
+    },
+  }
+
+  provide makeDatabaseTodoStoreLayer(adapter, "todos:db:") {
+    try createTodoItem("alice", "db-1", "Ship release")
+    try createTodoItem("bob", "db-1", "Private task")
+    try setTodoItemStatus("alice", "db-2", "t-1", 1, "TodoCompleted", 5000)
+  }
+
+  const reopened = makeDatabaseTodoStore(adapter, "todos:db:")
+  const aliceRows = try reopened.list("alice")
+  const aliceFound = try reopened.find("alice", 1)
+  const bobRows = try reopened.list("bob")
+  try Effect.try(() => {
+    assert.strictEqual(aliceRows.length, 1)
+    assert.strictEqual(aliceFound[0]?.value.todoStatus, "TodoCompleted")
+    assert.strictEqual(bobRows[0]?.value.content, "Private task")
+  })
+
+  storeMap.set("todos:db:alice", { bad: true })
+  const invalidErr = try Effect.flip(reopened.loadState("alice"))
+  try Effect.try(() => {
+    assert.strictEqual(invalidErr._tag, "TodoStoreUnavailable")
+    assert.include(invalidErr.reason, "schema validation")
   })
 })

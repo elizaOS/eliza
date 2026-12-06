@@ -31,5 +31,6 @@
       "default": "./dist/src/index.js"
     }
   },
-  "name": "@elizaos/plugin-openai"
+  "name": "@elizaos/plugin-openai",
+  "description": "OpenAI-compatible model provider plugin for text, streaming, tool calling, embeddings, audio, and vision"
 }

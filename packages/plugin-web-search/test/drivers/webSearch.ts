@@ -3,79 +3,62 @@ import type { Driver } from "../../gen/webSearch.conformance.ts"
 import type { Event, Search } from "../../gen/webSearch.ts"
 import { WebSearchSession } from "../../src/index.vibe"
 
-const sessions = new Map<string, WebSearchSession>()
+const activeSearches = new Map<string, WebSearchSession>()
 
-function sessionFor(key: string): WebSearchSession {
-  const existing = sessions.get(key)
+function openSearch(searchKey: string): WebSearchSession {
+  const existing = activeSearches.get(searchKey)
   if (existing !== undefined) return existing
   const created = new WebSearchSession()
-  sessions.set(key, created)
+  activeSearches.set(searchKey, created)
   return created
+}
+
+async function runSearchStep(target: WebSearchSession, step: Event): Promise<"accepted" | "refused"> {
+  if (step.type === "dispatchSearch") {
+    await target.dispatch({ query: step.query, queryUnits: step.queryUnits, selection: step.selection, supportsFilters: step.supportsFilters, targetReady: step.targetReady })
+    return "accepted"
+  }
+  if (step.type === "openSearchTab") {
+    await target.openTab({ targetId: step.targetId, profileId: step.profileId, tabId: step.tabId })
+    return "accepted"
+  }
+  if (step.type === "readSearchTab") {
+    await target.readTab({ targetId: step.targetId, profileId: step.profileId, tabId: step.tabId, complete: step.complete, resultCount: step.resultCount })
+    return "accepted"
+  }
+  if (step.type === "readKeylessSearch") {
+    await target.readKeyless(step.resultCount)
+    return "accepted"
+  }
+  if (step.type === "failSearch") {
+    await target.fail()
+    return "accepted"
+  }
+  return "refused"
 }
 
 export const driver: Driver<Search> = {
   async reset() {
-    for (const session of sessions.values()) {
-      await session.dispose()
-    }
-    sessions.clear()
+    const entries = [...activeSearches.values()]
+    activeSearches.clear()
+    for (const item of entries) await item.dispose()
   },
-  async dispatch(key: string, event: Event) {
-    const session = sessionFor(key)
+  async dispatch(searchKey: string, step: Event) {
     try {
-      if (event.type === "dispatchSearch") {
-        await session.dispatch({
-          query: event.query,
-          queryUnits: event.queryUnits,
-          selection: event.selection,
-          supportsFilters: event.supportsFilters,
-          targetReady: event.targetReady,
-        })
-        return "accepted"
-      }
-      if (event.type === "openSearchTab") {
-        await session.openTab({
-          targetId: event.targetId,
-          profileId: event.profileId,
-          tabId: event.tabId,
-        })
-        return "accepted"
-      }
-      if (event.type === "readSearchTab") {
-        await session.readTab({
-          targetId: event.targetId,
-          profileId: event.profileId,
-          tabId: event.tabId,
-          complete: event.complete,
-          resultCount: event.resultCount,
-        })
-        return "accepted"
-      }
-      if (event.type === "readKeylessSearch") {
-        await session.readKeyless(event.resultCount)
-        return "accepted"
-      }
-      if (event.type === "failSearch") {
-        await session.fail()
-        return "accepted"
-      }
-      return "refused"
+      return await runSearchStep(openSearch(searchKey), step)
     } catch {
       return "refused"
     }
   },
-  async receive(key: string, raw: unknown) {
-    const session = sessionFor(key)
+  async receive(searchKey: string, raw: unknown) {
     try {
-      await session.receive(raw)
+      await openSearch(searchKey).receive(raw)
       return "accepted"
     } catch {
       return "refused"
     }
   },
-  observe(key: string) {
-    return sessionFor(key).state()
-  },
+  observe: (searchKey: string) => openSearch(searchKey).state(),
 }
 
 export const options = { keys: ["search-a", "search-b"] }

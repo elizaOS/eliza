@@ -86,6 +86,19 @@ pure def stepLeaseGenerationNeverDecreases(before: SqliteSession, after: SqliteS
 pure def stepSchemaVersionNeverDecreases(before: SqliteSession, after: SqliteSession): bool =
   after.schemaVersion >= before.schemaVersion
 pure def sometimesInTransaction(s: SqliteSession): bool = s.inTransaction
+pure val eval_witness_sometimesInTransaction = (
+  ("acquireLease", "host-1", 1),
+  ("openSession", { requestedAgent: "agent", requestingProcess: "host-1", observedGeneration: 1, absolutePath: true }),
+  "beginTransaction",
+)
 pure def sometimesReopenedAfterLeaseFence(s: SqliteSession): bool =
   s.open and s.lease.leaseGeneration >= 2 and s.schemaVersion >= 1
+pure val eval_witness_sometimesReopenedAfterLeaseFence = (
+  ("acquireLease", "host-1", 1),
+  ("openSession", { requestedAgent: "agent", requestingProcess: "host-1", observedGeneration: 1, absolutePath: true }),
+  ("migrateSession", 1, 1),
+  "closeSession",
+  ("acquireLease", "host-2", 2),
+  ("openSession", { requestedAgent: "agent", requestingProcess: "host-2", observedGeneration: 2, absolutePath: true }),
+)
 ```

@@ -100,7 +100,7 @@ import {
 
 export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL, type SqliteMigration }
 
-export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
+effect function openExclusiveAbsoluteSqlite(path: string) {
   const absolute = try Effect.try({
     try: () => pathIsAbsolute(path),
     catch: () => new SqliteFailure({ reason: "SQLite path check failed" }),
@@ -110,6 +110,11 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
     try: () => openSqliteFile(path),
     catch: () => new SqliteFailure({ reason: "database could not be opened exclusively" }),
   })
+  return { absolute, database }
+}
+
+export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
+  const { database } = try openExclusiveAbsoluteSqlite(path)
   return try ensuring(effect {
     const existing = try Effect.try({
       try: () => sqliteLease(database),
@@ -140,15 +145,7 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
 }
 
 export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
-  const absolute = try Effect.try({
-    try: () => pathIsAbsolute(path),
-    catch: () => new SqliteFailure({ reason: "SQLite path check failed" }),
-  })
-  if (!absolute) throw new SqliteFailure({ reason: "SQLite requires an absolute path" })
-  const database = try Effect.try({
-    try: () => openSqliteFile(path),
-    catch: () => new SqliteFailure({ reason: "database could not be opened exclusively" }),
-  })
+  const { absolute, database } = try openExclusiveAbsoluteSqlite(path)
   let prepared = false
   return try ensuring(effect {
     const actual = try Effect.try({

@@ -1,7 +1,9 @@
 // spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"; spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase"; spec/trajectoryLogger/index.md, "An active turn highlights only its latest completed phase before evaluation"; spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
 import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
 import {
   handleTrajectoryInspectorRequest,
+  trajectoryInspectorRoutes,
   TrajectoryLoggerService,
   trajectoryLoggerPlugin,
   type TrajectoryInspection,
@@ -92,5 +94,59 @@ it.effect(`Enforce bounded active and completed ring-buffer capacity with FIFO e
   try Effect.try(() => {
     assert.strictEqual(cleared.status, 200)
     assert.strictEqual(service.listTrajectories().length, 0)
+  })
+})
+
+it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STARTED/RUN_ENDED lifecycle hooks (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  try tryPromise(async () => {
+    assert.strictEqual(trajectoryLoggerPlugin.routes, trajectoryInspectorRoutes)
+    assert.deepStrictEqual(
+      trajectoryLoggerPlugin.routes.map((r) => `${r.method} ${r.path}`),
+      [
+        "GET /api/trajectories",
+        "GET /api/trajectories/current",
+        "GET /api/trajectories/:id",
+        "DELETE /api/trajectories",
+      ],
+    )
+
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await TrajectoryLoggerService.start(runtime)
+    const runStarted = trajectoryLoggerPlugin.events?.RUN_STARTED?.[0]
+    const runEnded = trajectoryLoggerPlugin.events?.RUN_ENDED?.[0]
+    assert.isDefined(runStarted)
+    assert.isDefined(runEnded)
+
+    const runIdOk = "00000000-0000-4000-8000-000000000101" as UUID
+    const runIdErr = "00000000-0000-4000-8000-000000000102" as UUID
+    const runIdTimeout = "00000000-0000-4000-8000-000000000103" as UUID
+    const roomId = "00000000-0000-4000-8000-000000000201" as UUID
+    const entityId = "00000000-0000-4000-8000-000000000202" as UUID
+    const msgId = "00000000-0000-4000-8000-000000000203" as UUID
+
+    await runStarted!({ runtime, source: "chat", runId: runIdOk, messageId: msgId, roomId, entityId, startTime: 1000, status: "started" })
+    assert.strictEqual(service.getTrajectory(runIdOk)?.status, "active")
+    assert.strictEqual(service.getTrajectory(runIdOk)?.source, "chat")
+
+    const currentViaRoute = trajectoryLoggerPlugin.routes[1].handler(service, { method: "GET", path: "/api/trajectories/current" })
+    assert.strictEqual(currentViaRoute.status, 200)
+    assert.strictEqual((currentViaRoute.body as TrajectoryInspection).runId, runIdOk)
+
+    await runEnded!({ runtime, source: "chat", runId: runIdOk, messageId: msgId, roomId, entityId, startTime: 1000, endTime: 1200, duration: 200, status: "completed" })
+    assert.strictEqual(service.getTrajectory(runIdOk)?.status, "completed")
+    assert.strictEqual(service.getTrajectory(runIdOk)?.errored, false)
+
+    await runStarted!({ runtime, source: "task", runId: runIdErr, messageId: msgId, roomId, entityId, startTime: 1300, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdErr, messageId: msgId, roomId, entityId, startTime: 1300, endTime: 1400, duration: 100, status: "completed", error: "boom" })
+    assert.strictEqual(service.getTrajectory(runIdErr)?.status, "error")
+    assert.strictEqual(service.getTrajectory(runIdErr)?.errored, true)
+
+    await runStarted!({ runtime, source: "task", runId: runIdTimeout, messageId: msgId, roomId, entityId, startTime: 1500, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdTimeout, messageId: msgId, roomId, entityId, startTime: 1500, endTime: 2500, duration: 1000, status: "timeout" })
+    assert.strictEqual(service.getTrajectory(runIdTimeout)?.status, "timeout")
+    assert.strictEqual(service.getTrajectory(runIdTimeout)?.errored, true)
+
+    await service.stop()
+    await runtime.stop()
   })
 })
