@@ -1,22 +1,26 @@
-// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"
-import { Machine, stored, type MeetingProvider, type TranscriptSegment } from "../gen/meetings.effect.vibe"
-
-export error MeetingProviderFailure { sessionKey: string; operation: string; reason: string }
-export error MeetingIdentityMissing
-
-export interface MeetingRequest {
-  readonly ownerId: string
-  readonly sessionKey: string
-  readonly provider: MeetingProvider
-  readonly verifiedJoinUrl: string
-}
-
-export service MeetingTransport {
-  waitForAdmission(request: MeetingRequest): boolean!MeetingProviderFailure
-  disclose(request: MeetingRequest): boolean!MeetingProviderFailure
-  stop(request: MeetingRequest): void!MeetingProviderFailure
-  saveTranscript(request: MeetingRequest, transcript: readonly TranscriptSegment[]): void!MeetingProviderFailure
-}
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import type { AgentPlugin } from "@elizaos/agent-host"
+import { serviceOf, type IAgentRuntime, type MeetingPlatform } from "@elizaos/core"
+import {
+  instances as meetingsInstances,
+  Machine,
+  stored,
+  type Event as MeetingCaptureEvent,
+} from "../gen/meetings.effect.vibe"
+import { buildPromotedMeetingActions } from "./actions.vibe"
+import { createMeetingTranscriptionPipeline } from "./pipeline.vibe"
+import { isMobileHostEnv } from "./platform-native.vibe"
+import { GoogleMeetAdapter, MsTeamsAdapter, ZoomAdapter } from "./platforms.vibe"
+import { activeMeetingsProvider, meetingCapabilitiesProvider } from "./providers.vibe"
+import { meetingsRoutes } from "./routes.vibe"
+import { MeetingService, meetingsServiceKey } from "./service.vibe"
+import {
+  MeetingIdentityMissing,
+  MeetingTransport,
+  type MeetingPlatformAdapter,
+  type MeetingRequest,
+} from "./types.vibe"
+import { importZoomCloudMeeting } from "./zoom-import.vibe"
 
 export effect function captureMeeting(request: MeetingRequest) {
   const key = try meetingKey(request.ownerId, request.sessionKey)
@@ -46,8 +50,9 @@ export effect function finishMeeting(request: MeetingRequest) {
     const meeting = try Machine
     const snapshot = try meeting.get()
     if (snapshot.capturePhase === "CompleteMeeting") return snapshot
-    const finalizing = snapshot.capturePhase === "Finalizing" ? snapshot :
-      try meeting.send({ type: "stopCapture", sessionKey: request.sessionKey })
+    const finalizing = snapshot.capturePhase === "Finalizing"
+      ? snapshot
+      : try meeting.send({ type: "stopCapture", sessionKey: request.sessionKey })
     try transport.stop(request)
     try transport.saveTranscript(request, finalizing.transcript)
     return try meeting.send({ type: "finishTranscript", sessionKey: request.sessionKey, saved: true })
@@ -61,7 +66,98 @@ export effect function getMeetingTranscript(ownerId: string, sessionKey: string)
   }
 }
 
+export effect function dispatchMeetingCapture(storeKey: string, event: MeetingCaptureEvent) {
+  const key = try meetingKey(storeKey, storeKey)
+  provide stored(key) {
+    return try (try Machine).send(event)
+  }
+}
+
+export effect function receiveMeetingCapture(storeKey: string, raw: unknown) {
+  const key = try meetingKey(storeKey, storeKey)
+  provide stored(key) {
+    return try (try Machine).receive(raw)
+  }
+}
+
+export effect function readMeetingCapture(storeKey: string) {
+  const key = try meetingKey(storeKey, storeKey)
+  provide stored(key) {
+    return try (try Machine).get()
+  }
+}
+
 effect function meetingKey(ownerId: string, sessionKey: string) {
   if (ownerId === "" || sessionKey === "") throw new MeetingIdentityMissing()
   return "meeting:" + ownerId.length + ":" + ownerId + ":" + sessionKey
 }
+
+MeetingService.dependencyFactory = (_runtime: IAgentRuntime) => ({
+  adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([
+    ["google_meet", new GoogleMeetAdapter()],
+    ["teams", new MsTeamsAdapter()],
+    ["zoom", new ZoomAdapter()],
+  ]),
+  createPipeline: createMeetingTranscriptionPipeline,
+  importZoomCloudMeeting,
+})
+
+function isMeetingsFeatureEnabled(config: Record<string, unknown> | undefined): boolean {
+  const features = config?.features
+  if (!features || typeof features !== "object") return false
+  const entry = (features as Record<string, unknown>).meetings
+  if (entry === true) return true
+  if (entry && typeof entry === "object") {
+    return (entry as Record<string, unknown>).enabled !== false
+  }
+  return false
+}
+
+export function createMeetingsPlugin(): AgentPlugin {
+  let boundService: MeetingService | undefined
+  return {
+    name: "@elizaos/plugin-meetings",
+    description:
+      "Meeting transcription — browser bots for Google Meet, Microsoft Teams, and Zoom with per-speaker diarization, bounded transcripts, fail-closed disclosure, and Zoom cloud import.",
+    services: [MeetingService],
+    actions: [...buildPromotedMeetingActions()],
+    providers: [meetingCapabilitiesProvider, activeMeetingsProvider],
+    routes: meetingsRoutes(() => boundService),
+    settings: meetingsInstances.Setting,
+    autoEnable: {
+      envKeys: [],
+      shouldEnable: (env, config) =>
+        isMeetingsFeatureEnabled(config as Record<string, unknown> | undefined) &&
+        !isMobileHostEnv(env as Record<string, string | undefined>),
+    },
+    init: async (_config, runtime) => {
+      const found = serviceOf(runtime, meetingsServiceKey)
+      if (found instanceof MeetingService) boundService = found
+    },
+    dispose: async (runtime) => {
+      const found = serviceOf(runtime, meetingsServiceKey)
+      if (found instanceof MeetingService) {
+        await found.stop()
+        if (boundService === found) boundService = undefined
+      }
+    },
+  }
+}
+
+export const meetingsPlugin: AgentPlugin = createMeetingsPlugin()
+
+export default meetingsPlugin
+
+export * from "./actions.vibe"
+export * from "./disclosure.vibe"
+export * from "./events.vibe"
+export * from "./pipeline.vibe"
+export * from "./platform-native.vibe"
+export * from "./platforms.vibe"
+export * from "./providers.vibe"
+export * from "./routes.vibe"
+export * from "./service.vibe"
+export * from "./timing.vibe"
+export * from "./transcript-writer.vibe"
+export * from "./types.vibe"
+export * from "./zoom-import.vibe"
