@@ -1,0 +1,174 @@
+// spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request"; spec/browser/inference.md, "A result outside the current look is discarded, and an accepted one is only advice"
+import * as Inf from "../gen/browser__inference.effect.vibe"
+
+export type InferenceContentKind = Inf.ContentKind
+export type InferenceRedaction = Inf.Redaction
+export type InferencePhase = Inf.InferencePhase
+export type InferenceResultKind = Inf.InferenceResult
+export type InferenceState = Inf.Inference
+export type InferenceReplyKind = Inf.ReplyKind
+export type InferenceEvent = Inf.Event
+
+export const INFERENCE_MAX_ATTEMPTS = Inf.maxAttempts
+export const initialInferenceState: InferenceState = Inf.initial
+export const classifyContentRedaction = Inf.redactContent
+export const inferenceRetriesQuota = Inf.retriesQuota
+export const mapInferenceReplyResult = Inf.replyResult
+
+export interface RedactionContext {
+  readonly rememberedTexts?: readonly string[]
+  readonly secretPatterns?: readonly RegExp[]
+  readonly maxDepth?: number
+}
+
+export type PreparedContent =
+  | { readonly ok: true; readonly contentKind: InferenceContentKind; readonly redaction: InferenceRedaction; readonly value: unknown }
+  | { readonly ok: false; readonly contentKind: "UnwalkableStructure"; readonly redaction: "StructureRefused"; readonly reason: string }
+
+const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk|pk|rk|ghp|gho|glpat|xox[baprs])-[A-Za-z0-9_-]{8,}\b/gu,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*\b/giu,
+  /\b(?:\d[ -]?){13,19}\b/gu,
+]
+
+const MAX_WALK_DEPTH = 32
+
+export function redactTextValue(text: string, context: RedactionContext = {}): string {
+  let out = text
+  const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.length > 0).toSorted((a, b) => b.length - a.length)
+  for (const snippet of remembered) {
+    if (out.includes(snippet)) out = out.split(snippet).join("[REDACTED]")
+  }
+  const patterns = context.secretPatterns ?? DEFAULT_SECRET_PATTERNS
+  for (const pattern of patterns) {
+    out = out.replace(pattern, "[REDACTED]")
+  }
+  return out
+}
+
+function walkStructured(value: unknown, context: RedactionContext, seen: Set<object>, depth: number, maxDepth: number): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: string } {
+  if (depth > maxDepth) return { ok: false, reason: "Structure exceeded redaction depth bound" }
+  if (value === null || typeof value === "boolean") return { ok: true, value }
+  if (typeof value === "number") return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "Non-finite number cannot be serialized" }
+  if (typeof value === "string") return { ok: true, value: redactTextValue(value, context) }
+  if (typeof value !== "object") return { ok: false, reason: `Unsupported value type: ${typeof value}` }
+  if (seen.has(value)) return { ok: false, reason: "Circular reference cannot be walked for redaction" }
+  if (Array.isArray(value)) {
+    seen.add(value)
+    const items: unknown[] = []
+    for (const item of value) {
+      const next = walkStructured(item, context, seen, depth + 1, maxDepth)
+      if (!next.ok) {
+        seen.delete(value)
+        return next
+      }
+      items.push(next.value)
+    }
+    seen.delete(value)
+    return { ok: true, value: items }
+  }
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return { ok: false, reason: "Non-plain object cannot be walked for redaction" }
+  seen.add(value)
+  const recordOut: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key)
+    if (desc === undefined || desc.get !== undefined || desc.set !== undefined) {
+      seen.delete(value)
+      return { ok: false, reason: `Accessor property ${key} cannot be walked for redaction` }
+    }
+    const next = walkStructured(desc.value, context, seen, depth + 1, maxDepth)
+    if (!next.ok) {
+      seen.delete(value)
+      return next
+    }
+    recordOut[key] = next.value
+  }
+  seen.delete(value)
+  return { ok: true, value: recordOut }
+}
+
+export function prepareInferenceContent(role: "system" | "user" | "assistant" | "tool", value: unknown, context: RedactionContext = {}): PreparedContent {
+  if (role === "system") {
+    const kind: InferenceContentKind = typeof value === "string" ? "SystemText" : "NonText"
+    return { ok: true, contentKind: kind, redaction: classifyContentRedaction(kind), value }
+  }
+  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
+    return { ok: true, contentKind: "NonText", redaction: classifyContentRedaction("NonText"), value }
+  }
+  if (typeof value === "string") {
+    return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
+  }
+  if (typeof value === "object") {
+    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
+    return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
+  }
+  return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: `Unsupported value type: ${typeof value}` }
+}
+
+export interface RawInferenceReply {
+  readonly kind: "ok" | "quota" | "refused" | "incomplete"
+  readonly message?: unknown
+  readonly retryAfterMs?: number
+}
+
+export function classifyInferenceReply(reply: RawInferenceReply): { readonly replyKind: InferenceReplyKind; readonly object?: Readonly<Record<string, unknown>> } {
+  if (reply.kind === "quota") return { replyKind: "ReplyQuota" }
+  if (reply.kind === "refused") return { replyKind: "ReplyRefused" }
+  if (reply.kind === "incomplete") return { replyKind: "ReplyIncomplete" }
+  if (typeof reply.message === "string") {
+    try {
+      const parsed: unknown = JSON.parse(reply.message)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return { replyKind: "ReplyObject", object: parsed as Readonly<Record<string, unknown>> }
+      }
+      return { replyKind: "ReplyInvalid" }
+    } catch {
+      return { replyKind: "ReplyInvalid" }
+    }
+  }
+  if (typeof reply.message === "object" && reply.message !== null && !Array.isArray(reply.message)) {
+    return { replyKind: "ReplyObject", object: reply.message as Readonly<Record<string, unknown>> }
+  }
+  return { replyKind: "ReplyInvalid" }
+}
+
+export interface InferenceModel {
+  state(): InferenceState!!
+  step(event: InferenceEvent): (InferenceState | undefined)!!
+  receive(input: unknown): (InferenceState | undefined)!!
+  prepareInference(bodyId: number, accountRoute: number, content: InferenceContentKind): (InferenceState | undefined)!!
+  sendInference(): (InferenceState | undefined)!!
+  finishQuotaWait(): (InferenceState | undefined)!!
+  stopInference(): (InferenceState | undefined)!!
+  reportInference(reply: InferenceReplyKind, waitAcceptable: boolean, lookCurrent: boolean): (InferenceState | undefined)!!
+}
+
+export effect function makeInferenceModel(start: InferenceState = Inf.initial): InferenceModel!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(Inf.machine(start), scope)
+  const machine = Context.get(built, Inf.Machine)
+  effect function step(event: InferenceEvent): (InferenceState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      return next
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (InferenceState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    prepareInference: (bodyId, accountRoute, content) => step({ type: "prepareInference", bodyId, accountRoute, content }),
+    sendInference: () => step({ type: "sendInference" }),
+    finishQuotaWait: () => step({ type: "finishQuotaWait" }),
+    stopInference: () => step({ type: "stopInference" }),
+    reportInference: (reply, waitAcceptable, lookCurrent) => step({ type: "reportInference", reply, waitAcceptable, lookCurrent }),
+  }
+}

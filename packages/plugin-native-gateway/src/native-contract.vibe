@@ -3,9 +3,9 @@ import type { PluginListenerHandle } from "@capacitor/core";
 
 export type JsonPrimitive = string | number | boolean | null;
 export interface JsonObject {
-  [key: string]: JsonValue;
+  readonly [key: string]: JsonValue;
 }
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export type JsonValue = JsonPrimitive | JsonObject | readonly JsonValue[];
 
 export interface GatewayEndpoint {
 

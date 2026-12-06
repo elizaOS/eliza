@@ -1,9 +1,13 @@
-// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/site.md, "Story: Clear a site's data"
+// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/address.md, "Story: Watch a page load"; spec/browser/screen/address.md, "Story: Browse privately"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/reading.md, "Story: Ask the assistant about the page"; spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/shared.md, "Story: Tell normal tabs from private tabs"; spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"
 import { assert, it } from "@effect/vitest"
 import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  BrowserLibrary, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
+  classifyPaymentCommit, extractPaymentEvidence, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
+  parseBrowserActivity, parseGoalContract, prepareInferenceContent,
+} from "../src/index.vibe"
+import {
+  BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
   offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
@@ -1075,3 +1079,58 @@ it.live(`Open the device's links and other apps' searches in a normal tab, and h
   }
   try checked([try duringRead, try duringOpen], [[true, asked, [], true, [asked]], ["Failed", [], replacement]])
 }, 30_000)
+
+it.effect(`Drive client-side browser screen kinds, page load/private/reading helpers, and core browser client models (spec/browser/screen/address.md, "Story: Watch a page load"; spec/browser/screen/address.md, "Story: Browse privately"; spec/browser/screen/reading.md, "Story: Ask the assistant about the page"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/shared.md, "Story: Tell normal tabs from private tabs"; spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words")`, effect () => {
+  const arbitration = try makeArbitrationModel()
+  const begun = try arbitration.beginBind(1)
+  const chosen = try arbitration.choosePeer("EmbeddedPeer")
+  const bound = try arbitration.finishBind(true)
+
+  const lease = try makeClipboardLeaseModel()
+  const admitted = try lease.admitLease()
+  const switched = try lease.switchBackend(1)
+  const finished = try lease.finishLease()
+
+  const inference = try makeInferenceModel()
+  const redacted = prepareInferenceContent("user", "Token sk-client1234567890", {})
+  const prepared = try inference.prepareInference(1, 1, redacted.contentKind)
+  const sent = try inference.sendInference()
+  const settled = try inference.reportInference("ReplyObject", true, true)
+
+  const remote = try makeRemoteBrowserModel()
+  try remote.pairDevice(1)
+  try remote.dispatchCommand(1)
+  try remote.acknowledgeEnqueue(true)
+  try remote.observeStart(true)
+  const remoteDone = try remote.observeResult("StatusCompleted", true, true, true)
+
+  const goal = try makeWebsiteResultModel()
+  const contract = parseGoalContract("Read the price", {
+    segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
+  })
+  const parsedActivity = parseBrowserActivity({ events: [], overflow: false, captureGap: false })
+  const payEvidence = extractPaymentEvidence({ ref: "pay-1", tag: "button", type: "submit", label: "Pay $19.99", formIndex: 0 }, [], "Order total: $19.99")
+  const normalPage = BrowserPage.initial
+  const privatePage = BrowserPage.bePrivate(normalPage)
+  const readingQuestion = BrowserReader.handed(true, true, "Committed", "Visible")
+  const readingAloud = BrowserReader.request(BrowserReader.initial, "Aloud", true, true)
+
+  try checked(
+    [
+      begun?.phase, chosen?.phase, bound?.boundPeer,
+      admitted?.phase, switched?.current, finished?.lastCleanup,
+      redacted.ok, prepared?.phase, sent?.attempts, settled?.result,
+      remoteDone?.phase, (try goal.state()).rowKind,
+      contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
+      normalPage.kind, privatePage.kind, readingQuestion, readingAloud.state.phase,
+    ],
+    [
+      "NeedPage", "PeerCall", "EmbeddedPeer",
+      "LeaseActive", 1, 0,
+      true, "Ready", 1, "AcceptedObject",
+      "RemoteSucceeded", "absent",
+      1, true, true,
+      "Normal", "Private", "WithText", "Reading",
+    ],
+  )
+})

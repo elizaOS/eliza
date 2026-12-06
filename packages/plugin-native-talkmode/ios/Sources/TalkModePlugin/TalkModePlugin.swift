@@ -20,6 +20,9 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "isSpeaking", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startAudioFrames", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopAudioFrames", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "isCapturingAudioFrames", returnType: CAPPluginReturnPromise),
     ]
 
     private static let defaultModelId = "eleven_flash_v2_5"
@@ -57,6 +60,18 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     private var pcmPlayerNode: AVAudioPlayerNode?
     private var pcmStopRequested = false
     private var pcmPlaybackStartTime: Date?
+    private var playbackFrameIndex = 0
+
+    // MARK: - Raw Audio Frame Capture
+
+    private var audioFrameEngine: AVAudioEngine?
+    private var capturingAudioFrames = false
+    private var suspendedSttForAudioFrames = false
+    private var audioFrameSampleRate = 16000
+    private var audioFrameSamples = 320
+    private var audioFrameIndex = 0
+    private var audioFrameBuffer: [Int16] = []
+    private let audioFrameLock = NSLock()
 
     // MARK: - MP3 Playback
 
@@ -129,6 +144,7 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func stop(_ call: CAPPluginCall) {
         enabled = false
+        stopAudioFramesInternal(resumeStt: false)
         stopRecognition()
         stopSpeakingInternal()
         silenceTask?.cancel()
@@ -209,6 +225,213 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
             _ = await self.requestMicrophonePermission()
             _ = await self.requestSpeechPermission()
             call.resolve(self.buildPermissionResult())
+        }
+    }
+
+    @objc func startAudioFrames(_ call: CAPPluginCall) {
+        let requestedRate = call.getInt("sampleRate") ?? 16000
+        let requestedFrameMs = call.getInt("frameMs") ?? 20
+
+        guard requestedRate >= 8000, requestedRate <= 48000 else {
+            call.resolve(["started": false, "error": "Unsupported sampleRate"])
+            return
+        }
+        guard requestedFrameMs >= 10, requestedFrameMs <= 200 else {
+            call.resolve(["started": false, "error": "Unsupported frameMs"])
+            return
+        }
+
+        let frameSamples = (requestedRate * requestedFrameMs) / 1000
+        guard frameSamples > 0 else {
+            call.resolve(["started": false, "error": "Invalid frame size"])
+            return
+        }
+
+        Task { @MainActor in
+            let micOk = await self.requestMicrophonePermission()
+            guard micOk else {
+                call.resolve(["started": false, "error": "Microphone permission denied"])
+                return
+            }
+
+            self.stopAudioFramesInternal(resumeStt: false)
+            let suspendedStt = self.recognitionTask != nil
+            if suspendedStt {
+                self.stopRecognition()
+            }
+
+            do {
+                try self.configureAudioSession()
+                try self.beginAudioFrameCapture(sampleRate: requestedRate, frameSamples: frameSamples)
+                self.capturingAudioFrames = true
+                self.suspendedSttForAudioFrames = suspendedStt
+                self.audioFrameSampleRate = requestedRate
+                self.audioFrameSamples = frameSamples
+                call.resolve([
+                    "started": true,
+                    "sampleRate": requestedRate,
+                    "frameSamples": frameSamples,
+                    "suspendedStt": suspendedStt,
+                ])
+            } catch {
+                self.stopAudioFramesInternal(resumeStt: suspendedStt)
+                self.emitError(code: "audio_frames_failed", message: error.localizedDescription, recoverable: true)
+                call.resolve(["started": false, "error": error.localizedDescription])
+            }
+        }
+    }
+
+    @objc func stopAudioFrames(_ call: CAPPluginCall) {
+        stopAudioFramesInternal(resumeStt: true)
+        call.resolve()
+    }
+
+    @objc func isCapturingAudioFrames(_ call: CAPPluginCall) {
+        call.resolve(["capturing": capturingAudioFrames])
+    }
+
+    private func beginAudioFrameCapture(sampleRate: Int, frameSamples: Int) throws {
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw NSError(domain: "TalkMode", code: 20, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid microphone input format"
+            ])
+        }
+
+        guard let targetFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: Double(sampleRate),
+            channels: 1,
+            interleaved: true
+        ) else {
+            throw NSError(domain: "TalkMode", code: 21, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to build target PCM16 format"
+            ])
+        }
+
+        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw NSError(domain: "TalkMode", code: 22, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to create audio format converter"
+            ])
+        }
+
+        audioFrameLock.lock()
+        audioFrameBuffer.removeAll(keepingCapacity: true)
+        audioFrameIndex = 0
+        audioFrameLock.unlock()
+
+        let tapBufferSize = AVAudioFrameCount(max(512, Int(inputFormat.sampleRate / 50.0)))
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: inputFormat) { [weak self] buffer, _ in
+            guard let self else { return }
+            self.processCapturedInputBuffer(
+                buffer,
+                converter: converter,
+                targetFormat: targetFormat,
+                sampleRate: sampleRate,
+                frameSamples: frameSamples
+            )
+        }
+
+        engine.prepare()
+        try engine.start()
+        audioFrameEngine = engine
+    }
+
+    private func processCapturedInputBuffer(
+        _ buffer: AVAudioPCMBuffer,
+        converter: AVAudioConverter,
+        targetFormat: AVAudioFormat,
+        sampleRate: Int,
+        frameSamples: Int
+    ) {
+        let ratio = targetFormat.sampleRate / max(1.0, buffer.format.sampleRate)
+        let capacity = AVAudioFrameCount(max(1, Int(ceil(Double(buffer.frameLength) * ratio)) + 16))
+        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+
+        var provided = false
+        var conversionError: NSError?
+        let status = converter.convert(to: converted, error: &conversionError) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+
+        guard status != .error, conversionError == nil,
+              let channelData = converted.int16ChannelData else {
+            return
+        }
+
+        let sampleCount = Int(converted.frameLength)
+        guard sampleCount > 0 else { return }
+        let pointer = channelData[0]
+
+        var readyFrames: [(samples: [Int16], index: Int)] = []
+        audioFrameLock.lock()
+        audioFrameBuffer.append(contentsOf: UnsafeBufferPointer(start: pointer, count: sampleCount))
+        while audioFrameBuffer.count >= frameSamples {
+            let chunk = Array(audioFrameBuffer.prefix(frameSamples))
+            audioFrameBuffer.removeFirst(frameSamples)
+            let index = audioFrameIndex
+            audioFrameIndex += 1
+            readyFrames.append((chunk, index))
+        }
+        audioFrameLock.unlock()
+
+        for frame in readyFrames {
+            var sumSquares = 0.0
+            for sample in frame.samples {
+                let value = Double(sample)
+                sumSquares += value * value
+            }
+            let rms = min(1.0, max(0.0, sqrt(sumSquares / Double(frame.samples.count)) / 32768.0))
+            let pcmData = frame.samples.withUnsafeBytes { rawBuffer -> Data in
+                Data(rawBuffer)
+            }
+            let payload = TalkModeBridgeContract.audioFramePayload(
+                pcm16: pcmData.base64EncodedString(),
+                sampleRate: sampleRate,
+                channels: 1,
+                samples: frame.samples.count,
+                rms: rms,
+                timestamp: Date().timeIntervalSince1970 * 1000.0,
+                frameIndex: frame.index
+            )
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.capturingAudioFrames else { return }
+                self.notifyListeners("audioFrame", data: payload)
+            }
+        }
+    }
+
+    private func stopAudioFramesInternal(resumeStt: Bool) {
+        let shouldResume = resumeStt && suspendedSttForAudioFrames && enabled && !isSpeakingValue
+        capturingAudioFrames = false
+        suspendedSttForAudioFrames = false
+
+        if let engine = audioFrameEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            audioFrameEngine = nil
+        }
+
+        audioFrameLock.lock()
+        audioFrameBuffer.removeAll(keepingCapacity: false)
+        audioFrameLock.unlock()
+
+        if shouldResume {
+            do {
+                try startRecognition()
+            } catch {
+                emitError(code: "recognition_restart_failed", message: error.localizedDescription, recoverable: true)
+            }
         }
     }
 
@@ -558,6 +781,8 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     private struct WavPcmFormat {
         let sampleRate: Int
         let channels: Int
+        let dataOffset: Int
+        let dataSize: Int
     }
 
     private func streamLocalInferenceTts(text: String, directive: [String: Any]?) async throws {
@@ -577,12 +802,117 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let format = try Self.parseWavPcmFormat(audioData)
+        let pcmData = audioData.subdata(in: format.dataOffset..<(format.dataOffset + format.dataSize))
+        try await playScheduledPcmAudio(
+            provider: "local-inference",
+            pcmData: pcmData,
+            sampleRate: format.sampleRate,
+            channels: format.channels
+        )
+    }
+
+    private func playScheduledPcmAudio(
+        provider: String,
+        pcmData: Data,
+        sampleRate: Int,
+        channels: Int
+    ) async throws {
+        guard let audioFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: Double(sampleRate),
+            channels: AVAudioChannelCount(channels),
+            interleaved: true
+        ) else {
+            throw NSError(domain: "TalkMode", code: 11, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to build PCM playback format"
+            ])
+        }
+
+        let engine = AVAudioEngine()
+        let playerNode = AVAudioPlayerNode()
+        engine.attach(playerNode)
+        engine.connect(playerNode, to: engine.mainMixerNode, format: audioFormat)
+        try engine.start()
+
+        pcmEngine = engine
+        pcmPlayerNode = playerNode
+        pcmPlaybackStartTime = Date()
+        playbackFrameIndex = 0
+
+        let (completedStream, completedContinuation) = AsyncStream<Void>.makeStream()
+        var completedIterator = completedStream.makeAsyncIterator()
+
+        defer {
+            completedContinuation.finish()
+            playerNode.stop()
+            engine.stop()
+            pcmEngine = nil
+            pcmPlayerNode = nil
+            pcmPlaybackStartTime = nil
+        }
+
         notifyListeners("playbackStart", data: [
-            "provider": "local-inference",
-            "sampleRate": format.sampleRate,
-            "channels": format.channels
+            "provider": provider,
+            "sampleRate": sampleRate,
+            "channels": channels
         ])
-        try await playBufferedAudio(audioData)
+        playerNode.play()
+
+        let bytesPerFrame = max(2, channels * 2)
+        let samplesPerChunk = max(1, sampleRate / 50)
+        let chunkBytes = samplesPerChunk * bytesPerFrame
+        let maxInFlight = 2
+        var inFlight = 0
+        var offset = 0
+
+        while offset < pcmData.count, !pcmStopRequested, !Task.isCancelled {
+            while inFlight >= maxInFlight, !pcmStopRequested, !Task.isCancelled {
+                _ = await completedIterator.next()
+                inFlight = max(0, inFlight - 1)
+            }
+            if pcmStopRequested || Task.isCancelled { break }
+
+            let end = min(pcmData.count, offset + chunkBytes)
+            let slice = pcmData.subdata(in: offset..<end)
+            offset = end
+            let samples = slice.count / bytesPerFrame
+            guard samples > 0 else { continue }
+
+            let frameCount = AVAudioFrameCount(samples)
+            guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: frameCount),
+                  let channelData = pcmBuffer.int16ChannelData else {
+                throw NSError(domain: "TalkMode", code: 12, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to allocate PCM playback buffer"
+                ])
+            }
+            pcmBuffer.frameLength = frameCount
+            slice.withUnsafeBytes { bytes in
+                guard let baseAddress = bytes.baseAddress else { return }
+                memcpy(channelData[0], baseAddress, samples * bytesPerFrame)
+            }
+
+            let frameIdx = playbackFrameIndex
+            playbackFrameIndex += 1
+            notifyListeners("playbackFrame", data: TalkModeBridgeContract.playbackFramePayload(
+                provider: provider,
+                pcm16: slice.base64EncodedString(),
+                sampleRate: sampleRate,
+                channels: channels,
+                samples: samples,
+                timestamp: Date().timeIntervalSince1970 * 1000.0,
+                frameIndex: frameIdx
+            ))
+
+            inFlight += 1
+            playerNode.scheduleBuffer(pcmBuffer) {
+                completedContinuation.yield(())
+            }
+        }
+
+        while inFlight > 0, !pcmStopRequested, !Task.isCancelled {
+            _ = await completedIterator.next()
+            inFlight -= 1
+        }
     }
 
     private func requestLocalInferenceTtsAudio(
@@ -742,14 +1072,19 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
                         NSLocalizedDescriptionKey: "Invalid WAV sample rate or channel count"
                     ])
                 }
-                parsedFormat = WavPcmFormat(sampleRate: sampleRate, channels: channels)
+                parsedFormat = WavPcmFormat(sampleRate: sampleRate, channels: channels, dataOffset: 0, dataSize: 0)
             } else if id == "data" {
                 guard let parsedFormat else {
                     throw NSError(domain: "TalkMode", code: 9, userInfo: [
                         NSLocalizedDescriptionKey: "WAV data arrived before fmt chunk"
                     ])
                 }
-                return parsedFormat
+                return WavPcmFormat(
+                    sampleRate: parsedFormat.sampleRate,
+                    channels: parsedFormat.channels,
+                    dataOffset: payloadOffset,
+                    dataSize: size
+                )
             }
 
             offset = payloadOffset + size + (size % 2)
@@ -909,6 +1244,12 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         pcmEngine = engine
         pcmPlayerNode = playerNode
         pcmPlaybackStartTime = Date()
+        playbackFrameIndex = 0
+        notifyListeners("playbackStart", data: [
+            "provider": "elevenlabs",
+            "sampleRate": Int(sampleRate),
+            "channels": 1
+        ])
         playerNode.play()
 
         defer {
@@ -995,6 +1336,18 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
             guard let baseAddress = bytes.baseAddress else { return }
             memcpy(pcmBuffer.int16ChannelData![0], baseAddress, data.count)
         }
+
+        let frameIdx = playbackFrameIndex
+        playbackFrameIndex += 1
+        notifyListeners("playbackFrame", data: TalkModeBridgeContract.playbackFramePayload(
+            provider: "elevenlabs",
+            pcm16: data.base64EncodedString(),
+            sampleRate: Int(format.sampleRate),
+            channels: Int(format.channelCount),
+            samples: Int(frameCount),
+            timestamp: Date().timeIntervalSince1970 * 1000.0,
+            frameIndex: frameIdx
+        ))
 
         group.enter()
         playerNode.scheduleBuffer(pcmBuffer) {

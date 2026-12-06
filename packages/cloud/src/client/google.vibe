@@ -109,7 +109,12 @@ type MailProposal =
   | { readonly kind: LabelKind; readonly messageId: string; readonly expectedHistoryId: string }
   | { readonly kind: "draft-delete"; readonly draftId: string; readonly expectedDigest: string; readonly confirmPermanentDelete: true }
 
-const AttachmentReview = Schema.Struct({ name: Schema.String, mimeType: Schema.String, size: Schema.Number, sha256: Schema.String })
+schema AttachmentReview {
+  readonly name: string
+  readonly mimeType: string
+  readonly size: number
+  readonly sha256: string
+}
 
 const mailReviewSchema = Schema.Union([
   Schema.Struct({
@@ -161,36 +166,60 @@ const calendarRowSchema = Schema.Struct({
 })
 export type CalendarRow = typeof calendarRowSchema.Type
 
-const calendarEventSchema = Schema.Struct({
-  externalId: Schema.String,
-  calendarId: Schema.String,
-  title: Schema.String,
-  description: Schema.String,
-  location: Schema.String,
-  status: Schema.String,
-  startAt: Schema.String,
-  endAt: Schema.String,
-  isAllDay: Schema.Boolean,
-  timezone: optionalText,
-  htmlLink: optionalText,
-  conferenceLink: optionalText,
-  etag: optionalText,
-  seriesId: optionalText,
-  recurrence: Schema.optionalKey(Schema.Array(Schema.String)),
-  organizer: Schema.NullOr(Schema.Struct({ email: optionalText, displayName: optionalText, self: Schema.Boolean })),
-  attendees: Schema.Array(Schema.Struct({
-    email: optionalText, displayName: optionalText, responseStatus: optionalText,
-    self: Schema.Boolean, organizer: Schema.Boolean, optional: Schema.Boolean
-  })),
-  metadata: Schema.Struct({ iCalUID: optionalText, createdAt: optionalText, updatedAt: optionalText,
-    originalStartTime: Schema.optionalKey(Schema.String) })
-})
-export type CalendarEvent = typeof calendarEventSchema.Type
+schema CalendarOrganizer {
+  readonly email?: string | null
+  readonly displayName?: string | null
+  readonly self: boolean
+}
 
-const calendarFeedSchema = Schema.Struct({ calendarId: Schema.String, events: Schema.Array(calendarEventSchema), syncedAt: Schema.String })
-export type CalendarFeed = typeof calendarFeedSchema.Type
+schema CalendarAttendee {
+  readonly email?: string | null
+  readonly displayName?: string | null
+  readonly responseStatus?: string | null
+  readonly self: boolean
+  readonly organizer: boolean
+  readonly optional: boolean
+}
 
-const EventAnswer = Schema.Struct({ event: calendarEventSchema })
+schema CalendarMetadata {
+  readonly iCalUID?: string | null
+  readonly createdAt?: string | null
+  readonly updatedAt?: string | null
+  readonly originalStartTime?: string
+}
+
+schema CalendarEventSchema {
+  readonly externalId: string
+  readonly calendarId: string
+  readonly title: string
+  readonly description: string
+  readonly location: string
+  readonly status: string
+  readonly startAt: string
+  readonly endAt: string
+  readonly isAllDay: boolean
+  readonly timezone?: string | null
+  readonly htmlLink?: string | null
+  readonly conferenceLink?: string | null
+  readonly etag?: string | null
+  readonly seriesId?: string | null
+  readonly recurrence?: ReadonlyArray<string>
+  readonly organizer: CalendarOrganizer | null
+  readonly attendees: ReadonlyArray<CalendarAttendee>
+  readonly metadata: CalendarMetadata
+}
+export type CalendarEvent = CalendarEventSchema
+
+schema CalendarFeedSchema {
+  readonly calendarId: string
+  readonly events: ReadonlyArray<CalendarEventSchema>
+  readonly syncedAt: string
+}
+export type CalendarFeed = CalendarFeedSchema
+
+schema EventAnswer {
+  readonly event: CalendarEventSchema
+}
 
 type GrantChoice = { readonly grantId?: string }
 type CalendarTarget = GrantChoice & { readonly calendarId?: string }
@@ -231,7 +260,7 @@ export function googleCalls(transport: CloudTransport) {
       return answerOf(await transport.call(routesByName.calendars, { query: queryOf({ grantId: choice.grantId }), signal: options.signal }), Schema.Array(calendarRowSchema))
     },
     async calendarFeed(request: CalendarTarget & { readonly timeMin: string; readonly timeMax: string; readonly timeZone?: string }, options: CallOptions = {}): Promise<CalendarFeed> {
-      return answerOf(await transport.call(routesByName.calendarFeed, { query: queryOf(request), signal: options.signal }), calendarFeedSchema)
+      return answerOf(await transport.call(routesByName.calendarFeed, { query: queryOf(request), signal: options.signal }), CalendarFeedSchema)
     },
     async calendarEvent(request: CalendarTarget & { readonly eventId: string }, options: CallOptions = {}): Promise<CalendarEvent> {
       const { eventId, ...target } = request

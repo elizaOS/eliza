@@ -1,0 +1,177 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"; spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  GatewaySessionRefused,
+  currentGatewayConnection,
+  discoverGateways,
+  gatewayMachine,
+  listDiscoveredGateways,
+  observeGatewayEvents,
+  openManagedGatewaySession,
+  stopGatewayDiscovery,
+  type GatewayDiscoveryEvent,
+  type GatewayEndpoint,
+  type GatewayErrorEvent,
+  type GatewayEvent,
+  type GatewayPlugin,
+  type GatewayStateEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface GatewayListenerMap {
+  gatewayEvent: GatewayEvent
+  stateChange: GatewayStateEvent
+  error: GatewayErrorEvent
+  discovery: GatewayDiscoveryEvent
+}
+
+type GatewaySubscription = {
+  [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
+}[keyof GatewayListenerMap]
+
+function makeFakeGatewayPort() {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let disconnects = 0
+  let listener: ((event: GatewayEvent) => void) | undefined
+  let listenerRemoved = 0
+  const endpoint: GatewayEndpoint = {
+    stableId: "gw-1",
+    name: "Local Eliza",
+    host: "127.0.0.1",
+    port: 3000,
+    tlsEnabled: false,
+    isLocal: true,
+  }
+  async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "gatewayEvent") {
+      listener = args[1]
+    }
+    return {
+      remove: async () => {
+        listenerRemoved += 1
+        listener = undefined
+      },
+    }
+  }
+  const port: GatewayPlugin = {
+    async startDiscovery() {
+      return { gateways: [endpoint], status: "scanning" }
+    },
+    async stopDiscovery() {
+      return undefined
+    },
+    async getDiscoveredGateways() {
+      return { gateways: [endpoint], status: "ready" }
+    },
+    async connect(options) {
+      activeUrl = options.url
+      activeSession = `sess-${options.url}`
+      return { connected: true, sessionId: activeSession }
+    },
+    async disconnect() {
+      disconnects += 1
+      activeUrl = null
+      activeSession = null
+    },
+    async isConnected() {
+      return { connected: activeSession !== null }
+    },
+    async send(options) {
+      return { ok: true, payload: { echoed: options.method } }
+    },
+    async getConnectionInfo() {
+      return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }
+    },
+    addListener,
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitGatewayEvent: (event: GatewayEvent) => listener?.(event),
+    hijackSession: (url: string, sessionId: string) => {
+      activeUrl = url
+      activeSession = sessionId
+    },
+    getDisconnects: () => disconnects,
+    getListenerRemoved: () => listenerRemoved,
+  }
+}
+
+it.effect('Discovery stays separate from connection, RPCs isolate per-generation replies, and disconnect cleans up (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
+  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
+  const received: string[] = []
+
+  provide gatewayMachine() {
+    const discovered = try discoverGateways({ timeout: 500 }, port)
+    const listed = try listDiscoveredGateways(port)
+    try stopGatewayDiscovery(port)
+    const beforeConnect = try currentGatewayConnection()
+
+    const blankRefused = Effect.scoped(openManagedGatewaySession({ url: "   " }, port)) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
+
+    let firstGeneration = 0
+    let rpcOk = false
+    let hijackedRefused = ""
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      firstGeneration = session.generation
+      try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => {
+        received.push(ev.event)
+      }, port)
+      emitGatewayEvent({ event: "tick", seq: 1 })
+      const reply = try session.send({ method: "status" })
+      rpcOk = reply.ok
+      hijackSession("wss://gw-b.local", "sess-other")
+      const hijacked = session.send({ method: "status" }) catch (error) => error instanceof GatewaySessionRefused ? "isolated" : "other"
+      hijackedRefused = typeof hijacked === "string" ? hijacked : "unexpected"
+    })
+    const afterFirst = try currentGatewayConnection()
+    emitGatewayEvent({ event: "stale-after-close", seq: 2 })
+
+    let secondGeneration = 0
+    try Effect.scoped(effect {
+      const second = try openManagedGatewaySession({ url: "wss://gw-b.local" }, port)
+      secondGeneration = second.generation
+    })
+    const afterSecond = try currentGatewayConnection()
+
+    try equal({
+      discoveredCount: discovered.gateways.length,
+      listedCount: listed.gateways.length,
+      beforePhase: beforeConnect.phase,
+      blankRefused,
+      rpcOk,
+      hijackedRefused,
+      received,
+      firstGeneration,
+      afterFirstPhase: afterFirst.phase,
+      afterFirstGen: afterFirst.connectionGeneration,
+      secondGeneration,
+      afterSecondPhase: afterSecond.phase,
+      afterSecondGen: afterSecond.connectionGeneration,
+      disconnects: getDisconnects(),
+      listenerRemoved: getListenerRemoved(),
+    }, {
+      discoveredCount: 1,
+      listedCount: 1,
+      beforePhase: "NoGateway",
+      blankRefused: "blank-refused",
+      rpcOk: true,
+      hijackedRefused: "isolated",
+      received: ["tick"],
+      firstGeneration: 1,
+      afterFirstPhase: "NoGateway",
+      afterFirstGen: 1,
+      secondGeneration: 2,
+      afterSecondPhase: "NoGateway",
+      afterSecondGen: 2,
+      disconnects: 1,
+      listenerRemoved: 1,
+    })
+  }
+})

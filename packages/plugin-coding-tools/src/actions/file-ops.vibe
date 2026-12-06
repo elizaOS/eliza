@@ -1,6 +1,8 @@
 // spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"; spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin"
 import {
   defineAction,
+  serviceContractKey,
+  serviceOf,
   type Action,
   type ActionResult,
   type Handled,
@@ -56,21 +58,17 @@ import {
   GREP_MAX_CAPTURE_BYTES,
   GREP_TIMEOUT_MS,
   fileRevision,
+  fileStateServiceKey,
   resolveInputPath,
+  ripgrepServiceKey,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
   statPathNode,
   type FileStatInfo,
   type FileStateService,
   type RipgrepMode,
-  type RipgrepService,
   type SandboxService,
-  type SessionCwdService,
 } from "../services/services.vibe"
-import {
-  FILE_STATE_SERVICE,
-  RIPGREP_SERVICE,
-  SANDBOX_SERVICE,
-  SESSION_CWD_SERVICE,
-} from "../types.vibe"
 
 module node {
   import * as fs from "node:fs/promises"
@@ -472,8 +470,8 @@ type FileCoreContext = {
 function requireFileCore(runtime: IAgentRuntime, message: Memory): FileCoreContext {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const fileState = serviceOf(runtime, fileStateServiceKey)
   if (!sandbox || !fileState) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, conversationId, sandbox, fileState }
 }
@@ -535,8 +533,8 @@ async function resolveSearchRoot(
 > {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   let targetPath: string
   if (requestedPath === undefined) {
@@ -681,12 +679,9 @@ async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequ
         continue
       }
       const val = single.value
-      if (val.total > 0 && val.end <= val.start && val.body.length === 0) {
-        notShown.push(val.path)
-        entries.push({ path: val.path, ok: true, shown: false, revision: val.revision, reference: val.reference, total: val.total, unit: val.unit })
-        continue
-      }
-      const fitted = fitBatchChunk(budget, val, chunks.length > 0)
+      const fitted = val.total > 0 && val.end <= val.start && val.body.length === 0
+        ? undefined
+        : fitBatchChunk(budget, val, chunks.length > 0)
       if (!fitted) {
         notShown.push(val.path)
         entries.push({ path: val.path, ok: true, shown: false, revision: val.revision, reference: val.reference, total: val.total, unit: val.unit })
@@ -897,7 +892,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   const searchPatterns = patterns && patterns.length > 0 ? patterns : (singlePattern ? [singlePattern] : [])
   if (searchPatterns.length === 0) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
 
-  const rg = runtime.getService(RIPGREP_SERVICE) as RipgrepService | null
+  const rg = serviceOf(runtime, ripgrepServiceKey)
   if (!rg) return failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" })
   const root = await resolveSearchRoot(runtime, message, given(grep.path))
   if (!root.ok) return root.result
@@ -1147,12 +1142,20 @@ type DeviceContext =
   | { readonly ok: true; readonly bridge: DeviceFilesystemBridgeLike; readonly conversationId: string; readonly fileState: FileStateService }
   | { readonly ok: false; readonly result: ActionResult }
 
+function isDeviceFilesystemBridge(value: unknown): value is DeviceFilesystemBridgeLike {
+  if (typeof value !== "object" || value === null) return false
+  const rec = value as { readonly read?: unknown; readonly write?: unknown; readonly list?: unknown }
+  return typeof rec.read === "function" && typeof rec.write === "function" && typeof rec.list === "function"
+}
+
+const deviceFilesystemBridgeKey = serviceContractKey("device_filesystem", isDeviceFilesystemBridge)
+
 function deviceContext(runtime: IAgentRuntime, message: Memory): DeviceContext {
-  const bridge = runtime.getService("device_filesystem") as unknown as DeviceFilesystemBridgeLike | null
+  const bridge = serviceOf(runtime, deviceFilesystemBridgeKey)
   if (!bridge) return { ok: false, result: failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" }) }
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null
+  const fileState = serviceOf(runtime, fileStateServiceKey)
   if (!fileState) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, bridge, conversationId, fileState }
 }

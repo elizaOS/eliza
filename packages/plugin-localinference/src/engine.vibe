@@ -1,7 +1,7 @@
 // spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/speechRoute.md, "The owner's speech key speaks first, then a usable hosted account, then this device"
 import type { VectorSpace } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 import type { CatalogModel } from "./catalog.vibe"
-import type { Pcm } from "./wav.ts"
+import type { Pcm } from "./wav.vibe"
 
 export type { Pcm }
 

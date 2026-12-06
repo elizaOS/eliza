@@ -11,7 +11,7 @@ import { stepAccount } from "../../src/identity/accounts.vibe";
 import { requestDigest } from "../../src/shared/dispatch-once.vibe";
 import { holdRows, markDispatched, periodRows, reserve, reserveMapsIn, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
 import { loadRow, stepRow } from "../../src/store/rows.vibe";
-import { ledger, within, type Settled } from "../support/ledger.ts";
+import { ledger, mustSettled as must, within, type Settled } from "../support/ledger.ts";
 import { secrets, testProfile } from "../support/profile.ts";
 
 const cloud = ledger();
@@ -24,11 +24,6 @@ let requests = 0;
 
 const owner = (key: string) => ({ organizationId: `org-${key}`, userId: `user-${key}` });
 const storedKey = (key: string) => holds.get(key)?.physicalKey ?? `org-${key}/no-hold`;
-
-const must = <A>(what: string, done: Settled<A>): A => {
-  if (done.kind === "failed") throw new Error(`${what} failed with ${done.tag}`, { cause: done.error });
-  return done.value;
-};
 
 const refusedWhen = (done: Settled<unknown>, tags: ReadonlyArray<string>): "refused" => {
   if (done.kind === "failed" && tags.includes(done.tag)) return "refused";
