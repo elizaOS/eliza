@@ -418,6 +418,8 @@ describe("target registry and detectOwnerLang", () => {
     expect(detectOwnerLang(makeProject({ "Package.swift": "" }))).toBe("swift");
     expect(detectOwnerLang(makeProject({ "build.gradle.kts": "" }))).toBe("kotlin");
     expect(detectOwnerLang(makeProject({ "build.gradle": "" }))).toBe("kotlin");
+    expect(detectOwnerLang(makeProject({ "package.json": "{}", "tsconfig.json": "{}", "Package.swift": "" }))).toBeUndefined();
+    expect(detectOwnerLang(makeProject({ "package.json": "{}", "tsconfig.json": "{}", "build.gradle": "" }))).toBeUndefined();
     expect(detectOwnerLang(makeProject({ "package.json": "{}" }))).toBeUndefined();
   });
 });
