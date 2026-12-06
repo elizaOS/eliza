@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -1729,6 +1729,70 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       recipients,
     }
 
+    // spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "Learning real values precedes publishing collision-free mappings"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
+    const learned = (salt: string, source: string, spans: Array<{ kind: string; value: string }>) => {
+      const session = new PseudonymSession({ salt })
+      session.learnSpans(source, spans.map(({ kind, value }) => ({ kind, value, start: Math.max(0, source.indexOf(value)), end: Math.max(0, source.indexOf(value)) + value.length })))
+      return session
+    }
+    const surrogateOf = (session: PseudonymSession, value: string) => session.entries.find((entry) => entry.value === value)?.surrogate ?? `no surrogate for ${value}`
+    const swapped = (session: PseudonymSession, prose: string) => {
+      const out = session.substituteText(prose)
+      return session.restoreText(out) === prose ? out : `not restored: ${out}`
+    }
+    const latin = learned("unicode-boundary", "Meet Li and Ren at +1 415-555-2671", [{ kind: "person", value: "Li" }, { kind: "person", value: "Ren" }, { kind: "phone", value: "+1 415-555-2671" }])
+    const spaced = [
+      ["محمد", "التقى المحمدي مع محمد اليوم"],
+      ["דוד", "הדודים פגשו את דוד היום"],
+      ["Արամ", "Արամյան և Արամ հանդիպեցին"],
+      ["გიორგი", "გიორგაძე და გიორგი შეხვდნენ"],
+      ["राम", "रामायण में राम का नाम"],
+      ["Νίκος", "Ο Νικόλαος μίλησε με τον Νίκος σήμερα"],
+      ["Иван", "Иванов встретил Иван сегодня"],
+    ].map(([value, prose]) => {
+      const session = learned(`spaced-${value}`, value, [{ kind: "person", value }])
+      return swapped(session, prose) === prose.replace(` ${value} `, ` ${surrogateOf(session, value)} `)
+    })
+    const arabic = learned("arabic-proclitic", "محمد وسارة وحمد", [{ kind: "person", value: "محمد" }, { kind: "person", value: "سارة" }, { kind: "person", value: "حمد" }])
+    const hebrew = learned("hebrew-proclitic", "דוד", [{ kind: "person", value: "דוד" }])
+    const [mohammed, sara, david] = [surrogateOf(arabic, "محمد"), surrogateOf(arabic, "سارة"), surrogateOf(hebrew, "דוד")]
+    const unspaced = [
+      ["person", "张伟", "我叫张伟你好"],
+      ["person", "John Smith", "我是John Smith的朋友"],
+      ["person", "田中太郎", "田中太郎さんに連絡"],
+      ["person", "アーサー", "アーサーさんに連絡"],
+      ["person", "สมชาย", "คุณสมชายโทรมา"],
+      ["person", "John Smith", "พี่John Smithโทรมา"],
+      ["person", "김민수", "김민수씨에게 전화"],
+      ["email", "john.doe@acme.io", "请联系john.doe@acme.io谢谢"],
+      ["phone", "415-555-2671", "电话415-555-2671谢谢"],
+    ].map(([kind, value, prose]) => {
+      const session = learned(`unspaced-${value}`, prose, [{ kind, value }])
+      const surrogate = surrogateOf(session, value)
+      return swapped(session, prose) === prose.replace(value, surrogate) && session.restoreText(`你好${surrogate}先生`) === `你好${value}先生`
+    })
+    const cased = learned("exact-case", "Ask Will about Alice Chen", [{ kind: "person", value: "Will" }, { kind: "person", value: "Alice Chen" }])
+    const scanner = new GuardedStreamScanner({ piiSession: cased })
+    const guarded = [try Effect.try(() => scanner.push("I will check with Will and Alice Chen.")), try Effect.try(() => scanner.flush())]
+    const recased = `${surrogateOf(cased, "Alice Chen").toUpperCase()} (${surrogateOf(cased, "Will").toLowerCase()})`
+    const probe = learned("pool", "Bob", [{ kind: "person", value: "Bob" }])
+    const nested = new PseudonymSession({ salt: "pool" })
+    nested.learnSpans("", [{ kind: "person", value: `Dr. ${surrogateOf(probe, "Bob")}`, start: 0, end: 0 }])
+    nested.learnSpans("", [{ kind: "person", value: "Bob", start: 0, end: 0 }])
+    const cities = Array.from({ length: 28 }, (_, index) => `RealCity${index}`)
+    const atlas = learned("city-exhaustion", cities.join(", "), cities.map((value) => ({ kind: "location", value })))
+    const pseudonyms = {
+      latin: swapped(latin, "Éli spoke with René while Li texted tel+1 415-555-2671") === `Éli spoke with René while ${surrogateOf(latin, "Li")} texted tel${surrogateOf(latin, "+1 415-555-2671")}`,
+      spaced,
+      arabic: swapped(arabic, "التقى المحمدي وأحمد؛ اتصل بمحمد ومحمد لمحمد ولمحمد فمحمد كمحمد والمحمد لسارة ولسارة غدا") === `التقى المحمدي وأحمد؛ اتصل ب${mohammed} و${mohammed} ل${mohammed} ول${mohammed} ف${mohammed} ك${mohammed} وال${mohammed} ل${sara} ول${sara} غدا`,
+      hebrew: swapped(hebrew, "הדודים אמרו: תתקשר לדוד ודוד מדוד שדוד בדוד ושדוד מחר") === `הדודים אמרו: תתקשר ל${david} ו${david} מ${david} ש${david} ב${david} וש${david} מחר`,
+      unspaced,
+      stream: { safe: guarded.map((output) => output.safe).join(""), visible: guarded.map((output) => output.visible).join("") },
+      recasedRestore: cased.restoreText(recased),
+      nestedRestore: nested.restoreText(surrogateOf(nested, `Dr. ${surrogateOf(probe, "Bob")}`)),
+      cities: [new Set(atlas.entries.map((entry) => entry.surrogate.toLowerCase())).size, cities.every((city) => swapped(atlas, `Visit ${city} soon`) === `Visit ${surrogateOf(atlas, city)} soon`)],
+    }
+
     // spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"
     const referenceOf = (params: unknown, kind: string) => JSON.stringify(params).match(new RegExp(`__ELIZA_${kind}_[0-9a-f]+_\\d+__`))?.[0] ?? "none"
     const ownerModel = try Effect.try(() => scriptedModels("owner-reply", 0, { [ModelType.TEXT_LARGE]: [{
@@ -1860,7 +1924,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       fx.logGate.resolve()
     })
 
-    try Effect.try(() => assert.deepStrictEqual({ registrations, orderKept, failover, exhausted, terminal, pin, swaps, privateAction, ownerReply, unicode, cancellation, streams, allowance }, {
+    try Effect.try(() => assert.deepStrictEqual({ registrations, orderKept, failover, exhausted, terminal, pin, swaps, privateAction, pseudonyms, ownerReply, unicode, cancellation, streams, allowance }, {
       registrations: [["alpha", 30, true], ["alpha", 20, true], ["beta", 10, true]],
       orderKept: true,
       failover: { result: "answer from alpha 20", sameBytes: true, budgetIsFullMeasure: true },
@@ -1888,6 +1952,17 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
         connectorSend: [`Meet at ${ADDRESS}`],
       },
       privateAction: { recognizerSawReference: false, providerSaw: [true, false, false, true], aliasesWrapReferences: true, results: [true, false], recipients: [PHONE] },
+      pseudonyms: {
+        latin: true,
+        spaced: [true, true, true, true, true, true, true],
+        arabic: true,
+        hebrew: true,
+        unspaced: [true, true, true, true, true, true, true, true, true],
+        stream: { safe: `I will check with ${surrogateOf(cased, "Will")} and ${surrogateOf(cased, "Alice Chen")}.`, visible: "I will check with Will and Alice Chen." },
+        recasedRestore: "Alice Chen (Will)",
+        nestedRestore: `Dr. ${surrogateOf(probe, "Bob")}`,
+        cities: [28, true],
+      },
       ownerReply: { unscopedKeepsReferences: true, shown: `Reach ${PHONE} with [redacted credential], not ${unwritten}`, providerSaw: [false, false] },
       unicode: { providerSaw: true, reply: true, budgetCountsUtf8: true },
       cancellation: { sameTurn: true, socketClosed: [true], otherTurn: "answer in another turn", preAborted: true, handlerCalls: 10, fallbackCalls: [0, 0] },
