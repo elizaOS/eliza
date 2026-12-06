@@ -1,0 +1,28 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import { scopedEntityIdFromMetadata } from "../src/access-control/memory-scope.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const FALLBACK_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const ADDED_BY_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const SCOPED_ID = "00000000-0000-4000-8000-000000000003" as UUID
+
+it.effect("scopedEntityIdFromMetadata ignores non-UUID scopedToEntityId and addedBy values (spec/core/authorization.md, \"Memory and artifact scopes preserve their distinct compatibility decisions\")", effect () => {
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: "", addedBy: ADDED_BY_ID }, FALLBACK_ID),
+    ADDED_BY_ID,
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: "not-a-uuid", addedBy: ADDED_BY_ID }, FALLBACK_ID),
+    ADDED_BY_ID,
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ addedBy: "" }, FALLBACK_ID),
+    FALLBACK_ID,
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: SCOPED_ID, addedBy: ADDED_BY_ID }, FALLBACK_ID),
+    SCOPED_ID,
+  )
+  assert.strictEqual(scopedEntityIdFromMetadata(undefined, FALLBACK_ID), FALLBACK_ID)
+})
