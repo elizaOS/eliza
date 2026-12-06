@@ -26,6 +26,7 @@ import {
   createMeetingTranscriptionPipeline,
   createMsTeamsStrategies,
   delayMs,
+  detectSystemBrowser,
   DisclosureAuditTracker,
   finishMeeting,
   float32ToWav,
@@ -653,10 +654,19 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
     effect {
       const { runtime, memories, registerService } = try makeRuntime()
 
-      const linuxNoBrowser = try Effect.try(() =>
+      const missingOverride = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(runtime, { ELIZA_MEETINGS_CHROMIUM_PATH: "/nonexistent-eliza-test-chromium" }, "linux"),
+      )
+      try Effect.try(() => assert.strictEqual(missingOverride.supported, false))
+
+      const systemLinuxBrowser = try Effect.try(() => detectSystemBrowser("chrome", "linux"))
+      const linuxProbe = try Effect.try(() =>
         resolveMeetingRuntimeSupport(runtime, { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" }, "linux"),
       )
-      try Effect.try(() => assert.strictEqual(linuxNoBrowser.supported, false))
+      try Effect.try(() => assert.strictEqual(linuxProbe.supported, systemLinuxBrowser !== null))
+      if (systemLinuxBrowser !== null) {
+        try Effect.try(() => assert.strictEqual(linuxProbe.chromiumPath, systemLinuxBrowser))
+      }
 
       const joined: string[] = []
       const left: string[] = []
