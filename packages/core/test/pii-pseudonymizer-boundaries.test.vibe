@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { PseudonymSession } from "../src/index.vibe"
 
 describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries, acyclic spans, and pool exhaustion (spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")', () => {
-  it("preserves non-ASCII Latin/Greek/Cyrillic words while substituting and restoring CJK/Kana/Hangul/Thai and punctuation-edged values", () => {
+  it("preserves words across space-separated Unicode scripts while substituting and restoring CJK/Kana/Hangul/Thai and punctuation-edged values", () => {
     const session = new PseudonymSession({ salt: "unicode-boundary-test" })
     session.learnSpans("Meet Li and Ren today", [
       { kind: "person", value: "Li", start: 5, end: 7 },
@@ -19,11 +19,108 @@ describe('PseudonymSession case-folded mappings, Unicode/punctuation boundaries,
     assert.isFalse(swapped.includes("+1 415-555-2671"), `must swap +1 phone after word char: ${swapped}`)
     assert.strictEqual(session.restoreText(swapped), prose)
 
+    const spacedScriptCases: Array<{
+      script: string
+      value: string
+      longerWord: string
+      prose: string
+    }> = [
+      {
+        script: "Arabic",
+        value: "محمد",
+        longerWord: "المحمدي",
+        prose: "التقى المحمدي مع محمد اليوم",
+      },
+      {
+        script: "Hebrew",
+        value: "דוד",
+        longerWord: "הדודים",
+        prose: "הדודים פגשו את דוד היום",
+      },
+      {
+        script: "Armenian",
+        value: "Արամ",
+        longerWord: "Արամյան",
+        prose: "Արամյան և Արամ հանդիպեցին",
+      },
+      {
+        script: "Georgian",
+        value: "გიორგი",
+        longerWord: "გიორგაძე",
+        prose: "გიორგაძე და გიორგი შეხვდნენ",
+      },
+      {
+        script: "Devanagari",
+        value: "राम",
+        longerWord: "रामायण",
+        prose: "रामायण में राम का नाम",
+      },
+      {
+        script: "Greek",
+        value: "Νίκος",
+        longerWord: "Νικόλαος",
+        prose: "Ο Νικόλαος μίλησε με τον Νίκος σήμερα",
+      },
+      {
+        script: "Cyrillic",
+        value: "Иван",
+        longerWord: "Иванов",
+        prose: "Иванов встретил Иван сегодня",
+      },
+    ]
+
+    for (const row of spacedScriptCases) {
+      const scriptSession = new PseudonymSession({ salt: `spaced-${row.script}` })
+      scriptSession.learnSpans(row.value, [
+        { kind: "person", value: row.value, start: 0, end: row.value.length },
+      ])
+      const substituted = scriptSession.substituteText(row.prose)
+      assert.isTrue(
+        substituted.includes(row.longerWord),
+        `${row.script}: must not split ${row.longerWord} when ${row.value} is learned: ${substituted}`,
+      )
+      assert.isFalse(
+        substituted.includes(` ${row.value} `),
+        `${row.script}: must substitute standalone ${row.value}: ${substituted}`,
+      )
+      assert.strictEqual(scriptSession.restoreText(substituted), row.prose)
+    }
+
+    const arSession = new PseudonymSession({ salt: "arabic-proclitic-test" })
+    arSession.learnSpans("محمد وسارة وحمد", [
+      { kind: "person", value: "محمد", start: 0, end: 4 },
+      { kind: "person", value: "سارة", start: 6, end: 10 },
+      { kind: "person", value: "حمد", start: 12, end: 15 },
+    ])
+    const arProse = "التقى المحمدي وأحمد؛ اتصل بمحمد ومحمد لمحمد ولمحمد فمحمد كمحمد والمحمد لسارة ولسارة غدا"
+    const arSwapped = arSession.substituteText(arProse)
+    assert.isTrue(arSwapped.includes("المحمدي"), `must not split المحمدي: ${arSwapped}`)
+    assert.isTrue(arSwapped.includes("وأحمد"), `must not split أحمد: ${arSwapped}`)
+    for (const leaked of ["بمحمد", "ومحمد", "لمحمد", "ولمحمد", "فمحمد", "كمحمد", "والمحمد", "لسارة", "ولسارة"]) {
+      assert.isFalse(arSwapped.includes(` ${leaked} `), `leaked proclitic Arabic form ${leaked}: ${arSwapped}`)
+    }
+    assert.strictEqual(arSession.restoreText(arSwapped), arProse)
+
+    const heSession = new PseudonymSession({ salt: "hebrew-proclitic-test" })
+    heSession.learnSpans("דוד", [
+      { kind: "person", value: "דוד", start: 0, end: 3 },
+    ])
+    const heProse = "הדודים אמרו: תתקשר לדוד ודוד מדוד שדוד בדוד ושדוד מחר"
+    const heSwapped = heSession.substituteText(heProse)
+    assert.isTrue(heSwapped.includes("הדודים"), `must not split הדודים: ${heSwapped}`)
+    for (const leaked of ["לדוד", "ודוד", "מדוד", "שדוד", "בדוד", "ושדוד"]) {
+      assert.isFalse(heSwapped.includes(` ${leaked} `), `leaked proclitic Hebrew form ${leaked}: ${heSwapped}`)
+    }
+    assert.strictEqual(heSession.restoreText(heSwapped), heProse)
+
     const cjkCases: Array<{ kind: string; value: string; text: string }> = [
       { kind: "person", value: "张伟", text: "我叫张伟你好" },
       { kind: "person", value: "John Smith", text: "我是John Smith的朋友" },
       { kind: "person", value: "田中太郎", text: "田中太郎さんに連絡" },
+      { kind: "person", value: "アーサー", text: "アーサーさんに連絡" },
       { kind: "person", value: "สมชาย", text: "คุณสมชายโทรมา" },
+      { kind: "person", value: "สมชาย", text: "พี่สมชายโทรมา" },
+      { kind: "person", value: "John Smith", text: "พี่John Smithโทรมา" },
       { kind: "person", value: "김민수", text: "김민수씨에게 전화" },
       { kind: "email", value: "john.doe@acme.io", text: "请联系john.doe@acme.io谢谢" },
       { kind: "phone", value: "415-555-2671", text: "电话415-555-2671谢谢" },
