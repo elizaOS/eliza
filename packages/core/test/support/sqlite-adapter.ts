@@ -1751,13 +1751,21 @@ export class SqliteAdapter extends DatabaseAdapter<SqliteStore> {
     });
   }
 
-  private pairing<T extends { createdAt: Date; lastSeenAt?: Date }>(row: Row): T {
-    const stored = parse<StoredPairing<T>>(row);
+  private pairingRequest(row: Row): PairingRequest {
+    const stored = parse<StoredPairing<PairingRequest>>(row);
     return {
       ...stored,
       createdAt: new Date(stored.createdAt),
-      ...(stored.lastSeenAt === undefined ? {} : { lastSeenAt: new Date(stored.lastSeenAt) }),
-    } as unknown as T;
+      lastSeenAt: new Date(stored.lastSeenAt ?? stored.createdAt),
+    };
+  }
+
+  private pairingAllowlistEntry(row: Row): PairingAllowlistEntry {
+    const stored = parse<StoredPairing<PairingAllowlistEntry>>(row);
+    return {
+      ...stored,
+      createdAt: new Date(stored.createdAt),
+    };
   }
 
   private storedPairing<T extends { createdAt: Date; lastSeenAt?: Date }>(value: T): StoredPairing<T> {
@@ -1776,7 +1784,7 @@ export class SqliteAdapter extends DatabaseAdapter<SqliteStore> {
           query.channel,
           query.agentId,
           query.createdAfter?.getTime() ?? Number.MIN_SAFE_INTEGER,
-        ).map((row) => this.pairing<PairingRequest>(row));
+        ).map((row) => this.pairingRequest(row));
         const { rows, pageInfo } = pairingPage(requests, query);
         return { channel: query.channel, agentId: query.agentId, requests: rows, ...(pageInfo ? { pageInfo } : {}) };
       }));
@@ -1789,7 +1797,7 @@ export class SqliteAdapter extends DatabaseAdapter<SqliteStore> {
           `SELECT ${COLUMNS} FROM pairing_allowlist WHERE json_extract(body, '$.channel') = ? AND json_extract(body, '$.agentId') = ? ORDER BY created_at, lower(id)`,
           query.channel,
           query.agentId,
-        ).map((row) => this.pairing<PairingAllowlistEntry>(row));
+        ).map((row) => this.pairingAllowlistEntry(row));
         const { rows, pageInfo } = pairingPage(entries, query);
         return { channel: query.channel, agentId: query.agentId, entries: rows, ...(pageInfo ? { pageInfo } : {}) };
       }));

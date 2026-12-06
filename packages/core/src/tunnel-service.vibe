@@ -1,4 +1,5 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { serviceContractKey, serviceOf } from "./kinds/service.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { Service } from "./types/service.vibe"
 import { ServiceType } from "./types/service.vibe"
@@ -25,17 +26,23 @@ export interface ITunnelService {
   getStatus(): TunnelStatus
 }
 
+const tunnelServiceKey = serviceContractKey(
+  ServiceType.TUNNEL,
+  (found): found is Service & ITunnelService =>
+    typeof found === "object" && found !== null && typeof (found as Partial<ITunnelService>).startTunnel === "function",
+)
+
+const anyTunnelSlotKey = serviceContractKey(
+  ServiceType.TUNNEL,
+  (found): found is unknown => found !== null && found !== undefined,
+)
+
 export function getTunnelService(
   runtime: TunnelRuntime,
 ): ITunnelService | null {
-  const service = runtime.getService(ServiceType.TUNNEL)
-  if (!service) return null
-  if (typeof (service as Partial<ITunnelService>).startTunnel !== "function") {
-    return null
-  }
-  return service as Service & ITunnelService
+  return serviceOf(runtime, tunnelServiceKey)
 }
 
 export function tunnelSlotIsFree(runtime: TunnelRuntime): boolean {
-  return runtime.getService(ServiceType.TUNNEL) === null
+  return serviceOf(runtime, anyTunnelSlotKey) === null
 }

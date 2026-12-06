@@ -1,6 +1,6 @@
 // spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
 import { Client } from "pg"
-import { safeIntegerTypes } from "./worker-platform.ts"
+import { safeIntegerTypes } from "./worker-platform.vibe"
 import { storeOver, type Connection } from "./store/connection.vibe"
 
 export type WorkerDatabase = {

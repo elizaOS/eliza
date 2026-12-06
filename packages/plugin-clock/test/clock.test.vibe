@@ -63,12 +63,12 @@ async function startAgent(stateDirectory: string, earlierSnapshot?: string, star
   const posted: string[] = []
   const withdrawn: string[] = []
   const published: string[] = []
-  const runtime = {
+  const runtime: IAgentRuntime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: () => undefined,
     getService: (type: string) => type === NotificationService.serviceType ? notices : null,
     contexts: { tryRegister: () => undefined },
-  } as unknown as IAgentRuntime
+  } as never
   class RecordedNotices extends NotificationService {
     override async notify(input: NotificationInput): Promise<AgentNotification> {
       posted.push(input.groupKey ?? "")
@@ -80,7 +80,7 @@ async function startAgent(stateDirectory: string, earlierSnapshot?: string, star
     }
   }
   const notices = new RecordedNotices(runtime)
-  const context = { runtime, stateDirectory, timeZone, publishEvent: (stream: string) => published.push(stream) } as unknown as ModuleContext
+  const context: ModuleContext = { runtime, stateDirectory, timeZone, publishEvent: (stream: string) => published.push(stream) } as never
   const factory = clockModuleWith({ earlierSnapshot, ...(start === "live" ? {} : { now: Effect.sync(() => now) }) })
   const plugin = (await runPromise(Effect.provide(factory(context), NodeServices.layer))).plugin
   await plugin.init?.({}, runtime)

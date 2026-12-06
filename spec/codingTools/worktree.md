@@ -72,5 +72,7 @@ pure def alwaysWorktreeStackValid(s: WorktreeSession): bool =
 pure def stepExitShrinksStack(before: WorktreeSession, via: str, after: WorktreeSession): bool =
   via == "exitWorktree" implies after.stack.length() == before.stack.length() - 1
 pure def sometimesNestedWorktree(s: WorktreeSession): bool = s.stack.length() >= 2
+pure val eval_witness_sometimesNestedWorktree = (("enterWorktree", "/repo-wt-1"), ("enterWorktree", "/repo-wt-2"))
 pure def sometimesCleanedAfterExit(s: WorktreeSession): bool = s.cleanedCount > 0 and s.stack.length() == 0
+pure val eval_witness_sometimesCleanedAfterExit = (("enterWorktree", "/repo-wt-1"), ("exitWorktree", true))
 ```

@@ -1,12 +1,17 @@
 // spec/webSearch/index.md, "Selection binds the destination before issuing the query"; spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab"; spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
-import { isBlockedHostname, isPrivateIpAddress, type ElizaError, type IAgentRuntime } from "@elizaos/core"
-import { Machine, machine, usableCitation, type BrowserSelection } from "../gen/webSearch.effect.vibe"
+import { isBlockedHostname, isPrivateIpAddress, serviceContractKey, serviceOf, type ElizaError, type IAgentRuntime } from "@elizaos/core"
+import { Machine, machine, usableCitation, type BrowserSelection, type Search } from "../gen/webSearch.effect.vibe"
 import {
   searchKeylessWeb,
   type KeylessWebSearchOptions,
   type KeylessWebSearchResult,
 } from "./keyless-web-search.vibe"
 import type { SearchOptions, SearchResponse } from "./types.vibe"
+
+export interface BrowserFirstSearchOptions extends KeylessWebSearchOptions {
+  readonly searchOptions?: SearchOptions
+  readonly session?: WebSearchSession
+}
 
 type Command = { subaction: "open" | "snapshot"; url: string; id?: string }
 
@@ -53,9 +58,22 @@ module node {
       return undefined
     }
   }
+
+  /** @throws {never} */
+  export function countKeylessHits(text: string): number {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (parsed && typeof parsed === "object" && "results" in parsed && Array.isArray(parsed.results)) {
+        return Math.max(1, parsed.results.length)
+      }
+    } catch {
+      return 1
+    }
+    return 1
+  }
 }
 
-import { buildGoogleSearchUrl, makeUnavailable, parseUrlSafe } from node
+import { buildGoogleSearchUrl, countKeylessHits, makeUnavailable, parseUrlSafe } from node
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -64,6 +82,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isDispatcher(value: unknown): value is Dispatcher {
   return isRecord(value) && typeof value.resolveTarget === "function" && typeof value.execute === "function"
 }
+
+const browserDispatcherKey = serviceContractKey("browser", isDispatcher)
 
 function isProfileTarget(value: unknown): value is ProfileTarget {
   return (
@@ -203,11 +223,84 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
   return [...links.values()]
 }
 
-export effect function searchAuthorizedBrowserEffect(
+export class WebSearchSession {
+  readonly #runtime = ManagedRuntime.make(machine())
+
+  state(): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.get()
+    })
+  }
+
+  dispatch(input: {
+    readonly query: string
+    readonly queryUnits: number
+    readonly selection: BrowserSelection
+    readonly supportsFilters: boolean
+    readonly targetReady: boolean
+  }): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "dispatchSearch", ...input })
+    })
+  }
+
+  openTab(input: { readonly targetId: string; readonly profileId: string; readonly tabId: string }): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "openSearchTab", ...input })
+    })
+  }
+
+  readTab(input: {
+    readonly targetId: string
+    readonly profileId: string
+    readonly tabId: string
+    readonly complete: boolean
+    readonly resultCount: number
+  }): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "readSearchTab", ...input })
+    })
+  }
+
+  readKeyless(resultCount: number): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "readKeylessSearch", resultCount })
+    })
+  }
+
+  fail(): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "failSearch" })
+    })
+  }
+
+  receive(raw: unknown): Promise<Search> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.receive(raw)
+    })
+  }
+
+  runEffect<A, E>(program: A!E!Machine): Promise<A> {
+    return this.#runtime.runPromise(program)
+  }
+
+  dispose(): Promise<void> {
+    return this.#runtime.dispose()
+  }
+}
+
+effect function searchAuthorizedBrowserOnMachine(
   runtime: IAgentRuntime,
   query: string,
   options?: SearchOptions,
-): (SearchResponse | null)!ElizaError {
+): (SearchResponse | null)!ElizaError!Machine {
   const normalizedQuery = query.trim()
   const queryUnits = [...normalizedQuery].length
   const queryValid = queryUnits > 0 && queryUnits <= 2048
@@ -220,7 +313,7 @@ export effect function searchAuthorizedBrowserEffect(
         })
       : undefined
   const selection = resolveBrowserSelection(saved, runtime)
-  const service: unknown = runtime.getService?.("browser")
+  const service = serviceOf(runtime, browserDispatcherKey)
   const url = buildGoogleSearchUrl(normalizedQuery)
   const open: Command = { subaction: "open", url: url.href }
   let target: unknown
@@ -241,27 +334,30 @@ export effect function searchAuthorizedBrowserEffect(
         target.supports({ subaction: "snapshot", url: url.href }),
       catch: () => makeUnavailable("Unable to verify browser target capabilities."),
     }))
-  provide machine() {
-    const run = try Machine
-    const dispatched = run.send({
-      type: "dispatchSearch",
-      query: normalizedQuery,
-      queryUnits,
-      selection,
-      supportsFilters,
-      targetReady,
-    }) catch effect () => {
-      throw makeUnavailable("Browser search query could not be dispatched.")
-    }
-    if (dispatched.route.tag === "RefuseSearch") {
-      throw makeUnavailable(
-        "The agent's saved browser search selection is invalid. Select a connected profile in Browser settings.",
-      )
-    }
-    if (dispatched.route.tag === "Keyless") return null
-    if (!isDispatcher(service) || !isProfileTarget(target)) return null
-    const targetId = dispatched.route.target
-    const profileId = dispatched.route.profile
+  const run = try Machine
+  const dispatched = run.send({
+    type: "dispatchSearch",
+    query: normalizedQuery,
+    queryUnits,
+    selection,
+    supportsFilters,
+    targetReady,
+  }) catch effect () => {
+    throw makeUnavailable("Browser search query could not be dispatched.")
+  }
+  if (dispatched.route.tag === "RefuseSearch") {
+    throw makeUnavailable(
+      "The agent's saved browser search selection is invalid. Select a connected profile in Browser settings.",
+    )
+  }
+  if (dispatched.route.tag === "Keyless") return null
+  if (!isDispatcher(service) || !isProfileTarget(target)) {
+    (run.send({ type: "failSearch" })) catch () => undefined
+    return null
+  }
+  const targetId = dispatched.route.target
+  const profileId = dispatched.route.profile
+  const browserWork = effect {
     const rawOpened = try tryPromise({
       try: () => service.execute(open, targetId),
       catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
@@ -371,6 +467,23 @@ export effect function searchAuthorizedBrowserEffect(
       browser: { targetId, profileId, tabId, url: main.url },
     }
   }
+  return try onExit(browserWork, (outcome) => effect {
+    if (Exit.isSuccess(outcome)) return
+    const current = try run.get()
+    if (current.phase === "Opening" || current.phase === "OpenTab") {
+      (run.send({ type: "failSearch" })) catch () => undefined
+    }
+  })
+}
+
+export effect function searchAuthorizedBrowserEffect(
+  runtime: IAgentRuntime,
+  query: string,
+  options?: SearchOptions,
+): (SearchResponse | null)!ElizaError {
+  provide machine() {
+    return try searchAuthorizedBrowserOnMachine(runtime, query, options)
+  }
 }
 
 export async function searchAuthorizedBrowser(
@@ -381,12 +494,46 @@ export async function searchAuthorizedBrowser(
   return runPromise(searchAuthorizedBrowserEffect(runtime, query, options))
 }
 
+async function runUnifiedSearchOnSession(
+  session: WebSearchSession,
+  runtime: IAgentRuntime,
+  query: string,
+  options: BrowserFirstSearchOptions,
+): Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null> {
+  const browserResult = await session.runEffect(
+    searchAuthorizedBrowserOnMachine(runtime, query, options.searchOptions),
+  )
+  if (browserResult !== null) {
+    return { provider: "browser", text: JSON.stringify(browserResult), truncated: false }
+  }
+  const current = await session.state()
+  if (current.phase !== "CallingApi") return null
+  try {
+    const keylessResult = await searchKeylessWeb(query, options)
+    if (keylessResult === undefined) {
+      await session.readKeyless(0)
+      return null
+    }
+    await session.readKeyless(countKeylessHits(keylessResult.text))
+    return keylessResult
+  } catch (error) {
+    await session.fail().catch(() => undefined)
+    throw error
+  }
+}
+
 export async function searchBrowserFirstWeb(
   runtime: IAgentRuntime,
   query: string,
-  options: KeylessWebSearchOptions = {},
+  options: BrowserFirstSearchOptions = {},
 ): Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null> {
-  const result = await searchAuthorizedBrowser(runtime, query)
-  if (result) return { provider: "browser", text: JSON.stringify(result), truncated: false }
-  return (await searchKeylessWeb(query, options)) ?? null
+  if (options.session !== undefined) {
+    return runUnifiedSearchOnSession(options.session, runtime, query, options)
+  }
+  const session = new WebSearchSession()
+  try {
+    return await runUnifiedSearchOnSession(session, runtime, query, options)
+  } finally {
+    await session.dispose()
+  }
 }

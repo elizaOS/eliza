@@ -4,7 +4,8 @@ import {
   promptTriggersServiceType, scheduledTasksServiceType,
   type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
 } from "@elizaos/agent-host"
-import { clockWords, spokenName, type Schedule } from "./when.ts"
+import { serviceWith } from "./runtime.vibe"
+import { clockWords, spokenName, type Schedule } from "./when.vibe"
 
 export interface AutomationRow {
   readonly kind: "prompt" | "task"
@@ -52,14 +53,8 @@ export interface PromptDraft {
   readonly program?: TriggerDraft["program"]
 }
 
-function service<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
-  if (typeof runtime.getService !== "function") return undefined
-  const found: unknown = runtime.getService(name)
-  return typeof found === "object" && found !== null && methods.every((method) => method in found && typeof Reflect.get(found, method) === "function") ? found as A : undefined
-}
-
-const promptsOf = (runtime: IAgentRuntime) => service<PromptTriggersApi>(runtime, promptTriggersServiceType, ["list", "create", "edit", "setEnabled", "remove", "runNow", "runs"])
-const tasksOf = (runtime: IAgentRuntime) => service<ScheduledTasksApi>(runtime, scheduledTasksServiceType, ["list", "fire"])
+const promptsOf = (runtime: IAgentRuntime) => serviceWith<PromptTriggersApi>(runtime, promptTriggersServiceType, ["list", "create", "edit", "setEnabled", "remove", "runNow", "runs"])
+const tasksOf = (runtime: IAgentRuntime) => serviceWith<ScheduledTasksApi>(runtime, scheduledTasksServiceType, ["list", "fire"])
 
 function promptRow(saved: SavedTrigger): AutomationRow {
   const { timing } = saved

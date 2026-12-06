@@ -145,41 +145,52 @@ export function isRetryableModelError(error: unknown): boolean {
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
-const HTTP_MONTHS: Readonly<Record<string, number>> = {
-  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
-}
-const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const IMF_FIXDATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
-const RFC850_DATE = /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
-const ASCTIME_DATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
+const MONTH_INDEX = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const DATE_PATTERNS = [
+  /^(?<w>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<d>\d{2}) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<y>\d{4}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) GMT$/,
+  /^(?<w>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<d>\d{2})-(?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<y>\d{2}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) GMT$/,
+  /^(?<w>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<d> \d|\d{2}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) (?<y>\d{4})$/,
+] as const
 
 function parseHttpDateMs(value: string, now: number): number | undefined {
-  const fields = IMF_FIXDATE.exec(value)?.groups ?? RFC850_DATE.exec(value)?.groups ?? ASCTIME_DATE.exec(value)?.groups
-  if (fields === undefined) return undefined
-  const month = HTTP_MONTHS[fields.month]
-  const day = Number(fields.day)
-  const hour = Number(fields.hour)
-  const minute = Number(fields.minute)
-  const second = Number(fields.second)
-  const leapSecond = second === 60 && hour === 23 && minute === 59
-  if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return undefined
-  const carry = leapSecond ? 1000 : 0
-  const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
-  let year = Number(fields.year)
-  if (fields.year.length === 2) {
-    const cutoff = new Date(now)
-    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
-    year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
-    if (atYear(year) + carry > cutoff.getTime()) year -= 100
+  let g: Record<string, string> | undefined
+  for (const rx of DATE_PATTERNS) {
+    const m = rx.exec(value)?.groups
+    if (m) {
+      g = m
+      break
+    }
   }
-  if (year < 1900) return undefined
-  const base = atYear(year)
-  const at = base + carry
-  if (!Number.isSafeInteger(at)) return undefined
-  const check = new Date(base)
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day ||
-      HTTP_WEEKDAYS[check.getUTCDay()] !== fields.weekday.slice(0, 3)) return undefined
-  return leapSecond && at !== Date.UTC(year, month + 1, 1) ? undefined : at
+  if (!g) return undefined
+  const mon = MONTH_INDEX.indexOf(g.m as (typeof MONTH_INDEX)[number])
+  const dd = Number(g.d)
+  const hh = Number(g.H)
+  const mm = Number(g.M)
+  const ss = Number(g.S)
+  const isLeap = ss === 60 && hh === 23 && mm === 59
+  if (mon < 0 || dd < 1 || hh > 23 || mm > 59 || (ss > 59 && !isLeap)) return undefined
+  const leapOffset = isLeap ? 1000 : 0
+  const toUtc = (yr: number) => Date.UTC(yr, mon, dd, hh, mm, isLeap ? 59 : ss)
+  let yr = Number(g.y)
+  if (g.y.length === 2) {
+    const horizon = new Date(now)
+    horizon.setUTCFullYear(horizon.getUTCFullYear() + 50)
+    yr += Math.floor(horizon.getUTCFullYear() / 100) * 100
+    if (toUtc(yr) + leapOffset > horizon.getTime()) yr -= 100
+  }
+  if (yr < 1900) return undefined
+  const utcBase = toUtc(yr)
+  const epochMs = utcBase + leapOffset
+  if (!Number.isSafeInteger(epochMs)) return undefined
+  const dt = new Date(utcBase)
+  const validCalendar =
+    dt.getUTCFullYear() === yr &&
+    dt.getUTCMonth() === mon &&
+    dt.getUTCDate() === dd &&
+    DAY_NAMES[dt.getUTCDay()] === g.w.slice(0, 3)
+  if (!validCalendar) return undefined
+  return isLeap && epochMs !== Date.UTC(yr, mon + 1, 1) ? undefined : epochMs
 }
 
 function parseDelayMilliseconds(value: string): number | undefined {

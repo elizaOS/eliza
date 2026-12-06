@@ -1,4 +1,5 @@
 // spec/os/android/messages.md, "Story: Send only what I reviewed, once"; spec/os/android/messages.md, "Story: Mark a conversation read from its notice without sending anything"; spec/os/android/messages.md, "Story: Delete one message I chose"; spec/os/android/messages.md, "Story: Delete a conversation I chose"; spec/os/android/messages.md, "Story: Name the sender of my latest text without reading it"
+import { androidJournal } from "../support/bridge-helpers.ts"
 import { assert, it } from "@effect/vitest"
 import { createDeferredDeletions } from "../../src/bridges/action-journal.vibe"
 import { MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
@@ -25,7 +26,6 @@ module android {
   import { Effect } from "effect"
   import { mmsBindingText, smsBindingText, type MessagesNativePlugin } from "../../src/bridges/definitions/messages.ts"
   import type { PhoneNumber } from "../../src/bridges/definitions/phone.ts"
-  import type { ActionJournalPlugin } from "../../src/bridges/definitions/action-journal.ts"
 
   type Choice = "approve" | "reject" | "cancel"
   type Receipts = "none" | "sent" | "delivered" | "lost" | "failed"
@@ -104,25 +104,6 @@ module android {
     const row = { id: `staged-${phone.staged.length + 1}`, kind, target, phase: "queued", deadline: { expiresAt: 1700000010000 } }
     phone.staged.push(row)
     return row
-  }
-
-  /** @throws {never} */
-  export function androidJournal(phone: Phone): ActionJournalPlugin {
-    const unused = async (): Promise<never> => { throw new Error("Not a deletion call") }
-    return {
-      reserve: unused,
-      markApplying: unused,
-      finish: unused,
-      get: unused,
-      list: unused,
-      dismiss: unused,
-      pending: async () => ({ pending: phone.staged.map((row) => ({ ...row, window: "open" })) }),
-      undo: async ({ kind, id }) => {
-        const row = phone.staged.find((one) => one.kind === kind && one.id === id)
-        if (row !== undefined && row.phase === "queued") row.phase = "undone"
-        return { phase: row?.phase ?? "unknown" }
-      },
-    }
   }
 
   /** @throws {never} */
@@ -336,7 +317,7 @@ module android {
     return { plugin: watched, listeners, removed, observing }
   }
 }
-import { androidJournal, androidTelephony, device, holdDispatch, paged, until, watching } from android
+import { androidTelephony, device, holdDispatch, paged, until, watching } from android
 
 effect function refusal(call: () => Promise<unknown>) {
   const { cause } = try flip(tryPromise(() => call()))

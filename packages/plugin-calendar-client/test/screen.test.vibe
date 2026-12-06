@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { bindingHash, readOperation, receiptOutcome } from "@elizaos/agent"
 import {
-  type CalendarPhoneNow, type CalendarPhonePort, type FeedEvent, type KeptNumbers, type ShownRead, CalendarPhoneActions, agentEventFields, boundIn, calendarCapabilities, changeRequestAsAsked, changeRequestComplete,
-  changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
-  filedRequests, localWallTime, numbersStartAt, numbersUnreadAt, phoneRow, readHolds, repeatText, reviewedReadsMachine, shiftDays, wallDateTime, writeSeen,
+  type CalendarPhoneNow, type CalendarPhonePort, type FeedEvent, type KeptNumbers, type ShownRead,
+  CalendarAgentChanges, CalendarAgentSenders, CalendarDeletions, CalendarEditor, CalendarLink, CalendarPhoneActions, CalendarPresentation, CalendarReminderReopen, CalendarScreen, CalendarSharing, CalendarWriting,
+  agentEventFields, androidWindowOf, boundIn, calendarCapabilities, calendarOperation, calendarOperationWords, calendarSubjectOf, changeRequestAsAsked, changeRequestComplete,
+  changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, deletionScope, eventFormOf, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
+  filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
+  sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
 
 module node {
@@ -312,7 +315,20 @@ describe("The agent's Calendar actions on the phone", () => {
     expect(try unverified.run(selected)).toBeUndefined()
   })
 
-  it.effect(`A named change goes only to the open event of that name, and a range only while the phone is seen (spec/calendar/screen/sharing.md, "A change or deletion of an event the owner named is asked only for the open event, and only when its title is that name"; spec/calendar/screen/sharing.md, "A range is read only while Calendar can be seen and Android lets it read the calendar"; spec/calendar/screen/actions.md, "Creating on the phone and reading next ask Android for access first; a refusal fails before the phone's review")`, effect () => {
+  it.effect(`A named change goes only to the open event of that name, and a range only while the phone is seen (spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"; spec/calendar/screen/sharing.md, "Story: Be told plainly what the agent was shown of an event I named"; spec/calendar/screen/sharing.md, "A change or deletion of an event the owner named is asked only for the open event, and only when its title is that name"; spec/calendar/screen/sharing.md, "A range is read only while Calendar can be seen and Android lets it read the calendar"; spec/calendar/screen/actions.md, "Creating on the phone and reading next ask Android for access first; a refusal fails before the phone's review")`, effect () => {
+    expect([
+      CalendarSharing.rangeAdmitted(true, true),
+      CalendarSharing.rangeAdmitted(false, true),
+      CalendarSharing.rangeOutcome(true, true, 1, 5, true),
+      CalendarSharing.rangeOutcome(true, false, 1, 5, true),
+      CalendarSharing.rangeOutcome(true, true, 6, 5, true),
+      CalendarSharing.said("NamedShared"),
+      CalendarSharing.said("NameDiffers"),
+      CalendarSharing.shareOffered(true, false, true),
+      CalendarSharing.shareOffered(true, true, true),
+      CalendarSharing.namedChangeAllowed(true, true),
+      CalendarSharing.namedChangeAllowed(true, false),
+    ]).toEqual([true, false, "Shared", "Incomplete", "TooMany", "SaysShared", "SaysTheNameDiffers", true, false, true, false])
     const record = { version: 1, kind: "calendar_update", sourceId: target.sourceId, eventId: target.eventId, revision: "c".repeat(64) }
     const { run } = try phone({ review: () => Effect.succeed({ status: "applied", result: record }) })
     const fields = { title: "Dentist", description: "", location: "", start: "2026-11-24T09:00:00.000Z", end: "2026-11-24T11:00:00.000Z", timeZone: "UTC" }
@@ -372,5 +388,350 @@ describe("The agent's Calendar actions on the phone", () => {
     try Ref.update(sharing.current, (now) => ({ ...now, owner: "owner-2" }))
     try Deferred.succeed(shareReply, undefined)
     expect(try Fiber.join(share)).toMatchObject({ kind: "refused", code: "not_shared" })
+  })
+})
+
+describe("Calendar screen navigation, presentation, isolation and refresh", () => {
+  it.effect(`Move through days, manage phone and Google sources, show reminders, search and filter, isolate accounts, refresh around writes, open on a tapped day, and share only what is open (spec/calendar/screen/index.md, "Story: Move through the days"; spec/calendar/screen/index.md, "Story: Let Calendar read my phone's calendar"; spec/calendar/screen/index.md, "Story: See my agent's Google Calendar"; spec/calendar/screen/index.md, "Story: See reminders among my events"; spec/calendar/screen/index.md, "Story: Search my events and choose which calendars I see"; spec/calendar/screen/index.md, "Story: See only my own account's calendar"; spec/calendar/screen/index.md, "Story: Keep what I see current"; spec/calendar/screen/index.md, "Story: Open Calendar on the day I tapped"; spec/calendar/screen/index.md, "Story: Let the assistant act only on what I have open")`, effect () => {
+    inZone("UTC")
+    const today = civilDay(Date.UTC(2026, 10, 24))
+    const store = createShownStore()
+    const inspections = createInspections()
+    provide CalendarScreen.machine() {
+      const screen = try CalendarScreen.Machine
+      const asked = try screen.send({ type: "askAccess" })
+      expect(asked.out).toEqual([{ tag: "AskAccess" }])
+      const denied = try screen.send({ type: "accessAnswered", grant: "Denied" })
+      expect(CalendarScreen.canOpenSettings(denied.state)).toBe(true)
+      expect((try screen.send({ type: "openSettings" })).out).toEqual([{ tag: "OpenCalendarSettings" }])
+
+      const granted = try screen.send({ type: "accessAnswered", grant: "Granted" })
+      expect(granted.out).toEqual([{ tag: "ReadDay", source: "Phone", ticket: 1, day: 0 }])
+      try screen.send({ type: "phoneAnswered", ticket: 1, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "ownerChanged", owner: 1, hidden: [] })
+      const connected = try screen.send({ type: "googleChanged", connected: true })
+      expect(connected.out).toEqual([
+        { tag: "ReadDay", source: "Phone", ticket: 2, day: 0 },
+        { tag: "ReadDay", source: "Google", ticket: 1, day: 0 },
+      ])
+      try screen.send({ type: "phoneAnswered", ticket: 2, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 1, ok: true, rows: 1, limited: false })
+
+      const front = try screen.send({ type: "frontChanged", front: true, now: 0 })
+      expect(front.out.length).toBe(2)
+      try screen.send({ type: "phoneAnswered", ticket: 3, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 2, ok: true, rows: 1, limited: false })
+
+      const plainSubject = calendarSubjectOf(try screen.get(), inspections, store.find)
+      expect([plainSubject.day, plainSubject.event, subjectDay(today)]).toEqual([0, undefined, "2026-11-24"])
+      try screen.send({ type: "coverChanged", covered: true })
+      expect(calendarSubjectOf(try screen.get(), inspections, store.find)).toEqual({ day: 0, event: undefined })
+      try screen.send({ type: "coverChanged", covered: false })
+
+      try screen.send({ type: "resize", wide: true })
+      try screen.send({ type: "openLayoutMenu" })
+      try screen.send({ type: "chooseLayout", layout: "Columns" })
+      const picked = try screen.send({ type: "pickDay", day: 2 })
+      expect([picked.state.anchor, picked.state.layout]).toEqual([2, "Columns"])
+      try screen.send({ type: "phoneAnswered", ticket: 4, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 3, ok: true, rows: 1, limited: false })
+      const backToday = try screen.send({ type: "goToday" })
+      expect(backToday.state.anchor).toBe(0)
+      try screen.send({ type: "phoneAnswered", ticket: 5, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 4, ok: true, rows: 1, limited: false })
+      const nextDay = try screen.send({ type: "dayBegins", day: 1 })
+      expect([nextDay.state.today, nextDay.state.anchor]).toEqual([1, 1])
+      try screen.send({ type: "phoneAnswered", ticket: 6, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 5, ok: true, rows: 1, limited: false })
+
+      const due = wallDateTime(today, 14, 0)
+      expect(reminderSpan(due)).toEqual({ begin: due, end: due + 15 * 60_000 })
+      try screen.send({ type: "remindersChanged", day: 1, count: 1 })
+      try screen.send({ type: "openReminder", id: 1 })
+      expect((try screen.get()).reminder).toBe(1)
+      try screen.send({ type: "closeReminder" })
+
+      const phoneRows = store.keep("Phone", today, [event(today, "dentist", "Dentist", 9, { calendarId: "3", place: "Oak St" })])
+      const googleRows = store.keep("Google", today, [event(today, "standup", "Standup", 11, { version: "\"v1\"" })])
+      const words = searchWords("dentist oak")
+      expect(store.visible([], true, true).filter((row) => matchesSearch(row, words)).map((row) => row.title)).toEqual(["Dentist"])
+      try screen.send({ type: "openSearch" })
+      try screen.send({ type: "closeOverlay" })
+      try screen.send({ type: "openCalendars" })
+      try screen.send({ type: "toggleCalendar", calendar: 0 })
+      try screen.send({ type: "closeOverlay" })
+      expect(store.visible((try screen.get()).hidden, true, true).map((row) => row.title)).toEqual(["Dentist"])
+
+      const googleId = googleRows[0]?.id ?? 0
+      const opened = try screen.send({ type: "openEvent", id: googleId, place: false, video: false, local: false, web: true })
+      const openSubject = calendarSubjectOf(opened.state, inspections, store.find)
+      expect([openSubject.event?.kind, openSubject.event?.id, subjectAdmitted(openSubject.event!)]).toEqual(["canonical-calendar-event", "standup", true])
+      expect(sameSubject(openSubject, openSubject)).toBe(true)
+      try screen.send({ type: "closeEvent" })
+
+      const phoneId = phoneRows[0]?.id ?? 0
+      const openedPhone = try screen.send({ type: "openEvent", id: phoneId, place: true, video: false, local: true, web: false })
+      const phoneSubject = { kind: "calendar-event" as const, id: "dentist", revision: "rev1", accountId: "3", sourceRevision: "src1" }
+      inspections.keep(openedPhone.state.inspection.ticket, phoneSubject)
+      try screen.send({ type: "inspected", ticket: openedPhone.state.inspection.ticket, ok: true })
+      expect(calendarSubjectOf(try screen.get(), inspections, store.find).event).toEqual(phoneSubject)
+      try screen.send({ type: "closeEvent" })
+
+      try screen.send({ type: "writeChanged", writing: true })
+      const duringWrite = try screen.send({ type: "minutePassed", now: 60_000 })
+      expect([duringWrite.out.length, duringWrite.state.again]).toEqual([0, true])
+      const afterWrite = try screen.send({ type: "writeChanged", writing: false })
+      expect([afterWrite.out.length, afterWrite.state.again]).toEqual([2, false])
+      try screen.send({ type: "phoneAnswered", ticket: 7, ok: true, rows: 1, limited: false })
+      try screen.send({ type: "googleAnswered", ticket: 6, ok: true, rows: 1, limited: false })
+
+      const tapped = try screen.send({ type: "openOn", day: 3 })
+      expect([tapped.state.anchor, tapped.state.open, tapped.state.overlay]).toEqual([3, 0, "NoOverlay"])
+      try screen.send({ type: "ownerChanged", owner: 2, hidden: [] })
+      const switched = try screen.get()
+      expect([switched.owner, switched.connected, switched.googleRows]).toEqual([2, false, 0])
+      expect((try screen.send({ type: "openAccountSettings" })).out).toEqual([{ tag: "OpenAccountSettings" }])
+      try screen.send({ type: "frontChanged", front: false, now: 120_000 })
+    }
+  })
+
+  it(`Present people, calendar names, time spans, hidden calendars and unavailable states (spec/calendar/screen/presentation.md, "Story: See who comes, in the app's words"; spec/calendar/screen/presentation.md, "Story: Know which calendar an event is on"; spec/calendar/screen/presentation.md, "Story: Read the presentation of times"; spec/calendar/screen/presentation.md, "Story: Hide what I do not want to see"; spec/calendar/screen/presentation.md, "Story: Know what to do when Calendar cannot read")`, () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const row = feedRow(feedEvent({
+      attendees: [
+        person("org@example.com", false, true, "accepted", "Org"),
+        person("a@example.com", false, false, "needsAction", "Alex"),
+        person("b@example.com", false, false, "tentative", "Bea"),
+        person("c@example.com", false, false, "delegated", "Cal"),
+        person("d@example.com", false, false, "custom", "Dan"),
+      ],
+      htmlLink: "https://calendar.google.com/event?eid=ok",
+    }))
+    expect(row.people.map((p) => CalendarPresentation.replyWord(p.organizer, p.status))).toEqual([
+      "WordOrganizer", "WordAwaiting", "WordMaybe", "WordDelegated", "WordInvited",
+    ])
+    expect([CalendarPresentation.pageOffered(true, true, false), CalendarPresentation.pageOffered(false, true, false)]).toEqual([true, false])
+
+    const store = createShownStore()
+    store.listed([{ calendarId: "primary", summary: "Eliza Calendar", primary: true }, { calendarId: "work", summary: "Work" }])
+    expect([
+      CalendarPresentation.calendarName(store.listedName("primary")),
+      CalendarPresentation.calendarName(store.listedSummary("work")),
+      CalendarPresentation.calendarName(store.listedSummary("unknown")),
+    ]).toEqual(["Eliza Calendar", "Work", "Agent Calendar"])
+
+    const window = readWindow(day)
+    const span = wallSpan(wallDateTime(day, 6, 30), wallDateTime(day, 23, 30))
+    expect([
+      CalendarPresentation.timelineFirstHour(6), CalendarPresentation.timelineLastHour(24),
+      CalendarPresentation.showsOffsets(-480, -420), CalendarPresentation.showsDayRange(day, day + 1),
+      CalendarPresentation.monthCells(31, 6), CalendarPresentation.firstColumnDay(day, 3),
+      CalendarPresentation.dayEmptiness(true, false, true), CalendarPresentation.dayEmptiness(true, true, true),
+      CalendarPresentation.scheduleLastMonth(10), CalendarPresentation.scheduleInRange(day, day, day + 30),
+      CalendarPresentation.scheduleShowsNotConnected(true, false, 0),
+      weekStart(day) <= day, monthStart(day, 0) <= day, window.begin < window.end,
+      minutesOf(wallDateTime(day, 9, 15)), span,
+    ]).toEqual([6, 24, true, true, 42, day - 1, "DayFree", "DayIncomplete", 11, true, true, true, true, true, 555, 1020])
+
+    store.keep("Google", day, [event(day, "g1", "Google event", 9)])
+    store.keep("Phone", day, [event(day, "p1", "Phone event", 10, { calendarId: "3" })])
+    expect([CalendarPresentation.rowShown(0, [0]), store.visible([0], true, true).map((one) => one.title)]).toEqual([false, ["Phone event"]])
+    expect([
+      CalendarPresentation.statusAction(false, false),
+      CalendarPresentation.statusAction(true, true),
+      CalendarPresentation.statusAction(true, false),
+    ]).toEqual(["OfferSettings", "OfferRetry", "OfferNoAction"])
+  })
+})
+
+describe("Calendar editor lifecycle, writing rules and deletions", () => {
+  it.effect(`Hand off extras, prevent duplicate creates, delete and answer invitations, settle doubt, persist drafts across restarts, handle unreadable slots, and isolate accounts (spec/calendar/screen/editor.md, "Story: Hand Android Calendar what the app cannot write"; spec/calendar/screen/editor.md, "Story: Never create an event twice"; spec/calendar/screen/editor.md, "Story: Delete an event, or answer an invitation"; spec/calendar/screen/editor.md, "Story: Know what happened to a change in doubt"; spec/calendar/screen/editor.md, "Story: Keep my draft through a restart"; spec/calendar/screen/editor.md, "Story: Recover a draft the phone cannot read"; spec/calendar/screen/editor.md, "Story: Keep each account's draft with that account")`, effect () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const store = createShownStore()
+    const [phoneRowEntry] = store.keep("Phone", day, [event(day, "p1", "Standup", 9, { calendarId: "3", recurring: true })])
+    expect([pickOf(phoneRowEntry!).event.id, androidWindowOf(phoneRowEntry!).begin, scopeOf("WholeSeries"), deletionScope("WholeSeries", true)]).toEqual([
+      "p1", phoneRowEntry!.begin, "WholeSeries", "series",
+    ])
+    provide CalendarEditor.machine() {
+      const editor = try CalendarEditor.Machine
+      try editor.send({ type: "ownerChanged", owner: 1 })
+      const opened = try editor.send({ type: "newEvent", day: 1 })
+      expect(opened.out).toEqual([{ tag: "CheckReceipts", ticket: 1 }])
+      try editor.send({ type: "receiptsChecked", ticket: 1, found: false })
+      try editor.send({ type: "setExtras", extras: true })
+      const handed = try editor.send({ type: "handOff" })
+      expect([handed.out, handed.state.form]).toEqual([[{ tag: "HandOff", id: 0, day: 1 }], "NoForm"])
+
+      const openedAgain = try editor.send({ type: "newEvent", day: 1 })
+      try editor.send({ type: "receiptsChecked", ticket: openedAgain.state.receipts.ticket, found: false })
+      try editor.send({ type: "editTitle", blank: false })
+      const saved = try editor.send({ type: "save" })
+      try editor.send({ type: "written", attempt: saved.state.write.id, confirmed: false, known: false, filed: false })
+      expect((try editor.get()).unknownCreate).toBe(true)
+      const check = try editor.send({ type: "checkReceipts" })
+      try editor.send({ type: "receiptsChecked", ticket: check.state.receipts.ticket, found: false })
+      try editor.send({ type: "createSeparately" })
+      const separate = try editor.send({ type: "save" })
+      try editor.send({ type: "written", attempt: separate.state.write.id, confirmed: true, known: true, filed: false })
+      try editor.send({ type: "letDoubtGo" })
+      expect((try editor.get()).unknownCreate).toBe(false)
+
+      const deleted = try editor.send({ type: "deleteEvent", id: 1, revision: 1, scope: "WholeSeries", repeating: true })
+      expect(deleted.out[0]?.tag).toBe("Send")
+      try editor.send({ type: "written", attempt: deleted.state.write.id, confirmed: true, known: true, filed: false })
+      const answered = try editor.send({ type: "respond", id: 2, revision: 1, going: true, offered: true })
+      expect(answered.out[0]?.tag).toBe("Answer")
+      try editor.send({ type: "written", attempt: answered.state.write.id, confirmed: true, known: true, filed: false })
+      expect((try editor.get()).latched).toContain(2)
+      try editor.send({ type: "eventRead", id: 2, revision: 2, whole: true })
+      expect((try editor.get()).latched).not.toContain(2)
+
+      try editor.send({ type: "editEvent", id: 1, revision: 1, day: 1, repeats: false })
+      try editor.send({ type: "editTitle", blank: false })
+      const doubtful = try editor.send({ type: "save" })
+      try editor.send({ type: "written", attempt: doubtful.state.write.id, confirmed: false, known: false, filed: false })
+      try editor.send({ type: "eventRead", id: 1, revision: 2, whole: true })
+      try editor.send({ type: "keepMyChanges" })
+      try editor.send({ type: "close" })
+      expect((try editor.get()).banner).toBe("Available")
+      try editor.send({ type: "restart" })
+      expect((try editor.get()).banner).toBe("Available")
+      try editor.send({ type: "restore", revision: 2 })
+      try editor.send({ type: "keepFailed" })
+      expect((try editor.send({ type: "retryKeeping" })).out).toEqual([{ tag: "KeepDraft" }])
+      try editor.send({ type: "draftKept" })
+      try editor.send({ type: "replacedElsewhere" })
+      try editor.send({ type: "askReplace" })
+      try editor.send({ type: "takeOtherDraft" })
+      try editor.send({ type: "ownerChanged", owner: 2 })
+      expect([(try editor.get()).owner, (try editor.get()).form]).toEqual([2, "NoForm"])
+
+      try editor.send({ type: "slotUnreadable" })
+      const resetOut = try editor.send({ type: "resetSlot", development: true })
+      expect(resetOut.out).toEqual([{ tag: "ResetSlot" }])
+      try editor.send({ type: "slotReset", ok: true })
+      expect((try editor.get()).unreadable).toBe(false)
+    }
+
+    provide CalendarDeletions.machine() {
+      const deletions = try CalendarDeletions.Machine
+      try deletions.send({ type: "askDelete", id: 1, reach: "OneEvent", revision: 0 })
+      try deletions.send({ type: "confirm", now: 0 })
+      try deletions.send({ type: "noticeGone" })
+      const released = try deletions.send({ type: "windowEnded", now: 12_000 })
+      expect(released.out).toEqual([{ tag: "Release", id: 1, reach: "OneEvent", revision: 0 }])
+      try deletions.send({ type: "ended", id: 1, done: true, changed: false })
+      try deletions.send({ type: "readShows", id: 1, unchanged: false })
+      expect((try deletions.get()).hiding).toBe(0)
+    }
+
+    provide CalendarReminderReopen.machine() {
+      const reopen = try CalendarReminderReopen.Machine
+      try reopen.send({ type: "offer", id: 1, reminderKey: "rem-1", revision: 1, dueAt: 200, now: 50 })
+      const confirmed = try reopen.send({ type: "confirm", now: 100 })
+      expect(confirmed.out).toEqual([{ tag: "ApplyReopen", id: 1, reminderKey: "rem-1", revision: 1, dueAt: 200, attempt: 1 }])
+      try reopen.send({ type: "reopenAnswered", attempt: 1 })
+      expect((try reopen.get()).showing).toBe(false)
+    }
+  })
+
+  it(`Apply exact writing eligibility, Save-off reasons, and agent write readback outcomes (spec/calendar/screen/writing.md, "Story: Change an event only where the app can do it exactly"; spec/calendar/screen/writing.md, "Story: Know why Save is off"; spec/calendar/screen/writing.md, "Story: Be told what a write to the agent's calendar did")`, () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const form = newEventForm(day, Date.UTC(2026, 10, 24, 15, 30))
+    const row = createShownStore().keep("Google", day, [feedRow(feedEvent())])[0]!
+    expect([
+      new Date(form.begin).getUTCHours(),
+      eventFormOf(row).title,
+      CalendarWriting.mutability("GoogleProvider", true),
+      CalendarWriting.mutability("MicrosoftProvider", true),
+      CalendarWriting.mutability("GoogleProvider", false),
+      CalendarWriting.repeatChangeAllowed(true, true, "EntireSeries"),
+      CalendarWriting.repeatChangeAllowed(true, true, "ThisOccurrence"),
+      CalendarWriting.managedDeleteOffered(true),
+      CalendarWriting.managedScopeAllowed(true, "EntireSeries"),
+      CalendarWriting.newEventTarget(false, false),
+      CalendarWriting.deviceRoute(true, false, false, false, true, false, false),
+      CalendarWriting.agentCalendarAccepts(true, true, false, false),
+      CalendarWriting.offeredOn(true, false, false, false),
+      CalendarWriting.guestsSavable(false, false, false),
+      CalendarWriting.timingLocked(false, 0),
+      CalendarWriting.timingChangeAllowed(true, true),
+      CalendarWriting.agentAllDayUpdateAllowed(true, true, true),
+      CalendarWriting.repeating("Weekly"),
+    ]).toEqual([
+      16, "Lunch", "Editable", "MicrosoftReadOnly", "VersionMissing",
+      true, false, false, false, "PhoneOwnCalendar", "AndroidEditor", false, true, false, true, false, true, true,
+    ])
+    expect([
+      CalendarWriting.saveBlock(true, false, false, false, false, false, false),
+      CalendarWriting.saveBlock(false, false, false, false, true, false, false),
+      CalendarWriting.saveBlock(false, false, false, false, false, true, false),
+      CalendarWriting.saveBlock(false, false, false, false, false, false, true),
+      CalendarWriting.saveBlock(false, false, false, false, false, false, false),
+      CalendarWriting.wallTimeSavable("WallExists"),
+      CalendarWriting.wallTimeSavable("WallMissing"),
+      CalendarWriting.answerAdmitted(true, true, true),
+      CalendarWriting.answerAdmitted(false, true, true),
+    ]).toEqual(["WaitLoading", "AddTitle", "NoCalendar", "NoAccess", "SaveAllowed", true, false, true, false])
+  })
+})
+
+describe("Agent calendar reads, readbacks, request status, Google link and delete confirmation", () => {
+  it.effect(`Read directly, track change readbacks and request states, check Google link status and disconnect pause, and require explicit yes on delete (spec/calendar/screen/agent.md, "Story: Let the agent read my calendar"; spec/calendar/screen/agent.md, "Story: Know what the agent's change did"; spec/calendar/screen/agent.md, "Story: Read where a Calendar request stands"; spec/calendar/screen/link.md, "Story: See whether my agent's Calendar reaches Google"; spec/calendar/screen/link.md, "Story: Disconnect Google from Calendar without leaving sync running"; spec/calendar/screen/sharing.md, "Story: Delete only after I said yes")`, effect () => {
+    provide CalendarAgentChanges.machine() {
+      const changes = try CalendarAgentChanges.Machine
+      const reading = try changes.send({ type: "read", query: "FreeTime" }, CalendarAgentSenders.agent)
+      expect(reading.out).toEqual([{ tag: "Ask", ticket: 1, query: "FreeTime" }])
+      try changes.send({ type: "feedAnswered", ticket: 1, ok: true }, CalendarAgentSenders.world)
+      try changes.send({ type: "propose", change: "Delete", reply: "NoReply", complete: true, filing: 1, id: 1, series: false, managed: false, revision: 1 }, CalendarAgentSenders.agent)
+      const approved = try changes.send({ type: "approve", filing: 1 }, CalendarAgentSenders.owner)
+      expect(approved.out[0]?.tag).toBe("Send")
+      const sent = try changes.send({ type: "sent", attempt: 1, confirmed: true, known: true }, CalendarAgentSenders.world)
+      expect(sent.out[0]?.tag).toBe("ReadBack")
+      const done = try changes.send({ type: "readBack", ticket: 1, asAsked: false }, CalendarAgentSenders.world)
+      expect([done.state.result, CalendarAgentChanges.refreshes(done.state.result)]).toEqual(["Done", true])
+      expect([
+        CalendarAgentChanges.requestStatus(false, true, "RequestPending"),
+        CalendarAgentChanges.requestStatus(true, true, "RequestPending"),
+        CalendarAgentChanges.requestStatus(true, false, "RequestPending"),
+        CalendarAgentChanges.requestStatus(true, true, "RequestExpired"),
+        CalendarAgentChanges.requestStatus(true, true, "RequestRejected"),
+      ]).toEqual(["StatusUnavailable", "StatusAwaiting", "StatusApprovalUnavailable", "StatusExpired", "StatusDeclined"])
+    }
+
+    provide CalendarLink.machine() {
+      const link = try CalendarLink.Machine
+      expect([
+        CalendarLink.googleRow(true, true, true),
+        CalendarLink.googleRow(true, true, false),
+        CalendarLink.googleRow(false, true, true),
+        CalendarLink.cloudRetryable(429),
+      ]).toEqual(["RowConnected", "RowFinishSetup", "RowCouldNotCheck", true])
+      try link.send({ type: "ownerChanged", owner: 1 })
+      try link.send({ type: "accountRead", ok: true, grant: "Writable" })
+      expect(CalendarLink.rowOf(try link.get())).toBe("RowConnected")
+      const started = try link.send({ type: "start" })
+      const reviewTicket = started.state.ticket
+      const reviewed = try link.send({ type: "reviewed", ticket: reviewTicket, revision: 0, destination: true, listed: true, authorized: true, paused: false, pending: 0, onePrimary: false })
+      const listed = try link.send({ type: "linksListed", ticket: reviewed.state.ticket, links: "Clean" })
+      expect(listed.state.ending).toBe("Synced")
+      const pausing = try link.send({ type: "pauseAsked" })
+      expect(pausing.out).toEqual([{ tag: "PauseControl", ticket: pausing.state.ticket, revision: 0 }])
+      const paused = try link.send({ type: "pauseAnswered", ticket: pausing.state.ticket, answered: true, paused: true, revision: 1 })
+      expect([paused.state.pause, paused.state.paused]).toEqual(["PauseConfirmed", true])
+    }
+
+    const deleteOp = calendarOperation({ type: "calendar_named", action: "delete", name: "Dentist" })
+    expect([
+      deleteOp !== undefined && calendarOperationWords(deleteOp).title,
+      CalendarSharing.deleteConfirmed(true, "Yes", true),
+      CalendarSharing.deleteConfirmed(true, "Title", true),
+      CalendarSharing.deleteConfirmed(true, "No", true),
+      CalendarSharing.deleteConfirmed(true, "Question", true),
+      CalendarSharing.deleteConfirmed(false, "Yes", true),
+    ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
   })
 })

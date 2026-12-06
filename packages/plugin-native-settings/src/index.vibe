@@ -1,14 +1,37 @@
-// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"; spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
 import { System } from "@elizaos/os-bridges"
-import type { ControlReading, SystemClient, SystemVolumeStream } from "@elizaos/os-bridges"
-import { settingsLevelAllowed, settingsOutcome, type ControlLimit } from "../gen/nativeSettings.effect.vibe"
+import type { ControlReading, SettingsHandoff, SystemClient, SystemSettingsPage, SystemVolumeStream } from "@elizaos/os-bridges"
+import { settingsLevelAllowed, settingsOutcome, type ControlLimit, type SettingsControl, type SettingsOutcome } from "../gen/nativeSettings.effect.vibe"
 
 export { systemClient } from "@elizaos/os-bridges"
+export type { ControlReading, SettingsHandoff, SystemClient, SystemSettingsPage, SystemVolumeStream } from "@elizaos/os-bridges"
+export type { ControlLimit, SettingsControl, SettingsOutcome }
 
 export error DeviceSettingRefused { requestedLevel: number }
 
+export type ProtectedSettingsTarget = SystemSettingsPage | "write-settings" | "home"
+
 function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
   return reading.kind === "reported" && reading.level === requestedLevel
+}
+
+effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
+  return match (target) {
+    when "write-settings": try tryPromise(() => device.openWriteSettings());
+    when "display": try tryPromise(() => device.openDisplaySettings());
+    when "sound": try tryPromise(() => device.openSoundSettings());
+    when "home": try tryPromise(() => device.openSettings());
+    default: try tryPromise(() => device.openSettingsPage({ page: target }));
+  }
+}
+
+export effect function openProtectedSettings(target: ProtectedSettingsTarget, device: SystemClient = System) {
+  const handoff = try handoffSettingsTarget(target, device)
+  const openedNativeSettings = handoff.outcome === "Opened"
+  return {
+    handoff,
+    outcome: settingsOutcome({ maxLevel: 0, canWrite: false }, 0, false, openedNativeSettings),
+  }
 }
 
 export effect function applyBrightness(requestedLevel: number, device: SystemClient = System) {
@@ -18,7 +41,10 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), false)
+  const openedNativeSettings = changed.reading.kind === "not-allowed"
+    ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
+    : false
+  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
@@ -29,5 +55,8 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), false)
+  const openedNativeSettings = changed.reading.kind === "not-allowed"
+    ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
+    : false
+  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }

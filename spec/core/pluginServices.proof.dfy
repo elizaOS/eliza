@@ -931,12 +931,14 @@ lemma CaptureRetirementOnce(s: PluginServices, mid: PluginServices, epochId: int
   }
 }
 
-lemma PlanFold(r: ServiceRetirement, xs: seq<RetirementGroup>, k: int, b: bool)
+lemma {:induction false} PlanFold(r: ServiceRetirement, xs: seq<RetirementGroup>, k: int, b: bool)
   requires 0 <= k && k + |xs| <= |r.plan|
   ensures Std.Collections.Seq.FoldLeft((check: PlanCheck, g: RetirementGroup) => checkGroupPlan(check, r, g), PlanCheck(k, b), xs) ==
     PlanCheck(k + |xs|, b && forall i :: 0 <= i < |xs| ==> r.plan[k + i] == xs[i].serviceType)
   decreases |xs|
 {
+  hide *;
+  reveal Std.Collections.Seq.FoldLeft, checkGroupPlan, nthOr4_core__pluginServices;
   if |xs| > 0 {
     var b2 := b && r.plan[k] == xs[0].serviceType;
     assert checkGroupPlan(PlanCheck(k, b), r, xs[0]) == PlanCheck(k + 1, b2);

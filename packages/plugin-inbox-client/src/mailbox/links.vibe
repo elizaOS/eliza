@@ -1,9 +1,8 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
 import { linkKept, textMismatch } from "../../gen/inbox__display.effect.vibe"
+import { hasAsciiControlChar, replaceAsciiControlChars } from "./preview.vibe"
 import type { GmailLink } from "./types.vibe"
 
-// eslint-disable-next-line no-control-regex -- Displayed link labels replace each consecutive run of C0 controls and DEL.
-const controls = /[\x00-\x1f\x7f]+/g
 const closing = ".,;:!?)]}>"
 
 export function safeMailLink(value: unknown): GmailLink | null {
@@ -11,16 +10,17 @@ export function safeMailLink(value: unknown): GmailLink | null {
   const href = "href" in value ? value.href : undefined
   const text = "text" in value ? value.text : undefined
   if (typeof href !== "string" || typeof text !== "string") return null
+  if (hasAsciiControlChar(href)) return null
   const url = URL.parse(href)
   const kept = linkKept({
-    units: href.length,
+    units: url === null ? href.length : Math.max(href.length, url.href.length),
     absolute: url !== null,
     webScheme: url !== null && (url.protocol === "https:" || url.protocol === "http:"),
     hasHost: url !== null && url.hostname !== "",
     hasCredentials: url !== null && (url.username !== "" || url.password !== ""),
   })
   if (!kept || url === null) return null
-  const shown = text.replace(controls, " ").replace(/\s+/g, " ").trim().slice(0, 200)
+  const shown = replaceAsciiControlChars(text).replace(/\s+/g, " ").trim().slice(0, 200)
   return { href: url.href, text: shown === "" ? url.hostname : shown }
 }
 
@@ -50,26 +50,31 @@ function trimmed(raw: string): string {
   return raw.slice(0, end)
 }
 
-export function linkifyMailText(text: string): GmailLink[] {
+export function extractMailLinks(text: string, maxLinks = 50): { readonly links: GmailLink[]; readonly omitted: number } {
   const links: GmailLink[] = []
   const seen = new Set<string>()
+  let omitted = 0
   for (const match of text.matchAll(/https:\/\/[^\s<>"'`]+/gi)) {
     const raw = trimmed(match[0])
     const link = safeMailLink({ href: raw, text: raw })
     if (link !== null && !seen.has(link.href)) {
       seen.add(link.href)
-      links.push(link)
+      if (links.length < maxLinks) links.push(link)
+      else omitted += 1
     }
-    if (links.length >= 50) break
   }
-  return links
+  return { links, omitted }
+}
+
+export function linkifyMailText(text: string): GmailLink[] {
+  return extractMailLinks(text, 50).links
 }
 
 export function linkTextMismatch(link: GmailLink): boolean {
   const url = URL.parse(link.href)
   if (url === null) return true
-  const host = url.hostname.toLowerCase().replace(/^www\./, "")
+  const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "")
   const named = /(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,63})(?=[/:\s.,;!?)\]'"]|$)/.exec(link.text.toLowerCase())
-  const shown = named?.[1]?.replace(/^www\./, "")
+  const shown = named?.[1]?.replace(/\.$/, "").replace(/^www\./, "")
   return textMismatch(shown !== undefined, shown === host || (shown !== undefined && host.endsWith(`.${shown}`)))
 }

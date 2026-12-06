@@ -1,6 +1,6 @@
 # X
 
-The X plugin handles mentions, timeline actions, posting and direct messages through environment credentials, account OAuth or a managed broker. The rules follow `plugins/plugin-x/src/{environment,direct-messages,dm-policy,post,timeline}.ts` and `utils/provider-receipt.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+The X plugin handles mentions, timeline actions, posting and direct messages through environment credentials, account OAuth or a managed broker. The rules cover the full X connector lifecycle, linked across [Threads and Duplicate Guard](./threads.md), [Auth Sessions and Rate Limits](./auth.md), and [Engagement and Pagination](./engagement.md), following `plugins/plugin-x/src/{environment,direct-messages,dm-policy,post,timeline}.ts` and `utils/provider-receipt.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
 
 ## Story: Read recent X direct messages without replaying old messages on first connection
 
@@ -34,13 +34,14 @@ pure def sometimesXCursorAdvances(s: XCursor): bool = s.cursor == List(2)
 pure val eval_witness_sometimesXCursorAdvances = (("bindX", XAdapter, sampleXSession), ("seedXCursor", XAdapter, sampleXSession, List(1)), ("advanceXCursor", XAdapter, sampleXSession, List(2), true))
 ```
 
-### The app and account credentials leave only to the X client the connector opens
+### The app and account credentials leave only to the X client and broker the connector opens
 
-`TWITTER_API_KEY`, `TWITTER_API_SECRET_KEY`, `TWITTER_ACCESS_TOKEN` and
-`TWITTER_ACCESS_TOKEN_SECRET` are secret settings the plugin owns. The runtime
-never reads one as text; the connector takes each in through
-`SecretXCredential` and lets it out only to the `TwitterApi` client it opens
-for the selected account, through `declassifyToXClient`.
+`TWITTER_API_KEY`, `TWITTER_API_SECRET_KEY`, `TWITTER_ACCESS_TOKEN`,
+`TWITTER_ACCESS_TOKEN_SECRET`, and `TWITTER_BROKER_TOKEN` are secret settings
+the plugin owns. The runtime never reads one as text; the connector takes each
+in through `SecretXCredential` and lets it out only to the `TwitterApi` client
+it opens for the selected account through `declassifyToXClient`, or to the
+managed broker authorization header through `declassifyToXBroker`.
 
 ```quint
 import setting.* from "../kinds/setting"
@@ -49,7 +50,39 @@ pure val xAppKey: Setting = { key: "TWITTER_API_KEY", aliases: [], secret: true,
 pure val xAppSecret: Setting = { key: "TWITTER_API_SECRET_KEY", aliases: [], secret: true, fromProcess: false }
 pure val xAccessToken: Setting = { key: "TWITTER_ACCESS_TOKEN", aliases: [], secret: true, fromProcess: false }
 pure val xAccessSecret: Setting = { key: "TWITTER_ACCESS_TOKEN_SECRET", aliases: [], secret: true, fromProcess: false }
+pure val xBrokerToken: Setting = { key: "TWITTER_BROKER_TOKEN", aliases: [], secret: true, fromProcess: false }
 pure def declassifyToXClient(c: SecretXCredential): str = c
+pure def declassifyToXBroker(c: SecretXCredential): str = c
+```
+
+### The X connector service is reached through its declared service key
+
+The X connector runs as a single service under the key `x` and exposes
+its account status, posting, engagement, direct-message, feed, search, profile,
+and shutdown operations through `xService`.
+
+```quint
+import service.* from "../kinds/service"
+type XReadKind = Timeline | Mentions | Search | Post | Profile | Dms
+pure val xService: Service = {
+  key: "x",
+  allowsMultiple: false,
+  drives: Map(),
+  reads: Set(
+    "stop",
+    "listConfiguredAccountIds",
+    "getAccountStatus",
+    "createPostForAccount",
+    "sendDirectMessageForAccount",
+    "engageTweetForAccount",
+    "getPostService",
+    "resolveConnectorTargets",
+    "searchPostsForAccount",
+    "fetchDirectMessagesForAccount",
+    "fetchFeedForAccount"
+  ),
+  machine: reflected
+}
 ```
 
 ## Story: Respect the X account's direct-message and autonomous publishing policy
