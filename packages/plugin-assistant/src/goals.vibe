@@ -206,6 +206,7 @@ export effect function changeGoal(input: unknown, messageId: string) {
   const key = `goal:${request.op}:${messageId}`
   if (request.op === "create") {
     const title = request.title.trim()
+    if (title === "") return { success: false, text: "What should the goal be called?", data: { outcome: "GOAL_TITLE_MISSING" } } satisfies ActionResult
     const same = (try listGoals()).find(({ record, goal }) => duplicatesGoal(goal.status, titleKey(record.title), titleKey(title)))
     if (same !== undefined) return { success: true, text: `"${same.record.title}" is already one of your goals.`, data: { goalId: same.record.goalId, outcome: "existing" } } satisfies ActionResult
     const titleId = try Effect.orDie(Effect.try(() => stringToUuid(titleKey(title))))
