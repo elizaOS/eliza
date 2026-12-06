@@ -151,13 +151,14 @@ module node {
         res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens_details: { cached_tokens: 64 } } }))
       })
     })
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()) })
-    const addr = server.address()
-    const listenPort = addr && typeof addr === "object" ? addr.port : 0
+    server.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { server.once("listening", ready) })
+    const bound = server.address()
+    const listenPort = bound && typeof bound === "object" ? bound.port : 0
     return {
       endpoint: `http://127.0.0.1:${listenPort}/v1`,
       requests,
-      stop: async () => new Promise<void>((done) => { server.close(() => done()) }),
+      stop: () => new Promise<void>((done) => { server.close(() => done()) }),
     }
   }
 }
