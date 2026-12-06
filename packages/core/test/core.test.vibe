@@ -5775,8 +5775,8 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
   assert.isNotNull(indexed)
   assert.deepStrictEqual([Object.hasOwn(indexed, "__proto__"), Object.getPrototypeOf(indexed) === Object.prototype], [true, true])
   const nullPrototype: unknown = Object.create(null)
-  const throwingToString: unknown = { toString: (): string => { throw new Error("boom") } }
-  const throwingMessage = Object.defineProperty(new Error("x"), "message", { get: (): string => { throw new Error("getter boom") } })
+  const throwingToString: unknown = { toString: throwOnRead({ failure: new Error("boom") }) }
+  const throwingMessage = Object.defineProperty(new Error("x"), "message", { get: throwOnRead({ failure: new Error("getter boom") }) })
   const original = new Error("original")
   assert.deepStrictEqual({
     formatted: [nullPrototype, throwingToString, throwingMessage, new Error("hi"), "plain", null].map(formatError),
