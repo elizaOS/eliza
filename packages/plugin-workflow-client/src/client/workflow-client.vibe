@@ -459,14 +459,19 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
     return found
   }
 
-  effect function generateCode(prompt: string, workflowId?: string) {
-    const data = try obj(try request(path("workflows", "generate"), workflowId === undefined ? { prompt } : { prompt, workflowId }))
-    if (typeof data.ok !== "boolean" || !Array.isArray(data.diagnostics) || !Array.isArray(data.calls)) return try invalid("Invalid generated draft")
+  effect function parseGeneratedCalls(rawCalls: unknown[]) {
     const calls: { id: string; method: string }[] = []
-    for (const raw of data.calls) {
+    for (const raw of rawCalls) {
       const c = try obj(raw)
       calls.push({ id: try str(c.id), method: try str(c.method) })
     }
+    return calls
+  }
+
+  effect function generateCode(prompt: string, workflowId?: string) {
+    const data = try obj(try request(path("workflows", "generate"), workflowId === undefined ? { prompt } : { prompt, workflowId }))
+    if (typeof data.ok !== "boolean" || !Array.isArray(data.diagnostics) || !Array.isArray(data.calls)) return try invalid("Invalid generated draft")
+    const calls = try parseGeneratedCalls(data.calls)
     return {
       name: try str(data.name), description: typeof data.description === "string" ? data.description : "", source: try str(data.source),
       sourceDigest: try str(data.sourceDigest), ok: data.ok, diagnostics: data.diagnostics.map(String), calls, compilerRevision: try str(data.compilerRevision),
@@ -476,11 +481,7 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
   effect function generatedSource(id: string) {
     const data = try obj(try request(path("workflows", id, "source"), undefined))
     if (data.workflowId !== id || typeof data.reviewed !== "boolean" || !Array.isArray(data.calls)) return try invalid("Invalid generated source")
-    const calls: { id: string; method: string }[] = []
-    for (const raw of data.calls) {
-      const c = try obj(raw)
-      calls.push({ id: try str(c.id), method: try str(c.method) })
-    }
+    const calls = try parseGeneratedCalls(data.calls)
     return {
       workflowId: id, versionId: try str(data.versionId), source: try str(data.source), sourceDigest: try str(data.sourceDigest),
       compiledDigest: try str(data.compiledDigest), compilerRevision: try str(data.compilerRevision), calls, reviewed: data.reviewed,

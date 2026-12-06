@@ -1,0 +1,920 @@
+// spec/x/index.md, "The app and account credentials leave only to the X client and broker the connector opens"; spec/x/auth.md, "Only one OAuth2 refresh runs at a time and account rotation advances the session epoch"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"
+import {
+  ElizaError,
+  getConnectorAccountManager,
+  logger,
+  readSecretSetting,
+  type ConnectorAccount,
+  type ConnectorAccountManager,
+  type ConnectorAccountPatch,
+  type ConnectorAccountProvider,
+  type ConnectorOAuthCallbackRequest,
+  type ConnectorOAuthStartRequest,
+  type IAgentRuntime,
+  type SecretSettingInstance,
+} from "@elizaos/core"
+import {
+  Schemas,
+  xAccessSecret,
+  xAccessToken,
+  xAppKey,
+  xAppSecret,
+  xBrokerToken,
+  type SecretXCredential,
+} from "../gen/x.effect.vibe"
+import {
+  apply as applyAuth,
+  initial as initialAuthState,
+  xOAuthCallbackValid,
+  type Event as XAuthEvent,
+  type XAuthMode,
+  type XAuthState,
+} from "../gen/x__auth.effect.vibe"
+import {
+  assertPublicXEndpoint,
+  resolveCloudApiKeyForXEndpoint,
+} from "./security.vibe"
+import {
+  X_BROKER_FETCH_TIMEOUT_MS,
+  X_BROKER_RESPONSE_MAX_BYTES,
+  X_DEFAULT_ACCOUNT_ID,
+  type BrokerAuthCredentials,
+  type OAuth1Credentials,
+  type StoredOAuth2Tokens,
+  type TokenStore,
+  type TwitterAuthMode,
+  type TwitterClientState,
+} from "./types.vibe"
+
+export const OAUTH2_DEFAULT_SCOPES =
+  "tweet.read tweet.write users.read dm.read dm.write offline.access"
+
+const X_AUTHORIZE_URL = "https://twitter.com/i/oauth2/authorize"
+const X_TOKEN_URL = "https://api.twitter.com/2/oauth2/token"
+const X_ME_URL = "https://api.twitter.com/2/users/me"
+const X_PROVIDER = "x"
+const DEFAULT_PURPOSES = ["posting", "direct_messages", "interactions"] as const
+const REFRESH_WINDOW_MS = 60_000
+
+module node {
+  import { createHash, randomBytes } from "node:crypto"
+  import type { Redacted } from "effect"
+  import type { SecretXCredential } from "../gen/x.effect.vibe"
+  import { fetchXBroker as fetchXBrokerEgress } from "./client.egress.vibe"
+  import { readResponseBytesBounded } from "./security.vibe"
+
+  export function base64UrlEncode(input: Uint8Array): string {
+    return Buffer.from(input)
+      .toString("base64")
+      .replace(/\+/gu, "-")
+      .replace(/\//gu, "_")
+      .replace(/=+$/u, "")
+  }
+
+  export function createCodeVerifier(byteLength = 32): string {
+    return base64UrlEncode(randomBytes(byteLength))
+  }
+
+  export function createCodeChallenge(verifier: string): string {
+    return base64UrlEncode(createHash("sha256").update(verifier).digest())
+  }
+
+  export function createOAuthState(byteLength = 16): string {
+    return base64UrlEncode(randomBytes(byteLength))
+  }
+
+  function asPlainObject(raw: unknown): Record<string, unknown> {
+    return raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {}
+  }
+
+  async function decodeBoundedJson(
+    res: Response,
+    maxBytes: number,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
+    const buf = await readResponseBytesBounded(res, maxBytes)
+    let parsed: Record<string, unknown>
+    try {
+      parsed = asPlainObject(JSON.parse(new TextDecoder().decode(buf)))
+    } catch {
+      parsed = {}
+    }
+    return { ok: res.ok, status: res.status, json: parsed }
+  }
+
+  export async function fetchBoundedJson(
+    url: string,
+    init: RequestInit,
+    maxBytes: number,
+    timeoutMs: number,
+    fetchImpl?: typeof globalThis.fetch,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
+    const fn = fetchImpl ?? globalThis.fetch
+    const res = await fn(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
+    return decodeBoundedJson(res, maxBytes)
+  }
+
+  export async function fetchBrokerJson(
+    url: string,
+    token: Redacted.Redacted<SecretXCredential>,
+    maxBytes: number,
+    timeoutMs: number,
+    fetchImpl?: typeof globalThis.fetch,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
+    const res = await fetchXBrokerEgress(url, token, timeoutMs, fetchImpl)
+    return decodeBoundedJson(res, maxBytes)
+  }
+
+  export async function fetchFormJson(
+    url: string,
+    form: Record<string, string>,
+    fetchImpl?: typeof globalThis.fetch,
+    timeoutMs = 15_000,
+    maxBytes = 64 * 1024,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
+    return fetchBoundedJson(
+      url,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(form).toString(),
+      },
+      maxBytes,
+      timeoutMs,
+      fetchImpl,
+    )
+  }
+}
+import {
+  base64UrlEncode,
+  createCodeChallenge,
+  createCodeVerifier,
+  createOAuthState,
+  fetchBoundedJson,
+  fetchBrokerJson,
+  fetchFormJson,
+} from node
+
+export function sealXCredential(raw: unknown): Redacted.Redacted<SecretXCredential> | undefined {
+  return readSecretSetting(Schemas.SecretXCredential, raw)
+}
+
+export function getXSecret(
+  runtime: IAgentRuntime,
+  setting: SecretSettingInstance,
+  fromState?: Redacted.Redacted<SecretXCredential>,
+  fromPlain?: string,
+): Redacted.Redacted<SecretXCredential> | undefined {
+  return fromState ?? sealXCredential(fromPlain) ?? runtime.getSecret(setting, Schemas.SecretXCredential)
+}
+
+export { base64UrlEncode, createCodeChallenge, createCodeVerifier, createOAuthState }
+
+export function toSpecAuthMode(mode: TwitterAuthMode): XAuthMode {
+  switch (mode) {
+    case "oauth":
+      return "XModeOauth"
+    case "broker":
+      return "XModeBroker"
+    case "env":
+      return "XModeEnv"
+  }
+}
+
+export class XAuthMachineController {
+  private readonly states = new Map<string, XAuthState>()
+
+  getState(accountId: string): XAuthState {
+    return this.states.get(accountId) ?? initialAuthState
+  }
+
+  step(accountId: string, event: XAuthEvent): { readonly accepted: boolean; readonly state: XAuthState } {
+    const current = this.getState(accountId)
+    const outcome = runSync(exit(applyAuth(current, event)))
+    if (Exit.isSuccess(outcome)) {
+      this.states.set(accountId, outcome.value)
+      return { accepted: true, state: outcome.value }
+    }
+    return { accepted: false, state: current }
+  }
+
+  reset(accountId?: string): void {
+    if (accountId === undefined) {
+      this.states.clear()
+      return
+    }
+    this.states.delete(accountId)
+  }
+}
+
+export function getXSetting(runtime: IAgentRuntime, key: string): string | undefined {
+  const val = runtime.getSetting(key)
+  if (typeof val === "string") {
+    const trimmed = val.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  if (typeof val === "boolean" || typeof val === "number") return String(val)
+  return undefined
+}
+
+export function resolveDefaultXAccountId(
+  runtime: IAgentRuntime,
+  state?: TwitterClientState,
+): string {
+  const candidate =
+    state?.TWITTER_DEFAULT_ACCOUNT_ID ??
+    state?.TWITTER_ACCOUNT_ID ??
+    getXSetting(runtime, "TWITTER_DEFAULT_ACCOUNT_ID") ??
+    getXSetting(runtime, "TWITTER_ACCOUNT_ID")
+  return typeof candidate === "string" && candidate.trim().length > 0
+    ? candidate.trim()
+    : X_DEFAULT_ACCOUNT_ID
+}
+
+export function resolveRequestedXAccountId(
+  runtime: IAgentRuntime,
+  state?: TwitterClientState,
+  requestedAccountId?: unknown,
+): string {
+  if (typeof requestedAccountId === "string" && requestedAccountId.trim().length > 0) {
+    return requestedAccountId.trim()
+  }
+  if (typeof state?.accountId === "string" && state.accountId.trim().length > 0) {
+    return state.accountId.trim()
+  }
+  return resolveDefaultXAccountId(runtime, state)
+}
+
+function parseAccountsJson(runtime: IAgentRuntime): Map<string, Record<string, unknown>> {
+  const map = new Map<string, Record<string, unknown>>()
+  const raw = getXSetting(runtime, "TWITTER_ACCOUNTS")
+  if (!raw) return map
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const rec = item as Record<string, unknown>
+          const id = typeof rec.accountId === "string" ? rec.accountId.trim() : typeof rec.id === "string" ? rec.id.trim() : ""
+          if (id) map.set(id, rec)
+        }
+      }
+    } else if (parsed && typeof parsed === "object") {
+      for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          map.set(id.trim(), value as Record<string, unknown>)
+        }
+      }
+    }
+  } catch {
+    return map
+  }
+  return map
+}
+
+function readRecordString(rec: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const val = rec[key]
+    if (typeof val === "string" && val.trim().length > 0) return val.trim()
+  }
+  return undefined
+}
+
+function normalizeAuthMode(raw: unknown): TwitterAuthMode | undefined {
+  if (typeof raw !== "string") return undefined
+  const lower = raw.trim().toLowerCase()
+  return lower === "env" || lower === "oauth" || lower === "broker" ? lower : undefined
+}
+
+export async function resolveTwitterAccountConfig(
+  runtime: IAgentRuntime,
+  options: { readonly accountId?: unknown; readonly state?: TwitterClientState } = {},
+): Promise<TwitterClientState> {
+  const defaultAccountId = resolveDefaultXAccountId(runtime, options.state)
+  const accountId = resolveRequestedXAccountId(runtime, options.state, options.accountId)
+
+  let runtimeRecord: ConnectorAccount | null
+  try {
+    const manager = getConnectorAccountManager(runtime)
+    runtimeRecord = await manager.getAccount(X_PROVIDER, accountId)
+  } catch {
+    runtimeRecord = null
+  }
+
+  const jsonRecord = parseAccountsJson(runtime).get(accountId)
+  if (runtimeRecord || jsonRecord) {
+    const merged: Record<string, unknown> = {
+      ...(jsonRecord ?? {}),
+      ...(runtimeRecord?.metadata && typeof runtimeRecord.metadata === "object"
+        ? (runtimeRecord.metadata as Record<string, unknown>)
+        : {}),
+    }
+    const mode =
+      merged.authMethod === "oauth"
+        ? "oauth"
+        : normalizeAuthMode(readRecordString(merged, ["TWITTER_AUTH_MODE", "authMode", "mode"]))
+    return {
+      ...options.state,
+      accountId,
+      TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_AUTH_MODE: mode ?? options.state?.TWITTER_AUTH_MODE,
+      secretAppKey: sealXCredential(readRecordString(merged, ["TWITTER_API_KEY", "apiKey"])),
+      secretAppSecret: sealXCredential(
+        readRecordString(merged, ["TWITTER_API_SECRET_KEY", "apiSecretKey", "apiSecret"]),
+      ),
+      secretAccessToken: sealXCredential(
+        readRecordString(merged, ["TWITTER_ACCESS_TOKEN", "accessToken"]),
+      ),
+      secretAccessSecret: sealXCredential(
+        readRecordString(merged, ["TWITTER_ACCESS_TOKEN_SECRET", "accessTokenSecret", "accessSecret"]),
+      ),
+      TWITTER_CLIENT_ID: readRecordString(merged, ["TWITTER_CLIENT_ID", "clientId"]),
+      TWITTER_REDIRECT_URI: readRecordString(merged, ["TWITTER_REDIRECT_URI", "redirectUri"]),
+      TWITTER_SCOPES: readRecordString(merged, ["TWITTER_SCOPES", "scopes", "scope"]),
+    }
+  }
+
+  if (accountId === defaultAccountId) {
+    return {
+      ...options.state,
+      accountId,
+      TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_AUTH_MODE:
+        options.state?.TWITTER_AUTH_MODE ??
+        normalizeAuthMode(getXSetting(runtime, "TWITTER_AUTH_MODE")) ??
+        "env",
+      secretAppKey: getXSecret(runtime, xAppKey.instance, options.state?.secretAppKey, options.state?.TWITTER_API_KEY),
+      secretAppSecret: getXSecret(
+        runtime,
+        xAppSecret.instance,
+        options.state?.secretAppSecret,
+        options.state?.TWITTER_API_SECRET_KEY,
+      ),
+      secretAccessToken: getXSecret(
+        runtime,
+        xAccessToken.instance,
+        options.state?.secretAccessToken,
+        options.state?.TWITTER_ACCESS_TOKEN,
+      ),
+      secretAccessSecret: getXSecret(
+        runtime,
+        xAccessSecret.instance,
+        options.state?.secretAccessSecret,
+        options.state?.TWITTER_ACCESS_TOKEN_SECRET,
+      ),
+      TWITTER_CLIENT_ID: options.state?.TWITTER_CLIENT_ID ?? getXSetting(runtime, "TWITTER_CLIENT_ID"),
+      TWITTER_REDIRECT_URI:
+        options.state?.TWITTER_REDIRECT_URI ?? getXSetting(runtime, "TWITTER_REDIRECT_URI"),
+      TWITTER_SCOPES: options.state?.TWITTER_SCOPES ?? getXSetting(runtime, "TWITTER_SCOPES"),
+      TWITTER_BROKER_URL: options.state?.TWITTER_BROKER_URL ?? getXSetting(runtime, "TWITTER_BROKER_URL"),
+      secretBrokerToken: getXSecret(
+        runtime,
+        xBrokerToken.instance,
+        options.state?.secretBrokerToken,
+        options.state?.TWITTER_BROKER_TOKEN,
+      ),
+      TWITTER_API_BASE_URL: options.state?.TWITTER_API_BASE_URL ?? getXSetting(runtime, "TWITTER_API_BASE_URL"),
+    }
+  }
+
+  return {
+    ...options.state,
+    accountId,
+    TWITTER_ACCOUNT_ID: accountId,
+    TWITTER_AUTH_MODE: options.state?.TWITTER_AUTH_MODE,
+    TWITTER_API_KEY: options.state?.TWITTER_API_KEY ?? "",
+    TWITTER_API_SECRET_KEY: options.state?.TWITTER_API_SECRET_KEY ?? "",
+    TWITTER_ACCESS_TOKEN: options.state?.TWITTER_ACCESS_TOKEN ?? "",
+    TWITTER_ACCESS_TOKEN_SECRET: options.state?.TWITTER_ACCESS_TOKEN_SECRET ?? "",
+    TWITTER_CLIENT_ID: options.state?.TWITTER_CLIENT_ID ?? "",
+    TWITTER_REDIRECT_URI: options.state?.TWITTER_REDIRECT_URI ?? "",
+  }
+}
+
+export function isValidOAuthState(
+  expectedState: string,
+  receivedState: string | undefined,
+  code: string | undefined,
+  codeVerifier: string | undefined,
+): boolean {
+  return xOAuthCallbackValid(
+    expectedState.trim(),
+    (receivedState ?? "").trim(),
+    typeof code === "string" && code.trim().length > 0,
+    typeof codeVerifier === "string" && codeVerifier.trim().length > 0,
+  )
+}
+
+export async function assertOAuthState(
+  expectedState: string,
+  receivedState: string | undefined,
+  code: string | undefined,
+  codeVerifier: string | undefined,
+): Promise<void> {
+  if (!isValidOAuthState(expectedState, receivedState, code, codeVerifier)) {
+    throw new ElizaError("Twitter OAuth callback state, code, or PKCE verifier is invalid", {
+      code: "X_OAUTH_STATE_MISMATCH",
+    })
+  }
+}
+
+export function buildXAuthorizeUrl(opts: {
+  readonly clientId: string
+  readonly redirectUri: string
+  readonly scopes?: string
+  readonly state: string
+  readonly codeChallenge: string
+  readonly authorizeUrl?: string
+}): string {
+  const url = new URL(opts.authorizeUrl ?? X_AUTHORIZE_URL)
+  url.searchParams.set("response_type", "code")
+  url.searchParams.set("client_id", opts.clientId)
+  url.searchParams.set("redirect_uri", opts.redirectUri)
+  url.searchParams.set("scope", opts.scopes ?? OAUTH2_DEFAULT_SCOPES)
+  url.searchParams.set("state", opts.state)
+  url.searchParams.set("code_challenge", opts.codeChallenge)
+  url.searchParams.set("code_challenge_method", "S256")
+  return url.toString()
+}
+
+export class RuntimeCacheTokenStore implements TokenStore {
+  private readonly key: string
+
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    accountId: string = X_DEFAULT_ACCOUNT_ID,
+  ) {
+    this.key = `twitter/oauth2/tokens/${accountId}`
+  }
+
+  async load(): Promise<StoredOAuth2Tokens | null> {
+    const raw = await this.runtime.getCache<StoredOAuth2Tokens>(this.key)
+    if (!raw || typeof raw.access_token !== "string") return null
+    return raw
+  }
+
+  async save(tokens: StoredOAuth2Tokens): Promise<void> {
+    await this.runtime.setCache(this.key, tokens)
+  }
+
+  async clear(): Promise<void> {
+    await this.runtime.deleteCache(this.key)
+  }
+}
+
+export class EnvAuthProvider {
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly state?: TwitterClientState,
+  ) {}
+
+  async getOAuth1Credentials(): Promise<OAuth1Credentials> {
+    const appKey = getXSecret(
+      this.runtime,
+      xAppKey.instance,
+      this.state?.secretAppKey,
+      this.state?.TWITTER_API_KEY,
+    )
+    const appSecret = getXSecret(
+      this.runtime,
+      xAppSecret.instance,
+      this.state?.secretAppSecret,
+      this.state?.TWITTER_API_SECRET_KEY,
+    )
+    const accessToken = getXSecret(
+      this.runtime,
+      xAccessToken.instance,
+      this.state?.secretAccessToken,
+      this.state?.TWITTER_ACCESS_TOKEN,
+    )
+    const accessSecret = getXSecret(
+      this.runtime,
+      xAccessSecret.instance,
+      this.state?.secretAccessSecret,
+      this.state?.TWITTER_ACCESS_TOKEN_SECRET,
+    )
+    if (!appKey || !appSecret || !accessToken || !accessSecret) {
+      throw new ElizaError("Missing X OAuth1 environment credentials", {
+        code: "X_AUTH_NOT_INITIALIZED",
+      })
+    }
+    return { appKey, appSecret, accessToken, accessSecret }
+  }
+}
+
+export class OAuth2PKCEAuthProvider {
+  private tokens: StoredOAuth2Tokens | null = null
+  private tokenGeneration = 0
+  private authInFlight: Promise<StoredOAuth2Tokens> | null = null
+  private readonly accountId: string
+
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly state?: TwitterClientState,
+    private readonly tokenStore: TokenStore = new RuntimeCacheTokenStore(
+      runtime,
+      resolveRequestedXAccountId(runtime, state, state?.accountId),
+    ),
+    private readonly fetchImpl?: typeof globalThis.fetch,
+    private readonly interactiveLoginFn?: () => Promise<StoredOAuth2Tokens>,
+    private readonly machine: XAuthMachineController = new XAuthMachineController(),
+    private readonly tokenUrl: string = X_TOKEN_URL,
+  ) {
+    this.accountId = resolveRequestedXAccountId(runtime, state, state?.accountId)
+    this.machine.step(this.accountId, { type: "rotateSession", mode: "XModeOauth", nextEpoch: 2 })
+  }
+
+  private async requireClientId(): Promise<string> {
+    const v = this.state?.TWITTER_CLIENT_ID ?? getXSetting(this.runtime, "TWITTER_CLIENT_ID")
+    if (!v) throw new ElizaError("TWITTER_CLIENT_ID is required", { code: "X_AUTH_NOT_INITIALIZED" })
+    return v
+  }
+
+  private async requireRedirectUri(): Promise<string> {
+    const v = this.state?.TWITTER_REDIRECT_URI ?? getXSetting(this.runtime, "TWITTER_REDIRECT_URI")
+    if (!v) throw new ElizaError("TWITTER_REDIRECT_URI is required", { code: "X_AUTH_NOT_INITIALIZED" })
+    return v
+  }
+
+  private async parseOAuthTokenPayload(
+    json: Record<string, unknown>,
+    stage: string,
+    fallbackRefresh?: string,
+  ): Promise<StoredOAuth2Tokens> {
+    const access = typeof json.access_token === "string" ? json.access_token : ""
+    const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 0
+    if (!access || expiresIn <= 0) {
+      throw new ElizaError(`Twitter token ${stage} returned invalid payload`, {
+        code: "X_AUTH_REJECTED",
+      })
+    }
+    const refresh =
+      typeof json.refresh_token === "string" ? json.refresh_token : fallbackRefresh
+    return {
+      access_token: access,
+      ...(refresh !== undefined ? { refresh_token: refresh } : {}),
+      expires_at: Date.now() + expiresIn * 1000,
+      ...(typeof json.scope === "string" ? { scope: json.scope } : {}),
+      ...(typeof json.token_type === "string" ? { token_type: json.token_type } : {}),
+    }
+  }
+
+  async exchangeCodeForToken(params: {
+    readonly code: string
+    readonly codeVerifier: string
+    readonly expectedState?: string
+    readonly receivedState?: string
+  }): Promise<StoredOAuth2Tokens> {
+    if (params.expectedState !== undefined) {
+      await assertOAuthState(params.expectedState, params.receivedState, params.code, params.codeVerifier)
+    }
+    const clientId = await this.requireClientId()
+    const redirectUri = await this.requireRedirectUri()
+    const res = await fetchFormJson(
+      this.tokenUrl,
+      {
+        grant_type: "authorization_code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code: params.code,
+        code_verifier: params.codeVerifier,
+      },
+      this.fetchImpl,
+    )
+    if (!res.ok) {
+      throw new ElizaError(`Twitter token exchange failed (${res.status})`, {
+        code: "X_AUTH_REJECTED",
+      })
+    }
+    const tokens = await this.parseOAuthTokenPayload(res.json, "exchange")
+    await this.saveTokens(tokens)
+    return tokens
+  }
+
+  private async loadTokens(): Promise<StoredOAuth2Tokens | null> {
+    if (this.tokens) return this.tokens
+    const genBefore = this.tokenGeneration
+    const loaded = await this.tokenStore.load()
+    if (this.tokens || this.tokenGeneration !== genBefore) return this.tokens
+    this.tokens = loaded
+    return this.tokens
+  }
+
+  private async saveTokens(tokens: StoredOAuth2Tokens): Promise<void> {
+    this.tokenGeneration += 1
+    this.tokens = tokens
+    await this.tokenStore.save(tokens)
+  }
+
+  private async refreshAccessToken(refreshToken: string): Promise<StoredOAuth2Tokens> {
+    this.machine.step(this.accountId, { type: "beginRefresh" })
+    try {
+      const clientId = await this.requireClientId()
+      const res = await fetchFormJson(
+        this.tokenUrl,
+        {
+          grant_type: "refresh_token",
+          client_id: clientId,
+          refresh_token: refreshToken,
+        },
+        this.fetchImpl,
+      )
+      if (!res.ok) {
+        throw new ElizaError(`Twitter token refresh failed (${res.status})`, {
+          code: "X_AUTH_REJECTED",
+        })
+      }
+      const next = await this.parseOAuthTokenPayload(res.json, "refresh", refreshToken)
+      await this.saveTokens(next)
+      this.machine.step(this.accountId, { type: "completeRefresh" })
+      return next
+    } catch (error) {
+      this.machine.step(this.accountId, { type: "failRefresh" })
+      throw error
+    }
+  }
+
+  async getAccessToken(): Promise<string> {
+    if (this.tokens && this.tokens.expires_at - Date.now() > REFRESH_WINDOW_MS) {
+      return this.tokens.access_token
+    }
+    if (this.authInFlight) {
+      const shared = await this.authInFlight
+      if (shared.expires_at - Date.now() > REFRESH_WINDOW_MS) return shared.access_token
+      if (this.tokens && this.tokens.expires_at - Date.now() > REFRESH_WINDOW_MS) {
+        return this.tokens.access_token
+      }
+    }
+    const work = (async () => {
+      const latest = await this.loadTokens()
+      if (latest && latest.expires_at - Date.now() > REFRESH_WINDOW_MS) return latest
+      if (latest?.refresh_token) {
+        return await this.refreshAccessToken(latest.refresh_token)
+      }
+      if (this.interactiveLoginFn) {
+        const obtained = await this.interactiveLoginFn()
+        await this.saveTokens(obtained)
+        return obtained
+      }
+      throw new ElizaError("No OAuth2 token or refresh token available", {
+        code: "X_AUTH_NOT_INITIALIZED",
+      })
+    })()
+    this.authInFlight = work
+    try {
+      const resolved = await work
+      return resolved.access_token
+    } finally {
+      if (this.authInFlight === work) this.authInFlight = null
+    }
+  }
+}
+
+export class BrokerAuthProvider {
+  private cached: { readonly creds: BrokerAuthCredentials; readonly expiresAt: number; readonly generation: number } | null = null
+  private inflight: Promise<BrokerAuthCredentials> | null = null
+  private cacheGeneration = 0
+
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly state?: TwitterClientState,
+    private readonly options: {
+      readonly allowLoopback?: boolean
+      readonly fetchImpl?: typeof globalThis.fetch
+      readonly frozenCloudAuthority?: { readonly baseUrl?: string; readonly apiKey?: string }
+    } = {},
+  ) {}
+
+  invalidate(): void {
+    this.cacheGeneration += 1
+    this.cached = null
+  }
+
+  private async resolveBrokerUrl(): Promise<URL> {
+    const raw =
+      this.state?.TWITTER_BROKER_URL ??
+      getXSetting(this.runtime, "TWITTER_BROKER_URL") ??
+      "https://api.eliza.app/api/v1/x/broker/token"
+    return assertPublicXEndpoint(raw, { allowLoopback: this.options.allowLoopback })
+  }
+
+  private async resolveBrokerToken(endpoint: string): Promise<Redacted.Redacted<SecretXCredential>> {
+    const explicit = getXSecret(
+      this.runtime,
+      xBrokerToken.instance,
+      this.state?.secretBrokerToken,
+      this.state?.TWITTER_BROKER_TOKEN,
+    )
+    if (explicit) return explicit
+    const cloudKey = sealXCredential(
+      resolveCloudApiKeyForXEndpoint(endpoint, undefined, this.options.frozenCloudAuthority),
+    )
+    if (!cloudKey) {
+      throw new ElizaError(
+        "X broker auth requires TWITTER_BROKER_TOKEN or an owned Eliza Cloud endpoint",
+        { code: "X_AUTH_NOT_INITIALIZED" },
+      )
+    }
+    return cloudKey
+  }
+
+  async getBrokerCredentials(): Promise<BrokerAuthCredentials> {
+    if (this.cached && this.cached.generation === this.cacheGeneration && this.cached.expiresAt > Date.now() + 30_000) {
+      return this.cached.creds
+    }
+    if (this.inflight) return this.inflight
+    const generation = this.cacheGeneration
+    const request = (async () => {
+      const url = await this.resolveBrokerUrl()
+      const token = await this.resolveBrokerToken(url.toString())
+      const res = await fetchBrokerJson(
+        url.toString(),
+        token,
+        X_BROKER_RESPONSE_MAX_BYTES,
+        X_BROKER_FETCH_TIMEOUT_MS,
+        this.options.fetchImpl,
+      )
+      if (!res.ok) {
+        throw new ElizaError(`X broker returned HTTP ${res.status}`, { code: "X_AUTH_REJECTED" })
+      }
+      const data = res.json
+      const expiresIn = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 300
+      let creds: BrokerAuthCredentials
+      const sealedAccess = sealXCredential(data.access_token)
+      const sealedAppKey = sealXCredential(data.app_key)
+      const sealedAppSecret = sealXCredential(data.app_secret)
+      const sealedAccessSecret = sealXCredential(data.access_secret)
+      if (sealedAccess && typeof data.access_secret !== "string") {
+        creds = { kind: "oauth2", accessToken: sealedAccess }
+      } else if (sealedAppKey && sealedAppSecret && sealedAccess && sealedAccessSecret) {
+        creds = {
+          kind: "oauth1",
+          credentials: {
+            appKey: sealedAppKey,
+            appSecret: sealedAppSecret,
+            accessToken: sealedAccess,
+            accessSecret: sealedAccessSecret,
+          },
+        }
+      } else {
+        throw new ElizaError("X broker returned unrecognized credential payload", {
+          code: "X_AUTH_REJECTED",
+        })
+      }
+      if (generation === this.cacheGeneration) {
+        this.cached = { creds, expiresAt: Date.now() + expiresIn * 1000, generation }
+      }
+      return creds
+    })()
+    this.inflight = request
+    try {
+      return await request
+    } finally {
+      if (this.inflight === request) this.inflight = null
+    }
+  }
+}
+
+export function createXConnectorAccountProvider(
+  runtime: IAgentRuntime,
+  options: { readonly fetchImpl?: typeof globalThis.fetch; readonly tokenUrl?: string; readonly meUrl?: string } = {},
+): ConnectorAccountProvider {
+  return {
+    provider: X_PROVIDER,
+    label: "X (Twitter)",
+    startOAuth: async (request: ConnectorOAuthStartRequest, _manager: ConnectorAccountManager) => {
+      const clientId = getXSetting(runtime, "TWITTER_CLIENT_ID")
+      const redirectUri = request.redirectUri ?? getXSetting(runtime, "TWITTER_REDIRECT_URI")
+      if (!clientId || !redirectUri) {
+        throw new ElizaError("TWITTER_CLIENT_ID and TWITTER_REDIRECT_URI are required", {
+          code: "X_OAUTH_CONFIG_MISSING",
+        })
+      }
+      const codeVerifier = createCodeVerifier()
+      const codeChallenge = createCodeChallenge(codeVerifier)
+      const state = request.flow.state || createOAuthState()
+      const authUrl = buildXAuthorizeUrl({
+        clientId,
+        redirectUri,
+        scopes: getXSetting(runtime, "TWITTER_SCOPES") ?? OAUTH2_DEFAULT_SCOPES,
+        state,
+        codeChallenge,
+      })
+      return {
+        authUrl,
+        redirectUri,
+        codeVerifier,
+      }
+    },
+    completeOAuth: async (request: ConnectorOAuthCallbackRequest, manager: ConnectorAccountManager) => {
+      const clientId = getXSetting(runtime, "TWITTER_CLIENT_ID")
+      const redirectUri = request.flow.redirectUri ?? getXSetting(runtime, "TWITTER_REDIRECT_URI")
+      if (!clientId || !redirectUri) {
+        throw new ElizaError("TWITTER_CLIENT_ID and TWITTER_REDIRECT_URI are required", {
+          code: "X_OAUTH_CONFIG_MISSING",
+        })
+      }
+      const code = request.code ?? request.query.code
+      const receivedState = request.query.state
+      await assertOAuthState(request.flow.state, receivedState, code, request.flow.codeVerifier)
+      const tokenRes = await fetchFormJson(
+        options.tokenUrl ?? X_TOKEN_URL,
+        {
+          grant_type: "authorization_code",
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          code: code!,
+          code_verifier: request.flow.codeVerifier!,
+        },
+        options.fetchImpl,
+      )
+      if (!tokenRes.ok || typeof tokenRes.json.access_token !== "string") {
+        throw new ElizaError("Twitter OAuth token exchange failed", { code: "X_AUTH_REJECTED" })
+      }
+      const accessToken = tokenRes.json.access_token
+      const meRes = await fetchBoundedJson(
+        options.meUrl ?? X_ME_URL,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        X_BROKER_RESPONSE_MAX_BYTES,
+        15_000,
+        options.fetchImpl,
+      )
+      const meData =
+        meRes.json.data && typeof meRes.json.data === "object"
+          ? (meRes.json.data as Record<string, unknown>)
+          : {}
+      const externalId = typeof meData.id === "string" ? meData.id : "unknown"
+      const username = typeof meData.username === "string" ? meData.username : externalId
+      const name = typeof meData.name === "string" ? meData.name : username
+      const accountMetadata = {
+        authMethod: "oauth",
+        username,
+        name,
+        hasRefreshToken: typeof tokenRes.json.refresh_token === "string",
+        oauthCredentialVersion: String(Date.now()),
+      }
+      const resolvedAccountId = request.flow.accountId || externalId
+      const upserted = await manager.upsertAccount(
+        X_PROVIDER,
+        {
+          id: resolvedAccountId,
+          externalId,
+          displayHandle: username,
+          label: name,
+          role: "OWNER",
+          purpose: [...DEFAULT_PURPOSES],
+          accessGate: "open",
+          status: "connected",
+          metadata: accountMetadata,
+        },
+        resolvedAccountId,
+      )
+      const expiresIn = typeof tokenRes.json.expires_in === "number" ? tokenRes.json.expires_in : 7200
+      const store = new RuntimeCacheTokenStore(runtime, upserted.id)
+      await store.save({
+        access_token: accessToken,
+        ...(typeof tokenRes.json.refresh_token === "string"
+          ? { refresh_token: tokenRes.json.refresh_token }
+          : {}),
+        expires_at: Date.now() + expiresIn * 1000,
+      })
+      const account: ConnectorAccountPatch & { readonly id: string } = {
+        ...upserted,
+        id: upserted.id,
+        status: "connected",
+      }
+      return { account, flow: { status: "completed" as const } }
+    },
+  }
+}
+
+export async function materializeEnvAccountIfMissing(runtime: IAgentRuntime): Promise<void> {
+  const apiKey = runtime.getSecret(xAppKey.instance, Schemas.SecretXCredential)
+  const apiSecret = runtime.getSecret(xAppSecret.instance, Schemas.SecretXCredential)
+  const accessToken = runtime.getSecret(xAccessToken.instance, Schemas.SecretXCredential)
+  const accessSecret = runtime.getSecret(xAccessSecret.instance, Schemas.SecretXCredential)
+  if (!apiKey || !apiSecret || !accessToken || !accessSecret) return
+  try {
+    const manager = getConnectorAccountManager(runtime)
+    const existing = await manager.getAccount(X_PROVIDER, X_DEFAULT_ACCOUNT_ID)
+    if (existing) return
+    await manager.upsertAccount(X_PROVIDER, {
+      id: X_DEFAULT_ACCOUNT_ID,
+      provider: X_PROVIDER,
+      label: "X (Environment)",
+      role: "OWNER",
+      purpose: [...DEFAULT_PURPOSES],
+      accessGate: "open",
+      status: "connected",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      metadata: { source: "env" },
+    })
+  } catch (error) {
+    logger.warn(
+      { src: "plugin:x", error: error instanceof Error ? error.message : String(error) },
+      "Could not materialize synthetic X env account",
+    )
+  }
+}

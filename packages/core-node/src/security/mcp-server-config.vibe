@@ -226,44 +226,27 @@ function hasBlockedFlagPrefix(
   return null
 }
 
-function hasDataUriArg(args: string[]): boolean {
+function argValues(args: string[]): string[] {
+  const values: string[] = []
   for (const arg of args) {
     const trimmed = arg.trim()
     if (!trimmed || trimmed === "--") continue
     if (trimmed.startsWith("-")) {
       const eqIndex = trimmed.indexOf("=")
-      if (eqIndex !== -1 && /^data:/i.test(trimmed.slice(eqIndex + 1).trim())) {
-        return true
-      }
+      if (eqIndex !== -1) values.push(trimmed.slice(eqIndex + 1).trim())
       continue
     }
-    if (/^data:/i.test(trimmed)) {
-      return true
-    }
+    values.push(trimmed)
   }
-  return false
+  return values
+}
+
+function hasDataUriArg(args: string[]): boolean {
+  return argValues(args).some((value) => /^data:/i.test(value))
 }
 
 function collectRemoteUrlArgs(args: string[]): string[] {
-  const urls: string[] = []
-  for (const arg of args) {
-    const trimmed = arg.trim()
-    if (!trimmed || trimmed === "--") continue
-    if (trimmed.startsWith("-")) {
-      const eqIndex = trimmed.indexOf("=")
-      if (eqIndex !== -1) {
-        const value = trimmed.slice(eqIndex + 1).trim()
-        if (/^https?:\/\//i.test(value)) {
-          urls.push(value)
-        }
-      }
-      continue
-    }
-    if (/^https?:\/\//i.test(trimmed)) {
-      urls.push(trimmed)
-    }
-  }
-  return urls
+  return argValues(args).filter((value) => /^https?:\/\//i.test(value))
 }
 
 effect function resolveMcpRemoteUrlRejection(rawUrl: string) {

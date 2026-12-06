@@ -1,7 +1,23 @@
 // spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
-import type { SwabblePlugin } from "./native-contract.vibe"
+import {
+  browserRecognitionConstructor,
+  changedSpeechResults,
+  type EventCallback,
+  type ListenerEntry,
+  type SpeechRecognitionCtor,
+  type SpeechRecognitionResultEvent,
+  type SpeechRecognitionWindow,
+} from "@elizaos/native-plugin-shared-types"
+import { mayReportWakeObservation, type WakeLease, type WakeObservation } from "../gen/nativeSwabble.effect.vibe"
+import type {
+  SwabblePlugin,
+  SwabbleStartOptions,
+  SwabbleTranscriptEvent,
+  SwabbleWakeWordEvent,
+} from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export { mayReportWakeObservation, type WakeLease, type WakeObservation } from "../gen/nativeSwabble.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,34 +29,163 @@ import { native } from capacitor
 
 export const Swabble = native
 
-import { mayReportWakeObservation, type WakeLease, type WakeObservation } from "../gen/nativeSwabble.effect.vibe"
+schema SpeechSegment {
+  readonly text: string
+  readonly start: number
+  readonly duration: number
+  readonly isFinal: boolean
+}
 
-export function currentWakeListener<T>(lease: () => WakeLease, callbackId: string, observation: WakeObservation, forward: (value: T) => void): (value: T) => void {
+schema Transcript {
+  readonly transcript: string
+  readonly isFinal: boolean
+  readonly segments: readonly SpeechSegment[]
+  readonly confidence?: number
+}
+
+schema WakeWordPayload {
+  readonly wakeWord: string
+  readonly command: string
+  readonly transcript: string
+  readonly postGap: number
+  readonly confidence?: number
+}
+
+schema StartResultPayload {
+  readonly started: boolean
+  readonly error?: string
+}
+
+schema PermissionPayload {
+  readonly microphone: "granted" | "denied" | "prompt"
+  readonly speechRecognition: "granted" | "denied" | "prompt" | "not_supported"
+}
+
+export error SwabbleLeaseRefused
+export error SwabbleBridgeError { method: string; cause: unknown }
+
+effect function callSwabble<A>(method: string, shape: Schema.ConstraintDecoder<A>, invoke: () => Promise<unknown>) {
+  const raw = try tryPromise({
+    try: () => invoke(),
+    catch: (cause) => new SwabbleBridgeError({ method, cause }),
+  })
+  return try mapError(Schema.decodeUnknownEffect(shape)(raw), (cause) => new SwabbleBridgeError({ method, cause }))
+}
+
+export function currentWakeListener<T>(lease: () => WakeLease, callbackId: string, observation: WakeObservation, forward: EventCallback<T>): EventCallback<T> {
   return (value) => {
     if (mayReportWakeObservation(lease(), callbackId, observation)) forward(value)
   }
 }
 
-import type { SwabbleTranscriptEvent } from "./native-contract.vibe"
+export function wakeListenerEntry<Name extends "wakeWord" | "transcript", Payload>(
+  eventName: Name,
+  lease: () => WakeLease,
+  callbackId: string,
+  observation: WakeObservation,
+  forward: EventCallback<Payload>,
+): ListenerEntry<Name, Payload> {
+  return {
+    eventName,
+    callback: currentWakeListener(lease, callbackId, observation, forward),
+  }
+}
 
-const Transcript = Schema.Struct({
-  transcript: Schema.String,
-  isFinal: Schema.Boolean,
-  segments: Schema.Array(Schema.Struct({ text: Schema.String, start: Schema.Number, duration: Schema.Number, isFinal: Schema.Boolean })),
-  confidence: Schema.optionalKey(Schema.Number),
-})
+export function resolveWakeRecognizer(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
+  return browserRecognitionConstructor(browser)
+}
 
-export effect function observeWakeTranscript(lease: () => WakeLease, forward: (value: SwabbleTranscriptEvent) => void, port: SwabblePlugin = Swabble) {
+export function forwardBrowserWakeSpeech(
+  lease: () => WakeLease,
+  callbackId: string,
+  event: SpeechRecognitionResultEvent,
+  forward: EventCallback<SwabbleTranscriptEvent>,
+): number {
+  const segments = changedSpeechResults(event)
+  let delivered = 0
+  for (const segment of segments) {
+    const isFinal = segment.stability === "FinalSpeech"
+    const observation: WakeObservation = isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
+    if (!mayReportWakeObservation(lease(), callbackId, observation)) continue
+    forward({
+      transcript: segment.transcript,
+      isFinal,
+      confidence: segment.confidenceMillionths / 1000000,
+      segments: [{ text: segment.transcript, start: 0, duration: 0, isFinal }],
+    })
+    delivered += 1
+  }
+  return delivered
+}
+
+export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
+  const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
+  if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
+    throw new SwabbleLeaseRefused()
+  }
+  const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions())
+  if (permissions.microphone !== "granted") {
+    throw new SwabbleLeaseRefused()
+  }
+  return try callSwabble("start", StartResultPayload, () => port.start({
+    config: { ...options.config, triggers },
+  }))
+}
+
+export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {
+  try tryPromise({
+    try: () => port.stop(),
+    catch: (cause) => new SwabbleBridgeError({ method: "stop", cause }),
+  })
+  return { ...lease, enabled: false }
+}
+
+export effect function setWakeAudioDevice(lease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
+  const trimmedDevice = deviceId.trim()
+  const trimmedNext = nextLeaseId.trim()
+  if (trimmedDevice === "" || trimmedNext === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
+    throw new SwabbleLeaseRefused()
+  }
+  try tryPromise({
+    try: () => port.setAudioDevice({ deviceId: trimmedDevice }),
+    catch: (cause) => new SwabbleBridgeError({ method: "setAudioDevice", cause }),
+  })
+  return { ...lease, leaseId: trimmedNext }
+}
+
+export effect function observeWakeWord(lease: () => WakeLease, forward: EventCallback<SwabbleWakeWordEvent>, port: SwabblePlugin = Swabble) {
+  const leaseId = lease().leaseId
+  if (!mayReportWakeObservation(lease(), leaseId, "WakePhrase")) throw new SwabbleLeaseRefused()
+  let retired = false
+  uninterruptible {
+    return try acquireRelease(tryPromise(() => port.addListener("wakeWord", (raw) => {
+      const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
+      if (retired || Option.isNone(parsed)) return
+      const report = parsed.value
+      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
+    })), (listener) => effect {
+      retired = true
+      tryPromise(() => listener.remove()) catch () => undefined
+    })
+  }
+}
+
+export effect function observeWakeTranscript(lease: () => WakeLease, forward: EventCallback<SwabbleTranscriptEvent>, port: SwabblePlugin = Swabble) {
   const leaseId = lease().leaseId
   let retired = false
-  try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
-    const parsed = Schema.decodeUnknownOption(Transcript)(raw)
-    if (retired || Option.isNone(parsed)) return
-    const report = parsed.value
-    const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
-    if (mayReportWakeObservation(lease(), leaseId, observation)) forward({ ...report, segments: [...report.segments] })
-  })), (listener) => effect {
-    retired = true
-    tryPromise(() => listener.remove()) catch () => undefined
-  })
+  uninterruptible {
+    return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
+      const parsed = Schema.decodeUnknownOption(Transcript)(raw)
+      if (retired || Option.isNone(parsed)) return
+      const report = parsed.value
+      const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
+      if (mayReportWakeObservation(lease(), leaseId, observation)) {
+        forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })
+      }
+    })), (listener) => effect {
+      retired = true
+      tryPromise(() => listener.remove()) catch () => undefined
+    })
+  }
 }

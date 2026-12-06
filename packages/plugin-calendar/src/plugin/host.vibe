@@ -133,10 +133,17 @@ export function ledgerOutcome(outcome: CalendarMutationOutcome): CalendarLedgerO
 export effect function calendarHost(options: CalendarHostOptions) {
   const store = try cacheKeyValueStore(options.cache)
   const rows = Layer.succeed(KeyValueStore.KeyValueStore, store)
-  const resident = try Effect.provide(residentCalendar(), rows)
+  let resident!: CalendarProviderPort
+  provide rows { resident = try residentCalendar() }
   const residentAccount: CalendarAccount = { agentId: options.agentId, ownerId: "owner", accountId: `resident:${options.agentId}` }
-  const managed = options.managed === undefined ? undefined
-    : try Effect.provideService(managedGoogleCalendar({ broker: options.managed, owner: residentAccount, store }), Scope.Scope, try Scope.make())
+  let managed: CalendarProviderPort | undefined = undefined
+  if (options.managed !== undefined) {
+    const managedBroker = options.managed
+    const managedScope = try Scope.make()
+    provide Scope.Scope = managedScope {
+      managed = try managedGoogleCalendar({ broker: managedBroker, owner: residentAccount, store })
+    }
+  }
   const providers = try Ref.make(new Map<CalendarProvider, CalendarProviderPort>(managed === undefined ? [["eliza", resident]] : [["eliza", resident], ["google", managed]]))
   const active = try Ref.make<CalendarAccount | undefined>(residentAccount)
   const ledger = try calendarMutationLedger()
@@ -268,7 +275,10 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const span = { begin: Date.parse(asked.fields.startAt), finish: Date.parse(asked.fields.endAt) }
     const own = asked.kind === "update" ? asked.target.event : undefined
     const moved = own === undefined || Date.parse(own.startAt) !== span.begin || Date.parse(own.endAt) !== span.finish
-    const applied = asked.slotZone === undefined ? false : (try Effect.provide(ledger.inspect(id), rows)).receipt !== undefined
+    let applied = false
+    if (asked.slotZone !== undefined) {
+      provide rows { applied = (try ledger.inspect(id)).receipt !== undefined }
+    }
     const zone = asked.slotZone ?? "UTC"
     const checked = slotChecked(asked.slotZone !== undefined, !asked.fields.isAllDay, moved, applied)
     const read = checked ? try search({ timeMin: Math.max(0, span.begin - dayMs), timeMax: span.finish + dayMs }) : undefined
@@ -314,7 +324,9 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const slot = asked.kind === "create" || asked.kind === "update" ? try slotOf(asked, source, request.id) : undefined
     if (slot?.verdict === "SlotTaken" || slot?.verdict === "SlotUnread") return { kind: "conflict", reason: slot.verdict === "SlotTaken" ? "taken" : "unread", conflicts: slot.taken }
     const overlapsUnchecked = slot?.verdict === "SlotUnchecked"
-    if (route === "ApplyNow") return { kind: "ran", request, outcome: try Effect.provide(ledger.run(request, port), rows), notice, overlapsUnchecked }
+    if (route === "ApplyNow") {
+      provide rows { return { kind: "ran", request, outcome: try ledger.run(request, port), notice, overlapsUnchecked } }
+    }
     const approvals = options.approvals()
     if (approvals === undefined) return { kind: "refused", reason: "approvals_unavailable" }
     const now = try Clock.currentTimeMillis

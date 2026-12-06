@@ -4,7 +4,7 @@ lemma overlapPercent_ensures(count: int, words: int)
   requires (count <= words)
   ensures (0 <= overlapPercent(count, words))
   ensures (overlapPercent(count, words) <= 100)
-  ensures ((words > 0) ==> ((overlapPercent(count, words) >= echoOverlapPercent) == ((count * 100) >= (echoOverlapPercent * words))))
+  ensures ((words > 0) ==> forall threshold: int :: ((overlapPercent(count, words) >= threshold) == ((count * 100) >= (threshold * words))))
 {
   hide *;
   reveal overlapPercent, JSFloorDiv;
@@ -13,7 +13,11 @@ lemma overlapPercent_ensures(count: int, words: int)
     assert overlapPercent(count, words) == numerator / words;
     EchoOverlapThreshold(numerator, words, 0);
     EchoOverlapThreshold(numerator, words, 101);
-    EchoOverlapThreshold(numerator, words, echoOverlapPercent);
+    forall threshold: int
+      ensures (overlapPercent(count, words) >= threshold) == (numerator >= threshold * words)
+    {
+      EchoOverlapThreshold(numerator, words, threshold);
+    }
   }
 }
 
