@@ -691,6 +691,8 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
     const ambiguous = try changeTodos({ op: "complete", target: "buy milk" }, heard("t4", "done with milk"))
     const byRef = try changeTodos({ op: "complete", target: "t-1" }, heard("t5", "done with the first"))
     try equal([duplicate, ambiguous, byRef].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[false, "duplicate"], [false, "ambiguous"], [true, null]])
+    const blank = try changeTodos({ op: "create", content: " " }, heard("t0", "add "))
+    try equal([blank.success, blank.data?.outcome ?? null], [false, "TODO_CONTENT_MISSING"])
     try equal((try currentTodos()).todos.map(({ todoId, todoStatus }) => [todoId, todoStatus]), [[1, "TodoCompleted"], [2, "TodoPending"]])
     try changeTodos({ op: "create", content: "call mom" }, heard("t6", "add call mom"))
     const completed = try changeTodos({ op: "complete", target: "call mom" }, heard("t7", "called mom"))
