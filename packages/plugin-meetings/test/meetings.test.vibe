@@ -654,9 +654,48 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const { runtime, memories, registerService } = try makeRuntime()
 
       const linuxNoBrowser = try Effect.try(() =>
-        resolveMeetingRuntimeSupport(runtime, { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" }, "linux"),
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" },
+          "linux",
+          () => false,
+        ),
       )
       try Effect.try(() => assert.strictEqual(linuxNoBrowser.supported, false))
+      try Effect.try(() => assert.strictEqual(linuxNoBrowser.headless, true))
+
+      const linuxSystemChrome = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" },
+          "linux",
+          (candidate) => candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxSystemChrome.supported, true))
+      try Effect.try(() => assert.strictEqual(linuxSystemChrome.chromiumPath, "/usr/bin/google-chrome"))
+
+      const linuxBadOverride = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { ELIZA_MEETINGS_CHROMIUM_PATH: "/nonexistent-eliza-chromium" },
+          "linux",
+          (candidate) => candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxBadOverride.supported, false))
+      try Effect.try(() => assert.ok((linuxBadOverride.reason ?? "").includes("ELIZA_MEETINGS_CHROMIUM_PATH")))
+
+      const linuxOverride = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { ELIZA_MEETINGS_CHROMIUM_PATH: "/custom/chrome" },
+          "linux",
+          (candidate) => candidate === "/custom/chrome" || candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxOverride.supported, true))
+      try Effect.try(() => assert.strictEqual(linuxOverride.chromiumPath, "/custom/chrome"))
 
       const joined: string[] = []
       const left: string[] = []
