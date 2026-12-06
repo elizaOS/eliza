@@ -195,7 +195,6 @@ const kinds = {
 const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
-  "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
   "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
   "packages/plugin-assistant/src/brief.vibe": 1,
   "packages/plugin-assistant/src/goals.vibe": 1,
@@ -210,24 +209,10 @@ const handBuilt = {
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
 const commented = {
-  "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
   "packages/cloud-worker/src/services/google/mail-read.vibe": 1,
 }
-const scheduled = {
-  "packages/agent-host/src/access/socket.vibe": 2,
-  "packages/agent-host/test/client-runtime.test.vibe": 2,
-  "packages/agent-host/test/client-tasks.test.vibe": 1,
-  "packages/agent-host/test/client-turns.test.vibe": 2,
-  "packages/agent-host/test/device-read-completion.test.vibe": 1,
-  "packages/agent-host/test/device-telephony.test.vibe": 1,
-  "packages/agent-host/test/events.test.vibe": 2,
-  "packages/agent-host/test/http.test.vibe": 2,
-  "packages/agent-host/test/schedule-triggers.test.vibe": 1,
-  "packages/agent-host/test/scheduled-tasks.test.vibe": 1,
-  "packages/agent-host/test/transport.test.vibe": 2,
-  "packages/agent/test/voice-recorded-transcription.test.vibe": 1,
-}
+const scheduled = {}
 const consoleCounts = {}
 const credentialReads = {}
 
@@ -410,14 +395,6 @@ export default withWorkspaceBarrels(defineConfig(
     rules: {
       "service/lookups": ["error", {
         left: {
-          "packages/agent-host/src/approvals/module.vibe": 1,
-          "packages/agent-host/src/approvals/queue.vibe": 1,
-          "packages/agent-host/src/conversation/message-service.vibe": 1,
-          "packages/agent-host/src/host/process.vibe": 1,
-          "packages/agent-host/src/notifications/routes.vibe": 1,
-          "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
-          "packages/agent-host/src/views/show-action.vibe": 2,
-          "packages/agent-host/src/voice/live-asr.vibe": 1,
           "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
           "packages/plugin-agent-orchestrator/src/index.vibe": 3,
           "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
