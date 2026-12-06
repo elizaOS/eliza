@@ -1,14 +1,15 @@
 // spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
 import { mapCoordinate } from "../../gen/core__secretSession.effect.vibe"
 
-const INTL_SUBSCRIBER_GROUPS = String.raw`(?:\d{1,6}(?: \d{2,8}){0,7}|\d{1,6}(?:-\d{2,8}){0,7}|\d{5,12})`
-const INTL_SPACED_GROUPS = String.raw`(?:\d{1,6}(?: \d{2,8}){1,7}|\d{1,6}(?:-\d{2,8}){1,7}|\d{5,12})`
-const INTL_HYPHEN_GROUPS = String.raw`(?:\d{1,6}(?:-\d{2,8}){1,7}|\d{5,12})`
-const INTL_PHONE = String.raw`(?<![\p{L}\p{N}_])(?:\+[1-9]\d{0,2}(?:[ -]?(?:\(0\)|\(\d{1,4}\))[ -]?${INTL_SUBSCRIBER_GROUPS}| ${INTL_SPACED_GROUPS}|-${INTL_HYPHEN_GROUPS})|\+[1-9]\d{7,14})`
-const NANP_PHONE = String.raw`(?<![\p{L}\p{N}_]|\d\.)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}`
+const SPACED_SCRIPT_LETTER = String.raw`[^\P{L}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`
+const TOKEN_CHAR_EXCEPT_CJK = String.raw`(?:${SPACED_SCRIPT_LETTER}|[\p{N}_])`
+const INTL_SUBSCRIBER_GROUPS = String.raw`(?:\d{1,6}(?:[ -]\d{2,8}){0,7}|\d{5,12})`
+const INTL_GROUPED = String.raw`(?:\d{1,6}(?:[ -]\d{2,8}){1,7}|\d{5,12})`
+const INTL_PHONE = String.raw`(?<!${TOKEN_CHAR_EXCEPT_CJK})(?:\+[1-9]\d{0,2}(?:[ -]?(?:\(0\)|\(\d{1,4}\))[ -]?${INTL_SUBSCRIBER_GROUPS}|[ -]${INTL_GROUPED})|\+[1-9]\d{7,14})`
+const NANP_PHONE = String.raw`(?<!${TOKEN_CHAR_EXCEPT_CJK}|\d\.)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}`
 
 export const PHONE_PATTERN = new RegExp(
-  String.raw`(?:${INTL_PHONE}|${NANP_PHONE})(?![\p{L}\p{N}_@]|\.\d)`,
+  String.raw`(?:${NANP_PHONE}|${INTL_PHONE})(?!(?![xX]\d+(?!${TOKEN_CHAR_EXCEPT_CJK}|@))(?:${TOKEN_CHAR_EXCEPT_CJK}|@)|\.\d)`,
   "gu",
 )
 
