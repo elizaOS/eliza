@@ -151,7 +151,7 @@ describe('Outbound media boundary checks (spec/core/media.md, "Story: Fetch an a
     assert.isTrue(errorStream.cancelled)
   })
 
-  it("normalizes data:base64 and spaced ; base64 headers and decodes bounded data URLs incrementally without full payload allocation", async () => {
+  it("normalizes data:base64 and spaced ; base64 headers and rejects data URLs over maxBytes before decoding them", async () => {
     const bareBase64 = await resolveOutboundAttachmentBytes("data:base64,SGVsbG8=#ignored")
     assert.strictEqual(bareBase64.contentType, "application/octet-stream")
     assert.strictEqual(bareBase64.buffer.toString("utf8"), "Hello")
@@ -173,6 +173,9 @@ describe('Outbound media boundary checks (spec/core/media.md, "Story: Fetch an a
       "data:application/octet-stream,%80%ff%00A#frag",
     )
     assert.deepStrictEqual([...rawPercentBinary.buffer], [0x80, 0xff, 0x00, 0x41])
+
+    const base64Url = await resolveOutboundAttachmentBytes("data:application/octet-stream;base64,SGVsbG8-_w")
+    assert.deepStrictEqual([...base64Url.buffer], [...new TextEncoder().encode("Hello"), 0x3e, 0xff])
 
     let oversizedBase64Error: unknown
     try {
