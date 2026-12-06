@@ -1,0 +1,192 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import type { ActionParameter, ActionParameterSchema } from "@elizaos/core"
+import { anyValueNestsArray, projectShape, projectToolSchema, type SchemaConstraint, type ShapeFacet, type ToolProjection } from "../gen/mcp.effect.vibe"
+
+export type SchemaNode = Readonly<Record<string, unknown>>
+
+const VALUE_TYPES = ["string", "number", "integer", "boolean", "object", "array"] as const
+const WIRE_KEYWORDS = new Set(["type", "nullable", "properties", "required", "additionalProperties", "items", "description", "title"])
+const PATTERN_KEYWORDS = new Set(["pattern", "patternProperties"])
+const FORMAT_KEYWORDS = new Set(["format", "contentEncoding", "contentMediaType"])
+const UNION_KEYWORDS = new Set(["anyOf", "oneOf", "allOf", "not", "if", "then", "else", "dependentSchemas"])
+const REQUIRED_KEYWORDS = new Set(["required", "dependentRequired", "minProperties", "maxProperties"])
+
+export function isSchemaNode(value: unknown): value is SchemaNode {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function unionBranches(node: SchemaNode): readonly SchemaNode[] | undefined {
+  if (node.type !== undefined) return undefined
+  const branches = node.anyOf ?? node.oneOf
+  return Array.isArray(branches) && branches.length > 0 && branches.every(isSchemaNode) ? branches : undefined
+}
+
+function directTypeNames(node: SchemaNode): string[] | undefined {
+  if (typeof node.type === "string") return [node.type]
+  if (Array.isArray(node.type) && node.type.length > 0 && node.type.every((name): name is string => typeof name === "string")) return node.type
+  return undefined
+}
+
+function isTypedSchema(node: SchemaNode): boolean {
+  const direct = directTypeNames(node)
+  if (direct !== undefined) return direct.every((name) => name === "null" || VALUE_TYPES.some((type) => type === name))
+  const union = unionBranches(node)
+  return union !== undefined && union.every(isTypedSchema)
+}
+
+function anyValue(depth: number): ActionParameterSchema {
+  return {
+    anyOf: [
+      { type: "string" },
+      { type: "number" },
+      { type: "boolean" },
+      { type: "null" },
+      { type: "object", additionalProperties: true },
+      ...(anyValueNestsArray(depth) ? [{ type: "array", items: anyValue(depth + 1) }] : []),
+    ],
+  }
+}
+
+function declaredFacets(node: SchemaNode): ShapeFacet[] {
+  return [
+    ...(isSchemaNode(node.properties) ? ["NestedProperties" as const] : []),
+    ...(Array.isArray(node.required) ? ["RequiredNames" as const] : []),
+    ...(node.additionalProperties !== undefined || node.patternProperties !== undefined ? ["OtherNames" as const] : []),
+    ...(isSchemaNode(node.items) && node.prefixItems === undefined ? ["ArrayItems" as const] : []),
+  ]
+}
+
+function parameterShape(node: unknown, depth: number, inUnion = false): ActionParameterSchema {
+  if (!isSchemaNode(node)) return anyValue(depth)
+  const typed = isTypedSchema(node)
+  const shape = projectShape(declaredFacets(node), typed, depth)
+  if (shape.anyValue) return anyValue(depth)
+  const description = (depth > 0 || inUnion) && typeof node.description === "string" ? { description: node.description } : {}
+  const union = unionBranches(node)
+  if (union !== undefined) {
+    const branches: ActionParameterSchema[] = []
+    const pushBranch = (entry: ActionParameterSchema) => {
+      if (entry.type === "null" && entry.description === undefined && branches.some((existing) => existing.type === "null" && existing.description === undefined)) return
+      branches.push(entry)
+    }
+    for (const branch of union) {
+      const projected = parameterShape(branch, depth, true)
+      if (projected.anyOf !== undefined && projected.description === undefined) projected.anyOf.forEach(pushBranch)
+      else pushBranch(projected)
+    }
+    return branches.length === 1 ? { ...branches[0], ...description } : { anyOf: branches, ...description }
+  }
+  const names = directTypeNames(node) ?? []
+  const has = (facet: ShapeFacet) => shape.facets.includes(facet)
+  const branches: ActionParameterSchema[] = VALUE_TYPES.filter((type) => names.includes(type)).map((type) => {
+    if (type === "object") {
+      const properties = has("NestedProperties") && isSchemaNode(node.properties) ? node.properties : {}
+      const required = has("RequiredNames") && Array.isArray(node.required) ? node.required : []
+      return {
+        type,
+        properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1)])),
+        required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
+        additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
+          ? true
+          : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1) : false,
+      }
+    }
+    if (type === "array") return { type, items: has("ArrayItems") ? parameterShape(node.items, depth + 1) : anyValue(depth + 1) }
+    return { type }
+  })
+  if (names.includes("null") || node.nullable === true) branches.push({ type: "null" })
+  return branches.length === 1 ? { ...branches[0], ...description } : { anyOf: branches, ...description }
+}
+
+function classifyKeyword(keyword: string): SchemaConstraint {
+  if (PATTERN_KEYWORDS.has(keyword)) return "PatternConstraint"
+  if (FORMAT_KEYWORDS.has(keyword)) return "FormatConstraint"
+  if (UNION_KEYWORDS.has(keyword)) return "UnionConstraint"
+  if (REQUIRED_KEYWORDS.has(keyword)) return "RequiredConstraint"
+  return "BoundsConstraint"
+}
+
+function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstraint>, omitted: Set<SchemaConstraint>): void {
+  if (node === false) {
+    all.add("BoundsConstraint")
+    omitted.add("BoundsConstraint")
+    return
+  }
+  if (!isSchemaNode(node)) return
+  const shape = projectShape(declaredFacets(node), isTypedSchema(node), depth)
+  if (shape.anyValue) {
+    for (const keyword of Object.keys(node)) {
+      if (keyword === "description" || keyword === "title") continue
+      const kind = classifyKeyword(keyword)
+      all.add(kind)
+      omitted.add(kind)
+    }
+    return
+  }
+  const union = unionBranches(node)
+  for (const [keyword, value] of Object.entries(node)) {
+    if (keyword === "description" || keyword === "title") continue
+    if (keyword === "required") {
+      all.add("RequiredConstraint")
+      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+        omitted.add("RequiredConstraint")
+      }
+      continue
+    }
+    if (keyword === "anyOf" && union !== undefined && node.oneOf === undefined) {
+      all.add("UnionConstraint")
+      for (const branch of union) collectConstraints(branch, depth, all, omitted)
+      continue
+    }
+    if (!WIRE_KEYWORDS.has(keyword)) {
+      const kind = classifyKeyword(keyword)
+      all.add(kind)
+      omitted.add(kind)
+      if ((keyword === "oneOf" || keyword === "anyOf") && Array.isArray(value)) {
+        for (const branch of value) collectConstraints(branch, depth, all, omitted)
+      }
+      continue
+    }
+    if (keyword === "properties" && isSchemaNode(value)) {
+      for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted)
+    } else if (keyword === "items") {
+      collectConstraints(value, depth + 1, all, omitted)
+    } else if (keyword === "additionalProperties" && isSchemaNode(value)) {
+      collectConstraints(value, depth + 1, all, omitted)
+    }
+  }
+}
+
+export function projectMcpSchema(node: unknown): ToolProjection {
+  const all = new Set<SchemaConstraint>()
+  const omitted = new Set<SchemaConstraint>()
+  collectConstraints(node, 0, all, omitted)
+  return projectToolSchema([...all], [...omitted])
+}
+
+function serialized(node: unknown): string | undefined {
+  try {
+    return JSON.stringify(node)
+  } catch {
+    return undefined
+  }
+}
+
+function parameterDescription(node: unknown): string {
+  const stated = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
+  const projection = projectMcpSchema(node)
+  if (projection.instructionConstraints.length === 0) return stated
+  const original = serialized(node)
+  return original === undefined ? stated : `${stated} JSON schema: ${original}`.trim()
+}
+
+export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
+  const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
+  const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
+  return Object.entries(properties).map(([name, node]) => ({
+    name,
+    description: parameterDescription(node),
+    required: required.includes(name),
+    schema: parameterShape(node, 0),
+  }))
+}

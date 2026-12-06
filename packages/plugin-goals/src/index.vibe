@@ -1,38 +1,212 @@
-// spec/goals/index.md, "Story: Review my goals and check-in history"
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
 import {
-  checkinsFor,
-  mayImportGoal,
-  visibleGoals,
+  defineAction,
+  defineProvider,
+  resolveCanonicalOwnerId,
+  validateUuid,
+  type Action,
+  type Handled,
+  type IAgentRuntime,
+  type Memory,
+  type Plugin,
+  type Provider,
+  type ProviderResult,
+  type Refused,
+} from "@elizaos/core"
+import {
+  goalViewsAction as goalViewsActionInstance,
+  goalsOverviewProvider as goalsOverviewProviderInstance,
   type GoalReviewEntry,
   type GoalViewFilter,
   type GoalViewRow,
 } from "../gen/goals.effect.vibe"
+import { goalRoutes, type GoalRoute, type GoalRouteContext, type GoalRouteInput, type GoalRouteReply } from "./routes.vibe"
+import {
+  GoalDirectory,
+  GoalDirectoryFailed,
+  createMemoryGoalCache,
+  importLegacyGoal,
+  inMemoryGoalDirectory,
+  inMemoryGoalDirectoryLayer,
+  listGoalHistory,
+  listGoals,
+  runtimeGoalDirectory,
+  runtimeGoalDirectoryFor,
+  runtimeGoalDirectoryLayer,
+  type GoalCache,
+  type GoalDirectorySeed,
+  type RuntimeGoalDirectory,
+} from "./store.vibe"
 
-export error GoalDirectoryFailed { reason: string }
-
-export service GoalDirectory {
-  listForOwner(ownerId: string): GoalViewRow[]!GoalDirectoryFailed
-  checkinsForOwner(ownerId: string, goalId: string): GoalReviewEntry[]!GoalDirectoryFailed
-  insertMissing(row: GoalViewRow): boolean!GoalDirectoryFailed
+export {
+  GoalDirectory,
+  GoalDirectoryFailed,
+  createMemoryGoalCache,
+  goalRoutes,
+  importLegacyGoal,
+  inMemoryGoalDirectory,
+  inMemoryGoalDirectoryLayer,
+  listGoalHistory,
+  listGoals,
+  runtimeGoalDirectory,
+  runtimeGoalDirectoryFor,
+  runtimeGoalDirectoryLayer,
+  type GoalCache,
+  type GoalDirectorySeed,
+  type GoalRoute,
+  type GoalRouteContext,
+  type GoalRouteInput,
+  type GoalRouteReply,
+  type RuntimeGoalDirectory,
 }
 
-export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
-  if (ownerId === "") return []
-  const directory = try GoalDirectory
-  return visibleGoals(try directory.listForOwner(ownerId), ownerId, filter)
+export type GoalsPlugin = Plugin & { readonly routes: readonly GoalRoute[] }
+
+const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
+
+const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
+  const configured = ownerIdOf(runtime)
+  return configured === message.entityId ? configured : undefined
 }
 
-export effect function listGoalHistory(ownerId: string, goalId: string) {
-  if (ownerId === "" || goalId === "") return []
-  const directory = try GoalDirectory
-  return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
+function formatStatus(status: GoalViewRow["goalStatus"]): string {
+  return status.replace(/^Goal/, "").toLowerCase()
 }
 
-export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
-  if (ownerId === "") return false
-  const directory = try GoalDirectory
-  const existing = try directory.listForOwner(ownerId)
-  const known = [...new Set(existing.map((goal) => goal.goalId))]
-  if (!mayImportGoal(row, ownerId, known)) return false
-  return try directory.insertMissing(row)
+function formatGoalLine(row: GoalViewRow): string {
+  return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
 }
+
+function formatHistoryLine(entry: GoalReviewEntry): string {
+  return `- [${entry.recordedAt}] ${entry.reviewText}`
+}
+
+const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
+
+export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
+  description: "List the owner's active, archived, or all goals, inspect check-in history for a goal, or import an eligible stored goal record.",
+  similes: ["LIST_GOAL_VIEWS", "GOAL_HISTORY", "IMPORT_GOAL_RECORD"],
+  describe: {
+    action: "Goal view operation: list_goals, goal_history, or import_goal.",
+    filter: "Goal status group filter: active_goals, archived_goals, or all_goals.",
+    goalId: "Goal identifier.",
+    title: "Goal title to import.",
+    status: "Imported goal status (defaults to goal_active).",
+    review: "Imported goal review state (defaults to review_idle).",
+  },
+  validate: (runtime, message) => Promise.resolve(isOwnerMessage(runtime, message) !== undefined),
+  handle: {
+    ListGoals: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const filter: GoalViewFilter = input.filter.tag === "SomeGoalFilter" ? input.filter.given : "AllGoals"
+      const directory = await runtimeGoalDirectoryFor(runtime)
+      const goals = await runPromise(Effect.orElseSucceed(effect {
+        provide GoalDirectory = directory {
+          return try listGoals(ownerId, filter)
+        }
+      }, () => undefined))
+      if (goals === undefined) return { refused: "Could not read the owner's goals from storage." }
+      const text = goals.length === 0 ? "No goals matched the requested view." : ["Your goals:", ...goals.map(formatGoalLine)].join("\n")
+      return { text, data: { ownerId, filter, goals }, filed: [] } satisfies Handled<readonly []>
+    },
+    GoalHistory: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const goalId = input.goalId.trim()
+      if (goalId === "") return { refused: "Provide a goal identifier to view its check-in history." }
+      const directory = await runtimeGoalDirectoryFor(runtime)
+      const entries = await runPromise(Effect.orElseSucceed(effect {
+        provide GoalDirectory = directory {
+          return try listGoalHistory(ownerId, goalId)
+        }
+      }, () => undefined))
+      if (entries === undefined) return { refused: "Could not read check-in history from storage." }
+      const text = entries.length === 0
+        ? `No check-in history recorded for goal "${goalId}".`
+        : [`Check-in history for "${goalId}":`, ...entries.map(formatHistoryLine)].join("\n")
+      return { text, data: { ownerId, goalId, entries }, filed: [] } satisfies Handled<readonly []>
+    },
+    ImportGoal: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const row: GoalViewRow = {
+        ownerId,
+        goalId: input.goalId.trim(),
+        title: input.title.trim(),
+        goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
+        goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
+      }
+      const directory = await runtimeGoalDirectoryFor(runtime)
+      const imported = await runPromise(Effect.orElseSucceed(effect {
+        provide GoalDirectory = directory {
+          return try importLegacyGoal(ownerId, row)
+        }
+      }, () => undefined))
+      if (imported === undefined) return { refused: "Could not persist the imported goal record." }
+      if (!imported) return { refused: `Goal "${row.goalId || "(blank)"}" cannot be imported because it is invalid or already exists.` }
+      return {
+        text: `Imported goal "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}).`,
+        data: { ownerId, goal: row },
+        resourceId: row.goalId,
+        filed: [goalViewsActionInstance.debt("goals.import")] as const,
+      }
+    },
+  },
+})
+
+export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProviderInstance, {
+  description: "Owner-scoped active and archived goals overview.",
+  private: true,
+  dynamic: true,
+  get: async (runtime): Promise<ProviderResult> => {
+    const owner = ownerIdOf(runtime)
+    if (!owner) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    const ownerId = owner
+    const directory = await runtimeGoalDirectoryFor(runtime)
+    const activeGoals = await runPromise(Effect.orElseSucceed(effect {
+      provide GoalDirectory = directory {
+        return try listGoals(ownerId, "ActiveGoals")
+      }
+    }, () => [] as GoalViewRow[]))
+    const archivedGoals = await runPromise(Effect.orElseSucceed(effect {
+      provide GoalDirectory = directory {
+        return try listGoals(ownerId, "ArchivedGoals")
+      }
+    }, () => [] as GoalViewRow[]))
+    const lines = [
+      ...(activeGoals.length === 0 ? [] : ["# Active goals", ...activeGoals.map(formatGoalLine)]),
+      ...(archivedGoals.length === 0 ? [] : ["# Archived goals", ...archivedGoals.map(formatGoalLine)]),
+    ]
+    return {
+      text: lines.join("\n"),
+      values: { activeGoalCount: activeGoals.length, archivedGoalCount: archivedGoals.length },
+      data: { ownerId, activeGoals, archivedGoals, total: activeGoals.length + archivedGoals.length },
+    }
+  },
+})
+
+export function createGoalsPlugin(): GoalsPlugin {
+  let started: IAgentRuntime | undefined
+  const routes = goalRoutes(async () => {
+    if (started === undefined) return undefined
+    const ownerId = ownerIdOf(started)
+    if (ownerId === undefined) return undefined
+    const directory = await runtimeGoalDirectoryFor(started)
+    return { ownerId, directory }
+  })
+  return {
+    name: "@elizaos/plugin-goals",
+    description: "Owner-facing goals directory, check-in history views, goal record import, and HTTP routes.",
+    contexts: ["goals"],
+    actions: [goalViewsAction],
+    providers: [goalsOverviewProvider],
+    routes,
+    init: (_config, runtime) => {
+      started = runtime
+    },
+  }
+}
+
+export const goalsPlugin: GoalsPlugin = createGoalsPlugin()
+export default goalsPlugin
