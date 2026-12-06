@@ -452,6 +452,13 @@ pure def saveReviewed(s: MessageView, access: Access): Shown =
 
 pure def sometimesAReviewedAttachmentIsSaved(s: MessageView): bool =
   s.handling == Opening and s.attachment != 0 and s.keep.outcome == A::Confirmed
+
+pure val eval_witness_sometimesAReviewedAttachmentIsSaved = (
+  ("open", { account: 1, grant: { read: true, send: false, modify: false } }, 1, 1, false),
+  ("loaded", 1, { account: 1, grant: { read: true, send: false, modify: false } }, true, Fine, 1, 1, 0, 1),
+  ("reviewAttachment", 1, Opening),
+  ("saveReviewed", { account: 1, grant: { read: true, send: false, modify: false } }),
+  ("attachmentHandled", 2, true, true, 0, false))
 ```
 
 ### An attachment use ends as its own answer says, or unknown
