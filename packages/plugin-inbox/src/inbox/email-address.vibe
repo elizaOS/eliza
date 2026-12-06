@@ -96,17 +96,11 @@ export function extractLooseEmailAddress(value: string): string | null {
   return extractAddress(value, extractLooseToken)
 }
 
-function hasHeaderControl(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
-}
+import { hasAsciiControlChar } from "@elizaos/plugin-inbox-client"
 
 export function isSafeHeaderEmailAddress(value: string): boolean {
   const trimmed = value.trim()
-  if (trimmed.length === 0 || trimmed.length > 254 || hasHeaderControl(trimmed)) return false
+  if (trimmed.length === 0 || trimmed.length > 254 || hasAsciiControlChar(trimmed)) return false
   const extracted = extractAsciiToken(trimmed)
   return extracted !== null && extracted === trimmed.toLowerCase()
 }

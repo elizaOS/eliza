@@ -7,6 +7,7 @@ import {
   type FeedWindow, type ManagedCalendarBroker, type ManagedCacheStore, type ManagedFeed, type PurgeReceipt, type PurgeRefused,
 } from "../../src/feed/index.vibe";
 import type { CalendarEvent, CalendarFeed, CalendarSummary } from "../../src/model.vibe";
+import { closeOptionalScope } from "./_calendar-screen-harness.ts";
 
 const grantId = "grant-1";
 const foreignGrantId = "grant-foreign";
@@ -126,10 +127,8 @@ async function cleanup(): Promise<void> {
     await Effect.runPromise(Effect.ignore(Fiber.interrupt(activePurge.fiber)));
     activePurge = undefined;
   }
-  if (scope !== undefined) {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-    scope = undefined;
-  }
+  await closeOptionalScope(scope);
+  scope = undefined;
 }
 
 async function dispatch(event: Event): Promise<"accepted" | "refused"> {

@@ -124,7 +124,7 @@ async function invalidate(key: string): Promise<"accepted" | "refused"> {
   return called ? "accepted" : "refused";
 }
 
-async function restart(key: string): Promise<"accepted"> {
+async function drainFlights(): Promise<void> {
   epoch += 1;
   const old = [...flights.values()];
   flights.clear();
@@ -132,6 +132,10 @@ async function restart(key: string): Promise<"accepted"> {
     await Effect.runPromise(Deferred.succeed(held.decision, "unknown"));
     await Effect.runPromise(Effect.ignore(Fiber.interrupt(held.fiber)));
   }
+}
+
+async function restart(key: string): Promise<"accepted"> {
+  await drainFlights();
   ledger = await Effect.runPromise(calendarMutationLedger());
   await runWithStore(epoch, ledger.inspect(key));
   return "accepted";
@@ -147,13 +151,7 @@ async function reconcile(key: string, evidence: Parameters<CalendarMutationLedge
 
 export const driver: Driver<Observed> = {
   async reset() {
-    epoch += 1;
-    const old = [...flights.values()];
-    flights.clear();
-    for (const held of old) {
-      await Effect.runPromise(Deferred.succeed(held.decision, "unknown"));
-      await Effect.runPromise(Effect.ignore(Fiber.interrupt(held.fiber)));
-    }
+    await drainFlights();
     rows.clear();
     ledger = await Effect.runPromise(calendarMutationLedger());
   },

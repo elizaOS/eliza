@@ -3,7 +3,15 @@
 const PADDING_RUN = /[\u00a0\u061c\u115f\u1160\u180e\u2000-\u200c\u200e\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\s]+/gu
 const COMBINING_PADDING = /(?:\u034f|\u17b4|\u17b5|\u200d)+/gu
 
-function replaceControlChars(value: string): string {
+export function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+export function replaceAsciiControlChars(value: string): string {
   let out = ""
   let inRun = false
   for (let i = 0; i < value.length; i += 1) {
@@ -52,7 +60,7 @@ export function decodeMailPreview(
   const decoded = text.includes("&")
     ? text.replace(/&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi, decodeReference)
     : text
-  return replaceControlChars(decoded.replace(COMBINING_PADDING, " ")).replace(PADDING_RUN, " ").trim()
+  return replaceAsciiControlChars(decoded.replace(COMBINING_PADDING, " ")).replace(PADDING_RUN, " ").trim()
 }
 
 export function stripHtmlToPlainText(input: string): string {
@@ -67,7 +75,7 @@ export function stripHtmlToPlainText(input: string): string {
 
 export function sanitizeHeaderValue(value: string): string | null {
   if (value.includes("\r") || value.includes("\n") || value.includes("\0")) return null
-  return replaceControlChars(value).replace(/\s+/g, " ").trim()
+  return replaceAsciiControlChars(value).replace(/\s+/g, " ").trim()
 }
 
 export function compactMailSnippet(text: string, maxChars = 180): string {

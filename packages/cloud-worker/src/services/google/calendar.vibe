@@ -7,7 +7,7 @@ import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
 import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
-import { requestDigest } from "../../shared/dispatch-once.vibe"
+import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
@@ -15,9 +15,10 @@ import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
 import { knownScopes, useGrant } from "./grant-access.vibe"
 import { parseCalendarWindowBound } from "./calendar-time.vibe"
+import { googleRefused } from "./mail-read.vibe"
 
 type WriteKind = "create" | "change" | "delete"
-type WritePhase = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
+type WritePhase = ReceiptWirePhase
 type Outcome = "not_accepted" | "unknown"
 
 interface Owner {
@@ -200,19 +201,7 @@ function rowKey(kind: WriteKind, owner: Owner, id: string): string {
 }
 
 function phaseOf(receipt: Receipt): WritePhase {
-  const status = receiptStatus(receipt)
-  switch (status) {
-    case "StatusAbsent":
-    case "StatusPrepared": return "prepared"
-    case "StatusDispatched": return "dispatched"
-    case "StatusUnknown": return "outcome-unknown"
-    case "StatusSucceeded": return "succeeded"
-    case "StatusRejected": return "rejected"
-    default: {
-      const _exhaustive: never = status
-      return _exhaustive
-    }
-  }
+  return receiptWirePhase(receiptStatus(receipt))
 }
 
 function at(receipt: Receipt, now: number): Event | undefined {
@@ -282,14 +271,8 @@ function matches(wanted: EventBody, seen: GoogleEvent): boolean {
     && (wanted.reminders === undefined || seen.reminders?.useDefault === wanted.reminders.useDefault)
 }
 
-function readRefusal(failure: { readonly _tag: string }): Refused {
-  switch (failure._tag) {
-    case "NotFound": return refused("NotFound")
-    case "InvalidGrant": return refused("GoogleReauthRequired")
-    case "ContentTooLarge": return refused("ContentTooLarge")
-    case "InvalidResponse": return refused("ProviderInvalidResponse")
-    default: return refused("ProviderUnavailable")
-  }
+function readRefusal(failure: GoogleFailure): Refused {
+  return googleRefused(failure)
 }
 
 function google(grant: Grant, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, options: { readonly body?: unknown; readonly ifMatch?: string } = {}) {

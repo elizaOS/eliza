@@ -253,14 +253,18 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, b
 
 error Missing { what: string }
 
-it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
-  const storage: Storage = {
-    files: new Map([
-      ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
-      ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
-    ]),
+function makeStorage(entries: readonly (readonly [string, Storage["files"] extends Map<string, infer V> ? V : never])[]): Storage {
+  return {
+    files: new Map(entries),
     refusedListings: new Set(), trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
   }
+}
+
+it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
+  const storage = makeStorage([
+    ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
+    ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
+  ])
   const screen = { page: true, files: true }
   const paths = () => [...storage.files.keys()].sort()
   const writing = try Deferred.make<void>()
@@ -539,13 +543,10 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
 })
 
 it.effect('Change my files, arrange, filter, choose destination, share, and restart (spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Change my files"; spec/files/screen/index.md, "Story: Come back after a restart"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/change.md, "Story: Share what I selected"; spec/files/screen/change.md, "Story: Come back to my changes after a restart"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned")', effect () => {
-  const storage: Storage = {
-    files: new Map([
-      ["Download", folder()], ["Download/report.pdf", file("application/pdf", 40)], ["Download/photo.jpg", file("image/jpeg", 20)],
-      ["Archive", folder()], ["Archive/report.pdf", file("application/pdf", 10)],
-    ]),
-    refusedListings: new Set(), trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
-  }
+  const storage = makeStorage([
+    ["Download", folder()], ["Download/report.pdf", file("application/pdf", 40)], ["Download/photo.jpg", file("image/jpeg", 20)],
+    ["Archive", folder()], ["Archive/report.pdf", file("application/pdf", 10)],
+  ])
   const screen = { page: true, files: true }
   provide onDevice(storage, screen, KeyValueStore.layerMemory), FilesChange.machine(), FilesDestination.machine(), FilesSearch.machine() {
     const files = try FilesBrowsing.Machine

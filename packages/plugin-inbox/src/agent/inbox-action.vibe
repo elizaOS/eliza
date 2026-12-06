@@ -419,6 +419,17 @@ export effect function executeInboxQueueOperation(args: {
 
 type InboxActionOutcome = Handled<readonly []> | Refused
 
+async function denyUnlessOwner(
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+): Promise<Refused | undefined> {
+  if (await hasInboxAccess(runtime, message)) return undefined
+  const text = "The inbox is restricted to the owner."
+  await callback?.({ text })
+  return { refused: text, data: { error: "PERMISSION_DENIED" } }
+}
+
 async function handleQueueSubaction(
   subaction: Extract<InboxSubaction, "triage" | "reply" | "snooze" | "archive" | "approve">,
   params: InboxActionParameters,
@@ -426,11 +437,8 @@ async function handleQueueSubaction(
   message: Memory,
   callback: HandlerCallback | undefined,
 ): Promise<InboxActionOutcome> {
-  if (!(await hasInboxAccess(runtime, message))) {
-    const text = "The inbox is restricted to the owner."
-    await callback?.({ text })
-    return { refused: text, data: { error: "PERMISSION_DENIED" } }
-  }
+  const denied = await denyUnlessOwner(runtime, message, callback)
+  if (denied !== undefined) return denied
   const result = await runPromise(Effect.result(executeInboxQueueOperation({
     runtime,
     subaction,
@@ -454,11 +462,8 @@ async function handleReadFanout(
   message: Memory,
   callback: HandlerCallback | undefined,
 ): Promise<InboxActionOutcome> {
-  if (!(await hasInboxAccess(runtime, message))) {
-    const text = "The inbox is restricted to the owner."
-    await callback?.({ text })
-    return { refused: text, data: { error: "PERMISSION_DENIED" } }
-  }
+  const denied = await denyUnlessOwner(runtime, message, callback)
+  if (denied !== undefined) return denied
   const platforms = resolveInboxPlatforms(params.platforms)
   if (platforms.length === 0) {
     return { refused: "No supported platforms were specified.", data: { subaction, error: "NO_PLATFORMS" } }

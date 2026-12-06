@@ -1,5 +1,5 @@
 // spec/files/reviewPin.md, "Story: Change only the file I reviewed"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/reviewPin.md, "One dispatch changes the reviewed object or nothing"
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Layer, type Fiber } from "effect";
 import type { Driver, Options } from "../../gen/files__reviewPin.conformance.ts";
 import type { Event, FilesReview } from "../../gen/files__reviewPin.ts";
 import { FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FilesOperationRefused, type FilesAgentRunner } from "../../src/contract.vibe";
@@ -7,6 +7,7 @@ import { LibraryRefused, LibraryStore, LIBRARY_ROOT, type LibraryPlan, type Libr
 import { importLibraryFile, libraryVolume } from "../../src/storage/library-volume.vibe";
 import { filesReviews, type FilesReviewItem } from "../../src/storage/review.vibe";
 import { FilesVolume } from "../../src/storage/volume.vibe";
+import { createEntityPool, defaultKeys, interruptFiber, run } from "./_files-harness.ts";
 
 type Reviews = Effect.Success<ReturnType<typeof filesReviews>>;
 type Volume = FilesVolume["Service"];
@@ -38,8 +39,6 @@ interface Entity {
 const itemPath = "Download/item.txt";
 const encoder = new TextEncoder();
 const capabilities = [FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY];
-const entities = new Map<string, Entity>();
-const run = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(work);
 
 function cloneRow(row: LibraryRow): LibraryRow {
   return row.bytes === undefined ? { ...row } : { ...row, bytes: row.bytes.slice() };
@@ -110,22 +109,15 @@ async function createEntity(): Promise<Entity> {
   return entity;
 }
 
-async function entityOf(key: string): Promise<Entity> {
-  const existing = entities.get(key);
-  if (existing !== undefined) return existing;
-  const made = await createEntity();
-  entities.set(key, made);
-  return made;
-}
-
 async function drain(entity: Entity): Promise<void> {
   for (const item of entity.pending.values()) {
     item.release();
-    await run(Fiber.interrupt(item.fiber));
-    await item.done;
+    await interruptFiber(item.fiber, item.done);
   }
   entity.pending.clear();
 }
+
+const pool = createEntityPool(createEntity, drain);
 
 async function sendStartReview(entity: Entity): Promise<"accepted" | "refused"> {
   if (entity.dispatched) {
@@ -202,7 +194,7 @@ async function sendDispatchChange(entity: Entity): Promise<"accepted" | "refused
 }
 
 async function send(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const entity = await entityOf(key);
+  const entity = await pool.get(key);
   switch (event.type) {
     case "startReview": return sendStartReview(entity);
     case "identityReturns": return sendIdentityReturns(entity, event.review);
@@ -215,14 +207,10 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   }
 }
 
-export const driver: Driver<FilesReview> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-  dispatch: (key, event) => send(key, event),
-  async observe(key) {
-    const entity = await entityOf(key);
+export const driver: Driver<FilesReview> & { [Symbol.asyncDispose](): Promise<void> } = pool.asDriver(
+  send,
+  async (key) => {
+    const entity = await pool.get(key);
     return {
       latest: entity.latest,
       pin: entity.pin,
@@ -234,12 +222,6 @@ export const driver: Driver<FilesReview> & { [Symbol.asyncDispose](): Promise<vo
       appliedFile: entity.appliedFile,
     };
   },
-  async [Symbol.asyncDispose]() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-};
+);
 
-export const options: Options<FilesReview> = {
-  keys: ["a", "b"],
-};
+export const options: Options<FilesReview> = { keys: [...defaultKeys] };

@@ -1,8 +1,9 @@
 // spec/files/scan/links.md, "Story: Review links in my scanned text and open the one I choose"; spec/files/scan/links.md, "An explicit click rechecks ownership and a late result cannot update edited text"
-import { Effect, Fiber } from "effect";
+import { Effect, type Fiber } from "effect";
 import type { Driver, Options } from "../../gen/files__scan__links.conformance.ts";
 import type { Event, ScanLinkReview } from "../../gen/files__scan__links.ts";
 import { scanLinkReview, type ScanLinkView } from "../../src/documents/scan-links.vibe";
+import { createEntityPool, defaultKeys, drainEntityFiber, forkTracked, run, waitGateOrDone } from "./_files-harness.ts";
 
 type Review = Effect.Success<ReturnType<typeof scanLinkReview>>;
 
@@ -16,9 +17,6 @@ interface Entity {
   fiber: Fiber.Fiber<ScanLinkView> | undefined;
   done: Promise<ScanLinkView | undefined>;
 }
-
-const entities = new Map<string, Entity>();
-const run = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(work);
 
 async function createEntity(): Promise<Entity> {
   const holder: { entity?: Entity } = {};
@@ -49,27 +47,17 @@ async function createEntity(): Promise<Entity> {
   return entity;
 }
 
-async function entityOf(key: string): Promise<Entity> {
-  const existing = entities.get(key);
-  if (existing !== undefined) return existing;
-  const made = await createEntity();
-  entities.set(key, made);
-  return made;
-}
-
 async function drain(entity: Entity): Promise<void> {
   const release = entity.release;
   entity.release = undefined;
   release?.(false);
-  if (entity.fiber !== undefined) {
-    await run(Fiber.interrupt(entity.fiber));
-    entity.fiber = undefined;
-  }
-  await entity.done;
+  await drainEntityFiber(entity);
 }
 
+const pool = createEntityPool(createEntity, drain);
+
 async function send(key: string, event: Event): Promise<"accepted" | "refused"> {
-  const entity = await entityOf(key);
+  const entity = await pool.get(key);
   switch (event.type) {
     case "refreshLinks": {
       await run(entity.review.update("https://example.com"));
@@ -84,19 +72,10 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
         return "refused";
       }
       entity.active = event.active;
-      let resolvePaused!: () => void;
-      const paused = new Promise<void>((resolve) => { resolvePaused = resolve; });
-      entity.onPause = resolvePaused;
-      let resolveDone!: (view: ScanLinkView | undefined) => void;
-      entity.done = new Promise<ScanLinkView | undefined>((resolve) => { resolveDone = resolve; });
-      entity.fiber = Effect.runFork(
-        entity.review.open(target).pipe(
-          Effect.tap((view) => Effect.sync(() => { resolveDone(view); })),
-          Effect.onInterrupt(() => Effect.sync(() => { resolveDone(undefined); })),
-        ),
-      );
-      const outcome = await Promise.race([paused.then(() => "paused" as const), entity.done.then(() => "done" as const)]);
-      entity.onPause = undefined;
+      const tracked = forkTracked(entity.review.open(target));
+      entity.done = tracked.done;
+      entity.fiber = tracked.fiber;
+      const outcome = await waitGateOrDone(() => entity.release !== undefined, (fn) => { entity.onPause = fn; }, entity.done);
       if (outcome !== "paused") return "refused";
       entity.flight = entity.generation;
       return "accepted";
@@ -118,23 +97,13 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   }
 }
 
-export const driver: Driver<ScanLinkReview> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-  dispatch: (key, event) => send(key, event),
-  async observe(key) {
-    const entity = await entityOf(key);
+export const driver: Driver<ScanLinkReview> & { [Symbol.asyncDispose](): Promise<void> } = pool.asDriver(
+  send,
+  async (key) => {
+    const entity = await pool.get(key);
     const view = await run(entity.review.view());
     return { generation: entity.generation, flight: view.busy ? entity.flight : 0, status: view.status };
   },
-  async [Symbol.asyncDispose]() {
-    for (const entity of entities.values()) await drain(entity);
-    entities.clear();
-  },
-};
+);
 
-export const options: Options<ScanLinkReview> = {
-  keys: ["a", "b"],
-};
+export const options: Options<ScanLinkReview> = { keys: [...defaultKeys] };

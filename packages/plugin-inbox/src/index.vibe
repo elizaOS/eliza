@@ -173,7 +173,7 @@ export {
 
 export const inboxPluginName = "@elizaos/plugin-inbox"
 
-let currentRuntime: IAgentRuntime | undefined
+const pluginRuntimes = new WeakMap<AgentPlugin, IAgentRuntime>()
 
 const allInboxActions = [inboxReadAction, inboxComposeAction, ...buildPromotedInboxActions()]
 
@@ -185,18 +185,18 @@ export const inboxPlugin: AgentPlugin = {
   description: "Unified cross-channel inbox triage, fresh bounded Gmail reads, phone composer handoff, email curation, SSRF-guarded unsubscribe, and owner-gated inbox providers",
   actions: allInboxActions,
   providers: [inboxPolicyProvider, inboxAccessProvider, inboxTriageProvider, crossChannelContextProvider],
-  routes: inboxRoutes(() => currentRuntime),
+  routes: inboxRoutes(() => pluginRuntimes.get(inboxPlugin)),
   services: [InboxService],
   settings: managedReadSettings.Setting,
   init: async (_config, runtime) => {
-    currentRuntime = runtime
+    pluginRuntimes.set(inboxPlugin, runtime)
     runtime.contexts.tryRegister(inboxContext)
   },
   dispose: async (runtime) => {
     clearInboxRepository(String(runtime.agentId))
     clearInboxChannelBindings(runtime)
     clearPriorityScoreCacheForRuntime(runtime)
-    if (currentRuntime === runtime) currentRuntime = undefined
+    if (pluginRuntimes.get(inboxPlugin) === runtime) pluginRuntimes.delete(inboxPlugin)
   },
 }
 

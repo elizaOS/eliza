@@ -7,7 +7,7 @@ import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refused, type Refused } from "../../http/refusal.vibe"
 import { json, jsonBody, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
-import { requestDigest } from "../../shared/dispatch-once.vibe"
+import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
@@ -20,7 +20,7 @@ import { composeMessage } from "./mail-compose.vibe"
 export type LabelKind = "archive" | "unarchive" | "trash" | "untrash" | "mark-read" | "mark-unread" | "star" | "unstar"
 export type ComposeKind = "send" | "draft-create" | "draft-replace"
 export type OperationKind = ComposeKind | "draft-delete" | LabelKind
-type WireState = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
+type WireState = ReceiptWirePhase
 
 interface Owner {
   readonly organizationId: string
@@ -169,19 +169,7 @@ function at(receipt: Receipt, now: number): Receipt {
 const toNow = (now: number) => (receipt: Receipt): Event | undefined => now > receipt.session.now ? { type: "elapse", elapsed: now - receipt.session.now } : undefined
 
 function wireState(receipt: Receipt): WireState {
-  const status = receiptStatus(receipt)
-  switch (status) {
-    case "StatusAbsent":
-    case "StatusPrepared": return "prepared"
-    case "StatusDispatched": return "dispatched"
-    case "StatusUnknown": return "outcome-unknown"
-    case "StatusSucceeded": return "succeeded"
-    case "StatusRejected": return "rejected"
-    default: {
-      const _exhaustive: never = status
-      return _exhaustive
-    }
-  }
+  return receiptWirePhase(receiptStatus(receipt))
 }
 
 function rejectionCode(receipt: Receipt): string | null {
