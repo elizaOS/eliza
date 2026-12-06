@@ -178,15 +178,17 @@ function weekdayDate(text: string, today: LocalDate): ParsedLocalDate {
 const meridiemToken = String.raw`[ap]\.?m\.?`
 const meridiem = `(${meridiemToken})`
 const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
+const mixedSeparatorDate = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/
 const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
 function explicitLocalDate(value: string, timeZone: string, now: Date, use: DateReading): ParsedLocalDate {
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
   if (today === undefined) return undefined
-  const iso = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(text)
+  const iso = /\b(\d{4})([-/])(\d{1,2})\2(\d{1,2})\b/.exec(text)
+  if (iso === null && mixedSeparatorDate.test(text)) return undefined
   if (iso !== null) {
-    const date = { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) }
+    const date = { year: Number(iso[1]), month: Number(iso[3]), day: Number(iso[4]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   const named = monthNamePattern.exec(text)
