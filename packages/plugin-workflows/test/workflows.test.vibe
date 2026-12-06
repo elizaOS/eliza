@@ -666,6 +666,34 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   }))
 })
 
+it.live(`A stale workflow confirmation never blocks another operation (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name")`, effect () => {
+  const rig = try harness()
+  const _backup = (try saved(rig, manual("Backup", greeting.steps))).receipt
+  const cache = new Map<string, unknown>()
+  const runtime = {
+    ...chatRuntime(),
+    getCache: (key: string) => Promise.resolve(cache.get(key)),
+    setCache: (key: string, value: unknown) => Promise.resolve(cache.set(key, value) !== undefined),
+    compareAndSetCache: (key: string, expected: unknown, next: unknown): Promise<boolean> => {
+      if (cache.get(key) !== expected) return Promise.resolve(false)
+      if (next === null) cache.delete(key)
+      else cache.set(key, next)
+      return Promise.resolve(true)
+    },
+  } as unknown as IAgentRuntime
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const nowMs = try rig.service.now
+  const key = "workflow-confirm:room-1:owner-1"
+  const said = (text: string, parameters: JsonObject) =>
+    promise(() => workflowAction.handler(runtime, { content: { text } as Content, roomId: "room-1", entityId: "owner-1" } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const code = (result: ActionResult) => result.success ? "applied" : (result.data as { readonly code?: string } | undefined)?.code
+  cache.set(key, { fingerprint: "stale", at: nowMs - 11 * 60_000 })
+  const stale = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
+  cache.set(key, { fingerprint: "fresh", at: nowMs })
+  const fresh = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
+  try check(() => assert.deepStrictEqual([code(stale), code(fresh)], ["applied", "WORKFLOW_CONFIRM_TARGET"]))
+})
+
 it.live(`Change only the workflow the planner's name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
   const rig = try harness()
   const named = (try saved(rig, manual("Lunch and Learn", greeting.steps))).receipt.workflowId
