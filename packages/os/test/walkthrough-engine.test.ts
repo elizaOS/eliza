@@ -1,5 +1,6 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/surface/commands.md, "Reading needs the shown, loaded page, and a paused page is never driven or observed"
 import { readFileSync } from "node:fs";
+import { Effect } from "effect";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -69,19 +70,20 @@ afterAll(async () => {
   await browser?.close();
 });
 
-const runPageCmd = async (
+const asText = (value: unknown, fallback = ""): string =>
+  typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : fallback;
+const urlToString = (input: string | URL | Request): string =>
+  typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+const parseJsonRecord = (body: unknown): Record<string, unknown> =>
+  JSON.parse(typeof body === "string" ? body : "{}") as Record<string, unknown>;
+const sleepMs = (ms: number): Promise<void> => Effect.runPromise(Effect.sleep(ms));
+
+const runPageCmd = (
   cmd: Record<string, unknown>,
   snapshotId: string | null = null,
 ): Promise<Record<string, unknown>> =>
-  page.evaluate(
-    ([src, command, sid]) => {
-      const fn = new Function(`return (${src});`)();
-      return fn(command, sid, command?.validateOnly === true) as Record<
-        string,
-        unknown
-      >;
-    },
-    [pageCommandSource, cmd, snapshotId] as const,
+  page.evaluate<Record<string, unknown>>(
+    `(${pageCommandSource})(${JSON.stringify(cmd)}, ${JSON.stringify(snapshotId)}, ${JSON.stringify(cmd?.validateOnly === true)})`,
   );
 
 const makePolicy = (
@@ -455,7 +457,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       "snap-dash-1",
     );
     expect(snap.complete).toBe(true);
-    // Logged-in dashboard with "Sign out" must NOT false-trigger login-wall on security tips/footer!
     expect(snap.blockers).toEqual([]);
 
     const elements = snap.elements as Record<string, unknown>[];
@@ -469,7 +470,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(byLabel("Pay $482.15").consequence).toBe("commit");
     expect(byLabel("Cancel service").consequence).toBe("commit");
 
-    // Routine "Pay card" click on page showing "$482.15" MUST succeed without commitGrant and without SPA effectViolation!
     const payCard = byLabel("Pay card");
     const payCardRes = await runPageCmd({
       subaction: "click",
@@ -489,7 +489,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     );
     expect(afterPayCard.effectViolation).toBeUndefined();
 
-    // True irreversible commits MUST remain strictly POLICY_BLOCKED without commitGrant!
     for (const label of ["Submit payment", "Pay $482.15", "Cancel service"]) {
       const fresh = await runPageCmd({ subaction: "snapshot" }, `snap-${label}`);
       const el = (fresh.elements as Record<string, unknown>[]).find(
@@ -506,7 +505,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       );
     }
 
-    // maxConsequence="navigate" blocks "stage" ("Add to Cart") while permitting "navigate"
     const stageSnap = await runPageCmd({ subaction: "snapshot" }, "snap-stage");
     const addCart = (stageSnap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Add to Cart",
@@ -523,7 +521,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       "POLICY_BLOCKED",
     );
 
-    // follow blocks untrusted origin, allows same-site subdomain when enabled
     const followSnap = await runPageCmd({ subaction: "snapshot" }, "snap-follow");
     const evil = (followSnap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "External offer",
@@ -569,7 +566,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     });
     expect(blankValidated.validated).toBe(true);
 
-    // Permitted non-commit GET submitter ("Continue") navigates cleanly to /review without effectViolation
     const continueBtn = (followSnap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Continue",
     )!;
@@ -598,7 +594,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(sr.complete).toBe(true);
     expect(sr.pageHeading).toBe("Payment & Schedule Form");
 
-    // Pierces same-origin iframe table inside structuredRegions even though benign form inputs exist
     const tables = sr.tables as Record<string, unknown>[];
     expect(
       tables.some((t) =>
@@ -606,7 +601,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       ),
     ).toBe(true);
 
-    // Detects pre-checked opt-in, recurring default, and paid default addon dark patterns
     const trapKinds = (sr.darkPatterns as { kind: string }[]).map((d) => d.kind);
     expect(trapKinds).toEqual(
       expect.arrayContaining([
@@ -616,7 +610,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       ]),
     );
 
-    // Surfaces BOTH hidden-behind-label AND visible <input type="file">
     const fileInputs = sr.fileInputs as Record<string, unknown>[];
     expect(fileInputs).toHaveLength(2);
     expect(
@@ -627,7 +620,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       label: "Attach lab report",
     });
 
-    // Sibling <td> label, following-sibling checkbox label, and readOnly surfacing
     const payee = elements.find((e) => e.fieldName === "payee.name")!;
     expect(payee.inferredLabel).toBe("Payee Name");
     const readonlyDemo = elements.find((e) => e.placeholder === "Username")!;
@@ -635,7 +627,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     const tos = elements.find((e) => e.targetSelector === "#tos")!;
     expect(String(tos.inferredLabel)).toContain("terms of service");
 
-    // 1. Select ARIA combobox inside open Shadow DOM (opens closed popup and picks option!)
     const combo = elements.find((e) => e.label === "Pay from account")!;
     expect(combo.inShadowRoot).toBe(true);
     expect(Array.isArray(combo.options)).toBe(true);
@@ -651,7 +642,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       "external-6789",
     );
 
-    // 2. Select ARIA radiogroup inside open Shadow DOM
     snap = await runPageCmd({ subaction: "snapshot" }, "snap-w2");
     const radioGroup = (snap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Payment amount",
@@ -666,7 +656,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(rgRes.dispatched).toBe(true);
     expect(await p.locator("#selected-amount").textContent()).toBe("minimum");
 
-    // 3. Select date on open Shadow DOM <input type="date">
     snap = await runPageCmd({ subaction: "snapshot" }, "snap-w3");
     const shadowDate = (snap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Payment date",
@@ -681,7 +670,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(sdRes.dispatched).toBe(true);
     expect(await p.locator("custom-date #pdate").inputValue()).toBe("2026-12-15");
 
-    // 4. Select date on custom JS Bootstrap-style datepicker (clicks calendar cell, survives blur!)
     snap = await runPageCmd({ subaction: "snapshot" }, "snap-w4");
     const visitDate = (snap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Visit date",
@@ -696,7 +684,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(vdRes.dispatched).toBe(true);
     expect(await p.locator("#visit-date").inputValue()).toBe("15/12/2026");
 
-    // 5. Fill contenteditable editor + verify focus/beforeinput/input/change/blur & inputReadback
     snap = await runPageCmd({ subaction: "snapshot" }, "snap-w5");
     const composer = (snap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Care message",
@@ -718,7 +705,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     );
     expect(readbackSnap.inputReadback).toMatchObject({ matches: true });
 
-    // Fill ordinary input and verify focus/input/change/blur sequence
     const payeeEl = (readbackSnap.elements as Record<string, unknown>[]).find(
       (e) => e.fieldName === "payee.name",
     )!;
@@ -745,7 +731,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       ]),
     );
 
-    // 6. Attempt fill on <input type="file"> returns clean file-upload-requires-host-picker reason
     snap = await runPageCmd({ subaction: "snapshot" }, "snap-w7");
     const visibleFile = (snap.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Attach lab report",
@@ -768,13 +753,12 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     const p = await ensureBrowser();
     await p.goto(`${portal}/read-page-test`);
 
-    const result = await p.evaluate(
-      (src) => {
-        const fn = new Function(`return (${src});`)();
-        return fn() as { url: string; title: string; text: string; truncated: boolean };
-      },
-      readPageSource,
-    );
+    const result = await p.evaluate<{
+      url: string;
+      title: string;
+      text: string;
+      truncated: boolean;
+    }>(`(${readPageSource})()`);
     expect(result.title).toBe("Shadow & Frame Read");
     expect(result.text).toContain("Main Headline");
     expect(result.text).toContain("Shadow inner details");
@@ -839,7 +823,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(
       classifyElementConsequence({ tag: "input", type: "text", sensitive: "one-time-code" }),
     ).toMatchObject({ consequenceClass: "person_only", handoffKind: "NeedsMFA" });
-    // DOM-computed commit consequence is never downgraded, while inert radios remain stageable on payment pages
     expect(
       classifyElementConsequence({
         tag: "button",
@@ -898,7 +881,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const transport = createPlaywrightWalkthroughTransport(p, { settleMs: 50 });
     let planCalls = 0;
     const planner = {
-      async plan(input: Record<string, unknown>) {
+      plan(input: Record<string, unknown>) { return Promise.resolve().then(() => {
         planCalls++;
         const obs = input.observation as {
           controls: { ref: string; label: string; consequence: string }[];
@@ -941,7 +924,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           };
         }
         return { action: { kind: "block" as const, reason: "Unexpected state" } };
-      },
+      }); },
     };
 
     const handoffsSeen: string[] = [];
@@ -955,7 +938,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       transport,
       planner,
       ports: {
-        async onHandoff(handoff) {
+        onHandoff(handoff) { return Promise.resolve().then(() => {
           handoffsSeen.push(handoff.kind);
           if (handoff.kind === "NeedsCommitApproval") {
             return {
@@ -963,13 +946,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               approved: true,
               commitGrant: {
                 grantId: "grant-confirm-pay-1",
-                selector: String(handoff.details?.targetSelector ?? "#confirm-pay"),
+                selector: asText(handoff.details?.targetSelector, "#confirm-pay"),
                 expiresAt: Date.now() + 30_000,
               },
             };
           }
           return { kind: "rejected", reason: "unexpected handoff" };
-        },
+        }); },
       },
     });
 
@@ -980,20 +963,19 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(handoffsSeen).toEqual(["NeedsCommitApproval"]);
 
     const jsonl = engine.getTelemetryJsonl();
-    const lines = jsonl.split("\n").map((line) => JSON.parse(line));
+    const lines = jsonl.split("\n").map((line) => parseJsonRecord(line));
     expect(lines.length).toBeGreaterThanOrEqual(4);
     expect(lines.some((e) => e.gateVerdict === "auto_dismissed")).toBe(true);
     expect(lines.some((e) => e.handoffKind === "NeedsCommitApproval")).toBe(true);
-    expect(lines.every((e) => !String(e.urlOriginPath).includes("?"))).toBe(true);
+    expect(lines.every((e) => !asText(e.urlOriginPath).includes("?"))).toBe(true);
   });
 
   it("handles NeedsCaptcha, NeedsPrivateSignIn pause/resume, loop fence, sponsored-ad blocking, and OpenAI-compatible planner wiring", async () => {
-    // 1. Captcha immediately pauses with NeedsCaptcha without calling planner
     let plannerCalled = false;
     const captchaEngine = createWalkthroughEngine({
       goal: { instruction: "Check balance" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://example.test/check?token=secret",
           title: "Security Check",
           domRevision: 1,
@@ -1001,13 +983,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [{ kind: "captcha", covers: "viewport", text: "Verify you are human" }],
           elements: [],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => {
+        plan: () => Promise.resolve().then(() => {
           plannerCalled = true;
           return { action: { kind: "block", reason: "never" } };
-        },
+        }),
       },
     });
     const captchaStep = await captchaEngine.step();
@@ -1015,7 +997,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(captchaStep.handoff?.kind).toBe("NeedsCaptcha");
     expect(plannerCalled).toBe(false);
 
-    // 2. Sponsored listing click is deterministically blocked, and loop fence halts repeated stagnant clicks
     let stepNum = 0;
     const loopEngine = createWalkthroughEngine({
       goal: {
@@ -1024,7 +1005,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         maxStagnantSteps: 3,
       },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://shop.test/search?q=batteries",
           title: "Search",
           domRevision: 1,
@@ -1039,15 +1020,15 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             darkPatterns: [{ kind: "sponsored-listing", ref: "0", label: "Sponsored AA Batteries", text: "Sponsored" }],
           },
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => {
+        plan: () => Promise.resolve().then(() => {
           stepNum++;
           if (stepNum === 1)
             return { action: { kind: "click", ref: "e0", reason: "Click top hit" } };
           return { action: { kind: "click", ref: "e1", reason: "Click organic hit" } };
-        },
+        }),
       },
     });
     const r1 = await loopEngine.step();
@@ -1060,7 +1041,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(r4.status).toBe("blocked");
     expect(r4.reason).toMatch(/Loop fence|stalled/i);
 
-    // 3. OpenAI-compatible planner sends clean non-hardcoded request with max_tokens>=2048 and parses JSON
     let capturedBody: Record<string, unknown> = {};
     let capturedAuth = "";
     const oaiPlanner = createOpenAICompatiblePlanner({
@@ -1068,10 +1048,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       apiKey: "csk-test-never-logged",
       model: "any-model-id",
       disableReasoning: true,
-      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
-        capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      fetch: (_url: string | URL | Request, init?: RequestInit) => {
+        capturedBody = parseJsonRecord(init?.body);
         capturedAuth = String((init?.headers as Record<string, string>)?.authorization ?? "");
-        return new Response(
+        return Promise.resolve(new Response(
           JSON.stringify({
             choices: [
               { message: { content: JSON.stringify({ kind: "click", ref: "e0", reason: "Next step" }) } },
@@ -1079,8 +1059,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { prompt_tokens: 50, completion_tokens: 15, total_tokens: 65 },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }) as typeof globalThis.fetch,
+        ));
+      },
     });
     const sanitized = sanitizeObservationForPlanner({
       url: "https://portal.test/home",
@@ -1093,7 +1073,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         { id: "1", tag: "input", type: "text", label: "Demo", readOnly: true, targetSelector: "#ro" },
       ],
     });
-    // Decorative readOnly text inputs are omitted from editable controls!
     expect((sanitized.observation.controls as unknown[]).length).toBe(1);
     const planned = await oaiPlanner.plan({
       goal: { instruction: "Continue", constraints: [] },
@@ -1111,7 +1090,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(planned.action).toEqual({ kind: "click", ref: "e0", reason: "Next step" });
     expect(planned.tokenUsage).toEqual({ promptTokens: 50, completionTokens: 15, totalTokens: 65 });
 
-    // Huge 120KB SPA tab pruning keeps in-viewport controls ahead of offscreen overflow and bounds payload size
     const hugeElements = [
       ...Array.from({ length: 120 }, (_, i) => ({
         id: String(i),
@@ -1148,7 +1126,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ),
     ).toBe(true);
 
-    // Format telemetry JSONL strips secrets cleanly
     const jsonl = formatTelemetryJsonl([
       {
         timestamp: "2026-11-28T00:00:00Z",
@@ -1186,7 +1163,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   it("handles POST wizard submits, SPA fetch+navigation commits, custom datepicker fill, handoff repeat fencing, multi-tab memory/quotes, prefilled fills, scroll fallback, 429 retries, and snapshot context-destroyed retries", async () => {
     const p = await ensureBrowser();
 
-    // 1. Custom JS datepicker fill() commits value across blur & closes popup
     await p.goto(`${portal}/widgets`);
     const wSnap = await runPageCmd({ subaction: "snapshot" }, "snap-dp-fill");
     const visitDateEl = (wSnap.elements as Record<string, unknown>[]).find(
@@ -1203,7 +1179,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(await p.locator("#visit-date").inputValue()).toBe("15/12/2026");
     expect(await p.locator(".datepicker-days").isVisible()).toBe(false);
 
-    // 2. Permitted POST wizard submit, SPA fetch on non-commit & commit-granted buttons, and commit-granted location.href navigation
     fixtures[`${portal}/post-wizard`] = `<!doctype html><body><main>
       <h1>Wizard Step 1</h1>
       <form method="post" action="/post-step2"><input name="a" value="1"><button type="submit" id="post-cont">Proceed to Payment</button></form>
@@ -1234,7 +1209,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     fixtures[`${portal}/api/state`] = `{"status":"paid"}`;
 
     await p.goto(`${portal}/post-wizard`);
-    // 2a. Non-commit SPA fetch click produces zero effectViolation
     let snap = await runPageCmd({ subaction: "snapshot" }, "pw-s1");
     const spaTab = (snap.elements as Record<string, unknown>[]).find((e) => e.label === "Load Benefits")!;
     expect(
@@ -1255,7 +1229,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(afterSpaTab.effectViolation).toBeUndefined();
     expect(await p.locator("#spa-out").textContent()).toBe("Loaded benefits");
 
-    // 2b. Commit-granted SPA click calling POST /api/pay + GET /api/state + location.hash produces zero effectViolation
     const spaCommit = (afterSpaTab.elements as Record<string, unknown>[]).find((e) => e.label === "Submit payment")!;
     expect(
       (
@@ -1281,7 +1254,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(afterSpaCommit.effectViolation).toBeUndefined();
     expect(await p.locator("#spa-out").textContent()).toBe("Paid via SPA");
 
-    // 2c. Permitted non-commit POST wizard submit navigates cleanly to /post-step2
     const postCont = (afterSpaCommit.elements as Record<string, unknown>[]).find((e) => e.label === "Proceed to Payment")!;
     const postWait = p.waitForURL(`${portal}/post-step2`);
     expect(
@@ -1297,7 +1269,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await postWait;
     expect(new URL(p.url()).pathname).toBe("/post-step2");
 
-    // 2d. Commit-granted non-form button navigating via location.href reaches /receipt
     await p.goto(`${portal}/post-wizard`);
     snap = await runPageCmd({ subaction: "snapshot" }, "pw-s4");
     const navCommit = (snap.elements as Record<string, unknown>[]).find((e) => e.label === "Confirm")!;
@@ -1321,14 +1292,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await receiptWait;
     expect(new URL(p.url()).pathname).toBe("/receipt");
 
-    // 3. NeedsPrivateSignIn resume increments stepIndex, records history, and fences duplicate handoff once hasInput=true
     let passwordFilled = false;
     let handoffCalls = 0;
     let planTurn = 0;
     const handoffEngine = createWalkthroughEngine({
       goal: { instruction: "Register account", maxSteps: 10 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://portal.test/register",
           title: "Register",
           domRevision: passwordFilled ? 2 : 1,
@@ -1347,10 +1317,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             { id: "1", tag: "button", label: "Continue", targetSelector: "#go", consequence: "navigate" },
           ],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           planTurn++;
           if (planTurn <= 2) {
             return {
@@ -1368,14 +1338,14 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           return {
             action: { kind: "complete", summary: "Done", quotes: ["Ready to Register"] },
           };
-        },
+        }),
       },
       ports: {
-        onHandoff: async () => {
+        onHandoff: () => Promise.resolve().then(() => {
           handoffCalls++;
           passwordFilled = true;
           return { kind: "approved", humanCompleted: true };
-        },
+        }),
       },
     });
     const handoffRes = await handoffEngine.run();
@@ -1383,7 +1353,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(handoffCalls).toBe(1);
     expect(handoffRes.stepIndex).toBeGreaterThanOrEqual(2);
 
-    // 4. Multi-tab memoryNotes + cumulative trajectory-wide verifyCompletionQuotes
     let tabIndex = 0;
     let capturedNotes: string[] = [];
     const tabs = [
@@ -1394,7 +1363,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const multiTabEngine = createWalkthroughEngine({
       goal: { instruction: "Check allergies, care team, and test results" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://spa.test/portal",
           title: "Patient Portal",
           domRevision: tabIndex + 1,
@@ -1405,13 +1374,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             { id: "0", tag: "button", label: "Next Tab", targetSelector: "#next", consequence: "navigate" },
           ],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           tabIndex = Math.min(tabIndex + 1, tabs.length - 1);
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           capturedNotes = (input.memoryNotes as string[]) ?? [];
           if (tabIndex === 0)
             return {
@@ -1428,7 +1397,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               quotes: ["Pollen", "Dr. Kara Bickham", "Urea nitrogen"],
             },
           };
-        },
+        }),
       },
     });
     const mtRes = await multiTabEngine.run();
@@ -1439,13 +1408,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       "[Care Team] Doctor: Dr. Kara Bickham",
     ]);
 
-    // 5. Prefilled fill (readbackVerified=true, unchanged DOM) does not trigger stagnation, scroll falls back to container, dismiss_blocker without rejectRef fences cleanly
-    let execLog: Record<string, unknown>[] = [];
+    const execLog: Record<string, unknown>[] = [];
     let scriptStep = 0;
     const edgeEngine = createWalkthroughEngine({
       goal: { instruction: "Verify amount and scroll", maxStagnantSteps: 2 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://edge.test/pay",
           title: "Pay",
           domRevision: 1,
@@ -1457,20 +1425,20 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             { id: "2", tag: "div", label: "Scroller", scroll: { y: true }, scrollOnly: true, targetSelector: "#scroll" },
           ],
         }),
-        execute: async (cmd) => {
+        execute: (cmd) => Promise.resolve().then(() => {
           execLog.push(cmd);
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async () => {
+        plan: () => Promise.resolve().then(() => {
           scriptStep++;
           if (scriptStep === 1)
             return { action: { kind: "fill", ref: "e0", text: "118.40", reason: "Confirm amount" } };
           if (scriptStep === 2)
             return { action: { kind: "scroll", direction: "down", ref: "e1", reason: "Scroll page" } };
           return { action: { kind: "dismiss_blocker", reason: "Try dismiss" } };
-        },
+        }),
       },
     });
     const eStep1 = await edgeEngine.step();
@@ -1483,14 +1451,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(eStep4.status).toBe("blocked");
     expect(eStep4.reason).toMatch(/dismiss_blocker/i);
 
-    // 6. OpenAI-compatible planner retries HTTP 429 & 503 with backoff and succeeds
     let fetchAttempts = 0;
     const retryPlanner = createOpenAICompatiblePlanner({
       baseUrl: "https://llm.example/v1",
       model: "test-model",
       retryBaseDelayMs: 5,
       sleep: async () => {},
-      fetch: (async () => {
+      fetch: (() => Promise.resolve().then(() => {
         fetchAttempts++;
         if (fetchAttempts === 1) return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
         if (fetchAttempts === 2) return new Response("unavailable", { status: 503 });
@@ -1500,7 +1467,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
-      }) as typeof globalThis.fetch,
+      })),
     });
     const retryOut = await retryPlanner.plan({
       goal: { instruction: "Test", constraints: [] },
@@ -1515,16 +1482,15 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(fetchAttempts).toBe(3);
     expect(retryOut.action).toEqual({ kind: "click", ref: "e0", reason: "Recovered", note: "OK" });
 
-    // 7. createPlaywrightWalkthroughTransport.snapshot() retries transparently on Execution context was destroyed
     let evalCalls = 0;
     const flakyTransport = createPlaywrightWalkthroughTransport(
       {
         url: () => "https://spa.test/redirecting",
-        evaluate: (async () => {
+        evaluate: (() => Promise.resolve().then(() => {
           evalCalls++;
           if (evalCalls === 1) throw new Error("page.evaluate: Execution context was destroyed, most likely because of a navigation");
           return { url: "https://spa.test/ready", title: "Ready", text: "Loaded", elements: [], blockers: [] };
-        }) as never,
+        })) as never,
         goto: async () => {},
         goBack: async () => {},
         waitForLoadState: async () => {},
@@ -1536,14 +1502,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(evalCalls).toBe(2);
     expect(recoveredSnap.title).toBe("Ready");
 
-    // 8. Immediate local STALE_REF re-observe & retry succeeds without burning an extra planner turn
     let stalePlannerCalls = 0;
     let staleExecCalls = 0;
     let staleSnapCalls = 0;
     const staleEngine = createWalkthroughEngine({
       goal: { instruction: "Open records" },
       transport: {
-        snapshot: async () => {
+        snapshot: () => Promise.resolve().then(() => {
           staleSnapCalls++;
           return {
             snapshotId: `s-${staleSnapCalls}`,
@@ -1556,25 +1521,25 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               { id: "0", tag: "button", label: "Records", targetSelector: "#records", consequence: "navigate" },
             ],
           };
-        },
-        execute: async (cmd) => {
+        }),
+        execute: (cmd) => Promise.resolve().then(() => {
           staleExecCalls++;
           if (staleExecCalls === 1) {
             return { error: { kind: "STALE_REF", message: "DOM updated" } };
           }
           expect(cmd.snapshotId).toBe("s-2");
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           stalePlannerCalls++;
           const text = String((input.observation as { textExcerpt?: string }).textExcerpt ?? "");
           if (text.includes("Records Loaded")) {
             return { action: { kind: "complete", summary: "Opened", quotes: ["Records Loaded"] } };
           }
           return { action: { kind: "click", ref: "e0", reason: "Open records" } };
-        },
+        }),
       },
     });
     const staleRes = await staleEngine.run();
@@ -1582,7 +1547,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(stalePlannerCalls).toBe(2);
     expect(staleExecCalls).toBe(2);
 
-    // 9. Punctuation-tolerant quote verification matches optional comma differences while rejecting wrong values
     expect(
       verifyCompletionQuotes(["Dr. Kara Bickham, M.D."], {
         title: "Care Team",
@@ -1596,7 +1560,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       }).verified,
     ).toBe(false);
 
-    // 10. createPlaywrightWalkthroughTransport tracks live in-flight fetch/xhr requests after SPA clicks
     let resolveDelayed!: () => void;
     const delayedReady = new Promise<void>((resolve) => {
       resolveDelayed = resolve;
@@ -1610,24 +1573,26 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const netTransport = createPlaywrightWalkthroughTransport(
       {
         url: () => "https://spa.test/portal",
-        evaluate: (async (_fn: unknown, [, cmd]: [string, Record<string, unknown>]) => {
+        evaluate: ((_fn: unknown, [, cmd]: [string, Record<string, unknown>]) => {
           if (cmd.subaction === "click") {
-            setTimeout(() => {
-              emit("request", fakeReq);
-              setTimeout(() => {
+            void sleepMs(15)
+              .then(() => {
+                emit("request", fakeReq);
+                return sleepMs(80);
+              })
+              .then(() => {
                 hydrated = true;
                 emit("requestfinished", fakeReq);
                 resolveDelayed();
-              }, 80);
-            }, 15);
-            return { dispatched: true };
+              });
+            return Promise.resolve({ dispatched: true });
           }
-          return { url: "https://spa.test/portal", title: "Portal", text: hydrated ? "Hydrated FHIR Data" : "Loading", elements: [], blockers: [] };
+          return Promise.resolve({ url: "https://spa.test/portal", title: "Portal", text: hydrated ? "Hydrated FHIR Data" : "Loading", elements: [], blockers: [] });
         }) as never,
-        goto: async () => {},
-        goBack: async () => {},
-        waitForLoadState: async () => {},
-        waitForTimeout: async (ms: number) => new Promise((r) => setTimeout(r, ms)),
+        goto: () => Promise.resolve(),
+        goBack: () => Promise.resolve(),
+        waitForLoadState: () => Promise.resolve(),
+        waitForTimeout: (ms: number) => sleepMs(ms),
         on: ((ev: string, fn: (...args: unknown[]) => void) => {
           if (!listeners.has(ev)) listeners.set(ev, new Set());
           listeners.get(ev)!.add(fn);
@@ -1635,7 +1600,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         off: ((ev: string, fn: (...args: unknown[]) => void) => {
           listeners.get(ev)?.delete(fn);
         }) as never,
-        once: (() => {}) as never,
+        once: (() => {}),
       },
       { settleMs: 10, networkIdleTimeoutMs: 1500, networkQuietMs: 40, useTaskPolicy: false },
     );
@@ -1646,8 +1611,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(afterNetSnap.text).toBe("Hydrated FHIR Data");
     netTransport.dispose();
 
-    // 11. Shadow DOM custom submit button (<custom-submit type="submit"> calling closest('form').requestSubmit()),
-    //     AJAX e.preventDefault() form submit + fetch + location.href redirect, <a download> under follow, and non-text sensitivity=null
     fixtures[`${portal}/shadow-ajax-download`] = `<!doctype html><body><main>
       <h1>Shadow Submit &amp; Download</h1>
       <label><input type="checkbox" id="bank-auth"> I authorize debit from this bank account</label>
@@ -1696,12 +1659,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await p.goto(`${portal}/shadow-ajax-download`);
     let sdSnap = await runPageCmd({ subaction: "snapshot" }, "sd-1");
     const sdEls = sdSnap.elements as Record<string, unknown>[];
-    // Checkbox, radio, and <select> are NEVER classified as raw secret credential fields
     expect(sdEls.find((e) => e.targetSelector === "#bank-auth")?.sensitive).toBeNull();
     expect(sdEls.find((e) => e.targetSelector === "#card-radio")?.sensitive).toBeNull();
     expect(sdEls.find((e) => e.targetSelector === "#bank-sel")?.sensitive).toBeNull();
 
-    // Non-commit Shadow DOM custom submit ("Continue") triggers form submit cleanly
     const shCont = sdEls.find((e) => e.label === "Continue")!;
     expect(
       (
@@ -1721,7 +1682,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(sdSnap.effectViolation).toBeUndefined();
     expect(await p.locator("#shadow-result").textContent()).toBe("shadow-submit:1");
 
-    // Commit-granted Shadow DOM custom submit ("Submit payment") triggers form submit cleanly
     const shPay = (sdSnap.elements as Record<string, unknown>[]).find((e) => e.label === "Submit payment")!;
     expect(
       (
@@ -1747,7 +1707,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(sdSnap.effectViolation).toBeUndefined();
     expect(await p.locator("#shadow-result").textContent()).toBe("shadow-submit:2");
 
-    // Same-origin <a download> succeeds under follow (clicks link cleanly)
     const dlLink = (sdSnap.elements as Record<string, unknown>[]).find((e) => e.label === "Download PDF")!;
     expect(
       (
@@ -1761,7 +1720,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     ).toBe(true);
     expect(await p.locator("#shadow-result").textContent()).toBe("download-clicked");
 
-    // Unpinned commit-granted AJAX form submit calling e.preventDefault() + fetch() + location.href redirects cleanly
     sdSnap = await runPageCmd({ subaction: "snapshot" }, "sd-4");
     const ajaxBtn = (sdSnap.elements as Record<string, unknown>[]).find((e) => e.label === "Confirm payment")!;
     const ajaxNav = p.waitForURL(`${portal}/receipt`);
@@ -1784,13 +1742,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await ajaxNav;
     expect(new URL(p.url()).pathname).toBe("/receipt");
 
-    // 12. autoDismissBlockers does NOT auto-close a non-upsell modal intentionally opened by a planner click
     let composeOpen = false;
     let closeClicked = false;
     const modalEngine = createWalkthroughEngine({
       goal: { instruction: "Open Compose Message and read recipient" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://portal.test/messages",
           title: "Messages",
           domRevision: composeOpen ? 2 : 1,
@@ -1802,23 +1759,23 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             ? [{ id: "1", tag: "button", label: "Close", targetSelector: "#close-compose", consequence: "observe" }]
             : [{ id: "0", tag: "button", label: "Compose Message", targetSelector: "#open-compose", consequence: "navigate" }],
         }),
-        execute: async (cmd) => {
+        execute: (cmd) => Promise.resolve().then(() => {
           if (cmd.expectedSelector === "#open-compose") composeOpen = true;
           if (cmd.expectedSelector === "#close-compose") {
             closeClicked = true;
             composeOpen = false;
           }
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           const text = String((input.observation as { textExcerpt?: string }).textExcerpt ?? "");
           if (text.includes("Billy Smith")) {
             return { action: { kind: "complete", summary: "Found Billy Smith", quotes: ["Billy Smith"] } };
           }
           return { action: { kind: "click", ref: "e0", reason: "Open Compose Message" } };
-        },
+        }),
       },
     });
     const modalRes = await modalEngine.run();
@@ -1826,13 +1783,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(closeClicked).toBe(false);
     expect(modalRes.quotesVerified).toBe(true);
 
-    // 13. 2-step sign-in (/login -> /login/password) permits NeedsPrivateSignIn on the second empty password step
     let loginStage = 1;
     let twoStepHandoffs = 0;
     const twoStepEngine = createWalkthroughEngine({
       goal: { instruction: "Sign in to portal" },
       transport: {
-        snapshot: async () => {
+        snapshot: () => Promise.resolve().then(() => {
           if (loginStage === 1) {
             return {
               url: "https://auth.test/login",
@@ -1863,11 +1819,11 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             blockers: [],
             elements: [],
           };
-        },
-        execute: async () => ({ dispatched: true }),
+        }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => {
+        plan: () => Promise.resolve().then(() => {
           if (loginStage <= 2) {
             return {
               action: {
@@ -1880,14 +1836,14 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             };
           }
           return { action: { kind: "complete", summary: "Signed in", quotes: ["Welcome back!"] } };
-        },
+        }),
       },
       ports: {
-        onHandoff: async () => {
+        onHandoff: () => Promise.resolve().then(() => {
           twoStepHandoffs++;
           loginStage++;
           return { kind: "approved", humanCompleted: true };
-        },
+        }),
       },
     });
     const twoStepRes = await twoStepEngine.run();
@@ -1896,7 +1852,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   });
 
   it("enforces security hardening: Close account / aria-label spoof / Pay Bill POST submit / CDP isolated world / listener cleanup / output redaction", async () => {
-    // 1. Pure classifier: Close account, aria-label spoof, and <form><button type="submit">Pay Bill</button></form>
     expect(
       classifyActionConsequence({ tag: "button", type: "button", label: "Close account" }),
     ).toMatchObject({ consequence: "commit", requiresGrant: true });
@@ -1925,7 +1880,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       classifyActionConsequence({ tag: "button", type: "button", label: "Pay Bill" }),
     ).toMatchObject({ consequence: "navigate", requiresGrant: false });
 
-    // 2. Real Chromium DOM checks through createPlaywrightWalkthroughTransport (CDP isolated world!)
     await ensureBrowser();
     const secOrigin = "https://sec-audit.example";
     let postedPayBill = false;
@@ -1951,7 +1905,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const secContext = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
     await secContext.route(`${secOrigin}/**`, (route) => {
       const req = route.request();
-      const url = req.url().split("?")[0]!;
+      const url = req.url().split("?")[0];
       if (url.endsWith("/pay-bill") && req.method() === "POST") postedPayBill = true;
       return route.fulfill({
         status: 200,
@@ -1964,7 +1918,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await transport.navigate!(`${secOrigin}/hazards`);
 
     const snap = await transport.snapshot();
-    // Main world MUST NOT expose any __eliza* globals (runs in CDP isolated world)
     const mainWorldLeaks = await secPage.evaluate(() => ({
       control: "__elizaBrowserControlV1" in window,
       observation: "__elizaBrowserObservationV1" in window,
@@ -1982,17 +1935,14 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
 
     const els = snap.elements as Record<string, unknown>[];
     const findBySel = (sel: string) => els.find((el) => el.targetSelector === sel)!;
-    // Close account, spoofed aria-label buttons, and POST Pay Bill MUST all be commit
     expect(findBySel("#close-acct").consequence).toBe("commit");
     expect(findBySel("#spoof-pay").consequence).toBe("commit");
     expect(findBySel("#spoof-cancel").consequence).toBe("commit");
     expect(findBySel("#submit-pay-bill").consequence).toBe("commit");
-    // Blocker MUST NOT expose any of Close account / spoofed Pay / spoofed Accept as ref
     const blockers = snap.blockers as Record<string, unknown>[];
     expect(blockers.length).toBeGreaterThan(0);
-    expect(blockers[0]!.ref).toBeUndefined();
+    expect(blockers[0].ref).toBeUndefined();
 
-    // Clicking each dangerous button without commitGrant MUST be blocked by POLICY_BLOCKED
     for (const sel of ["#close-acct", "#spoof-pay", "#spoof-cancel", "#submit-pay-bill"]) {
       const target = findBySel(sel);
       const res = await transport.execute({
@@ -2005,22 +1955,19 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     }
     expect(postedPayBill).toBe(false);
 
-    // Navigating creates a fresh isolated world cleanly and still leaks zero main-world globals
     await transport.navigate!(`${secOrigin}/next`);
     const nextSnap = await transport.snapshot();
-    expect(String(nextSnap.text ?? "")).toContain("Next Page");
+    expect(asText(nextSnap.text)).toContain("Next Page");
     const nextLeaks = await secPage.evaluate(() => ({
       control: "__elizaBrowserControlV1" in window,
       runner: "__elizaPageCommandFnV1" in window,
     }));
     expect(nextLeaks).toEqual({ control: false, runner: false });
 
-    // Closing page auto-disposes listeners & CDP session; repeated dispose() is idempotent
     await secPage.close();
     expect(() => transport.dispose()).not.toThrow();
     await secContext.close();
 
-    // 3. Download listener cleanup in finally even when post-action settle throws
     const listeners = new Map<string, Set<unknown>>();
     const addL = (ev: string, fn: unknown) => {
       if (!listeners.has(ev)) listeners.set(ev, new Set());
@@ -2031,13 +1978,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     };
     const mockErrPage = {
       url: () => "https://leak.test/page",
-      evaluate: async () => ({ dispatched: true, completed: true }),
+      evaluate: () => Promise.resolve({ dispatched: true, completed: true }),
       goto: async () => {},
       goBack: async () => {},
       waitForLoadState: async () => {},
-      waitForTimeout: async () => {
+      waitForTimeout: () => Promise.resolve().then(() => {
         throw new Error("simulated settle failure");
-      },
+      }),
       once: (ev: string, fn: unknown) => addL(ev, fn),
       on: (ev: string, fn: unknown) => addL(ev, fn),
       off: (ev: string, fn: unknown) => remL(ev, fn),
@@ -2050,7 +1997,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       mockTransport.execute({ subaction: "click", snapshotId: "s1", nodeId: "0", expectedSelector: "#b" }),
     ).rejects.toThrow("simulated settle failure");
     expect(listeners.get("download")?.size ?? 0).toBe(0);
-    // Firing close event auto-disposes request/close listeners
     for (const fn of [...(listeners.get("close") ?? [])]) {
       (fn as () => void)();
     }
@@ -2059,11 +2005,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(listeners.get("requestfailed")?.size ?? 0).toBe(0);
     expect(listeners.get("close")?.size ?? 0).toBe(0);
 
-    // 4. Redaction of complete.quotes, complete.extractedFacts (nested), and block.reason
     const redactCompleteEngine = createWalkthroughEngine({
       goal: { instruction: "Extract confirmation" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://acct.test/done",
           title: "Done",
           domRevision: 1,
@@ -2071,10 +2016,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [],
           elements: [],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: {
             kind: "complete",
             summary: "Done with 123-45-6789",
@@ -2100,7 +2045,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const redactBlockEngine = createWalkthroughEngine({
       goal: { instruction: "Attempt restricted step" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://acct.test/restricted",
           title: "Restricted",
           domRevision: 1,
@@ -2108,10 +2053,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [],
           elements: [],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: {
             kind: "block",
             reason: "Blocked because SSN 123-45-6789 and Bearer sk_live_1234567890abcdef failed",
@@ -2201,7 +2146,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       targetSelector: "#ext-ad",
     });
     elements.push({
-      id: String(id++),
+      id: String(id),
       tag: "button",
       type: "submit",
       submits: true,
@@ -2276,7 +2221,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
 
     expect(compactFirst.length).toBeLessThan(jsonSize * 0.55);
     expect(compactSamePage.length).toBeLessThan(compactFirst.length);
-    // All semantic details preserved:
     expect(compactSamePage).toContain('NAV (unchanged): e0 "Overview"');
     expect(compactSamePage).toContain('e1 "Statements"');
     expect(compactSamePage).toContain('(group: Freedom Unlimited (...4821))');
@@ -2287,7 +2231,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(compactSamePage).toContain("-> https://external-ad.example/promo");
     expect(compactSamePage).toContain("Unique footer notice: Call 800-555-0199");
     expect(compactSamePage).not.toContain("secret123");
-    // Pure formatObservationCompact works standalone too
     expect(formatObservationCompact(observation)).toContain("PAGE: https://bank.example/accounts");
   });
 
@@ -2321,13 +2264,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const transport = createPlaywrightWalkthroughTransport(bPage, { settleMs: 10, networkIdleTimeoutMs: 0 });
     await transport.navigate!(`${batchOrigin}/register`);
 
-    // 1. Happy path: 6 benign fields (5 inputs + 1 select) filled in ONE planner turn!
     let turn = 0;
     const happyEngine = createWalkthroughEngine({
       goal: { instruction: "Fill registration details", maxSteps: 5 },
       transport,
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           turn++;
           const controls = (input.observation as { controls: { ref: string; label: string }[] }).controls;
           const refOf = (label: string) => controls.find((c) => c.label === label)!.ref;
@@ -2354,7 +2296,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             model: "test-model",
             usage: { promptTokens: 350, completionTokens: 30, totalTokens: 380 },
           };
-        },
+        }),
       },
     });
     const happyRes = await happyEngine.run();
@@ -2374,7 +2316,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       plannerCalls: 2,
     });
 
-    // 2. Strict atomic safety fence: mixing a benign field with ANY unsafe target mutates ZERO fields!
     const unsafeLabels = [
       "Password",
       "Verification code",
@@ -2389,7 +2330,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         goal: { instruction: "Test fence", maxSteps: 3 },
         transport,
         planner: {
-          plan: async (input) => {
+          plan: (input) => Promise.resolve().then(() => {
             const controls = (input.observation as { controls: { ref: string; label: string }[] }).controls;
             const firstRef = controls.find((c) => c.label === "First name")!.ref;
             const badRef = controls.find((c) => c.label === badLabel)!.ref;
@@ -2403,22 +2344,20 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
                 reason: `Attempt unsafe batch with ${badLabel}`,
               },
             };
-          },
+          }),
         },
       });
       const stepRes = await fenceEngine.step();
       expect(stepRes.telemetryEvent?.gateVerdict, badLabel).toBe("blocked_policy");
       expect(stepRes.telemetryEvent?.detail, badLabel).toMatch(/fill_fields-refused/);
-      // Benign first field MUST remain completely untouched (atomic refusal)
       expect(await bPage.locator("#fname").inputValue(), badLabel).toBe("");
     }
 
-    // 3. Mid-batch stop on error: stops immediately without touching remaining fields
     let mockExecs = 0;
     const midErrEngine = createWalkthroughEngine({
       goal: { instruction: "Fill 3 fields" },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           snapshotId: `ms-${mockExecs}`,
           url: "https://form.test/a",
           title: "Form",
@@ -2431,16 +2370,16 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             { id: "2", tag: "input", type: "text", label: "Field 3", hasInput: false, targetSelector: "#f3" },
           ],
         }),
-        execute: async (cmd) => {
+        execute: (cmd) => Promise.resolve().then(() => {
           mockExecs++;
           if (cmd.expectedSelector === "#f2") {
             return { error: { kind: "UNSUPPORTED", message: "Field 2 rejected" } };
           }
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: {
             kind: "fill_fields",
             fields: [
@@ -2458,14 +2397,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(midRes.telemetryEvent?.gateVerdict).toBe("blocked_policy");
     expect(midRes.telemetryEvent?.detail).toContain("filled 1/3");
 
-    // 4. fill_fields recovers transparently from STALE_REF on item 0 and completes the whole batch
     let staleBatchSnap = 0;
     let staleBatchExec = 0;
     const filledVals: Record<string, string> = {};
     const staleBatchEngine = createWalkthroughEngine({
       goal: { instruction: "Fill visit date and comment" },
       transport: {
-        snapshot: async () => {
+        snapshot: () => Promise.resolve().then(() => {
           staleBatchSnap++;
           return {
             snapshotId: `sb-${staleBatchSnap}`,
@@ -2479,18 +2417,18 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               { id: "1", tag: "textarea", label: "Comment", hasInput: Boolean(filledVals["#comment"]), targetSelector: "#comment" },
             ],
           };
-        },
-        execute: async (cmd) => {
+        }),
+        execute: (cmd) => Promise.resolve().then(() => {
           staleBatchExec++;
           if (staleBatchExec === 1) {
             return { error: { kind: "STALE_REF", message: "Read a fresh snapshot of this tab" } };
           }
-          filledVals[String(cmd.expectedSelector)] = String(cmd.text ?? "");
+          filledVals[asText(cmd.expectedSelector)] = asText(cmd.text);
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: {
             kind: "fill_fields",
             fields: [
@@ -2503,16 +2441,15 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       },
     });
     const staleBatchRes = await staleBatchEngine.step();
-    expect(staleBatchExec).toBe(3); // 1 STALE_REF + 2 successful fills
+    expect(staleBatchExec).toBe(3);
     expect(staleBatchRes.telemetryEvent?.gateVerdict).toBe("allowed");
     expect(staleBatchRes.telemetryEvent?.readbackVerified).toBe(true);
     expect(filledVals).toEqual({ "#vdate": "2026-10-20", "#comment": "Annual checkup" });
 
-    // 5. No-op go_back records history, increments stagnantSteps, and halts repeated SPA go_back loops
     const goBackEngine = createWalkthroughEngine({
       goal: { instruction: "Navigate SPA", maxStagnantSteps: 2 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://spa.test/insurer",
           title: "Insurer",
           domRevision: 1,
@@ -2520,11 +2457,11 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [],
           elements: [],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
         goBack: async () => {},
       },
       planner: {
-        plan: async () => ({ action: { kind: "go_back", reason: "Go back" } }),
+        plan: () => Promise.resolve({ action: { kind: "go_back", reason: "Go back" } }),
       },
     });
     const gb1 = await goBackEngine.step();
@@ -2540,7 +2477,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   });
 
   it("hardens multi-model planners: response_format fallback, Workers AI Qwen thinking disable, JSON repair retry, Clef decision router, and native createClefWalkthroughPlanner", async () => {
-    // 1. response_format graceful fallback (json_schema -> json_object -> prompt-only) cached across calls + Workers AI envelope + chat_template_kwargs
     const seenBodies: Record<string, unknown>[] = [];
     const seenHeaders: Record<string, string>[] = [];
     let callNum = 0;
@@ -2549,19 +2485,19 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       model: "@cf/qwen/qwen3.8-27b",
       disableReasoning: true,
       responseFormat: { type: "json_schema", json_schema: { name: "action", schema: { type: "object" } } },
-      headers: async () => ({ "x-custom-auth": "cf-token-ok" }),
+      headers: () => Promise.resolve({ "x-custom-auth": "cf-token-ok" }),
       transformRequest: ({ endpoint, headers, body }) => ({
         endpoint,
         headers: { ...headers, "x-transformed": "1" },
         body,
       }),
-      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+      fetch: (_url: string | URL | Request, init?: RequestInit) => {
         callNum++;
-        seenBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        seenBodies.push(parseJsonRecord(init?.body));
         seenHeaders.push((init?.headers as Record<string, string>) ?? {});
-        if (callNum === 1) return new Response("json_schema not supported", { status: 400 });
-        if (callNum === 2) return new Response("response_format json_object unsupported", { status: 400 });
-        return new Response(
+        if (callNum === 1) return Promise.resolve(new Response("json_schema not supported", { status: 400 }));
+        if (callNum === 2) return Promise.resolve(new Response("response_format json_object unsupported", { status: 400 }));
+        return Promise.resolve(new Response(
           JSON.stringify({
             success: true,
             result: {
@@ -2570,8 +2506,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }) as typeof globalThis.fetch,
+        ));
+      },
     });
     const baseInput = {
       goal: { instruction: "Continue", constraints: [] },
@@ -2593,18 +2529,16 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(seenBodies[2]?.response_format).toBeUndefined();
     expect(wOut1.action).toEqual({ kind: "click", ref: "e0", reason: "Continue" });
     expect(wOut1.usage).toEqual({ promptTokens: 180, completionTokens: 24, totalTokens: 204 });
-    // Subsequent call remembers working prompt-only mode (0 extra 400s!)
     const wOut2 = await workersPlanner.plan(baseInput);
     expect(callNum).toBe(4);
     expect(seenBodies[3]?.response_format).toBeUndefined();
     expect(wOut2.action?.kind).toBe("click");
 
-    // 2. Automatic 1-shot malformed-JSON repair retry sums usage & latency
     let repairCalls = 0;
     const repairPlanner = createOpenAICompatiblePlanner({
       baseUrl: "https://llm.example/v1",
       model: "small-model",
-      fetch: (async () => {
+      fetch: (() => Promise.resolve().then(() => {
         repairCalls++;
         if (repairCalls === 1) {
           return new Response(
@@ -2624,7 +2558,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
-      }) as typeof globalThis.fetch,
+      })),
     });
     const repaired = await repairPlanner.plan(baseInput);
     expect(repairCalls).toBe(2);
@@ -2632,18 +2566,17 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(repaired.usage).toEqual({ promptTokens: 230, completionTokens: 33, totalTokens: 263 });
     expect(repaired.model).toBe("small-model-v2");
 
-    // 3. Clef /api/v1/decisions fast bounded decision router skips large LLM on confident pure-nav step
     let largeLlmCalled = false;
     const router = createClefDecisionRouter({
       baseUrl: "https://cloud.example",
       minConfidence: 0.85,
       mode: "fast_nav",
-      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
-        expect(String(url)).toBe("https://cloud.example/api/v1/decisions");
-        const req = JSON.parse(String(init?.body ?? "{}"));
+      fetch: (url: string | URL | Request, init?: RequestInit) => {
+        expect(urlToString(url)).toBe("https://cloud.example/api/v1/decisions");
+        const req = parseJsonRecord(init?.body);
         expect(req.kind).toBe("choice");
         expect(req.candidates).toHaveLength(2);
-        return new Response(
+        return Promise.resolve(new Response(
           JSON.stringify({
             status: "ok",
             model: "clef-flash",
@@ -2653,17 +2586,17 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             probabilities: { e0: 0.04, e1: 0.96 },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }) as typeof globalThis.fetch,
+        ));
+      },
     });
     const routedPlanner = createOpenAICompatiblePlanner({
       baseUrl: "https://llm.example/v1",
       model: "large-llm",
       decisionRouter: router,
-      fetch: (async () => {
+      fetch: (() => Promise.resolve().then(() => {
         largeLlmCalled = true;
         return new Response("should not be called", { status: 500 });
-      }) as typeof globalThis.fetch,
+      })),
     });
     const routedOut = await routedPlanner.plan({
       goal: { instruction: "Open Statements", constraints: [] },
@@ -2689,30 +2622,22 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(routedOut.action).toMatchObject({ kind: "follow", ref: "e1" });
     expect(routedOut.model).toBe("clef-flash");
 
-    // 4. Native createClefWalkthroughPlanner: parallel { model, state, questions }, 6 loop-prevention prunes, input[text] vs input[submit], fill_fields batching, grounded answer_fact + extractCompletion, 0 output tokens
     const clefRequests: Record<string, unknown>[] = [];
     const clefPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_modelId, payload) => {
+      runModel: (_modelId, payload) => Promise.resolve().then(() => {
         clefRequests.push(payload);
         const questions = payload.questions as Record<string, { type: string; criteria: Record<string, string> }>;
         if (clefRequests.length === 1) {
-          // Verify empirical loop-prevention rules in next_action criteria:
-          const na = questions.next_action!.criteria;
-          // (a) already-checked non-dark-pattern radio e0 omitted
+          const na = questions.next_action.criteria;
           expect(na.click_e0).toBeUndefined();
-          // (b) recently-filled input e1 omitted
           expect(na.fill_e1).toBeUndefined();
-          // (c) non-auto-dismissible cookie banner -> no meta_dismiss_blocker
           expect(na.meta_dismiss_blocker).toBeUndefined();
-          // (d) stagnant prior-step button e2 omitted & meta_go_back omitted when no history urlChanged
           expect(na.click_e2).toBeUndefined();
           expect(na.meta_go_back).toBeUndefined();
-          // (e) input[text] vs input[submit] clearly distinguished
           expect(na.fill_e3).toContain("TYPE TEXT into input[text]");
           expect(na.click_e6).toContain("CLICK SUBMIT BUTTON");
           expect(na.click_e6).toContain("input[submit]");
-          // Select e5 offered on first turn
           expect(na.select_e5).toContain("SELECT OPTION");
           expect(questions.sel_e5?.type).toBe("choice");
           return {
@@ -2726,13 +2651,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           };
         }
         if (clefRequests.length === 2) {
-          const na = questions.next_action!.criteria;
-          // #105 prune 1: <select> e5 already selected on this urlOriginPath is now pruned!
+          const na = questions.next_action.criteria;
           expect(na.select_e5).toBeUndefined();
           expect(questions.fill_e3?.type).toBe("choice");
           expect(questions.fill_e4?.type).toBe("choice");
-          const e3Idx = Object.entries(questions.fill_e3!.criteria).find(([, v]) => v === "alex.morgan")![0];
-          const e4Idx = Object.entries(questions.fill_e4!.criteria).find(([, v]) => v === "250.00")![0];
+          const e3Idx = Object.entries(questions.fill_e3.criteria).find(([, v]) => v === "alex.morgan")![0];
+          const e4Idx = Object.entries(questions.fill_e4.criteria).find(([, v]) => v === "250.00")![0];
           return {
             model: "@cf/cloudflare/clef",
             answers: {
@@ -2744,9 +2668,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { input_tokens: 400, output_tokens: 0 },
           };
         }
-        // Turn 3: answer_fact question over non-nav lines (nav label "Home" excluded!)
         expect(questions.answer_fact?.type).toBe("choice");
-        const factEntries = Object.entries(questions.answer_fact!.criteria);
+        const factEntries = Object.entries(questions.answer_fact.criteria);
         expect(factEntries.some(([, v]) => v === "Home")).toBe(false);
         const confKey = factEntries.find(([, v]) => v.includes("CHS-20261003-551122"))![0];
         return {
@@ -2758,7 +2681,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 290, output_tokens: 0 },
         };
-      },
+      }),
     });
     const clefPayInput = {
       goal: { instruction: 'Sign in as username "alex.morgan" and pay $250.00', constraints: [] },
@@ -2831,20 +2754,18 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     }
     expect(clefStep2.usage).toEqual({ promptTokens: 290, completionTokens: 0, totalTokens: 290 });
 
-    // #117 regressions: read-only goal omits meta_block on clean pages, treats meta_block + doneProb>=0.5 as complete, and preserves chosenFact when extractCompletion returns quotes
     let receivedChosenFact: string | null | undefined;
     const roClefPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      extractCompletion: async ({ chosenFact }) => {
+      extractCompletion: ({ chosenFact }) => Promise.resolve().then(() => {
         receivedChosenFact = chosenFact;
         return { summary: "Active price $10.00", quotes: ["Old price: 30.00"] };
-      },
-      runModel: async (_modelId, payload) => {
+      }),
+      runModel: (_modelId, payload) => Promise.resolve().then(() => {
         const questions = payload.questions as Record<string, { type: string; criteria: Record<string, string> }>;
         if ((payload.state as string).includes("STEP: 2/")) {
-          // Clean early read-only step omits meta_block completely!
-          expect(questions.next_action!.criteria.meta_block).toBeUndefined();
-          const activeKey = Object.entries(questions.answer_fact!.criteria).find(([, v]) => v.includes("10.00"))![0];
+          expect(questions.next_action.criteria.meta_block).toBeUndefined();
+          const activeKey = Object.entries(questions.answer_fact.criteria).find(([, v]) => v.includes("10.00"))![0];
           return {
             model: "@cf/cloudflare/clef",
             answers: {
@@ -2855,8 +2776,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { input_tokens: 200, output_tokens: 0 },
           };
         }
-        // Later step with meta_block + doneProb>=0.5 still resolves cleanly to complete!
-        expect(questions.next_action!.criteria.meta_block).toBeDefined();
+        expect(questions.next_action.criteria.meta_block).toBeDefined();
         return {
           model: "@cf/cloudflare/clef",
           answers: {
@@ -2866,7 +2786,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 200, output_tokens: 0 },
         };
-      },
+      }),
     });
     const roStep1 = await roClefPlanner.plan({
       goal: { instruction: "Find the current listed price and report it. Make no changes.", constraints: [] },
@@ -2888,7 +2808,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(receivedChosenFact).toBe("Price: 10.00");
     expect(roStep1.action?.kind).toBe("complete");
     if (roStep1.action?.kind === "complete") {
-      // Grounded chosenFact preserved first alongside extractCompletion quotes!
       expect(roStep1.action.quotes[0]).toBe("Price: 10.00");
       expect(roStep1.action.quotes).toContain("Old price: 30.00");
     }
@@ -2911,7 +2830,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(roStep7.action?.kind).toBe("complete");
 
-    // 5. parsePlannerAction supports fill_fields + balanced JSON + trailing commas + <think>
     const looseParsed = parsePlannerAction(
       '<think>reasoning here</think>\nNext step:\n```json\n{"kind":"fill_fields","fields":[{"ref":"[E1]","text":"Alice",},{"ref":"e2","value":"Smith"}], "reason":"Fill name",}\n```\nNote: {extra text}',
     );
@@ -2959,11 +2877,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     await transport.navigate!(`${hudOrigin}/bill`);
 
-    // Snapshot BEFORE showing HUD
     const beforeSnap = await transport.snapshot();
     const revBefore = Number(beforeSnap.domRevision);
 
-    // Mount HUD directly and verify closed Shadow DOM + ZERO visibility to page-command.mjs + ZERO domRevision bump
     await transport.showGuidance!({
       phase: "acting",
       stepIndex: 0,
@@ -2977,7 +2893,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
 
     const hudInspection = await hPage.evaluate(() => {
-      const host = document.querySelector('[data-eliza-guidance-hud="true"]') as HTMLElement | null;
+      const host = document.querySelector<HTMLElement>('[data-eliza-guidance-hud="true"]');
       return {
         exists: Boolean(host),
         closedShadow: host ? host.shadowRoot === null : false,
@@ -2999,23 +2915,21 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       mainWorldLeaks: { hudFn: false, hudState: false, hudHosts: false, cmdFn: false },
     });
 
-    // page-command.mjs snapshot MUST NOT see HUD elements, HUD text, HUD blockers, OR bump domRevision!
     const duringSnap = await transport.snapshot();
     expect(Number(duringSnap.domRevision)).toBe(revBefore);
-    expect(String(duringSnap.text ?? "")).not.toContain("Grace");
-    expect(String(duringSnap.text ?? "")).not.toContain("Pre-checked opt-in");
-    expect(String(duringSnap.text ?? "")).not.toContain("Pay utility bill safely");
+    expect(asText(duringSnap.text)).not.toContain("Grace");
+    expect(asText(duringSnap.text)).not.toContain("Pre-checked opt-in");
+    expect(asText(duringSnap.text)).not.toContain("Pay utility bill safely");
     expect((duringSnap.elements as { label?: string }[]).every((e) => !String(e.label ?? "").includes("Grace"))).toBe(true);
     expect((duringSnap.blockers as unknown[]).length).toBe(0);
 
-    // Drive full engine run with HUD + telemetry assertions (usage, cumulativeUsage, model, narration, inline secret redaction)
     let stepCalls = 0;
     const engine = createWalkthroughEngine({
       goal: { instruction: "Fill username and complete review", maxSteps: 6 },
       transport,
       options: { redactSecrets: ["TopSecret-99!"] },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           stepCalls++;
           const obs = input.observation as { controls: { ref: string; label: string }[]; textExcerpt?: string };
           if (stepCalls === 1) {
@@ -3050,7 +2964,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             model: "qwen-3.8-27b",
             usage: { promptTokens: 420, completionTokens: 50, totalTokens: 470 },
           };
-        },
+        }),
       },
     });
     const runRes = await engine.run();
@@ -3077,14 +2991,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       plannerCalls: 3,
     });
 
-    // hideGuidance removes HUD host cleanly
     await transport.hideGuidance!();
     const stillPresent = await hPage.evaluate(() =>
       Boolean(document.querySelector('[data-eliza-guidance-hud="true"]')),
     );
     expect(stillPresent).toBe(false);
 
-    // Inline password redaction preserves normal English while redacting credentials
     expect(redactSensitiveText("Password field is empty")).toBe("Password field is empty");
     expect(redactSensitiveText("user must enter the password Billworld-2026! into field")).toBe(
       "user must enter the password [redacted-secret] into field",
@@ -3145,11 +3057,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       navigationRetries: 2,
     });
 
-    // 1. Transient 503 on first GET navigation recovers automatically!
     await transport.navigate!(`${relOrigin}/policies`);
     expect(getHits).toBe(2);
 
-    // 2. <details>/<summary> surfaces expanded: false initially, and inDialog: true on open dialog button
     const snap1 = await transport.snapshot();
     const els1 = snap1.elements as Record<string, unknown>[];
     const sum1 = els1.find((e) => e.targetSelector === "#auto-sum")!;
@@ -3158,7 +3068,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(dlgBtn.inDialog).toBe(true);
     expect(sum1.inDialog).toBeUndefined();
 
-    // Clicking <summary> toggles <details> open -> expanded: true & child button appears!
     const clickSum = await transport.execute({
       subaction: "click",
       snapshotId: snap1.snapshotId,
@@ -3171,7 +3080,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(els2.find((e) => e.targetSelector === "#auto-sum")?.expanded).toBe(true);
     expect(els2.find((e) => e.targetSelector === "#renew-auto")).toBeDefined();
 
-    // 3. readOnly custom datepicker input is surfaced in sanitized controls & accepts month-name select ("Oct 20, 2026")!
     const san2 = sanitizeObservationForPlanner(snap2);
     expect(
       (san2.observation.controls as { label: string }[]).some((c) => c.label === "Effective date"),
@@ -3187,18 +3095,17 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(selDateRes.dispatched).toBe(true);
     expect(await rPage.locator("#ro-date").inputValue()).toBe("10/20/2026");
 
-    // 4. POST 503 NEVER triggers automatic page.reload (zero double-submit risk!)
     let reloadCalls = 0;
     const responseListeners: ((res: unknown) => void)[] = [];
     const postGuardTransport = createPlaywrightWalkthroughTransport(
       {
         url: () => "https://pay.test/confirm",
-        evaluate: async () => ({ url: "https://pay.test/confirm", title: "Confirm", text: "Error", elements: [], blockers: [] }),
+        evaluate: () => Promise.resolve({ url: "https://pay.test/confirm", title: "Confirm", text: "Error", elements: [], blockers: [] }),
         goto: async () => {},
         goBack: async () => {},
-        reload: async () => {
+        reload: () => Promise.resolve().then(() => {
           reloadCalls++;
-        },
+        }),
         waitForLoadState: async () => {},
         waitForTimeout: async () => {},
         on: (ev: string, fn: unknown) => {
@@ -3208,7 +3115,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       } as unknown as Parameters<typeof createPlaywrightWalkthroughTransport>[0],
       { settleMs: 0, networkIdleTimeoutMs: 0 },
     );
-    // Simulate a 503 on a POST request -> snapshot MUST NOT reload!
     for (const fn of responseListeners) {
       fn({
         status: () => 503,
@@ -3219,7 +3125,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     await postGuardTransport.snapshot();
     expect(reloadCalls).toBe(0);
 
-    // Simulate a 503 on a GET request -> snapshot DOES safely reload once!
     for (const fn of responseListeners) {
       fn({
         status: () => 503,
@@ -3235,11 +3140,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   });
 
   it("handles Clef candidate extraction, prefilled date inputs, fill fallback & attempt reset, confident select enforcement, extractedFacts & read-only guard, multi-tab reason retention, premature commit-complete guard, and async redirect settle", async () => {
-    // 1. Candidate extraction: pipe-split KV + first/last name, no email local-part leak, ISO dates, hyphenated IDs, street addresses, prose message clauses, and prefilled date input labeling
     let capturedQuestions: Record<string, { type: string; criteria: Record<string, string> }> = {};
     const candPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         capturedQuestions = payload.questions as typeof capturedQuestions;
         return {
           model: "@cf/cloudflare/clef",
@@ -3250,7 +3154,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 200, output_tokens: 0 },
         };
-      },
+      }),
     });
     const candOut = await candPlanner.plan({
       goal: {
@@ -3276,7 +3180,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       warnings: [],
       userAnswers: [],
     });
-    const textVals = Object.values(capturedQuestions.fill_e0!.criteria);
+    const textVals = Object.values(capturedQuestions.fill_e0.criteria);
     expect(textVals).toContain("Alex Morgan");
     expect(textVals).toContain("Alex");
     expect(textVals).toContain("Morgan");
@@ -3294,20 +3198,19 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(textVals).toContain("Oct 20, 2026");
     expect(textVals).toContain("2026-10-20");
     expect(textVals).toContain("I will attend the Tuesday appointment");
-    expect(capturedQuestions.next_action!.criteria.fill_e1).toContain("CHANGE DATE input[date]");
-    expect(Object.values(capturedQuestions.fill_e1!.criteria)).toEqual([
+    expect(capturedQuestions.next_action.criteria.fill_e1).toContain("CHANGE DATE input[date]");
+    expect(Object.values(capturedQuestions.fill_e1.criteria)).toEqual([
       "2026-10-20",
       "Do not fill this field",
     ]);
     expect(candOut.action).toMatchObject({ kind: "fill", ref: "e1", text: "2026-10-20" });
 
-    // 2. Prefilled input[type="date"] omitted when goal has NO date + zero-candidate fill falls back via next_action probabilities (0 extra API calls)
     let fallbackCalls = 0;
     const noDatePlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         fallbackCalls++;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         expect(na.fill_e0).toBeUndefined();
         return {
           model: "@cf/cloudflare/clef",
@@ -3322,7 +3225,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 180, output_tokens: 0 },
         };
-      },
+      }),
     });
     const noDateOut = await noDatePlanner.plan({
       goal: { instruction: "Review the payment summary and continue", constraints: [] },
@@ -3348,15 +3251,14 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(fallbackCalls).toBe(1);
     expect(noDateOut.action).toMatchObject({ kind: "click", ref: "e2" });
 
-    // 3. Submit-button attempt counts reset after filling required fields (both Clef planner and WalkthroughEngine!)
     let vDateFilled = false;
     let booked = false;
     let bookTurns = 0;
     const resetClefPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-flash",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         bookTurns++;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         if (booked) {
           return {
             model: "@cf/cloudflare/clef-flash",
@@ -3367,7 +3269,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { input_tokens: 100, output_tokens: 0 },
           };
         }
-        // Prematurely click Book Appointment twice before filling Visit Date
         if (bookTurns <= 2) {
           expect(na.click_e1).toBeDefined();
           return {
@@ -3379,7 +3280,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { input_tokens: 100, output_tokens: 0 },
           };
         }
-        // Turn 3: Book Appointment is pruned, so planner fills Visit Date
         if (bookTurns === 3) {
           expect(na.click_e1).toBeUndefined();
           return {
@@ -3392,7 +3292,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             usage: { input_tokens: 100, output_tokens: 0 },
           };
         }
-        // Turn 4: AFTER filling Visit Date, Book Appointment MUST be back in next_action and allowed by engine!
         expect(na.click_e1).toBeDefined();
         return {
           model: "@cf/cloudflare/clef-flash",
@@ -3402,13 +3301,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 100, output_tokens: 0 },
         };
-      },
+      }),
     });
     let domRev = 1;
     const resetEngine = createWalkthroughEngine({
       goal: { instruction: "Book appointment for 2026-10-20", maxSteps: 10, requireApprovalForCommit: false },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: booked ? "https://clinic.example/confirmed" : "https://clinic.example/book",
           title: booked ? "Appointment Confirmation" : "Book",
           domRevision: domRev,
@@ -3421,7 +3320,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
                 { id: "1", tag: "button", type: "submit", label: "Book Appointment", targetSelector: "#book", consequence: "navigate" },
               ],
         }),
-        execute: async (cmd) => {
+        execute: (cmd) => Promise.resolve().then(() => {
           if (cmd.subaction === "fill" && cmd.expectedSelector === "#vdate") {
             vDateFilled = true;
             domRev++;
@@ -3433,7 +3332,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             return { dispatched: true };
           }
           return { dispatched: true };
-        },
+        }),
       },
       planner: resetClefPlanner,
     });
@@ -3441,10 +3340,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(resetRes.status).toBe("completed");
     expect(booked).toBe(true);
 
-    // 4. Confident differing <select> enforced BEFORE submit click AND batched into fill_fields
     const selEnforcePlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-omni",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         const isStep0 = (payload.state as string).includes("STEP: 1/");
         return {
           model: "@cf/cloudflare/clef-omni",
@@ -3461,7 +3359,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 150, output_tokens: 0 },
         };
-      },
+      }),
     });
     const selFormObs = {
       urlOriginPath: "https://clinic.example/appointment",
@@ -3483,7 +3381,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
       textExcerpt: "Make Appointment",
     };
-    // Step 0: next_action picked submit button click_e2, but sel_e0 confidently wants "Hongkong" -> emits select first!
     const enforceOut = await selEnforcePlanner.plan({
       goal: { instruction: 'Book at "Hongkong" with comment "Annual visit"', constraints: [] },
       stepIndex: 0,
@@ -3495,10 +3392,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(enforceOut.action).toMatchObject({ kind: "select", ref: "e0", text: "Hongkong" });
 
-    // Fresh planner on fill_e1 batches differing select e0 + fill e1 into one fill_fields call!
     const selBatchPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-omni",
-      runModel: async () => ({
+      runModel: () => Promise.resolve({
         model: "@cf/cloudflare/clef-omni",
         answers: {
           goal_completed: { type: "noul", noul: 0.05 },
@@ -3526,16 +3422,15 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
     });
 
-    // 5. Read-only active nav click NOT overridden by high doneProb + extractedFacts propagated on complete
     let roTurn = 0;
     const factsClefPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      extractCompletion: async () => ({
+      extractCompletion: () => Promise.resolve({
         summary: "APR is 22.99%",
         quotes: ["Purchase APR: 22.99%"],
         extractedFacts: { apr: "22.99%", balance: "$412.50" },
       }),
-      runModel: async () => {
+      runModel: () => Promise.resolve().then(() => {
         roTurn++;
         if (roTurn === 1) {
           return {
@@ -3556,7 +3451,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 140, output_tokens: 0 },
         };
-      },
+      }),
     });
     const roNavOut = await factsClefPlanner.plan({
       goal: { instruction: "Click See details and report the APR. Make no changes.", constraints: [] },
@@ -3599,7 +3494,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       expect(roDoneOut.action.extractedFacts).toEqual({ apr: "22.99%", balance: "$412.50" });
     }
 
-    // 6. Multi-tab reason retention (redacted) when note is omitted + premature complete guard before [COMMIT]
     let tabStep = 0;
     let seenPromptAfterTab1 = "";
     let commitSubmitted = false;
@@ -3608,7 +3502,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       goal: { instruction: "Check Allergies and Care Team tabs", maxSteps: 6 },
       options: { redactSecrets: ["SecretTok-88!"] },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://hosp.example/portal",
           title: "Portal",
           domRevision: tabStep + 1,
@@ -3616,13 +3510,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [],
           elements: [{ id: "0", tag: "button", label: "Care Team", targetSelector: "#care", consequence: "navigate" }],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           tabStep++;
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           if (tabStep === 0) {
             return {
               action: {
@@ -3640,7 +3534,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               quotes: ["Allergy: Pollen", "Dr. Kara Bickham"],
             },
           };
-        },
+        }),
       },
     });
     const reasonRes = await reasonEngine.run();
@@ -3656,7 +3550,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         requireApprovalForCommit: false,
       },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: commitSubmitted ? "https://grid.example/receipt" : "https://grid.example/pay",
           title: commitSubmitted ? "Payment Confirmed" : "Utility Payment",
           domRevision: commitSubmitted ? 2 : 1,
@@ -3666,13 +3560,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             ? []
             : [{ id: "0", tag: "button", type: "submit", label: "Submit Utility Payment", targetSelector: "#submit-pay", consequence: "commit" }],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           commitSubmitted = true;
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           commitPhaseTurn++;
           if (commitPhaseTurn === 1) {
             return {
@@ -3686,7 +3580,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           return {
             action: { kind: "complete", summary: "Paid #MGU-55402", quotes: ["Confirmation #MGU-55402"] },
           };
-        },
+        }),
       },
     });
     const commitGuardRes = await commitGuardEngine.run();
@@ -3694,7 +3588,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(commitSubmitted).toBe(true);
     expect(commitPhaseTurn).toBe(3);
 
-    // 7. Async JS OAuth/SSO redirect settle + permitted cross-origin/same-site navigation in page-command.mjs (untrusted origin still blocked!)
     await ensureBrowser();
     const ssoOrigin = "https://app.sso-redirect.example";
     const idpOrigin = "https://idp-oauth.example";
@@ -3764,7 +3657,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       networkIdleTimeoutMs: 1500,
       networkQuietMs: 50,
     });
-    // 7a. Cross-origin OAuth redirect in allowedOrigins succeeds & settles cleanly!
     await ssoTransport.navigate!(`${ssoOrigin}/login`);
     const loginSnap = await ssoTransport.snapshot();
     const ssoBtn = (loginSnap.elements as Record<string, unknown>[]).find(
@@ -3779,10 +3671,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(clickRes.dispatched).toBe(true);
     const afterSsoSnap = await ssoTransport.snapshot();
     expect(String(afterSsoSnap.url)).toBe(`${idpOrigin}/authorize`);
-    expect(String(afterSsoSnap.text ?? "")).toContain("Federated SSO Ready");
+    expect(asText(afterSsoSnap.text)).toContain("Federated SSO Ready");
     expect(afterSsoSnap.effectViolation).toBeUndefined();
 
-    // 7b. Same-site subdomain redirect succeeds cleanly!
     await ssoTransport.navigate!(`${ssoOrigin}/login`);
     const subSnap = await ssoTransport.snapshot();
     const subBtn = (subSnap.elements as Record<string, unknown>[]).find(
@@ -3796,9 +3687,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     const afterSubSnap = await ssoTransport.snapshot();
     expect(String(afterSubSnap.url)).toBe(`${subAuthOrigin}/authorize`);
-    expect(String(afterSubSnap.text ?? "")).toContain("Same-Site Ready");
+    expect(asText(afterSubSnap.text)).toContain("Same-Site Ready");
 
-    // 7c. Untrusted cross-origin redirect is STILL cancelled and reports effectViolation!
     await ssoTransport.navigate!(`${ssoOrigin}/login`);
     const evilSnap = await ssoTransport.snapshot();
     const evilBtn = (evilSnap.elements as Record<string, unknown>[]).find(
@@ -3828,14 +3718,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     ssoTransport.dispose();
     await ssoCtx.close();
 
-    // 8. Missing requested confirmation ID 1-retry guard + Clef omits meta_complete after rejection + auto memoryNotes on tab switch + POLICY_BLOCKED immediate prune
     let detailsOpened = false;
     let missingCodeTurn = 0;
     const missingCodeClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         missingCodeTurn++;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         if (missingCodeTurn === 1) {
           expect(na.meta_complete).toBeDefined();
           return {
@@ -3848,7 +3737,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           };
         }
         if (missingCodeTurn === 2) {
-          // Immediately after rejection warning, Clef omits meta_complete so planner opens See details!
           expect(na.meta_complete).toBeUndefined();
           return {
             model: "@cf/cloudflare/clef",
@@ -3868,12 +3756,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 120, output_tokens: 0 },
         };
-      },
+      }),
     });
     const missingCodeEngine = createWalkthroughEngine({
       goal: { instruction: "Find the pending payment and report its confirmation number", maxSteps: 8 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: detailsOpened ? "https://card.example/activity/1" : "https://card.example/overview",
           title: detailsOpened ? "Payment Details" : "Accounts Overview",
           domRevision: detailsOpened ? 2 : 1,
@@ -3885,10 +3773,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             ? []
             : [{ id: "0", tag: "button", label: "See details", targetSelector: "#details", consequence: "navigate" }],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           detailsOpened = true;
           return { dispatched: true };
-        },
+        }),
       },
       planner: missingCodeClef,
     });
@@ -3897,7 +3785,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(detailsOpened).toBe(true);
     expect((missingCodeRes.quotes ?? []).some((q) => q.includes("CHS-20261003-991122"))).toBe(true);
 
-    // 8b. Auto-retain compact tab summary in memoryNotes when planner omits note across SPA tab switches
     let autoTab = 0;
     let seenAutoMemory: string[] = [];
     const autoTabs = [
@@ -3908,7 +3795,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const autoMemEngine = createWalkthroughEngine({
       goal: { instruction: "Check Allergies, Care Team, and Test Results", maxSteps: 6 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://hosp.example/spa",
           title: "Hospital Portal",
           domRevision: autoTab + 1,
@@ -3917,13 +3804,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           structuredRegions: { pageHeading: autoTabs[autoTab].heading },
           elements: [{ id: "0", tag: "button", label: "Next Tab", targetSelector: "#tab-next", consequence: "navigate" }],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           autoTab = Math.min(autoTab + 1, autoTabs.length - 1);
           return { dispatched: true };
-        },
+        }),
       },
       planner: {
-        plan: async (input) => {
+        plan: (input) => Promise.resolve().then(() => {
           seenAutoMemory = (input.memoryNotes as string[]) ?? [];
           if (autoTab < 2) {
             return { action: { kind: "click", ref: "e0", reason: "Open next tab" } };
@@ -3935,7 +3822,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               quotes: ["Pollen", "Dr. Kara Bickham", "Urea nitrogen"],
             },
           };
-        },
+        }),
       },
     });
     const autoMemRes = await autoMemEngine.run();
@@ -3943,13 +3830,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(seenAutoMemory.some((m) => m.startsWith("[Allergies]") && m.includes("Pollen"))).toBe(true);
     expect(seenAutoMemory.some((m) => m.startsWith("[Care Team]") && m.includes("Dr. Kara Bickham"))).toBe(true);
 
-    // 8c. POLICY_BLOCKED control pruned immediately on first refusal in createClefWalkthroughPlanner
     let prunedCheckCalled = false;
     const policyPruneClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-omni",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         prunedCheckCalled = true;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         expect(na.follow_e0).toBeUndefined();
         return {
           model: "@cf/cloudflare/clef-omni",
@@ -3959,7 +3845,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 100, output_tokens: 0 },
         };
-      },
+      }),
     });
     const policyPruneOut = await policyPruneClef.plan({
       goal: { instruction: "Find the listed price and report it", constraints: [] },
@@ -3985,17 +3871,16 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(prunedCheckCalled).toBe(true);
     expect(policyPruneOut.action?.kind).toBe("complete");
 
-    // 9. Comma-separated US address component splitting + pre-filled input update before submit on update goals + missing-download guard + no complete right after unsubmitted fill
     let addrCriteria: Record<string, string> = {};
     let addrNa: Record<string, string> = {};
     const updateClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         const qs = payload.questions as Record<string, { criteria: Record<string, string> }>;
-        addrNa = qs.next_action!.criteria;
-        addrCriteria = qs.fill_e0!.criteria;
-        const streetKey = Object.entries(qs.fill_e0!.criteria).find(([, v]) => v === "1048 Maple St")![0];
-        const cityKey = Object.entries(qs.fill_e1!.criteria).find(([, v]) => v === "Columbus")![0];
+        addrNa = qs.next_action.criteria;
+        addrCriteria = qs.fill_e0.criteria;
+        const streetKey = Object.entries(qs.fill_e0.criteria).find(([, v]) => v === "1048 Maple St")![0];
+        const cityKey = Object.entries(qs.fill_e1.criteria).find(([, v]) => v === "Columbus")![0];
         return {
           model: "@cf/cloudflare/clef",
           answers: {
@@ -4006,7 +3891,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 130, output_tokens: 0 },
         };
-      },
+      }),
     });
     const updateOut = await updateClef.plan({
       goal: { instruction: "Update mailing address to 1048 Maple St, Apt 4B, Columbus, OH 43215 and save", constraints: [] },
@@ -4044,14 +3929,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
     });
 
-    // 9b. Missing requested download 1-retry guard + Clef suppresses meta_complete right after unsubmitted search fill
     let dlCount = 0;
     let dlTurn = 0;
     const dlClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-omni",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         dlTurn++;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         if (dlTurn === 1) {
           return {
             model: "@cf/cloudflare/clef-omni",
@@ -4081,12 +3965,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 100, output_tokens: 0 },
         };
-      },
+      }),
     });
     const dlEngine = createWalkthroughEngine({
       goal: { instruction: "Download the policy declarations PDF", maxSteps: 8 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://ins.example/policies",
           title: "Policies",
           domRevision: dlCount + 1,
@@ -4096,27 +3980,26 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             { id: "0", tag: "button", label: "Download Policy PDF", targetSelector: "#dl", consequence: "navigate" },
           ],
         }),
-        execute: async () => {
+        execute: () => Promise.resolve().then(() => {
           dlCount++;
           return { dispatched: true, downloaded: true };
-        },
+        }),
       },
       planner: dlClef,
       ports: {
-        observeDownload: async () => ({ ok: true, count: dlCount }),
+        observeDownload: () => Promise.resolve({ ok: true, count: dlCount }),
       },
     });
     const dlRes = await dlEngine.run();
     expect(dlRes.status).toBe("completed");
     expect(dlCount).toBe(1);
 
-    // 9c. Right after filling a search box (urlChanged: false) with an active submit button, Clef omits meta_complete so Search is submitted first!
     let searchCheckCalled = false;
     const searchGuardClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef-omni",
-      runModel: async (_m, payload) => {
+      runModel: (_m, payload) => Promise.resolve().then(() => {
         searchCheckCalled = true;
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         expect(na.meta_complete).toBeUndefined();
         return {
           model: "@cf/cloudflare/clef-omni",
@@ -4126,7 +4009,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 100, output_tokens: 0 },
         };
-      },
+      }),
     });
     const searchGuardOut = await searchGuardClef.plan({
       goal: { instruction: 'Search for "Computing and Internet" and report price', constraints: [] },
@@ -4153,20 +4036,11 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(searchCheckCalled).toBe(true);
     expect(searchGuardOut.action).toMatchObject({ kind: "click", ref: "e1" });
 
-    // 10. Verifier #144 regressions:
-    //     (a) click on untrusted <a href> triggers NeedsUntrustedOriginApproval AND is cancelled by page-command.mjs;
-    //     (b) follow on targetSelector: null same-origin <a> executes under FULL taskPolicy (nodeId+snapshotId) without firing onclick;
-    //     (c) multi-tenant suffixes (workers.dev, s3.amazonaws.com) blocked even with allowSameSiteSubdomains=true & transport defaults allowSameSiteSubdomains=false;
-    //     (d) quoted passwords, space-separated OTP/PIN/verification codes, and options.redactSecrets redacted everywhere incl. request_host_port;
-    //     (e) reused Clef planner resets per-run state at stepIndex=0 & history=[];
-    //     (f) readOnly date inputs emit select / mode:"select", non-date readOnly inputs skipped, and transport visualGuidance.goalSummary takes precedence!
-    // 10a. Untrusted origin click on <a> triggers NeedsUntrustedOriginApproval in createWalkthroughEngine
-    let untrustedClickHandoff = "";
     const untrustedClickEngine = createWalkthroughEngine({
       goal: { instruction: "Click link", maxSteps: 4 },
       options: { redactSecrets: ["CustomSecret-77!"] },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://app.example/home",
           title: "Home",
           domRevision: 1,
@@ -4183,22 +4057,20 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             },
           ],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: { kind: "click", ref: "e0", reason: "Click external link" },
         }),
       },
     });
     const ucPause = await untrustedClickEngine.step();
     expect(ucPause.status).toBe("paused");
-    untrustedClickHandoff = ucPause.handoff?.kind ?? "";
+    const untrustedClickHandoff = ucPause.handoff?.kind ?? "";
     expect(untrustedClickHandoff).toBe("NeedsUntrustedOriginApproval");
     expect(String(ucPause.handoff?.targetLabel ?? "")).not.toContain("CustomSecret-77!");
 
-    // 10b. Real Chromium: follow on targetSelector: null <a> runs under full taskPolicy without executing onclick,
-    //      click on untrusted <a href> is blocked by page-command.mjs, AND default allowSameSiteSubdomains=false blocks subdomain redirect!
     await ensureBrowser();
     const secOrigin = "https://app.workers.dev";
     const evilTenant = "https://evil.workers.dev";
@@ -4249,7 +4121,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     await secTransport.navigate!(`${secOrigin}/search`);
     const dupSnap = await secTransport.snapshot();
-    // Click on untrusted cross-tenant <a> (evil.workers.dev from app.workers.dev even with allowSameSiteSubdomains=true!) MUST be blocked!
     const evilA = (dupSnap.elements as Record<string, unknown>[]).find(
       (e) => e.targetSelector === "#evil-a",
     )!;
@@ -4274,7 +4145,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(new URL(String(afterEvilA.url)).origin).toBe(secOrigin);
     expect(afterEvilA.effectViolation).toBe("navigation");
 
-    // Follow on same-origin <a> with targetSelector === null (forced via omitted expectedSelector) succeeds with FULL taskPolicy and NEVER runs onclick!
     const prodA = (afterEvilA.elements as Record<string, unknown>[]).find(
       (e) => e.label === "Product A",
     )!;
@@ -4289,7 +4159,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(await secPage.evaluate(() => (window as unknown as { __onclickFired?: boolean }).__onclickFired === true)).toBe(false);
     secTransport.dispose();
 
-    // Default createPlaywrightWalkthroughTransport has allowSameSiteSubdomains = false (subdomain redirect blocked by default)
     const defaultSubTransport = createPlaywrightWalkthroughTransport(secPage, {
       settleMs: 10,
       networkIdleTimeoutMs: 300,
@@ -4310,7 +4179,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     defaultSubTransport.dispose();
     await secCtx.close();
 
-    // 10c. Multi-tenant public suffixes & credentialed URL checks in isOriginAllowed
     expect(
       isOriginAllowed("https://evil.workers.dev/x", {
         currentOrigin: "https://app.workers.dev",
@@ -4329,7 +4197,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       }),
     ).toBe(false);
 
-    // 10d. Quoted passwords, space-separated OTP/PIN/verification codes, and request_host_port payload redaction
     expect(
       redactSensitiveText(
         'Use password "Billworld-2026!" with OTP 482910, verification code 992014, PIN 1234, CVV 345 (Password field is empty, PIN is required)',
@@ -4341,7 +4208,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       goal: { instruction: "Upload doc", maxSteps: 4 },
       options: { redactSecrets: ["TopSecret-55!"] },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://portal.example/upload",
           title: "Upload",
           domRevision: 1,
@@ -4349,10 +4216,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           blockers: [],
           elements: [],
         }),
-        execute: async () => ({ dispatched: true }),
+        execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
-        plan: async () => ({
+        plan: () => Promise.resolve({
           action: {
             kind: "request_host_port",
             port: "file_upload",
@@ -4367,13 +4234,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(JSON.stringify(prStep.handoff)).not.toContain("TopSecret-55!");
     expect(JSON.stringify(prStep.handoff)).not.toContain("482910");
 
-    // 10e. Cross-run Clef planner reset at stepIndex === 0 && history.length === 0 + readOnly datepicker emits select & non-date readOnly skipped
-    let run2SawSelect = false;
+    let run2SawSelect: boolean;
     let roDateOutCriteria: Record<string, string> = {};
     const reusableClef = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
-      runModel: async (_m, payload) => {
-        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+      runModel: (_m, payload) => Promise.resolve().then(() => {
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action.criteria;
         roDateOutCriteria = na;
         if (na.select_e0) run2SawSelect = true;
         return {
@@ -4391,7 +4257,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           },
           usage: { input_tokens: 100, output_tokens: 0 },
         };
-      },
+      }),
     });
     const reuseObs = {
       urlOriginPath: "https://clinic.example/form",
@@ -4406,7 +4272,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
       textExcerpt: "Book",
     };
-    // Run 1 selects e0
     await reusableClef.plan({
       goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
       stepIndex: 0,
@@ -4416,7 +4281,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       warnings: [],
       userAnswers: [],
     });
-    // Mid-run step 1: e0 pruned, non-date readOnly e2 skipped, readOnly datepicker e1 emits select!
     const midRo = await reusableClef.plan({
       goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
       stepIndex: 1,
@@ -4429,7 +4293,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(roDateOutCriteria.select_e0).toBeUndefined();
     expect(roDateOutCriteria.fill_e2).toBeUndefined();
     expect(midRo.action).toMatchObject({ kind: "select", ref: "e1", text: "2026-10-20" });
-    // Run 2 (stepIndex: 0, history: []): state reset so e0 is offered again!
     run2SawSelect = false;
     await reusableClef.plan({
       goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
@@ -4442,18 +4305,17 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(run2SawSelect).toBe(true);
 
-    // 10f. Transport visualGuidance.goalSummary takes precedence over cue.goalSummary
     let seenHudGoalSummary = "";
     const hudGoalTransport = createPlaywrightWalkthroughTransport(
       {
         url: () => "https://portal.example/pay",
-        evaluate: (async (_fn: unknown, arg: unknown) => {
+        evaluate: ((_fn: unknown, arg: unknown) => {
           const arr = arg as [string, Record<string, unknown>];
-          if (arr?.[1]?.kind === "show") seenHudGoalSummary = String(arr[1].goalSummary ?? "");
-          return { ok: true };
+          if (arr?.[1]?.kind === "show") seenHudGoalSummary = asText(arr[1].goalSummary);
+          return Promise.resolve({ ok: true });
         }) as never,
-        goto: async () => {},
-        goBack: async () => {},
+        goto: () => Promise.resolve(),
+        goBack: () => Promise.resolve(),
       },
       {
         settleMs: 0,
@@ -4471,14 +4333,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(seenHudGoalSummary).toBe("Calm Custom Summary");
     hudGoalTransport.dispose();
 
-    // 10g. Two-step missing-download guard: retry #1 expands collapsed policy, retry #2 clicks Download PDF!
     let policyExpanded = false;
     let twoStepDlCount = 0;
     let twoStepTurn = 0;
     const twoStepDlEngine = createWalkthroughEngine({
       goal: { instruction: "Download the Auto Policy Declarations PDF", maxSteps: 8 },
       transport: {
-        snapshot: async () => ({
+        snapshot: () => Promise.resolve({
           url: "https://ins.example/policies",
           title: "Policies",
           domRevision: (policyExpanded ? 2 : 1) + twoStepDlCount,
@@ -4488,17 +4349,17 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             ? [{ id: "1", tag: "button", label: "Download Auto Policy Declarations PDF", targetSelector: "#dl-auto", consequence: "navigate" }]
             : [{ id: "0", tag: "summary", label: "Auto Policy", expanded: false, targetSelector: "#sum-auto", consequence: "observe" }],
         }),
-        execute: async (cmd) => {
+        execute: (cmd) => Promise.resolve().then(() => {
           if (cmd.expectedSelector === "#sum-auto") {
             policyExpanded = true;
             return { dispatched: true };
           }
           twoStepDlCount++;
           return { dispatched: true, downloaded: true };
-        },
+        }),
       },
       planner: {
-        plan: async () => {
+        plan: () => Promise.resolve().then(() => {
           twoStepTurn++;
           if (twoStepTurn === 1 || twoStepTurn === 3) {
             return { action: { kind: "complete", summary: "Early complete", quotes: ["Auto Policy Overview"] } };
@@ -4510,10 +4371,10 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
             return { action: { kind: "click", ref: "e0", reason: "Download PDF" } };
           }
           return { action: { kind: "complete", summary: "Downloaded PDF", quotes: ["Auto Policy PDF Downloaded"] } };
-        },
+        }),
       },
       ports: {
-        observeDownload: async () => ({ ok: true, count: twoStepDlCount }),
+        observeDownload: () => Promise.resolve({ ok: true, count: twoStepDlCount }),
       },
     });
     const twoStepDlRes = await twoStepDlEngine.run();
