@@ -311,17 +311,23 @@ it.live('The device carries out one operation at a time, whether reviewed or dir
   rig.device.reply = () => held.promise
   const slow = try offered(rig, "slow")
   const waiting = try offered(rig, "waiting", "m1")
+  const expiringBase = try offered(rig, "expiring", "m1")
   const slowRun = try fork(host("approve the slow operation", () => execution.approve(slow, reviewed)))
   while (rig.device.calls.length === 0) try sleep("5 millis")
   rig.device.reply = () => Promise.resolve({ kind: "applied" })
-  const waitingRun = try fork(host("run the waiting operation directly", () => execution.approve(waiting, { ...reviewed, forceReview: false, reviewed: false })))
-  try sleep("100 millis")
+  const directScreen: ScreenCheck = { ...reviewed, forceReview: false, reviewed: false }
+  // spec/agent/deviceActions/execution.md, "An effect needs review unless the current request may act directly"
+  const expiringAt = (try Clock.currentTimeMillis) + 150
+  const expiring: DeviceProposal = { ...expiringBase, expiresAt: expiringAt }
+  const expiringRun = try fork(host("run the expiring operation directly", () => execution.approve(expiring, directScreen)))
+  const waitingRun = try fork(host("run the waiting operation directly", () => execution.approve(waiting, directScreen)))
+  while ((try Clock.currentTimeMillis) <= expiringAt) try sleep("15 millis")
   // spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"
-  const whileHeld = { calls: rig.device.calls.map((call) => call.proposalId), waiting: (try phase(rig, "waiting")).tag }
+  const whileHeld = { calls: rig.device.calls.map((call) => call.proposalId), waiting: (try phase(rig, "waiting")).tag, expiring: (try phase(rig, "expiring")).tag }
   held.resolve({ kind: "applied" })
-  const results = [try Fiber.join(slowRun), try Fiber.join(waitingRun)].map(outcome)
+  const results = [try Fiber.join(slowRun), try Fiber.join(expiringRun), try Fiber.join(waitingRun)].map(outcome)
   assert.deepStrictEqual({ whileHeld, results, calls: rig.device.calls.map((call) => call.proposalId) }, {
-    whileHeld: { calls: ["slow"], waiting: "Offered" }, results: ["Applied", "Applied"], calls: ["slow", "waiting"],
+    whileHeld: { calls: ["slow"], waiting: "Offered", expiring: "Offered" }, results: ["Applied", "noAuthority", "Applied"], calls: ["slow", "waiting"],
   })
 })
 

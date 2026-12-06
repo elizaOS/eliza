@@ -411,8 +411,10 @@ effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, J
 }
 
 effect function directly<Op>(ports: DeviceExecutionPorts<Op>, direct: DirectRuns, message: number, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck): ApproveResult!! {
+  const current: AuthorityCheck = { ...check, unexpired: (try Clock.currentTimeMillis) < proposal.expiresAt }
+  if (authorityOf(current) !== "DirectRequest") return { kind: "noAuthority" }
   if (!(try admitted(direct, message, proposal))) return { kind: "noAuthority" }
-  return try onExit(attempted(ports, attempt, operation, proposal, check, (work) => work), effect (ended) => {
+  return try onExit(attempted(ports, attempt, operation, proposal, current, (work) => work), effect (ended) => {
     const applied = Exit.isSuccess(ended) && ended.value.kind === "settled" && ended.value.result.tag === "Applied"
     if (!applied) try Effect.ignore(direct.desk.send({ type: "stop", message }))
   })
