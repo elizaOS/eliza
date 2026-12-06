@@ -1,0 +1,155 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+import { assert, it } from "@effect/vitest"
+import {
+  MirrorActionRefused,
+  actOnMirroredNotification,
+  listMirroredNotifications,
+  noticesClient,
+  type MirrorStatus,
+  type NoticeRow,
+  type NotificationsNativePlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeRow(index: number, overrides: Partial<NoticeRow> = {}): NoticeRow {
+  return {
+    id: `notice-${index}`,
+    revision: `rev-${index}`,
+    source: "external",
+    appLabel: "ChatApp",
+    title: `Message ${index}`,
+    text: `Private text ${index}`,
+    at: 1700000000000 + index,
+    clearable: true,
+    canOpen: true,
+    ...overrides,
+  }
+}
+
+function createFakeNotificationsBridge(options: {
+  readonly mirror?: Partial<MirrorStatus>
+  readonly rows?: readonly NoticeRow[]
+} = {}) {
+  const calls = { list: 0, open: 0, dismiss: 0 }
+  const mirrorStatus: MirrorStatus = {
+    revision: "mirror-rev-1",
+    enabled: true,
+    accessGranted: true,
+    connected: true,
+    paused: false,
+    history: true,
+    historyUnavailable: false,
+    apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.bank", label: "BankApp", preview: false, available: true },
+    ],
+    ...options.mirror,
+  }
+
+  const plugin: NotificationsNativePlugin = {
+    workflowPresentationCapabilities: async () => ({ protocol: 2 }),
+    pendingWorkflowTap: async () => ({}),
+    consumeWorkflowTap: async () => ({}),
+    postWorkflow: async () => ({ status: "posted" }),
+    workflowReceipt: async () => ({ status: "posted" }),
+    noticeOwner: async () => ({ withdrawn: 0, suspended: [] }),
+    postWorkflowApproval: async () => ({ status: "posted" }),
+    resumeWorkflowApproval: async () => ({ status: "posted" }),
+    withdrawWorkflowApproval: async () => ({}),
+    status: async () => ({ appEnabled: true, permissionGranted: true, interruption: "all", channels: [], scope: "owner" }),
+    openChannelSettings: async () => ({}),
+    crossAppStatus: async () => mirrorStatus,
+    notificationApps: async () => ({ apps: [{ packageName: "com.chat", label: "ChatApp" }] }),
+    setNotificationPolicy: async () => mirrorStatus,
+    resumeCrossApp: async () => mirrorStatus,
+    openNotificationAccess: async () => ({}),
+    notificationHistory: async () => ({ items: [] }),
+    clearNotificationHistory: async () => ({}),
+    list: async () => {
+      calls.list += 1
+      return { items: [...(options.rows ?? [])], scope: "owner" }
+    },
+    open: async () => {
+      calls.open += 1
+      return {}
+    },
+    dismiss: async () => {
+      calls.dismiss += 1
+      return {}
+    },
+    clear: async ({ items }) => ({ outcomes: items.map((item) => ({ id: item.id, status: "requested" })) }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+
+  return { client: noticesClient({ plugin }), calls }
+}
+
+it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-preview notices, and allow open/dismiss while current (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const rows: readonly NoticeRow[] = [
+    makeRow(1, { appLabel: "ChatApp", text: "See you at 5" }),
+    makeRow(2, { appLabel: "ChatApp", text: "2FA code 999111", redacted: true }),
+    makeRow(3, { appLabel: "BankApp", text: "Balance $5000" }),
+  ]
+  const { client, calls } = createFakeNotificationsBridge({ rows })
+
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
+  const opened = try actOnMirroredNotification({ row: rows[0]!, action: "open", context: { unlocked: true, foreground: true } }, client)
+  const dismissed = try actOnMirroredNotification({ row: rows[2]!, action: "dismiss", context: { unlocked: true, foreground: true } }, client)
+
+  try equal({
+    outcome: listed.outcome,
+    texts: listed.items.map((item) => item.text),
+    redactedFlags: listed.items.map((item) => item.redacted === true),
+    openedAction: opened.action,
+    dismissedAction: dismissed.action,
+    calls,
+  }, {
+    outcome: "MirrorRows",
+    texts: ["See you at 5", "", ""],
+    redactedFlags: [false, true, true],
+    openedAction: "open",
+    dismissedAction: "dismiss",
+    calls: { list: 1, open: 1, dismiss: 1 },
+  })
+})
+
+it.effect(`Mirror withholds rows when paused or locked and refuses partial output above the 100-row limit (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable")`, effect () => {
+  const paused = createFakeNotificationsBridge({ mirror: { paused: true }, rows: [makeRow(1)] })
+  const pausedResult = try listMirroredNotifications({ unlocked: true, foreground: true }, paused.client)
+  const lockedAction = actOnMirroredNotification({ row: makeRow(1), action: "open", context: { unlocked: false, foreground: true } }, paused.client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+
+  const locked = createFakeNotificationsBridge({ rows: [makeRow(1)] })
+  const lockedResult = try listMirroredNotifications({ unlocked: false, foreground: false }, locked.client)
+
+  const overLimitRows = Array.from({ length: 101 }, (_, idx) => makeRow(idx + 1))
+  const overLimit = createFakeNotificationsBridge({ rows: overLimitRows })
+  const overLimitResult = try listMirroredNotifications({ unlocked: true, foreground: true }, overLimit.client)
+
+  const atLimitRows = Array.from({ length: 100 }, (_, idx) => makeRow(idx + 1))
+  const atLimit = createFakeNotificationsBridge({ rows: atLimitRows })
+  const atLimitResult = try listMirroredNotifications({ unlocked: true, foreground: true }, atLimit.client)
+
+  try equal({
+    pausedOutcome: pausedResult.outcome,
+    pausedListCalls: paused.calls.list,
+    lockedOutcome: lockedResult.outcome,
+    lockedListCalls: locked.calls.list,
+    lockedAction,
+    overLimitOutcome: overLimitResult.outcome,
+    overLimitReturnedRows: overLimitResult.items.length,
+    atLimitOutcome: atLimitResult.outcome,
+    atLimitReturnedRows: atLimitResult.items.length,
+  }, {
+    pausedOutcome: "MirrorWithheld",
+    pausedListCalls: 0,
+    lockedOutcome: "MirrorWithheld",
+    lockedListCalls: 0,
+    lockedAction: "open",
+    overLimitOutcome: "MirrorOverLimit",
+    overLimitReturnedRows: 0,
+    atLimitOutcome: "MirrorRows",
+    atLimitReturnedRows: 100,
+  })
+})

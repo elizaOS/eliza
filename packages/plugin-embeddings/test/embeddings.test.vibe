@@ -16,6 +16,7 @@ import {
   readSecretSetting,
   type SecretSettingInput,
   type SettingInstance,
+  type UUID,
 } from "@elizaos/core"
 import {
   embeddingsPlugin,
@@ -34,6 +35,12 @@ import {
 module node {
   import { once } from "node:events"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ enableAutonomy: false, logLevel: "fatal", character: { name: "Agent", bio: [] } })
+  }
 
   export interface CapturedRequest {
     readonly path: string
@@ -63,13 +70,13 @@ module node {
   ): Promise<EmbeddingTestServer> {
     const requests: CapturedRequest[] = []
     const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      const payloadBuffers: Buffer[] = []
+      req.on("data", (piece: Buffer) => payloadBuffers.push(piece))
       req.on("end", () => {
         const captured: CapturedRequest = {
           path: req.url ?? "",
           authorization: req.headers.authorization,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body: Buffer.concat(payloadBuffers).toString("utf8"),
         }
         requests.push(captured)
         onRequest(captured, req, res)
@@ -89,7 +96,7 @@ module node {
     }
   }
 }
-import { httpFetch, parseJson, startEmbeddingServer } from node
+import { httpFetch, makeBaseRuntime, parseJson, startEmbeddingServer } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -107,21 +114,159 @@ function makeRuntime(
 ): RecordedRuntime {
   const events: Array<{ readonly event: string; readonly payload: unknown }> = []
   const reportedErrors: Array<{ readonly scope: string; readonly error: unknown; readonly context: unknown }> = []
-  const runtime = {
-    agentId: "00000000-0000-0000-0000-000000000001",
-    getSetting: (key: string) => (Object.hasOwn(settings, key) ? settings[key] : null),
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, Object.hasOwn(settings, setting.key) ? settings[setting.key] : null),
-    emitEvent: async (event: string, payload: unknown) => {
-      events.push({ event, payload })
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => (Object.hasOwn(settings, key) ? settings[key] : null)
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, Object.hasOwn(settings, setting.key) ? settings[setting.key] : null)
+  runtime.emitEvent = async (event: string | string[], payload: unknown) => {
+    const names = Array.isArray(event) ? event : [event]
+    for (const name of names) {
+      events.push({ event: name, payload })
       if (options?.emitEvent) {
-        await options.emitEvent(event, payload)
+        await options.emitEvent(name, payload)
       }
-    },
-    reportError: (scope: string, error: unknown, context?: unknown) => {
-      reportedErrors.push({ scope, error, context })
-    },
-  } as unknown as IAgentRuntime
+    }
+  }
+  runtime.reportError = (scope: string, error: unknown, context?: Record<string, unknown>) => {
+    reportedErrors.push({ scope, error, context })
+  }
   return { runtime, events, reportedErrors }
+}
+
+function createProbeDatabaseAdapter(onDimension: (dimension: number) => void): IDatabaseAdapter {
+  const cache = new Map<string, unknown>()
+  const unsupported = async (): Promise<never> => {
+    throw new Error("Unsupported test adapter operation")
+  }
+  return {
+    db: {},
+    documentListQueryCapability: 4,
+    initialize: unsupported,
+    isReady: async () => true,
+    close: async () => undefined,
+    getConnection: unsupported,
+    getAgents: unsupported,
+    getAgentsByIds: unsupported,
+    createAgents: unsupported,
+    updateAgents: unsupported,
+    deleteAgents: unsupported,
+    upsertAgents: unsupported,
+    countAgents: unsupported,
+    cleanupAgents: unsupported,
+    ensureEmbeddingDimension: async (dimension: number) => { onDimension(dimension) },
+    clearEmbeddingsOutsideActiveDimension: async () => [],
+    transaction: unsupported,
+    getEntitiesForRooms: unsupported,
+    createEntities: unsupported,
+    upsertEntities: unsupported,
+    searchEntitiesByName: unsupported,
+    getEntitiesByNames: unsupported,
+    queryEntities: unsupported,
+    getComponentsByNaturalKeys: unsupported,
+    getComponentsForEntities: unsupported,
+    getEntitiesByIds: unsupported,
+    updateEntities: unsupported,
+    deleteEntities: unsupported,
+    createComponents: unsupported,
+    getComponentsByIds: unsupported,
+    updateComponents: unsupported,
+    deleteComponents: unsupported,
+    upsertComponents: unsupported,
+    patchComponents: unsupported,
+    getMemories: unsupported,
+    queryDocuments: unsupported,
+    getDocument: unsupported,
+    queryDocumentFragments: unsupported,
+    compareAndSwapDocument: unsupported,
+    updateDocumentDirectGrants: unsupported,
+    replaceDocumentRevision: unsupported,
+    deleteDocumentWithSnapshot: unsupported,
+    getMemoriesByIds: unsupported,
+    searchMessages: unsupported,
+    getMemoriesByRoomIds: unsupported,
+    getCachedEmbeddings: unsupported,
+    getLogs: unsupported,
+    getLogInventory: unsupported,
+    createLogs: async () => undefined,
+    getLogsByIds: unsupported,
+    updateLogs: unsupported,
+    deleteLogs: unsupported,
+    searchMemories: unsupported,
+    createMemories: unsupported,
+    updateMemories: unsupported,
+    updateMemoryEmbedding: unsupported,
+    deleteMemories: unsupported,
+    upsertMemories: unsupported,
+    deleteAllMemories: unsupported,
+    countMemories: unsupported,
+    getAllWorlds: unsupported,
+    getWorldsByIds: unsupported,
+    createWorlds: unsupported,
+    deleteWorlds: unsupported,
+    updateWorlds: unsupported,
+    upsertWorlds: unsupported,
+    getRoomsByIds: unsupported,
+    createRooms: unsupported,
+    deleteRoomsByWorldIds: unsupported,
+    getRoomsForParticipants: unsupported,
+    getRoomsByWorlds: unsupported,
+    updateRooms: unsupported,
+    deleteRooms: unsupported,
+    upsertRooms: unsupported,
+    getParticipantsForEntities: unsupported,
+    getParticipantsForRooms: unsupported,
+    areRoomParticipants: unsupported,
+    createRoomParticipants: unsupported,
+    deleteParticipants: unsupported,
+    updateParticipants: unsupported,
+    getParticipantUserStates: unsupported,
+    updateParticipantUserStates: unsupported,
+    getRelationshipsByPairs: unsupported,
+    getRelationships: unsupported,
+    createRelationships: unsupported,
+    getRelationshipsByIds: unsupported,
+    updateRelationships: unsupported,
+    deleteRelationships: unsupported,
+    getCaches: async <T>(keys: string[]) => new Map(keys.flatMap((k) => (cache.has(k) ? [[k, cache.get(k) as T]] : []))),
+    setCaches: async (entries) => {
+      for (const entry of entries) cache.set(entry.key, entry.value)
+      return true
+    },
+    deleteCaches: async (keys) => {
+      for (const key of keys) cache.delete(key)
+      return true
+    },
+    compareAndSetCache: unsupported,
+    getTasks: async () => [],
+    getTasksByName: unsupported,
+    createTasks: async (tasks) => tasks.map((_t, index) => `00000000-0000-0000-0000-00000000000${index + 2}` as UUID),
+    getTasksByIds: unsupported,
+    updateTasks: unsupported,
+    deleteTasks: unsupported,
+    getMemoriesByWorldId: unsupported,
+    getPairingRequests: unsupported,
+    createPairingRequests: unsupported,
+    updatePairingRequests: unsupported,
+    deletePairingRequests: unsupported,
+    getPairingAllowlists: unsupported,
+    createPairingAllowlistEntries: unsupported,
+    updatePairingAllowlistEntries: unsupported,
+    deletePairingAllowlistEntries: unsupported,
+    listConnectorAccounts: unsupported,
+    getConnectorAccount: unsupported,
+    upsertConnectorAccount: unsupported,
+    deleteConnectorAccount: unsupported,
+    setConnectorAccountCredentialRef: unsupported,
+    getConnectorAccountCredentialRef: unsupported,
+    listConnectorAccountCredentialRefs: unsupported,
+    deleteConnectorAccountCredentialRefs: unsupported,
+    appendConnectorAccountAuditEvent: unsupported,
+    createOAuthFlowState: unsupported,
+    consumeOAuthFlowState: unsupported,
+    getOAuthFlowState: unsupported,
+    updateOAuthFlowState: unsupported,
+    deleteOAuthFlowState: unsupported,
+  }
 }
 
 function vectorOf(width: number, lead: number): number[] {
@@ -207,7 +352,7 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     const { runtime: emptyBatchRuntime } = makeRuntime({ EMBEDDING_BASE_URL: "", EMBEDDING_DIMENSIONS: "not-a-number" })
     assert.deepStrictEqual(await handleBatchTextEmbedding(emptyBatchRuntime, []), [])
 
-    const invalidParamErr = await expectRejects(() => handleTextEmbedding(configured, {} as unknown as string))
+    const invalidParamErr = await expectRejects(() => handleTextEmbedding(configured, {}))
     assert.ok(invalidParamErr instanceof Error && invalidParamErr.message.includes("Invalid embedding params"))
 
     const emptyTextErr = await expectRejects(() => handleTextEmbedding(configured, "   "))
@@ -216,27 +361,8 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     const emptyBatchItemErr = await expectRejects(() => handleBatchTextEmbedding(configured, ["ok", "  "]))
     assert.ok(emptyBatchItemErr instanceof Error && emptyBatchItemErr.message.includes("empty text at index 1"))
 
-    const cache = new Map<string, unknown>()
     let ensuredDimension = 0
-    const adapter = {
-      ensureEmbeddingDimension: async (dimension: number) => { ensuredDimension = dimension },
-      clearEmbeddingsOutsideActiveDimension: async () => [],
-      getCache: async <T>(key: string) => cache.get(key) as T | undefined,
-      getCaches: async <T>(keys: string[]) => new Map(keys.flatMap((k) => (cache.has(k) ? [[k, cache.get(k) as T]] : []))),
-      setCache: async <T>(key: string, value: T) => { cache.set(key, value); return true },
-      setCaches: async (entries: Array<{ readonly key: string; readonly value: unknown }>) => {
-        for (const entry of entries) cache.set(entry.key, entry.value)
-        return true
-      },
-      deleteCache: async (key: string) => cache.delete(key),
-      deleteCaches: async (keys: string[]) => {
-        for (const key of keys) cache.delete(key)
-        return true
-      },
-      getTasks: async () => [],
-      createTasks: async (tasks: unknown[]) => tasks.map((_t, index) => `00000000-0000-0000-0000-00000000000${index + 2}`),
-      createLogs: async () => undefined,
-    } as unknown as IDatabaseAdapter
+    const adapter = createProbeDatabaseAdapter((dimension) => { ensuredDimension = dimension })
     const onDeviceEmbedder: Plugin = {
       name: "on-device-embedder",
       description: "Test on-device TEXT_EMBEDDING provider",

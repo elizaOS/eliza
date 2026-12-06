@@ -73,8 +73,10 @@ pure def lawTerminalSessionNeverPromptable(st: SessionSlotStatus): bool =
   isTerminalSessionSlot(st) implies not(isPromptableSessionSlot(st))
 pure def sometimesPoolFullAndQueued(pool: AdmissionPool): bool =
   pool.activeWorkers == pool.maxWorkers and pool.queuedCount > 0
+pure val eval_witness_sometimesPoolFullAndQueued = ("spawnWorker", "spawnWorker", "enqueueWorker")
 pure def sometimesDiskBackpressure(pool: AdmissionPool): bool =
   pool.diskBlocked
+pure val eval_witness_sometimesDiskBackpressure = ("spawnWorker", ("setDiskBackpressure", true))
 ```
 
 

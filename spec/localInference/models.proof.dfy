@@ -229,6 +229,21 @@ lemma clearAssignment_ensures(s: LocalModels, slot: ModelSlot)
   }
 }
 
+lemma setAssignment_ensures(s: LocalModels, slot: ModelSlot, modelId: string)
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> alwaysSlotsMatchTheirModelsRole(setAssignment(s, slot, modelId)))
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> alwaysActiveModelPassedItsChecks(setAssignment(s, slot, modelId)))
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> alwaysAssignedModelsAreInstalled(setAssignment(s, slot, modelId)))
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> stepOneAssignmentPerChange(s, "setAssignment", setAssignment(s, slot, modelId)))
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> stepUnreadableAssignmentsAreKept(s, setAssignment(s, slot, modelId)))
+  ensures (inv(s) ==> canSetAssignment(s, slot, modelId) ==> stepUnreadableModelsStayUnreadable(s, setAssignment(s, slot, modelId)))
+{
+  if inv(s) && canSetAssignment(s, slot, modelId) {
+    var after := setAssignment(s, slot, modelId);
+    LocalFoldsHold(s);
+    LocalFoldsKept(after);
+  }
+}
+
 lemma assignmentsUnreadable_ensures(s: LocalModels)
   ensures (inv(s) ==> canAssignmentsUnreadable(s) ==> alwaysSlotsMatchTheirModelsRole(assignmentsUnreadable(s)))
   ensures (inv(s) ==> canAssignmentsUnreadable(s) ==> alwaysActiveModelPassedItsChecks(assignmentsUnreadable(s)))

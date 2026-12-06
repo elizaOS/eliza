@@ -63,7 +63,7 @@ module node {
             process.stderr.write(`${module.name} could not be imported: ${String(error)}\n`)
             return undefined
           })
-          if (plugin === undefined) toConsole({ type: "notLoaded", name: module.name, cause: "ImportFailed" })
+          if (plugin === undefined) toConsole({ type: "notLoaded", name: module.name, loadCause: "ImportFailed" })
           else Queue.offerUnsafe(requests, { packageName: module.name, plugin: plugin.loaded })
         }
       })()
@@ -75,7 +75,7 @@ module node {
         serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
         report: (report) => {
           if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
-          if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, cause: report.cause })
+          if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: report.cause })
           toConsole({ type: "swapDone", name: report.packageName, verdict: report.outcome, ms: report.ms, handles: report.handles })
         },
       }

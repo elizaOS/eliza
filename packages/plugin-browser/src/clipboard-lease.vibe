@@ -1,0 +1,111 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "A lease keeps the command it was admitted with until it is cleaned up"; spec/browser/clipboardLease.md, "An active lease is always cleaned up"
+import * as Lease from "../gen/browser__clipboardLease.effect.vibe"
+import type { ClipboardLeaseEvent, ClipboardLeaseState } from "@elizaos/plugin-browser-client"
+
+export interface ClipboardBackendPort {
+  readonly port: number
+  readonly executable: string
+  readonly env: Readonly<Record<string, string>>
+  isAvailable(): boolean!!
+  read(): (string | undefined)!!
+  write(value: string): boolean!!
+  clear(): boolean!!
+}
+
+export interface ClipboardLeaseHandle {
+  state(): ClipboardLeaseState!!
+  step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!!
+  receive(input: unknown): (ClipboardLeaseState | undefined)!!
+  admit(secret: string): (ClipboardLeaseState | undefined)!!
+  switchBackend(port: number): (ClipboardLeaseState | undefined)!!
+  observeNewerCopy(value: string): (ClipboardLeaseState | undefined)!!
+  removeBoundExecutable(): (ClipboardLeaseState | undefined)!!
+  finish(): (ClipboardLeaseState | undefined)!!
+  activeSecret(): (string | undefined)!!
+}
+
+export effect function makeClipboardLease(backends: readonly ClipboardBackendPort[], start: ClipboardLeaseState = Lease.initial): ClipboardLeaseHandle!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(Lease.machine(start), scope)
+  const machine = Context.get(built, Lease.Machine)
+  const ports = new Map<number, ClipboardBackendPort>(backends.map((backend) => [backend.port, backend]))
+  let heldSecret: string | undefined
+
+  effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      if (event.type === "finishLease") heldSecret = undefined
+      return next
+    } catch () => undefined
+  }
+
+  effect function receive(input: unknown): (ClipboardLeaseState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      if (next.phase === "LeaseFinished") heldSecret = undefined
+      return next
+    } catch () => undefined
+  }
+
+  effect function admit(secret: string): (ClipboardLeaseState | undefined)!! {
+    const current = try machine.get()
+    const backend = ports.get(current.current)
+    const next = try step({ type: "admitLease" })
+    if (next === undefined) return undefined
+    heldSecret = secret
+    if (backend !== undefined && (try backend.isAvailable())) {
+      try backend.write(secret)
+    }
+    return next
+  }
+
+  effect function observeNewerCopy(value: string): (ClipboardLeaseState | undefined)!! {
+    const current = try machine.get()
+    const next = try step({ type: "copyNewer" })
+    if (next === undefined) return undefined
+    const bound = ports.get(current.bound)
+    if (bound !== undefined && (try bound.isAvailable())) {
+      try bound.write(value)
+    }
+    return next
+  }
+
+  effect function finish(): (ClipboardLeaseState | undefined)!! {
+    const current = try machine.get()
+    if (current.phase !== "LeaseActive") return undefined
+    const bound = ports.get(current.bound)
+    if (bound !== undefined && current.available.includes(current.bound) && (try bound.isAvailable())) {
+      const existing = try bound.read()
+      if (heldSecret !== undefined && existing === heldSecret) {
+        try bound.clear()
+      }
+    }
+    heldSecret = undefined
+    return try step({ type: "finishLease" })
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    admit,
+    switchBackend: (port) => step({ type: "switchBackend", port }),
+    observeNewerCopy,
+    removeBoundExecutable: () => step({ type: "removeExecutable" }),
+    finish,
+    activeSecret: () => Effect.sync(() => heldSecret),
+  }
+}
+
+export effect function withScopedClipboardLease<A, E, R>(
+  backends: readonly ClipboardBackendPort[],
+  secret: string,
+  use: (lease: ClipboardLeaseHandle) => A!E!R,
+): A!E!(R | Scope.Scope) {
+  const lease = try makeClipboardLease(backends)
+  try Scope.addFinalizer(try Effect.scope, effect {
+    try lease.finish()
+  })
+  try lease.admit(secret)
+  return try use(lease)
+}

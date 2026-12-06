@@ -111,54 +111,32 @@ const taskSnapshotCommand = (id: string) => ({
 });
 
 describe('command handler manual-activity receipts and reply IDs (spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity")', () => {
-  it("marks manualActivity.captureGap true when installManualActivity returns no installed confirmation", async () => {
-    const { handler, sender, sent } = makeHandlerHarness({
-      manualActivityResult: [{ frameId: 0, result: null }],
-    });
+  async function assertSnapshotCaptureGap(manualActivityResult: unknown, id: string, expectedGap: boolean) {
+    const { handler, sender, sent } = makeHandlerHarness({ manualActivityResult });
     await handler(validBindMessage(), sender, () => true);
-    await handler(taskSnapshotCommand("snap-1"), sender, () => true);
-
+    await handler(taskSnapshotCommand(id), sender, () => true);
     const reply = sent.at(-1) as {
       ok: boolean;
       result?: { frames: Array<{ frameId: number; manualActivity?: { captureGap: boolean } }> };
     };
     expect(reply.ok).toBe(true);
-    expect(reply.result?.frames[0]?.manualActivity?.captureGap).toBe(true);
+    expect(reply.result?.frames[0]?.manualActivity?.captureGap).toBe(expectedGap);
+  }
+
+  it("marks manualActivity.captureGap true when installManualActivity returns no installed confirmation", async () => {
+    await assertSnapshotCaptureGap([{ frameId: 0, result: null }], "snap-1", true);
   });
 
   it("handles non-array installManualActivity executeScript receipts as captureGap true instead of UNCERTAIN_OUTCOME", async () => {
-    const { handler, sender, sent } = makeHandlerHarness({
-      manualActivityResult: undefined,
-    });
-    await handler(validBindMessage(), sender, () => true);
-    await handler(taskSnapshotCommand("snap-2"), sender, () => true);
-
-    const reply = sent.at(-1) as {
-      ok: boolean;
-      result?: { frames: Array<{ frameId: number; manualActivity?: { captureGap: boolean } }> };
-    };
-    expect(reply.ok).toBe(true);
-    expect(reply.result?.frames[0]?.manualActivity?.captureGap).toBe(true);
+    await assertSnapshotCaptureGap(undefined, "snap-2", true);
   });
 
   it("keeps captureGap false when installManualActivity confirms installation with no gaps", async () => {
-    const { handler, sender, sent } = makeHandlerHarness({
-      manualActivityResult: [
-        {
-          frameId: 0,
-          result: { installed: true, captureGap: false, refused: [], unconfirmed: [] },
-        },
-      ],
-    });
-    await handler(validBindMessage(), sender, () => true);
-    await handler(taskSnapshotCommand("snap-3"), sender, () => true);
-
-    const reply = sent.at(-1) as {
-      ok: boolean;
-      result?: { frames: Array<{ frameId: number; manualActivity?: { captureGap: boolean } }> };
-    };
-    expect(reply.ok).toBe(true);
-    expect(reply.result?.frames[0]?.manualActivity?.captureGap).toBe(false);
+    await assertSnapshotCaptureGap(
+      [{ frameId: 0, result: { installed: true, captureGap: false, refused: [], unconfirmed: [] } }],
+      "snap-3",
+      false,
+    );
   });
 
   it("sanitizes non-string message IDs to 'invalid' in task-bind and task-guide error replies", async () => {

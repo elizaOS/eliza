@@ -78,8 +78,7 @@ const ReadPage = Schema.Struct({
 })
 const WithheldPage = Schema.Struct({ ...pageFields, withheld: Schema.Literals(["sensitive-page", "unreadable"]) })
 
-export const BrowserPage = Schema.Union([ReadPage, WithheldPage])
-export type BrowserPage = typeof BrowserPage.Type
+export schema BrowserPage = ReadPage | WithheldPage
 
 export const ReviewedEmail = Schema.Struct({
   from: line(512),

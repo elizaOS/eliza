@@ -23,9 +23,14 @@ const BrowserTabClose = Schema.Union([
   Schema.Struct({ type: Schema.Literal("browser_tab_close"), target: words(128) }),
   Schema.Struct({ type: Schema.Literal("browser_tab_close"), all: Schema.Literal(true) }),
 ])
-const BrowserTabsShow = Schema.Struct({ type: Schema.Literal("browser_tabs_show") })
+schema BrowserTabsShow {
+  readonly type: "browser_tabs_show"
+}
 const BrowserFind = Schema.Struct({ type: Schema.Literal("browser_find"), text: words(256) })
-const BrowserHistory = Schema.Struct({ type: Schema.Literal("browser_history"), action: Schema.Literals(["back", "forward", "reload", "stop"]) })
+schema BrowserHistory {
+  readonly type: "browser_history"
+  readonly action: "back" | "forward" | "reload" | "stop"
+}
 
 export const browserOperations = {
   browser_search: withoutResult(BrowserSearch, "BrowserSearch"),
