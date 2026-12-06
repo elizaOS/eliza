@@ -81,6 +81,9 @@ export effect function changeTodos(input: unknown, message: Memory) {
     }
     const selector = request.op === "create" ? request.content.trim() : request.op === "clear" ? "" : named[0] ?? reference ?? ""
     const content = todoId === 0 ? selector : matching(before, selector, todoId)[0]?.content ?? selector
+    if ((request.op === "create" || request.op === "rename") && request.content.trim() === "") {
+      return { success: false, text: "What should the to-do say?", data: { outcome: "TODO_CONTENT_MISSING" } } satisfies ActionResult
+    }
     const key = keyOf(selector)
     const facts = { operation: `todo.${request.op}`, kind: request.op === "clear" ? "todo-list" : "todo", id: request.op === "clear" ? listKey : selector, key, at }
     const target = `${facts.kind}:${facts.id}`
