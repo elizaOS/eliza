@@ -8,6 +8,7 @@ Beside the bot installation, the owner can connect their own Slack account in ea
 - [Activity](./activity.md): which messages count as unread and as mentions, the sections a conversation is listed in, and which new messages raise a notice
 - [Reviewed sends](./reviewedSend.md): a message the agent writes is posted only after the owner approves that exact text, once, with an honest outcome
 - [Screen](./screen.md): the owner's Slack screen on the device, whose reads answer only for the newest request
+- [Security](./security.md): webhook HMAC-SHA256 signature verification with timestamp freshness and bounded replay protection, and allowlisted HTTPS inbound Slack file downloads
 
 ## Story: Answer one Slack message through its proper installation and thread
 

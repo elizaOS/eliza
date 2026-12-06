@@ -1,0 +1,13 @@
+// spec/os/android/bridge.md, "Story: Admit a bridge call only with current evidence"
+import { BridgeUnavailable, MalformedReply } from "../../src/bridges/bridge.vibe"
+
+export effect function refusalOf(
+  call: () => Promise<unknown>,
+  format: (cause: unknown) => unknown,
+  includePlugin = true,
+) {
+  const { cause } = try flip(tryPromise(() => call()))
+  if (cause instanceof MalformedReply) return `malformed ${cause.method}`
+  if (cause instanceof BridgeUnavailable) return includePlugin ? `unavailable ${cause.plugin}.${cause.method}` : `unavailable ${cause.method}`
+  return format(cause)
+}

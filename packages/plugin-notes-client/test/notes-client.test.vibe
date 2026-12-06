@@ -1,0 +1,252 @@
+// spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"
+import { assert, it } from "@effect/vitest"
+import {
+  NOTES_LIST_FILTER_CAPABILITY,
+  clipLongTranscript,
+  createNotesClient,
+  draftRecoveryMode,
+  evaluateTranscriptionWindow,
+  mayPublishSilence,
+  mayUploadWindow,
+  mergeDraftChanges,
+  notesAudioCustodySession,
+  notesListFilterSession,
+  notesViewController,
+  openPreviousNotes,
+  planAudioRetention,
+  resetFixtureDraft,
+  retainFailedSaveDraft,
+  settleAudioRetention,
+  temporaryAfterClose,
+  type DraftChangeMap,
+  type DraftSlotPort,
+  type DraftSlotRead,
+  type DraftWriteReply,
+  type NotesSnapshot,
+  type StickyNote,
+} from "../src/index.vibe"
+
+const sampleNote = (id: string, title: string, body: string): StickyNote => ({
+  id,
+  title,
+  body,
+  color: "yellow",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+})
+
+it.effect('Draft recovery opens previous notes safely, merges failed saves across CAS retries, and gates fixture resets (spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes")', () => effect {
+  const retired = openPreviousNotes({ ownerCurrent: false, collection: "SavedPreviousNotes", draftSlot: "DraftReadable" })
+  const draftOnly = openPreviousNotes({ ownerCurrent: true, collection: "NoPreviousNotes", draftSlot: "DraftReadable" })
+  const readOnly = openPreviousNotes({ ownerCurrent: true, collection: "SavedPreviousNotes", draftSlot: "DraftInvalid" })
+  const withDraft = openPreviousNotes({ ownerCurrent: true, collection: "SavedPreviousNotes", draftSlot: "DraftReadable" })
+
+  let slotRaw: string | null = '{"n1":"older"}'
+  let slotChanges: DraftChangeMap = { n1: { tag: "AddedDraftNote", authored: "older" }, n2: { tag: "AddedDraftNote", authored: "untouched" } }
+  let casCalls = 0
+  const casSlot: DraftSlotPort = {
+    read: () => Effect.sync((): DraftSlotRead => ({ status: slotRaw === null ? "DraftAbsent" : "DraftReadable", raw: slotRaw, changes: slotChanges })),
+    compareAndExchange: (expected, next) => Effect.sync((): DraftWriteReply => {
+      casCalls += 1
+      if (casCalls === 1) return "DraftNotSaved"
+      if (expected !== slotRaw) return "DraftNotSaved"
+      slotRaw = next
+      return "DraftSaved"
+    }),
+  }
+
+  const saved = try retainFailedSaveDraft(casSlot, {
+    editorChanges: { n1: { tag: "AddedDraftNote", authored: "latest" } },
+    encode: (changes) => JSON.stringify(changes),
+  })
+
+  const reverted = try retainFailedSaveDraft(casSlot, {
+    editorChanges: { n3: { tag: "AddedDraftNote", authored: "fresh" } },
+    lastStoredRaw: slotRaw,
+    earlierSessionChanges: { n2: { tag: "AddedDraftNote", authored: "earlier" } },
+    encode: (changes) => JSON.stringify(changes),
+  })
+
+  const blockedSlot: DraftSlotPort = {
+    read: () => Effect.succeed({ status: "DraftInvalid", raw: "corrupt" }),
+    compareAndExchange: () => Effect.succeed("DraftSaved"),
+  }
+  const blocked = try retainFailedSaveDraft(blockedSlot, {
+    editorChanges: { n1: { tag: "AddedDraftNote", authored: "x" } },
+    encode: (changes) => JSON.stringify(changes),
+  })
+
+  const releaseDenied = try resetFixtureDraft(casSlot, {
+    testMocks: false, foreground: true, confirmed: true, captureCurrent: true, capturedValue: true, exactSlotValue: true,
+  }, slotRaw ?? "")
+  const fixtureCleared = try resetFixtureDraft(casSlot, {
+    testMocks: true, foreground: true, confirmed: true, captureCurrent: true, capturedValue: true, exactSlotValue: true,
+  }, slotRaw ?? "")
+
+  const mergedDirect = mergeDraftChanges(
+    { a: { tag: "AddedDraftNote", authored: "old" } },
+    { a: { tag: "NoDraftChange" }, b: { tag: "RemovedDraftNote", beforeText: "gone" } },
+  )
+
+  try Effect.try(() => {
+    assert.strictEqual(retired.outcome, "OpenRetired")
+    assert.isFalse(retired.opensSavedCollection)
+    assert.strictEqual(draftOnly.outcome, "OpenDraftOnly")
+    assert.strictEqual(readOnly.outcome, "OpenSavedReadOnly")
+    assert.isFalse(readOnly.canEdit)
+    assert.strictEqual(withDraft.outcome, "OpenSavedWithDraft")
+    assert.isTrue(withDraft.canEdit)
+    assert.strictEqual(saved.status, "saved")
+    assert.strictEqual(saved.attempts, 2)
+    if (saved.status === "saved") {
+      assert.deepStrictEqual(saved.changes.n1, { tag: "AddedDraftNote", authored: "latest" })
+      assert.deepStrictEqual(saved.changes.n2, { tag: "AddedDraftNote", authored: "untouched" })
+    }
+    assert.strictEqual(reverted.status, "saved")
+    if (reverted.status === "saved") {
+      assert.strictEqual(reverted.choice, "EarlierSessionDraft")
+      assert.deepStrictEqual(reverted.changes.n2, { tag: "AddedDraftNote", authored: "earlier" })
+      assert.deepStrictEqual(reverted.changes.n3, { tag: "AddedDraftNote", authored: "fresh" })
+    }
+    assert.strictEqual(blocked.status, "blocked")
+    assert.strictEqual(draftRecoveryMode(false), "RetentionNotice")
+    assert.strictEqual(draftRecoveryMode(true), "FixtureRecovery")
+    assert.isFalse(releaseDenied.reset)
+    assert.isTrue(fixtureCleared.reset)
+    assert.strictEqual(slotRaw, null)
+    assert.deepStrictEqual(mergedDirect.a, { tag: "AddedDraftNote", authored: "old" })
+    assert.deepStrictEqual(mergedDirect.b, { tag: "RemovedDraftNote", beforeText: "gone" })
+  })
+})
+
+it.effect('Notes list filter machine admits valid canonical-list proposals and refuses scope changes before apply (spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it")', () => effect {
+  const canonical = { view: "notes", sensitive: false, selectedObject: { kind: "canonical-note-source", id: "notes", revision: "4" } }
+  const good = try notesListFilterSession()
+  const proposed = try good.propose({ type: "notes_list_filter", text: "groceries", kind: "list" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+  const reviewed = try good.review()
+  const applied = try good.apply()
+
+  const moved = try notesListFilterSession()
+  try moved.propose({ type: "notes_list_filter", text: "trips" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+  try moved.review()
+  try moved.moveScope("EditorOrTrash")
+  try moved.moveScope("CanonicalList")
+  const staleApplied = try moved.apply()
+
+  const rejected = try notesListFilterSession()
+  const invalidProposed = try rejected.propose({ type: "notes_list_filter", folder: "Work" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+
+  try Effect.try(() => {
+    assert.isTrue(proposed?.proposalAdmitted)
+    assert.strictEqual(reviewed?.phase, "FilterReviewed")
+    assert.isTrue(applied?.applied)
+    assert.strictEqual(staleApplied?.phase, "FilterEnded")
+    assert.isFalse(staleApplied?.applied)
+    assert.strictEqual(invalidProposed?.phase, "FilterEnded")
+    assert.isFalse(invalidProposed?.proposalAdmitted)
+  })
+})
+
+it.effect('Notes client controller tracks owner binding, reads, drafts, and canonical receipt targets on gen/notes__client (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
+  const note1 = sampleNote("note-1", "Shopping", "milk")
+  const initialSnap: NotesSnapshot = { notes: [note1], revision: 1, deleteAtRevision: true, trash: [] }
+  const updatedNote = sampleNote("note-1", "Shopping", "oat milk")
+  const savedSnap: NotesSnapshot = { notes: [updatedNote], revision: 2, deleteAtRevision: true, trash: [] }
+
+  const client = createNotesClient({
+    async fetch<T>(path: string): Promise<T> {
+      if (path === "/api/notes/state") {
+        return { success: true, data: initialSnap } as T
+      }
+      return {
+        requestId: "req-1",
+        success: true,
+        result: { success: true, text: "Updated Shopping", state: savedSnap, data: { note: updatedNote } },
+      } as T
+    },
+  })
+
+  const controller = try notesViewController(client)
+  try controller.bind(1)
+  const afterRead = try controller.refresh()
+  const opened = try controller.openDraft(1, true)
+  const afterSave = try controller.save("update-note", { id: "note-1", content: "Shopping\noat milk", expectedRevision: 1 })
+  const snap = try controller.snapshot()
+  const retired = try controller.retire()
+
+  try Effect.try(() => {
+    assert.strictEqual(afterRead.status, "Ready")
+    assert.strictEqual(afterRead.revision, 1)
+    assert.strictEqual(opened?.draftToken, 1)
+    assert.strictEqual(afterSave.status, "Ready")
+    assert.strictEqual(afterSave.revision, 2)
+    assert.strictEqual(afterSave.committedTarget, "note-1")
+    assert.strictEqual(snap?.revision, 2)
+    assert.strictEqual(retired?.status, "Retired")
+    assert.strictEqual(retired?.owner, 0)
+  })
+})
+
+it.effect('Notes audio custody governs retention plans, operation receipts, transcription windows, and surrogate clipping (spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note")', () => effect {
+  const planImport = planAudioRetention("ShortClip", {
+    nativeSource: true, validIds: true, filePresent: true, bytes: 2048, duration: 5000,
+    transcriptPresent: true, transcriptUnits: 120, targetAudio: false, metadata: "NoMetadata", ownerExact: true,
+  })
+  const saved = settleAudioRetention(planImport, true, true)
+  const unconfirmed = settleAudioRetention(planImport, true, false)
+  const retiredRefused = planAudioRetention("LongNote", {
+    nativeSource: true, validIds: true, filePresent: true, bytes: 1000, duration: 2000,
+    transcriptPresent: true, transcriptUnits: 10, targetAudio: false, metadata: "RetiredMetadata", ownerExact: true,
+  })
+
+  const highSurrogateTail = `${"a".repeat(149_999)}\uD83D\uDE00`
+  const clipped = clipLongTranscript(highSurrogateTail)
+
+  const custody = try notesAudioCustodySession()
+  const trashed = try custody.trash(1, 1, true)
+  const purged = try custody.purge(1, 1, true, true)
+
+  const win = evaluateTranscriptionWindow({
+    window: {
+      validIds: true, exactAudio: true, exactNote: true, duration: 70_000,
+      recordedDuration: 70_000, offset: 25_000, deletedKeyPresent: false, liveFilePresent: true,
+    },
+    decoded: "ExtractedClip",
+    supportedTrack: true,
+    sampledSafely: true,
+    exactAfter: true,
+    cancelled: false,
+    allocated: true,
+  })
+  const closed = temporaryAfterClose(win.file, true)
+  const emptyWin = evaluateTranscriptionWindow({
+    window: {
+      validIds: true, exactAudio: true, exactNote: true, duration: 70_000,
+      recordedDuration: 70_000, offset: 50_000, deletedKeyPresent: false, liveFilePresent: true,
+    },
+    decoded: "BeyondEncodedEnd",
+    supportedTrack: true,
+    sampledSafely: true,
+    exactAfter: true,
+    cancelled: false,
+    allocated: false,
+  })
+
+  try Effect.try(() => {
+    assert.strictEqual(planImport, "ImportAudio")
+    assert.strictEqual(saved, "RetentionSaved")
+    assert.strictEqual(unconfirmed, "RetentionUnknown")
+    assert.strictEqual(retiredRefused, "RetainRefused")
+    assert.strictEqual(clipped.length, 149_999)
+    assert.strictEqual(trashed?.activeOp, 1)
+    assert.isFalse(purged?.hasAudio)
+    assert.isFalse(purged?.transcript)
+    assert.strictEqual(win.result, "WindowHasAudio")
+    assert.strictEqual(win.end, 50_000)
+    assert.strictEqual(win.file, "CallerOwnsWindow")
+    assert.strictEqual(closed, "NoWindowFile")
+    assert.isTrue(mayUploadWindow(win.result, true, true, false))
+    assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
+    assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})

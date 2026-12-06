@@ -53,7 +53,7 @@ module node {
 
   import { randomUUID } from "node:crypto"
   import { Effect, Redacted, Result, Schema } from "effect"
-  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, createCharacter, logger, privacyPlugin, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
+  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, agentEventServiceKey, createCharacter, logger, privacyPlugin, serviceOf, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
   import { canRequestStop, exitedCode, healthReply, healthStatus } from "../../gen/agent__host__process.ts"
   import { nativeWalletOwner } from "../../gen/agent__access__auth.ts"
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
@@ -347,7 +347,7 @@ module node {
         id: world, agentId, name: "Device",
         metadata: { ownership: { ownerId }, roles: { [user]: role === "OWNER" ? "OWNER" : "MEMBER" } },
       })
-      const eventSource = runtime.getService<AgentEventService>(AgentEventService.serviceType)
+      const eventSource = serviceOf(runtime, agentEventServiceKey)
       if (eventSource === null) throw new Error("The Agent event service did not start")
       events.attach(eventSource, status.serverInstanceId)
       detachInbox = NotificationService.observeCommitted(runtime, events.inboxChanged)
@@ -426,14 +426,14 @@ export type { AgentProcess as ProcessPhase } from "../../gen/agent__host__proces
 export error AgentBootFailed { phase: BootFailure }
 export error AgentStoppedInBoot { code: number }
 
-effect function processMachine() {
+export effect function openProcessLifecycle() {
   provide machine() {
     return try Machine
   }
 }
 
 export effect function startAgent(input: StartAgentInput) {
-  const lifecycle = try processMachine()
+  const lifecycle = try openProcessLifecycle()
   const port: Lifecycle = {
     send: (event) => Effect.runSync(Effect.orDie(lifecycle.send(event))),
     get: () => Effect.runSync(lifecycle.get()),

@@ -1,6 +1,18 @@
-// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "The payment must fit each budget before it spends"
 import type { WalletFamilyName } from "@elizaos/plugin-wallet-client"
-import type { WalletFamily } from "../gen/wallet.effect.vibe"
+import { validAtomicAmount, type WalletFamily } from "../gen/wallet.effect.vibe"
+
+export interface SpendCaps {
+  readonly globalRequest: string
+  readonly serviceRequest: string
+  readonly globalDay: string
+  readonly serviceDay: string
+}
+
+export const largestAtomic: Record<WalletFamily, string> = {
+  EvmWallet: "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+  SolanaWallet: "18446744073709551615",
+}
 
 export interface NetworkPlan {
   readonly family: WalletFamily
@@ -44,6 +56,32 @@ function listed(text: string): string[] {
 
 export function allowedRecipients(setting: Setting): readonly string[] {
   return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
+}
+
+function validCap(raw: string, fallback: string): string | undefined {
+  const value = raw === "" ? fallback : raw
+  if (!/^[0-9]+$/.test(value)) return undefined
+  const digitList = [...value].map((digit) => digit.charCodeAt(0) - 48)
+  return validAtomicAmount(digitList) ? value : undefined
+}
+
+function serviceSettingKey(service: string): string {
+  return service.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+}
+
+export function spendCaps(setting: Setting, family: WalletFamily, service = "default"): SpendCaps | undefined {
+  const prefix = family === "EvmWallet" ? "WALLET_EVM" : "WALLET_SOLANA"
+  const fallback = largestAtomic[family]
+  const globalRequest = validCap(setting(`${prefix}_MAX_REQUEST_ATOMIC`), fallback)
+  const globalDay = validCap(setting(`${prefix}_MAX_DAILY_ATOMIC`), fallback)
+  if (globalRequest === undefined || globalDay === undefined) return undefined
+  const tag = serviceSettingKey(service)
+  const serviceRequestRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_REQUEST_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_REQUEST_ATOMIC`)
+  const serviceDayRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_DAILY_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_DAILY_ATOMIC`)
+  const serviceRequest = validCap(serviceRequestRaw, globalRequest)
+  const serviceDay = validCap(serviceDayRaw, globalDay)
+  if (serviceRequest === undefined || serviceDay === undefined) return undefined
+  return { globalRequest, serviceRequest, globalDay, serviceDay }
 }
 
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {

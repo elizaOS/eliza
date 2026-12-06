@@ -3,10 +3,10 @@ import { assert, it } from "@effect/vitest"
 import { host } from "./support/kernel.vibe"
 
 module node {
-  import { Redacted } from "effect"
+  import { Effect, Redacted } from "effect"
   import { createRouter } from "../src/access/router.vibe"
   import { listenOnHttp } from "../src/access/http.vibe"
-  import type { AgentEvent, EventSubscriptions } from "../src/access/events-port.vibe"
+  import type { AgentEvent } from "../src/access/events-port.vibe"
 
   const token = "loopback-token"
   const authorization = `Bearer ${token}`
@@ -20,36 +20,10 @@ module node {
     readonly stop: () => Promise<void>
   }
 
-  function eventHub() {
-    const feeds = new Set<(event: AgentEvent | undefined) => void>()
-    const subscriptions: EventSubscriptions = {
-      subscribe: (_request, signal) => {
-        const queue: (AgentEvent | undefined)[] = []
-        let wake: (() => void) | undefined
-        const deliver = (event: AgentEvent | undefined) => { queue.push(event); wake?.() }
-        feeds.add(deliver)
-        signal.addEventListener("abort", () => { feeds.delete(deliver); deliver(undefined) }, { once: true })
-        return {
-          [Symbol.asyncIterator]: () => ({
-            next: async (): Promise<IteratorResult<AgentEvent>> => {
-              while (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
-              const event = queue.shift()
-              return event === undefined ? { done: true, value: undefined } : { done: false, value: event }
-            },
-          }),
-        }
-      },
-    }
-    return { subscriptions, open: () => feeds.size, publish: (event: AgentEvent) => { for (const deliver of feeds) deliver(event) } }
-  }
+  import { benchTracker, eventHub } from "./support/driver-harness.ts"
 
   export async function openBench(): Promise<Bench> {
-    const calls: string[] = []
-    const aborts: string[] = []
-    const held = (name: string) => (input: { signal: AbortSignal }) => new Promise<Response>((_resolve, reject) => {
-      calls.push(name)
-      input.signal.addEventListener("abort", () => { aborts.push(name); reject(input.signal.reason) }, { once: true })
-    })
+    const { calls, aborts, held } = benchTracker()
     const hub = eventHub()
     const router = createRouter({
       token: Redacted.make(token), epoch: 1, instanceId: "loopback", routes: [
@@ -64,7 +38,7 @@ module node {
             async start(controller) {
               for (const piece of ["one ", "two ", "three"]) {
                 controller.enqueue(encoder.encode(piece))
-                await new Promise((resolve) => setTimeout(resolve, 20))
+                await Effect.runPromise(Effect.sleep("20 millis"))
               }
               controller.close()
             },
@@ -77,7 +51,7 @@ module node {
   }
 
   const settle = async (check: () => boolean) => {
-    for (let tries = 0; tries < 100 && !check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    for (let tries = 0; tries < 100 && !check(); tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
   }
 
   async function answer(response: Response) {

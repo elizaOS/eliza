@@ -1,6 +1,6 @@
 // spec/webSearch/index.md, "Story: Search the web through my selected profile"; spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches"
 import { afterEach, describe, expect, it, vi } from "@effect/vitest"
-import type { IAgentRuntime, Memory } from "@elizaos/core"
+import { Service, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
   KeylessWebSearchUnavailableError,
   canSearchInBrowser,
@@ -18,10 +18,25 @@ import {
   webSearchPlugin,
   webSearchSourceEvidence,
   webSearchSourceUrls,
+  WebSearchSession,
 } from "../src/index.vibe"
 
 module node {
+  import { AgentRuntime, type IAgentRuntime, type Service } from "@elizaos/core"
   import { createWebSearchEdgePlugin, runWebSearchEdge } from "../src/index.vibe"
+
+  /** @throws {never} */
+  export function makeBrowserRuntime(
+    cacheValue: unknown,
+    settingValue: string | null,
+    browserService: Service | null = null,
+  ): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.getCache = async <T,>() => cacheValue as T
+    runtime.getSetting = () => settingValue
+    if (browserService) runtime.services.set("browser", [browserService])
+    return runtime
+  }
 
   export const ORIGINAL_FETCH = globalThis.fetch
 
@@ -82,6 +97,7 @@ import {
   checkFallbackOptInErrors,
   httpResponse,
   makeAbortError,
+  makeBrowserRuntime,
   mcpResponse,
   restoreGlobalFetch,
   setGlobalFetch,
@@ -92,7 +108,7 @@ afterEach(() => {
 })
 
 describe("webSearchEdgePlugin and edge evidence", () => {
-  it("exports one Worker-safe, cache-stable public read action", () => {
+  it('exports one Worker-safe, cache-stable public read action (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
     expect(webSearchEdgePlugin.actions).toEqual([webSearchEdgeAction])
     expect(webSearchPlugin.actions).toEqual([webSearchAction])
     expect(webSearchEdgeAction.roleGate).toEqual({ minRole: "GUEST" })
@@ -105,7 +121,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(webSearchEdgeAction.descriptionCompressed?.length).toBeLessThan(80)
   })
 
-  it("returns bounded keyless results with compact promptData projection", async () => {
+  it('returns bounded keyless results with compact promptData projection (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
     const largeSnippet = "Detailed benchmark analysis ".repeat(40)
     const rawPayload = JSON.stringify({
       results: [
@@ -140,7 +156,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     )
   })
 
-  it("extracts structured and prose URLs, rejects credentials/private hosts, and bounds hostile JSON", () => {
+  it('extracts structured and prose URLs, rejects credentials/private hosts, and bounds hostile JSON (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
     expect(
       webSearchSourceUrls(
         `${JSON.stringify({ results: [{ url: "https://example.com/a" }, { url: "https://www.google.com/search?q=a" }] })}\n` +
@@ -224,7 +240,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(digest.results).toHaveLength(1)
   })
 
-  it("handles callbacks, oversized queries, typed outages, zero hits, abort, and fallback opt-in", async () => {
+  it('handles callbacks, oversized queries, typed outages, zero hits, abort, and fallback opt-in (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
     const callback = vi.fn()
     setGlobalFetch(vi.fn(async () => mcpResponse('{"results":[{"url":"https://example.com/a","text":"ok"}]}')) as typeof fetch)
     await webSearchEdgeAction.handler({} as IAgentRuntime, {} as Memory, undefined, { parameters: { query: "public" } }, callback)
@@ -288,7 +304,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
 })
 
 describe("Keyless search and public article fetch transport", () => {
-  it("enforces public host guards, batch bounds, SSE replay/conflict, size caps, and cancellation", async () => {
+  it('enforces public host guards, batch bounds, SSE replay/conflict, size caps, and cancellation (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
     const fetchImpl = vi.fn(async () => mcpResponse("unused"))
     for (const url of [
       "http://localhost/article",
@@ -307,15 +323,15 @@ describe("Keyless search and public article fetch transport", () => {
     expect(fetchImpl).not.toHaveBeenCalled()
 
     const payload = JSON.stringify({ extract_id: "e1", results: [], errors: [] })
-    const okFetch = vi.fn(async () => mcpResponse(payload))
+    const okFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => mcpResponse(payload))
     const urls = ["https://publisher.example/news/a", "https://publisher.example/news/b"]
     const fetched = await fetchKeylessWeb(urls, { fetchImpl: okFetch, sessionId: "session_1" })
     expect(fetched?.text).toBe(payload)
     expect(okFetch).toHaveBeenCalledTimes(1)
-    const [endpoint, init] = okFetch.mock.calls[0] as unknown as [string, RequestInit]
+    const [endpoint, init] = okFetch.mock.calls[0]
     expect(endpoint).toBe("https://mcp.parallel.ai/mcp")
-    expect(init.redirect).toBe("manual")
-    expect(JSON.parse(String(init.body)).params.name).toBe("web_fetch")
+    expect(init?.redirect).toBe("manual")
+    expect(JSON.parse(String(init?.body)).params.name).toBe("web_fetch")
 
     await expect(fetchKeylessWebTransport([...urls, "https://publisher.example/news/c"], { fetchImpl: okFetch })).rejects.toThrow()
     await expect(fetchKeylessWebTransport(["https://publisher.example/a", "https://publisher.example/a"], { fetchImpl: okFetch })).rejects.toThrow()
@@ -368,29 +384,21 @@ describe("Keyless search and public article fetch transport", () => {
 })
 
 describe("Authorized browser-first web search", () => {
-  it("routes provider-specific filters to keyless and honors saved profile precedence", async () => {
+  it('routes provider-specific filters to keyless and honors saved profile precedence (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     expect(canSearchInBrowser({ limit: 5, includeAnswer: true })).toBe(true)
     expect(canSearchInBrowser({ type: "news" })).toBe(false)
     expect(canSearchInBrowser({ searchDepth: "advanced" })).toBe(false)
 
-    const disabledRt = {
-      getCache: async () => ({ disabled: true }),
-      getSetting: () => "profile-1",
-      getService: () => null,
-    } as unknown as IAgentRuntime
+    const disabledRt = makeBrowserRuntime({ disabled: true }, "profile-1")
     expect(await searchAuthorizedBrowser(disabledRt, "trains")).toBeNull()
 
-    const invalidRt = {
-      getCache: async () => ({ targetId: "", profileId: "p1" }),
-      getSetting: () => null,
-      getService: () => null,
-    } as unknown as IAgentRuntime
+    const invalidRt = makeBrowserRuntime({ targetId: "", profileId: "p1" }, null)
     await expect(searchAuthorizedBrowser(invalidRt, "trains")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
     })
   })
 
-  it("opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure", async () => {
+  it('opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
     let profileNow = "owner-profile"
@@ -404,16 +412,21 @@ describe("Authorized browser-first web search", () => {
       { href: "https://www.google.com/search?q=next", heading: "Next page" },
       { href: "https://user:pass@secret.example/private", heading: "Private" },
     ]
-    const browserService = {
-      resolveTarget: async () => {
+    class StubBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => {
         resolvedTargets += 1
         return {
           id: "chromium-device",
           getProfileId: () => profileNow,
           supports: () => true,
         }
-      },
-      execute: async (cmd: { subaction: string; url: string; id?: string }) => {
+      }
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
         executed.push(cmd)
         if (cmd.subaction === "open") {
           return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
@@ -438,13 +451,13 @@ describe("Authorized browser-first web search", () => {
             },
           },
         }
-      },
+      }
     }
-    const runtime = {
-      getCache: async () => ({ targetId: "chromium-device", profileId: "owner-profile" }),
-      getSetting: () => null,
-      getService: (name: string) => (name === "browser" ? browserService : null),
-    } as unknown as IAgentRuntime
+    const runtime = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new StubBrowserService(),
+    )
 
     const keylessMock = vi.fn(async () => mcpResponse("should-not-run"))
     setGlobalFetch(keylessMock as typeof fetch)
@@ -529,5 +542,62 @@ describe("Authorized browser-first web search", () => {
     })
     expect(fallbackResult.success).toBe(true)
     expect(fallbackResult.data?.provider).toBe("parallel")
+
+    const keylessFoundSession = new WebSearchSession()
+    const keylessNoHitsSession = new WebSearchSession()
+    const keylessFailedSession = new WebSearchSession()
+    const browserFailedSession = new WebSearchSession()
+    try {
+      const keylessFound = await searchBrowserFirstWeb(runtime, "train schedules", {
+        session: keylessFoundSession,
+        fetchImpl: async () => mcpResponse(JSON.stringify({ results: [{ url: "https://fallback.example/a" }, { url: "https://fallback.example/b" }] })),
+      })
+      expect(keylessFound?.provider).toBe("parallel")
+      expect(await keylessFoundSession.state()).toMatchObject({
+        phase: "Found",
+        route: { tag: "Keyless" },
+        hits: 2,
+      })
+
+      const keylessEmpty = await searchBrowserFirstWeb(runtime, "train schedules", {
+        session: keylessNoHitsSession,
+        fetchImpl: async () => mcpResponse(JSON.stringify({ search_id: "empty-1", results: [] })),
+      })
+      expect(keylessEmpty).toBeNull()
+      expect(await keylessNoHitsSession.state()).toMatchObject({
+        phase: "NoHits",
+        route: { tag: "Keyless" },
+        hits: 0,
+      })
+
+      await expect(
+        searchBrowserFirstWeb(runtime, "train schedules", {
+          session: keylessFailedSession,
+          fetchImpl: async () => httpResponse("rate limited", { status: 429 }),
+        }),
+      ).rejects.toBeInstanceOf(KeylessWebSearchUnavailableError)
+      expect(await keylessFailedSession.state()).toMatchObject({
+        phase: "SearchFailed",
+        route: { tag: "Keyless" },
+        hits: 0,
+      })
+
+      profileNow = "owner-profile"
+      snapshotLinks = []
+      await expect(
+        searchBrowserFirstWeb(runtime, "train schedules", { session: browserFailedSession }),
+      ).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+      expect(await browserFailedSession.state()).toMatchObject({
+        phase: "SearchFailed",
+        route: { tag: "Browser", target: "chromium-device", profile: "owner-profile" },
+        tabId: "42",
+        hits: 0,
+      })
+    } finally {
+      await keylessFoundSession.dispose()
+      await keylessNoHitsSession.dispose()
+      await keylessFailedSession.dispose()
+      await browserFailedSession.dispose()
+    }
   })
 })

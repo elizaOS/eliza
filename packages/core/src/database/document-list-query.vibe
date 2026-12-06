@@ -426,7 +426,7 @@ module listing {
         if (
           memory.agentId !== params.agentId
           || memory.metadata?.type !== MemoryType.FRAGMENT
-          || (memory.metadata as unknown as Record<string, unknown>).fragmentRole
+          || Reflect.get(memory.metadata, "fragmentRole")
             === "source-segment"
         ) {
           return false
@@ -448,12 +448,8 @@ module listing {
           return false
         }
 
-        const parentAttempt = (
-          (parent.metadata ?? {}) as { revisionAttemptId?: unknown }
-        ).revisionAttemptId
-        const fragmentAttempt = (
-          (memory.metadata ?? {}) as unknown as { revisionAttemptId?: unknown }
-        ).revisionAttemptId
+        const parentAttempt = parent.metadata ? Reflect.get(parent.metadata, "revisionAttemptId") : undefined
+        const fragmentAttempt = memory.metadata ? Reflect.get(memory.metadata, "revisionAttemptId") : undefined
         if (
           typeof parentAttempt === "string"
           && fragmentAttempt !== parentAttempt
