@@ -4,11 +4,19 @@ import type { IAgentRuntime, Memory, State } from "@elizaos/core"
 import {
   SafariActionRefused,
   analyzeActiveSafariTab,
+  approveManagedSafariAction,
   canCaptureSafariDomain,
   canExecuteApprovedSafariAction,
   createSafariExtensionPlugin,
+  currentSafariActionState,
+  dismissManagedSafariAction,
+  executeManagedSafariAction,
+  proposeManagedSafariAction,
   proposeSafariAction,
+  resetManagedSafariSlot,
+  safariExtensionMachine,
   searchSafariMemory,
+  updateSafariPolicy,
   type SafariActionPayload,
   type SafariExtensionPlugin,
   type SafariExtensionStatus,
@@ -517,4 +525,61 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     directSearchCount: 1,
     directAnalyzeOk: true,
   })
+})
+
+it.effect('Managed Safari action machine enforces propose, approve, execute, dismiss, reset lifecycle and updates normalized policy (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  const { port } = createFakeSafariPort()
+  provide safariExtensionMachine() {
+    const policyRes = try updateSafariPolicy({
+      passiveCaptureEnabled: false,
+      allowedDomains: ["https://www.Amazon.com/dp/1", ""],
+      blockedDomains: ["https://chase.com/login"],
+    }, port)
+    const proposed = try proposeManagedSafariAction({
+      id: "act-life-1",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Click compare button",
+    }, port)
+    const prematureExec = executeManagedSafariAction("act-life-1") catch (error) => error instanceof SafariActionRefused ? "unapproved" : "other"
+    const approved = try approveManagedSafariAction("act-life-1")
+    const executed = try executeManagedSafariAction("act-life-1")
+    const afterReset1 = try resetManagedSafariSlot()
+
+    try proposeManagedSafariAction({
+      id: "act-life-2",
+      kind: "scroll",
+      targetDomain: "airbnb.com",
+      reason: "Scroll down",
+    }, port)
+    const dismissed = try dismissManagedSafariAction("act-life-2")
+    const afterReset2 = try resetManagedSafariSlot()
+    const finalState = try currentSafariActionState()
+
+    try equal({
+      policyOk: policyRes.ok,
+      proposedId: proposed.id,
+      prematureExec,
+      approvedPhase: approved.phase,
+      approvedFlag: approved.approvedByOwner,
+      executedPhase: executed.phase,
+      executedCount: executed.executedCount,
+      reset1Phase: afterReset1.phase,
+      dismissedPhase: dismissed.phase,
+      reset2Phase: afterReset2.phase,
+      finalExecutedCount: finalState.executedCount,
+    }, {
+      policyOk: true,
+      proposedId: "act-life-1",
+      prematureExec: "unapproved",
+      approvedPhase: "ActionApproved",
+      approvedFlag: true,
+      executedPhase: "ActionCompleted",
+      executedCount: 1,
+      reset1Phase: "ActionEmpty",
+      dismissedPhase: "ActionDismissed",
+      reset2Phase: "ActionEmpty",
+      finalExecutedCount: 1,
+    })
+  }
 })
