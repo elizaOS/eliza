@@ -1,4 +1,4 @@
-// spec/core/index.md, "Story: Compose a kernel through explicit services"
+// spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
 import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
@@ -2567,24 +2567,36 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
   ]))
 }, 120_000)
 
-// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
-it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
-  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
-  class People extends Service {
+function peopleKnowledgeService(
+  description: string,
+  lookup: Readonly<Record<string, string>>,
+  confidence: number,
+  evidence: readonly string[],
+) {
+  return class People extends Service {
     static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "People the host knows"
+    capabilityDescription = description
     static async start(runtime: IAgentRuntime): Promise<Service> {
       return new People(runtime)
     }
     async stop(): Promise<void> {}
     getEntityStore() {
       return {
-        resolve: async (query: { name?: string }) => query.name === "Priya Raman"
-          ? [{ entity: { entityId: "priya", type: "person", preferredName: "Priya Raman", identities: [] }, confidence: 0.99, evidence: ["j05-roster"] }]
-          : [],
+        resolve: async (query: { name?: string }) => {
+          const entityId = query.name === undefined ? undefined : lookup[query.name]
+          return entityId === undefined
+            ? []
+            : [{ entity: { entityId, type: "person", preferredName: query.name, identities: [] }, confidence, evidence: [...evidence] }]
+        },
       }
     }
   }
+}
+
+// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
+it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
+  try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
+  const People = peopleKnowledgeService("People the host knows", { "Priya Raman": "priya" }, 0.99, ["j05-roster"])
   const services: Plugin = { name: "j05-host", description: "Host services of the remember journey", services: [EmbeddingGenerationService, PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services], character: { settings: { secrets: { OPENAI_API_KEY: "sk-j05-configured-credential" } } } })
   const adapter = runtime.adapter as SqliteAdapter
@@ -5482,21 +5494,7 @@ console.log(JSON.stringify({
 it.live('Two scrub items drained together keep both people\'s pseudonyms, and a failed one retries behind the queue (spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes"; spec/core/corpusPseudonyms.md, "Scrub items that assemble the pseudonym map do so one at a time, so every pseudonym they mint stays in the stored map")', () => scoped(effect {
   try withEnv({ SECRET_SALT: "map-stage-pseudonym-salt" })
   const people: Record<string, string> = { "Ada Lovelace": "ada", "Grace Hopper": "grace" }
-  class People extends Service {
-    static serviceType = "eliza_knowledge_graph"
-    capabilityDescription = "The two people the scrub names"
-    static async start(runtime: IAgentRuntime): Promise<Service> {
-      return new People(runtime)
-    }
-    async stop(): Promise<void> {}
-    getEntityStore() {
-      return {
-        resolve: async (query: { name?: string }) => query.name !== undefined && people[query.name] !== undefined
-          ? [{ entity: { entityId: people[query.name], type: "person", preferredName: query.name, identities: [] }, confidence: 0.95, evidence: [] }]
-          : [],
-      }
-    }
-  }
+  const People = peopleKnowledgeService("The two people the scrub names", people, 0.95, [])
   const services: Plugin = { name: "map-stage-host", description: "Host services of the map stage", services: [PiiScrubService, People] }
   const runtime = try kernel({ plugins: [services] })
   const ruleset = "map-stage-ruleset"

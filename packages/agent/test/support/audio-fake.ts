@@ -104,15 +104,12 @@ export function fakeCaptureAudio(options: { readonly workletFails?: boolean } = 
       return context
     },
     samples: (context, receive) => {
-      const node = new FakeWorkletNode(context, "eliza-capture-samples")
-      node.port.onmessage = (event: MessageEvent<unknown>) => receive(event.data)
+      const worklet = new FakeWorkletNode(context, "eliza-capture-samples")
+      const { port } = worklet
+      port.onmessage = (event: MessageEvent<unknown>) => receive(event.data)
       return {
-        node,
-        stop: () => {
-          node.port.onmessage = null
-          node.port.postMessage("stop")
-          node.port.close()
-        },
+        node: worklet,
+        stop: () => { port.onmessage = null; port.postMessage("stop"); port.close() },
       }
     },
   }

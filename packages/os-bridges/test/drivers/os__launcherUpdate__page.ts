@@ -1,5 +1,6 @@
 // spec/os/launcherUpdate/page.md, "Story: Open the launcher while an update is pending"; spec/os/launcherUpdate/page.md, "Story: Save my work before the launcher updates"; spec/os/launcherUpdate/page.md, "Story: Carry on after the update"
 import { Effect, Exit, Layer, ManagedRuntime, Stream } from "effect";
+import { failErrorTags, stubLauncherUpdatePlugin } from "../support/bridge-helpers.ts";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import type { Driver, Options } from "../../gen/os__launcherUpdate__page.conformance.ts";
 import type { Effect as PageEffect, Engaged, Event, Page, Settlement } from "../../gen/os__launcherUpdate__page.ts";
@@ -63,16 +64,9 @@ function makeSlot(key: string) {
     lastOut: [],
   };
 
-  const plugin: LauncherUpdatePlugin = {
-    snapshot: () => Promise.resolve({}),
-    checkForUpdate: () => Promise.resolve({}),
-    installUpdate: () => Promise.resolve({}),
+  const plugin: LauncherUpdatePlugin = stubLauncherUpdatePlugin({
     updateState: () => (state.unreadable ? Promise.reject(new Error("unreadable")) : Promise.resolve(state.updateState)),
-    activateUpdate: () => Promise.resolve(),
-    continueUpdate: () => Promise.resolve(),
-    openUpdatePermissionSettings: () => Promise.resolve({ status: "opened" }),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-  };
+  });
 
   const store = KeyValueStore.layerMemory;
   const pageMachineLayer = LauncherUpdatePage.stored(`page:${key}`).pipe(Layer.provide(store));
@@ -152,18 +146,19 @@ function slotOf(key: string): PageSlot {
   return made;
 }
 
-async function sendDirect(slot: PageSlot, event: Event): Promise<"accepted" | "refused"> {
+async function runPageMachine<E>(slot: PageSlot, op: (machine: Effect.Success<typeof LauncherUpdatePage.Machine>) => Effect.Effect<{ readonly out: readonly PageEffect[] }, E>, refusedTags: readonly string[], label: string): Promise<"accepted" | "refused"> {
   slot.lastOut = [];
-  const exit = await slot.runtime.runPromiseExit(
-    Effect.flatMap(LauncherUpdatePage.Machine, (m) => m.send(event)),
-  );
+  const exit = await slot.runtime.runPromiseExit(Effect.flatMap(LauncherUpdatePage.Machine, op));
   if (Exit.isSuccess(exit)) {
     slot.lastOut = exit.value.out;
     return "accepted";
   }
-  const tags = exit.cause.reasons.flatMap((r) => (r._tag === "Fail" ? [r.error._tag] : []));
-  if (tags.includes("Rejected")) return "refused";
-  throw new Error(`launcherUpdatePage machine failed: ${String(exit.cause)}`);
+  if (failErrorTags(exit.cause).some((tag) => refusedTags.includes(tag))) return "refused";
+  throw new Error(`${label} failed: ${String(exit.cause)}`);
+}
+
+function sendDirect(slot: PageSlot, event: Event): Promise<"accepted" | "refused"> {
+  return runPageMachine(slot, (m) => m.send(event), ["Rejected"], "launcherUpdatePage machine");
 }
 
 async function reset(): Promise<void> {
@@ -235,20 +230,7 @@ export const driver: Driver<Page> & AsyncDisposable = {
     }
     return sendDirect(slot, event);
   },
-  async receive(key, raw) {
-    const slot = slotOf(key);
-    slot.lastOut = [];
-    const exit = await slot.runtime.runPromiseExit(
-      Effect.flatMap(LauncherUpdatePage.Machine, (m) => m.receive(raw)),
-    );
-    if (Exit.isSuccess(exit)) {
-      slot.lastOut = exit.value.out;
-      return "accepted";
-    }
-    const tags = exit.cause.reasons.flatMap((r) => (r._tag === "Fail" ? [r.error._tag] : []));
-    if (tags.includes("Rejected") || tags.includes("NotAnEvent")) return "refused";
-    throw new Error(`launcherUpdatePage receive failed: ${String(exit.cause)}`);
-  },
+  receive: (key, raw) => runPageMachine(slotOf(key), (m) => m.receive(raw), ["Rejected", "NotAnEvent"], "launcherUpdatePage receive"),
   observe: (key) => slotOf(key).runtime.runPromise(Effect.flatMap(LauncherUpdatePage.Machine, (m) => m.get())),
   observeOutput: (key) => [...slotOf(key).lastOut],
   [Symbol.asyncDispose]: reset,

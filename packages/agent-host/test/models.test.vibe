@@ -1,4 +1,4 @@
-// spec/agent/models/binding.md, "Story: Answer with the backend the host chose"; spec/agent/models/binding.md, "Story: Keep the account state honest"; spec/agent/models/binding.md, "Story: Give plugins the owner's cloud link"
+// spec/agent/models/binding.md, "Story: Answer with the backend the host chose"; spec/agent/models/binding.md, "Story: Keep the account state honest"; spec/agent/models/binding.md, "Story: Give plugins the owner's cloud link"; spec/agent/models/binding.md, "Story: Hold only the key the host admitted for this backend"
 import { assert, it } from "@effect/vitest"
 import { ModelType, type AgentRuntime, type GenerateTextParams, type UUID } from "@elizaos/core"
 import { answerJson, echoImages, insufficientCredits, rateLimited, text, unavailable, type CloudFake } from "./support/cloud-fake.ts"

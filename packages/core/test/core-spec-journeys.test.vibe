@@ -1,4 +1,4 @@
-// spec/core/actionInput.md, "Story: Leave out what an action does not need"; spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"
+// spec/core/actionInput.md, "Story: Leave out what an action does not need"; spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"; spec/core/capabilityAuthority.md, "Story: Reject copied authority while checking an exact effect receipt"; spec/core/packageExports.md, "Story: Declare and pack every browser-safe leaf a consumer imports"; spec/core/protocols.md, "Story: Select localized examples from the owner's locale and recent message"; spec/core/registries.md, "Story: Supply a runtime's own localized examples"; spec/core/registries.md, "Story: Replace runtime extensions without inventing providers"; spec/core/valueGuards.md, "Story: Narrow untrusted values without changing their meaning"; spec/core/viewNavigation.md, "Story: Hand a navigate-view request to one mounted listener"; spec/core/views.md, "Story: Offer a caller only the actions its view allows"
 import { assert, it } from "@effect/vitest"
 import {
   AgentRuntime,
@@ -92,6 +92,19 @@ module fs {
   }
 }
 import { makeTempDb, removeTempDir } from fs
+function githubConnectedAccount(capabilityId: string, riskLevel: "R0" | "R1"): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "github",
+    displayName: "GitHub",
+    mode: "connector",
+    status: "connected",
+    lastUsedAt: null,
+    capabilities: [{ capabilityId, riskLevel, status: "available" }],
+  }
+}
+
 import { integerIsInvalid, integerIsMissing, integerIsZero } from "../gen/core__numbers.effect.vibe"
 import { canDispatch, conclude, dispatch, plan, record } from "../gen/core__attempt.effect.vibe"
 import { blank, edit, land, save, unsaved } from "../gen/core__draft.effect.vibe"
@@ -178,22 +191,7 @@ it.live(
     })
     assert.isDefined(guard)
 
-    const rawAccount: ConnectedAccount = {
-      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
-      accountId: "acct-1",
-      providerId: "github",
-      displayName: "GitHub",
-      mode: "connector",
-      status: "connected",
-      lastUsedAt: null,
-      capabilities: [
-        {
-          capabilityId: "github.read",
-          riskLevel: "R0",
-          status: "available",
-        },
-      ],
-    }
+    const rawAccount = githubConnectedAccount("github.read", "R0")
     const account = try Effect.try({ try: () => normalizeConnectedAccount(rawAccount), catch: (cause) => new Foreign({ cause }) })
     assert.strictEqual(account.accountId, "acct-1")
     const rawReq: CapabilityRequest = {
@@ -300,22 +298,7 @@ it.live(
     const coordinator = new CapabilityAuthorizationCoordinator({
       isSnapshotCurrent: () => true,
     })
-    const account: ConnectedAccount = {
-      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
-      accountId: "acct-1",
-      providerId: "github",
-      displayName: "GitHub",
-      mode: "connector",
-      status: "connected",
-      lastUsedAt: null,
-      capabilities: [
-        {
-          capabilityId: "github.issue.create",
-          riskLevel: "R1",
-          status: "available",
-        },
-      ],
-    }
+    const account = githubConnectedAccount("github.issue.create", "R1")
     const request: CapabilityRequest = {
       contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
       requestId: "cap-req-1",

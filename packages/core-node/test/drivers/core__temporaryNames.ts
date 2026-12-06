@@ -3,19 +3,20 @@ import type { Driver } from "../../gen/core__temporaryNames.conformance.ts";
 import type { TemporaryName, TemporaryNames } from "../../gen/core__temporaryNames.ts";
 import { createTemporaryNameAllocator, type TemporaryNameAllocator } from "../../src/utils/atomic-json.vibe";
 
-interface Instance {
+interface NameSession {
   readonly allocator: TemporaryNameAllocator;
   readonly allocated: TemporaryName[];
 }
 
-const instances = new Map<string, Instance>();
+const sessions = new Map<string, NameSession>();
 
-function instanceOf(key: string): Instance {
-  const existing = instances.get(key);
-  if (existing !== undefined) return existing;
-  const created: Instance = { allocator: createTemporaryNameAllocator(), allocated: [] };
-  instances.set(key, created);
-  return created;
+function instanceOf(key: string): NameSession {
+  let session = sessions.get(key);
+  if (!session) {
+    session = { allocator: createTemporaryNameAllocator(), allocated: [] };
+    sessions.set(key, session);
+  }
+  return session;
 }
 
 function parseAllocated(target: string, full: string): TemporaryName {
@@ -31,7 +32,7 @@ function parseAllocated(target: string, full: string): TemporaryName {
 
 export const driver: Driver<TemporaryNames> = {
   reset() {
-    instances.clear();
+    sessions.clear();
   },
   dispatch(key, event) {
     const inst = instanceOf(key);
