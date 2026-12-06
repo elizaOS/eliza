@@ -67,7 +67,8 @@ export default {
     "packages/plugin-google-workspace/src/index.vibe": ["duplicates"],
     "packages/plugin-health/src/index.vibe": ["duplicates"],
     "packages/plugin-knowledge/src/index.vibe": ["duplicates"],
-    "packages/plugin-blocker/src/index.vibe": ["duplicates"]
+    "packages/plugin-blocker/src/index.vibe": ["duplicates"],
+    "packages/plugin-meetings/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {
