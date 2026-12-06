@@ -32,6 +32,8 @@ import com.getcapacitor.PluginCall;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -556,6 +558,147 @@ public final class BrowserExternalHandoffTest {
       found.invoke(host, tab, 0, 2, true);
       assertEquals(3, host.findReplies.size());
     } finally { web.destroy(); }
+  }
+
+  private static final class FindEngine extends WebView {
+    final List<Boolean> steps = new ArrayList<>();
+    String address = "https://example.invalid/current";
+
+    FindEngine(AppCompatActivity activity) { super(activity); }
+    @Override public boolean isShown() { return true; }
+    @Override public String getUrl() { return address; }
+    @Override public void findAllAsync(String query) {}
+    @Override public void findNext(boolean forward) { steps.add(forward); }
+    @Override public void clearMatches() {}
+  }
+
+  private record Finding(Host host, Object tab, FindEngine engine, Method callback) implements AutoCloseable {
+    static Finding open() throws Exception {
+      Host host = new Host();
+      Object tab = BrowserExternalHandoffTest.tab(host);
+      WebView previous = ReflectionHelpers.getField(tab, "web");
+      previous.destroy();
+      FindEngine engine = new FindEngine(host.activity);
+      ReflectionHelpers.setField(tab, "web", engine);
+      ReflectionHelpers.setField(tab, "url", engine.address);
+      ReflectionHelpers.setField(tab, "navigation", 2L);
+      ReflectionHelpers.setField(tab, "committed", true);
+      ReflectionHelpers.setField(host, "session", "loading-session");
+      Method callback = BrowserTabHostPlugin.class.getDeclaredMethod("findResult", tab.getClass(), int.class, int.class, boolean.class);
+      callback.setAccessible(true);
+      return new Finding(host, tab, engine, callback);
+    }
+
+    void found(int position, int count, boolean done) throws Exception {
+      callback.invoke(host, tab, position - 1, count, done);
+    }
+
+    void search(String query, int ticket) {
+      LoadingCall find = new LoadingCall("find", new JSObject().put("query", query).put("navigation", "2").put("ticket", ticket));
+      host.find(find);
+      assertNotNull(find.reply);
+    }
+
+    LoadingCall step(int ticket, int index, int count, boolean forward) {
+      LoadingCall step = new LoadingCall("stepFind", new JSObject().put("navigation", "2").put("ticket", ticket)
+          .put("index", index).put("count", count).put("forward", forward));
+      host.stepFind(step);
+      return step;
+    }
+
+    void ownerStep(boolean forward) {
+      LoadingCall step = new LoadingCall("findNext", new JSObject().put("forward", forward));
+      host.findNext(step);
+      assertNotNull(step.reply);
+    }
+
+    @Override public void close() { engine.destroy(); }
+  }
+
+  // spec/browser/screen/address.md, "Next and previous move between the matches there are"
+  @Test public void verifiesOnlyTheExpectedStepOnTheCurrentCompletedSearch() throws Exception {
+    try (Finding finding = Finding.open()) {
+      finding.search("cats", 41);
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+      finding.found(1, 3, true);
+      assertFalse(finding.step(40, 1, 3, false).reply.getBoolean("applied"));
+      assertFalse(finding.step(41, 2, 3, false).reply.getBoolean("applied"));
+      assertFalse(finding.step(41, 1, 2, false).reply.getBoolean("applied"));
+      String address = finding.engine.address;
+      finding.engine.address = "https://example.invalid/other";
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+      finding.engine.address = address;
+      ReflectionHelpers.setField(finding.host, "presentedId", "other");
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+      ReflectionHelpers.setField(finding.host, "presentedId", "selected");
+      assertEquals(List.of(), finding.engine.steps);
+
+      LoadingCall previous = finding.step(41, 1, 3, false);
+      assertEquals(List.of(false), finding.engine.steps);
+      assertNull(previous.reply);
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+      finding.found(3, 3, false);
+      assertNull(previous.reply);
+      finding.found(3, 3, true);
+      assertTrue(previous.reply.getBoolean("applied"));
+      LoadingCall next = finding.step(41, 3, 3, true);
+      assertNull(next.reply);
+      finding.found(1, 3, true);
+      assertTrue(next.reply.getBoolean("applied"));
+
+      finding.search("single", 42);
+      finding.found(1, 1, true);
+      assertFalse(finding.step(42, 1, 1, true).reply.getBoolean("applied"));
+      assertEquals(List.of(false, true), finding.engine.steps);
+    }
+  }
+
+  // spec/browser/screen/address.md, "Next and previous move between the matches there are"
+  @Test public void ownerRepeatsKeepWorkingAndAnUncertainStepNeedsAFreshSearch() throws Exception {
+    try (Finding finding = Finding.open()) {
+      finding.search("cats", 41);
+      finding.found(1, 3, true);
+      finding.ownerStep(true);
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+      finding.ownerStep(false);
+      assertEquals(List.of(true, false), finding.engine.steps);
+      finding.found(2, 3, true);
+      finding.found(1, 3, true);
+      assertFalse(finding.step(41, 1, 3, false).reply.getBoolean("applied"));
+
+      finding.search("dogs", 42);
+      finding.found(1, 3, true);
+      LoadingCall overtaken = finding.step(42, 1, 3, false);
+      finding.ownerStep(true);
+      assertFalse(overtaken.reply.getBoolean("applied"));
+      finding.found(3, 3, true);
+      assertFalse(finding.step(42, 3, 3, true).reply.getBoolean("applied"));
+      assertEquals(List.of(true, false, false, true), finding.engine.steps);
+
+      finding.search("birds", 43);
+      finding.found(1, 3, true);
+      LoadingCall late = finding.step(43, 1, 3, true);
+      assertNull(late.reply);
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+      assertFalse(late.reply.getBoolean("applied"));
+      finding.found(2, 3, true);
+      assertFalse(finding.step(43, 2, 3, false).reply.getBoolean("applied"));
+
+      finding.search("fish", 44);
+      finding.found(1, 3, true);
+      LoadingCall changed = finding.step(44, 1, 3, true);
+      finding.found(2, 4, true);
+      assertFalse(changed.reply.getBoolean("applied"));
+      assertFalse(finding.step(44, 2, 4, true).reply.getBoolean("applied"));
+
+      finding.search("plants", 45);
+      finding.found(1, 3, true);
+      LoadingCall closed = finding.step(45, 1, 3, true);
+      finding.host.clearFind(new LoadingCall("clearFind", new JSObject()));
+      assertFalse(closed.reply.getBoolean("applied"));
+      finding.found(2, 3, true);
+      assertFalse(finding.step(45, 2, 3, false).reply.getBoolean("applied"));
+    }
   }
 
   @Implements(value = WebViewFeature.class, isInAndroidSdk = false)
