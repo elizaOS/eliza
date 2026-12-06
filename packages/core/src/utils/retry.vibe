@@ -18,7 +18,8 @@ export { unrefSleep }
 
 export function timerDelay(ms: unknown): number {
   const delay = Number(ms)
-  return delay >= 1 && delay <= 2147483647 ? delay : 1
+  if (delay > 2147483647) return 2147483647
+  return delay >= 1 ? delay : 1
 }
 
 export function whenAborted(signal: AbortSignal) {
