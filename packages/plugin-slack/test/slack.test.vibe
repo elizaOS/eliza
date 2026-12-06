@@ -432,6 +432,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await vi.waitFor(async () => { assert.deepEqual(await shown(), []) })
       assert.equal(host.withdrawn.at(-1), "slack:T1:DBOB")
 
+      const astralTs = slack.post("UBOB", "DBOB", `${"x".repeat(199)}\u{1F600}${"y".repeat(50)}`)
+      await arrived(astralTs)
+      const astralBody = (await unread()).filter((notice) => notice.groupKey === "slack:T1:DBOB").map((notice) => notice.body)
+      assert.deepEqual(astralBody, ["x".repeat(199)])
+      assert.equal(astralBody[0], astralBody[0]?.toWellFormed())
+      slack.readElsewhere("DBOB", astralTs)
+      await vi.waitFor(async () => { assert.deepEqual(await shown(), []) })
+
       const byId = (await run(agent.drafts())).find((draft) => draft.text === "Found by ID" && draft.phase === "open")
       assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
       const handed = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T1", channelId: "CGENERAL" } as TargetInfo, { text: "Standup moved to 10" } as Content)
