@@ -593,7 +593,6 @@ module edge {
   import { runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import { BufferUtils } from "../utils/buffer.vibe"
-  import { hashStringToUint32 } from "../utils/deterministic.vibe"
   import type { EntitySpan, PiiEntityRecognizer } from "./entity-recognizer.vibe"
   import {
     compileReplacer,
@@ -605,8 +604,6 @@ module edge {
     restorePseudonymsInValue,
     substitutePseudonymsInValue,
   } from "./pii-pseudonymizer.vibe"
-
-  const MAX_SURROGATE_FALLBACK_ATTEMPTS = 4096
 
   export class PseudonymSession {
     private readonly salt: string
@@ -671,7 +668,6 @@ module edge {
       if (sourceText) this.corpusLower += `\n${sourceText.toLowerCase()}`
 
       const incoming: { value: string; kind: string }[] = []
-      const queuedLower = new Set<string>()
       for (const span of spans) {
         const value = span.value.trim()
         if (!this.isSwappable(value, span.kind)) continue
@@ -681,8 +677,7 @@ module edge {
         if (!this.corpusLower.includes(lower)) {
           this.corpusLower += `\n${lower}`
         }
-        if (!this.valueToEntry.has(lower) && !queuedLower.has(lower)) {
-          queuedLower.add(lower)
+        if (!this.valueToEntry.has(value)) {
           incoming.push({ value, kind: span.kind })
         }
       }
@@ -734,7 +729,7 @@ module edge {
       const replacer = this.substituteReplacer
       if (!replacer) return text
       replacer.regex.lastIndex = 0
-      return text.replace(replacer.regex, (m) => replacer.map.get(m.toLowerCase()) ?? m)
+      return text.replace(replacer.regex, (m) => replacer.map.get(m) ?? m)
     }
 
     /** @throws {never} */
@@ -751,13 +746,10 @@ module edge {
       if (!this.replacersDirty) return
       const entries = [...this.valueToEntry.values()]
 
-      this.substituteReplacer = compileReplacer(
-        [
-          ...entries.map((e) => ({ from: e.value, to: e.surrogate })),
-          ...entries.map((e) => ({ from: e.surrogate, to: e.surrogate })),
-        ],
-        { ignoreCase: true },
-      )
+      this.substituteReplacer = compileReplacer([
+        ...entries.map((e) => ({ from: e.value, to: e.surrogate })),
+        ...entries.map((e) => ({ from: e.surrogate, to: e.surrogate })),
+      ])
       const restorePairs = entries.map((e) => ({
         from: e.surrogate,
         to: e.value,
@@ -792,16 +784,14 @@ module edge {
     }
 
     private entryForValue(value: string, kind: string): PseudonymEntry {
-      const valueLower = value.toLowerCase()
-      const existing = this.valueToEntry.get(valueLower)
+      const existing = this.valueToEntry.get(value)
       if (existing) return existing
-      this.knownValuesLower.add(valueLower)
+      this.knownValuesLower.add(value.toLowerCase())
       const surrogate = this.mintUniqueSurrogate(value, kind)
-      const surrogateLower = surrogate.toLowerCase()
       const entry: PseudonymEntry = { value, surrogate, kind }
-      this.valueToEntry.set(valueLower, entry)
-      this.surrogateToEntry.set(surrogateLower, entry)
-      this.usedSurrogatesLower.add(surrogateLower)
+      this.valueToEntry.set(value, entry)
+      this.surrogateToEntry.set(surrogate, entry)
+      this.usedSurrogatesLower.add(surrogate.toLowerCase())
       this.maxToken = Math.max(this.maxToken, value.length, surrogate.length)
       this.replacersDirty = true
       return entry
@@ -809,20 +799,18 @@ module edge {
 
     private remintEntry(entry: PseudonymEntry): void {
       const fresh = this.mintUniqueSurrogate(entry.value, entry.kind)
-      const oldLower = entry.surrogate.toLowerCase()
-      const freshLower = fresh.toLowerCase()
-      if (freshLower === oldLower) return
-      this.surrogateToEntry.delete(oldLower)
-      this.usedSurrogatesLower.delete(oldLower)
-      this.retiredSurrogatesLower.add(oldLower)
+      if (fresh.toLowerCase() === entry.surrogate.toLowerCase()) return
+      this.surrogateToEntry.delete(entry.surrogate)
+      this.usedSurrogatesLower.delete(entry.surrogate.toLowerCase())
+      this.retiredSurrogatesLower.add(entry.surrogate.toLowerCase())
       const next: PseudonymEntry = {
         value: entry.value,
         surrogate: fresh,
         kind: entry.kind,
       }
-      this.valueToEntry.set(entry.value.toLowerCase(), next)
-      this.surrogateToEntry.set(freshLower, next)
-      this.usedSurrogatesLower.add(freshLower)
+      this.valueToEntry.set(entry.value, next)
+      this.surrogateToEntry.set(fresh, next)
+      this.usedSurrogatesLower.add(fresh.toLowerCase())
       this.maxToken = Math.max(this.maxToken, fresh.length)
       this.replacersDirty = true
     }
@@ -832,7 +820,6 @@ module edge {
       if (this.usedSurrogatesLower.has(candidateLower)) return false
       if (this.retiredSurrogatesLower.has(candidateLower)) return false
       if (this.knownValuesLower.has(candidateLower)) return false
-      if (this.valueToEntry.has(candidateLower)) return false
       if (this.blocklist.has(candidateLower)) return false
       if (this.corpusLower.includes(candidateLower)) return false
       return true
@@ -848,26 +835,16 @@ module edge {
       }
 
       const base = mintSurrogate(this.salt, kind, value, 0)
-      for (let fallback = 0; fallback < MAX_SURROGATE_FALLBACK_ATTEMPTS; fallback += 1) {
-        const hash = hashStringToUint32(`${this.salt}\0${valueLower}\0${this.size}\0${fallback}`)
-        const tag = hash.toString(36)
+      for (let tag = 2; ; tag += 1) {
         const candidate = kind === "email"
           ? base.replace("@", `+${tag}@`)
           : kind === "phone"
-          ? `${base} ext ${1000 + ((hash + fallback) % 9000)}${fallback >= 64 ? `-${fallback}` : ""}`
+          ? `${base} ext ${tag}`
           : `${base} ${tag}`
         if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
           return candidate
         }
       }
-
-      const h1 = hashStringToUint32(`${this.salt}\0exhaust1\0${valueLower}\0${this.size}`).toString(36)
-      const h2 = hashStringToUint32(`${this.salt}\0exhaust2\0${valueLower}\0${this.size}`).toString(36)
-      return kind === "email"
-        ? base.replace("@", `+${h1}${h2}@`)
-        : kind === "phone"
-        ? `${base} ext 9999-${h1}${h2}`
-        : `${base} ${h1}${h2}`
     }
   }
 }
