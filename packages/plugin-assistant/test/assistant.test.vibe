@@ -1382,6 +1382,13 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
   }
 })
 
+it.effect('A brief with no calendar service says the calendar was not checked instead of claiming no events (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  const { runtime, prompts } = ownerTurnRuntime()
+  const brief: ActionResult = try tryPromise(() => onAgent(runtime, composeBrief("compose_morning", "today")))
+  const prompt = prompts.at(-1) ?? ""
+  try equal([brief.success, prompt.includes("# Calendar\nNo events."), prompt.includes("# Calendar\nThis could not be read")], [true, false, true])
+})
+
 const hour = 3_600_000
 
 it.effect('Follow-ups wait for open approvals, stop once answered, and retire one resolved approval per tick (spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered")', effect () => {
