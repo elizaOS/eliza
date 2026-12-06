@@ -323,7 +323,7 @@ export function routineRoutes(agent: () => IAgentRuntime | undefined): LocalRout
       method: "POST", path: "/api/personal-assistant/routines",
       handler: ({ body }) => {
         const input = decodeCreate(body)
-        return Option.isNone(input) || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
+        return Option.isNone(input) || input.value.title.trim() === "" || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
           const made = await onAgent(runtime, createRoutine(input.value))
           return { status: made.created ? 201 : 200, body: { routine: made.routine, idempotency: { key: input.value.idempotencyKey, replayed: !made.created } } }
         })
@@ -389,6 +389,9 @@ export effect function changeRoutine(input: unknown, messageId: string) {
     return { success: true, text: routines.length === 0 ? "You have no routines." : routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)})`).join("\n"), data: { routines } } satisfies ActionResult
   }
   if (request.op === "create") {
+    if (request.title.trim() === "") {
+      return { success: false, text: "What should the routine be called?", data: { outcome: "ROUTINE_TITLE_MISSING" } } satisfies ActionResult
+    }
     if (routineCrons(request) === undefined) {
       return { success: false, text: "Say when the routine comes: morning, afternoon, evening or night, or exact times such as 07:30, every day or on named weekdays.", data: { outcome: "ROUTINE_TIME_INVALID" } } satisfies ActionResult
     }
