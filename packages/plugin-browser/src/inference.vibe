@@ -62,23 +62,15 @@ export interface InferenceSession {
   stop(): (InferenceState | undefined)!!
 }
 
+import { openScopedMachine } from "./_machine.vibe"
+
 export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
-  const scope = try Scope.make()
-  const built = try Layer.buildWithScope(Inf.machine(start), scope)
-  const machine = Context.get(built, Inf.Machine)
+  const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
 
-  effect function step(event: InferenceEvent): (InferenceState | undefined)!! {
-    return effect {
-      const next = try machine.send(event)
-      return next
-    } catch () => undefined
-  }
-
-  effect function receive(input: unknown): (InferenceState | undefined)!! {
-    return effect {
-      const next = try machine.receive(input)
-      return next
-    } catch () => undefined
+  effect function cancelledOutcome(prepared?: PreparedInferencePayload): (ExecutedInferenceOutcome | undefined)!! {
+    const stopped = try step({ type: "stopInference" })
+    const finalState = stopped ?? (try machine.get())
+    return { state: finalState, result: finalState.result, ...(prepared === undefined ? {} : { prepared }) }
   }
 
   effect function prepare(
@@ -115,11 +107,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     transport: InferenceTransport,
     options: { readonly redaction?: RedactionContext; readonly maxRetryWaitMs?: number; readonly waitForQuota?: (ms: number) => void!! } = {},
   ): ExecutedInferenceOutcome!! {
-    if (try look.isCancelled()) {
-      const stopped = try step({ type: "stopInference" })
-      const finalState = stopped ?? (try machine.get())
-      return { state: finalState, result: finalState.result }
-    }
+    if (try look.isCancelled()) return (try cancelledOutcome())!
     const account = try readAccount()
     const payload = try prepare(bodyId, account, messages, options.redaction)
     if (payload === undefined) {
@@ -129,11 +117,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     const maxRetryWaitMs = options.maxRetryWaitMs ?? 5000
     let latestAdvice: Readonly<Record<string, unknown>> | undefined
     for (;;) {
-      if (try look.isCancelled()) {
-        const stopped = try step({ type: "stopInference" })
-        const finalState = stopped ?? (try machine.get())
-        return { state: finalState, result: finalState.result, prepared: payload }
-      }
+      if (try look.isCancelled()) return (try cancelledOutcome(payload))!
       const sent = try step({ type: "sendInference" })
       if (sent === undefined) {
         const current = try machine.get()
@@ -148,11 +132,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       const after = reported ?? (try machine.get())
       if (after.phase === "WaitingQuota") {
         if (options.waitForQuota !== undefined) try options.waitForQuota(retryAfter)
-        if (try look.isCancelled()) {
-          const stopped = try step({ type: "stopInference" })
-          const finalState = stopped ?? (try machine.get())
-          return { state: finalState, result: finalState.result, prepared: payload }
-        }
+        if (try look.isCancelled()) return (try cancelledOutcome(payload))!
         try step({ type: "finishQuotaWait" })
         continue
       }

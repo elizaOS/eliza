@@ -1,4 +1,5 @@
 // spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "A route quote answers the current amount and destination"
+import type { WalletOperationPreviewRequest } from "@elizaos/plugin-wallet-client"
 import {
   Machine, freshWalletQuote, machine, validWalletIntent, walletNeedsReview, walletQuoteMatches,
   type WalletActionKind, type WalletBackend, type WalletFamily, type WalletIntent, type WalletIntentMode, type WalletMarketQuote, type WalletRun,
@@ -8,28 +9,9 @@ import { walletDigest } from "./journal.vibe"
 
 export type { WalletActionKind, WalletBackend, WalletIntent, WalletIntentMode, WalletMarketQuote }
 
-export interface WalletOperationTerms {
+export interface WalletOperationTerms extends Omit<WalletOperationPreviewRequest, "family" | "intentMode"> {
   readonly family: WalletFamily
-  readonly chainId: string
-  readonly backend: WalletBackend
-  readonly operation: WalletActionKind
   readonly intentMode: WalletIntentMode
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
-  readonly atomicUnits: string
-  readonly service?: string
-  readonly outputAsset?: string
-  readonly minimumOutputUnits?: string
-  readonly quoteExpiresAt?: number
-  readonly slippageBps?: number
-  readonly destinationChainId?: string
-  readonly governanceCalldata?: string
-  readonly poolId?: string
-  readonly tickRange?: string
-  readonly positionId?: string
-  readonly venueId?: string
-  readonly venueInstructions?: string
 }
 
 export interface RemoteSignerBackend {

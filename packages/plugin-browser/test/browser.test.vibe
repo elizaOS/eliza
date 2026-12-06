@@ -1,6 +1,6 @@
 // spec/browser/requestGrounding.md, "Story: Open a destination stated in this message"; spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed"; spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Tell me you cannot read my page, and never reload it unasked"; spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"
 import { assert, it } from "@effect/vitest"
-import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type ContentValue, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import { activityLabel, deviceOwner, deviceTurnPort, offeredActions, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { capabilitiesHeader, type DeviceOperation } from "@elizaos/agent"
 import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand, selectGuideComposition, validateBoardAnswerList, WEBSITE_EXPIRED_MESSAGE, WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
@@ -140,12 +140,20 @@ const dispatched = receipt({ dispatched: true, completed: false, requiresReadbac
 const replied = (result: unknown): BrowserViewAsked => ({ kind: "asked", wait: succeed<BrowserViewWait>({ kind: "Replied", reply: "Answered", answer: { success: true, result } }) })
 const browserTab = { view: "browser", revision: 4, sensitive: false, selectedObject: { kind: "browser-tab", id: "tab-a", revision: "r1" } }
 
-function turn(observation?: unknown): Memory {
+function stubRuntime(overrides: Partial<IAgentRuntime>): IAgentRuntime {
+  return overrides as IAgentRuntime
+}
+
+function stubAgentRuntime(overrides: Partial<AgentRuntime>): AgentRuntime {
+  return overrides as AgentRuntime
+}
+
+function turn(observation?: ContentValue): Memory {
   return {
     entityId: "00000000-0000-4000-8000-000000000001",
     roomId: "00000000-0000-4000-8000-000000000002",
     content: { text: "go back", metadata: { viewClientId: "client-1", ...(observation === undefined ? {} : { observation }) } },
-  } as unknown as Memory
+  }
 }
 
 function renderer(answers: BrowserViewAsked[]) {
@@ -157,7 +165,7 @@ function renderer(answers: BrowserViewAsked[]) {
       return next
     },
   }
-  const runtime = { getService: (name: string) => (name === "agent_view_host" ? { views } : null) } as unknown as IAgentRuntime
+  const runtime = stubRuntime({ getService: ((name: string) => (name === "agent_view_host" ? { views } : null)) as IAgentRuntime["getService"] })
   return { asks, runtime }
 }
 
@@ -181,9 +189,9 @@ it.effect('Go back on the tab the turn observed and say only that the browser wa
   ])
   const run = (message: Memory, action = back) => promise(() => action!.handler(device.runtime, message, undefined, {}))
   const commandOffered = try promise(() => back!.validate(device.runtime, turn(browserTab)))
-  const commandWithoutBrowser = try promise(() => back!.validate({ getService: () => null } as unknown as IAgentRuntime, turn(browserTab)))
+  const commandWithoutBrowser = try promise(() => back!.validate(stubRuntime({ getService: () => null }), turn(browserTab)))
   const toolsOffered = (getService: IAgentRuntime["getService"]) =>
-    offeredActions({ actions: browserPlugin.actions ?? [], getService } as unknown as AgentRuntime, turn(browserTab), () => undefined).map(({ name }) => name).toSorted()
+    offeredActions(stubAgentRuntime({ actions: browserPlugin.actions ?? [], getService }), turn(browserTab), () => undefined).map(({ name }) => name).toSorted()
   const offeredWithBrowser = toolsOffered(device.runtime.getService)
   const offeredWithoutBrowser = toolsOffered(() => null)
   const observed = try run(turn(browserTab))
@@ -378,7 +386,7 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     browserProposalFamily.settledText(wikipedia, { outcome: "applied" }, undefined),
   ]
   const toldShown = browserProposalFamily.proposedText(shown, { direct: true, timeZone: undefined, ownerText: "show my open tabs" })
-  const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
+  const runtime = stubRuntime({ contexts: try Effect.try(() => new ContextRegistry()) })
   try promise(() => Promise.resolve(browserPlugin.init?.({}, runtime)))
   const again = try Effect.result(registerDeviceProposalFamily(runtime, browserProposalFamily))
   const rival = try Effect.result(registerDeviceProposalFamily(runtime, { ...browserProposalFamily, name: "files" }))
@@ -525,9 +533,9 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
   ]
   const modelSays = (text: string) => asks.includes(text) ? { ownerAskedReload: true } : {}
   const device = renderer(Array.from({ length: asks.length + 1 }, () => replied(dispatched)))
-  const commandTurn = (text: string, browserPage: unknown, observation: unknown = browserTab): Memory =>
-    ({ ...turn(observation), content: { text, metadata: { viewClientId: "client-1", observation, browserPage } } }) as Memory
-  const command = (text: string, browserPage: unknown, parameters: { readonly ownerAskedReload?: boolean } = modelSays(text), observation: unknown = browserTab) =>
+  const commandTurn = (text: string, browserPage: ContentValue, observation: ContentValue = browserTab): Memory =>
+    ({ ...turn(observation), content: { text, metadata: { viewClientId: "client-1", observation, browserPage } } })
+  const command = (text: string, browserPage: ContentValue, parameters: { readonly ownerAskedReload?: boolean } = modelSays(text), observation: ContentValue = browserTab) =>
     promise(() => reloadCommand!.handler(device.runtime, commandTurn(text, browserPage, observation), undefined, { parameters }))
   const refusedMentions: string[] = []
   for (const text of mentions) if ((try command(text, withheld("unreadable", "tab-a", "r1"))).success) refusedMentions.push(text)
@@ -563,11 +571,11 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
 })
 
 it.effect('Open on the screen the owner asked from an address their whole message asked for, show any other for the owner to open, and nowhere an enrolled phone takes it (spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/control.md, "An open has one home: the Browser proposal where my enrolled phone takes it, else the screen I asked from"; spec/browser/control.md, "The screen opens an address my whole message asked for at once, and shows any other address for me to open"; spec/browser/control.md, "A refused Browser proposal tells me how to ask, and never says anything opened")', effect () => {
-  const runtime = { character: { name: "Eliza" } } as unknown as IAgentRuntime
-  const asked = (text: string, delivery: unknown = "completed-action") => ({
+  const runtime = stubRuntime({ character: { name: "Eliza", bio: [] } })
+  const asked = (text: string, delivery: ContentValue = "completed-action"): Memory => ({
     id: "00000000-0000-4000-8000-000000000011", entityId: "00000000-0000-4000-8000-000000000001", roomId: "00000000-0000-4000-8000-000000000002",
     content: { text, metadata: { viewClientId: "client-1", viewDelivery: delivery } },
-  }) as unknown as Memory
+  })
   const open = (text: string, url: string) => promise(() => browserOpenAction.handler(runtime, asked(text), undefined, { parameters: { url } }) as Promise<ActionResult>)
   const results = [
     try open("open example.com", "https://example.com"),
@@ -881,22 +889,17 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     documentId: "doc-1",
   })
 
-  const overflowAsk = guide.refresh({
+  const overflowInput = {
     rawActivity: { events: [], overflow: true, captureGap: false },
     origin: "https://site.example",
     taskOrigin: "https://site.example",
     epoch: 2,
     documentId: "doc-1",
-  })
+  }
+  const overflowAsk = guide.refresh(overflowInput)
   const staleAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 1, 2) : false
   const freshAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 2, 2) : false
-  const afterPersonAnswer = guide.refresh({
-    rawActivity: { events: [], overflow: true, captureGap: false },
-    origin: "https://site.example",
-    taskOrigin: "https://site.example",
-    epoch: 2,
-    documentId: "doc-1",
-  })
+  const afterPersonAnswer = guide.refresh(overflowInput)
 
   const landingCovered = guide.refresh({
     rawActivity: { events: [], overflow: false, captureGap: true },

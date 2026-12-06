@@ -1,9 +1,9 @@
 // spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
-import { defineAction, defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Handled, type Memory, type Refused } from "@elizaos/core"
-import { Machine, Rejected, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance, ownerTodosAction as ownerTodosActionInstance } from "../gen/assistant__todos.effect.vibe"
+import { defineAction, defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
+import { Machine, awaitsClearConfirmation, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance, ownerTodosAction as ownerTodosActionInstance } from "../gen/assistant__todos.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { Facts, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, unchangedReceipt } from "./replies.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
 
 const listKey = "todos"
@@ -150,22 +150,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
 
 const maybeTodoText = (value: MaybeText) => value.tag === "SomeText" ? value.given : undefined
 
-const settledTodos = (result: ActionResult): Handled<readonly []> | Refused =>
-  result.success === false
-    ? {
-        refused: result.text ?? "The to-do list could not be changed.",
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-      }
-    : {
-        ...(result.text === undefined ? {} : { text: result.text }),
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.values === undefined ? {} : { values: result.values }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-        filed: [] as const,
-      }
+const settledTodos = (result: ActionResult) => settledActionResult(result, "The to-do list could not be changed.")
 
 const runTodoOp = (runtime: Parameters<typeof onAgent>[0], message: Memory, input: Record<string, unknown>) =>
   onAgent(runtime, Effect.catch(changeTodos(input, message), (failed) => Effect.succeed({ success: false, text: "The to-do list could not be changed.", ...forTheOwner("Your to-do list couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))

@@ -144,6 +144,25 @@ function applied(change: Change, saves: Saves): boolean {
   return current !== undefined && JSON.stringify(current) === JSON.stringify(change.result)
 }
 
+function savedPlaceReceipt(
+  kind: "save" | "remove",
+  commit: string,
+  id: string,
+  key: string | null,
+  committedAt: string,
+): AppliedEffectReceipt {
+  return {
+    receiptId: `maps:${kind}:${commit}`,
+    operation: `maps.saved-place.${kind}`,
+    resource: { kind: "maps.saved-place", id },
+    artifacts: [],
+    idempotency: { key, replayed: false },
+    observedAt: committedAt,
+    outcome: "applied",
+    commit: { kind: "durable", id: commit, committedAt },
+  }
+}
+
 export function agentSaves(store: AgentSavedPlaceStore) {
   effect function load(ownerEntityId: string): { readonly revision: number | undefined; readonly saves: Saves }!MapsFailure {
     const stored = try store.read(ownerEntityId)
@@ -198,10 +217,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       if (!saveCommitted(course, written)) continue
       return {
         savedPlace, replayed: false, commitId: commit, committedAt, key, currentlyApplied: true, current: savedPlace,
-        receipt: {
-          receiptId: `maps:save:${commit}`, operation: "maps.saved-place.save", resource: { kind: "maps.saved-place", id }, artifacts: [],
-          idempotency: { key, replayed: false }, observedAt: committedAt, outcome: "applied", commit: { kind: "durable", id: commit, committedAt },
-        },
+        receipt: savedPlaceReceipt("save", commit, id, key, committedAt),
       }
     }
     throw storage("Saved-place persistence remained contended.")
@@ -222,13 +238,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       const commit = mutationId()
       const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
       if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
-      return {
-        removed,
-        receipt: {
-          receiptId: `maps:remove:${commit}`, operation: "maps.saved-place.remove", resource: { kind: "maps.saved-place", id }, artifacts: [],
-          idempotency: { key: null, replayed: false }, observedAt: committedAt, outcome: "applied", commit: { kind: "durable", id: commit, committedAt },
-        },
-      }
+      return { removed, receipt: savedPlaceReceipt("remove", commit, id, null, committedAt) }
     }
     throw storage("Saved-place persistence remained contended.")
   }

@@ -564,22 +564,44 @@ function walletTerms(host: WalletHost) {
   return { termsOf, policyAllows, quoteOf, priced }
 }
 
-function walletSpend(base: WalletCustody) {
-  const { host, journal, serving, planOf, keystore } = base
+effect function readJournaledOperations(base: WalletCustody, state: Custody) {
+  const { journal, keystore } = base
+  const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
+  const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
+  const rows = try reach(() => listJournal(journal))
+  return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
+}
 
-  effect function journaledOperations(state: Custody) {
-    const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
-    const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
-    const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
+function remainingSpendLimits(room: WalletSpendRoom): RemainingSpendRoom {
+  return {
+    globalRequest: digits(room.remaining.globalRequest),
+    serviceRequest: digits(room.remaining.serviceRequest),
+    globalDay: digits(room.remaining.globalDay),
+    serviceDay: digits(room.remaining.serviceDay),
   }
+}
+
+effect function broadcastSubmitted(
+  operation: { readonly send: (event: { readonly type: "markWalletUncertain"; readonly operationRef: string }) => unknown!unknown },
+  signed: { readonly operationRef: string; readonly broadcast: () => Promise<void> },
+): WalletDecided!WalletRefused {
+  const broadcast = effect {
+    try reach(() => signed.broadcast())
+    return true
+  } catch () => false
+  if (!broadcast) try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
+  return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef } satisfies WalletDecided
+}
+
+function walletSpend(base: WalletCustody) {
+  const { host, serving, planOf } = base
 
   // spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
   effect function computeSpendRoom(state: Custody, net: NetworkPlan, asset: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
     const caps = spendCaps(host.setting, net.family, service)
     if (caps === undefined) throw new WalletRefused({ reason: "The wallet spend limits are malformed." })
     const dayStart = startOfUtcDay(now)
-    const rows = try journaledOperations(state)
+    const rows = try readJournaledOperations(base, state)
     let globalUsed = 0n
     let serviceUsed = 0n
     let spentToday = 0n
@@ -616,13 +638,7 @@ function walletSpend(base: WalletCustody) {
 
   effect function ensureSpendFits(state: Custody, net: NetworkPlan, asset: string, atomicUnits: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
     const room = try computeSpendRoom(state, net, asset, service, now)
-    const remaining: RemainingSpendRoom = {
-      globalRequest: digits(room.remaining.globalRequest),
-      serviceRequest: digits(room.remaining.serviceRequest),
-      globalDay: digits(room.remaining.globalDay),
-      serviceDay: digits(room.remaining.serviceDay),
-    }
-    if (!walletPaymentFits(digits(atomicUnits), remaining)) {
+    if (!walletPaymentFits(digits(atomicUnits), remainingSpendLimits(room))) {
       throw new WalletRefused({ reason: "The payment exceeds this wallet's per-request or daily spend limits." })
     }
     return room
@@ -640,14 +656,8 @@ function walletSpend(base: WalletCustody) {
     const now = try Clock.currentTimeMillis
     const service = input.service ?? defaultService
     const room = try computeSpendRoom(state, net, input.asset, service, now)
-    const remaining: RemainingSpendRoom = {
-      globalRequest: digits(room.remaining.globalRequest),
-      serviceRequest: digits(room.remaining.serviceRequest),
-      globalDay: digits(room.remaining.globalDay),
-      serviceDay: digits(room.remaining.serviceDay),
-    }
     return autonomousWalletTradeAllowed(room.autonomousTradesToday, input.policyAllows, input.quoteObservedAt, now) &&
-      walletPaymentFits(digits(input.atomicUnits), remaining)
+      walletPaymentFits(digits(input.atomicUnits), remainingSpendLimits(room))
   }
 
   return { ensureSpendFits, spendRoom, admitAutonomousTrade }
@@ -760,12 +770,7 @@ function walletOperations(
           if (!(try reach(() => claimDispatch(journal, dispatch)))) {
             throw new WalletRefused({ reason: "The wallet submission claim disappeared." })
           }
-          const broadcast = effect {
-            try reach(() => signed.broadcast())
-            return true
-          } catch () => false
-          if (!broadcast) try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
-          return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef } satisfies WalletDecided
+          return try broadcastSubmitted(operation, signed)
         }
       }
       if (open.terms.operation !== "AssetTransfer" && open.terms.operation !== "PayForService") {
@@ -939,12 +944,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
         throw new WalletRefused({ reason: "The transfer authority changed before broadcast." })
       }
-      const broadcast = effect {
-        try reach(() => signed.broadcast())
-        return true
-      } catch () => false
-      if (!broadcast) try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
-      return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef }
+      return try broadcastSubmitted(operation, signed)
     }
   }
 
@@ -977,7 +977,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
 }
 
 function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof walletDesk>["journalEntry"]) {
-  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf, keystore } = base
+  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf } = base
 
   effect function settle(operation: HeldOperation): HeldOperation!(WalletRefused | WalletUnreachable) {
     const family = families.find((candidate) => familyNames[candidate] === operation.family)
@@ -997,16 +997,9 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     return { ...operation, status: receipt }
   }
 
-  effect function journaled(state: Custody) {
-    const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
-    const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
-    const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
-  }
-
   effect function activity() {
     const state = try serving()
-    const operations = try journaled(state)
+    const operations = try readJournaledOperations(base, state)
     return try Effect.forEach(operations, effect (operation, index) => {
       if (operation.status !== "pending" || index >= 12) return operation
       return settle(operation) catch () => operation
@@ -1015,7 +1008,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
 
   effect function reconcile(intentId: string) {
     const state = try serving()
-    const operation = (try journaled(state)).find((held) => held.intentId === intentId)
+    const operation = (try readJournaledOperations(base, state)).find((held) => held.intentId === intentId)
     if (operation === undefined) throw new WalletRefused({ reason: "There is no matching operation in this wallet's journal." })
     return operation.status === "pending" ? try settle(operation) : operation
   }
@@ -1066,7 +1059,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       status: try statusOf(state),
       holdings: holdings() catch (): WalletHoldings | undefined => undefined,
       requests: (try desk.get()).waiting.map((request) => rowOf(request, state)),
-      operations: (journaled(state) catch (): WalletOperation[] => []).slice(0, 5),
+      operations: (readJournaledOperations(base, state) catch (): WalletOperation[] => []).slice(0, 5),
     } satisfies WalletContext
   }
 
