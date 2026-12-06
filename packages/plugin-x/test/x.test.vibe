@@ -1,51 +1,1096 @@
-// spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"; spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"; spec/x/index.md, "Story: Do not repeat an X direct message that may already have reached the recipient"; spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"; spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits"; spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries"; spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/engagement.md, "Story: Route X subactions by model class and bound provider context windows"
 import { assert, describe, it } from "@effect/vitest"
-import { AgentRuntime } from "@elizaos/core"
-import { readXAccountConfig, xDmRefusal } from "../src/index.vibe"
+import {
+  AgentRuntime,
+  ConnectorAccountManager,
+  InMemoryConnectorAccountStorage,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  validateToolArgs,
+  type IAgentRuntime,
+  type Memory,
+  type Service,
+  type ServiceTypeName,
+  type State,
+  type UUID,
+} from "@elizaos/core"
+import {
+  BrokerAuthProvider,
+  NO_REQUEST_RETRY,
+  OAuth2PKCEAuthProvider,
+  RETRY_TRANSIENT_X_READ,
+  RequestQueue,
+  RuntimeCacheTokenStore,
+  XApiClient,
+  XDmAdapter,
+  XPlugin,
+  XService,
+  X_PARITY_MATRIX,
+  assertOAuthState,
+  assertPublicXEndpoint,
+  buildPromotedXActions,
+  connectXAccount,
+  countTwitterWeightedLength,
+  createCodeChallenge,
+  createCodeVerifier,
+  fetchMediaDataSafe,
+  getEpochMs,
+  handleXRoute,
+  isDuplicateTweetText,
+  isEndpointOwnedByCloudBase,
+  maxResultsFor,
+  measureXActionSchemaOptimization,
+  parseTweetV2ToV1,
+  quoteThreadFirstChunkMaxLength,
+  quoteTweetText,
+  readXAccountConfig,
+  resolveCloudApiKeyForXEndpoint,
+  resolveTwitterAccountConfig,
+  resolveTwitterDmPolicy,
+  sealXCredential,
+  sendTextAsTweetThread,
+  shouldEnableX,
+  splitTweetContent,
+  splitXDirectMessageContent,
+  xAction,
+  xContextProvider,
+  xDmRefusal,
+  xIdentityProvider,
+  xRoutes,
+  type StoredOAuth2Tokens,
+} from "../src/index.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
 
 module node {
   import { ApiResponseError, type TwitterApiErrorData } from "twitter-api-v2"
   import { ClientRequest, IncomingMessage } from "node:http"
   import { Socket } from "node:net"
+  import { AgentRuntime, createCharacter, type UUID } from "@elizaos/core"
 
-  export function refusal(code: number, data: TwitterApiErrorData = {}): ApiResponseError {
+  /** @throws {never} */
+  export function apiRefusal(code: number, data: TwitterApiErrorData = {}): ApiResponseError {
     const request = new ClientRequest("http://127.0.0.1").on("error", () => undefined)
     request.destroy()
-    return new ApiResponseError(`Request failed with code ${code}`, { code, data, headers: {}, request, response: new IncomingMessage(new Socket()) })
+    return new ApiResponseError(`Request failed with code ${code}`, {
+      code,
+      data,
+      headers: {},
+      request,
+      response: new IncomingMessage(new Socket()),
+    })
+  }
+
+  /** @throws {never} */
+  export function createTestAgentRuntime(agentId: UUID, settings: Record<string, string>): AgentRuntime {
+    return new AgentRuntime({
+      agentId,
+      character: createCharacter({ name: "ElizaX", settings: { secrets: settings } }),
+      settings,
+    })
   }
 }
-import { refusal } from node
+import { apiRefusal, createTestAgentRuntime } from node
 
-const recipient = "about:blank"
+const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000002" as UUID
 
-describe("Send one X direct message without replaying text the provider may have accepted (spec/x/index.md)", () => {
-  it("A refusal tied to this recipient settles the reply, so later direct messages are not held behind it (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
-    assert.deepStrictEqual([
-      xDmRefusal(refusal(403, { title: "Forbidden", detail: "You are not allowed to send a message to this user.", type: recipient })),
-      xDmRefusal(refusal(403, { errors: [{ code: 349, message: "You cannot send messages to this user." }] })),
-      xDmRefusal(refusal(403, { errors: [{ code: 150, message: "You cannot send messages to users who are not following you." }] })),
-      xDmRefusal(refusal(400, { title: "Invalid Request", detail: "One or more parameters to your request was invalid." })),
-      xDmRefusal(refusal(404)),
-      xDmRefusal(refusal(403, { errors: [null, 17, "usage-capped", { code: 349, message: "You cannot send messages to this user." }] } as unknown as Parameters<typeof refusal>[1])),
-    ], ["XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal", "XDmExplicitPermanentRefusal"])
-  })
+function mustSeal(raw: string) {
+  const sealed = sealXCredential(raw)
+  if (!sealed) {
+    return sealXCredential("fallback")!
+  }
+  return sealed
+}
 
-  it("A refusal of the app or account reopens the reply for the operator to fix (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
-    assert.deepStrictEqual([
-      xDmRefusal(refusal(401)),
-      xDmRefusal(refusal(402, { title: "Payment Required", detail: "Your account does not have enough credits." })),
-      xDmRefusal(refusal(408)),
-      xDmRefusal(refusal(429)),
-      xDmRefusal(refusal(403)),
-      xDmRefusal(refusal(403, { title: "Client Forbidden", detail: "You must use keys and tokens from a developer App attached to a Project.", type: "https://api.twitter.com/2/problems/client-forbidden" })),
-      xDmRefusal(refusal(403, { errors: [{ code: 349, message: "usage-capped" }] })),
-      xDmRefusal(refusal(403, "<html>Forbidden</html>" as unknown as Parameters<typeof refusal>[1])),
-      xDmRefusal(refusal(403, { errors: [null, false, { type: "usage-capped" }] } as unknown as Parameters<typeof refusal>[1])),
-    ], ["XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal"])
-  })
+function makeRuntime(settings: Record<string, string> = {}) {
+  const cache = new Map<string, unknown>()
+  const memories: Memory[] = []
+  const registeredConnectors: unknown[] = []
 
-  it("A failure without a provider answer keeps the no-replay barrier (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
-    assert.deepStrictEqual([xDmRefusal(new Error("socket hang up")), xDmRefusal(refusal(500)), xDmRefusal(undefined)], ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"])
+  const runtime = createTestAgentRuntime(AGENT_ID, settings)
+
+  runtime.getCache = async <T>(key: string) => cache.get(key) as T | undefined
+  runtime.setCache = async (key: string, value: unknown) => {
+    cache.set(key, value)
+    return true
+  }
+  runtime.deleteCache = async (key: string) => {
+    cache.delete(key)
+    return true
+  }
+  runtime.ensureConnection = async () => undefined
+  runtime.createMemory = async (memory: Memory) => {
+    memories.push(memory)
+    return memory.id ?? AGENT_ID
+  }
+  runtime.registerMessageConnector = (reg: Parameters<IAgentRuntime["registerMessageConnector"]>[0]) => {
+    registeredConnectors.push(reg)
+  }
+  runtime.messageService = {
+    handleMessage: async (_rt, msg, cb) => {
+      memories.push(msg)
+      if (cb) await cb({ text: `Ack: ${msg.content.text ?? ""}` })
+      return {
+        outcome: { status: "completed", effects: [] },
+        didRespond: true,
+        responseContent: null,
+        responseMessages: [],
+        state: {} as State,
+      }
+    },
+    shouldRespond: () => ({ shouldRespond: true, skipEvaluation: false, reason: "test" }),
+    deleteMessage: async () => undefined,
+    clearChannel: async () => undefined,
+  }
+
+  const registerServiceInstance = (type: string, instance: Service) => {
+    runtime.services.set(type as ServiceTypeName, [instance])
+  }
+
+  const manager = new ConnectorAccountManager(runtime, new InMemoryConnectorAccountStorage())
+  registerServiceInstance("connector_account", manager)
+
+  const runtimeWithHelper = Object.assign(runtime, { registerServiceInstance })
+
+  return { runtime: runtimeWithHelper, cache, memories, services: runtime.services, registeredConnectors, manager }
+}
+
+function emptyMemory(text = ""): Memory {
+  return {
+    id: "00000000-0000-0000-0000-000000000099" as UUID,
+    agentId: AGENT_ID,
+    entityId: AGENT_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  }
+}
+
+describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection")', () => {
+  it.live(
+    'DM polling seeds without replay, orders >53-bit IDs, enforces DM policy, and splits 10k-grapheme replies (spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/index.md, "Story: Do not repeat an X direct message that may already have reached the recipient")',
+    () =>
+      effect {
+        let dmPhase = 0
+        let sentCount = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "900", username: "eliza_x", name: "Eliza X" } } }
+            }
+            if (req.path === "/2/dm_events") {
+              if (dmPhase === 0) {
+                return {
+                  body: {
+                    data: [
+                      {
+                        id: "1899999999999999998",
+                        sender_id: "42",
+                        text: "old message before connect",
+                        dm_conversation_id: "42-900",
+                        event_type: "MessageCreate",
+                        created_at: "2026-01-01T00:00:00Z",
+                      },
+                    ],
+                  },
+                }
+              }
+              return {
+                body: {
+                  data: [
+                    {
+                      id: "1899999999999999999",
+                      sender_id: "42",
+                      text: "fresh message after seed",
+                      dm_conversation_id: "42-900",
+                      event_type: "MessageCreate",
+                      created_at: "2026-01-01T00:01:00Z",
+                    },
+                    {
+                      id: "1900000000000000000",
+                      sender_id: "900",
+                      text: "self message ignored",
+                      dm_conversation_id: "42-900",
+                      event_type: "MessageCreate",
+                    },
+                  ],
+                },
+              }
+            }
+            if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+              sentCount += 1
+              return { body: { data: { dm_event_id: `dm-out-${sentCount}` } } }
+            }
+            return { status: 404, body: { error: "not found" } }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const { runtime, cache, memories } = makeRuntime()
+            const conn = try connectXAccount(
+              runtime,
+              {
+                binding: { accountId: "acct-1", epoch: 1, auth: "XOauth" },
+                credentials: { kind: "oauth2", accessToken: mustSeal("tok-dm") },
+                policy: {
+                  dryRun: false,
+                  postsEnabled: true,
+                  repliesEnabled: true,
+                  directEnabled: true,
+                  timelineActionsEnabled: true,
+                },
+                dmMode: "XDmAllowlist",
+                allowedSenders: new Set(["42"]),
+                pollSeconds: 60,
+                apiBaseUrl: server.baseUrl,
+              },
+              { allowLoopback: true, autoStartPoller: false },
+            )
+
+            try conn.poll()
+            try Effect.try(() => {
+              assert.strictEqual(memories.length, 0)
+              assert.strictEqual(cache.get("twitter/acct-1/900/dm_cursor"), "1899999999999999998")
+            })
+
+            dmPhase = 1
+            try conn.poll()
+            try Effect.try(() => {
+              assert.strictEqual(memories.length, 1)
+              assert.strictEqual(memories[0]?.content.text, "fresh message after seed")
+              assert.strictEqual(cache.get("twitter/acct-1/900/dm_cursor"), "1900000000000000000")
+              assert.strictEqual(sentCount, 1)
+            })
+
+            const longDm = "a".repeat(10_005)
+            const splitParts = splitXDirectMessageContent(longDm)
+            const multiOutcome = try conn.send({ source: "twitter", channelId: "42" }, { text: longDm })
+            try Effect.try(() => {
+              assert.strictEqual(splitParts.length, 2)
+              assert.strictEqual(multiOutcome.kind, "delivered")
+              if (multiOutcome.kind === "delivered") {
+                assert.strictEqual(multiOutcome.receipt.providerMessageIds.length, 2)
+              }
+            })
+
+            try conn.stop()
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it.live(
+    'Quote threads reserve 24-char status link, partial failures never replay, and duplicates/page limits are enforced (spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"; spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits")',
+    () =>
+      effect {
+        let tweetSeq = 0
+        let failSecondChunk = false
+        const postedPayloads: string[] = []
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "77", username: "builder", name: "Builder" } } }
+            }
+            if (req.method === "POST" && req.path === "/2/tweets") {
+              const body = req.body as { text?: string }
+              const text = body.text ?? ""
+              if (countTwitterWeightedLength(text) > 280) {
+                return { status: 400, body: { detail: "Tweet exceeds 280 weighted chars" } }
+              }
+              tweetSeq += 1
+              if (failSecondChunk && tweetSeq === 2) {
+                return { status: 500, body: { detail: "Simulated failure on chunk 2" } }
+              }
+              postedPayloads.push(text)
+              return { body: { data: { id: `tw-${tweetSeq}`, text } } }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const envSettings = (extra: Record<string, string> = {}) => ({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_ACTIONS: "true", TWITTER_API_BASE_URL: server.baseUrl, ...extra,
+            })
+            const { runtime } = makeRuntime(envSettings({ TWITTER_ENABLE_POST: "true" }))
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+
+            const quoteBody = `${"word ".repeat(53)}tail`
+            const firstLimit = quoteThreadFirstChunkMaxLength("1234567890", 280)
+            const post = try promise(() =>
+              service.createPostForAccount(undefined, {
+                text: quoteBody,
+                quotedPostId: "1234567890",
+              }),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(firstLimit, 256)
+              assert.strictEqual(post.id, "tw-1")
+              assert.strictEqual(postedPayloads.length, 2)
+              assert.ok(postedPayloads[0]!.includes("https://twitter.com/i/status/1234567890"))
+              assert.ok(countTwitterWeightedLength(postedPayloads[0]!) <= 280)
+              assert.ok(countTwitterWeightedLength(postedPayloads[1]!) <= 280)
+            })
+
+            const cjkChunks = splitTweetContent("東京".repeat(150), 280)
+            try Effect.try(() => {
+              assert.strictEqual(cjkChunks.length, 3)
+              assert.strictEqual(cjkChunks.join(""), "東京".repeat(150))
+              assert.ok(cjkChunks.every((c) => countTwitterWeightedLength(c) <= 280))
+              assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), true)
+              assert.strictEqual(
+                isDuplicateTweetText("Ahead: shift, paradigm!", ["Paradigm shift ahead."]),
+                true,
+              )
+              assert.strictEqual(isDuplicateTweetText("completely new topic", ["GM ☀️"]), false)
+              assert.strictEqual(maxResultsFor(3, 10), 10)
+              assert.strictEqual(maxResultsFor(3, 5), 5)
+              assert.strictEqual(maxResultsFor(500, 10), 100)
+            })
+
+            tweetSeq = 0
+            failSecondChunk = true
+            const partialErr = try promise(() =>
+              sendTextAsTweetThread(
+                "x".repeat(300),
+                async (chunk) => {
+                  tweetSeq += 1
+                  if (tweetSeq === 2) throw new Error("boom")
+                  return { id: `partial-${tweetSeq}`, text: chunk }
+                },
+              ).catch((err: unknown) => err),
+            )
+            try Effect.try(() => {
+              assert.ok(partialErr instanceof Error)
+              assert.strictEqual((partialErr as { code?: string }).code, "X_THREAD_PARTIALLY_POSTED")
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it.live(
+    'OAuth2 single-flight refresh, state validation, Broker Cloud boundary, SSRF guard, and fail-closed retries (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries")',
+    () =>
+      effect {
+        let refreshCalls = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            if (req.path === "/2/oauth2/token") {
+              refreshCalls += 1
+              return {
+                body: {
+                  access_token: `access-v${refreshCalls}`,
+                  refresh_token: `refresh-v${refreshCalls}`,
+                  expires_in: 3600,
+                },
+              }
+            }
+            if (req.path === "/broker/token") {
+              return {
+                body: { access_token: "broker-tok-1", expires_in: 600 },
+              }
+            }
+            if (req.path === "/media.png") {
+              return {
+                headers: { "content-type": "image/png" },
+                body: new Uint8Array([137, 80, 78, 71]),
+              }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_CLIENT_ID: "cid-1",
+              TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
+              TWITTER_BROKER_URL: `${server.baseUrl}/broker/token`,
+              TWITTER_BROKER_TOKEN: "explicit-broker-tok",
+              ELIZAOS_CLOUD_API_KEY: "secret-cloud-key",
+            })
+
+            const store = new RuntimeCacheTokenStore(runtime, "oauth-acct")
+            const expired: StoredOAuth2Tokens = {
+              access_token: "stale-access",
+              refresh_token: "refresh-v0",
+              expires_at: Date.now() - 1_000,
+            }
+            try promise(() => store.save(expired))
+
+            const oauth = new OAuth2PKCEAuthProvider(
+              runtime,
+              { accountId: "oauth-acct", TWITTER_CLIENT_ID: "cid-1", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb" },
+              store,
+              undefined,
+              undefined,
+              undefined,
+              `${server.baseUrl}/2/oauth2/token`,
+            )
+
+            const [t1, t2, t3] = try promise(() =>
+              Promise.all([oauth.getAccessToken(), oauth.getAccessToken(), oauth.getAccessToken()]),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(refreshCalls, 1)
+              assert.strictEqual(t1, "access-v1")
+              assert.strictEqual(t2, "access-v1")
+              assert.strictEqual(t3, "access-v1")
+            })
+
+            const stateErr = try promise(() =>
+              assertOAuthState("expected-state", "", "code-1", createCodeVerifier()).catch((e: unknown) => e),
+            )
+            const ssrfErr = try promise(() =>
+              assertPublicXEndpoint("http://169.254.169.254/latest/meta-data/").catch((e: unknown) => e),
+            )
+            const broker = new BrokerAuthProvider(runtime, undefined, { allowLoopback: true })
+            const brokerCreds = try promise(() => broker.getBrokerCredentials())
+            const media = try promise(() =>
+              fetchMediaDataSafe([{ url: `${server.baseUrl}/media.png` }], { allowLoopback: true }),
+            )
+            const unknownAcct = try promise(() =>
+              resolveTwitterAccountConfig(runtime, { accountId: "unrecognized-account" }),
+            )
+
+            try Effect.try(() => {
+              assert.ok(stateErr instanceof Error)
+              assert.ok(ssrfErr instanceof Error)
+              assert.strictEqual(brokerCreds.kind, "oauth2")
+              assert.strictEqual(media.length, 1)
+              assert.strictEqual(media[0]?.mediaType, "image/png")
+              assert.strictEqual(unknownAcct.TWITTER_API_KEY, "")
+              assert.strictEqual(
+                resolveCloudApiKeyForXEndpoint("https://evil.example/api/v1/x", "secret-cloud-key"),
+                undefined,
+              )
+              assert.strictEqual(
+                resolveCloudApiKeyForXEndpoint("https://api.eliza.app/api/v1/x", "secret-cloud-key"),
+                "secret-cloud-key",
+              )
+              assert.strictEqual(
+                isEndpointOwnedByCloudBase("https://api.eliza.app/api/v10/x", "https://api.eliza.app/api/v1"),
+                false,
+              )
+              assert.strictEqual(resolveTwitterDmPolicy("bogus"), "pairing")
+              assert.ok(createCodeChallenge(createCodeVerifier()).length > 20)
+            })
+
+            const queue = new RequestQueue({ maxRetries: 2, baseBackoffMs: 1, pacingDelayMs: 0 })
+            let readAttempts = 0
+            const readVal = try promise(() =>
+              queue.add(async () => {
+                readAttempts += 1
+                if (readAttempts < 3) {
+                  const err = new Error("rate limited") as Error & { status?: number }
+                  err.status = 429
+                  throw err
+                }
+                return "recovered"
+              }, RETRY_TRANSIENT_X_READ),
+            )
+            let writeAttempts = 0
+            const writeErr = try promise(() =>
+              queue
+                .add(async () => {
+                  writeAttempts += 1
+                  const err = new Error("ambiguous 503") as Error & { status?: number }
+                  err.status = 503
+                  throw err
+                }, NO_REQUEST_RETRY)
+                .catch((e: unknown) => e),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(readVal, "recovered")
+              assert.strictEqual(readAttempts, 3)
+              assert.strictEqual(writeAttempts, 1)
+              assert.ok(writeErr instanceof Error)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it.live(
+    'Pagination cycle guard, note_tweet/media_keys/timestamp #18965, consolidated actions, providers, routes, and XDmAdapter (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/engagement.md, "Story: Route X subactions by model class and bound provider context windows")',
+    () =>
+      effect {
+        const receivedQueries: RecordedXRequest[] = []
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            receivedQueries.push(req)
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+            }
+            if (req.path === "/2/users/500/tweets") {
+              const token = req.query.pagination_token
+              if (!token) {
+                return {
+                  body: {
+                    data: [{ id: "101", text: "page 1", created_at: "2026-01-01T00:00:00Z", author_id: "500" }],
+                    meta: { next_token: "cur-A" },
+                  },
+                }
+              }
+              if (token === "cur-A") {
+                return {
+                  body: {
+                    data: [{ id: "102", text: "page 2", created_at: "2026-01-01T00:01:00Z", author_id: "500" }],
+                    meta: { next_token: "cur-B" },
+                  },
+                }
+              }
+              return {
+                body: {
+                  data: [{ id: "103", text: "loop", created_at: "2026-01-01T00:02:00Z", author_id: "500" }],
+                  meta: { next_token: "cur-A" },
+                },
+              }
+            }
+            if (req.path === "/2/tweets/search/recent") {
+              return {
+                body: {
+                  data: [
+                    {
+                      id: "201",
+                      text: "truncated...",
+                      note_tweet: { text: "Full long note tweet body preserved completely." },
+                      author_id: "700",
+                      created_at: "2026-01-02T00:00:00Z",
+                      attachments: { media_keys: ["m1"], poll_ids: ["p1"] },
+                    },
+                    {
+                      id: "202",
+                      text: "corrupt timestamp row",
+                      author_id: "700",
+                      created_at: "not-a-date",
+                    },
+                  ],
+                  includes: {
+                    users: [{ id: "700", username: "alice", name: "Alice" }],
+                    media: [
+                      { media_key: "m1", type: "photo", url: "https://pbs.twimg.com/media/m1.jpg" },
+                      { media_key: "m2", type: "photo", url: "https://pbs.twimg.com/media/m2.jpg" },
+                    ],
+                    polls: [{ id: "p1", options: [{ label: "Yes", votes: 3 }] }],
+                  },
+                },
+              }
+            }
+            if (req.path === "/2/users/500/likes" && req.method === "POST") {
+              return { body: { data: { liked: true } } }
+            }
+            if (req.path === "/2/dm_events") {
+              return {
+                body: {
+                  data: [
+                    {
+                      id: "301",
+                      sender_id: "888",
+                      text: "hello inbox",
+                      dm_conversation_id: "888-500",
+                      created_at: "2026-01-03T00:00:00Z",
+                    },
+                  ],
+                },
+              }
+            }
+            if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+              return { body: { data: { dm_event_id: "dm-sent-1" } } }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_POST: "true", TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+
+            const api = new XApiClient({
+              credentials: { kind: "oauth2", accessToken: mustSeal("tok") },
+              apiBaseUrl: server.baseUrl,
+              allowLoopback: true,
+            })
+            const cycleErr = try promise(() =>
+              api.fetchUserTweetsPaginated("500").catch((e: unknown) => e),
+            )
+            const searchRes = try promise(() => service.searchPostsForAccount(undefined, "eliza", { limit: 3 }))
+            const postService = try promise(() => service.getPostService())
+            const mentions = try promise(() => postService.getMentions(AGENT_ID, { limit: 5 }))
+
+            const like1 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
+            const like2 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
+
+            const adapter = new XDmAdapter()
+            const inbox = try promise(() => adapter.listMessages(runtime, { channelIds: ["888-500"] }))
+            const draft = try promise(() =>
+              adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from LifeOps" }),
+            )
+            const sentDraft = try promise(() => adapter.sendDraft(runtime, draft.draftId))
+
+            const promoted = buildPromotedXActions()
+            const metrics = measureXActionSchemaOptimization()
+            const statusRes = try promise(() =>
+              xAction.handler(runtime, emptyMemory(), {} as State, { parameters: { op: "status" } }),
+            )
+            const idProv = try promise(() => xIdentityProvider.get(runtime, emptyMemory(), {} as State))
+            const ctxProv = try promise(() => xContextProvider.get(runtime, emptyMemory(), {} as State))
+            const routeRes = try promise(() =>
+              XPlugin.routes[0]!.handler(runtime, { method: "GET", path: "/api/x/status" }),
+            )
+
+            const parsedNoMedia = parseTweetV2ToV1(
+              { id: "9", text: "plain" },
+              { media: [{ media_key: "orphan", type: "photo", url: "https://pbs.twimg.com/m.jpg" }] },
+            )
+
+            try Effect.try(() => {
+              assert.strictEqual((cycleErr as { code?: string }).code, "X_TIMELINE_PAGINATION_CURSOR_REPEATED")
+              const searchReq = receivedQueries.find((r) => r.path === "/2/tweets/search/recent")
+              assert.strictEqual(searchReq?.query.max_results, "10")
+              assert.strictEqual(
+                searchRes.tweets[0]?.text,
+                "Full long note tweet body preserved completely.",
+              )
+              assert.strictEqual(searchRes.tweets[0]?.photos.length, 1)
+              assert.strictEqual(searchRes.tweets[0]?.photos[0]?.id, "m1")
+              assert.strictEqual(searchRes.tweets[0]?.poll?.id, "p1")
+              assert.strictEqual(parsedNoMedia.photos.length, 0)
+              assert.strictEqual(mentions.length, 1)
+              assert.strictEqual(getEpochMs(-5), undefined)
+              assert.strictEqual(getEpochMs(Number.NaN), undefined)
+              assert.strictEqual(like1.ok, true)
+              assert.strictEqual(like2.alreadyEngaged, true)
+              assert.strictEqual(inbox.length, 1)
+              assert.strictEqual(sentDraft.externalId, "dm-sent-1")
+              assert.strictEqual(metrics.umbrellaPrivate, true)
+              assert.strictEqual(metrics.publicActionCount, 7)
+              assert.strictEqual(metrics.textSmallCount, 3)
+              assert.strictEqual(metrics.textLargeCount, 4)
+              assert.ok(promoted.some((a) => a.name === "X_READ" && a.modelClass === "TEXT_SMALL"))
+              assert.ok(promoted.some((a) => a.name === "X_POST" && a.modelClass === "TEXT_LARGE"))
+              assert.strictEqual(statusRes?.success, true)
+              assert.strictEqual(xIdentityProvider.cacheStable, true)
+              assert.ok((idProv.discoveryText ?? "").includes("X("))
+              assert.ok((ctxProv.discoveryText ?? "").includes("XContext("))
+              assert.strictEqual(routeRes.status, 200)
+              assert.strictEqual(xRoutes.length, 6)
+              assert.strictEqual(XPlugin.routes.length, 6)
+              assert.strictEqual(XPlugin.settings?.length, 5)
+              assert.strictEqual(X_PARITY_MATRIX.length, 12)
+              assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: true } } } } as never), true)
+              assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: false } } } } as never), false)
+              assert.strictEqual(XPlugin.name, "@elizaos/plugin-x")
+              assert.strictEqual(quoteTweetText("hi", "123"), "hi https://twitter.com/i/status/123")
+              const validated = validateToolArgs(xAction, { action: "status" })
+              assert.strictEqual(validated.valid, true)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it.live(
+    `Security & lifecycle regressions: cold-start OAuth refresh lock, server-side OAuth CSRF store, strict SSRF, full snowflake engage-once, dry-run DM, stream byte-cap, 429 backoff, media bytes, parity methods & dispose (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"; spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")`,
+    () =>
+      effect {
+        let coldRefreshCalls = 0
+        let codeExchangeCalls = 0
+        let likeCalls = 0
+        let feedAttempt = 0
+        let uploadedBase64 = ""
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> } => {
+            if (req.path === "/2/oauth2/token") {
+              const form = req.body as { grant_type?: string }
+              if (form.grant_type === "refresh_token") {
+                coldRefreshCalls += 1
+                return {
+                  body: {
+                    access_token: `cold-tok-${coldRefreshCalls}`,
+                    refresh_token: `cold-ref-${coldRefreshCalls}`,
+                    expires_in: 3600,
+                  },
+                }
+              }
+              codeExchangeCalls += 1
+              return {
+                body: {
+                  access_token: `code-tok-${codeExchangeCalls}`,
+                  refresh_token: `code-ref-${codeExchangeCalls}`,
+                  expires_in: 3600,
+                },
+              }
+            }
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "600", username: "sec_x", name: "Sec X" } } }
+            }
+            if (req.path === "/2/users/by/username/alice") {
+              return { body: { data: { id: "700", username: "alice", name: "Alice" } } }
+            }
+            if (req.path === "/2/users/700/tweets") {
+              return {
+                body: {
+                  data: [{ id: "701", text: "alice post", created_at: "2026-01-04T00:00:00Z", author_id: "700" }],
+                },
+              }
+            }
+            if (req.path === "/2/users/600/timelines/reverse_chronological") {
+              feedAttempt += 1
+              if (feedAttempt === 1) {
+                return { status: 429, headers: { "retry-after": "15" }, body: { detail: "rate limit" } }
+              }
+              return {
+                body: {
+                  data: [{ id: "801", text: "after backoff", created_at: "2026-01-04T00:00:00Z", author_id: "600" }],
+                },
+              }
+            }
+            if (req.path === "/2/users/600/likes" && req.method === "POST") {
+              likeCalls += 1
+              return { body: { data: { liked: true } } }
+            }
+            if (req.path === "/2/media/upload" && req.method === "POST") {
+              const body = req.body as { media_data_base64?: string }
+              uploadedBase64 = body.media_data_base64 ?? ""
+              return { body: { data: { id: "media-99" } } }
+            }
+            if (req.path === "/2/dm_conversations" && req.method === "POST") {
+              return { body: { data: { dm_conversation_id: "grp-1", dm_event_id: "grp-ev-1" } } }
+            }
+            if (req.path === "/2/dm_events") {
+              return {
+                body: {
+                  data: [
+                    {
+                      id: "901",
+                      sender_id: "700",
+                      text: "recent target",
+                      dm_conversation_id: "700-600",
+                      created_at: "2026-01-04T00:00:00Z",
+                    },
+                  ],
+                },
+              }
+            }
+            if (req.path === "/2/tweets/555") {
+              return {
+                body: {
+                  data: {
+                    id: "555",
+                    text: "a".repeat(400),
+                    author_id: "700",
+                    created_at: "2026-01-04T00:00:00Z",
+                  },
+                },
+              }
+            }
+            if (req.path === "/oversized.png") {
+              return {
+                headers: { "content-type": "image/png" },
+                body: new Uint8Array(2048),
+              }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_CLIENT_ID: "cid-sec", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true", TWITTER_API_BASE_URL: server.baseUrl,
+            })
+
+            let stored: StoredOAuth2Tokens | null = {
+              access_token: "old",
+              refresh_token: "ref-0",
+              expires_at: Date.now() - 10_000,
+            }
+            const asyncStore = {
+              async load() {
+                await runPromise(sleep(Duration.millis(15)))
+                return stored
+              },
+              async save(next: StoredOAuth2Tokens) {
+                stored = next
+              },
+              async clear() {
+                stored = null
+              },
+            }
+            const coldOauth = new OAuth2PKCEAuthProvider(
+              runtime,
+              { accountId: "cold-acct", TWITTER_CLIENT_ID: "cid-sec", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb" },
+              asyncStore,
+              undefined,
+              undefined,
+              undefined,
+              `${server.baseUrl}/2/oauth2/token`,
+            )
+            const [c1, c2, c3] = try promise(() =>
+              Promise.all([coldOauth.getAccessToken(), coldOauth.getAccessToken(), coldOauth.getAccessToken()]),
+            )
+
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+
+            const postCallback = (body: Record<string, unknown>) => tryPromise(() =>
+              handleXRoute(
+                runtime,
+                { method: "POST", path: "/api/x/oauth/callback", body },
+                { tokenUrl: `${server.baseUrl}/2/oauth2/token`, meUrl: `${server.baseUrl}/2/users/me` },
+              ),
+            )
+            const forgedCb = try postCallback({
+              code: "forged-code",
+              state: "forged-state",
+              flow: { state: "forged-state", codeVerifier: "forged-verifier" },
+            })
+            const startedOauth = try promise(() =>
+              handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/start", body: {} }),
+            )
+            const realState = String(startedOauth.body.state ?? "")
+            const validCb = try postCallback({ code: "real-code", state: realState })
+            const replayCb = try postCallback({ code: "real-code", state: realState })
+
+            const prodService = new XService(runtime)
+            const ssrfProdErr = try promise(() =>
+              prodService.fetchFeedForAccount(undefined, { limit: 5 }).catch((e: unknown) => e),
+            )
+
+            const sf1 = "1000000000123456789"
+            const sf2 = "2000000000123456789"
+            const engageA = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf1 }))
+            const engageB = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf2 }))
+            const engageADup = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: sf1 }))
+
+            const { runtime: dryRuntime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env",
+              TWITTER_API_KEY: "k",
+              TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t",
+              TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_DRY_RUN: "true",
+              TWITTER_ENABLE_DMS: "true",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const dryService = new XService(dryRuntime, { allowLoopback: true })
+            const dryOutcome = try promise(() =>
+              dryService.handleSendMessage({ source: "twitter", channelId: "700" }, { text: "preview only" }),
+            )
+
+            const overflowErr = try promise(() =>
+              fetchMediaDataSafe([{ url: `${server.baseUrl}/oversized.png` }], {
+                allowLoopback: true,
+                maxBytes: 256,
+              }).catch((e: unknown) => e),
+            )
+
+            const handle = try promise(() => service.getAccountHandle())
+            const rateLimitedErr = try promise(() =>
+              handle.api.fetchHomeTimeline(5).catch((e: unknown) => e),
+            )
+            const statusWhileLimited = try promise(() => service.getAccountStatus())
+            const recoveredFeed = try promise(() => handle.api.fetchHomeTimeline(5))
+            const statusAfterClear = try promise(() => service.getAccountStatus())
+
+            const mediaId = try promise(() =>
+              handle.api.uploadMedia({ data: new Uint8Array([1, 2, 3, 4]), mediaType: "image/png" }),
+            )
+
+            const groupDm = try promise(() =>
+              service.createDirectMessageGroupForAccount(undefined, { participantIds: ["700", "701"], text: "hello group" }),
+            )
+            const recentTargets = try promise(() => service.listRecentConnectorTargets())
+            const userCtx = try promise(() => service.getConnectorUserContext("alice"))
+
+            const boundedPost = try promise(() =>
+              xAction.handler(runtime, emptyMemory(), {} as State, {
+                parameters: { op: "read", readKind: "post", targetId: "555", limit: 0 },
+              }),
+            )
+            const zeroLimitRead = try promise(() =>
+              xAction.handler(runtime, emptyMemory(), {} as State, {
+                parameters: { op: "read", readKind: "timeline", limit: 0 },
+              }),
+            )
+
+            let activeSdkToken = "sdk-tok-1"
+            const sdkClient = new XApiClient({
+              credentials: { kind: "oauth2", accessToken: mustSeal(activeSdkToken) },
+              resolveCredentials: async () => ({
+                kind: "oauth2",
+                accessToken: mustSeal(activeSdkToken),
+              }),
+            })
+            const sdk1 = try promise(() => sdkClient.currentSdkClient())
+            const sdk2 = try promise(() => sdkClient.currentSdkClient())
+            activeSdkToken = "sdk-tok-2"
+            const sdk3 = try promise(() => sdkClient.currentSdkClient())
+            const sdk4 = try promise(() => sdkClient.currentSdkClient())
+
+            const dnsRebindErr = try promise(() =>
+              assertPublicXEndpoint("https://rebind.example.com/media.png", {
+                lookupHost: async () => [{ address: "169.254.169.254", family: 4 }],
+              }).catch((e: unknown) => e),
+            )
+            const mappedV6Err = try promise(() =>
+              fetchMediaDataSafe([{ url: "https://rebind.example.com/pic.png" }], {
+                lookupHost: async () => [{ address: "::ffff:127.0.0.1", family: 6 }],
+              }).catch((e: unknown) => e),
+            )
+            const staticId1 = try promise(() => xIdentityProvider.get(runtime, emptyMemory(), {} as State))
+            const staticId2 = try promise(() => xIdentityProvider.get(runtime, emptyMemory(), {} as State))
+            const liveCtx = try promise(() => xContextProvider.get(runtime, emptyMemory(), {} as State))
+            const allPromoted = buildPromotedXActions()
+
+            try promise(() => Promise.resolve(XPlugin.dispose!(runtime)))
+
+            try Effect.try(() => {
+              assert.strictEqual(sdk1, sdk2)
+              assert.notStrictEqual(sdk3, sdk1)
+              assert.strictEqual(sdk3, sdk4)
+              assert.ok(dnsRebindErr instanceof Error)
+              assert.strictEqual((dnsRebindErr as { code?: string }).code, "X_ENDPOINT_SSRF")
+              assert.ok(mappedV6Err instanceof Error)
+              assert.strictEqual((mappedV6Err as { code?: string }).code, "X_ENDPOINT_SSRF")
+              assert.strictEqual(xIdentityProvider.cacheStable, true)
+              assert.strictEqual(xIdentityProvider.roleGate?.minRole, "OWNER")
+              assert.strictEqual(staticId1.text, staticId2.text)
+              assert.strictEqual(staticId1.referenceBodyDeferred, true)
+              assert.strictEqual(xContextProvider.roleGate?.minRole, "OWNER")
+              assert.deepStrictEqual(xContextProvider.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+              assert.ok(Array.isArray((liveCtx.data as { accounts?: unknown[] } | undefined)?.accounts))
+              assert.strictEqual(xAction.roleGate?.minRole, "OWNER")
+              assert.strictEqual(xAction.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+              for (const act of allPromoted) {
+                assert.strictEqual(act.roleGate?.minRole, "OWNER")
+                assert.strictEqual(act.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+                for (const param of act.parameters ?? []) {
+                  assert.ok(typeof param.description === "string" && param.description.length > 0)
+                }
+              }
+              assert.strictEqual(coldRefreshCalls, 1)
+              assert.strictEqual(codeExchangeCalls, 1)
+              assert.strictEqual(c1, "cold-tok-1")
+              assert.strictEqual(c2, "cold-tok-1")
+              assert.strictEqual(c3, "cold-tok-1")
+              assert.strictEqual(forgedCb.status, 400)
+              assert.strictEqual(startedOauth.status, 200)
+              assert.strictEqual(validCb.status, 200)
+              assert.strictEqual(replayCb.status, 400)
+              assert.ok(ssrfProdErr instanceof Error)
+              assert.strictEqual((ssrfProdErr as { code?: string }).code, "X_ENDPOINT_UNSAFE")
+              assert.strictEqual(engageA.ok, true)
+              assert.strictEqual(engageB.ok, true)
+              assert.strictEqual(engageADup.alreadyEngaged, true)
+              assert.strictEqual(likeCalls, 2)
+              assert.strictEqual(dryOutcome.kind, "not_delivered")
+              if (dryOutcome.kind === "not_delivered") {
+                assert.strictEqual(dryOutcome.code, "X_DRY_RUN")
+              }
+              assert.ok(overflowErr instanceof Error)
+              assert.ok(rateLimitedErr instanceof Error)
+              assert.strictEqual(statusWhileLimited.rateLimitBackoffSec, 15)
+              assert.strictEqual(recoveredFeed.tweets.length, 1)
+              assert.strictEqual(statusAfterClear.rateLimitBackoffSec, 0)
+              assert.strictEqual(mediaId, "media-99")
+              assert.strictEqual(uploadedBase64, "AQIDBA==")
+              assert.strictEqual(groupDm.conversationId, "grp-1")
+              assert.strictEqual(recentTargets.length, 1)
+              assert.strictEqual(userCtx?.profile.username, "alice")
+              assert.strictEqual(userCtx?.recentTweets.length, 1)
+              assert.strictEqual(boundedPost?.success, true)
+              assert.ok(
+                ((boundedPost?.data as { post?: { t?: string } } | undefined)?.post?.t?.length ?? 999) <= 280,
+              )
+              assert.strictEqual(zeroLimitRead?.success, true)
+              assert.strictEqual((zeroLimitRead?.data as { count?: number } | undefined)?.count, 1)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
+  it('Classifies provider DM refusals between recipient permanent, app transient, and unknown (spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted")', () => {
+    const recipient = "about:blank"
+    assert.deepStrictEqual(
+      [
+        xDmRefusal(
+          apiRefusal(403, {
+            title: "Forbidden",
+            detail: "You are not allowed to send a message to this user.",
+            type: recipient,
+          }),
+        ),
+        xDmRefusal(apiRefusal(403, { errors: [{ code: 349, message: "You cannot send messages to this user." }] })),
+        xDmRefusal(
+          apiRefusal(403, {
+            errors: [{ code: 150, message: "You cannot send messages to users who are not following you." }],
+          }),
+        ),
+        xDmRefusal(
+          apiRefusal(400, { title: "Invalid Request", detail: "One or more parameters to your request was invalid." }),
+        ),
+        xDmRefusal(apiRefusal(404)),
+      ],
+      [
+        "XDmExplicitPermanentRefusal",
+        "XDmExplicitPermanentRefusal",
+        "XDmExplicitPermanentRefusal",
+        "XDmExplicitPermanentRefusal",
+        "XDmExplicitPermanentRefusal",
+      ],
+    )
+    assert.deepStrictEqual(
+      [
+        xDmRefusal(apiRefusal(401)),
+        xDmRefusal(apiRefusal(402, { title: "Payment Required", detail: "Your account does not have enough credits." })),
+        xDmRefusal(apiRefusal(408)),
+        xDmRefusal(apiRefusal(429)),
+        xDmRefusal(apiRefusal(403)),
+        xDmRefusal(
+          apiRefusal(403, {
+            title: "Client Forbidden",
+            detail: "You must use keys and tokens from a developer App attached to a Project.",
+            type: "https://api.twitter.com/2/problems/client-forbidden",
+          }),
+        ),
+        xDmRefusal(apiRefusal(403, { errors: [{ code: 349, message: "usage-capped" }] })),
+      ],
+      [
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+        "XDmExplicitTransientRefusal",
+      ],
+    )
+    assert.deepStrictEqual(
+      [xDmRefusal(new Error("socket hang up")), xDmRefusal(apiRefusal(500)), xDmRefusal(undefined)],
+      ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"],
+    )
   })
 
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {

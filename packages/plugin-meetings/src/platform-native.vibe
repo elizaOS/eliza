@@ -1,0 +1,1076 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+module node {
+  import { Buffer } from "node:buffer"
+  import { execFile, spawn as nodeSpawn } from "node:child_process"
+  import { createHash, randomUUID } from "node:crypto"
+  import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs"
+  import { join } from "node:path"
+  import type { Readable } from "node:stream"
+  import {
+    MEETING_ARTIFACT_SCHEMA_VERSION,
+    validateMeetingArtifact,
+    type MeetingArtifact,
+    type MeetingParticipant,
+    type TranscriptSegment,
+  } from "@elizaos/core"
+  import { chromium, type Browser, type BrowserContext, type ElementHandle, type Page } from "playwright"
+
+  export type BrowserChannel = "chrome" | "msedge"
+  export type ChromiumSource = "override" | "system" | "bundled" | "channel"
+
+  export type MeetingBillingErrorCode = "insufficient_credits" | "billing_failed"
+
+  export class MeetingBillingError extends Error {
+    readonly code: MeetingBillingErrorCode
+
+    constructor(code: MeetingBillingErrorCode, message: string) {
+      super(message)
+      this.name = "MeetingBillingError"
+      this.code = code
+    }
+  }
+
+  export type MeetingJoinErrorCode =
+    | "invalid_url"
+    | "unsupported_platform"
+    | "unsupported_host"
+    | "policy_blocked"
+    | "already_joined"
+    | "invalid_duration_cap"
+    | "insufficient_credits"
+
+  export class MeetingJoinError extends Error {
+    readonly code: MeetingJoinErrorCode
+
+    constructor(code: MeetingJoinErrorCode, message: string, cause?: unknown) {
+      super(message, cause === undefined ? undefined : { cause })
+      this.name = "MeetingJoinError"
+      this.code = code
+    }
+  }
+
+  export type ZoomCloudImportErrorCode =
+    | "invalid_request"
+    | "revoked_access"
+    | "permission_denied"
+    | "meeting_not_found"
+    | "expired_media_url"
+    | "max_bytes"
+    | "invalid_response"
+    | "request_failed"
+
+  export class ZoomCloudImportError extends Error {
+    readonly code: ZoomCloudImportErrorCode
+    readonly status?: number
+    readonly requestId?: string
+
+    constructor(
+      code: ZoomCloudImportErrorCode,
+      message: string,
+      status?: number,
+      requestId?: string,
+      cause?: unknown,
+    ) {
+      super(message, cause === undefined ? undefined : { cause })
+      this.name = "ZoomCloudImportError"
+      this.code = code
+      this.status = status
+      this.requestId = requestId
+    }
+  }
+
+  export interface ResolvedChromium {
+    source: ChromiumSource
+    executablePath?: string
+    channel?: BrowserChannel
+  }
+
+  export interface MeetingRuntimeSupport {
+    supported: boolean
+    reason?: string
+    headless: boolean
+    chromiumPath?: string
+  }
+
+  export interface LaunchMeetingBrowserOptions {
+    channel?: BrowserChannel
+    env?: Record<string, string>
+    headless?: boolean
+  }
+
+  export interface MeetingBrowser {
+    browser: Browser
+    context: BrowserContext
+    page: Page
+    close(): Promise<void>
+  }
+
+  export interface ChildProcessLike {
+    stdout: Readable | null
+    stderr: Readable | null
+    on(event: "error", listener: (err: Error) => void): unknown
+    on(event: "exit", listener: (code: number | null, signal: string | null) => void): unknown
+    kill(signal?: NodeJS.Signals): boolean
+  }
+
+  export type SpawnFn = (command: string, args: string[]) => ChildProcessLike
+  export type PlaywrightPage = Page
+  export type PlaywrightElementHandle = ElementHandle<Element>
+
+  const WAV_HEADER_SIZE = 44
+  const BYTES_PER_SAMPLE = 2
+  const MAX_MEDIA_BYTES = 512 * 1024 * 1024
+
+  const SYSTEM_CHROME_PATHS: Partial<Record<NodeJS.Platform, readonly string[]>> = {
+    darwin: [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ],
+    linux: [
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/google-chrome",
+      "/usr/bin/chromium-browser",
+      "/usr/bin/chromium",
+      "/snap/bin/chromium",
+      "/usr/bin/brave-browser",
+    ],
+    win32: [
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    ],
+  }
+
+  const SYSTEM_EDGE_PATHS: Partial<Record<NodeJS.Platform, readonly string[]>> = {
+    darwin: ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+    linux: ["/usr/bin/microsoft-edge-stable", "/usr/bin/microsoft-edge"],
+    win32: [
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    ],
+  }
+
+  const LAUNCH_ARGS: readonly string[] = [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-features=IsolateOrigins,site-per-process,VizDisplayCompositor",
+    "--disable-infobars",
+    "--disable-blink-features=AutomationControlled",
+    "--disable-site-isolation-trials",
+    "--use-fake-ui-for-media-stream",
+  ]
+
+  export function randomUuid(): string {
+    return randomUUID()
+  }
+
+  export function sha256Hex(bytes: Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex")
+  }
+
+  export function bytesToBase64(bytes: Uint8Array): string {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
+  }
+
+  export function utf8FromBytes(bytes: Uint8Array): string {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8")
+  }
+
+  export function toNodeBuffer(bytes: Uint8Array): Buffer {
+    return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  }
+
+  export function concatBytes(chunks: readonly Uint8Array[], totalLength?: number): Uint8Array {
+    const buffers = chunks.map((chunk) => toNodeBuffer(chunk))
+    const joined = totalLength === undefined ? Buffer.concat(buffers) : Buffer.concat(buffers, totalLength)
+    return new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength)
+  }
+
+  export function currentPlatform(): NodeJS.Platform {
+    return process.platform
+  }
+
+  export function readProcessEnv(): Record<string, string | undefined> {
+    return { ...process.env }
+  }
+
+  export function isMobileHostEnv(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+    const cap = (env.CAPACITOR_PLATFORM ?? env.ELIZA_MOBILE_PLATFORM ?? env.MOBILE_PLATFORM ?? "").trim().toLowerCase()
+    if (cap === "ios" || cap === "android" || cap === "capacitor") return true
+    const raw = (env.ELIZA_IS_MOBILE ?? env.IS_MOBILE ?? "").trim().toLowerCase()
+    return raw === "1" || raw === "true" || raw === "yes"
+  }
+
+  export function detectSystemBrowser(
+    prefer: BrowserChannel = "chrome",
+    platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
+  ): string | null {
+    const chrome = SYSTEM_CHROME_PATHS[platform] ?? []
+    const edge = SYSTEM_EDGE_PATHS[platform] ?? []
+    const ordered = prefer === "msedge" ? [...edge, ...chrome] : [...chrome, ...edge]
+    for (const candidate of ordered) {
+      if (pathExists(candidate)) return candidate
+    }
+    return null
+  }
+
+  export function chromiumExecutable(
+    channel: BrowserChannel = "chrome",
+    env: Readonly<Record<string, string | undefined>> = process.env,
+    platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
+  ): ResolvedChromium {
+    const override = env.ELIZA_MEETINGS_CHROMIUM_PATH?.trim()
+    if (override) {
+      if (!pathExists(override)) {
+        throw new Error(`[MeetingSupport] ELIZA_MEETINGS_CHROMIUM_PATH does not exist: ${override}`)
+      }
+      return { source: "override", executablePath: override }
+    }
+    const system = detectSystemBrowser(channel, platform, pathExists)
+    if (system) return { source: "system", executablePath: system }
+    try {
+      if (!env.PLAYWRIGHT_BROWSERS_PATH || pathExists(env.PLAYWRIGHT_BROWSERS_PATH)) {
+        const bundled = chromium.executablePath()
+        if (bundled && pathExists(bundled)) {
+          return { source: "bundled", executablePath: bundled }
+        }
+      }
+    } catch {
+      return { source: "channel", channel }
+    }
+    return { source: "channel", channel }
+  }
+
+  function channelFallbackPlausible(
+    env: Readonly<Record<string, string | undefined>>,
+    platform: NodeJS.Platform,
+  ): boolean {
+    if (isMobileHostEnv(env)) return false
+    if (platform === "linux") return false
+    return true
+  }
+
+  export function hasDisplay(
+    platform: NodeJS.Platform = process.platform,
+    env: Readonly<Record<string, string | undefined>> = process.env,
+  ): boolean {
+    if (platform === "darwin" || platform === "win32") return true
+    return Boolean(env.DISPLAY?.trim() || env.WAYLAND_DISPLAY?.trim())
+  }
+
+  export function resolveHeadlessMode(
+    env: Readonly<Record<string, string | undefined>> = process.env,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    const explicit = env.ELIZA_MEETINGS_HEADLESS?.trim().toLowerCase()
+    if (explicit) {
+      if (explicit === "true" || explicit === "1" || explicit === "yes" || explicit === "on") return true
+      if (explicit === "false" || explicit === "0" || explicit === "no" || explicit === "off") return false
+    }
+    return !hasDisplay(platform, env)
+  }
+
+  export function resolveMeetingRuntimeSupport(
+    _runtime?: unknown,
+    env: Readonly<Record<string, string | undefined>> = process.env,
+    platform: NodeJS.Platform = process.platform,
+    pathExists: (path: string) => boolean = existsSync,
+  ): MeetingRuntimeSupport {
+    const headless = resolveHeadlessMode(env, platform)
+    if (isMobileHostEnv(env)) {
+      return {
+        supported: false,
+        reason: "meeting bots require a desktop/server browser; they cannot run on a mobile (Android/iOS) host — route to a cloud-hosted agent instead",
+        headless,
+      }
+    }
+    let resolved: ResolvedChromium
+    try {
+      resolved = chromiumExecutable("chrome", env, platform, pathExists)
+    } catch (error) {
+      return {
+        supported: false,
+        reason: error instanceof Error ? error.message : String(error),
+        headless,
+      }
+    }
+    if (resolved.source === "channel" && !channelFallbackPlausible(env, platform)) {
+      return {
+        supported: false,
+        reason: "no Chromium resolvable: no bundled playwright browser, no ELIZA_MEETINGS_CHROMIUM_PATH, and no system Chrome/Edge channel on this host",
+        headless,
+      }
+    }
+    return {
+      supported: true,
+      headless,
+      chromiumPath: resolved.executablePath,
+    }
+  }
+
+  export function writeMediaFileAtomic(
+    stateDir: string,
+    extension: string,
+    bytes: Uint8Array,
+  ): { id: string; url: string; checksum: string } {
+    const normalizedExtension = extension.toLowerCase().replace(/^\./, "")
+    if (!/^[a-z0-9]{1,10}$/.test(normalizedExtension)) {
+      throw new Error("[MeetingService] media extension is invalid")
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEDIA_BYTES) {
+      throw new Error(`[MeetingService] media payload length ${bytes.byteLength} is out of bounds`)
+    }
+    const checksum = sha256Hex(bytes)
+    const dir = join(stateDir, "media")
+    mkdirSync(dir, { recursive: true })
+    const target = join(dir, `${checksum}.${normalizedExtension}`)
+    if (!existsSync(target)) {
+      const temp = join(dir, `.${checksum}.${randomUUID()}.tmp`)
+      writeFileSync(temp, bytes)
+      renameSync(temp, target)
+    }
+    return {
+      id: checksum,
+      url: `/api/media/${checksum}.${normalizedExtension}`,
+      checksum,
+    }
+  }
+
+  export function float32ToWav(samples: Float32Array, sampleRate = 16000): Buffer {
+    const dataSize = samples.length * BYTES_PER_SAMPLE
+    const buffer = Buffer.alloc(WAV_HEADER_SIZE + dataSize)
+    buffer.write("RIFF", 0)
+    buffer.writeUInt32LE(36 + dataSize, 4)
+    buffer.write("WAVE", 8)
+    buffer.write("fmt ", 12)
+    buffer.writeUInt32LE(16, 16)
+    buffer.writeUInt16LE(1, 20)
+    buffer.writeUInt16LE(1, 22)
+    buffer.writeUInt32LE(sampleRate, 24)
+    buffer.writeUInt32LE(sampleRate * BYTES_PER_SAMPLE, 28)
+    buffer.writeUInt16LE(BYTES_PER_SAMPLE, 32)
+    buffer.writeUInt16LE(16, 34)
+    buffer.write("data", 36)
+    buffer.writeUInt32LE(dataSize, 40)
+    let offset = WAV_HEADER_SIZE
+    for (let i = 0; i < samples.length; i++) {
+      const clamped = Math.max(-1, Math.min(1, samples[i] ?? 0))
+      const int16 = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff
+      buffer.writeInt16LE(Math.round(int16), offset)
+      offset += BYTES_PER_SAMPLE
+    }
+    return buffer
+  }
+
+  export function concatFloat32(chunks: readonly Float32Array[]): Float32Array {
+    let total = 0
+    for (const chunk of chunks) total += chunk.length
+    const out = new Float32Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.length
+    }
+    return out
+  }
+
+  export function wavToFloat32(wav: Uint8Array): { samples: Float32Array; sampleRate: number } {
+    const buf = toNodeBuffer(wav)
+    if (buf.length < WAV_HEADER_SIZE || buf.toString("ascii", 0, 4) !== "RIFF") {
+      throw new Error("[MeetingPipeline] Not a RIFF WAV buffer")
+    }
+    const sampleRate = buf.readUInt32LE(24)
+    const dataSize = buf.readUInt32LE(40)
+    const count = Math.floor(Math.min(dataSize, buf.length - WAV_HEADER_SIZE) / BYTES_PER_SAMPLE)
+    const samples = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      const int16 = buf.readInt16LE(WAV_HEADER_SIZE + i * BYTES_PER_SAMPLE)
+      samples[i] = int16 < 0 ? int16 / 0x8000 : int16 / 0x7fff
+    }
+    return { samples, sampleRate }
+  }
+
+  export function s16leToFloat32(bytes: Uint8Array): Float32Array {
+    const buf = toNodeBuffer(bytes)
+    const sampleCount = Math.floor(buf.length / BYTES_PER_SAMPLE)
+    const out = new Float32Array(sampleCount)
+    for (let i = 0; i < sampleCount; i++) {
+      const sample = buf.readInt16LE(i * BYTES_PER_SAMPLE)
+      out[i] = sample < 0 ? sample / 32768 : sample / 32767
+    }
+    return out
+  }
+
+  export function execFileText(
+    command: string,
+    args: readonly string[],
+    env?: Record<string, string | undefined>,
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile(command, [...args], env ? { env: { ...process.env, ...env } } : undefined, (err, stdout) => {
+        if (err) reject(new Error(err.message))
+        else resolve(stdout.toString().trim())
+      })
+    })
+  }
+
+  export function spawnNativeProcess(command: string, args: readonly string[]): ChildProcessLike {
+    return nodeSpawn(command, [...args])
+  }
+
+  function stealthInitScript(): string {
+    return [
+      'Object.defineProperty(navigator, "webdriver", { get: () => undefined });',
+      'Object.defineProperty(navigator, "plugins", { get: () => [{ name: "Chrome PDF Plugin" }, { name: "Chrome PDF Viewer" }] });',
+      'Object.defineProperty(navigator, "languages", { get: () => ["en-US", "en"] });',
+    ].join("\n")
+  }
+
+  function consistentUserAgent(browser: Browser): string | null {
+    const version = browser.version()
+    const major = version.split(".")[0]
+    if (!/^\d+$/.test(major ?? "")) return null
+    const platformToken = process.platform === "darwin"
+      ? "Macintosh; Intel Mac OS X 10_15_7"
+      : process.platform === "win32"
+        ? "Windows NT 10.0; Win64; x64"
+        : "X11; Linux x86_64"
+    return `Mozilla/5.0 (${platformToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+  }
+
+  export async function launchMeetingBrowser(opts: LaunchMeetingBrowserOptions = {}): Promise<MeetingBrowser> {
+    const channel = opts.channel ?? "chrome"
+    const resolved = chromiumExecutable(channel)
+    const headless = opts.headless ?? resolveHeadlessMode()
+    const browser = await chromium.launch({
+      headless,
+      args: [...LAUNCH_ARGS],
+      env: opts.env ? { ...process.env, ...opts.env } : undefined,
+      executablePath: resolved.executablePath,
+      channel: resolved.channel,
+    })
+    const userAgent = consistentUserAgent(browser) ?? undefined
+    const context = await browser.newContext({
+      permissions: ["microphone", "camera"],
+      userAgent,
+      viewport: null,
+    })
+    await context.addInitScript(stealthInitScript())
+    const page = await context.newPage()
+    page.on("dialog", (dialog) => {
+      void dialog.accept().catch(() => undefined)
+    })
+    return {
+      browser,
+      context,
+      page,
+      async close() {
+        try {
+          await context.close()
+        } catch {
+          void 0
+        }
+        try {
+          await browser.close()
+        } catch {
+          void 0
+        }
+      },
+    }
+  }
+
+  export function buildSpeakerAudioCaptureScript(
+    bindingName: string,
+    bufferSize: number,
+    targetRate: number,
+    peakGate: number,
+    rescanMs: number,
+    mixed: boolean,
+  ): string {
+    return `(async () => {
+      const emit = window[${JSON.stringify(bindingName)}];
+      if (!emit) throw new Error("speaker audio binding is not registered");
+      const liveAudioElements = () => Array.from(document.querySelectorAll("audio, video")).filter((el) => {
+        const src = el.srcObject;
+        if (!(src instanceof MediaStream)) return false;
+        if (el.paused) return false;
+        const tracks = src.getAudioTracks();
+        return tracks.length > 0 && tracks.some((t) => t.enabled);
+      });
+      const connected = new Set();
+      let nextIndex = 0;
+      const connect = (el, index) => {
+        const stream = el.srcObject;
+        if (!stream || stream.getAudioTracks().length === 0) return false;
+        if (connected.has(stream.id)) return false;
+        const ctx = new AudioContext({ sampleRate: ${targetRate} });
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(${bufferSize}, 1, 1);
+        processor.onaudioprocess = (e) => {
+          const data = e.inputBuffer.getChannelData(0);
+          let peak = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = data[i] < 0 ? -data[i] : data[i];
+            if (v > peak) peak = v;
+          }
+          if (peak > ${peakGate}) emit(index, Array.from(data));
+        };
+        source.connect(processor);
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        processor.connect(gain);
+        gain.connect(ctx.destination);
+        connected.add(stream.id);
+        const track = stream.getAudioTracks()[0];
+        track.addEventListener("ended", () => connected.delete(stream.id));
+        return true;
+      };
+      let elements = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        elements = liveAudioElements();
+        if (elements.length > 0) break;
+        await new Promise((r) => window.setTimeout(r, 2000));
+      }
+      if (${mixed ? "true" : "false"}) {
+        if (elements.length > 0) connect(elements[0], 0);
+      } else {
+        for (let i = 0; i < elements.length; i++) connect(elements[i], i);
+        nextIndex = elements.length;
+      }
+      const rescan = window.setInterval(() => {
+        const current = liveAudioElements();
+        if (${mixed ? "true" : "false"}) {
+          if (current.length > 0) connect(current[0], 0);
+          return;
+        }
+        for (const el of current) {
+          const stream = el.srcObject;
+          if (stream && !connected.has(stream.id) && connect(el, nextIndex)) nextIndex++;
+        }
+      }, ${rescanMs});
+      window.__elizaMeetCaptureIntervals = [...(window.__elizaMeetCaptureIntervals || []), rescan];
+    })()`
+  }
+
+  export function buildTeamsCaptureScript(
+    rendererWrapper: string,
+    authorName: string,
+    captionText: string,
+    voiceLevelSelector: string,
+  ): string {
+    return `(() => {
+      if (window.__elizaTeamsCaptureStarted) return;
+      window.__elizaTeamsCaptureStarted = true;
+      const RMS_GATE = 0.01;
+      let audioWired = false;
+      const wireAudio = () => {
+        if (audioWired) return;
+        const el = Array.from(document.querySelectorAll("audio")).find((a) => a.srcObject instanceof MediaStream && a.srcObject.getAudioTracks().length > 0);
+        if (!el) return;
+        audioWired = true;
+        ${buildPcmAudioHook("RMS_GATE", "__elizaTeamsAudioChunk")}
+      };
+      wireAudio();
+      const intervals = [];
+      const observers = [];
+      const trackInterval = (id) => { intervals.push(id); return id; };
+      const audioRetry = trackInterval(window.setInterval(() => { wireAudio(); if (audioWired) window.clearInterval(audioRetry); }, 2000));
+      const processCaptions = () => {
+        const wrapper = document.querySelector(${JSON.stringify(rendererWrapper)});
+        if (!wrapper) return;
+        const authors = wrapper.querySelectorAll(${JSON.stringify(authorName)});
+        const texts = wrapper.querySelectorAll(${JSON.stringify(captionText)});
+        if (authors.length === 0 || texts.length === 0) return;
+        const speaker = (authors[authors.length - 1].textContent || "").trim();
+        const text = (texts[texts.length - 1].textContent || "").trim();
+        if (speaker && text && window.__elizaTeamsCaption) window.__elizaTeamsCaption(speaker, text);
+      };
+      let captionActive = false;
+      const startObserver = () => {
+        const wrapper = document.querySelector(${JSON.stringify(rendererWrapper)});
+        if (!wrapper) return false;
+        captionActive = true;
+        const observer = new MutationObserver(processCaptions);
+        observer.observe(wrapper, { childList: true, subtree: true, characterData: true });
+        observers.push(observer);
+        processCaptions();
+        trackInterval(window.setInterval(processCaptions, 200));
+        return true;
+      };
+      const detect = trackInterval(window.setInterval(() => { if (!captionActive && startObserver()) window.clearInterval(detect); }, 2000));
+      startObserver();
+      const speakingNow = new Set();
+      const nameForOutline = (outline) => {
+        let node = outline;
+        for (let depth = 0; depth < 8 && node; depth++) {
+          const label = node.getAttribute("aria-label");
+          if (label && label.trim().length > 1 && label.trim().length < 60) return label.trim();
+          node = node.parentElement;
+        }
+        return null;
+      };
+      trackInterval(window.setInterval(() => {
+        const active = new Set();
+        for (const outline of Array.from(document.querySelectorAll(${JSON.stringify(voiceLevelSelector)}))) {
+          let cur = outline;
+          let speaking = false;
+          while (cur) {
+            if (cur.classList.contains("vdi-frame-occlusion")) { speaking = true; break; }
+            cur = cur.parentElement;
+          }
+          if (!speaking) continue;
+          const name = nameForOutline(outline);
+          if (name) active.add(name);
+        }
+        for (const name of active) {
+          if (!speakingNow.has(name)) {
+            speakingNow.add(name);
+            window.__elizaTeamsVoiceLevel && window.__elizaTeamsVoiceLevel(name, true);
+          }
+        }
+        for (const name of Array.from(speakingNow)) {
+          if (!active.has(name)) {
+            speakingNow.delete(name);
+            window.__elizaTeamsVoiceLevel && window.__elizaTeamsVoiceLevel(name, false);
+          }
+        }
+      }, 500));
+      window.__elizaTeamsCleanup = () => {
+        for (const id of intervals) window.clearInterval(id);
+        intervals.length = 0;
+        for (const obs of observers) obs.disconnect();
+        observers.length = 0;
+        window.__elizaTeamsCaptureStarted = false;
+      };
+    })()`
+  }
+
+  function buildPcmAudioHook(rmsThreshold: string, globalCallback: string): string {
+    return `const ctx = new AudioContext({ sampleRate: 16000 });
+        const source = ctx.createMediaStreamSource(el.srcObject);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        processor.onaudioprocess = (e) => {
+          const data = e.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          if (Math.sqrt(sum / data.length) < ${rmsThreshold}) return;
+          window.${globalCallback} && window.${globalCallback}(Array.from(data));
+        };
+        source.connect(processor);
+        processor.connect(ctx.destination);`
+  }
+
+  export function buildZoomAudioCaptureScript(): string {
+    return `(() => {
+      if (window.__elizaZoomCaptureStarted) return;
+      window.__elizaZoomCaptureStarted = true;
+      const wired = new WeakSet();
+      const wire = () => {
+        for (const el of Array.from(document.querySelectorAll("audio"))) {
+          if (wired.has(el)) continue;
+          if (!(el.srcObject instanceof MediaStream)) continue;
+          if (el.srcObject.getAudioTracks().length === 0) continue;
+          wired.add(el);
+          ${buildPcmAudioHook("0.005", "__elizaZoomAudioChunk")}
+        }
+      };
+      wire();
+      const timer = window.setInterval(wire, 2000);
+      window.__elizaZoomCleanup = () => {
+        window.clearInterval(timer);
+        window.__elizaZoomCaptureStarted = false;
+      };
+    })()`
+  }
+
+  export async function stopTeamsCapture(page: PlaywrightPage): Promise<void> {
+    if (page.isClosed()) return
+    await page.evaluate("window.__elizaTeamsCleanup && window.__elizaTeamsCleanup()").catch(() => undefined)
+  }
+
+  export async function stopZoomCapture(page: PlaywrightPage): Promise<void> {
+    if (page.isClosed()) return
+    await page.evaluate("window.__elizaZoomCleanup && window.__elizaZoomCleanup()").catch(() => undefined)
+  }
+
+  export async function scrapeGoogleMeetState(
+    page: PlaywrightPage,
+    botName: string,
+    nameSelectors: readonly string[],
+    speakingSelectors: readonly string[],
+  ): Promise<{ readonly names: string[]; readonly speaking: string[] } | null> {
+    try {
+      return await page.evaluate(
+        ({ namesSel, speakSel, self }) => {
+          const isJunk = (name: string): boolean =>
+            /^Google Participant \(/.test(name) || /spaces\//.test(name) || /devices\//.test(name)
+          const junkPhrases = ["let participants", "send messages", "turn on captions"]
+          const selfLower = self.toLowerCase()
+          const names = new Set<string>()
+          for (const sel of namesSel) {
+            for (const el of Array.from(document.querySelectorAll(sel))) {
+              const text = (el.textContent || "").trim()
+              if (!text || text.length > 60) continue
+              const lower = text.toLowerCase()
+              if (lower.includes(selfLower) || selfLower.includes(lower)) continue
+              if (junkPhrases.some((p) => lower.includes(p)) || isJunk(text)) continue
+              names.add(text)
+            }
+          }
+          const speaking = new Set<string>()
+          for (const sel of speakSel) {
+            for (const ind of Array.from(document.querySelectorAll(sel))) {
+              let node: Element | null = ind
+              while (node && node !== document.body) {
+                const labelled = node.querySelector("[data-self-name], span.notranslate")
+                const text = (labelled?.textContent || "").trim()
+                if (text && text.length <= 60) {
+                  const lower = text.toLowerCase()
+                  if (!lower.includes(selfLower) && !selfLower.includes(lower)) speaking.add(text)
+                  break
+                }
+                node = node.parentElement
+              }
+            }
+          }
+          return { names: [...names], speaking: [...speaking] }
+        },
+        { namesSel: [...nameSelectors], speakSel: [...speakingSelectors], self: botName },
+      )
+    } catch {
+      return null
+    }
+  }
+
+  export function raceVisibleSelector(
+    page: PlaywrightPage,
+    selectors: readonly string[],
+    timeoutMs: number,
+  ): Promise<{ readonly handle: PlaywrightElementHandle; readonly selector: string } | null> {
+    return new Promise((resolve) => {
+      let pending = selectors.length
+      let settled = false
+      if (pending === 0) {
+        resolve(null)
+        return
+      }
+      for (const selector of selectors) {
+        page
+          .waitForSelector(selector, { timeout: timeoutMs, state: "visible" })
+          .then((el) => {
+            if (!settled && el) {
+              settled = true
+              resolve({ handle: el, selector })
+            } else if (--pending === 0 && !settled) {
+              settled = true
+              resolve(null)
+            }
+          })
+          .catch(() => {
+            if (--pending === 0 && !settled) {
+              settled = true
+              resolve(null)
+            }
+          })
+      }
+    })
+  }
+
+  export function waitForAbortSignal(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve()
+        return
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true })
+    })
+  }
+
+  export function createPromiseResolver<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  export interface ZoomBotMeetingArtifactInput {
+    artifactId: string
+    meetingId: string
+    title: string
+    startedAt?: string
+    endedAt?: string
+    participants: readonly MeetingParticipant[]
+    segments: readonly TranscriptSegment[]
+    audio: { id: string; url: string; checksum: string; mimeType: "audio/wav" }
+  }
+
+  export function buildZoomBotMeetingArtifact(input: ZoomBotMeetingArtifactInput): MeetingArtifact {
+    const streamId = `zoom-bot-mixed:${input.meetingId}`
+    const participantByName = new Map(
+      input.participants.map((participant) => [participant.displayName.trim().toLowerCase(), participant]),
+    )
+    const speakerRows = new Map<string, { label: string; participant?: MeetingParticipant }>()
+    const stableSlug = (label: string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown"
+    const transcriptSpans = input.segments.map((segment) => {
+      const label = segment.speakerLabel?.trim()
+      const participant = label ? participantByName.get(label.toLowerCase()) : undefined
+      const speakerId = label ? `zoom-speaker:${stableSlug(label)}` : undefined
+      if (speakerId && label) speakerRows.set(speakerId, { label, participant })
+      return {
+        id: segment.id,
+        startMs: segment.startMs,
+        endMs: Math.max(segment.startMs + 1, segment.endMs),
+        text: segment.text,
+        words: segment.words.map((word) => ({
+          text: word.text,
+          startMs: word.startMs,
+          endMs: Math.max(word.startMs + 1, word.endMs),
+          confidence: word.confidence,
+          speakerId,
+          sourceStreamId: streamId,
+        })),
+        speakerId,
+        platformParticipantId: participant?.id,
+        sourceStreamId: streamId,
+        confidence: segment.confidence,
+      }
+    })
+    const diarizedSpeakers = [...speakerRows].map(([id, { label, participant }]) => ({
+      id,
+      sourceStreamIds: [streamId],
+      platformParticipantIds: participant ? [participant.id] : undefined,
+      entityBindingId: participant?.entityId ? `zoom-binding:${participant.entityId}` : undefined,
+      name: { displayName: label, provenance: "platform" as const, confidence: 1 },
+      status: "active" as const,
+    }))
+    const entityBindings = [...speakerRows]
+      .filter(([, row]) => row.participant?.entityId)
+      .map(([diarizedSpeakerId, row]) => ({
+        id: `zoom-binding:${row.participant?.entityId}`,
+        diarizedSpeakerId,
+        entityId: row.participant?.entityId ?? null,
+        status: "active" as const,
+        confidence: 1,
+        provenance: "platform" as const,
+      }))
+    const artifact: MeetingArtifact = {
+      schemaVersion: MEETING_ARTIFACT_SCHEMA_VERSION,
+      artifactId: input.artifactId,
+      meeting: {
+        id: input.meetingId,
+        nativeMeetingId: input.meetingId,
+        platform: "zoom",
+        captureMode: "platform_bot",
+        title: input.title,
+        startedAt: input.startedAt,
+        endedAt: input.endedAt,
+        consent: { state: "unknown" },
+        retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+      },
+      media: [{ id: input.audio.id, url: input.audio.url, checksum: input.audio.checksum, mimeType: input.audio.mimeType, title: "Zoom browser-bot mixed session audio" }],
+      sourceStreams: [{ id: streamId, kind: "recording", mediaRefId: input.audio.id, label: "mixed_audio_only; per_participant_audio_unavailable" }],
+      platformParticipants: input.participants.map((p) => ({
+        id: p.id,
+        displayName: p.displayName,
+        joinedAtMs: p.joinedAtMs,
+        leftAtMs: p.leftAtMs,
+      })),
+      diarizedSpeakers,
+      entityBindings,
+      transcriptSpans,
+      notes: [],
+      actionItems: [],
+      decisions: [],
+      evidenceArtifacts: [
+        {
+          id: `zoom-source-loss:${input.meetingId}`,
+          kind: "metrics",
+          mediaRefId: input.audio.id,
+          transcriptSpanIds: transcriptSpans.length > 0 ? transcriptSpans.map((span) => span.id) : undefined,
+          description: "Zoom browser capture retained mixed audio; per-participant audio was unavailable.",
+        },
+      ],
+      provenance: { createdAt: input.endedAt, generator: "@elizaos/plugin-meetings/zoom-browser-bot" },
+    }
+    const validation = validateMeetingArtifact(artifact)
+    if (!validation.valid) {
+      throw new ZoomCloudImportError(
+        "invalid_response",
+        `Zoom bot meeting artifact is invalid: ${validation.errors.join("; ")}`,
+        502,
+      )
+    }
+    return artifact
+  }
+
+  export async function readBrowserScreenGeometry(
+    page: PlaywrightPage,
+  ): Promise<{ readonly dpr: number; readonly sx: number; readonly sy: number }> {
+    return page.evaluate(() => ({
+      dpr: window.devicePixelRatio || 1,
+      sx: window.screenX,
+      sy: window.screenY,
+    }))
+  }
+
+  export async function scrapeGoogleParticipants(
+    page: PlaywrightPage,
+    selectors: readonly string[],
+  ): Promise<number | null> {
+    try {
+      return await page.evaluate(
+        (sels: string[]) => {
+          const ids = new Set<string>()
+          for (const sel of sels) {
+            for (const el of Array.from(document.querySelectorAll(sel))) {
+              const id =
+                el.getAttribute("data-participant-id") ??
+                el.getAttribute("data-self-name") ??
+                el.outerHTML.slice(0, 64)
+              ids.add(id)
+            }
+          }
+          return ids.size
+        },
+        [...selectors],
+      )
+    } catch {
+      return null
+    }
+  }
+
+  export async function scrapeTeamsParticipants(
+    page: PlaywrightPage,
+    botName: string,
+  ): Promise<string[] | null> {
+    return page
+      .evaluate((bot: string) => {
+        const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        const found = new Set<string>()
+        for (const item of items) {
+          if (!item.querySelector("img") && !item.querySelector('[role="img"]')) continue
+          const name = item.getAttribute("aria-label")?.trim() || (item.textContent || "").trim()
+          if (name && !name.toLowerCase().includes(bot.toLowerCase())) found.add(name)
+        }
+        return Array.from(found)
+      }, botName)
+      .catch(() => null)
+  }
+
+  export async function hasTeamsRemovalText(
+    page: PlaywrightPage,
+    phrases: readonly string[],
+  ): Promise<boolean> {
+    return page
+      .evaluate((list: readonly string[]) => {
+        const bodyText = (document.body?.innerText || "").toLowerCase()
+        return list.some((p) => bodyText.includes(p))
+      }, phrases)
+      .catch(() => false)
+  }
+
+  export async function readZoomDomSnapshot(page: PlaywrightPage): Promise<{
+    readonly title: string
+    readonly bodyText: string
+    readonly meetingAppVisible: boolean
+    readonly liveAudioCount: number
+    readonly preJoinControlsPresent: boolean
+  }> {
+    return page
+      .evaluate(() => {
+        const liveAudioCount = Array.from(document.querySelectorAll("audio")).filter((media) => {
+          return !media.paused && media.srcObject instanceof MediaStream && media.srcObject.getAudioTracks().length > 0
+        }).length
+        const preJoinControlsPresent = Boolean(
+          document.querySelector("#input-for-name") || document.querySelector("button.preview-join-button"),
+        )
+        return {
+          title: document.title,
+          bodyText: document.body?.innerText || "",
+          meetingAppVisible: Boolean(document.querySelector(".meeting-app")),
+          liveAudioCount,
+          preJoinControlsPresent,
+        }
+      })
+      .catch(() => ({
+        title: "",
+        bodyText: "",
+        meetingAppVisible: false,
+        liveAudioCount: 0,
+        preJoinControlsPresent: true,
+      }))
+  }
+
+  export async function readZoomActiveSpeaker(page: PlaywrightPage): Promise<string | null> {
+    return page
+      .evaluate(() => {
+        const el = document.querySelector(".speaker-active-container__video-frame .video-avatar__avatar-footer span")
+        return el?.textContent?.trim() || null
+      })
+      .catch(() => null)
+  }
+
+}
+
+export {
+  MeetingBillingError,
+  MeetingJoinError,
+  ZoomCloudImportError,
+  randomUuid,
+  sha256Hex,
+  bytesToBase64,
+  utf8FromBytes,
+  toNodeBuffer,
+  concatBytes,
+  currentPlatform,
+  readProcessEnv,
+  isMobileHostEnv,
+  detectSystemBrowser,
+  chromiumExecutable,
+  hasDisplay,
+  resolveHeadlessMode,
+  resolveMeetingRuntimeSupport,
+  writeMediaFileAtomic,
+  float32ToWav,
+  concatFloat32,
+  wavToFloat32,
+  s16leToFloat32,
+  execFileText,
+  spawnNativeProcess,
+  launchMeetingBrowser,
+  buildSpeakerAudioCaptureScript,
+  buildTeamsCaptureScript,
+  buildZoomAudioCaptureScript,
+  stopTeamsCapture,
+  stopZoomCapture,
+  scrapeGoogleMeetState,
+  raceVisibleSelector,
+  waitForAbortSignal,
+  createPromiseResolver,
+  buildZoomBotMeetingArtifact,
+  readBrowserScreenGeometry,
+  scrapeGoogleParticipants,
+  scrapeTeamsParticipants,
+  hasTeamsRemovalText,
+  readZoomDomSnapshot,
+  readZoomActiveSpeaker,
+  type BrowserChannel,
+  type ChromiumSource,
+  type MeetingBillingErrorCode,
+  type MeetingJoinErrorCode,
+  type ZoomCloudImportErrorCode,
+  type ResolvedChromium,
+  type MeetingRuntimeSupport,
+  type LaunchMeetingBrowserOptions,
+  type MeetingBrowser,
+  type ChildProcessLike,
+  type SpawnFn,
+  type PlaywrightPage,
+  type PlaywrightElementHandle,
+  type ZoomBotMeetingArtifactInput,
+} from node

@@ -81,29 +81,37 @@ export function sensitiveReadingUrl(address: string): boolean {
   return route === undefined || SENSITIVE_ROUTE.test(route)
 }
 
-function attribute(element: Element, name: string): string {
-  return element.getAttribute(name) ?? ""
+export interface ReadableNode {
+  readonly nodeType: number
+  readonly nodeValue: string | null
+  readonly textContent: string | null
+  readonly childNodes: ArrayLike<ReadableNode> & Iterable<ReadableNode>
+  readonly tagName?: string
+  getAttribute?(name: string): string | null
 }
 
-function credentialInput(element: Element): boolean {
+function attribute(element: ReadableNode, name: string): string {
+  return element.getAttribute?.(name) ?? ""
+}
+
+function credentialInput(element: ReadableNode): boolean {
   return attribute(element, "type").toLowerCase() === "password" || CREDENTIAL_FIELD.test(INPUT_LABELS.map((name) => normalized(attribute(element, name))).join(" "))
 }
 
-function articleRoot(root: Node): Node | undefined {
-  const pending: Node[] = [root]
+function articleRoot(root: ReadableNode): ReadableNode | undefined {
+  const pending: ReadableNode[] = [root]
   let inspected = 0
-  let article: Node | undefined
-  let body: Node | undefined
+  let article: ReadableNode | undefined
+  let body: ReadableNode | undefined
   while (pending.length > 0) {
     inspected += 1
     const node = pending.pop()
     if (node === undefined || inspected > NODE_BUDGET) return undefined
     if (node.nodeType === ELEMENT_NODE) {
-      const element = node as Element
-      const tag = element.tagName.toUpperCase()
+      const tag = (node.tagName ?? "").toUpperCase()
       if (SKIPPED.includes(tag)) continue
-      if (tag === "INPUT" && credentialInput(element)) return undefined
-      if (article === undefined && (tag === "ARTICLE" || tag === "MAIN" || element.getAttribute("role") === "main")) article = node
+      if (tag === "INPUT" && credentialInput(node)) return undefined
+      if (article === undefined && (tag === "ARTICLE" || tag === "MAIN" || attribute(node, "role") === "main")) article = node
       if (body === undefined && tag === "BODY") body = node
     }
     if (node.childNodes.length + pending.length > NODE_BUDGET) return undefined
@@ -112,21 +120,20 @@ function articleRoot(root: Node): Node | undefined {
   return article ?? body ?? root
 }
 
-export function sensitiveReadingDocument(root: Node): boolean {
+export function sensitiveReadingDocument(root: ReadableNode): boolean {
   const article = articleRoot(root)
   if (article === undefined) return true
-  const pending: Node[] = [article]
+  const pending: ReadableNode[] = [article]
   let units = 0
   let text = ""
   while (pending.length > 0) {
     const node = pending.pop()
     if (node === undefined) break
     if (node.nodeType === ELEMENT_NODE) {
-      const element = node as Element
-      const tag = element.tagName.toUpperCase()
-      if (SKIPPED.includes(tag) || CHROME.includes(tag) || element.getAttribute("role") === "navigation") continue
+      const tag = (node.tagName ?? "").toUpperCase()
+      if (SKIPPED.includes(tag) || CHROME.includes(tag) || attribute(node, "role") === "navigation") continue
       for (const name of ARTICLE_LABELS) {
-        const value = attribute(element, name)
+        const value = attribute(node, name)
         units += value.length
         if (value.length > ATTRIBUTE_UNITS || units > ARTICLE_UNITS || sensitiveWords(normalized(value))) return true
       }

@@ -195,3 +195,14 @@ pure val githubAction: Action = { name: "GITHUB", contexts: Set(C::General), own
     { name: "github.issue_comment", on: "IssueComment", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted },
     { name: "github.issue_label", on: "IssueLabel", resource: "github.issue", binding: Step("observeGitHub"), commit: ProviderAccepted } ] }
 ```
+
+### GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone
+
+`GITHUB_ACCOUNT_STATUS` is offered in the general context to the owner alone and
+never discloses a token or device code. It reports whether the personal and agent
+GitHub accounts are connected, whether device sign-in is configured, and the
+public state of any active device sign-in flow for this agent.
+
+```quint
+pure val githubAccountStatusProvider: Provider = { name: "GITHUB_ACCOUNT_STATUS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```
