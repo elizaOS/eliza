@@ -4191,9 +4191,9 @@
       "## Story: Save the goal I asked for, once": [
         "1bb27ea75cc2"
       ],
-      "Story: Save the goal I asked for, once / A new goal is refused only when an active goal has the same title": [
-        "ccaebe743d8a",
-        "24db402d6f4b",
+      "Story: Save the goal I asked for, once / A new goal is refused only when its title is blank or an active goal has the same title": [
+        "8916a330c9fe",
+        "d54cccdf7d2a",
         "389285ddc68b"
       ],
       "Story: Save the goal I asked for, once / A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has": [
