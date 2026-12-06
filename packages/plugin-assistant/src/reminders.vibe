@@ -212,7 +212,6 @@ export effect function createReminder(request: ReminderRequest) {
     ? { requested: check?.requested ?? false, destination: choiceOf(destinationChoice, check?.destination ?? null), alert: choiceOf(alertChoice, check?.alert ?? null), important: check?.important === true }
     : { requested: true, destination: kept.destination, alert: kept.alert, important: kept.important }
   const verified = check !== undefined || kept !== undefined
-  if (plan.title.trim() === "") return { kind: "blankTitle" } satisfies ReminderOutcome
   const zone = try ownerClockAt(now)
   provide machine() {
     const intent = try Machine
@@ -229,6 +228,7 @@ export effect function createReminder(request: ReminderRequest) {
     if (checked.reminderPhase !== "IntentReady") {
       return { kind: verified ? "notRequested" : "unverified", intent: checked } satisfies ReminderOutcome
     }
+    if (plan.title.trim() === "") return { kind: "blankTitle" } satisfies ReminderOutcome
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
