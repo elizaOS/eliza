@@ -95,6 +95,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  private long presentationRevision;
  private void selectPresentation(String id) {
   if(!Objects.equals(presentedId,id)){
+   cancelFindMovement(tabs.get(presentedId));
    presentedId=id;
    presentationRevision++;
   }
@@ -344,6 +345,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   navigationHandler.postDelayed(t.timeout,30000);
  }
  private void dispose(Tab t) {
+  retireFind(t);
   t.engineNavigation=null;
   t.engineDocument=null;
   t.historyMove=null;
@@ -391,7 +393,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  private boolean safe(String value) {
   try { Uri u = Uri.parse(value); return ("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme())) && u.getHost() != null && u.getUserInfo() == null && !value.contains("\n") && !value.contains("\r"); } catch (Exception e) { return false; }
  }
- private void fail(Tab t, String message) { finishAuthSave(t,null); disableAutofill(t); clearTimeout(t); t.error = message; t.loading = false; t.committed = false; t.web.stopLoading(); t.web.setVisibility(View.INVISIBLE); t.message.setText(message); t.message.setVisibility(View.VISIBLE); emit(t); }
+ private void fail(Tab t, String message) { cancelFindMovement(t); finishAuthSave(t,null); disableAutofill(t); clearTimeout(t); t.error = message; t.loading = false; t.committed = false; t.web.stopLoading(); t.web.setVisibility(View.INVISIBLE); t.message.setText(message); t.message.setVisibility(View.VISIBLE); emit(t); }
  private JSObject state(Tab t) { JSObject s = new JSObject(); s.put("session", session); s.put("id", t.id); s.put("sequence", ++sequence); s.put("navigation", String.valueOf(t.navigation)); s.put("url", t.url); s.put("title", t.dead ? "" : t.web.getTitle()); s.put("loading", t.loading); s.put("committed", t.committed); s.put("httpStatus", t.httpStatus); s.put("progress", t.dead ? 0 : t.web.getProgress()); s.put("canBack", !t.dead && t.web.canGoBack()); s.put("canForward", !t.dead && t.web.canGoForward()); s.put("error", t.error); s.put("private", t.priv); return s; }
  private void emit(Tab t) { if (tabs.get(t.id) == t) notifyListeners("stateChanged", state(t)); }
 
@@ -517,7 +519,8 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    // https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#WEB_AUTHENTICATION_SUPPORT_NONE
    t.readingWorld=new BrowserReadingWorld(t.web);
    t.capture=new BrowserBlobCapture(t.web,downloads.captureDirectory());
-   t.web.setFindListener((ordinal,count,done)->findResult(t,ordinal,count,done));
+   WebView engine=t.web;
+   engine.setFindListener((ordinal,count,done)->{if(t.web==engine)findResult(t,ordinal,count,done);});
    t.frame = new OccludingSurfaceLayout(getActivity(),SurfaceLayer.ABOVE_HOST); t.frame.setClipChildren(true); t.frame.setVisibility(View.GONE); t.frame.addView(t.web, new FrameLayout.LayoutParams(-1,-1));
    // Before any document loads: WebView applies the listener and script only to later documents.
    t.fields=BrowserLoginFields.install(t.web,()->fieldSnapshot(t),config().autofillExtras);
@@ -545,7 +548,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
      // retry links and traffic challenges. Transport/TLS failures remain fatal.
      if (r.isForMainFrame()) { t.httpStatus=response.getStatusCode(); emit(t); }
     }
-    @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) { finishAuthSave(t,null); if(t.readingWorld!=null)t.readingWorld.close(); if(reading!=null)reading.cancelFor(t.id);disableAutofill(t); if(t.fields!=null)t.fields.close(); clearTimeout(t); t.dead=true; if(siteDialogTab==t)dismissSiteDialogs(); if(fullscreenTab==t)exitFullscreen(true); t.loading=false; t.committed=false; t.error="Browser renderer stopped. Close this tab and open a new one."; t.frame.removeView(v); v.destroy(); t.message.setText(t.error); t.message.setVisibility(View.VISIBLE); JSObject event=new JSObject(); event.put("session",session); event.put("id",t.id); event.put("sequence",++sequence); event.put("navigation",String.valueOf(t.navigation)); event.put("error",t.error); event.put("loading",false); notifyListeners("stateChanged",event); return true; }
+    @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) { finishAuthSave(t,null); if(t.readingWorld!=null)t.readingWorld.close(); if(reading!=null)reading.cancelFor(t.id);disableAutofill(t); if(t.fields!=null)t.fields.close(); clearTimeout(t); retireFind(t); t.dead=true; if(siteDialogTab==t)dismissSiteDialogs(); if(fullscreenTab==t)exitFullscreen(true); t.loading=false; t.committed=false; t.error="Browser renderer stopped. Close this tab and open a new one."; t.frame.removeView(v); v.destroy(); t.message.setText(t.error); t.message.setVisibility(View.VISIBLE); JSObject event=new JSObject(); event.put("session",session); event.put("id",t.id); event.put("sequence",++sequence); event.put("navigation",String.valueOf(t.navigation)); event.put("error",t.error); event.put("loading",false); notifyListeners("stateChanged",event); return true; }
    });
    observeDocumentNavigation(t);
    t.web.setWebChromeClient(new WebChromeClient() {
@@ -849,17 +852,87 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(t!=null){JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("active",false);notifyListeners("fullscreen",event);}
  }
  // ---- Find in page -----------------------------------------------------------------
- private record ActiveFind(String navigation, Long ticket) {}
- private void findResult(Tab t,int ordinal,int count,boolean done){
+ private static final long FIND_STEP_TIMEOUT_MS=2_000;
+ private sealed interface FindProgress permits FindWaiting,FindPosition,FindMovement {}
+ private enum FindWaiting implements FindProgress { COUNTING, UNCERTAIN }
+ private record FindPosition(int index,int count) implements FindProgress {
+  FindPosition step(boolean forward) {
+   int next=forward ? (index==count?1:index+1) : (index==1?count:index-1);
+   return new FindPosition(next,count);
+  }
+ }
+ private record FindMovement(FindPosition expected,PluginCall receipt) implements FindProgress {}
+ private static final class ActiveFind {
+  final String navigation;
+  final Long ticket;
+  final String address;
+  final WebView engine;
+  final EngineDocument document;
+  FindProgress progress=FindWaiting.COUNTING;
+
+  ActiveFind(String navigation,Long ticket,Tab tab) {
+   this.navigation=navigation;
+   this.ticket=ticket;
+   this.address=tab.url;
+   this.engine=tab.web;
+   this.document=tab.engineDocument;
+  }
+ }
+ private void answerFindStep(PluginCall call,boolean applied) {
+  call.resolve(new JSObject().put("applied",applied));
+ }
+ private void finishFindMovement(ActiveFind find,FindProgress progress,boolean applied) {
+  FindProgress former=find.progress;
+  find.progress=progress;
+  if(former instanceof FindMovement movement&&movement.receipt()!=null) {
+   navigationHandler.removeCallbacksAndMessages(movement);
+   answerFindStep(movement.receipt(),applied);
+  }
+ }
+ private void cancelFindMovement(Tab t) {
+  if(t!=null&&t.find!=null&&t.find.progress instanceof FindMovement)finishFindMovement(t.find,FindWaiting.UNCERTAIN,false);
+ }
+ private boolean currentFind(Tab t,ActiveFind find) {
+  return !paused&&!destroyed&&!t.dead&&tabs.get(t.id)==t&&Objects.equals(presentedId,t.id)
+   &&siteDialog==null&&fullscreenTab==null&&!shareOutstanding&&!pickerOutstanding
+   &&t.find==find&&t.web==find.engine&&find.document==t.engineDocument&&t.engineNavigation==null
+   &&find.navigation.equals(String.valueOf(t.navigation))&&!t.priv&&t.committed&&!t.loading&&t.error.isEmpty()&&t.web.isShown()
+   &&find.address.equals(t.url)&&find.address.equals(t.web.getUrl())
+   &&!BrowserPageReading.sensitiveUrl(t.url);
+ }
+ private void findResult(Tab t,int ordinal,int count,boolean done) {
   ActiveFind find=t.find;
-  if(find==null||tabs.get(t.id)!=t)return;
-  JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("navigation",find.navigation());
-  if(find.ticket()!=null)event.put("ticket",find.ticket());
-  event.put("index",count==0?0:ordinal+1);event.put("count",count);event.put("done",done);notifyListeners("findResult",event);
+  if(find==null||find.engine!=t.web||tabs.get(t.id)!=t)return;
+  int index=count==0?0:ordinal+1;
+  JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("navigation",find.navigation);
+  if(find.ticket!=null)event.put("ticket",find.ticket);
+  event.put("index",index);event.put("count",count);event.put("done",done);notifyListeners("findResult",event);
+  if(!done||t.find!=find)return;
+  FindProgress before=find.progress;
+  if(before==FindWaiting.UNCERTAIN)return;
+  FindPosition actual=new FindPosition(index,count);
+  boolean valid=count==0||(count>0&&index>0&&index<=count);
+  if(before==FindWaiting.COUNTING) {
+   find.progress=valid?actual:FindWaiting.UNCERTAIN;
+  } else if(before instanceof FindMovement movement) {
+   boolean matched=valid&&movement.expected().equals(actual);
+   boolean kept=matched&&(movement.receipt()==null||currentFind(t,find)
+    &&Objects.equals(session,movement.receipt().getString("session")));
+   finishFindMovement(find,kept?actual:FindWaiting.UNCERTAIN,kept);
+  } else if(!actual.equals(before)) {
+   find.progress=FindWaiting.UNCERTAIN;
+  }
+ }
+ private void retireFind(Tab t) {
+  ActiveFind find=t.find;
+  if(find==null)return;
+  t.find=null;
+  finishFindMovement(find,FindWaiting.UNCERTAIN,false);
  }
  /** Navigation, tab change and close clear the highlights and tell the renderer. */
  private void clearFind(Tab t){
-  if(t.find==null)return;t.find=null;
+  if(t.find==null)return;
+  retireFind(t);
   if(!t.dead)t.web.clearMatches();
   if(tabs.get(t.id)!=t)return;
   JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("cleared",true);event.put("index",0);event.put("count",0);event.put("done",true);notifyListeners("findResult",event);
@@ -867,8 +940,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  @PluginMethod public void find(PluginCall call) { run(call,t->{
   String query=call.getString("query","");
   if(!BrowserTabHostConfig.validFindQuery(query))throw new IllegalArgumentException();
-  // An emptied search box removes the highlights but keeps the find bar open.
-  if(query.isEmpty()){if(t.find!=null){t.find=null;t.web.clearMatches();}return;}
+  if(query.isEmpty()){if(t.find!=null){retireFind(t);t.web.clearMatches();}return;}
   if(!t.committed||!t.error.isEmpty())throw new IllegalStateException();
   String navigation=String.valueOf(t.navigation);
   Object rawTicket=call.getData().opt("ticket");
@@ -878,9 +950,45 @@ public abstract class BrowserTabHostPlugin extends Plugin {
       number.longValue()<=0||number.longValue()>9_007_199_254_740_991L||!navigation.equals(call.getString("navigation")))throw new IllegalArgumentException();
    ticket=number.longValue();
   }
-  t.find=new ActiveFind(navigation,ticket);t.web.findAllAsync(query);
+  retireFind(t);
+  ActiveFind find=new ActiveFind(navigation,ticket,t);
+  t.find=find;
+  try{find.engine.findAllAsync(query);}catch(RuntimeException unavailable){retireFind(t);throw unavailable;}
  }); }
- @PluginMethod public void findNext(PluginCall call) { run(call,t->{ if(t.find!=null)t.web.findNext(!Boolean.FALSE.equals(call.getBoolean("forward",true))); }); }
+ private void moveFind(ActiveFind find,boolean forward,PluginCall receipt) {
+  if(find.progress instanceof FindPosition at&&at.count()>1) {
+   FindMovement movement=new FindMovement(at.step(forward),receipt);
+   find.progress=movement;
+   if(receipt!=null)navigationHandler.postDelayed(()->{
+    if(find.progress==movement)finishFindMovement(find,FindWaiting.UNCERTAIN,false);
+   },movement,FIND_STEP_TIMEOUT_MS);
+  } else {
+   finishFindMovement(find,FindWaiting.UNCERTAIN,false);
+  }
+  try{find.engine.findNext(forward);}catch(RuntimeException unavailable){
+   finishFindMovement(find,FindWaiting.UNCERTAIN,false);
+   if(receipt==null)throw unavailable;
+  }
+ }
+ @PluginMethod public void findNext(PluginCall call) { run(call,t->{
+  if(t.find!=null)moveFind(t.find,!Boolean.FALSE.equals(call.getBoolean("forward",true)),null);
+ }); }
+ @PluginMethod public void stepFind(PluginCall call) { getActivity().runOnUiThread(()->{
+  if(closed(call))return;
+  Tab t=session!=null&&Objects.equals(session,call.getString("session"))?tabs.get(call.getString("id")):null;
+  ActiveFind find=t==null?null:t.find;
+  Object ticket=call.getData().opt("ticket"),index=call.getData().opt("index"),count=call.getData().opt("count"),direction=call.getData().opt("forward");
+  if(find==null||find.ticket==null||!currentFind(t,find)||!find.navigation.equals(call.getString("navigation"))
+   ||!(ticket instanceof Number issued)||issued.doubleValue()!=find.ticket
+   ||!(find.progress instanceof FindPosition at)||at.count()<2
+   ||!(index instanceof Number shown)||shown.doubleValue()!=at.index()
+   ||!(count instanceof Number total)||total.doubleValue()!=at.count()
+   ||!(direction instanceof Boolean forward)) {
+   answerFindStep(call,false);
+   return;
+  }
+  moveFind(find,forward,call);
+ }); }
  @PluginMethod public void clearFind(PluginCall call) { run(call,this::clearFind); }
  /** Once per install, when the first tab opens: say plainly that passkeys are unsupported and
   * what to use instead. Informational only; it does not detect a passkey sign-in. */
@@ -1206,7 +1314,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  /** Whether website password fill can work in this browser (no secrets, no tab state). */
  @PluginMethod public void loginFillStatus(PluginCall call) { JSObject result=new JSObject(); boolean available=BrowserLoginFields.supported(); result.put("available",available); if(!available)result.put("reason",BrowserFieldOrigin.UNSUPPORTED); call.resolve(result); }
  @PluginMethod public void close(PluginCall call) { getActivity().runOnUiThread(() -> {if(closed(call))return; if (!Objects.equals(session,call.getString("session"))) { call.reject("Expired browser session"); return; } Tab t=tabs.remove(call.getString("id")); if(t!=null) dispose(t); call.resolve(); }); }
- @Override protected void handleOnPause() { paused=true;if(reading!=null)reading.cancel();flushCookies();exitFullscreen(true); for(Tab t:tabs.values()) { syncAutofill(t); t.frame.setHostRectsReceived(false);t.frame.setVisibility(View.GONE); if(!t.dead)t.web.onPause(); } }
+ @Override protected void handleOnPause() { paused=true;if(reading!=null)reading.cancel();flushCookies();exitFullscreen(true); for(Tab t:tabs.values()) { cancelFindMovement(t); syncAutofill(t); t.frame.setHostRectsReceived(false);t.frame.setVisibility(View.GONE); if(!t.dead)t.web.onPause(); } }
  /** Persist normal-tab sign-in cookies promptly; the process may be killed in background. */
  private void flushCookies() {
   try{if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)){androidx.webkit.Profile profile=ProfileStore.getInstance().getProfile(config().persistentProfile);if(profile!=null)profile.getCookieManager().flush();}}catch(Exception unavailable){/* Chromium also flushes periodically. */}

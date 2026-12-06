@@ -437,6 +437,16 @@ pure def found(p: Page, ticket: int, count: int, position: int): Page =
 ### Next and previous move between the matches there are
 
 The displayed position follows the current search's native match selection.
+The Android tab host can also confirm one step in the secure, ordinary tab
+it is showing. The caller supplies the current navigation and search ticket,
+the match index and count, and a direction. The tab host starts the step
+only after counting settled with more than one match and no unfinished step.
+It confirms a completed result only when the same tab and search report the
+expected next or previous index and unchanged count, including wraparound.
+Owner presses still run while another move is underway. After an overlap,
+an unexpected result, or a timeout, verification waits for a new search
+to settle. The receipt reports whether the step was confirmed.
+
 
 ```quint
 pure def canFindNext(p: Page, forward: bool): bool = p.finding and p.matches > 0
