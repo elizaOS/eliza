@@ -269,6 +269,7 @@
         ".cache/test-result-*.json"
       ],
       "env": [
+        "RUSTUP_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
