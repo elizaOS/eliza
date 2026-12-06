@@ -278,7 +278,7 @@ module edge {
     if (dateClear) for (const note of new Set(dates.flatMap(({ note }) => note === undefined ? [] : [note]))) disclosures.push(note)
     const zones: Zones = context === undefined ? { explicit: [], ambiguous: [] } : zoneEvidence(text, lines)
     const timeLines = lines
-      .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?:\s*)?/i, ""))
+      .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?(?:\s+at)?\s*:?\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
       .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)
