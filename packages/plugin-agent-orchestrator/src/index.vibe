@@ -293,20 +293,23 @@ export function createAgentOrchestratorPlugin(opts?: {
       const auditPath = typeof runtime.getSetting === "function"
         ? (typeof runtime.getSetting("ACP_AUDIT_LOG_PATH") === "string" ? String(runtime.getSetting("ACP_AUDIT_LOG_PATH")) : defaultAuditLogPath())
         : defaultAuditLogPath()
-      const rtEvents = runtime as unknown as {
-        registerEvent?: (event: string, handler: (payload: unknown) => Promise<void>) => void
-      }
-      if (typeof rtEvents.registerEvent === "function") {
-        rtEvents.registerEvent(TASK_AUDIT_EVENT, async (payload: unknown) => {
-          const rec = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {}
+      if (typeof runtime.registerEvent === "function") {
+        const readStringField = (source: object, key: string): string | undefined => {
+          for (const [entryKey, entryValue] of Object.entries(source)) {
+            if (entryKey === key && typeof entryValue === "string") return entryValue
+          }
+          return undefined
+        }
+        runtime.registerEvent(TASK_AUDIT_EVENT, async (payload) => {
+          const rec: object = typeof payload === "object" && payload !== null ? payload : {}
           await runPromise(effect {
             return appendAuditLine(auditPath, {
-              action: typeof rec.action === "string" ? rec.action : "audit",
-              taskId: typeof rec.taskId === "string" ? rec.taskId : undefined,
-              sessionId: typeof rec.sessionId === "string" ? rec.sessionId : undefined,
-              actor: typeof rec.actor === "string" ? rec.actor : undefined,
-              outcome: typeof rec.outcome === "string" ? rec.outcome : "ok",
-              timestamp: typeof rec.timestamp === "string" ? rec.timestamp : new Date().toISOString(),
+              action: readStringField(rec, "action") ?? "audit",
+              taskId: readStringField(rec, "taskId"),
+              sessionId: readStringField(rec, "sessionId"),
+              actor: readStringField(rec, "actor"),
+              outcome: readStringField(rec, "outcome") ?? "ok",
+              timestamp: readStringField(rec, "timestamp") ?? new Date().toISOString(),
             }) catch (failure) => runtime.reportError("agentOrchestrator.audit", failure, { filePath: failure.filePath })
           })
         })

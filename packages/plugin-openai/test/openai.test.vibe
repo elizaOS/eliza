@@ -101,8 +101,17 @@ module node {
       stop: () => new Promise<void>((resolve) => { srv.close(() => resolve()) }),
     }
   }
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({
+      logLevel: "fatal",
+      character: { name: "Ada", bio: [] },
+    })
+  }
 }
-import { startOpenAiTestServer } from node
+import { makeBaseRuntime, startOpenAiTestServer } from node
 
 interface RecordedEvent {
   readonly event: string
@@ -128,17 +137,22 @@ function makeRuntime(
   events: RecordedEvent[] = [],
   registeredModels: RecordedModelReg[] = [],
 ): IAgentRuntime {
-  return {
-    getSetting: (key: string) => (key in settings ? settings[key] : MEDIA_REGISTRATION_DEFAULTS[key]),
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
-    emitEvent: async (event: string, payload: Record<string, unknown>) => {
-      events.push({ event, payload })
-    },
-    reportError: () => undefined,
-    registerModel: (modelType: string, _handler: unknown, provider: string) => {
-      registeredModels.push({ modelType, provider })
-    },
-  } as unknown as IAgentRuntime
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => (key in settings ? (settings[key] ?? null) : (MEDIA_REGISTRATION_DEFAULTS[key] ?? null))
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async (event: string | string[], payload: unknown) => {
+    const names = Array.isArray(event) ? event : [event]
+    const record = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {}
+    for (const name of names) {
+      events.push({ event: name, payload: record })
+    }
+  }
+  runtime.reportError = () => undefined
+  runtime.registerModel = (modelType: string, _handler: unknown, provider: string) => {
+    registeredModels.push({ modelType, provider })
+  }
+  return runtime
 }
 
 it('Return the OpenAI token report from one workflow request and preserve an explicit cap (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")', async () => {

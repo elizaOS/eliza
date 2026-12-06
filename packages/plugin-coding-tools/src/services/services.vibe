@@ -2,10 +2,14 @@
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
+  canContinueRead,
   canCreateNewFile,
+  canDeleteExternally,
   canEditFile,
+  canExternalModify,
   canReadFile,
   canWriteExistingFile,
+  continueRead,
   createNewFile,
   deleteExternally,
   editFile,
@@ -13,20 +17,32 @@ import {
   initial as initialFileSession,
   readFile as stepReadFile,
   writeExistingFile,
+  type Event as FileSessionEvent,
   type FileSession,
 } from "../../gen/codingTools__fileSession.effect.vibe"
 import {
+  advanceClock,
   appendBgOutput,
+  canAdvanceClock,
   canAppendBgOutput,
+  canConsumeChallenge,
+  canCreateArtifact,
   canExitBackground,
+  canIssueChallenge,
   canKillBackground,
   canPollBackground,
+  canReadArtifactPage,
   canStartBackground,
+  consumeChallenge,
+  createArtifact,
   exitBackground,
   initial as initialShellSession,
+  issueChallenge,
   killBackground,
   pollBackground,
+  readArtifactPage,
   startBackground,
+  type Event as ShellSessionEvent,
   type ShellSession,
 } from "../../gen/codingTools__shellSession.effect.vibe"
 import {
@@ -635,6 +651,29 @@ export class FileStateService extends Service {
     return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
   }
 
+  getFileSessionState(conversationId: string, absPath: string): FileSession {
+    const entry = this.sessions.get(conversationId)?.get(absPath)
+    return entry ? { ...entry.session } : { ...initialFileSession }
+  }
+
+  stepFileSession(conversationId: string, absPath: string, event: FileSessionEvent): { readonly accepted: boolean; readonly state: FileSession } {
+    const map = this.convMap(conversationId)
+    const prev = map.get(absPath)
+    const current = prev ? prev.session : initialFileSession
+    let next: FileSession | undefined
+    if (event.type === "readFile" && canReadFile(current)) next = stepReadFile(current)
+    else if (event.type === "continueRead" && canContinueRead(current, event.expectedRev)) next = continueRead(current, event.expectedRev)
+    else if (event.type === "editFile" && canEditFile(current, event.hasSecret, event.matchCount, event.replaceAll)) next = editFile(current, event.hasSecret, event.matchCount, event.replaceAll)
+    else if (event.type === "writeExistingFile" && canWriteExistingFile(current, event.overwrite, event.hasSecret)) next = writeExistingFile(current, event.overwrite, event.hasSecret)
+    else if (event.type === "createNewFile" && canCreateNewFile(current, event.hasSecret)) next = createNewFile(current, event.hasSecret)
+    else if (event.type === "externalModify" && canExternalModify(current)) next = externalModify(current)
+    else if (event.type === "deleteExternally" && canDeleteExternally(current)) next = deleteExternally(current)
+    if (next === undefined) return { accepted: false, state: { ...current } }
+    const meta = prev?.meta ?? { path: absPath, mtimeMs: 0, size: 0, readAt: Date.now(), revision: `rev:${next.currentRev}` }
+    map.set(absPath, { meta: { ...meta, revision: `rev:${next.currentRev}` }, session: next })
+    return { accepted: true, state: { ...next } }
+  }
+
   invalidate(conversationId: string, absPath: string): void {
     this.sessions.get(conversationId)?.delete(absPath)
     invalidateFileReadReferences(conversationId, absPath)
@@ -957,6 +996,7 @@ export class BackgroundShellService extends Service {
   override capabilityDescription = "Manages bounded per-conversation background shell sessions with incremental output polling."
 
   private sessions = new Map<string, InternalBgSession>()
+  private specSessions = new Map<string, ShellSession>()
 
   static override async start(runtime: IAgentRuntime): Promise<BackgroundShellService> {
     return new BackgroundShellService(runtime)
@@ -970,6 +1010,41 @@ export class BackgroundShellService extends Service {
       }
     }
     this.sessions.clear()
+    this.specSessions.clear()
+  }
+
+  getShellSessionState(conversationId: string): ShellSession {
+    const state = this.specSessions.get(conversationId) ?? initialShellSession
+    return { ...state }
+  }
+
+  stepShellSession(conversationId: string, event: ShellSessionEvent): { readonly accepted: boolean; readonly state: ShellSession } {
+    const current = this.specSessions.get(conversationId) ?? initialShellSession
+    let next: ShellSession | undefined
+    if (event.type === "issueChallenge" && canIssueChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)) {
+      next = issueChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)
+    } else if (event.type === "consumeChallenge" && canConsumeChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)) {
+      next = consumeChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)
+    } else if (event.type === "advanceClock" && canAdvanceClock(current, event.delta)) {
+      next = advanceClock(current, event.delta)
+    } else if (event.type === "startBackground" && canStartBackground(current)) {
+      next = startBackground(current)
+    } else if (event.type === "appendBgOutput" && canAppendBgOutput(current, event.bytes)) {
+      next = appendBgOutput(current, event.bytes)
+    } else if (event.type === "pollBackground" && canPollBackground(current, event.offset)) {
+      next = pollBackground(current, event.offset)
+    } else if (event.type === "exitBackground" && canExitBackground(current)) {
+      next = exitBackground(current)
+    } else if (event.type === "killBackground" && canKillBackground(current)) {
+      next = killBackground(current)
+    } else if (event.type === "createArtifact" && canCreateArtifact(current, event.artifactSize)) {
+      next = createArtifact(current, event.artifactSize)
+    } else if (event.type === "readArtifactPage" && canReadArtifactPage(current, event.offset, event.limit)) {
+      next = readArtifactPage(current, event.offset, event.limit)
+    }
+    if (next === undefined) return { accepted: false, state: { ...current } }
+    this.specSessions.set(conversationId, next)
+    return { accepted: true, state: { ...next } }
   }
 
   startSession(args: {

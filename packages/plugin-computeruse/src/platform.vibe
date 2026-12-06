@@ -20,7 +20,7 @@ import {
   runNativeCommandBuffer,
   runNativeCommandSync,
   spawnDetachedApp,
-} from "./platform-native.ts"
+} from "./platform-native.vibe"
 import { escapeAppleScript, safeXdotoolKey, sanitizeChildEnv, validateKeypress } from "./security.vibe"
 import type {
   DisplayDescriptor,

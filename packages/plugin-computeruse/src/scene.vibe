@@ -7,7 +7,7 @@ import {
   type Event as ObservationEvent,
   type ObservationWindow,
 } from "../gen/computerUse__observation.effect.vibe"
-import { base64ToBytes, bigIntBit, currentPlatform, inflateZlib, parseJsonSafe } from "./platform-native.ts"
+import { base64ToBytes, bigIntBit, currentPlatform, inflateZlib, parseJsonSafe } from "./platform-native.vibe"
 import { listDesktopWindows, listDisplays, listProcesses, type DisplayCapture } from "./platform.vibe"
 import type {
   DisplayDescriptor,

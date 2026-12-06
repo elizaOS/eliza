@@ -80,13 +80,13 @@ export const computerUsePlugin: AgentPlugin = {
   },
   init: async (_config, runtime) => {
     const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-    if (found instanceof ComputerUseService) setActiveComputerUseService(found)
+    if (found instanceof ComputerUseService) setActiveComputerUseService(found, runtime)
   },
   dispose: async (runtime) => {
     const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
     if (found instanceof ComputerUseService) {
       await found.stop()
-      if (getActiveComputerUseService() === found) setActiveComputerUseService(undefined)
+      if (getActiveComputerUseService(runtime) === found) setActiveComputerUseService(undefined, runtime)
     }
   },
 }
