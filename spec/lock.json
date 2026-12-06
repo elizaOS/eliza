@@ -2435,7 +2435,7 @@
         "2b35dc531eb1"
       ],
       "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
-        "eca90b5d0a64",
+        "1745ac61da62",
         "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
@@ -9004,6 +9004,11 @@
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and refuses the device key": [
         "d4d75c926f55",
         "fb5a78712cfa",
+        "ba562e464c25"
+      ],
+      "Story: Admit a request only for a live credential of an active account / Asking whose a credential is admits it only while live, under its own kind's route class": [
+        "d40498a3d550",
+        "4a2b72829b2a",
         "ba562e464c25"
       ]
     },

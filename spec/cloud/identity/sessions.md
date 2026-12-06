@@ -521,3 +521,30 @@ pure def lawALeasePassesOnlyAMailRoute(principal: RequestPrincipal, route: Route
 pure def lawASessionPassesAMailRoute(principal: RequestPrincipal, now: Millis): bool =
   (principal.accountStatus == RequestAccountActive and principal.credential != DevicePrincipal and principal.credential != LeasePrincipal) implies admitPrincipal(principal, MailAccess, now) == CredentialAccepted
 ```
+
+### Asking whose a credential is admits it only while live, under its own kind's route class
+
+A process that holds the identity store may ask in-process who a presented
+credential belongs to. A device key is admitted as on a ServiceAccess route, a
+session as on a SignedSession route and a device lease as on a MailAccess
+route; the asker never chooses the class, and the answer is never anonymous.
+Every expiry, revocation, epoch and account check is the request's own, and an
+offered lease pair is committed as a request would commit it. No route serves
+this question. It is not a request, so it does not count against the
+credential's requests a minute and is not refused when they are used up; the
+asking process must bound its lookups by what it knows before the credential
+is read, such as the caller's network address, and its admission runs before
+anything is looked up. The answer is the account, its organization, the
+credential's kind and, for a device key or lease, its grant and the client ID
+the grant was made for. The client ID is reported data: it proves nothing
+about the caller, and admission never reads it.
+
+```quint
+pure def introspectionClass(kind: RequestCredentialKind): RouteClass =
+  if (kind == RequestSession) SignedSession else if (kind == RequestLease) MailAccess else ServiceAccess
+pure def lawAnIntrospectedCredentialIsAdmittedExactlyWhenLive(view: CredentialView, now: Millis): bool = {
+  val reason = credentialRefusal(view, now)
+  admitRequest(view, introspectionClass(view.kind), now) ==
+    (if (reason == NoReason) CredentialAccepted else RequestRefused({ refusal: refuseFor(AuthenticationRequired, reason) }))
+}
+```
