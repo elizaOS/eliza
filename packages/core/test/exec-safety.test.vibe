@@ -1,0 +1,50 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSafeExecutableValue } from "../src/utils/exec-safety.vibe"
+
+it('isSafeExecutableValue rejects URLs, control chars, directory/dot paths, and shell/glob trailing arguments (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.deepStrictEqual(
+    [
+      isSafeExecutableValue("node"),
+      isSafeExecutableValue("/usr/bin/node"),
+      isSafeExecutableValue("./bin/tool"),
+      isSafeExecutableValue("../bin/tool"),
+      isSafeExecutableValue("~/bin/tool"),
+      isSafeExecutableValue("C:\\Program Files\\Node\\node.exe"),
+      isSafeExecutableValue("/Users/alice/My Tools/bin/tool"),
+    ],
+    [true, true, true, true, true, true, true],
+  )
+
+  assert.deepStrictEqual(
+    [
+      isSafeExecutableValue("https://evil.example/payload"),
+      isSafeExecutableValue("http://127.0.0.1/sh"),
+      isSafeExecutableValue("file:///bin/sh"),
+      isSafeExecutableValue("/usr/bin/node\x1b"),
+      isSafeExecutableValue("/Users/alice/My\tTools/bin/tool"),
+      isSafeExecutableValue("/bin/sh\x07"),
+      isSafeExecutableValue("/usr/bin/node\x7f"),
+      isSafeExecutableValue("."),
+      isSafeExecutableValue(".."),
+      isSafeExecutableValue("/"),
+      isSafeExecutableValue("\\"),
+      isSafeExecutableValue("~"),
+      isSafeExecutableValue("~/"),
+      isSafeExecutableValue("/usr/bin/"),
+      isSafeExecutableValue("/usr/bin/.."),
+      isSafeExecutableValue("C:\\"),
+      isSafeExecutableValue(".foo=bar"),
+      isSafeExecutableValue("~foo=bar"),
+      isSafeExecutableValue("/usr/bin/sh #comment"),
+      isSafeExecutableValue("/usr/bin/node *"),
+      isSafeExecutableValue("/usr/bin/python3 {a,b}"),
+      isSafeExecutableValue("/usr/bin/env foo:bar"),
+      isSafeExecutableValue("/usr/bin/*"),
+      isSafeExecutableValue("/usr/bin/{sh,bash}"),
+      isSafeExecutableValue("/usr/bin/[sn]h"),
+      isSafeExecutableValue("/usr/bin/node?"),
+    ],
+    Array.from({ length: 26 }, () => false),
+  )
+})

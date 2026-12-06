@@ -35,8 +35,11 @@ export effect function opened(file: string) {
   const path = try Path.Path
   const dir = path.dirname(file)
   const base = path.basename(file)
+  let cached: { readonly raw: string; readonly state: T.Assistant } | undefined
   effect function save(state: T.Assistant) {
-    const encoded = encoder.encode(JSON.stringify(state))
+    const raw = JSON.stringify(state)
+    if (cached !== undefined && cached.raw === raw) return
+    const encoded = encoder.encode(raw)
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const temporary = path.join(dir, `.${base}.${try randomHex16()}.tmp`)
       let created = false
@@ -51,20 +54,29 @@ export effect function opened(file: string) {
         })
         try fs.rename(temporary, file)
         renamed = true
+        scoped(effect { try (try fs.open(dir)).sync }) catch () => undefined
         return true
       }), "PlatformError", (error) =>
         error.reason._tag === "AlreadyExists" && attempt < 7
           ? Effect.succeed(false)
           : Effect.fail(error)
       )
-      if (done) return
+      if (done) {
+        cached = { raw, state }
+        return
+      }
     }
   }
   effect function load() {
-    const text = (try fs.exists(file)) ? try fs.readFileString(file) : undefined
-    return text === undefined
-      ? initial
-      : try mapError(flatMap(Effect.try(() => JSON.parse(text)), decodeState), () => new NotAState({ input: "saved assistant state" }))
+    if (!(try fs.exists(file))) {
+      cached = undefined
+      return initial
+    }
+    const text = try fs.readFileString(file)
+    if (cached !== undefined && cached.raw === text) return cached.state
+    const state = try mapError(flatMap(Effect.try(() => JSON.parse(text)), decodeState), () => new NotAState({ input: "saved assistant state" }))
+    cached = { raw: text, state }
+    return state
   }
   try save((try apply(try load(), { type: "restart" }, sentBy("World"))).state)
   return try machineOver(load, (next) => orDie(save(next)))

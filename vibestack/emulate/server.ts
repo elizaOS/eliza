@@ -22,6 +22,7 @@ export interface EmulatorOptions {
   readonly defaultNamespace?: string;
   readonly maxBodyBytes?: number;
   readonly maxRequestLog?: number;
+  readonly maxNamespaces?: number;
 }
 
 /** Running loopback HTTP+SSE emulator server handle with namespace-aware state access. */
@@ -163,7 +164,9 @@ export const CORS_HEADERS: Readonly<Record<string, string>> = {
 
 const DEFAULT_MAX_REQUEST_LOG = 500;
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+const DEFAULT_MAX_NAMESPACES = 256;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const CRLF_RE = /[\r\n]/;
 
 function sanitizeNamespace(candidate: string | undefined): string | undefined {
   if (!candidate) return undefined;
@@ -563,9 +566,19 @@ export function acceptWebSocket(
     "Connection: Upgrade",
     `Sec-WebSocket-Accept: ${accept}`,
   ];
-  if (options?.protocol) lines.push(`Sec-WebSocket-Protocol: ${options.protocol}`);
+  if (options?.protocol !== undefined) {
+    if (CRLF_RE.test(options.protocol)) {
+      if (!socket.destroyed) socket.destroy();
+      throw new Error("Invalid WebSocket protocol: CR/LF characters are not allowed");
+    }
+    if (options.protocol) lines.push(`Sec-WebSocket-Protocol: ${options.protocol}`);
+  }
   if (options?.extraHeaders) {
     for (const [hKey, hVal] of Object.entries(options.extraHeaders)) {
+      if (!hKey.trim() || hKey.includes(":") || CRLF_RE.test(hKey) || CRLF_RE.test(hVal)) {
+        if (!socket.destroyed) socket.destroy();
+        throw new Error("Invalid WebSocket extraHeaders: CR/LF or invalid header name is not allowed");
+      }
       lines.push(`${hKey}: ${hVal}`);
     }
   }
@@ -665,6 +678,10 @@ export function acceptWebSocket(
       }
       const opcode = first & 0x0f;
       const masked = (second & 0x80) !== 0;
+      if (!masked) {
+        failClose(1002, "unmasked_client_frame");
+        return;
+      }
       const lenCode = second & 0x7f;
 
       let offset = 2;
@@ -900,11 +917,12 @@ function matchesPathPrefix(itemPath: string, filterPath: string): boolean {
 /** Fixed-capacity ring buffer capturing non-control wire requests. */
 export class RequestLog {
   #seq = 0;
-  readonly #items: RecordedRequest[] = [];
+  #items: RecordedRequest[] = [];
+  #oldest = 0;
   readonly #capacity: number;
 
   constructor(capacity = DEFAULT_MAX_REQUEST_LOG) {
-    this.#capacity = Math.max(1, capacity);
+    this.#capacity = Math.ceil(Math.max(1, capacity));
   }
 
   get size(): number {
@@ -922,18 +940,20 @@ export class RequestLog {
       headers: req.headers,
       body: req.body,
     };
-    this.#items.push(entry);
-    if (this.#items.length > this.#capacity) {
-      this.#items.splice(0, this.#items.length - this.#capacity);
+    if (this.#items.length >= this.#capacity) {
+      this.#items[this.#oldest] = entry;
+      this.#oldest = (this.#oldest + 1) % this.#items.length;
+    } else {
+      this.#items.push(entry);
     }
     return entry;
   }
 
   list(filter?: string | RequestLogFilter): readonly RecordedRequest[] {
-    if (!filter) return [...this.#items];
+    if (!filter) return this.#chronological();
     const normalized: RequestLogFilter = typeof filter === "string" ? { path: filter } : filter;
     const upperMethod = normalized.method?.toUpperCase();
-    return this.#items.filter((item) => {
+    return this.#chronological((item) => {
       if (normalized.namespace && item.namespace !== normalized.namespace) return false;
       if (upperMethod && item.method !== upperMethod) return false;
       if (normalized.path && !matchesPathPrefix(item.path, normalized.path)) return false;
@@ -942,13 +962,20 @@ export class RequestLog {
   }
 
   clear(namespace?: string): void {
-    if (!namespace) {
-      this.#items.length = 0;
-      return;
+    this.#items = namespace ? this.#chronological((item) => item.namespace !== namespace) : [];
+    this.#oldest = 0;
+  }
+
+  #chronological(accept?: (item: RecordedRequest) => boolean): RecordedRequest[] {
+    if (!accept && this.#oldest === 0) return this.#items.slice();
+    const chronological: RecordedRequest[] = [];
+    let index = this.#oldest;
+    for (let seen = 0; seen < this.#items.length; seen++) {
+      const item = this.#items[index]!;
+      if (!accept || accept(item)) chronological.push(item);
+      if (++index === this.#items.length) index = 0;
     }
-    for (let i = this.#items.length - 1; i >= 0; i -= 1) {
-      if (this.#items[i]!.namespace === namespace) this.#items.splice(i, 1);
-    }
+    return chronological;
   }
 }
 
@@ -1120,6 +1147,26 @@ function stripForbiddenKeys(value: unknown): unknown {
   return clean;
 }
 
+/** Parse a JSON-like string payload heuristically, returning the original string on parse failure. */
+export function tryParseJsonHeuristic(
+  raw: string,
+  options?: { readonly forceJson?: boolean; readonly primitives?: boolean; readonly stripForbidden?: boolean },
+): unknown {
+  const trimmed = raw.trim();
+  const looksJson =
+    Boolean(options?.forceJson) ||
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    (Boolean(options?.primitives) && (trimmed === "null" || trimmed === "true" || trimmed === "false"));
+  if (!looksJson) return raw;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return options?.stripForbidden ? stripForbiddenKeys(parsed) : parsed;
+  } catch {
+    return raw;
+  }
+}
+
 function parseRawBody(rawBody: string, contentType: string): unknown {
   if (rawBody.trim() === "") return undefined;
   const lower = contentType.toLowerCase();
@@ -1131,14 +1178,10 @@ function parseRawBody(rawBody: string, contentType: string): unknown {
     }
     return form;
   }
-  if (lower.includes("application/json") || rawBody.trimStart().startsWith("{") || rawBody.trimStart().startsWith("[")) {
-    try {
-      return stripForbiddenKeys(JSON.parse(rawBody) as unknown);
-    } catch {
-      return rawBody;
-    }
-  }
-  return rawBody;
+  return tryParseJsonHeuristic(rawBody, {
+    forceJson: lower.includes("application/json"),
+    stripForbidden: true,
+  });
 }
 
 /** Read and parse an incoming Node HTTP request into query, body, namespace, cookies, and merged params. */
@@ -1323,6 +1366,7 @@ async function handleSharedControl<S>(
   res: ServerResponse,
   config: EmulatorServerConfig<S>,
   ctx: EmulatorContext<S>,
+  peekState: (ns?: string) => S,
   resetNamespaceNoSave: (ns?: string) => void,
   resetAllNoSave: () => void,
   snapshotAll: () => Record<string, unknown>,
@@ -1364,7 +1408,7 @@ async function handleSharedControl<S>(
       return true;
     }
     const targetNs = sanitizeNamespace(parsed.query.namespace) ?? ctx.namespace;
-    const state = ctx.getState(targetNs);
+    const state = peekState(targetNs);
     const snapshot = config.serializeState ? config.serializeState(state) : state;
     sendJson(res, 200, { ok: true, namespace: targetNs, state: snapshot });
     return true;
@@ -1417,6 +1461,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
   const defaultNamespace = safeNamespaceOrDefault(config.options?.defaultNamespace, DEFAULT_NAMESPACE);
   const stateFile = config.options?.stateFile;
   const maxBodyBytes = config.options?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxNamespaces = Math.max(1, Math.floor(config.options?.maxNamespaces ?? DEFAULT_MAX_NAMESPACES));
   const states = loadNamespacesFromFile(stateFile, defaultNamespace, config);
   const sse = new SseHub();
   const faults = new FaultArmory();
@@ -1449,18 +1494,45 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
       res.once("close", onClose);
     });
 
+  const putState = (safeNs: string, value: S): void => {
+    if (states.has(safeNs)) {
+      states.delete(safeNs);
+      states.set(safeNs, value);
+      return;
+    }
+    while (states.size >= maxNamespaces) {
+      let victim: string | undefined;
+      for (const key of states.keys()) {
+        if (key !== defaultNamespace) {
+          victim = key;
+          break;
+        }
+      }
+      if (victim === undefined) break;
+      states.delete(victim);
+    }
+    states.set(safeNs, value);
+  };
+
+  const peekState = (ns?: string): S => {
+    const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
+    const existing = states.get(safeNs);
+    if (existing !== undefined) return existing;
+    return config.createInitial(safeNs);
+  };
+
   const getState = (ns?: string): S => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
     const existing = states.get(safeNs);
     if (existing !== undefined) return existing;
     const fresh = config.createInitial(safeNs);
-    states.set(safeNs, fresh);
+    putState(safeNs, fresh);
     return fresh;
   };
 
   const setState = (next: S, ns?: string): void => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    states.set(safeNs, next);
+    putState(safeNs, next);
   };
 
   const save = (): void => {
@@ -1469,7 +1541,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
 
   const resetNamespaceNoSave = (ns?: string): void => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    states.set(safeNs, config.createInitial(safeNs));
+    putState(safeNs, config.createInitial(safeNs));
     faults.clear(safeNs, { includeUnscoped: true });
     requests.clear(safeNs);
   };
@@ -1536,6 +1608,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
           outgoing,
           config,
           ctx,
+          peekState,
           resetNamespaceNoSave,
           resetAllNoSave,
           snapshotAll,

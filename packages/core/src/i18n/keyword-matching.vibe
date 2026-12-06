@@ -38,7 +38,8 @@ function compileKeywordTerm(term: string): (normalizedText: string) => boolean {
   }
 
   if (usesAsciiWordBoundaries(normalizedTerm)) {
-    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}\\b`, "i")
+    const trailingBoundary = /[a-z0-9]$/i.test(normalizedTerm) ? "\\b" : "(?![a-z0-9_])"
+    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}${trailingBoundary}`, "i")
     return (normalizedText) => pattern.test(normalizedText)
   }
   return (normalizedText) => normalizedText.includes(normalizedTerm)
@@ -102,8 +103,11 @@ export function findKeywordTermMatch(
   terms: readonly string[],
 ): string | undefined {
   const normalizedText = normalizeKeywordMatchText(text)
-  const sorted = [...terms].sort((left, right) => right.length - left.length)
-  return sorted.find((term) => compileKeywordTerm(term)(normalizedText))
+  if (!normalizedText) return undefined
+  const sorted = terms
+    .map((term) => ({ term, normalizedLength: normalizeKeywordMatchText(term).length }))
+    .sort((left, right) => right.normalizedLength - left.normalizedLength)
+  return sorted.find(({ term }) => compileKeywordTerm(term)(normalizedText))?.term
 }
 
 export function hasPreparedKeywordTermMatch(

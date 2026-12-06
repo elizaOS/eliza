@@ -9,7 +9,7 @@ import { decodeFromBox, encode, isJobKey, lineReader, type FromBox, type Link, t
 
 const BOX = path.join(import.meta.dirname, "..", "box.ts");
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(read: () => T | undefined, what: string, ms = 120_000): Promise<T> {

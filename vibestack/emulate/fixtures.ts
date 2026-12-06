@@ -481,14 +481,12 @@ function buildInfoListChunk(transcriptTag: string): Buffer {
   return Buffer.concat([listHeader, listPayload]);
 }
 
-/** Generate a valid RIFF/WAVE PCM16 audio buffer with optional RIFF `INFO/ICMT` transcript tag. */
-export function createWavFixture(options?: WavFixtureOptions): Buffer {
+function buildWavFromMonoPcm(monoPcm: Buffer, options?: WavFixtureOptions): Buffer {
   const sampleRate = options?.sampleRate ?? 16_000;
   const channels = options?.channels ?? 1;
   if (!Number.isInteger(channels) || channels < 1 || channels > 2) {
     throw new Error(`channels must be 1 or 2, got ${channels}`);
   }
-  const monoPcm = pcm16Tone(options);
   let pcm = monoPcm;
   if (channels === 2) {
     const sampleCount = monoPcm.byteLength / 2;
@@ -508,8 +506,8 @@ export function createWavFixture(options?: WavFixtureOptions): Buffer {
 
   const fmtChunk = Buffer.alloc(24);
   fmtChunk.write("fmt ", 0, "ascii");
-  fmtChunk.writeUInt32LE(16, 4); // PCM fmt chunk size
-  fmtChunk.writeUInt16LE(1, 8); // AudioFormat = 1 (PCM)
+  fmtChunk.writeUInt32LE(16, 4);
+  fmtChunk.writeUInt16LE(1, 8);
   fmtChunk.writeUInt16LE(channels, 10);
   fmtChunk.writeUInt32LE(sampleRate, 12);
   fmtChunk.writeUInt32LE(byteRate, 16);
@@ -527,6 +525,15 @@ export function createWavFixture(options?: WavFixtureOptions): Buffer {
   riffHeader.write("WAVE", 8, "ascii");
 
   return Buffer.concat([riffHeader, fmtChunk, dataHeader, pcm, dataPad, infoChunk]);
+}
+
+/** Generate a valid RIFF/WAVE PCM16 audio buffer with optional RIFF `INFO/ICMT` transcript tag. */
+export function createWavFixture(options?: WavFixtureOptions): Buffer {
+  const channels = options?.channels ?? 1;
+  if (!Number.isInteger(channels) || channels < 1 || channels > 2) {
+    throw new Error(`channels must be 1 or 2, got ${channels}`);
+  }
+  return buildWavFromMonoPcm(pcm16Tone(options), options);
 }
 
 /** Extract an embedded RIFF `LIST`/`INFO`/`ICMT` transcript tag from a WAV buffer, if present. */
@@ -602,7 +609,7 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
       transcriptTag: transcript,
     };
     const pcm = pcm16Tone(toneOpts);
-    const wav = createWavFixture(toneOpts);
+    const wav = buildWavFromMonoPcm(pcm, toneOpts);
     const wavHash = sha256Hex(wav);
     const pcmHash = sha256Hex(pcm);
     const entry: VoiceTranscriptEntry = { transcript, wav, pcm, wavHash, pcmHash };

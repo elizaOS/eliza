@@ -53,23 +53,24 @@ function watchTokenFile(file: string, onChange: () => void): () => void {
   let fileWatch: fs.FSWatcher | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let active = true;
+  const scheduleOpen = (attempt: number, delay: number) => {
+    if (retry) clearTimeout(retry);
+    retry = setTimeout(() => { retry = undefined; openFile(attempt); }, delay);
+    retry.unref?.();
+  };
   const openFile = (attempt = 0) => {
     fileWatch?.close();
     fileWatch = undefined;
     if (!active || attempt > 4) return;
     if (!fs.existsSync(file)) {
-      retry = setTimeout(() => { retry = undefined; openFile(attempt + 1); }, 35 * (attempt + 1));
-      retry.unref?.();
+      scheduleOpen(attempt + 1, 35 * (attempt + 1));
       return;
     }
     try {
       fileWatch = fs.watch(file, { persistent: false }, (ev) => {
         if (!active) return;
         onChange();
-        if (ev === "rename") {
-          retry = setTimeout(() => { retry = undefined; openFile(0); }, 35);
-          retry.unref?.();
-        }
+        if (ev === "rename") scheduleOpen(0, 35);
       });
       fileWatch.on("error", () => { fileWatch?.close(); fileWatch = undefined; });
     } catch {
