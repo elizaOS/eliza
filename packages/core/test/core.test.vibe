@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -13,6 +13,7 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
 
@@ -2104,6 +2105,175 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
     substituted: "Please email [reference].",
     restored: message,
     ellipsis: ["alice@example.com"],
+  })
+})
+
+// spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"; spec/core/secretSession.md, "Restoration distinguishes unknown foreign text from unresolved current-session placeholders"; spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"
+it.effect('SecretSwapSession swaps escaped, nested and suffix-keyed credentials fail-closed and restores only the references it wrote (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
+  const swap = (session: SecretSwapSession, text: string) => Effect.try(() => session.substituteText(text))
+  const restore = (session: SecretSwapSession, text: string) => Effect.try(() => session.restoreText(text))
+  const parse = <T>(text: string) => Effect.try(() => JSON.parse(text) as T)
+  const REDACTED = "[redacted credential]"
+
+  const escaped = new SecretSwapSession()
+  const rawSecret = "my\"secret\\pass\n123"
+  const jsonPayload = JSON.stringify({ password: rawSecret, note: "keep my words intact" })
+  const swappedJson = try swap(escaped, jsonPayload)
+  const parsedJson = try parse<{ password: string; note: string }>(swappedJson)
+  const fencedPayload = `\`\`\`json\n${jsonPayload}\n\`\`\``
+  const swappedFence = try swap(escaped, fencedPayload)
+  assert.deepStrictEqual({
+    note: parsedJson.note,
+    placeholder: /^__ELIZA_SECRET_[0-9a-f]+_\d+__$/.test(parsedJson.password),
+    handlerValue: try Effect.try(() => escaped.restoreInValue({ password: parsedJson.password })),
+    restored: try restore(escaped, swappedJson),
+    restoredFence: try restore(escaped, swappedFence),
+    reply: escaped.redactRestoredSecretValues(`Here is the password: ${rawSecret}`),
+  }, {
+    note: "keep my words intact",
+    placeholder: true,
+    handlerValue: { password: rawSecret },
+    restored: jsonPayload,
+    restoredFence: fencedPayload,
+    reply: `Here is the password: ${REDACTED}`,
+  })
+
+  const nested = new SecretSwapSession()
+  const nestedSecret = "a\"b\\c secretXYZ"
+  const nestedJson = JSON.stringify({ body: JSON.stringify({ password: nestedSecret }) })
+  const nestedSwapped = try swap(nested, nestedJson)
+  const nestedRestored = try restore(nested, nestedSwapped)
+  const nestedInner = try parse<{ password: string }>((try parse<{ body: string }>(nestedRestored)).body)
+  assert.deepStrictEqual({
+    hidden: !nestedSwapped.includes("secretXYZ"),
+    restored: nestedRestored === nestedJson,
+    inner: nestedInner,
+    reply: nested.redactRestoredSecretValues(`Leak: ${nestedSecret}`),
+  }, { hidden: true, restored: true, inner: { password: nestedSecret }, reply: `Leak: ${REDACTED}` })
+
+  const nestedPositions = new SecretSwapSession()
+  const card = "4111111111111111"
+  const numericSecret = "73914682051"
+  const contactBody = JSON.stringify({ body: `{"alice@company.io":{"card":${card}}}` })
+  const contactSwapped = try swap(nestedPositions, contactBody)
+  try swap(nestedPositions, `password: "${numericSecret}" and password: "hunter2Secret9"`)
+  const replyBody = JSON.stringify({ body: `{"hunter2Secret9":{"code":${numericSecret}}}` })
+  assert.deepStrictEqual({
+    contactHidden: [card, "alice@company.io"].map((value) => contactSwapped.includes(value)),
+    contactRestored: try restore(nestedPositions, contactSwapped),
+    reply: nestedPositions.redactRestoredSecretValues(replyBody),
+  }, {
+    contactHidden: [false, false],
+    contactRestored: contactBody,
+    reply: JSON.stringify({ body: `{"${REDACTED}":{"code":${REDACTED}}}` }),
+  })
+
+  const js = new SecretSwapSession()
+  const jsLine = "const token = \"ab\\\"cdXYZ12\""
+  const jsSwapped = try swap(js, jsLine)
+  const shell = new SecretSwapSession()
+  const shellLine = "PASSWORD='C:\\temp\\new1Xy'"
+  const shellSwapped = try swap(shell, shellLine)
+  const truncatedSwapped = try swap(new SecretSwapSession(), "{\"s\": \"token=\\\"abcdefgh12345\"}")
+  const unterminatedSwapped = try swap(new SecretSwapSession(), "password = \"abc123secretQ\\\"")
+  assert.deepStrictEqual({
+    jsHidden: !jsSwapped.includes("cdXYZ12"),
+    jsRestored: try restore(js, jsSwapped),
+    jsPrefixKept: try swap(js, "ab cd"),
+    jsReplies: [js.redactRestoredSecretValues("echo ab\\\"cdXYZ12"), js.redactRestoredSecretValues("echo ab\"cdXYZ12")],
+    shellHidden: !shellSwapped.includes("new1Xy"),
+    shellRestored: try restore(shell, shellSwapped),
+    shellReply: shell.redactRestoredSecretValues("pw is C:\\temp\\new1Xy"),
+    truncatedHidden: !truncatedSwapped.includes("abcdefgh12345"),
+    unterminatedHidden: !unterminatedSwapped.includes("abc123secretQ"),
+  }, {
+    jsHidden: true,
+    jsRestored: jsLine,
+    jsPrefixKept: "ab cd",
+    jsReplies: [`echo ${REDACTED}`, `echo ${REDACTED}`],
+    shellHidden: true,
+    shellRestored: shellLine,
+    shellReply: `pw is ${REDACTED}`,
+    truncatedHidden: true,
+    unterminatedHidden: true,
+  })
+
+  const keyed = new SecretSwapSession()
+  const keyedSwapped = try swap(keyed, "password: \"keySecretVal123\"")
+  const placeholder = keyedSwapped.slice(keyedSwapped.indexOf("__"), keyedSwapped.lastIndexOf("__") + 2)
+  const unresolvedKey = placeholder.replace(/_\d+__$/, "_999__")
+  assert.strictEqual(try restore(keyed, JSON.stringify({ [placeholder]: "v" })), JSON.stringify({ keySecretVal123: "v" }))
+  assert.instanceOf(
+    try Effect.flip(restoreSecretText(keyed, JSON.stringify({ [unresolvedKey]: "v" }), { failOnUnresolved: true })),
+    SecretSwapUnresolvedPlaceholderError,
+  )
+
+  const contacts = new SecretSwapSession({ stableKey: "conv-unwritten-contact" })
+  try swap(contacts, JSON.stringify({ "alice@company.io": 1 }))
+  const unwritten = contacts.entries.find((entry) => entry.value === "alice@company.io")?.placeholder ?? "none"
+  const written = try swap(contacts, "Reach bob@company.io soon")
+  const foreign = "__ELIZA_CONTACT_deadbeefcafebabe_42__"
+  assert.deepStrictEqual({
+    shown: contacts.restoreUserReplyText(`Unwritten ${unwritten} vs ${written} vs ${foreign}`),
+    redacted: contacts.redactRestoredSecretValues(`Unwritten ${unwritten}, literal alice@company.io, written ${written}`),
+  }, {
+    shown: `Unwritten ${REDACTED} vs Reach bob@company.io soon vs ${foreign}`,
+    redacted: `Unwritten ${REDACTED}, literal alice@company.io, written Reach bob@company.io soon`,
+  })
+  try assertNoUnresolvedSecretPlaceholders(contacts, undefined)
+  try assertNoUnresolvedSecretPlaceholders(contacts, { amount: 42n, note: "clean" })
+  const refusals = [
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { recipient: unwritten })),
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { [unwritten]: 123 })),
+    try Effect.flip(assertNoUnresolvedSecretPlaceholders(contacts, { get leaked() { return unwritten } })),
+  ]
+  assert.deepStrictEqual(
+    refusals.map((error) => error instanceof SecretSwapUnresolvedPlaceholderError ? "unresolved" : isElizaError(error) ? "refused" : "other"),
+    ["unresolved", "unresolved", "refused"],
+  )
+
+  for (const [line, secret] of [
+    ["self.password = \"hunter2secretX\"", "hunter2secretX"],
+    ["db-token = \"zq9secretTokenAB\"", "zq9secretTokenAB"],
+    ["config.api.key = 'zq9secretKeyCD'", "zq9secretKeyCD"],
+    ["spring.datasource.password='pgSecretPW77'", "pgSecretPW77"],
+    ["session_cookie = \"zq9cookieSecretEF\"", "zq9cookieSecretEF"],
+    ["config_api_key = 'zq9configKeyGH'", "zq9configKeyGH"],
+    ["outer = \"password='innerSecretToken999'\"", "innerSecretToken999"],
+  ] as const) {
+    const session = new SecretSwapSession()
+    assert.isFalse((try swap(session, line)).includes(secret), line)
+    assert.strictEqual(session.redactRestoredSecretValues(secret), REDACTED, line)
+  }
+  const envSession = new SecretSwapSession()
+  const envSwapped = try swap(envSession, "db_password = \"ab\\\"cdEnvPW99\"")
+  const jsonUnderscore = new SecretSwapSession()
+  const underscorePayload = JSON.stringify({ db_password: "my\"jsonDbPW\n99" })
+  const underscoreSwapped = try swap(jsonUnderscore, underscorePayload)
+  const flags = new SecretSwapSession()
+  const flagPayload = `${JSON.stringify({ use_cookie: "true", has_cookie: "1" })} strict.cookie = 'false'`
+  const dottedKey = `${"a.".repeat(12_000)}x = "${"b".repeat(25_000)}"`
+  const dottedRun = `${"a.".repeat(12_000)}= x`
+  assert.deepStrictEqual({
+    envHidden: !envSwapped.includes("cdEnvPW99"),
+    envReply: envSession.redactRestoredSecretValues("ab\"cdEnvPW99"),
+    underscoreRestored: try restore(jsonUnderscore, underscoreSwapped),
+    underscoreReply: jsonUnderscore.redactRestoredSecretValues("my\"jsonDbPW\n99"),
+    flagsKept: try swap(flags, flagPayload),
+    flagWordsKept: try swap(flags, "false 1 true"),
+    flagReply: flags.redactRestoredSecretValues("false 1 true"),
+    dottedKey: (try swap(new SecretSwapSession(), dottedKey)) === dottedKey,
+    dottedRun: (try swap(new SecretSwapSession(), dottedRun)) === dottedRun,
+  }, {
+    envHidden: true,
+    envReply: REDACTED,
+    underscoreRestored: underscorePayload,
+    underscoreReply: REDACTED,
+    flagsKept: flagPayload,
+    flagWordsKept: "false 1 true",
+    flagReply: "false 1 true",
+    dottedKey: true,
+    dottedRun: true,
   })
 })
 
