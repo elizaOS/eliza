@@ -94,6 +94,15 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
   },
 })
 
+async function resolveWorkingSession(runtime: IAgentRuntime, message: { readonly entityId: unknown }, sessionId: MaybeText) {
+  const service = serviceOf(runtime, formServiceKey)
+  if (service === null) return { ok: false as const, error: "Form service is not available." }
+  const ownerId = String(message.entityId)
+  const target = await resolveTargetSession(runtime, ownerId, maybeText(sessionId), ["WorkingForm"])
+  if (target === undefined) return { ok: false as const, error: "No active form session found." }
+  return { ok: true as const, service, ownerId, target }
+}
+
 export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorInstance, {
   description: "Extracts or confirms answers for an active conversational form from the participant's latest message.",
   inputScope: "current_message",
@@ -112,18 +121,15 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
   ].join("\n"),
   keep: {
     CaptureAnswer: async (input, { runtime, message }) => {
-      const service = serviceOf(runtime, formServiceKey)
-      if (service === null) return undefined
-      const ownerId = String(message.entityId)
-      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm"])
-      if (target === undefined) return undefined
-      const outcome = await service.recordAnswer(
-        { ownerId, sessionId: target.sessionId },
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return undefined
+      const outcome = await resolved.service.recordAnswer(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
         {
           question: input.question.trim(),
           answerText: input.answerText.trim(),
           confirmed: input.confirmed,
-          version: target.session.revision,
+          version: resolved.target.session.revision,
         },
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
@@ -136,14 +142,11 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
       }
     },
     ConfirmAnswer: async (input, { runtime, message }) => {
-      const service = serviceOf(runtime, formServiceKey)
-      if (service === null) return undefined
-      const ownerId = String(message.entityId)
-      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm"])
-      if (target === undefined) return undefined
-      const outcome = await service.confirmAnswer(
-        { ownerId, sessionId: target.sessionId },
-        { question: input.question.trim(), version: target.session.revision },
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return undefined
+      const outcome = await resolved.service.confirmAnswer(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { question: input.question.trim(), version: resolved.target.session.revision },
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
       return {
@@ -167,14 +170,11 @@ export const formSubmitAction: Action = defineAction(formSubmitInstance, {
   },
   handle: {
     SubmitForm: async (input, { runtime, message }) => {
-      const service = serviceOf(runtime, formServiceKey)
-      if (service === null) return refused("Form service is not available.")
-      const ownerId = String(message.entityId)
-      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm"])
-      if (target === undefined) return refused("No active form session found to submit.")
-      const submitted = await service.submitSession(
-        { ownerId, sessionId: target.sessionId },
-        { version: target.session.revision },
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return refused(resolved.error)
+      const submitted = await resolved.service.submitSession(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { version: resolved.target.session.revision },
       ).catch(() => undefined)
       if (submitted === undefined) return refused("Form cannot be submitted until all required fields are confirmed and the session is unexpired.")
       return {
@@ -203,14 +203,11 @@ export const formStashAction: Action = defineAction(formStashInstance, {
   },
   handle: {
     StashForm: async (input, { runtime, message }) => {
-      const service = serviceOf(runtime, formServiceKey)
-      if (service === null) return refused("Form service is not available.")
-      const ownerId = String(message.entityId)
-      const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm"])
-      if (target === undefined) return refused("No active form session found to stash.")
-      const stashed = await service.stashSession(
-        { ownerId, sessionId: target.sessionId },
-        { version: target.session.revision },
+      const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
+      if (!resolved.ok) return refused(resolved.error)
+      const stashed = await resolved.service.stashSession(
+        { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
+        { version: resolved.target.session.revision },
       ).catch(() => undefined)
       if (stashed === undefined) return refused("Active form session could not be stashed.")
       return {

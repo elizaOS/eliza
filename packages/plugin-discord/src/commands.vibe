@@ -432,6 +432,23 @@ export async function handleElizaPairCommand(params: {
 
 const commandRegistry = new Map<string, SlashCommand>()
 
+function voiceModeOptions(description: string, first: string, second: string): readonly SlashCommandOption[] {
+  return [
+    { name: "mode", description, type: "string", required: true, choices: [{ name: first, value: first }, { name: second, value: second }] },
+    { name: "channel", description: "Voice channel id", type: "string", required: false },
+  ]
+}
+
+async function runGuildVoice(
+  ctx: SlashCommandContext,
+  defaultMode: string,
+  run: (svc: NonNullable<ReturnType<typeof getSlashDiscordService>>, guildId: string, voiceChannelId: string, mode: string) => Promise<string>,
+): Promise<string> {
+  const svc = getSlashDiscordService(ctx.runtime)
+  if (!svc || !ctx.guildId) return "Discord voice service or guild context is unavailable."
+  return run(svc, ctx.guildId, String(ctx.options.channel ?? ctx.channelId), String(ctx.options.mode ?? defaultMode))
+}
+
 function registerBuiltInSlashCommands(): void {
   const builtins: readonly SlashCommand[] = [
     {
@@ -540,44 +557,30 @@ function registerBuiltInSlashCommands(): void {
       description: "Join or leave your current Discord voice channel",
       minRole: "USER",
       guildOnly: true,
-      options: [
-        { name: "mode", description: "join or leave voice", type: "string", required: true, choices: [{ name: "join", value: "join" }, { name: "leave", value: "leave" }] },
-        { name: "channel", description: "Voice channel id", type: "string", required: false },
-      ],
-      execute: async (ctx) => {
-        const svc = getSlashDiscordService(ctx.runtime)
-        if (!svc || !ctx.guildId) return "Discord voice service or guild context is unavailable."
-        const mode = String(ctx.options.mode ?? "join")
-        const voiceChannelId = String(ctx.options.channel ?? ctx.channelId)
+      options: voiceModeOptions("join or leave voice", "join", "leave"),
+      execute: (ctx) => runGuildVoice(ctx, "join", async (svc, guildId, voiceChannelId, mode) => {
         if (mode === "leave") {
-          const left = await svc.voice.leaveChannel(ctx.accountId, ctx.guildId, voiceChannelId)
+          const left = await svc.voice.leaveChannel(ctx.accountId, guildId, voiceChannelId)
           return left ? `Left voice channel ${voiceChannelId}.` : `Not connected to voice channel ${voiceChannelId}.`
         }
-        const joined = await svc.voice.joinChannel({ accountId: ctx.accountId, guildId: ctx.guildId, channelId: voiceChannelId })
+        const joined = await svc.voice.joinChannel({ accountId: ctx.accountId, guildId, channelId: voiceChannelId })
         return joined.ok ? `Joined voice channel ${voiceChannelId} (${joined.targetId}).` : (joined.error ?? "Failed to join voice channel.")
-      },
+      }),
     },
     {
       name: "transcribe",
       description: "Start or stop live diarized voice transcription",
       minRole: "USER",
       guildOnly: true,
-      options: [
-        { name: "mode", description: "start or stop transcription", type: "string", required: true, choices: [{ name: "start", value: "start" }, { name: "stop", value: "stop" }] },
-        { name: "channel", description: "Voice channel id", type: "string", required: false },
-      ],
-      execute: async (ctx) => {
-        const svc = getSlashDiscordService(ctx.runtime)
-        if (!svc || !ctx.guildId) return "Discord voice service or guild context is unavailable."
-        const mode = String(ctx.options.mode ?? "start")
-        const voiceChannelId = String(ctx.options.channel ?? ctx.channelId)
+      options: voiceModeOptions("start or stop transcription", "start", "stop"),
+      execute: (ctx) => runGuildVoice(ctx, "start", async (svc, guildId, voiceChannelId, mode) => {
         if (mode === "stop") {
-          const entries = svc.voice.stopTranscription(ctx.accountId, ctx.guildId, voiceChannelId)
+          const entries = svc.voice.stopTranscription(ctx.accountId, guildId, voiceChannelId)
           return `Stopped live transcription (${entries.length} utterance(s) recorded).`
         }
-        const ok = svc.voice.startTranscription(ctx.accountId, ctx.guildId, voiceChannelId)
+        const ok = svc.voice.startTranscription(ctx.accountId, guildId, voiceChannelId)
         return ok ? `Started live transcription on voice channel ${voiceChannelId}.` : "Join the voice channel first before starting transcription."
-      },
+      }),
     },
     {
       name: "ask",

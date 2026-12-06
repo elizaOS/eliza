@@ -2,21 +2,7 @@
 import type { Driver } from "../../gen/imessage__context.conformance.ts"
 import type { ContextWindow, Event } from "../../gen/imessage__context.ts"
 import { ContextWindowTracker } from "../../src/service.vibe"
+import { trackerDriver } from "../tracker-driver.ts"
 
-const tracker = new ContextWindowTracker()
-
-export const driver: Driver = {
-  reset() {
-    tracker.reset()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const res = tracker.dispatch(key, event)
-    return Promise.resolve(res.accepted ? "accepted" : "refused")
-  },
-  observe(key: string): Promise<ContextWindow> {
-    return Promise.resolve(tracker.getState(key))
-  },
-}
-
+export const driver: Driver = trackerDriver<ContextWindow, Event>(new ContextWindowTracker())
 export const options = { keys: ["a", "b"] }

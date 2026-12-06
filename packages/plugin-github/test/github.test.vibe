@@ -1,4 +1,4 @@
-// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone"; spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"; spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone"; spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"
 import { assert, describe, it } from "@effect/vitest"
 import type { ActionResult, HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
@@ -292,7 +292,7 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     ))
   })
 
-  it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
+  it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
     const loopback = try acquireRelease(
       tryPromise((signal) =>
         startGitHubLoopback((req) => {

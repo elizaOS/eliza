@@ -40,11 +40,7 @@ const phaseMap: Readonly<Record<SlackDraftView["phase"], SlackSendPhase>> = {
 
 const instances = new Map<string, DraftInstance>()
 
-function deferred<A>(): Deferred<A> {
-  let resolve!: (value: A) => void
-  const promise = new Promise<A>((res) => { resolve = res })
-  return { promise, resolve }
-}
+const deferred = <A>(): Deferred<A> => Promise.withResolvers<A>()
 
 async function createInstance(): Promise<DraftInstance> {
   const holder: { current?: DraftInstance } = {}
@@ -167,14 +163,13 @@ async function observeState(instance: DraftInstance): Promise<SlackReviewedSend>
 
 export const driver: Driver & { [Symbol.asyncDispose](): Promise<void> } = {
   async reset() {
-    for (const instance of instances.values()) {
-      await drain(instance)
-    }
+    for (const draft of instances.values()) await drain(draft)
     instances.clear()
   },
   async dispatch(key: string, event: Event) {
-    const instance = await getOrCreate(key)
-    instance.lastOutput = []
+    const draft = await getOrCreate(key)
+    draft.lastOutput = []
+    const instance = draft
     if (event.type === "revise") {
       if (instance.gate.kind !== "idle") return "refused"
       try {

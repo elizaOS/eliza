@@ -89,6 +89,20 @@ module node {
       : {}
   }
 
+  async function decodeBoundedJson(
+    res: Response,
+    maxBytes: number,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
+    const buf = await readResponseBytesBounded(res, maxBytes)
+    let parsed: Record<string, unknown>
+    try {
+      parsed = asPlainObject(JSON.parse(new TextDecoder().decode(buf)))
+    } catch {
+      parsed = {}
+    }
+    return { ok: res.ok, status: res.status, json: parsed }
+  }
+
   export async function fetchBoundedJson(
     url: string,
     init: RequestInit,
@@ -97,20 +111,8 @@ module node {
     fetchImpl?: typeof globalThis.fetch,
   ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
     const fn = fetchImpl ?? globalThis.fetch
-    const res = await fn(url, {
-      ...init,
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    const buf = await readResponseBytesBounded(res, maxBytes)
-    const text = new TextDecoder().decode(buf)
-    let parsed: Record<string, unknown>
-    try {
-      parsed = asPlainObject(JSON.parse(text))
-    } catch {
-      parsed = {}
-    }
-    return { ok: res.ok, status: res.status, json: parsed }
+    const res = await fn(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
+    return decodeBoundedJson(res, maxBytes)
   }
 
   export async function fetchBrokerJson(
@@ -121,15 +123,7 @@ module node {
     fetchImpl?: typeof globalThis.fetch,
   ): Promise<{ readonly ok: boolean; readonly status: number; readonly json: Record<string, unknown> }> {
     const res = await fetchXBrokerEgress(url, token, timeoutMs, fetchImpl)
-    const buf = await readResponseBytesBounded(res, maxBytes)
-    const text = new TextDecoder().decode(buf)
-    let parsed: Record<string, unknown>
-    try {
-      parsed = asPlainObject(JSON.parse(text))
-    } catch {
-      parsed = {}
-    }
-    return { ok: res.ok, status: res.status, json: parsed }
+    return decodeBoundedJson(res, maxBytes)
   }
 
   export async function fetchFormJson(

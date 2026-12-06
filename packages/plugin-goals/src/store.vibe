@@ -45,14 +45,11 @@ function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
 }
 
 export function createMemoryGoalCache(): GoalCache {
-  const entries = new Map<string, unknown>()
+  const store = new Map<string, unknown>()
   return {
-    getCache: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
-    setCache: <T>(key: string, value: T) => {
-      entries.set(key, value)
-      return Promise.resolve(true)
-    },
-    deleteCache: (key: string) => Promise.resolve(entries.delete(key)),
+    getCache: async <T>(key: string) => store.get(key) as T | undefined,
+    setCache: async <T>(key: string, value: T) => { store.set(key, value); return true },
+    deleteCache: async (key: string) => store.delete(key),
   }
 }
 

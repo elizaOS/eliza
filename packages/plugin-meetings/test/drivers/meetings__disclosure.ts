@@ -2,21 +2,7 @@
 import type { Driver } from "../../gen/meetings__disclosure.conformance.ts"
 import type { DisclosureAudit, Event } from "../../gen/meetings__disclosure.ts"
 import { DisclosureAuditTracker } from "../../src/disclosure.vibe"
+import { meetingMachineDriver } from "../meeting-driver.ts"
 
-let tracker = new DisclosureAuditTracker()
-
-export const driver: Driver = {
-  reset() {
-    tracker = new DisclosureAuditTracker()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const res = tracker.stepMachine(key, event)
-    return Promise.resolve(res.accepted ? "accepted" : "refused")
-  },
-  observe(key: string): Promise<DisclosureAudit> {
-    return Promise.resolve(tracker.getState(key))
-  },
-}
-
+export const driver: Driver = meetingMachineDriver<DisclosureAudit, Event>(() => new DisclosureAuditTracker())
 export const options = { keys: ["a", "b"] }

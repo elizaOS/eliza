@@ -298,88 +298,77 @@ end run`
 
   export async function lookupHostAddresses(
     hostname: string,
-    customLookup?: (
-      host: string,
-    ) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>,
+    customLookup?: (host: string) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>,
   ): Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>> {
-    if (customLookup) return customLookup(hostname)
-    const records = await dnsLookup(hostname, { all: true, verbatim: true })
-    return records.map((entry) => ({ address: entry.address, family: entry.family }))
+    return customLookup
+      ? customLookup(hostname)
+      : (await dnsLookup(hostname, { all: true, verbatim: true })).map(({ address, family }) => ({ address, family }))
   }
 
-  export function fetchPinnedPublicHttps(
+  export async function fetchPinnedPublicHttps(
     urlHref: string,
     hostname: string,
     pinnedAddress: string,
     pinnedFamily: number,
     maxBytes: number,
   ): Promise<Uint8Array> {
-    return new Promise((resolvePromise, reject) => {
-      const target = new URL(urlHref)
-      let settled = false
-      const finish = (error: Error | null, data?: Uint8Array) => {
-        if (settled) return
-        settled = true
-        if (error) reject(error)
-        else resolvePromise(data ?? new Uint8Array(0))
-      }
-      const req = httpsRequest(
-        {
-          protocol: "https:",
-          hostname: target.hostname,
-          port: target.port ? Number(target.port) : 443,
-          path: `${target.pathname}${target.search}`,
-          method: "GET",
-          servername: hostname,
-          rejectUnauthorized: true,
-          timeout: 15_000,
-          lookup: (_host, options, callback) => {
-            if (typeof options === "object" && options !== null && "all" in options && options.all) {
-              callback(null, [{ address: pinnedAddress, family: pinnedFamily }])
-              return
-            }
-            callback(null, pinnedAddress, pinnedFamily)
-          },
+    const target = new URL(urlHref)
+    const gate = Promise.withResolvers<Uint8Array>()
+    const req = httpsRequest(
+      {
+        method: "GET",
+        protocol: "https:",
+        hostname: target.hostname,
+        port: target.port ? Number(target.port) : 443,
+        path: `${target.pathname}${target.search}`,
+        servername: hostname,
+        rejectUnauthorized: true,
+        timeout: 15_000,
+        lookup: (_host, opts, cb) => {
+          if (typeof opts === "object" && opts !== null && "all" in opts && opts.all) {
+            cb(null, [{ address: pinnedAddress, family: pinnedFamily }])
+          } else {
+            cb(null, pinnedAddress, pinnedFamily)
+          }
         },
-        (res) => {
-          const status = res.statusCode ?? 0
-          if (status >= 300 && status < 400) {
+      },
+      (res) => {
+        const status = res.statusCode ?? 0
+        const declared = Number(res.headers["content-length"])
+        if (status >= 300 && status < 400) {
+          res.destroy()
+          gate.reject(new Error("iMessage outbound media redirects are not allowed"))
+          return
+        }
+        if (status < 200 || status >= 300) {
+          res.destroy()
+          gate.reject(new Error(`media fetch failed with HTTP ${status}`))
+          return
+        }
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          res.destroy()
+          gate.reject(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
+          return
+        }
+        const buffers: Buffer[] = []
+        let received = 0
+        res.on("data", (part: Buffer) => {
+          received += part.byteLength
+          if (received > maxBytes) {
             res.destroy()
-            finish(new Error("iMessage outbound media redirects are not allowed"))
+            gate.reject(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
             return
           }
-          if (status < 200 || status >= 300) {
-            res.destroy()
-            finish(new Error(`media fetch failed with HTTP ${status}`))
-            return
-          }
-          const contentLength = Number(res.headers["content-length"])
-          if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-            res.destroy()
-            finish(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
-            return
-          }
-          const chunks: Buffer[] = []
-          let total = 0
-          res.on("data", (chunk: Buffer) => {
-            total += chunk.byteLength
-            if (total > maxBytes) {
-              res.destroy()
-              finish(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
-              return
-            }
-            chunks.push(chunk)
-          })
-          res.on("end", () => finish(null, Buffer.concat(chunks, total)))
-          res.on("error", (err) => finish(err))
-        },
-      )
-      req.on("timeout", () => {
-        req.destroy(new Error("iMessage outbound media fetch timed out"))
-      })
-      req.on("error", (err) => finish(err))
-      req.end()
-    })
+          buffers.push(part)
+        })
+        res.on("end", () => gate.resolve(Buffer.concat(buffers, received)))
+        res.on("error", (err) => gate.reject(err))
+      },
+    )
+    req.on("timeout", () => { req.destroy(new Error("iMessage outbound media fetch timed out")) })
+    req.on("error", (err) => gate.reject(err))
+    req.end()
+    return gate.promise
   }
 }
 

@@ -39,28 +39,20 @@ module node {
   }
 
   async function readBody(req: IncomingMessage): Promise<string> {
-    const chunks: Uint8Array[] = []
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
-    }
-    return Buffer.concat(chunks).toString("utf8")
+    let text = ""
+    for await (const chunk of req) text += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+    return text
   }
 
   function sendJson(res: ServerResponse, status: number, body: unknown): void {
-    const encoded = JSON.stringify(body)
-    res.writeHead(status, { "content-type": "application/json", "content-length": String(Buffer.byteLength(encoded)) })
-    res.end(encoded)
+    const payload = JSON.stringify(body)
+    res.writeHead(status, { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }).end(payload)
   }
 
   /** @throws {never} */
-  export function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
+  export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0,
-      revokedTokens: [],
-      seenAuthHeaders: [],
-      sentMessages: [],
-      createdEvents: [],
-      uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -169,20 +161,17 @@ module node {
         sendJson(res, 404, { error: "not_found", path })
       })()
     })
-    return new Promise((resolve) => {
-      server.listen(0, "127.0.0.1", () => {
-        const address = server.address()
-        const port = typeof address === "object" && address !== null ? address.port : 0
-        resolve({
-          origin: `http://127.0.0.1:${port}`,
-          state,
-          close: () => new Promise((done) => { server.close(() => done()) }),
-        })
-      })
-    })
+    await new Promise<void>((ready) => { server.listen(0, "127.0.0.1", () => ready()) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      state,
+      close: () => new Promise<void>((done) => { server.close(() => done()) }),
+    }
   }
 }
-import { startLoopbackGoogle } from node
+import { startLoopbackGoogle, type LoopbackGoogleServer } from node
 
 const OWNER_ID: UUID = stringToUuid("gws-owner")
 const OTHER_ID: UUID = stringToUuid("gws-other")
@@ -230,12 +219,19 @@ async function createTestRuntime(origin: string) {
   return runtime
 }
 
+effect function withLoopbackWorkspace<A, E>(
+  run: (ctx: { readonly server: LoopbackGoogleServer; readonly runtime: AgentRuntime; readonly svc: GoogleWorkspaceService }) => A!E,
+) {
+  const server = try tryPromise(() => startLoopbackGoogle())
+  return try ensuring(effect {
+    const runtime = try tryPromise(() => createTestRuntime(server.origin))
+    const svc = getGoogleWorkspaceService(runtime)!
+    return try run({ server, runtime, svc })
+  }, promise(() => server.close()))
+}
+
 describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', () => {
-  it.live('completes OAuth2 connect, callback, refresh, all Workspace APIs, and revocation over loopback HTTP (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner\'s connected accounts")', () => effect {
-    const server = try tryPromise(() => startLoopbackGoogle())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime(server.origin))
-      const svc = getGoogleWorkspaceService(runtime)!
+  it.live('completes OAuth2 connect, callback, refresh, all Workspace APIs, and revocation over loopback HTTP (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner\'s connected accounts")', () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
       const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
         redirectUri: "http://127.0.0.1/callback",
         scopes: ["GmailRead", "GmailWrite", "CalendarRead", "CalendarWrite", "DriveRead", "DriveWrite", "MeetRead", "ContactsRead"],
@@ -311,14 +307,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.revokedTokens.length, 1)
         assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 0)
       })
-    }, promise(() => server.close()))
-  })
+  }))
 
-  it.live('enforces confirmed contact recipient selection and refuses conflicting or missing addresses (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address")', () => effect {
-    const server = try tryPromise(() => startLoopbackGoogle())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime(server.origin))
-      const svc = getGoogleWorkspaceService(runtime)!
+  it.live('enforces confirmed contact recipient selection and refuses conflicting or missing addresses (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address")', () => withLoopbackWorkspace(({ server, svc }) => effect {
       const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
       try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
       try Effect.try(() => {
@@ -343,13 +334,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(conflictErr, "RecipientRefused")
         assert.strictEqual(server.state.sentMessages.length, 0)
       })
-    }, promise(() => server.close()))
-  })
+  }))
 
-  it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => effect {
-    const server = try tryPromise(() => startLoopbackGoogle())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime(server.origin))
+  it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ runtime }) => effect {
       const chatKey = try Effect.try(() => runtime.getSecret(googleChatServiceAccountKey.instance, Schemas.SecretGoogleChatKey)!)
       const validBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/team", eventId: "evt-900", text: "Hello team", sender: "users/1" })
       const validSig = signGoogleChatPayload(validBody, chatKey)
@@ -369,6 +356,5 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
       })
-    }, promise(() => server.close()))
-  })
+  }))
 })

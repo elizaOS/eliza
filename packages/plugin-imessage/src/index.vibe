@@ -1,5 +1,5 @@
 // spec/imessage/index.md, "The Blooio key and webhook secret leave only to Blooio's API and the signature check"; spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"; spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts"; spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"
-import { getConnectorAccountManager, logger, type IAgentRuntime, type Plugin } from "@elizaos/core"
+import { getConnectorAccountManager, logger, serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { instances as imessageSettings } from "../gen/imessage.effect.vibe"
 import { shouldEnableIMessage } from "./accounts.vibe"
 import { imessageActions } from "./actions.vibe"
@@ -9,7 +9,7 @@ import {
   registerIMessageTriageAdapter,
 } from "./adapters.vibe"
 import { imessageProviders } from "./providers.vibe"
-import { IMessageService } from "./service.vibe"
+import { IMessageService, imessageServiceKey } from "./service.vibe"
 
 export {
   DEFAULT_ACCOUNT_ID,
@@ -253,7 +253,7 @@ export const imessagePlugin: Plugin = {
     registerIMessageDmSensitiveRequestAdapter(runtime)
   },
   dispose: async (runtime: IAgentRuntime): Promise<void> => {
-    const svc = runtime.getService<IMessageService>(IMessageService.serviceType)
+    const svc = serviceOf(runtime, imessageServiceKey)
     await svc?.stop()
   },
 }

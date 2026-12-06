@@ -4,78 +4,31 @@ import type { Driver, Options } from "../../gen/github__deviceFlow.conformance.t
 import type { Event, GithubDeviceEffect, GithubDeviceFlow } from "../../gen/github__deviceFlow.ts"
 import { openGitHubDeviceFlow } from "../../src/device-flow.vibe"
 import * as From from "../../src/senders.auth.vibe"
+import { createSlotRegistry } from "../driver-slot.ts"
 
-type Flow = Effect.Success<ReturnType<typeof openGitHubDeviceFlow>>
-
-interface Slot {
-  readonly flow: Flow
-  out: readonly GithubDeviceEffect[]
-}
-
-const slots = new Map<string, Slot>()
-
-async function slotOf(key: string): Promise<Slot> {
-  const existing = slots.get(key)
-  if (existing !== undefined) return existing
-  const flow = await Effect.runPromise(openGitHubDeviceFlow())
-  const created: Slot = { flow, out: [] }
-  slots.set(key, created)
-  return created
-}
-
-async function applyStep(slot: Slot, work: Effect.Effect<{ readonly out: readonly GithubDeviceEffect[] }, unknown>): Promise<"accepted" | "refused"> {
-  const result = await Effect.runPromise(Effect.option(work))
-  if (result._tag === "None") {
-    slot.out = []
-    return "refused"
-  }
-  slot.out = [...result.value.out]
-  return "accepted"
-}
+const flowRegistry = createSlotRegistry<Effect.Success<ReturnType<typeof openGitHubDeviceFlow>>, GithubDeviceEffect>(openGitHubDeviceFlow)
 
 export const driver: Driver<GithubDeviceFlow> = {
-  reset() {
-    slots.clear()
-  },
-  async dispatch(key: string, event: Event, by?: unknown) {
-    const slot = await slotOf(key)
-    switch (event.type) {
-      case "startGitHubDevice":
-        if (by !== "GitHubDeviceHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.flow.start(event.binding, event.nowMs, event.deadline, event.intervalSeconds, From.deviceHost))
-      case "pollGitHubDevice":
-        if (by !== "GitHubDeviceHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.flow.poll(event.binding, event.nowMs, From.deviceHost))
-      case "expireGitHubDevice":
-        if (by !== "GitHubDeviceHost") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.flow.expire(event.nowMs, From.deviceHost))
-      case "observeGitHubDevice":
-        if (by !== "GitHubDeviceAdapter") {
-          slot.out = []
-          return "refused"
-        }
-        return await applyStep(slot, slot.flow.observe(event.binding, event.pollAt, event.observation, From.deviceAdapter))
-    }
-  },
+  reset: flowRegistry.clear,
   async observe(key: string): Promise<GithubDeviceFlow> {
-    const slot = await slotOf(key)
-    return await Effect.runPromise(slot.flow.state())
+    return Effect.runPromise((await flowRegistry.get(key)).handle.state())
   },
   async observeOutput(key: string): Promise<readonly GithubDeviceEffect[]> {
-    const slot = await slotOf(key)
-    return slot.out
+    return (await flowRegistry.get(key)).out
+  },
+  async dispatch(key: string, event: Event, by?: unknown) {
+    const slot = await flowRegistry.get(key)
+    switch (event.type) {
+      case "startGitHubDevice":
+        return flowRegistry.guarded(slot, by === "GitHubDeviceHost", () => slot.handle.start(event.binding, event.nowMs, event.deadline, event.intervalSeconds, From.deviceHost))
+      case "pollGitHubDevice":
+        return flowRegistry.guarded(slot, by === "GitHubDeviceHost", () => slot.handle.poll(event.binding, event.nowMs, From.deviceHost))
+      case "expireGitHubDevice":
+        return flowRegistry.guarded(slot, by === "GitHubDeviceHost", () => slot.handle.expire(event.nowMs, From.deviceHost))
+      case "observeGitHubDevice":
+        return flowRegistry.guarded(slot, by === "GitHubDeviceAdapter", () => slot.handle.observe(event.binding, event.pollAt, event.observation, From.deviceAdapter))
+    }
   },
 }
 
-export const options: Options<GithubDeviceFlow> = {
-  keys: ["flow-a", "flow-b"],
-}
+export const options: Options<GithubDeviceFlow> = { keys: ["flow-a", "flow-b"] }

@@ -190,11 +190,10 @@ function startOfLocalDay(message: Memory, now: number, launchZone: string | unde
 }
 
 function utcTime(value: string): number {
-  if (!utcInstant.test(value)) return -1
-  const time = Date.parse(value)
-  if (!Number.isFinite(time)) return -1
-  const printed = new Date(time).toISOString()
-  return value === printed || value === printed.replace(".000Z", "Z") ? time : -1
+  const parsed = utcInstant.test(value) ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(parsed)) return -1
+  const iso = new Date(parsed).toISOString()
+  return value === iso || value === iso.replace(".000Z", "Z") ? parsed : -1
 }
 
 const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })

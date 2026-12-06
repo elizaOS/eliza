@@ -569,18 +569,7 @@ module node {
         const el = Array.from(document.querySelectorAll("audio")).find((a) => a.srcObject instanceof MediaStream && a.srcObject.getAudioTracks().length > 0);
         if (!el) return;
         audioWired = true;
-        const ctx = new AudioContext({ sampleRate: 16000 });
-        const source = ctx.createMediaStreamSource(el.srcObject);
-        const processor = ctx.createScriptProcessor(4096, 1, 1);
-        processor.onaudioprocess = (e) => {
-          const data = e.inputBuffer.getChannelData(0);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-          if (Math.sqrt(sum / data.length) < RMS_GATE) return;
-          window.__elizaTeamsAudioChunk && window.__elizaTeamsAudioChunk(Array.from(data));
-        };
-        source.connect(processor);
-        processor.connect(ctx.destination);
+        ${buildPcmAudioHook("RMS_GATE", "__elizaTeamsAudioChunk")}
       };
       wireAudio();
       const intervals = [];
@@ -657,6 +646,21 @@ module node {
     })()`
   }
 
+  function buildPcmAudioHook(rmsThreshold: string, globalCallback: string): string {
+    return `const ctx = new AudioContext({ sampleRate: 16000 });
+        const source = ctx.createMediaStreamSource(el.srcObject);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        processor.onaudioprocess = (e) => {
+          const data = e.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          if (Math.sqrt(sum / data.length) < ${rmsThreshold}) return;
+          window.${globalCallback} && window.${globalCallback}(Array.from(data));
+        };
+        source.connect(processor);
+        processor.connect(ctx.destination);`
+  }
+
   export function buildZoomAudioCaptureScript(): string {
     return `(() => {
       if (window.__elizaZoomCaptureStarted) return;
@@ -668,18 +672,7 @@ module node {
           if (!(el.srcObject instanceof MediaStream)) continue;
           if (el.srcObject.getAudioTracks().length === 0) continue;
           wired.add(el);
-          const ctx = new AudioContext({ sampleRate: 16000 });
-          const source = ctx.createMediaStreamSource(el.srcObject);
-          const processor = ctx.createScriptProcessor(4096, 1, 1);
-          processor.onaudioprocess = (e) => {
-            const data = e.inputBuffer.getChannelData(0);
-            let sum = 0;
-            for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-            if (Math.sqrt(sum / data.length) < 0.005) return;
-            window.__elizaZoomAudioChunk && window.__elizaZoomAudioChunk(Array.from(data));
-          };
-          source.connect(processor);
-          processor.connect(ctx.destination);
+          ${buildPcmAudioHook("0.005", "__elizaZoomAudioChunk")}
         }
       };
       wire();

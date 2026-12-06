@@ -29,20 +29,9 @@ import { lookupDiscordService, type DiscordService } from "./service.vibe"
 import { isValidSnowflake } from "./types.vibe"
 import { normalizeDiscordAudioLane } from "./voice.vibe"
 
-function maybeText(value: MaybeText): string | undefined {
-  if (value.tag !== "SomeText") return undefined
-  const trimmed = value.given.trim()
-  return trimmed.length > 0 ? trimmed : undefined
-}
-
-function maybeInt(value: MaybeInt): number | undefined {
-  return value.tag === "SomeInt" && Number.isFinite(value.given) ? value.given : undefined
-}
-
-function maybeTexts(value: MaybeTexts): string[] | undefined {
-  if (value.tag !== "SomeTexts") return undefined
-  return value.given.map((v) => v.trim()).filter((v) => v.length > 0)
-}
+const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
+const maybeInt = (value: MaybeInt): number | undefined => value.tag === "SomeInt" && Number.isFinite(value.given) ? value.given : undefined
+const maybeTexts = (value: MaybeTexts): string[] | undefined => value.tag === "SomeTexts" ? value.given.map((v) => v.trim()).filter(Boolean) : undefined
 
 function nonEmpty(value: string): string | undefined {
   const trimmed = value.trim()

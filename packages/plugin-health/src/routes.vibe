@@ -75,8 +75,25 @@ function parseKinds(raw: string | undefined): readonly ObservationKind[] | undef
   return matched === undefined ? undefined : [matched]
 }
 
+const windowQueryFields = ["fromMs", "untilMs", "day", "timeZone"].map((key) => ({ key, accepts: { kind: "any" as const } }))
+
+export function summarizeHealthKinds(
+  store: RuntimeHealthStore,
+  ownerId: string,
+  window: HealthWindow,
+  kinds: readonly ObservationKind[],
+): Promise<Record<string, IntervalSummary> | undefined> {
+  return runPromise(Effect.orElseSucceed(effect {
+    provide HealthConnector = store {
+      const entries: Record<string, IntervalSummary> = {}
+      for (const kind of kinds) entries[kind] = try summarizeIntervals(ownerId, window, kind)
+      return entries
+    }
+  }, () => undefined))
+}
+
 export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | undefined>): readonly HealthRoute[] {
-  async function withContext(run: (context: HealthRouteContext) => Promise<HealthRouteReply>): Promise<HealthRouteReply> {
+  async function withReadyContext(run: (context: HealthRouteContext) => Promise<HealthRouteReply>): Promise<HealthRouteReply> {
     const context = await resolveContext()
     if (context === undefined || context.ownerId === "") {
       return refused(503, "HEALTH_UNAVAILABLE", "The owner's health store is not ready.")
@@ -84,29 +101,25 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
     return run(context)
   }
 
+  const withWindow = (
+    input: HealthRouteInput,
+    run: (context: HealthRouteContext, window: HealthWindow) => Promise<HealthRouteReply>,
+  ): Promise<HealthRouteReply> => withReadyContext((context) => {
+    const window = windowFromQuery(input.query)
+    return window === undefined
+      ? Promise.resolve(refused(400, "HEALTH_WINDOW_INVALID", "Provide a valid fromMs/untilMs UTC range or day (YYYY-MM-DD) with optional IANA timeZone."))
+      : run(context, window)
+  })
+
   return [
     {
       method: "GET",
       path: "/api/health/summary",
-      query: [
-        { key: "fromMs", accepts: { kind: "any" } },
-        { key: "untilMs", accepts: { kind: "any" } },
-        { key: "day", accepts: { kind: "any" } },
-        { key: "timeZone", accepts: { kind: "any" } },
-        { key: "kind", accepts: { kind: "any" } },
-      ],
-      handler: (input) => withContext(async ({ ownerId, store }) => {
-        const window = windowFromQuery(input.query)
-        if (window === undefined) return refused(400, "HEALTH_WINDOW_INVALID", "Provide a valid fromMs/untilMs UTC range or day (YYYY-MM-DD) with optional IANA timeZone.")
+      query: [...windowQueryFields, { key: "kind", accepts: { kind: "any" } }],
+      handler: (input) => withWindow(input, async ({ ownerId, store }, window) => {
         const kinds = parseKinds(input.query.get("kind"))
         if (kinds === undefined) return refused(400, "HEALTH_KIND_INVALID", "Kind must be sleep, screen, activity, or all.")
-        const summaries = await runPromise(Effect.orElseSucceed(effect {
-          provide HealthConnector = store {
-            const entries: Record<string, IntervalSummary> = {}
-            for (const kind of kinds) entries[kind] = try summarizeIntervals(ownerId, window, kind)
-            return entries
-          }
-        }, () => undefined))
+        const summaries = await summarizeHealthKinds(store, ownerId, window, kinds)
         if (summaries === undefined) return refused(503, "HEALTH_READ_FAILED", "Could not read health observations.")
         const sources = [...new Set(Object.values(summaries).flatMap((summary) => summary.observations.map((item) => item.sourceId)))].sort()
         return { status: 200, body: { ownerId, window, summaries, sources } }
@@ -116,7 +129,7 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
       method: "POST",
       path: "/api/health/ingest",
       maxBodyBytes: 262_144,
-      handler: (input) => withContext(async ({ ownerId, store }) => {
+      handler: (input) => withReadyContext(async ({ ownerId, store }) => {
         const decoded = decodeIngestBody(input.body)
         if (Option.isNone(decoded)) {
           return refused(400, "HEALTH_INGEST_INVALID", "Provide provider (apple_health, health_connect, google_fit, or raw) and payload.")
@@ -133,15 +146,8 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
     {
       method: "GET",
       path: "/api/health/screen-time",
-      query: [
-        { key: "fromMs", accepts: { kind: "any" } },
-        { key: "untilMs", accepts: { kind: "any" } },
-        { key: "day", accepts: { kind: "any" } },
-        { key: "timeZone", accepts: { kind: "any" } },
-      ],
-      handler: (input) => withContext(async ({ ownerId, store }) => {
-        const window = windowFromQuery(input.query)
-        if (window === undefined) return refused(400, "HEALTH_WINDOW_INVALID", "Provide a valid fromMs/untilMs UTC range or day (YYYY-MM-DD) with optional IANA timeZone.")
+      query: windowQueryFields,
+      handler: (input) => withWindow(input, async ({ ownerId, store }, window) => {
         const events = await runPromise(Effect.orElseSucceed(store.screenEvents(ownerId), () => undefined))
         if (events === undefined) return refused(503, "HEALTH_READ_FAILED", "Could not read recorded screen events.")
         const breakdown = screenBreakdown(ownerId, window, events)
