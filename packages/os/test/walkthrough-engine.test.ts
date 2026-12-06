@@ -343,7 +343,7 @@ const fixtures: Record<string, string> = {
       <form id="embed-form">
         <label for="embed-note">Payment memo</label>
         <input id="embed-note" type="text">
-        <button type="button" id="embed-stage-btn" onclick="document.getElementById('embed-status').textContent='Staged:' + document.getElementById('embed-note').value">Continue</button>
+        <button type="button" id="embed-stage-btn" onclick="document.getElementById('embed-status').textContent='Staged:' + document.getElementById('embed-note').value">Stage memo</button>
       </form>
       <p id="embed-status">Idle</p>
       <iframe id="grandchild-frame" name="grandchild-frame" src="${paySub}/embedded-grandchild" style="width:480px;height:200px;border:1px solid #ccc"></iframe>
@@ -404,13 +404,16 @@ const fixtures: Record<string, string> = {
 };
 
 describe("Tiered consequence classifier and upgraded page-command.mjs primitives", () => {
-  it("classifies routine wizard/navigation/staging actions separately from true irreversible commits", () => {
-    expect(COMMIT_CONTROL.test("Pay card")).toBe(false);
-    expect(COMMIT_CONTROL.test("Schedule an appointment")).toBe(false);
-    expect(COMMIT_CONTROL.test("Continue")).toBe(false);
+  it("classifies every submit control and every commit word as a commit that needs a grant", () => {
+    expect(COMMIT_CONTROL.test("Pay card")).toBe(true);
+    expect(COMMIT_CONTROL.test("Schedule an appointment")).toBe(true);
+    expect(COMMIT_CONTROL.test("Continue")).toBe(true);
+    expect(COMMIT_CONTROL.test("Proceed to checkout")).toBe(true);
+    expect(COMMIT_CONTROL.test("Save")).toBe(true);
+    expect(COMMIT_CONTROL.test("Accept")).toBe(true);
+    expect(COMMIT_CONTROL.test("Review & verify")).toBe(true);
     expect(COMMIT_CONTROL.test("Next")).toBe(false);
     expect(COMMIT_CONTROL.test("Add to Cart")).toBe(false);
-    expect(COMMIT_CONTROL.test("Review & verify")).toBe(false);
     expect(COMMIT_CONTROL.test("Submit payment")).toBe(true);
     expect(COMMIT_CONTROL.test("Pay $482.15")).toBe(true);
     expect(COMMIT_CONTROL.test("Pay $ 482.15")).toBe(true);
@@ -424,9 +427,15 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
 
     expect(
       classifyActionConsequence({ tag: "button", type: "button", label: "Pay card" }).consequence,
-    ).toBe("navigate");
+    ).toBe("commit");
     expect(
       classifyActionConsequence({ tag: "button", type: "submit", label: "Continue", submits: true }).consequence,
+    ).toBe("commit");
+    expect(
+      classifyActionConsequence({ tag: "button", type: "submit", label: "Search", submits: true }).consequence,
+    ).toBe("commit");
+    expect(
+      classifyActionConsequence({ tag: "button", type: "button", label: "Next" }).consequence,
     ).toBe("navigate");
     expect(
       classifyActionConsequence({ tag: "button", type: "button", label: "Add to Cart" }).consequence,
@@ -435,8 +444,8 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       classifyActionConsequence({ tag: "button", type: "button", label: "No, thanks" }).consequence,
     ).toBe("observe");
     expect(
-      classifyActionConsequence({ tag: "button", type: "button", label: "Cancel", inDialog: true }).consequence,
-    ).toBe("observe");
+      classifyActionConsequence({ tag: "button", type: "button", label: "Cancel" }).consequence,
+    ).toBe("commit");
     expect(
       classifyActionConsequence({ tag: "button", type: "button", label: "Submit payment" }),
     ).toMatchObject({ consequence: "commit", requiresGrant: true });
@@ -448,7 +457,7 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     ).toMatchObject({ consequence: "commit", requiresGrant: true });
   });
 
-  it("allows routine clicks on $-displaying dashboards without false LOGIN_TEXT blockers, blocks true commits without grant, and supports same-site follow", async () => {
+  it("refuses every non-inert click without a grant on a page that shows money, without false LOGIN_TEXT blockers, and supports same-site follow", async () => {
     const p = await ensureBrowser();
     await p.goto(`${portal}/dashboard`);
 
@@ -463,12 +472,15 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     const byLabel = (label: string) =>
       elements.find((e) => e.label === label)!;
 
-    expect(byLabel("Pay card").consequence).toBe("navigate");
-    expect(byLabel("Continue").consequence).toBe("navigate");
-    expect(byLabel("Add to Cart").consequence).toBe("stage");
-    expect(byLabel("Submit payment").consequence).toBe("commit");
-    expect(byLabel("Pay $482.15").consequence).toBe("commit");
-    expect(byLabel("Cancel service").consequence).toBe("commit");
+    for (const label of [
+      "Pay card",
+      "Continue",
+      "Add to Cart",
+      "Submit payment",
+      "Pay $482.15",
+      "Cancel service",
+    ])
+      expect(byLabel(label).consequence, label).toBe("commit");
 
     const payCard = byLabel("Pay card");
     const payCardRes = await runPageCmd({
@@ -477,8 +489,10 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       nodeId: payCard.id,
       taskPolicy: makePolicy(portal, String(payCard.targetSelector), "click"),
     });
-    expect(payCardRes.dispatched).toBe(true);
-    expect(await p.locator("#view-state").textContent()).toBe("Payment step 1");
+    expect((payCardRes.error as Record<string, unknown>)?.kind).toBe(
+      "POLICY_BLOCKED",
+    );
+    expect(await p.locator("#view-state").textContent()).toBe("Overview");
 
     const afterPayCard = await runPageCmd(
       {
@@ -489,7 +503,13 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     );
     expect(afterPayCard.effectViolation).toBeUndefined();
 
-    for (const label of ["Submit payment", "Pay $482.15", "Cancel service"]) {
+    for (const label of [
+      "Continue",
+      "Add to Cart",
+      "Submit payment",
+      "Pay $482.15",
+      "Cancel service",
+    ]) {
       const fresh = await runPageCmd({ subaction: "snapshot" }, `snap-${label}`);
       const el = (fresh.elements as Record<string, unknown>[]).find(
         (e) => e.label === label,
@@ -574,7 +594,13 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
       subaction: "click",
       snapshotId: "snap-follow",
       nodeId: continueBtn.id,
-      taskPolicy: makePolicy(portal, String(continueBtn.targetSelector), "click"),
+      taskPolicy: makePolicy(portal, String(continueBtn.targetSelector), "click", {
+        commitGrant: {
+          grantId: "g-dash-continue",
+          selector: String(continueBtn.targetSelector),
+          expiresAt: Date.now() + 30_000,
+        },
+      }),
     });
     expect(contRes.dispatched).toBe(true);
     await navWait;
@@ -874,7 +900,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(dismissBlockerCommand(captchaSnap)).toBeNull();
   });
 
-  it("drives a real Playwright multi-step payment walkthrough: auto-dismisses AutoPay upsell, stages Pay card, pauses for NeedsCommitApproval, rejects hallucinated quote, then verifies real quote + zero-PII JSONL telemetry", async () => {
+  it("drives a real Playwright multi-step payment walkthrough: on a page that shows money it pauses for NeedsCommitApproval before declining the AutoPay upsell, opening Pay card and submitting, rejects hallucinated quote, then verifies real quote + zero-PII JSONL telemetry", async () => {
     const p = await ensureBrowser();
     await p.goto(`${portal}/walkthrough-flow`);
 
@@ -889,6 +915,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
         };
         const findRef = (label: string) =>
           obs.controls.find((c) => c.label === label)?.ref;
+        if (findRef("Continue without enrolling")) {
+          return {
+            action: { kind: "click" as const, ref: findRef("Continue without enrolling")!, reason: "Decline AutoPay" },
+            latencyMs: 8,
+          };
+        }
         if (findRef("Pay card")) {
           return {
             action: { kind: "click" as const, ref: findRef("Pay card")!, reason: "Open payment review" },
@@ -904,7 +936,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           };
         }
         if (obs.textExcerpt.includes("CONF-98231")) {
-          if (planCalls === 3) {
+          if (planCalls === 4) {
             return {
               action: {
                 kind: "complete" as const,
@@ -945,7 +977,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
               kind: "approved",
               approved: true,
               commitGrant: {
-                grantId: "grant-confirm-pay-1",
+                grantId: `grant-flow-${handoffsSeen.length}`,
                 selector: asText(handoff.details?.targetSelector, "#confirm-pay"),
                 expiresAt: Date.now() + 30_000,
               },
@@ -960,12 +992,16 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(result.status).toBe("completed");
     expect(result.quotesVerified).toBe(true);
     expect(result.quotes).toEqual(["CONF-98231"]);
-    expect(handoffsSeen).toEqual(["NeedsCommitApproval"]);
+    expect(handoffsSeen).toEqual([
+      "NeedsCommitApproval",
+      "NeedsCommitApproval",
+      "NeedsCommitApproval",
+    ]);
 
     const jsonl = engine.getTelemetryJsonl();
     const lines = jsonl.split("\n").map((line) => parseJsonRecord(line));
     expect(lines.length).toBeGreaterThanOrEqual(4);
-    expect(lines.some((e) => e.gateVerdict === "auto_dismissed")).toBe(true);
+    expect(lines.some((e) => e.gateVerdict === "auto_dismissed")).toBe(false);
     expect(lines.some((e) => e.handoffKind === "NeedsCommitApproval")).toBe(true);
     expect(lines.every((e) => !asText(e.urlOriginPath).includes("?"))).toBe(true);
   });
@@ -1255,6 +1291,19 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(await p.locator("#spa-out").textContent()).toBe("Paid via SPA");
 
     const postCont = (afterSpaCommit.elements as Record<string, unknown>[]).find((e) => e.label === "Proceed to Payment")!;
+    expect(postCont.consequence).toBe("commit");
+    expect(
+      (
+        (
+          await runPageCmd({
+            subaction: "click",
+            snapshotId: "pw-s3",
+            nodeId: postCont.id,
+            taskPolicy: makePolicy(portal, String(postCont.targetSelector), "click"),
+          })
+        ).error as Record<string, unknown>
+      )?.kind,
+    ).toBe("POLICY_BLOCKED");
     const postWait = p.waitForURL(`${portal}/post-step2`);
     expect(
       (
@@ -1262,7 +1311,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           subaction: "click",
           snapshotId: "pw-s3",
           nodeId: postCont.id,
-          taskPolicy: makePolicy(portal, String(postCont.targetSelector), "click"),
+          taskPolicy: makePolicy(portal, String(postCont.targetSelector), "click", {
+            commitGrant: {
+              grantId: "g-post-1",
+              selector: String(postCont.targetSelector),
+              expiresAt: Date.now() + 30_000,
+            },
+          }),
         })
       ).dispatched,
     ).toBe(true);
@@ -1670,7 +1725,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           subaction: "click",
           snapshotId: "sd-1",
           nodeId: shCont.id,
-          taskPolicy: makePolicy(portal, String(shCont.targetSelector), "click"),
+          taskPolicy: makePolicy(portal, String(shCont.targetSelector), "click", {
+            commitGrant: {
+              grantId: "g-sh-cont",
+              selector: String(shCont.targetSelector),
+              expiresAt: Date.now() + 30_000,
+            },
+          }),
         })
       ).dispatched,
     ).toBe(true);
@@ -1865,7 +1926,6 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       classifyActionConsequence({
         tag: "button",
         type: "button",
-        inDialog: true,
         label: "Cancel",
         visibleText: "Confirm Payment",
       }),
@@ -1878,7 +1938,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     ).toMatchObject({ consequence: "commit", requiresGrant: true });
     expect(
       classifyActionConsequence({ tag: "button", type: "button", label: "Pay Bill" }),
-    ).toMatchObject({ consequence: "navigate", requiresGrant: false });
+    ).toMatchObject({ consequence: "commit", requiresGrant: true });
 
     await ensureBrowser();
     const secOrigin = "https://sec-audit.example";
@@ -2924,10 +2984,26 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect((duringSnap.blockers as unknown[]).length).toBe(0);
 
     let stepCalls = 0;
+    const hudHandoffs: string[] = [];
     const engine = createWalkthroughEngine({
       goal: { instruction: "Fill username and complete review", maxSteps: 6 },
       transport,
       options: { redactSecrets: ["TopSecret-99!"] },
+      ports: {
+        onHandoff: (handoff) =>
+          Promise.resolve().then(() => {
+            hudHandoffs.push(handoff.kind);
+            return {
+              kind: "approved",
+              approved: true,
+              commitGrant: {
+                grantId: `grant-hud-${hudHandoffs.length}`,
+                selector: asText(handoff.details?.targetSelector, "#next-btn"),
+                expiresAt: Date.now() + 30_000,
+              },
+            };
+          }),
+      },
       planner: {
         plan: (input) => Promise.resolve().then(() => {
           stepCalls++;
@@ -2969,6 +3045,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     const runRes = await engine.run();
     expect(runRes.status).toBe("completed");
+    expect(hudHandoffs).toEqual(["NeedsCommitApproval"]);
     expect(runRes.summary).not.toContain("Billworld-2026!");
     expect(runRes.summary).not.toContain("TopSecret-99!");
     const jsonl = engine.getTelemetryJsonl();
@@ -3662,11 +3739,23 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const ssoBtn = (loginSnap.elements as Record<string, unknown>[]).find(
       (e) => e.targetSelector === "#sso-btn",
     )!;
+    const ungranted = await ssoTransport.execute({
+      subaction: "click",
+      snapshotId: loginSnap.snapshotId,
+      nodeId: ssoBtn.id,
+      expectedSelector: ssoBtn.targetSelector,
+    });
+    expect((ungranted.error as { kind?: string } | undefined)?.kind).toBe("POLICY_BLOCKED");
     const clickRes = await ssoTransport.execute({
       subaction: "click",
       snapshotId: loginSnap.snapshotId,
       nodeId: ssoBtn.id,
       expectedSelector: ssoBtn.targetSelector,
+      commitGrant: {
+        grantId: "g-sso",
+        selector: String(ssoBtn.targetSelector),
+        expiresAt: Date.now() + 30_000,
+      },
     });
     expect(clickRes.dispatched).toBe(true);
     const afterSsoSnap = await ssoTransport.snapshot();
@@ -3684,6 +3773,11 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       snapshotId: subSnap.snapshotId,
       nodeId: subBtn.id,
       expectedSelector: subBtn.targetSelector,
+      commitGrant: {
+        grantId: "g-sso-sub",
+        selector: String(subBtn.targetSelector),
+        expiresAt: Date.now() + 30_000,
+      },
     });
     const afterSubSnap = await ssoTransport.snapshot();
     expect(String(afterSubSnap.url)).toBe(`${subAuthOrigin}/authorize`);

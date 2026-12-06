@@ -16,9 +16,6 @@ export interface ConsequenceTargetDescriptor {
   readonly visibleText?: string | null;
   readonly submits?: boolean;
   readonly sensitive?: string | null;
-  readonly inDialog?: boolean;
-  readonly inFormWithPayment?: boolean;
-  readonly inFormWithPassword?: boolean;
   readonly inert?: boolean;
   readonly hasHref?: boolean;
   readonly discloses?: boolean;

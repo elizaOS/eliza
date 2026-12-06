@@ -2,13 +2,12 @@
 
 /**
  * Words on a control that commits a payment, sign-in, submission or other
- * irreversible external step. A task policy without a commit grant can never
- * click such a control; routine navigation and staging steps (such as
- * "Pay card", "Continue", "Next", "Review", "Add to Cart") are excluded so
- * multi-step workflows are not falsely blocked. This module imports nothing.
+ * irreversible step. A task policy can never click such a control; the person
+ * presses it. Products that plan clicks should use this same vocabulary; this
+ * module imports nothing, so they can import it without the native wire.
  */
 export const COMMIT_CONTROL =
-  /\b(?:submit(?:\s+(?:payment|order|form|application|request|claim|message|transfer|bill|now))?|confirm(?:\s+(?:payment|order|appointment|booking|cancellation|transfer|purchase|and\s+pay|&\s*pay|and\s+submit|&\s*submit))?|pay\s+(?:now|today|in\s+full|total|balance|amount|\p{Sc}\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|(?:usd|eur|gbp|cad|aud)\s*\d+(?:[.,]\d+)?)|(?:complete|finalize|authori[sz]e|process|execute)\s+(?:payment|order|purchase|transfer|transaction|checkout|booking|appointment)|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|buy\s+now|purchase\s+now|book\s+(?:now|appointment|visit|booking)|reserve\s+now|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|create\s+(?:an?\s+)?account|register|send(?:\s+(?:message|reply|email|payment|money|transfer|now))?|post\s+(?:comment|reply|message|now)|publish|delete|remove\s+account|close\s+account|cancel\s+(?:service|subscription|membership|plan|order|appointment|booking|payment|account|policy)|authori[sz]e|agree\s+and\b|accept\s+(?:all|and\b|terms|offer|trial)|transfer(?:\s+funds)?|wire(?:\s+funds)?|donate|subscribe|enroll(?:\s+in\b)?|start\s+(?:free\s+)?trial|verify\s+(?:code|identity|account|payment|now))\b|^(?:buy|purchase|verify|check\s*out)$/iu;
+  /\b(?:pay|pays|paying|payments?|submit|confirm|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|verify|send|delete|remove|cancel|close\s+account|authori[sz]e|agree|accept|save|continue|proceed|buy|purchase|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|check\s*out|schedule|transfer|donate|subscribe|(?:complete|finali[sz]e|process|execute)\s+(?:order|transaction|booking|appointment)|book\s+(?:now|appointment|visit|booking)|reserve\s+now|create\s+(?:an?\s+)?account|register|post\s+(?:comment|reply|message|now)|publish|wire|enroll|start\s+(?:free\s+)?trial)\b/i;
 
 /** Ordered action consequence tiers from least to most consequential. */
 export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
@@ -789,33 +788,28 @@ export function pageCommand(
       return false;
     }
   };
-  // Only raw payment-credential fields (card/bank numbers) lock non-inert
-  // clicks on a document. Displaying currency amounts alone (balances, prices,
-  // copays) does not block routine navigation or staging controls.
-  const hasPaymentCredentialField = () =>
+  const showsMoney = () =>
     scan.parts
       .flatMap(({ root }) => [
         ...root.querySelectorAll("input,textarea,select,[contenteditable]"),
       ])
       .some((field) =>
         ["payment-card", "bank-account"].includes(sensitivity(field)),
-      );
-  let cachedHasPaymentCredentialField = null;
-  const pageHasPaymentCredentialField = () => {
-    if (cachedHasPaymentCredentialField === null)
-      cachedHasPaymentCredentialField = hasPaymentCredentialField();
-    return cachedHasPaymentCredentialField;
+      ) ||
+    /(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)\s?\d|\d\s?(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)/u.test(
+      readVisibleText(document.body ?? document.documentElement),
+    );
+  let cachedShowsMoney = null;
+  const pageShowsMoney = () => {
+    if (cachedShowsMoney === null) cachedShowsMoney = showsMoney();
+    return cachedShowsMoney;
   };
   const COMMIT_WORDS_INLINE =
-    /\b(?:submit(?:\s+(?:payment|order|form|application|request|claim|message|transfer|bill|now))?|confirm(?:\s+(?:payment|order|appointment|booking|cancellation|transfer|purchase|and\s+pay|&\s*pay|and\s+submit|&\s*submit))?|pay\s+(?:now|today|in\s+full|total|balance|amount|\p{Sc}\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|(?:usd|eur|gbp|cad|aud)\s*\d+(?:[.,]\d+)?)|(?:complete|finalize|authori[sz]e|process|execute)\s+(?:payment|order|purchase|transfer|transaction|checkout|booking|appointment)|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|buy\s+now|purchase\s+now|book\s+(?:now|appointment|visit|booking)|reserve\s+now|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|create\s+(?:an?\s+)?account|register|send(?:\s+(?:message|reply|email|payment|money|transfer|now))?|post\s+(?:comment|reply|message|now)|publish|delete|remove\s+account|close\s+account|cancel\s+(?:service|subscription|membership|plan|order|appointment|booking|payment|account|policy)|authori[sz]e|agree\s+and\b|accept\s+(?:all|and\b|terms|offer|trial)|transfer(?:\s+funds)?|wire(?:\s+funds)?|donate|subscribe|enroll(?:\s+in\b)?|start\s+(?:free\s+)?trial|verify\s+(?:code|identity|account|payment|now))\b|^(?:buy|purchase|verify|check\s*out)$/iu;
+    /\b(?:pay|pays|paying|payments?|submit|confirm|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|verify|send|delete|remove|cancel|close\s+account|authori[sz]e|agree|accept|save|continue|proceed|buy|purchase|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|check\s*out|schedule|transfer|donate|subscribe|(?:complete|finali[sz]e|process|execute)\s+(?:order|transaction|booking|appointment)|book\s+(?:now|appointment|visit|booking)|reserve\s+now|create\s+(?:an?\s+)?account|register|post\s+(?:comment|reply|message|now)|publish|wire|enroll|start\s+(?:free\s+)?trial)\b/i;
   const SAFE_DISMISS_INLINE =
     /^(?:close|dismiss|no,?\s*thanks|not\s+now|maybe\s+later|skip|decline|reject(?:\s+all)?|keep\s+one[- ]?time(?:\s+purchase)?|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$|\b(?:strictly\s+)?(?:necessary|essential|required)\s+(?:cookies\s+)?only\b|\b(?:continue|proceed)\s+without\s+(?:accepting|agreeing|enrolling|upgrading|subscribing|autopay|membership|trial|protection)\b/i;
   const DISMISS_AGREES_INLINE =
     /\b(?:accept|agree|allow|consent|ok(?:ay)?|got it|subscribe|sign|log|buy|pay|confirm|enroll|upgrade)\b/i;
-  const DECLINE_ESCAPE_INLINE =
-    /\b(?:continue|proceed)\s+without\s+(?:accepting|agreeing|enrolling|upgrading|subscribing|autopay|membership|trial|protection)\b/i;
-  const SAFE_FORM_STEP_INLINE =
-    /^(?:search|find|go|filter|sort|apply|next|continue|back|previous|review(?:\s+[\w& -]+)?|preview|calculate|estimate|add\s+to\s+(?:cart|bag)|update(?:\s+(?:cart|quantity))?|proceed\s+to\s+(?:checkout|payment|review)|continue\s+to\s+[\w -]+|save\s+draft)$/i;
   const STAGE_WORDS_INLINE =
     /\b(?:add\s+to\s+(?:cart|bag)|one[- ]?time\s+purchase|standard\s+shipping|free\s+shipping|apply|filter|sort|search|select|update\s+(?:cart|quantity)|save\s+draft|statement\s+balance|minimum\s+(?:payment|due)|current\s+balance|other\s+amount)\b/i;
   const TWO_LABEL_PUBLIC_SUFFIXES = new Set([
@@ -1040,64 +1034,27 @@ export function pageCommand(
     )
       .replace(/\s+/g, " ")
       .trim();
-    const visibleText = (node.textContent || "").replace(/\s+/g, " ").trim();
-    const inDialog =
-      closestDeep(
-        node,
-        "dialog,[role=dialog],[role=alertdialog],[aria-modal=true]",
-      ) !== null;
     const hasCommitWord = COMMIT_WORDS_INLINE.test(labelText);
     const isSafeDismiss =
       !hasCommitWord &&
       SAFE_DISMISS_INLINE.test(primaryLabel) &&
-      (DECLINE_ESCAPE_INLINE.test(primaryLabel)
-        ? !visibleText ||
-          DECLINE_ESCAPE_INLINE.test(visibleText) ||
-          !DISMISS_AGREES_INLINE.test(visibleText)
-        : !DISMISS_AGREES_INLINE.test(labelText));
-    const isDialogCancel =
-      inDialog &&
-      /^cancel$/i.test(primaryLabel) &&
-      !hasCommitWord &&
       !DISMISS_AGREES_INLINE.test(labelText);
-    const form = closestFormDeep(node);
-    const formControls = form ? [...form.elements] : [];
-    const formHasSensitive = formControls.some((control) =>
-      ["password", "payment-card", "bank-account"].includes(
-        sensitivity(control),
-      ),
-    );
     const shadowHost = node.getRootNode?.()?.host ?? null;
-    const hostSubmits =
-      !!shadowHost &&
-      (shadowHost.getAttribute?.("type") || "").toLowerCase() === "submit";
-    const isSubmits =
-      (node.matches(
+    const submitCommit =
+      node.matches(
         "button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]",
       ) ||
-        hostSubmits) &&
-      (form !== null || tag === "input");
+      (!!shadowHost &&
+        (shadowHost.getAttribute?.("type") || "").toLowerCase() === "submit");
     const hostCommit = !!commitPattern?.test(labelText);
-    const wordCommit = !isSafeDismiss && !isDialogCancel && hasCommitWord;
-    const submitCommit =
-      isSubmits &&
-      (formHasSensitive ||
-        wordCommit ||
-        hostCommit ||
-        !SAFE_FORM_STEP_INLINE.test(primaryLabel));
-    const paymentPageLock = pageHasPaymentCredentialField() && !inert(node);
-    if (wordCommit) reasons.push("commit-label");
+    const moneyPageLock = !inert(node) && pageShowsMoney();
+    if (hasCommitWord) reasons.push("commit-label");
     if (hostCommit) reasons.push("host-commit-pattern");
     if (submitCommit) reasons.push("form-submit");
-    if (paymentPageLock) reasons.push("payment-credential-page");
+    if (moneyPageLock) reasons.push("money-page");
     if (reasons.length > 0)
       return { consequence: "commit", reasons, requiresGrant: true };
-    if (
-      tag === "summary" ||
-      discloses(node) ||
-      isSafeDismiss ||
-      isDialogCancel
-    )
+    if (tag === "summary" || discloses(node) || isSafeDismiss)
       return {
         consequence: "observe",
         reasons: ["disclosure-or-dismiss"],
@@ -2291,11 +2248,7 @@ export function pageCommand(
                 ? !visibleText ||
                   REJECT.test(visibleText) ||
                   !AGREES.test(visibleText)
-                : DECLINE_ESCAPE_INLINE.test(candidate)
-                  ? !visibleText ||
-                    DECLINE_ESCAPE_INLINE.test(visibleText) ||
-                    !AGREES.test(visibleText)
-                  : !AGREES.test(fullText))
+                : !AGREES.test(fullText))
             )
               return id;
           }
@@ -3443,11 +3396,6 @@ export function pageCommand(
       } catch {
         return denied();
       }
-    // Tiered action consequence classification: observe | navigate | stage | commit.
-    // True irreversible commitments and raw payment-credential pages always
-    // require a single-use commitGrant; routine wizard navigation and reversible
-    // staging steps on pages merely displaying currency amounts are permitted up
-    // to policy.maxConsequence (default "stage").
     const tierRank = { observe: 0, navigate: 1, stage: 2, commit: 3 };
     const maxTier = ["observe", "navigate", "stage"].includes(
       policy.maxConsequence,
@@ -5151,10 +5099,6 @@ const SAFE_DISMISS_PATTERN =
   /^(?:close|dismiss|no,?\s*thanks|not\s+now|maybe\s+later|skip|decline|reject(?:\s+all)?|keep\s+one[- ]?time(?:\s+purchase)?|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$|\b(?:strictly\s+)?(?:necessary|essential|required)\s+(?:cookies\s+)?only\b|\b(?:continue|proceed)\s+without\s+(?:accepting|agreeing|enrolling|upgrading|subscribing|autopay|membership|trial|protection)\b/i;
 const DISMISS_AGREES_PATTERN =
   /\b(?:accept|agree|allow|consent|ok(?:ay)?|got it|subscribe|sign|log|buy|pay|confirm|enroll|upgrade)\b/i;
-const DECLINE_ESCAPE_PATTERN =
-  /\b(?:continue|proceed)\s+without\s+(?:accepting|agreeing|enrolling|upgrading|subscribing|autopay|membership|trial|protection)\b/i;
-const SAFE_FORM_STEP_PATTERN =
-  /^(?:search|find|go|filter|sort|apply|next|continue|back|previous|review(?:\s+[\w& -]+)?|preview|calculate|estimate|add\s+to\s+(?:cart|bag)|update(?:\s+(?:cart|quantity))?|proceed\s+to\s+(?:checkout|payment|review)|continue\s+to\s+[\w -]+|save\s+draft)$/i;
 const STAGE_CONTROL_PATTERN =
   /\b(?:add\s+to\s+(?:cart|bag)|one[- ]?time\s+purchase|standard\s+shipping|free\s+shipping|apply|filter|sort|search|select|update\s+(?:cart|quantity)|save\s+draft|statement\s+balance|minimum\s+(?:payment|due)|current\s+balance|other\s+amount)\b/i;
 
@@ -5211,20 +5155,10 @@ export function classifyActionConsequence(target = {}, context = {}) {
     .replace(/\s+/g, " ")
     .trim();
   const combinedLabel = [label, visibleText].filter(Boolean).join(" ");
-  const inDialog = target?.inDialog === true;
   const hasCommitWord = COMMIT_CONTROL.test(combinedLabel);
   const isSafeDismiss =
     !hasCommitWord &&
     SAFE_DISMISS_PATTERN.test(label) &&
-    (DECLINE_ESCAPE_PATTERN.test(label)
-      ? !visibleText ||
-        DECLINE_ESCAPE_PATTERN.test(visibleText) ||
-        !DISMISS_AGREES_PATTERN.test(visibleText)
-      : !DISMISS_AGREES_PATTERN.test(combinedLabel));
-  const isDialogCancel =
-    inDialog &&
-    /^cancel$/i.test(label) &&
-    !hasCommitWord &&
     !DISMISS_AGREES_PATTERN.test(combinedLabel);
   let hostRegex = null;
   if (context?.commitPattern instanceof RegExp) hostRegex = context.commitPattern;
@@ -5235,17 +5169,9 @@ export function classifyActionConsequence(target = {}, context = {}) {
       hostRegex = null;
     }
   const hostCommit = !!hostRegex?.test(combinedLabel);
-  const wordCommit = !isSafeDismiss && !isDialogCancel && hasCommitWord;
-  const isSubmits =
-    target?.submits === true ||
-    (tag === "input" && ["submit", "image"].includes(type));
   const submitCommit =
-    isSubmits &&
-    (target?.inFormWithPayment === true ||
-      target?.inFormWithPassword === true ||
-      wordCommit ||
-      hostCommit ||
-      !SAFE_FORM_STEP_PATTERN.test(label));
+    target?.submits === true ||
+    (["input", "button"].includes(tag) && ["submit", "image"].includes(type));
   const isInert =
     target?.inert === true ||
     (target?.inert !== false &&
@@ -5255,18 +5181,13 @@ export function classifyActionConsequence(target = {}, context = {}) {
         (tag === "a" && target?.hasHref === true)));
   const paymentPageLock =
     context?.hasPaymentCredentialField === true && !isInert;
-  if (wordCommit) reasons.push("commit-label");
+  if (hasCommitWord) reasons.push("commit-label");
   if (hostCommit) reasons.push("host-commit-pattern");
   if (submitCommit) reasons.push("form-submit");
   if (paymentPageLock) reasons.push("payment-credential-page");
   if (reasons.length > 0)
     return { consequence: "commit", reasons, requiresGrant: true };
-  if (
-    tag === "summary" ||
-    target?.discloses === true ||
-    isSafeDismiss ||
-    isDialogCancel
-  )
+  if (tag === "summary" || target?.discloses === true || isSafeDismiss)
     return {
       consequence: "observe",
       reasons: ["disclosure-or-dismiss"],
@@ -5350,14 +5271,7 @@ export function dismissBlockerCommand(snapshot, options = {}) {
     const label = String(element.label ?? "").trim();
     if (
       blocker.kind !== "cookie-consent" &&
-      DISMISS_AGREES_PATTERN.test(label) &&
-      !DECLINE_ESCAPE_PATTERN.test(label)
-    )
-      continue;
-    if (
-      element.consequence === "commit" &&
-      blocker.kind !== "cookie-consent" &&
-      !DECLINE_ESCAPE_PATTERN.test(label)
+      (DISMISS_AGREES_PATTERN.test(label) || element.consequence === "commit")
     )
       continue;
     const nodeId =
