@@ -10,7 +10,7 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
-    ".cache/toolchain.json"
+    ".cache/toolchain-runtime.json"
   ],
   "tasks": {
     "gen": {
@@ -252,6 +252,7 @@
         "^build"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "*",
         "!.git",
         "!*.md",
@@ -281,6 +282,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -317,6 +319,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
@@ -352,6 +355,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -388,6 +392,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         ".gitignore",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -432,6 +437,7 @@
     },
     "//#selftest:examples": {
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
@@ -970,6 +976,7 @@
         "build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/.cache/toolchain.json",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vibestack/fixtures/**",
         "$TURBO_ROOT$/vibestack/proof/lib.dfy",
