@@ -5575,6 +5575,110 @@ it.live('Two scrub items drained together keep both people\'s pseudonyms, and a 
   }))
 }), 60_000)
 
+it.live('A scrub is marked done only when Tier 0 or one consistent model verdict covers every occurrence of every candidate (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments")', () => effect {
+  type Verdict = { span: string; kind: "pii" | "safe"; replacement?: string; entityClusterId?: string }
+  type Outcome = "tier0" | "model" | "refused"
+  type Case = { content: string; candidates: string[]; outcome: Outcome; verdicts?: Verdict[]; modelId?: string; assigned?: boolean }
+  const ruleset = "scrub-coverage-ruleset"
+  const services: Plugin = { name: "scrub-coverage-host", description: "Hosts the PII scrub service", services: [PiiScrubService] }
+  const assignments = [{ entityClusterId: "entity:priya", surrogate: "Rowan Patel", kind: "person" }]
+  const pii = (span: string, replacement: string, entityClusterId?: string): Verdict => ({ span, kind: "pii", replacement, entityClusterId })
+  const label = (content: string) => content.length > 200 ? `${content.length} characters` : content
+  const scrubAll = (cases: readonly Case[], withModel: boolean) => effect {
+    const runtime = try kernel({ plugins: [services] })
+    const escalated: Record<string, string[]> = {}
+    const tier0Only: Record<string, boolean | undefined> = {}
+    try Effect.orDie(Effect.try(() => {
+      if (withModel) {
+        runtime.registerModel(ModelType.PII_SCRUB, async (_runtime, params) => {
+          const scrub = params as { text: string; candidateSpans: string[]; rulesetVersion: string }
+          const scripted = cases.find((item) => item.content === scrub.text)
+          escalated[scrub.text] = [...scrub.candidateSpans]
+          return {
+            modelId: scripted?.modelId ?? "scrub-coverage-model",
+            rulesetVersion: scrub.rulesetVersion,
+            verdicts: scripted?.verdicts ?? scrub.candidateSpans.map((span) => pii(span, "[person]")),
+          }
+        }, "scrub-coverage", 10)
+      }
+      runtime.registerEvent(EventType.PII_SCRUB_COMPLETED, async (payload) => {
+        const completed = payload as { content: string; tier0Only?: boolean }
+        tier0Only[completed.content] = completed.tier0Only
+      })
+    }))
+    for (const item of cases) {
+      try host(() => runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, {
+        runtime,
+        content: item.content,
+        rulesetVersion: ruleset,
+        candidateSpans: item.candidates,
+        pseudonymAssignments: item.assigned ? assignments : undefined,
+        priority: "high",
+        source: "scrub-coverage",
+      }))
+    }
+    try host(() => runtime.stop())
+    const outcomes: Record<string, Outcome> = {}
+    for (const item of cases) {
+      const marked = try host(() => isScrubDone(runtime, item.content, ruleset))
+      outcomes[label(item.content)] = !marked ? "refused" : tier0Only[item.content] ? "tier0" : "model"
+    }
+    return { outcomes, escalated }
+  }
+  const expected = (cases: readonly Case[]) => Object.fromEntries(cases.map((item) => [label(item.content), item.outcome]))
+
+  const mixed = "Email priya@acme.com and ask priya to confirm the transfer."
+  const withoutModel: Case[] = [
+    { content: "Email priya@acme.com tomorrow.", candidates: ["priya"], outcome: "tier0" },
+    { content: mixed, candidates: ["priya"], outcome: "refused" },
+  ]
+  const blocks = Array.from({ length: 120 }, (_, i) => `Contact user${i}@acme.org; note-${i} for user${i} and alias${i} in ward ${i}.`)
+  const large = blocks.join(" ")
+  const dense = `${"a".repeat(20_000)} tail-marker`
+  const unicode = (label: string) => `Élodie met Éli, Иван, محمد, דוד, 王伟, and 人 in Ward 1 (id A), ${label}.`
+  const room = (n: number) => `Priya Raman met Masayoshi Son in Room ${n}.`
+  const withModel: Case[] = [
+    { content: mixed, candidates: ["priya", "priya"], outcome: "model" },
+    { content: large, candidates: Array.from({ length: 120 }, (_, i) => [`user${i}`, `alias${i}`]).flat(), outcome: "model" },
+    { content: dense, candidates: ["aa", "aaaa"], verdicts: [pii("aa", "[redacted]"), pii("aaa", "[redacted]")], outcome: "model" },
+    { content: "Patient Priya Raman visited Dr. Lee at Clinic 9.", candidates: ["Priya Raman", "Dr. Lee"], verdicts: [{ span: "Patient Priya Raman visited Dr. Lee at Clinic 9.", kind: "safe" }], outcome: "refused" },
+    { content: "Ask Raman at Clinic 9; also Raman signed the intake.", candidates: ["Raman"], verdicts: [pii("Ask Raman", "Ask [person]")], outcome: "refused" },
+    { content: "Ask Dr. Raman at Clinic 9; Dr. Raman signed the intake.", candidates: ["Raman"], verdicts: [pii("Dr. Raman", "[person]")], outcome: "model" },
+    { content: "Dr. Washington met patients near Washington Square.", candidates: ["Washington", "Washington Square"], verdicts: [pii("Washington", "[person]"), { span: "Washington Square", kind: "safe" }], outcome: "model" },
+    { content: room(1), candidates: ["Priya Raman", "Son"], outcome: "model" },
+    { content: room(2), candidates: ["Son"], verdicts: [pii("Son", "[Son]")], outcome: "refused" },
+    { content: room(3), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "[person]"), { span: "Priya Raman", kind: "safe" }], outcome: "refused" },
+    { content: room(4), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "[person-a]"), pii("Priya Raman ", "[person-b]")], outcome: "refused" },
+    { content: room(5), candidates: ["Priya Raman"], verdicts: [{ span: "Priya Raman", kind: "safe", entityClusterId: "entity:priya" }], outcome: "refused" },
+    { content: room(6), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "Fabricated Surrogate", "entity:priya")], assigned: true, outcome: "refused" },
+    { content: room(7), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "Rowan Patel", "entity:priya")], assigned: true, outcome: "model" },
+    { content: room(8), candidates: ["Priya Raman"], modelId: "   ", outcome: "refused" },
+    { content: room(9), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", "   ")], outcome: "refused" },
+    ...["priya raman", "[Priya Raman]", "Patient Priya Raman", "REDACTED_PRIYA_RAMAN", "［Ｐｒｉｙａ   Ｒａｍａｎ］"].map((echo, i): Case => ({ content: room(10 + i), candidates: ["Priya Raman"], verdicts: [pii("Priya Raman", echo)], outcome: "refused" })),
+    ...([["Élodie", "[ÉLODIE]"], ["Иван", "[Иван]"], ["Иван", "Пациент Иван"], ["محمد", "بمحمد"], ["محمد", "[محمد]"], ["דוד", "לדוד"], ["王伟", "患者王伟"], ["A", "a"], ["1", "1"], ["id", "ID"], ["人", "人"]] as const)
+      .map(([span, echo], i): Case => ({ content: unicode(`echo ${i}`), candidates: [span], verdicts: [pii(span, echo)], outcome: "refused" })),
+    {
+      content: unicode("distinct replacements"),
+      candidates: ["Éli", "Иван", "محمد", "דוד", "王伟", "人", "A", "1", "id"],
+      verdicts: [pii("Éli", "Élise"), pii("Иван", "Иванов"), pii("محمد", "المحمدي"), pii("דוד", "הדודים"), pii("王伟", "[人物]"), pii("人", "[人物]"), pii("A", "A [person]"), pii("1", "[person-1]"), pii("id", "[id]")],
+      outcome: "model",
+    },
+  ]
+  const unmodelled = try scrubAll(withoutModel, false)
+  const modelled = try scrubAll(withModel, true)
+  try Effect.try(() => assert.deepStrictEqual({
+    unmodelled: unmodelled.outcomes,
+    modelled: modelled.outcomes,
+    mixedEscalated: modelled.escalated[mixed],
+    largeEscalated: modelled.escalated[large]?.length,
+  }, {
+    unmodelled: expected(withoutModel),
+    modelled: expected(withModel),
+    mixedEscalated: ["priya"],
+    largeEscalated: 240,
+  }))
+}, 60_000)
+
 // spec/core/actionPlanning.md, "A promoted subaction keeps its umbrella's summarize and model class unless it sets its own"
 it.effect(`Promoted subactions preserve summarize and modelClass with override precedence and pin their discriminator (spec/core/actionPlanning.md, "A promoted subaction keeps its umbrella's summarize and model class unless it sets its own")`, () => effect {
   const seen: Record<string, unknown>[] = []
