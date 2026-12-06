@@ -1,6 +1,6 @@
 lemma RequestedScopeFilter(asked: seq<GoogleCapability>, s: GoogleScope)
   ensures (s in requestedScopes(asked)) ==
-    (s in ProofLib.Filter((s: GoogleScope) => (exists k :: k in (asked + [typed0_cloud__services__google__connection(GoogleCapability.BasicIdentity)]) && (s in scopesFor(k))), allScopes))
+    (s in ProofLib.Filter((s: GoogleScope) => (exists k :: k in (asked + [GoogleCapability.BasicIdentity]) && (s in scopesFor(k))), allScopes))
 {}
 
 lemma RequestedScopeMembership(asked: seq<GoogleCapability>, s: GoogleScope)
@@ -8,7 +8,7 @@ lemma RequestedScopeMembership(asked: seq<GoogleCapability>, s: GoogleScope)
     (exists k :: k in asked + [BasicIdentity] && s in scopesFor(k)))
 {
   RequestedScopeFilter(asked, s);
-  ProofLib.FilterMember((s: GoogleScope) => (exists k :: k in (asked + [typed0_cloud__services__google__connection(GoogleCapability.BasicIdentity)]) && (s in scopesFor(k))), allScopes, s);
+  ProofLib.FilterMember((s: GoogleScope) => (exists k :: k in (asked + [GoogleCapability.BasicIdentity]) && (s in scopesFor(k))), allScopes, s);
 }
 
 lemma CapabilityMembership(scopes: seq<GoogleScope>, k: GoogleCapability)

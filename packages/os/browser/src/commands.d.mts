@@ -1,4 +1,10 @@
-export { COMMIT_CONTROL, pageCommand } from "./page-command.mjs";
+export {
+  ACTION_CONSEQUENCE_ORDER,
+  COMMIT_CONTROL,
+  classifyActionConsequence,
+  dismissBlockerCommand,
+  pageCommand,
+} from "./page-command.mjs";
 
 export interface ListedTab {
   id: string;
