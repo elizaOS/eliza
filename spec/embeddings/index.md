@@ -151,5 +151,6 @@ pure def sometimesExhausted(s: EmbeddingRun): bool = s.phase == EmbeddingExhaust
 pure def sometimesCancelledAfterFailure(s: EmbeddingRun): bool = s.attempt == FallbackAttempt and s.phase == EmbeddingCancelled
 pure val eval_witness_sometimesPrimarySucceeds = (("beginEmbedding", 1, 384, false), ("finishEmbedding", PrimaryAttempt, List({ inputIndex: 0, vectorWidth: 384, finiteCoordinates: true })))
 pure val eval_witness_sometimesFallbackSucceeds = (("beginEmbedding", 1, 384, true), ("failEmbedding", PrimaryAttempt, true), ("finishEmbedding", FallbackAttempt, List({ inputIndex: 0, vectorWidth: 384, finiteCoordinates: true })))
+pure val eval_witness_sometimesExhausted = (("beginEmbedding", 1, 384, false), ("failEmbedding", PrimaryAttempt, true))
 pure val eval_witness_sometimesCancelledAfterFailure = (("beginEmbedding", 1, 384, true), ("failEmbedding", PrimaryAttempt, true), "cancelEmbedding")
 ```

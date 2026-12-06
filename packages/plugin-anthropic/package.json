@@ -18,7 +18,7 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
-    "vibelang-vite": "0.0.13",
+    "vibestack": "workspace:*",
     "vitest": "catalog:"
   },
   "exports": {

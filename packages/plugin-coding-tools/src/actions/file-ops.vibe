@@ -998,9 +998,16 @@ type DeviceContext =
   | { readonly ok: true; readonly bridge: DeviceFilesystemBridgeLike; readonly conversationId: string; readonly fileState: FileStateService }
   | { readonly ok: false; readonly result: ActionResult }
 
+function isDeviceFilesystemBridge(value: unknown): value is DeviceFilesystemBridgeLike {
+  if (typeof value !== "object" || value === null) return false
+  const rec = value as { readonly read?: unknown; readonly write?: unknown; readonly list?: unknown }
+  return typeof rec.read === "function" && typeof rec.write === "function" && typeof rec.list === "function"
+}
+
 function deviceContext(runtime: IAgentRuntime, message: Memory): DeviceContext {
-  const bridge = runtime.getService("device_filesystem") as unknown as DeviceFilesystemBridgeLike | null
-  if (!bridge) return { ok: false, result: failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" }) }
+  const rawBridge: unknown = runtime.getService("device_filesystem")
+  if (!isDeviceFilesystemBridge(rawBridge)) return { ok: false, result: failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" }) }
+  const bridge = rawBridge
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
   const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null

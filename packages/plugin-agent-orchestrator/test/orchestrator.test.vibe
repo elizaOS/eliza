@@ -1,14 +1,61 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
 module node {
   import { execFileSync } from "node:child_process"
-  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
   import { createServer } from "node:http"
   import * as os from "node:os"
   import * as path from "node:path"
+  import {
+    AgentRuntime as CoreAgentRuntime,
+    type IAgentRuntime as CoreIAgentRuntime,
+    type ModelParamsMap as CoreModelParamsMap,
+    type ModelResultMap as CoreModelResultMap,
+  } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(settings?: Record<string, string | boolean | number>): CoreIAgentRuntime {
+    return new CoreAgentRuntime({
+      logLevel: "fatal",
+      character: { name: "Eliza", bio: [], ...(settings ? { settings } : {}) },
+    })
+  }
+
+  class JudgeAgentRuntime extends CoreAgentRuntime {
+    readonly judgeResponse: string
+    constructor(judgeResponse: string) {
+      super({ logLevel: "fatal", character: { name: "Eliza", bio: [] } })
+      this.judgeResponse = judgeResponse
+    }
+    override async useModel<T extends keyof CoreModelParamsMap, R = CoreModelResultMap[T]>(
+      _modelType: T,
+      _params: CoreModelParamsMap[T],
+      _provider?: string,
+    ): Promise<R> {
+      const value: R = this.judgeResponse as never
+      return value
+    }
+  }
+
+  /** @throws {never} */
+  export function makeJudgeBaseRuntime(responseText: string): CoreIAgentRuntime {
+    const runtime = new JudgeAgentRuntime(responseText)
+    runtime.getSecret = () => undefined
+    return runtime
+  }
 
   /** @throws {never} */
   export function makeTempDir(prefix: string): string {
     return mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  /** @throws {never} */
+  export function realPath(target: string): string {
+    return realpathSync(target)
+  }
+
+  /** @throws {never} */
+  export function joinPath(base: string, child: string): string {
+    return path.join(base, child)
   }
 
   /** @throws {never} */
@@ -37,6 +84,9 @@ module node {
     '    else if (msg.method === "session/prompt") {',
     '      const text = msg.params.prompt[0].text',
     '      if (text === "crash") process.exit(3)',
+    '      if (text === "stderr_exit") { process.stderr.write("fatal adapter failure\\n"); process.exit(42) }',
+    '      if (text === "garbage") { process.stdout.write("not-json-at-all\\n"); return }',
+    '      if (text === "hang") return',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "did: " } } } })',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } })',
     '      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: text === "long" ? "max_tokens" : "end_turn" } })',
@@ -96,9 +146,9 @@ module node {
     }
   }
 }
-import { initTempGitRepo, makeTempDir, removeTempDir, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
+import { initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
-import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type State, type UUID } from "@elizaos/core"
+import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
 import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
 import {
   ACP_SUBPROCESS_SERVICE_TYPE,
@@ -218,19 +268,20 @@ class FakeAcpTransport {
   async close() { return }
 }
 
-function makeMockRuntime(services: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, unknown>> = {}): IAgentRuntime {
-  const registeredContexts: unknown[] = []
-  const allSettings: Readonly<Record<string, unknown>> = { ELIZA_ADMIN_ENTITY_ID: OWNER_ENTITY_ID, ...settings }
-  return {
-    agentId: "00000000-0000-0000-0000-000000000001" as UUID,
-    character: { name: "Eliza", settings: allSettings as Record<string, unknown> },
-    getService: (type: string) => services[type] ?? null,
-    getSetting: (key: string) => (typeof allSettings[key] === "string" ? allSettings[key] : null),
-    getSecret: () => undefined,
-    getRoom: async () => null,
-    reportError: () => undefined,
-    contexts: { tryRegister: (ctx: unknown) => { registeredContexts.push(ctx) } },
-  } as unknown as IAgentRuntime
+function makeMockRuntime(services: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, string | number | boolean>> = {}): IAgentRuntime {
+  const allSettings: Record<string, string | number | boolean> = { ELIZA_ADMIN_ENTITY_ID: OWNER_ENTITY_ID, ...settings }
+  const runtime = makeBaseRuntime()
+  runtime.character.settings = { ...allSettings }
+  runtime.getService = <T extends Service = Service>(type: string): T | null => (services[type] as T | undefined) ?? null
+  runtime.getSetting = (key: string) => (typeof allSettings[key] === "string" ? allSettings[key] : null)
+  runtime.getSecret = () => undefined
+  runtime.getRoom = async () => null
+  runtime.reportError = () => undefined
+  return runtime
+}
+
+function makeJudgeRuntime(responseText: string): IAgentRuntime {
+  return makeJudgeBaseRuntime(responseText)
 }
 
 function makeMessage(text: string, extra?: Partial<Memory>): Memory {
@@ -311,7 +362,7 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
   }))
   const stillValidating = tasks.store.getDocument(taskId)?.task.status
   const passWithoutEvidence = try Effect.flip(tasks.validateTaskEffect(taskId, { passed: true, summary: "looks fine" }))
-  const vagueJudge = new OrchestratorTaskService({ getSecret: () => undefined, useModel: async () => '{"passed":true,"summary":"probably fine","satisfied":["unit tests pass"],"missing":[]}' } as unknown as IAgentRuntime, tasks.store)
+  const vagueJudge = new OrchestratorTaskService(makeJudgeRuntime('{"passed":true,"summary":"probably fine","satisfied":["unit tests pass"],"missing":[]}'), tasks.store)
   const vague = try vagueJudge.autoValidateTaskEffect(taskId, {
     changedFiles: ["src/auth.ts"],
     diffExcerpt: "+export const ok = true",
@@ -319,14 +370,14 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
     env: {},
   })
   try tasks.reportSessionCompletion(taskId, "coord-1", "proved the migration")
-  const stringlyJudge = new OrchestratorTaskService({ getSecret: () => undefined, useModel: async () => '{"passed":"false","summary":"no"}' } as unknown as IAgentRuntime, tasks.store)
+  const stringlyJudge = new OrchestratorTaskService(makeJudgeRuntime('{"passed":"false","summary":"no"}'), tasks.store)
   const stringlyVerdict = try Effect.flip(stringlyJudge.autoValidateTaskEffect(taskId, {
     changedFiles: ["src/auth.ts"],
     diffExcerpt: "+export const ok = true",
     testSummary: "12 passed",
     env: {},
   }))
-  const judge = new OrchestratorTaskService({ getSecret: () => undefined, useModel: async () => JSON.stringify({ passed: true, summary: "tests pass", satisfied: criteria, missing: [] }) } as unknown as IAgentRuntime, tasks.store)
+  const judge = new OrchestratorTaskService(makeJudgeRuntime(JSON.stringify({ passed: true, summary: "tests pass", satisfied: criteria, missing: [] })), tasks.store)
   const auto = try judge.autoValidateTaskEffect(taskId, {
     changedFiles: ["src/auth.ts"],
     diffExcerpt: "+export const ok = true",
@@ -541,10 +592,10 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const evalUnavailable = try Effect.flip(runFastCodeEval({ kind: "EvalDigestSummary", systemPrefix: "sys", userPayload: "diff", env: {} }))
   const cerebras = try tryPromise(() => startFakeCerebras("diff looks safe"))
   const cerebrasSettings: Readonly<Record<string, string>> = { CEREBRAS_API_KEY: "cb-sealed", CEREBRAS_BASE_URL: cerebras.endpoint }
-  const cerebrasRuntime = {
-    getSetting: (key: string) => cerebrasSettings[key] ?? null,
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, cerebrasSettings[setting.key]),
-  } as unknown as IAgentRuntime
+  const cerebrasRuntime = makeBaseRuntime()
+  cerebrasRuntime.getSetting = (key: string) => cerebrasSettings[key] ?? null
+  cerebrasRuntime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, cerebrasSettings[setting.key])
   const cerebrasEval = try runFastCodeEval({ kind: "EvalDiffCheck", systemPrefix: "sys", userPayload: "diff", maxTokens: 32, runtime: cerebrasRuntime, env: {} })
   try tryPromise(() => cerebras.stop())
   const mem = new CuratedCodingMemoryStore()
@@ -720,10 +771,12 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   deleteBuiltApp("custom", "demo")
 
   const registeredEvents: string[] = []
-  const lifecycleRuntime = {
-    ...runtime,
-    registerEvent: (name: string) => { registeredEvents.push(name) },
-  } as unknown as IAgentRuntime
+  const lifecycleRuntime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: waves,
+  })
+  lifecycleRuntime.registerEvent = (name: string) => { registeredEvents.push(name) }
   try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.init?.({}, lifecycleRuntime)))
   try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.dispose?.(lifecycleRuntime)))
 
@@ -878,4 +931,123 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.match(held.text ?? "", /lane-2 not launched: held by the wave's concurrency cap: 1 of 1 lanes were still active/)
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
   })
+})
+
+it.effect('ensureTaskWorkdir isolates dot slugs and git remote/ref validators reject traversal, credentials, ports, and malformed refs (spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed")', () => effect {
+  const root = makeTempDir("orch-workdir-sec-")
+  const realRoot = realPath(root)
+  const dotDir = try ensureTaskWorkdir(".", root)
+  const parentDir = ensureTaskWorkdir("..", root) catch () => "failed"
+  const normalDir = try ensureTaskWorkdir("task-1", root)
+  const remoteDotSlug = assertSafeGitRemote("owner/..") catch (err) => err._tag
+  const remoteBothDots = assertSafeGitRemote("../..") catch (err) => err._tag
+  const remoteCreds = assertSafeGitRemote("https://user:pass@github.com/org/repo") catch (err) => err._tag
+  const remotePort = assertSafeGitRemote("https://github.com:8443/org/repo") catch (err) => err._tag
+  const remoteValid = try assertSafeGitRemote("elizaOS/eliza")
+  const refLeadingSlash = assertSafeGitRef("/etc/passwd") catch (err) => err._tag
+  const refDoubleSlash = assertSafeGitRef("a//b") catch (err) => err._tag
+  const refDotSegment = assertSafeGitRef("a/.hidden") catch (err) => err._tag
+  const refTrailingDot = assertSafeGitRef("main.") catch (err) => err._tag
+  const refControl = assertSafeGitRef("main\u001f") catch (err) => err._tag
+  const refValid = try assertSafeGitRef("release/v1.2.3")
+  removeTempDir(root)
+
+  assert.deepStrictEqual(
+    {
+      dotIsolated: dotDir !== realRoot && dotDir === joinPath(realRoot, "task"),
+      parentIsolated: parentDir === joinPath(realRoot, "task"),
+      normalIsolated: normalDir === joinPath(realRoot, "task-1"),
+      remoteDotSlug,
+      remoteBothDots,
+      remoteCreds,
+      remotePort,
+      remoteValid,
+      refLeadingSlash,
+      refDoubleSlash,
+      refDotSegment,
+      refTrailingDot,
+      refControl,
+      refValid,
+    },
+    {
+      dotIsolated: true,
+      parentIsolated: true,
+      normalIsolated: true,
+      remoteDotSlug: "UnsafeGitRemoteError",
+      remoteBothDots: "UnsafeGitRemoteError",
+      remoteCreds: "UnsafeGitRemoteError",
+      remotePort: "UnsafeGitRemoteError",
+      remoteValid: "https://github.com/elizaOS/eliza",
+      refLeadingSlash: "UnsafeGitRefError",
+      refDoubleSlash: "UnsafeGitRefError",
+      refDotSegment: "UnsafeGitRefError",
+      refTrailingDot: "UnsafeGitRefError",
+      refControl: "UnsafeGitRefError",
+      refValid: "release/v1.2.3",
+    },
+  )
+})
+
+it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malformed stdout error the session and release worker capacity (spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', () => effect {
+  const dir = makeTempDir("orch-acp-edge-")
+  const command = writeFakeAcpAgent(dir)
+  const transport = new NativeStdioAcpTransport()
+  const acp = new AcpService(undefined, { transport })
+  const makeSession = (id: string): SessionInfo => ({
+    id,
+    name: id,
+    label: id,
+    agentType: "elizaos",
+    workdir: dir,
+    status: "ready",
+    createdAt: new Date().toISOString(),
+    lastActivityAt: Date.now(),
+    approvalPreset: "standard",
+    slotClass: "worker",
+    metadata: {},
+  })
+  const spawnReal = (id: string) => effect {
+    const sess = makeSession(id)
+    acp.store.create(sess)
+    try acp.admissionStep({ type: "spawnWorker" })
+    transport.spawn(sess, { PATH: "/usr/bin:/bin" }, command)
+  }
+
+  try Effect.ensuring(
+    effect {
+      try spawnReal("sess-timeout")
+      const timeoutErr = try Effect.flip(acp.sendPromptEffect("sess-timeout", "hang", { timeoutMs: 150 }))
+      const afterTimeout = acp.getSession("sess-timeout")
+      const capAfterTimeout = acp.getCapacity().activeWorkers
+
+      try spawnReal("sess-exit42")
+      const exitErr = try Effect.flip(acp.sendPromptEffect("sess-exit42", "stderr_exit"))
+      const afterExit = acp.getSession("sess-exit42")
+      const capAfterExit = acp.getCapacity().activeWorkers
+
+      try spawnReal("sess-garbage")
+      const garbageErr = try Effect.flip(acp.sendPromptEffect("sess-garbage", "garbage"))
+      const afterGarbage = acp.getSession("sess-garbage")
+      const capAfterGarbage = acp.getCapacity().activeWorkers
+
+      try Effect.try(() => {
+        assert.ok(timeoutErr.reason.includes("timed out"))
+        assert.strictEqual(afterTimeout?.status, "errored")
+        assert.strictEqual(capAfterTimeout, 0)
+        assert.ok(exitErr.reason.includes("code 42"))
+        assert.ok(exitErr.reason.includes("fatal adapter failure"))
+        assert.strictEqual(afterExit?.status, "errored")
+        assert.strictEqual(capAfterExit, 0)
+        assert.ok(garbageErr.reason.includes("not JSON-RPC"))
+        assert.strictEqual(afterGarbage?.status, "errored")
+        assert.strictEqual(capAfterGarbage, 0)
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => transport.close(makeSession("sess-timeout")))
+      try tryPromise(() => transport.close(makeSession("sess-exit42")))
+      try tryPromise(() => transport.close(makeSession("sess-garbage")))
+      removeTempDir(dir)
+    }),
+  )
 })
