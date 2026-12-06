@@ -725,7 +725,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
         : kept !== undefined ? continuedRoute(kept, asked) : asked
       const prepared = operation === undefined ? { kind: "ready" as const, params: offered } : preparePlaces(operation, offered)
       if (prepared.kind === "refused") return Promise.resolve(prepared.result)
-      const { params } = prepared
+      const params = operation === "place" && chosen === undefined ? withoutId(prepared.params, "placeId") : prepared.params
       const ask: Ask = (field, choices, asked = params) => {
         if (operation !== undefined) openChoice(runtime, message, { operation, field, options: choices, params: asked, askedAt: Date.now() })
       }
