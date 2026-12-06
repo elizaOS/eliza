@@ -5,6 +5,7 @@ import { decodeLaunchDocument, decodeLaunchFrame } from "@elizaos/agent"
 import { parseLaunch, startAgent, tasksModuleName } from "@elizaos/agent-host"
 import { ownKeyMaxUnits } from "../gen/agent__host__launch.ts"
 import { AGENT_ASSETS, AgentConfigRefused, admitAgentBytes, admitAgentData, type AgentFile } from "../src/build/agent-config.vibe"
+import { peerAnswers } from "./drivers/jvm-adapter.ts"
 import { peerTrusted } from "../gen/os__agentService__channel.effect.vibe"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
@@ -103,19 +104,6 @@ module node {
     return out.trim().split("\n").map((line) => JSON.parse(line) as LifecycleStep)
   }
 
-  export interface PeerAnswer {
-    readonly peer: number | null
-    readonly appUid: number
-    readonly trusted: boolean
-  }
-
-  /** @throws {Error} */
-  export function peerAnswers(): PeerAnswer[] {
-    const main = "ai.eliza.os.agent.PeerCheck"
-    const out = execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 })
-    return out.trim().split("\n").map((line) => JSON.parse(line) as PeerAnswer)
-  }
-
   export interface PatternField {
     readonly field: string
     readonly flags: number
@@ -141,7 +129,7 @@ module node {
     return { exit: child.status, stateCreated: existsSync(state) }
   }
 }
-import { framed, launchOutcome, lifecycle, patternFlags, peerAnswers, project, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
+import { framed, launchOutcome, lifecycle, patternFlags, project, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
 
 type Files = Readonly<Record<AgentFile, string>>
 
