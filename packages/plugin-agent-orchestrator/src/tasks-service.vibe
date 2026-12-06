@@ -86,6 +86,7 @@ import { JsonFileDocumentStore, defaultTaskStorePath, makeTaskId } from node
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyTaskLifecycle,
+  canActivateTask,
   initial as initialTaskLifecycle,
   isInFlightTaskStatus,
   isTerminalTaskStatus,
@@ -112,6 +113,7 @@ import {
   type OrchestratorTaskStatus,
   type OrchestratorTaskUsage,
   type SessionInfo,
+  type SessionStatus,
   type TaskCompletionRole,
   type TaskListFilter,
   type TaskMessageDirection,
@@ -287,6 +289,12 @@ export interface DurableTurnExecutionResult {
 
 export const TERMINAL_TASK_STATUSES: ReadonlySet<OrchestratorTaskRecord["status"]> = new Set(["done", "failed", "archived"])
 
+const taskServicesByRuntime = new WeakMap<IAgentRuntime, OrchestratorTaskService>()
+
+export function taskServiceForRuntime(runtime: IAgentRuntime | undefined): OrchestratorTaskService | undefined {
+  return runtime ? taskServicesByRuntime.get(runtime) : undefined
+}
+
 export class OrchestratorTaskService extends Service {
   static override serviceType = ORCHESTRATOR_TASK_SERVICE_TYPE
   override capabilityDescription = "Durable orchestrator task store, verified 9-status lifecycle FSM, plan revisions, and verification gates."
@@ -297,6 +305,7 @@ export class OrchestratorTaskService extends Service {
   constructor(runtime?: IAgentRuntime, store?: TaskStore) {
     super(runtime)
     this.store = store ?? new InMemoryTaskStore()
+    if (runtime) taskServicesByRuntime.set(runtime, this)
   }
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
@@ -394,6 +403,20 @@ export class OrchestratorTaskService extends Service {
 
   getTaskForSession(sessionId: string): OrchestratorTaskDocument | undefined {
     return this.store.listDocuments().find((doc) => doc.sessions.some((s) => s.sessionId === sessionId))
+  }
+
+  syncSessionStatus(sessionId: string, status: SessionStatus): boolean {
+    const doc = this.getTaskForSession(sessionId)
+    if (!doc) return false
+    const entry = doc.sessions.find((s) => s.sessionId === sessionId)
+    if (!entry || entry.status === status) return false
+    const updatedAt = new Date().toISOString()
+    this.store.saveDocument({
+      ...doc,
+      sessions: doc.sessions.map((s) => (s.sessionId === sessionId ? { ...s, status, updatedAt } : s)),
+    })
+    this.notifyChange(doc.task.id)
+    return true
   }
 
   listTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
@@ -654,6 +677,11 @@ export class OrchestratorTaskService extends Service {
     return try this.transitionTask(taskId, { type: "activateTask" }, "Task resumed.")
   }
 
+  canResumeTask(taskId: string): boolean {
+    const doc = this.getTask(taskId)
+    return doc !== undefined && canActivateTask(doc.task.lifecycle)
+  }
+
   effect archiveTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {
     return try this.transitionTask(taskId, { type: "archiveTask" }, "Task archived.")
   }
@@ -847,6 +875,9 @@ export class OrchestratorTaskService extends Service {
   }
 
   override async stop(): Promise<void> {
+    if (this.runtime && taskServicesByRuntime.get(this.runtime) === this) {
+      taskServicesByRuntime.delete(this.runtime)
+    }
     this.changeListeners.clear()
   }
 }
