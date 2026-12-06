@@ -13,11 +13,11 @@ import type { Event, Session } from "../gen/index.ts"
 import { deviceView } from "./device.ts"
 import { promptFor } from "./doc.ts"
 import {
-  PUBLIC, buildCommand, buildPage, cachedAppMeta, checkCommand, closePreview, closeTreeMeta, createServer, finder, graphOfDraft, interactive, manifestFile, markTreeCitationsDirty, openBrowser, ownedFiles,
-  planPublish, projectName, readManifest, readTree, servedAt, servingFile, signsOff, simulateModule, skillPath, specCommand, specStamp, stateFile, studioPreview, studioRoot, treeComponents, verdictOf, watchSpecTree, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot, type SpecTreeWatcher,
+  PUBLIC, buildCommand, buildPage, cachedAppMeta, checkCommand, closePreview, closeSimWorker, closeTreeMeta, createServer, devCommand, finder, graphOfDraft, interactive, manifestFile, markTreeCitationsDirty, openBrowser, ownedFiles,
+  planPublish, projectName, readManifest, readTree, servedAt, servingFile, signsOff, simulateModule, specCommand, specDirOf, specStamp, stateFile, studioPreview, studioRoot, treeComponents, verdictOf, watchSpecTree, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot, type SpecTreeWatcher,
 } from "./project.ts"
 import {
-  PROTO_NOTES_MAX_BYTES, PrototypeError, listPrototypes, mutateProtoNotes, prototypeStamps, resolvePrototypeAsset,
+  PROTO_NOTES_MAX_BYTES, PrototypeError, listPrototypes, makeProtoToken, matchesProtoToken, mutateProtoNotes, resolvePrototypeAsset, watchPrototypeTree,
 } from "./prototypes.ts"
 
 const DEEPLINK_LIMIT = 5000 // characters of a prompt a claude-cli:// link carries
@@ -85,18 +85,20 @@ const STUDIO_SECURITY_HEADERS = {
 
 const protoRefused = (e: unknown) => (e instanceof PrototypeError ? new Refused({ status: e.status, message: e.message }) : new Refused({ status: 500, message: messageOf(e) }))
 
-effect function parseJsonBody(request: HttpServerRequest.HttpServerRequest, maxBytes?: number): any!Refused {
+const DEFAULT_JSON_MAX_BYTES = 4 * 1024 * 1024
+
+effect function parseJsonBody(request: HttpServerRequest.HttpServerRequest, maxBytes: number = DEFAULT_JSON_MAX_BYTES): any!Refused {
   if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") throw new Refused({ status: 415, message: "send application/json" })
   const declared = Number(request.headers["content-length"])
-  if (maxBytes !== undefined && Number.isFinite(declared) && declared > maxBytes) throw new Refused({ status: 413, message: "request body too large" })
-  const text = request.text catch () => ""
-  if (maxBytes !== undefined && new TextEncoder().encode(text).length > maxBytes) throw new Refused({ status: 413, message: "request body too large" })
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Refused({ status: 413, message: "request body too large" })
+  const text = request.text catch effect () => { throw new Refused({ status: 400, message: "could not read request body" }) }
+  if (new TextEncoder().encode(text).length > maxBytes) throw new Refused({ status: 413, message: "request body too large" })
   const body: any = text ? try Effect.try({ try: () => JSON.parse(text), catch: () => new Refused({ status: 400, message: "the body is not JSON" }) }) : {}
   if (body === null || typeof body !== "object") throw new Refused({ status: 400, message: "the body is not a JSON object" })
   return body
 }
 
-effect function handlePrototypeRequest(projects: readonly Project[], request: HttpServerRequest.HttpServerRequest, url: URL, host: string) {
+effect function handlePrototypeRequest(projects: readonly Project[], protoToken: string, request: HttpServerRequest.HttpServerRequest, url: URL, host: string) {
   if (request.method !== "GET" && request.method !== "HEAD") throw new Refused({ status: 405, message: "method not allowed" })
   const origin = request.headers.origin
   if (origin !== undefined && origin !== "null" && origin !== `http://${host}`) throw new Refused({ status: 403, message: "cross-origin requests are not allowed" })
@@ -105,7 +107,9 @@ effect function handlePrototypeRequest(projects: readonly Project[], request: Ht
     const refererOrigin = Effect.try(() => new URL(referer).origin) catch () => ""
     if (refererOrigin !== `http://${host}`) throw new Refused({ status: 403, message: "cross-site requests are not allowed" })
   }
-  const match = /^\/prototypes\/(\d+)\/(.+)$/.exec(url.pathname)
+  const tokenMatch = /^\/prototypes\/([a-f0-9]{32})\/(.*)$/.exec(url.pathname)
+  if (!tokenMatch || !matchesProtoToken(tokenMatch[1], protoToken)) throw new Refused({ status: 403, message: "invalid prototype token" })
+  const match = /^(\d+)\/(.+)$/.exec(tokenMatch[2])
   if (!match) throw new Refused({ status: 404, message: "not found" })
   const slot = Number(match[1])
   if (!Number.isInteger(slot) || slot < 0 || slot >= projects.length || String(slot) !== match[1]) throw new Refused({ status: 404, message: "no such project" })
@@ -134,39 +138,21 @@ effect function handlePrototypeRequest(projects: readonly Project[], request: Ht
   return HttpServerResponse.uint8Array(asset.body, { contentType: asset.contentType, headers })
 }
 
-effect function handlePrototypeNotePost(root: string, slot: number, body: unknown, protoTouched: PubSub.PubSub<void>) {
-  const result = try Effect.try({ try: () => mutateProtoNotes(root, body, slot), catch: protoRefused })
+effect function handlePrototypeNotePost(root: string, slot: number, protoToken: string, body: unknown, protoTouched: PubSub.PubSub<void>) {
+  const result = try Effect.try({ try: () => mutateProtoNotes(root, body, slot, protoToken), catch: protoRefused })
   try PubSub.publish(protoTouched, undefined)
   return json(200, result)
 }
 
-effect function watchPrototypes(root: string, files: FileSystem.FileSystem, path: Path.Path, scope: Scope.Scope, protoTouched: PubSub.PubSub<void>) {
-  const protoDir = path.join(root, "prototype")
-  const readStamp = effect () => Effect.try(() => prototypeStamps(root).combined) catch () => "missing"
-  let lastStamp = try readStamp()
-  let watchFiber: Fiber.Fiber<void> | undefined
-  const notifyIfChanged = effect {
-    const next = try readStamp()
-    if (next !== lastStamp) {
-      lastStamp = next
-      try PubSub.publish(protoTouched, undefined)
-    }
-  }
-  const ensureWatcher = effect {
-    if (watchFiber) return
-    if (!(files.exists(protoDir) catch () => false)) return
-    watchFiber = try Effect.forkIn(effect {
-      const events = Stream.debounce(files.watch(protoDir, { recursive: true }), "150 millis")
-      Stream.runForEach(events, () => notifyIfChanged) catch () => undefined
-      watchFiber = undefined
-    }, scope)
-  }
-  try ensureWatcher
+effect function watchPrototypes(root: string, scope: Scope.Scope, protoTouched: PubSub.PubSub<void>) {
+  const reported = Stream.callback<void>((queue) => effect {
+    try acquireRelease(
+      Effect.sync(() => watchPrototypeTree(root, () => { Queue.offerUnsafe(queue, undefined) })),
+      (h) => Effect.sync(() => h.close()),
+    )
+  })
   try Effect.forkIn(effect {
-    try Stream.runForEach(Stream.tick("1500 millis"), () => effect {
-      try ensureWatcher
-      try notifyIfChanged
-    })
+    try Stream.runForEach(Stream.debounce(reported, "150 millis"), () => PubSub.publish(protoTouched, undefined))
   }, scope)
 }
 
@@ -203,7 +189,7 @@ effect function handleReadOnlyPost(tree: ProjectTree, route: string, body: any) 
 }
 
 /** Handle a request other than a POST that needs no session: the Components view's catalog (./page/Components.tsx), absent when the project has none, and the preview; any other is refused. */
-effect function handleReadOnlyGet(tree: ProjectTree, slot: number, method: string, route: string, allowedOrigins: readonly string[]) {
+effect function handleReadOnlyGet(tree: ProjectTree, slot: number, protoToken: string, method: string, route: string, allowedOrigins: readonly string[]) {
   if (method === "GET" && route === "/api/components") {
     const index = treeComponents(tree)
     if (!index) throw new Refused({ status: 404, message: "no component catalog: run the story generator" })
@@ -213,7 +199,7 @@ effect function handleReadOnlyGet(tree: ProjectTree, slot: number, method: strin
     return json(200, try tryPromise({ try: () => studioPreview(tree.root, allowedOrigins), catch: (e) => new Refused({ status: 500, message: messageOf(e) }) }))
   }
   if (method === "GET" && route === "/api/prototypes") {
-    return json(200, try Effect.try({ try: () => listPrototypes(tree.root, slot), catch: protoRefused }))
+    return json(200, try Effect.try({ try: () => listPrototypes(tree.root, slot, protoToken), catch: protoRefused }))
   }
   throw new Refused({ status: 405, message: "method not allowed" })
 }
@@ -256,6 +242,16 @@ effect function writePublishedFiles(files: FileSystem.FileSystem, path: Path.Pat
   }
 }
 
+effect function savePublishManifest(files: FileSystem.FileSystem, path: Path.Path, root: string, state: unknown, manifest: { changes: readonly unknown[] }) {
+  if (!manifest.changes.length) {
+    try Effect.forEach([stateFile(root), manifestFile(root)], (file) => files.remove(file, { force: true }), { discard: true })
+  } else {
+    try files.makeDirectory(path.dirname(stateFile(root)), { recursive: true })
+    try files.writeFileString(stateFile(root), JSON.stringify(state, null, 2) + "\n")
+    try files.writeFileString(manifestFile(root), JSON.stringify(manifest, null, 2) + "\n")
+  }
+}
+
 effect function watchSpecsDir(root: string, onWatcher: (handle: SpecTreeWatcher) => void, onChange: () => void!unknown) {
   const reported = Stream.callback<void>((queue) => effect {
     const handle = try acquireRelease(
@@ -264,7 +260,28 @@ effect function watchSpecsDir(root: string, onWatcher: (handle: SpecTreeWatcher)
     )
     onWatcher(handle)
   })
-  return Stream.runForEach(Stream.debounce(reported, "200 millis"), onChange) catch () => undefined
+  try Stream.runForEach(Stream.debounce(reported, "200 millis"), () => effect { onChange() catch () => undefined })
+}
+
+effect function makePathChecker() {
+  const spawner = try ChildProcessSpawner
+  const available = new Map<string, boolean>()
+  return effect (program: string) => {
+    if (!available.has(program)) available.set(program, (spawner.exitCode(ChildProcess.make(finder(), [program], { stdout: "ignore", stderr: "ignore" })) catch () => 1) === 0)
+    return available.get(program)!
+  }
+}
+
+effect function setDirtyState(
+  session: { readonly get: () => Session!! },
+  act: (event: Event) => Session!Refused,
+  unpublished: unknown,
+) {
+  if (typeof unpublished !== "boolean") throw new Refused({ status: 400, message: "unpublished boolean is required" })
+  const current = try session.get()
+  if (unpublished && !current.unpublished) try act({ type: "edit" })
+  else if (!unpublished && current.unpublished) try act({ type: "discard" })
+  return { session: try session.get() }
 }
 
 function buildEventStream(
@@ -273,29 +290,73 @@ function buildEventStream(
   touched: PubSub.PubSub<void>,
   protoTouched: PubSub.PubSub<void>,
   jobFrame: () => string!!,
+  onOpen: () => void!!,
+  onClose: () => void!!,
 ) {
-  const jobStream = Stream.mapEffect(
-    Stream.debounce(Stream.merge(Stream.fromPubSub(ticks), Stream.map(sessionChanges, () => undefined)), "100 millis"),
-    jobFrame,
+  return Stream.unwrap(effect {
+    try onOpen()
+    const jobStream = Stream.changes(Stream.mapEffect(
+      Stream.debounce(Stream.merge(Stream.fromPubSub(ticks), Stream.map(sessionChanges, () => undefined)), "100 millis"),
+      jobFrame,
+    ))
+    const fileFrames = Stream.map(Stream.fromPubSub(touched), () => sseFrame("files", {}))
+    const protoFrames = Stream.map(Stream.fromPubSub(protoTouched), () => sseFrame("prototypes", {}))
+    const heartbeats = Stream.map(Stream.tick("25 seconds"), () => ": ping\n\n")
+    return Stream.ensuring(Stream.encodeText(Stream.concat(
+      Stream.make(": studio\n\n"),
+      Stream.merge(Stream.merge(Stream.merge(jobStream, fileFrames), protoFrames), heartbeats),
+    )), onClose())
+  })
+}
+
+function makeTrackedEventStream(
+  ticks: PubSub.PubSub<void>,
+  session: { readonly get: () => Session!!; readonly changes: Stream.Stream<Session> },
+  touched: PubSub.PubSub<void>,
+  protoTouched: PubSub.PubSub<void>,
+  lock: Semaphore.Semaphore,
+  discardIfUnpublished: () => void!!,
+  readPayload: () => { revision: number; jobs: Partial<Record<Kind, JobView>>; check?: Check; app: Snapshot["app"] },
+) {
+  let cachedRevision = -1
+  let cachedSession: Session | undefined
+  let cachedFrame = ""
+  let activeClients = 0
+  return buildEventStream(
+    ticks,
+    session.changes,
+    touched,
+    protoTouched,
+    () => effect {
+      const currentSession = try session.get()
+      const payload = readPayload()
+      if (cachedSession !== currentSession || cachedRevision !== payload.revision) {
+        cachedSession = currentSession
+        cachedRevision = payload.revision
+        cachedFrame = sseFrame("job", { session: currentSession, jobs: payload.jobs, check: payload.check, app: payload.app })
+      }
+      return cachedFrame
+    },
+    () => effect { activeClients++ },
+    () => effect {
+      activeClients = Math.max(0, activeClients - 1)
+      if (activeClients === 0) {
+        try lock.withPermits(1)(effect {
+          if (activeClients === 0 && (try session.get()).unpublished) try discardIfUnpublished()
+        })
+      }
+    },
   )
-  const fileFrames = Stream.map(Stream.fromPubSub(touched), () => sseFrame("files", {}))
-  const protoFrames = Stream.map(Stream.fromPubSub(protoTouched), () => sseFrame("prototypes", {}))
-  const heartbeats = Stream.map(Stream.tick("25 seconds"), () => ": ping\n\n")
-  return Stream.encodeText(Stream.concat(
-    Stream.make(": studio\n\n"),
-    Stream.merge(Stream.merge(Stream.merge(jobStream, fileFrames), protoFrames), heartbeats),
-  ))
 }
 
 /** One project's studio: its session, its jobs, and the HTTP handler its page talks to. Lives as long as the scope. */
-effect function studio(project: Project, slot: number, agents: Record<string, Agent>, tree: ProjectTree) {
+effect function studio(project: Project, slot: number, agents: Record<string, Agent>, tree: ProjectTree, protoToken: string) {
   const { root } = project
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const spawner = try ChildProcessSpawner
   const scope = try Scope.Scope
+  const onPath = try makePathChecker()
   try Scope.addFinalizer(scope, promise(() => { closeTreeMeta(tree); return closePreview(root) }))
-  // spec/index.md, "A studio that starts again picks up what was waiting"
   const waiting = (effect { return readManifest(root) } catch () => undefined)?.changes.length ?? 0
   const session = Context.get(try Layer.build(machine()), Machine)
   try session.send({ type: "resume", changes: waiting })
@@ -304,6 +365,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   let lastHeard = specStamp(root)
   let lastNotified = lastHeard
   let specWatcher: SpecTreeWatcher | undefined
+  let jobRevision = 0
   /** A job's progress, for the pages; the session's changes reach them by `session.changes`. */
   const ticks = try PubSub.unbounded<void>()
   /** The specs changed on disk: the pages read them again. */
@@ -312,7 +374,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   /** One request that acts at a time, so what it checked still holds when it steps the session. */
   const lock = try Semaphore.make(1)
   const protoLock = try Semaphore.make(1)
-  const changed = PubSub.publish(ticks, undefined)
+  const changed = effect { jobRevision++; try PubSub.publish(ticks, undefined) }
   const running = () => Object.values(jobs).find((j) => j.status === "running")
   const failed = (job: Job, e: unknown) => { job.status = "failed"; appendLog(job, `✗ ${messageOf(e)}`) }
   /** A running job ends with its process, before another takes the project; what it would have said is not stepped. */
@@ -368,14 +430,14 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   const app: { url?: string; log: string[]; fiber?: Fiber.Fiber<void>; runId: number } = { log: [], runId: 0 }
   effect function startApp() {
     refreshAppMeta()
-    const { script } = appMeta
-    if (!script) throw new Refused({ status: 404, message: "the project has no app to run: give its package.json a start or dev script" })
+    const command = devCommand(root)
+    if (!command) throw new Refused({ status: 404, message: "the project has no app to run: configure studio.dev in vibestack.json or give package.json a start or dev script" })
     try act({ type: "preview" })
     const runId = ++app.runId
     app.url = undefined
     app.log = []
     app.fiber = try Effect.forkIn(effect {
-      spawned(["pnpm", ["run", script]], (line) => effect {
+      spawned(command, (line) => effect {
         app.url ??= servedAt(line)
         if (line.trim()) appendAppLog(app.log, line)
         try changed
@@ -421,19 +483,11 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     })
   }
 
-  /** Whether each agent's program is on the PATH: asked once. */
-  const available = new Map<string, boolean>()
-  effect function onPath(program: string) {
-    if (!available.has(program)) available.set(program, (spawner.exitCode(ChildProcess.make(finder(), [program], { stdout: "ignore", stderr: "ignore" })) catch () => 1) === 0)
-    return available.get(program)!
-  }
-
   /** Everything the page shows for the project. */
   effect function snapshot(): Snapshot!(PlatformError.PlatformError | Error) {
-    // The specs; what is wrong if they cannot be read.
-    const read: Pick<Snapshot, "manifest" | "specs" | "review" | "problem" | "graphs"> =
-      effect { return { manifest: readManifest(root), ...readTree(tree) } } catch (e) => ({ problem: e.message, specs: [], review: [], graphs: {} })
-    const context = { skill: skillPath(root), check: checkCommand(root) }
+    const read: Pick<Snapshot, "manifest" | "specs" | "review" | "problem" | "graphs" | "specDir"> =
+      effect { return { manifest: readManifest(root), ...readTree(tree) } } catch (e) => ({ problem: e.message, specs: [], review: [], graphs: {}, specDir: specDirOf(root) })
+    const context = { check: checkCommand(root) }
     const prompt = promptFor(read.manifest, context)
     const deeplinkPrompt = prompt.length <= DEEPLINK_LIMIT ? prompt : promptFor(read.manifest, context, DEEPLINK_LIMIT)
     const shown = []
@@ -448,19 +502,14 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   }
 
   effect function publish(body: Publish) {
-    // The request carries edits, so the session as the page sees it has some (spec/index.md, "Only edits can be published, and not while a job runs").
     const plan = planPublish(root, body)
     if (plan.status !== 200) throw new Refused({ status: plan.status, message: plan.body.error, conflicts: plan.body.conflicts })
-    if (!enabled({ ...(try session.get()), unpublished: true }, { type: "publish", changes: 0 })) throw notNow("publish")
+    const current = try session.get()
+    if (!enabled({ ...current, unpublished: true }, { type: "publish", changes: 0 })) throw notNow("publish")
     try writePublishedFiles(files, path, root, body, plan.disk)
     const { manifest } = plan
-    if (!manifest.changes.length) try clearManifest
-    else {
-      try files.makeDirectory(path.dirname(stateFile(root)), { recursive: true })
-      try files.writeFileString(stateFile(root), JSON.stringify(plan.state, null, 2) + "\n")
-      try files.writeFileString(manifestFile(root), JSON.stringify(manifest, null, 2) + "\n")
-    }
-    try act({ type: "edit" })
+    try savePublishManifest(files, path, root, plan.state, manifest)
+    if (!current.unpublished) try act({ type: "edit" })
     try act({ type: "publish", changes: manifest.changes.length })
     markTreeCitationsDirty(tree)
     try runCheck()
@@ -471,7 +520,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     const agent = typeof name === "string" && Object.hasOwn(agents, name) ? agents[name] : undefined
     if (!agent) throw new Refused({ status: 400, message: `no agent ${String(name)}` })
     const check = checkCommand(root)
-    const prompt = promptFor(readManifest(root), { skill: skillPath(root), check })
+    const prompt = promptFor(readManifest(root), { check })
     const signOff = { signOff: signsOff(root) }
     const owned = ownedFiles(root, signOff)
     const command = agent.command({ root, check })
@@ -494,6 +543,7 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   /** What each route does; the session decides whether it may. */
   effect function post(route: string, body: any) {
     switch (route) {
+      case "/api/dirty": return try setDirtyState(session, act, body.unpublished)
       case "/api/publish": return try publish(body)
       // spec/index.md, "Story: Build the app": the project's own build script, as a job.
       case "/api/build": {
@@ -559,24 +609,31 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
     if (notify) try PubSub.publish(touched, undefined)
   })), scope)
 
-  try watchPrototypes(root, files, path, scope, protoTouched)
+  try watchPrototypes(root, scope, protoTouched)
 
   /** What a page hears: its job's progress, a little at a time, and when the specs or prototypes change. */
-  const events = buildEventStream(ticks, session.changes, touched, protoTouched, () => effect {
-    return sseFrame("job", { session: try session.get(), jobs: viewJobs(jobs), check, app: { script: appMeta.script, url: app.url, log: [...app.log], buildable: appMeta.buildable } })
-  })
+  const events = makeTrackedEventStream(
+    ticks,
+    session,
+    touched,
+    protoTouched,
+    lock,
+    () => effect { act({ type: "discard" }) catch () => undefined },
+    () => ({ revision: jobRevision, jobs: viewJobs(jobs), check, app: { script: appMeta.script, url: app.url, log: [...app.log], buildable: appMeta.buildable } }),
+  )
 
   return {
     snapshot,
     /** A request for this project, past the guards every request meets. */
     handle: effect (method: string, route: string, request: HttpServerRequest.HttpServerRequest, allowedOrigins: readonly string[]) => {
+      if (route === "/api/events" && method !== "GET") throw new Refused({ status: 405, message: "method not allowed" })
       if (route === "/api/events") return HttpServerResponse.stream(events, { contentType: "text/event-stream", headers: { "cache-control": "no-store", connection: "keep-alive" } })
       if (method === "GET" && route === "/api/project") return json(200, try snapshot())
       if (method === "GET" && route === "/api/device") return json(200, try tryPromise({ try: () => deviceView(root, app.url), catch: (e) => new Refused({ status: 500, message: messageOf(e) }) }))
-      if (method !== "POST") return try handleReadOnlyGet(tree, slot, method, route, allowedOrigins)
+      if (method !== "POST") return try handleReadOnlyGet(tree, slot, protoToken, method, route, allowedOrigins)
       if (route === "/api/prototypes/notes") {
         const body = try parseJsonBody(request, PROTO_NOTES_MAX_BYTES)
-        return try protoLock.withPermits(1)(handlePrototypeNotePost(root, slot, body, protoTouched))
+        return try protoLock.withPermits(1)(handlePrototypeNotePost(root, slot, protoToken, body, protoTouched))
       }
       const body = try parseJsonBody(request)
       const direct = try handleReadOnlyPost(tree, route, body)
@@ -591,8 +648,10 @@ const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/
 
 /** The studio's HTTP server on 127.0.0.1, at `port` or the next free one after it. `open` is the project shown first. */
 export effect function startStudio({ projects, open = projects[0].id, port = 4321, agents = AGENTS }: { projects: Project[]; open?: string; port?: number; agents?: Record<string, Agent> }) {
+  const protoToken = makeProtoToken()
+  try Scope.addFinalizer(try Scope.Scope, Effect.sync(() => closeSimWorker()))
   const lives = new Map<string, Effect.Success<ReturnType<typeof studio>>>()
-  for (const [slot, p] of projects.entries()) lives.set(p.id, try studio(p, slot, agents, { root: p.root }))
+  for (const [slot, p] of projects.entries()) lives.set(p.id, try studio(p, slot, agents, { root: p.root }, protoToken))
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   try tryPromise({ try: () => buildPage(), catch: (e) => new Refused({ status: 500, message: `the page did not build: ${messageOf(e)}` }) })
@@ -620,7 +679,7 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
     const url = Effect.try({ try: () => new URL(request.url, `http://${host}`), catch: () => new Refused({ status: 400, message: "invalid request URL" }) }) catch () => undefined
     if (!url) return HttpServerResponse.setHeaders(json(400, { error: "invalid request URL" }), STUDIO_SECURITY_HEADERS)
     if (url.pathname.startsWith("/prototypes/")) {
-      return handlePrototypeRequest(projects, request, url, host) catch (e) =>
+      return handlePrototypeRequest(projects, protoToken, request, url, host) catch (e) =>
         HttpServerResponse.setHeaders(json(e instanceof Refused ? e.status : 400, { error: messageOf(e) }), {
           "x-content-type-options": "nosniff",
           "cache-control": "no-store",
@@ -668,14 +727,17 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
 error NotServing { cause: unknown }
 
 /** The address `.studio/serving.json` names, when the Studio there answers for `root`. */
-effect function servingAt(root: string) {
+export effect function servingAt(root: string) {
   const files = try FileSystem.FileSystem
   const http = try HttpClient.HttpClient
   const recorded = try files.readFileString(servingFile(root))
   const url: string = try Effect.try({ try: () => JSON.parse(recorded).url, catch: (cause) => new NotServing({ cause }) })
-  const api = try Effect.try({ try: () => Object.assign(new URL("/api/project?project=.", url), { hostname: "127.0.0.1" }).href, catch: (cause) => new NotServing({ cause }) })
+  if (typeof url !== "string") throw new NotServing({ cause: "invalid studio address" })
+  const parsed = try Effect.try({ try: () => new URL(url), catch: (cause) => new NotServing({ cause }) })
+  if (parsed.protocol !== "http:" || !LOOPBACK_HOST.test(parsed.host.toLowerCase())) throw new NotServing({ cause: "non-loopback studio address" })
+  const api = Object.assign(new URL("/api/project?project=.", parsed), { hostname: "127.0.0.1" }).href
   const shown: any = try Effect.timeout(effect { return try (try http.get(api)).json }, "2 seconds")
-  return shown?.project?.root === root ? url : undefined
+  return shown?.project?.root === root ? parsed.href : undefined
 }
 
 /**

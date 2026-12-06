@@ -1610,7 +1610,7 @@
     },
     "spec/agent/conversation/planning.md": {
       "@document": [
-        "8295661027c3"
+        "438dc606ddef"
       ],
       "## Story: Ask the agent to do something and hear what happened": [
         "8e3caec206dd"
@@ -1716,7 +1716,7 @@
         "ba0ace9c1b31"
       ],
       "Story: Ask the agent to do something and hear what happened / A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole": [
-        "bca82b4a93a3",
+        "f1e7c6a23519",
         "3a7d3e4ba93e"
       ],
       "Story: Ask the agent to do something and hear what happened / The first admitted tool calls can acknowledge a turn that has not already sent a receipt": [
@@ -1725,7 +1725,7 @@
         "90058a8768e7"
       ],
       "Story: Ask the agent to do something and hear what happened / A direct request to open an app gets one receipt before planning": [
-        "68b64f6f039c",
+        "c3dfd279c10e",
         "fb3db663f8a7"
       ],
       "Story: Ask the agent to do something and hear what happened / A tool call the model wrote as text never reaches the owner, and its step is asked again once": [
@@ -1792,6 +1792,26 @@
         "83447c05c09e",
         "0837c6e9a74a"
       ],
+      "## Story: Hear only what my phone read or did": [
+        "6bed7e7c6ef8"
+      ],
+      "Story: Hear only what my phone read or did / A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort": [
+        "2ec2e8f45172",
+        "900fd049180e"
+      ],
+      "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
+        "a196d4d62aff",
+        "bbe4209ff20d"
+      ],
+      "Story: Hear only what my phone read or did / A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort": [
+        "7cf11d04c6e1",
+        "a52f7ff06472",
+        "4e9103f5318f"
+      ],
+      "Story: Hear only what my phone read or did / A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort": [
+        "149c34eefdc6",
+        "7b7a34885072"
+      ],
       "## Story: Let my plugins learn from a finished turn": [
         "314124c4bf43"
       ],
@@ -1809,58 +1829,58 @@
       ],
       "Story: See a reply as it is written / Only a message that starts its own turn streams text, a repeat waits for its reply, and a refusal opens no stream": [
         "53f6e370a0d2",
-        "7601d70295c4",
-        "18eadf6acd55"
+        "2b235d7586bd",
+        "97ec578b9d2f"
       ],
       "Story: See a reply as it is written / A frame is written only when the one before it has left, and nothing waits while the transport is free": [
         "6b9dcbe16ca5",
-        "d40ae6024629",
-        "107bc1d0eb0a"
+        "356a4f0bb0f3",
+        "a7fd05c99993"
       ],
       "Story: See a reply as it is written / The frames written rebuild exactly the text the client holds": [
         "a6cc8dd622fe",
         "0fa1ead65a22",
-        "fdb6f3cefaaa"
+        "8183c0024d81"
       ],
       "Story: See a reply as it is written / A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark": [
-        "269b3b04b61a",
-        "90aa22499b17",
-        "fdb6f3cefaaa"
+        "a5585939b036",
+        "77be50598932",
+        "d1f7cb588fe1"
       ],
       "Story: See a reply as it is written / A replacement never shortens the text to a prefix of itself unless the model restarted": [
         "dfe17962d808",
-        "ae3050b95c75",
-        "fdb6f3cefaaa"
+        "e0f730261740",
+        "fefb9a5cb3ea"
       ],
       "Story: See a reply as it is written / Appended text carries the whole text again once the units appended since the last whole text reach the larger of 2048 and that text's length": [
         "e1445a730386",
         "df497b9de63c",
-        "fdb6f3cefaaa"
+        "8183c0024d81"
       ],
       "Story: See a reply as it is written / Progress is display only, and only the newest waiting progress is written": [
-        "232d61ce0684",
-        "0acfa88b7b1f",
-        "fdb6f3cefaaa"
+        "2e3a0cd4341b",
+        "9221efc945c0",
+        "8183c0024d81"
       ],
       "Story: See a reply as it is written / The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it": [
         "29a6e4dca131",
         "dcf2d6ab2f31",
-        "fdb6f3cefaaa"
+        "8183c0024d81"
       ],
       "Story: See a reply as it is written / The early reply is written at most once, and a stream that announced it carries the same action results if it ends with done": [
-        "c929477a8982",
-        "81b4267d6ae0",
-        "fdb6f3cefaaa"
+        "d0ac88874382",
+        "2e6915b4a2c0",
+        "8183c0024d81"
       ],
       "Story: See a reply as it is written / Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written": [
         "e35e57ba6eb9",
-        "0d21f53595c0",
-        "215bf3453251"
+        "3ee97383ac3e",
+        "c1bf4a03d100"
       ],
       "Story: See a reply as it is written / A client that leaves aborts the turn it streams, and nothing more is written to it": [
         "5a364ffb9656",
         "509f393ebc02",
-        "fdb6f3cefaaa"
+        "8183c0024d81"
       ]
     },
     "spec/agent/conversation/turnContext.md": {
@@ -1889,8 +1909,12 @@
         "e4c3997ab1d2"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes": [
-        "cb6a577f27cb",
+        "416626fe4722",
         "d3ad47e36e90"
+      ],
+      "Story: Tell the agent what my screen shows, and nothing more / A view the phone withholds is told to the model as private, so nothing on it is described, guessed or pressed": [
+        "6a8d45953388",
+        "a827d09ae14f"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A reviewed email is kept only when every field is valid and it fits 48,000 bytes": [
         "ff18f6fdac5a",
@@ -1919,32 +1943,32 @@
       ],
       "Story: Offer the agent only what my device advertised / The capability vocabulary is closed and versioned, with one wire name per capability": [
         "430b318cd8b1",
-        "56dc89e793ec"
+        "ac43990b0a6a"
       ],
       "Story: Offer the agent only what my device advertised / A request negotiates exactly the capabilities its header names, and only on a live enrollment": [
         "5733f430b4f1",
         "9182359eefbc",
-        "5562bd2542f0"
+        "b51f8f21101d"
       ],
       "Story: Offer the agent only what my device advertised / A device speaks one reminder record version": [
         "46b8f4af4fd0",
         "e6dda9737b2e",
-        "52d38235c481"
+        "d784a1d9b35e"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
         "d0c779d606d5",
         "84a2bbde80af",
-        "3c2bdb34af13"
+        "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
         "5d66e92ea57d",
         "5ed29c2ed8ea",
-        "3c2bdb34af13"
+        "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / A newer operation cannot use an older capability version": [
         "f95797feadde",
         "6d8b5fc88ae7",
-        "a6f325346725"
+        "825171fc23fc"
       ],
       "Story: Offer the agent only what my device advertised / The enabled-view profile changes only against the revision the device read": [
         "5b978cf4f0ea",
@@ -1953,12 +1977,12 @@
       "Story: Offer the agent only what my device advertised / Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views": [
         "7cfae7573a89",
         "f492204a61dc",
-        "267c5544243c"
+        "4791c63ba41f"
       ],
       "Story: Offer the agent only what my device advertised / An open-view proposal runs only on the profile revision it bound and a view the profile enables": [
         "812b06b14f62",
         "e252d0a3e977",
-        "69593b614988"
+        "c62af29ca99d"
       ]
     },
     "spec/core/sessions.md": {
@@ -2119,7 +2143,7 @@
         "ff976709e07c"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card": [
-        "f0e54dd65cef",
+        "7ea59f3cd6bc",
         "0f703479f629"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal's identity is its request message and its operation, so a repeat returns the same request": [
@@ -2197,6 +2221,163 @@
         "075ca359aef1"
       ]
     },
+    "spec/core/receipts.md": {
+      "@document": [
+        "6c2826bc5e23"
+      ],
+      "## Story: Confirm only a committed requested effect": [
+        "a83761627ca7"
+      ],
+      "Story: Confirm only a committed requested effect / ReceiptOutcome evidence determines which receipts prove a committed result": [
+        "e3b0c44298fc",
+        "4aeabd7779c8"
+      ],
+      "Story: Confirm only a committed requested effect / A settled handler supplies outcome evidence before any callback is delivered": [
+        "2dc9c8f859e2",
+        "efc7052d00c7",
+        "4f4670c8063d"
+      ],
+      "Story: Confirm only a committed requested effect / Delivery rechecks the exact text and receipt IDs after hooks have run": [
+        "f640dd9aaea1",
+        "1e3914d7fd8e",
+        "bd8375fe8242"
+      ],
+      "Story: Confirm only a committed requested effect / Automatic retries require an idempotency contract for mutating actions": [
+        "e3b0c44298fc",
+        "8b6ac324b9a1"
+      ]
+    },
+    "spec/os/android/bridge.md": {
+      "@document": [
+        "aacd90f98a92"
+      ],
+      "## Story: Admit a bridge call only with current evidence": [
+        "472cdd3e4423"
+      ],
+      "Story: Admit a bridge call only with current evidence / A call is admitted only when the plugin is registered and every fact the operation needs holds": [
+        "1f6bb951b669",
+        "9d0e4a1dc301"
+      ],
+      "Story: Admit a bridge call only with current evidence / Android's permission prompt is asked only for a call that is otherwise admitted": [
+        "de91402ddb86",
+        "55f913d15e39",
+        "8edea2532150"
+      ],
+      "## Story: Keep my app's page alive and honest through its Activity's life": [
+        "1b926650d51d"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / A new page never loads mixed content, and a dead page is never used again": [
+        "e683ea7975db",
+        "ef9ef8d38b11"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / Renderer death destroys the dead page and recreates the Activity on its next start": [
+        "e3b0c44298fc",
+        "dcb74b87ca13",
+        "b0c488583ec8"
+      ],
+      "Story: Keep my app's page alive and honest through its Activity's life / A stopped page is paused and a started page resumes": [
+        "e3b0c44298fc",
+        "d28290be266c",
+        "b0c488583ec8"
+      ],
+      "## Story: Report a device change only as Android confirmed it": [
+        "a944595e477d"
+      ],
+      "Story: Report a device change only as Android confirmed it / A write is Applied only when the provider committed it and the readback confirmed it": [
+        "4f03d3a7c85b",
+        "f64ea8230d09"
+      ],
+      "Story: Report a device change only as Android confirmed it / Only an Applied write yields a committed receipt; a handoff never does": [
+        "33593ff55aba",
+        "87d6ef20a5da",
+        "9ad21faeb50c"
+      ],
+      "Story: Report a device change only as Android confirmed it / An Uncertain write blocks another write until an explicit read that began after it settled": [
+        "bfb8e93761b7",
+        "6c1f4658d727",
+        "9b5f3e87eae2"
+      ]
+    },
+    "spec/os/android/system.md": {
+      "@document": [
+        "32f01851c17b"
+      ],
+      "## Story: Hand me to Android's own screens and apps": [
+        "e0fbd7fa017c"
+      ],
+      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
+        "06cff7b9a286",
+        "a46f82d508e0",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
+        "424bc466e108",
+        "96100d38018d",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
+        "23c0475b5e70",
+        "89315d6bc592",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
+        "6f763c1a6716",
+        "c45a3e091da1",
+        "f7c76b58f6f5"
+      ],
+      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
+        "d4a8e5b989bf",
+        "870a8cf1d675"
+      ],
+      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
+        "7e990329d686",
+        "a48d380e8a3d",
+        "96523d7c90f1"
+      ],
+      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
+        "918b914da4c6",
+        "45077cf7cccc"
+      ],
+      "## Story: Report device facts honestly": [
+        "b2673c3e8989"
+      ],
+      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
+        "027b55e3d30b",
+        "944abb4e7665"
+      ],
+      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
+        "c1b654cb1ed5",
+        "6dff4ab3d8d5"
+      ],
+      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
+        "f1528192b23c",
+        "2052a63fbfd1"
+      ],
+      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
+        "88b1618407a0",
+        "8f703943fc8f"
+      ],
+      "## Story: Change volume, mute or brightness and see what Android applied": [
+        "ace41bf6815d"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
+        "0956a80a17a9",
+        "27c493f781b1",
+        "ab31fe3e58ad"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
+        "b8441a773f50",
+        "0be9256e04e5",
+        "a894d38c7991"
+      ],
+      "## Story: Ask for a default role": [
+        "21df526e9dc9"
+      ],
+      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
+        "2d64d7fd9788",
+        "6180717587c1"
+      ]
+    },
     "spec/agent/deviceActions/operations.md": {
       "@document": [
         "631730e9ce29"
@@ -2209,24 +2390,24 @@
         "4fa13d0a3c49"
       ],
       "Story: Propose only operations the device can check / Each operation has one capability need, which a clock-only device meets only for the Clock handoff": [
-        "3d72eae562f5",
-        "cb0c4c224132",
-        "541e2a08785a"
+        "6a9e694164b1",
+        "34fd0fd5b52e",
+        "e663a913be31"
       ],
       "Story: Propose only operations the device can check / A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability": [
         "455c2052909a",
         "f8b0599e4731",
-        "3c2bdb34af13"
+        "a6d4d3f74075"
       ],
       "Story: Propose only operations the device can check / A proposal is valid only when its shape, its need and its binding all hold": [
         "30bb96bf6e7e",
         "1c55eb570a15",
-        "b7c31628dd41"
+        "98f9ab569d64"
       ],
       "Story: Propose only operations the device can check / A photo capture names the front or back lens only when the request negotiated it": [
         "0b926fbfa5da",
         "3dcd6700da14",
-        "1156191eb63d"
+        "4412838e7952"
       ],
       "Story: Propose only operations the device can check / A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days": [
         "3022f73c1d3c",
@@ -2249,42 +2430,42 @@
         "1f3ed40eb314",
         "2b35dc531eb1"
       ],
-      "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card": [
-        "32b6e5785105",
-        "d5ed2309a4a1"
+      "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
+        "eca90b5d0a64",
+        "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
-        "5f2d33a72541",
-        "a46a693a317b",
-        "0f3eaf2f750e"
+        "dc63a1d24ad5",
+        "b8db4db8fabd",
+        "0a221ec8a187"
       ],
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
         "7654933b9e2d",
         "88d52e8c6163",
-        "fa4bd47dd0c5"
+        "da28d73983e9"
       ],
       "Story: Propose only operations the device can check / Only a read whose result answers the owner's request completes that request": [
         "31997858d434",
         "323484104247",
-        "76efef4e96a8"
+        "2e06998e4370"
       ],
       "## Story: Learn exactly what the device did": [
         "becbbe76c01b"
       ],
       "Story: Learn exactly what the device did / A receipt is admitted only when its evidence agrees with what it reports": [
-        "920c5db2bee7",
+        "39aef7616413",
         "ddd7bea215ce",
         "82deeca19eef"
       ],
       "Story: Learn exactly what the device did / A latest-sender read is answered in fixed words from its approved result, and the model is offered the whole address only when the device negotiated it": [
         "fb26c2cade0c",
         "39f9ef1d165e",
-        "d23c2638ceb0"
+        "0bcd6f0bc4ac"
       ],
       "Story: Learn exactly what the device did / A captured photo's library ID reaches the agent only when the request negotiated it": [
         "086663cd0063",
         "b1abe19f197d",
-        "fa4bd47dd0c5"
+        "da28d73983e9"
       ],
       "Story: Learn exactly what the device did / Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran": [
         "08b81c636b5a",
@@ -2294,7 +2475,7 @@
       "Story: Learn exactly what the device did / Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied": [
         "8b61f1b47627",
         "99982084b1c4",
-        "5e4b96e02c77"
+        "fa2b15d6f115"
       ]
     },
     "spec/agent/deviceActions/replyDraft.md": {
@@ -2331,24 +2512,24 @@
       "## Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them": [
         "40f4209bba4c"
       ],
-      "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A surface operation is bound to the owner's message only on a direct-request turn and as the owner asked": [
-        "6892272227e7",
+      "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A surface operation is bound to the owner's message only when the turn admits it directly and the owner asked for it": [
+        "8312dc7d640d",
         "456663c63d40"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A photo runs without its card only when the owner's own message asks for one now": [
         "07c74e30f231",
         "c0c78144465f",
-        "c62412ad768d"
+        "08a2c6ee362d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A named camera is captured only as the owner requested and the phone supports": [
         "63fff493ee78",
         "ff6c301fbc2d",
-        "3dedad8812bc"
+        "2fe4c1d9e374"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / An app view opens with VIEWS where views arrive as completed actions, else with open_view as the installation's profile enables it": [
         "7fda46e5bca4",
         "7d150fc80569",
-        "c62412ad768d"
+        "08a2c6ee362d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A new note is proposed only while the owner's Notes screen selects the phone's own Notes": [
         "d1ec5afcdc71",
@@ -2357,22 +2538,22 @@
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A new note runs without its card only when its title and body are the owner's own words": [
         "eac0a88da8ff",
         "d869a66b089e",
-        "c62412ad768d"
+        "08a2c6ee362d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A Maps read names exactly the place or route selected on the owner's Maps screen": [
         "1ac02c5c25bf",
         "033a5aec3397",
-        "c62412ad768d"
+        "08a2c6ee362d"
       ],
       "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them / A Photos proposal names only the item open in the viewer or library IDs the phone returned": [
-        "825dbc15da93",
+        "f5392d7e46da",
         "86f5c74296f6",
-        "c62412ad768d"
+        "08a2c6ee362d"
       ]
     },
     "spec/agent/deviceActions/telephony.md": {
       "@document": [
-        "39f5a889832f"
+        "41b70dd5d3b3"
       ],
       "## Story: Call or text the person I named, as I named them": [
         "ddbc4b917e73"
@@ -2400,7 +2581,7 @@
         "2c3aa267684c"
       ],
       "Story: Call or text the person I named, as I named them / A request to open the dialer is the model's keypad, filled only with a number the owner wrote": [
-        "48b67f80e70d",
+        "b536b147c43a",
         "0b1afabae98b"
       ],
       "Story: Call or text the person I named, as I named them / An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad": [
@@ -2435,7 +2616,7 @@
         "b1471f3d5647"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked": [
-        "5bdf0ef0280d",
+        "ddb1009451c4",
         "bbd91a4a8f06"
       ],
       "## Story: Tell me about the texts on my phone": [
@@ -2450,7 +2631,7 @@
         "120e074800c9"
       ],
       "Story: Tell me about the calls on my phone / A read of the phone's recent calls runs as asked unless the owner asked to review it": [
-        "8a1486b5b803",
+        "b6a4c0305ea4",
         "4aef7b3e6309",
         "fc7099ba1a32"
       ],
@@ -2458,7 +2639,7 @@
         "a0402727b2e5"
       ],
       "Story: Hear what my phone did with a call, text or contact change, as far as it shows / A settled telephony request is answered by the model from its stored result": [
-        "368ae3dfe23d",
+        "1ffb9550c042",
         "69bd927ad4cf"
       ]
     },
@@ -2839,7 +3020,7 @@
     },
     "spec/agent/schedule/scheduledTasks.md": {
       "@document": [
-        "d3bb9ca55d8d"
+        "29f951103241"
       ],
       "## Story: Keep a recurring task exact through retries, races and restarts": [
         "11958572ea40"
@@ -2849,17 +3030,22 @@
         "38969f00e08f"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / An occurrence is delivered at most once": [
-        "a73592c1ddf9",
-        "fd418182eccd",
+        "3bc5a1573b95",
+        "397521dcf556",
         "b0942aa865b6"
+      ],
+      "Story: Keep a recurring task exact through retries, races and restarts / The owner's run delivers once more and leaves the schedule as it was": [
+        "26f752f36637",
+        "def09b4a906d",
+        "efc3934c4b5c"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / A delivery that cannot happen now is retried at most three times, then the occurrence fails": [
         "02a3bc7df047",
         "6d388959bcf9",
-        "2d8574e8d2f6"
+        "efc3934c4b5c"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs": [
-        "6f0fe916e4c1",
+        "7299b650d6e5",
         "061b51b44318",
         "bac2cb6d8766"
       ],
@@ -2891,10 +3077,10 @@
         "d7b5c17294a2",
         "33bb034f8bb0"
       ],
-      "Story: Answer a scheduled task from my list / Fire now reports fired, skipped, deferred, failed or raced": [
-        "8dba4f0be28b",
-        "098ba11e2f36",
-        "2d8574e8d2f6"
+      "Story: Answer a scheduled task from my list / Fire now reports fired, skipped, failed or raced": [
+        "0e5e76fe51b9",
+        "5870fd78f300",
+        "e850c8ec32ab"
       ]
     },
     "spec/agent/schedule/triggers.md": {
@@ -2962,6 +3148,11 @@
       "Story: Deliver a prompt only to the conversation I chose / A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing": [
         "7845bc0ae9f9",
         "5b8f5602422d"
+      ],
+      "Story: Deliver a prompt only to the conversation I chose / A run that stored a reply leaves the owner one notice that opens its conversation": [
+        "b59955c39393",
+        "641c187accea",
+        "3382747f5220"
       ]
     },
     "spec/core/atomicPublication.md": {
@@ -3811,7 +4002,7 @@
     },
     "spec/assistant/checkin.md": {
       "@document": [
-        "5b94f33bd9b5"
+        "560a4592e711"
       ],
       "## Story: Summarize my day only from a real answer": [
         "aa88db8667c6"
@@ -4326,29 +4517,34 @@
     },
     "spec/assistant/scheduledDossiers.md": {
       "@document": [
-        "c9f3fb84d24d"
+        "268e185ca050"
       ],
       "## Story: Prepare my day once, after I am up": [
         "1a0163d49500"
       ],
       "Story: Prepare my day once, after I am up / A change of the dossier's control starts a new generation and drops any admission": [
         "2497a4566b2e",
-        "aa0dd3920b76"
+        "16e0327ecb36"
       ],
       "Story: Prepare my day once, after I am up / Only the owner's own foreground or unlock activity is admitted, once per owner day": [
         "ee2daf8bfac9",
-        "4260a0349116",
-        "f612c3112006"
+        "f3e13ada837a",
+        "5047fdb7aa8c"
+      ],
+      "Story: Prepare my day once, after I am up / A move of the owner's clock renumbers the stored times onto the new clock": [
+        "493ba395b683",
+        "b91a4ea194fa",
+        "5047fdb7aa8c"
       ],
       "Story: Prepare my day once, after I am up / The dossier fires automatically only on the day of a current admission, and consumes it": [
-        "e3b0c44298fc",
-        "5d1f5c79d47c",
-        "f612c3112006"
+        "70bc713f6e70",
+        "2d1cd89e7669",
+        "5047fdb7aa8c"
       ],
       "Story: Prepare my day once, after I am up / A dossier can fire on two days, and a control change can drop a pending admission": [
         "e3b0c44298fc",
-        "3f3812a673fa",
-        "f612c3112006"
+        "0a2a8e7f35fe",
+        "5047fdb7aa8c"
       ]
     },
     "spec/assistant/timezone.md": {
@@ -4393,12 +4589,12 @@
         "2a9370c5fc48"
       ],
       "Story: Keep my to-do list as I asked, once / An item is added unless an open item already says the same, unless the owner confirms the duplicate": [
-        "1768dbd303d9",
+        "5dd318df93a1",
         "52ff86ef8948",
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / A change by text applies only when exactly one item matches": [
-        "86b8d1fdd4b5",
+        "25eb5f7a0377",
         "0eeb4f1dcc78",
         "f0cb149be6aa"
       ],
@@ -4408,7 +4604,7 @@
         "57dde5b70fcf"
       ],
       "Story: Keep my to-do list as I asked, once / A miss offers the items that share most of its words, and changes nothing": [
-        "e0a7a1a6d155",
+        "3bfdcc35dd43",
         "5c985e957d63"
       ],
       "Story: Keep my to-do list as I asked, once / An item's completion time is set exactly while it is completed": [
@@ -4417,8 +4613,8 @@
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / Clearing the list removes only the previewed items, and only after the owner confirms": [
-        "ef39ae942a01",
-        "20b5e556e9bc",
+        "1eb8e698cf4d",
+        "d3e9474cae3d",
         "f0cb149be6aa"
       ],
       "Story: Keep my to-do list as I asked, once / A list can hold a confirmed duplicate, refuse an ambiguous change, and be cleared after confirmation": [
@@ -4573,7 +4769,7 @@
         "26529cffdef7"
       ],
       "## Story: Tell me a Browser command was sent, never that the page finished": [
-        "9daef99e457e"
+        "4e3d287ad355"
       ],
       "Story: Tell me a Browser command was sent, never that the page finished / A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain": [
         "13d30958d758",
@@ -5844,11 +6040,11 @@
         "0f45a9b053f1"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A lookup finds the events that hold the most asked words, preferring their titles": [
-        "a67e6fc8b1d1",
+        "e5d01c9aa9d3",
         "d6ff87701b91"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A trip question shows everything from the first event at the place to the end of the last": [
-        "da77663b1c0e",
+        "310479d94efd",
         "82b7c1e566df"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A whole-day read names its first and last day, and code finds the midnights": [
@@ -5866,6 +6062,10 @@
       ],
       "## Story: Ask when I am free and get openings from my real calendar": [
         "8916aa374d0c"
+      ],
+      "Story: Ask when I am free and get openings from my real calendar / The next event and free time are read on the phone where the phone offers those reads": [
+        "98f40db092be",
+        "3edb39174456"
       ],
       "Story: Ask when I am free and get openings from my real calendar / A free-time question reads exactly the asked window and answers only from a complete read": [
         "f83609812765",
@@ -6125,7 +6325,7 @@
         "c94a52ccb9e2"
       ],
       "Story: See and create times in the zone I am asking about / A stated clock time is refused only where the owner's words give another": [
-        "e317ff4d4490",
+        "72d33ab1d3ec",
         "9ce842d967ce"
       ],
       "Story: See and create times in the zone I am asking about / The owner's words are read for a free-time window only to note one they seem to give otherwise": [
@@ -6157,7 +6357,7 @@
         "f74a8d0b292e"
       ],
       "Story: Share only the exact current Calendar information I reviewed / A named read opens Share for the owner's existing selected event": [
-        "e92755f6d821",
+        "408e5bce5bd1",
         "e5347ef21216"
       ],
       "Story: Share only the exact current Calendar information I reviewed / The read window covers the whole second around the selected start": [
@@ -6172,7 +6372,7 @@
         "19adf8c049c4"
       ],
       "Story: Propose on my phone only the Calendar request I made / A phone Calendar proposal is offered only where its record may be proposed": [
-        "60b4e44b5c43",
+        "a5e82810738e",
         "dbe5ed762365"
       ],
       "Story: Propose on my phone only the Calendar request I made / A selected target, a chosen calendar and a named event are the ones the owner gave": [
@@ -6180,15 +6380,23 @@
         "d4f3f820a3ae"
       ],
       "Story: Propose on my phone only the Calendar request I made / A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock": [
-        "1faaef539106",
+        "8bffff6756da",
         "31f25bbe3a6b"
       ],
       "Story: Propose on my phone only the Calendar request I made / The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words": [
-        "6737f696edb6",
+        "803d951f54ef",
         "4ab2744886e2"
       ],
+      "Story: Propose on my phone only the Calendar request I made / An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone": [
+        "a749d5ff89cf",
+        "2b5e00071ac2"
+      ],
+      "Story: Propose on my phone only the Calendar request I made / A deletion of an event the owner pointed at by its time follows the read of its day, as a review of that one event": [
+        "70bfe902d943",
+        "4d98a2c62aaa"
+      ],
       "Story: Propose on my phone only the Calendar request I made / A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for": [
-        "793e9c7c8a97",
+        "2352f7c22a7e",
         "0abc447c6124"
       ],
       "Story: Propose on my phone only the Calendar request I made / A change after a shared read is the edit the model read from the owner's request, keeping every other field": [
@@ -7352,7 +7560,7 @@
         "53b9314de8c3"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Each control review is checked against the revision this setup wrote, and its destination against the owner's writable calendars": [
-        "1112aa3da93b",
+        "da4ca7f118af",
         "72c4c0b6cf04",
         "11bf8ec3a892"
       ],
@@ -9132,14 +9340,14 @@
         "cf5b22967e55"
       ],
       "Story: Admit a request only for a live credential of an active account / Inference reads one cached decision and refreshes it outside the request": [
-        "7869fe2c5e30",
-        "5320356ef409",
+        "0a1e85b5ed75",
+        "76d87443cb30",
         "44213b5b2c34"
       ],
       "Story: Admit a request only for a live credential of an active account / A read-only deployment returns inference before accounting and revalidates verified accounts after idle time": [
         "020cb915e51b",
         "919b058fb001",
-        "b4785f7047f1"
+        "3790eff6ec6c"
       ]
     },
     "spec/cloud/identity/signInMethods.md": {
@@ -9781,7 +9989,7 @@
       "Story: Answer a maps request once and pay for it once / On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer": [
         "bfa8844a2111",
         "c946c8fa4638",
-        "1f96fd6416ba"
+        "99d2ce37561d"
       ],
       "Story: Answer a maps request once and pay for it once / A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing": [
         "95097b7d9ea2",
@@ -10067,13 +10275,13 @@
         "eeb3f620e627"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / READ, WRITE, EDIT and FILE work on workspace files for an admin": [
-        "c93f901d166b",
-        "2e0a63197cff",
+        "fd7d6bfb43bf",
+        "857b84f79131",
         "caffe35bcb4e"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web": [
-        "02dac0af3900",
-        "b027cac1b452",
+        "69ba46e02211",
+        "cb94b4f21978",
         "caffe35bcb4e"
       ]
     },
@@ -10284,8 +10492,8 @@
         "0779a5193d2b"
       ],
       "Story: Control an authorized computer session / COMPUTER_USE, WINDOW, CLIPBOARD and COMPUTER_USE_AGENT act on the owner's computer": [
-        "2de9faa4d5b7",
-        "a86efb7e1e15",
+        "34d9735e04ea",
+        "dd8782554279",
         "10627e19935f"
       ]
     },
@@ -10429,32 +10637,6 @@
         "ba55e985430c",
         "1902663ba547",
         "7de32b3d3098"
-      ]
-    },
-    "spec/core/receipts.md": {
-      "@document": [
-        "6c2826bc5e23"
-      ],
-      "## Story: Confirm only a committed requested effect": [
-        "a83761627ca7"
-      ],
-      "Story: Confirm only a committed requested effect / ReceiptOutcome evidence determines which receipts prove a committed result": [
-        "e3b0c44298fc",
-        "4aeabd7779c8"
-      ],
-      "Story: Confirm only a committed requested effect / A settled handler supplies outcome evidence before any callback is delivered": [
-        "2dc9c8f859e2",
-        "efc7052d00c7",
-        "4f4670c8063d"
-      ],
-      "Story: Confirm only a committed requested effect / Delivery rechecks the exact text and receipt IDs after hooks have run": [
-        "f640dd9aaea1",
-        "1e3914d7fd8e",
-        "bd8375fe8242"
-      ],
-      "Story: Confirm only a committed requested effect / Automatic retries require an idempotency contract for mutating actions": [
-        "e3b0c44298fc",
-        "8b6ac324b9a1"
       ]
     },
     "spec/core/actionReceipts.md": {
@@ -12841,10 +13023,10 @@
     },
     "spec/core/release.md": {
       "@document": [
-        "ae91bd126a86"
+        "032e69c867f1"
       ],
       "## Story: Install the replacement through existing npm entry points": [
-        "9264e4132e9f"
+        "261c491ecec1"
       ],
       "Story: Install the replacement through existing npm entry points / Every release check names the candidate it actually examined": [
         "cc708dc24294",
@@ -14252,57 +14434,6 @@
         "158592d0ce33"
       ]
     },
-    "spec/os/android/bridge.md": {
-      "@document": [
-        "aacd90f98a92"
-      ],
-      "## Story: Admit a bridge call only with current evidence": [
-        "472cdd3e4423"
-      ],
-      "Story: Admit a bridge call only with current evidence / A call is admitted only when the plugin is registered and every fact the operation needs holds": [
-        "1f6bb951b669",
-        "9d0e4a1dc301"
-      ],
-      "Story: Admit a bridge call only with current evidence / Android's permission prompt is asked only for a call that is otherwise admitted": [
-        "de91402ddb86",
-        "55f913d15e39",
-        "8edea2532150"
-      ],
-      "## Story: Keep my app's page alive and honest through its Activity's life": [
-        "1b926650d51d"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / A new page never loads mixed content, and a dead page is never used again": [
-        "e683ea7975db",
-        "ef9ef8d38b11"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / Renderer death destroys the dead page and recreates the Activity on its next start": [
-        "e3b0c44298fc",
-        "dcb74b87ca13",
-        "b0c488583ec8"
-      ],
-      "Story: Keep my app's page alive and honest through its Activity's life / A stopped page is paused and a started page resumes": [
-        "e3b0c44298fc",
-        "d28290be266c",
-        "b0c488583ec8"
-      ],
-      "## Story: Report a device change only as Android confirmed it": [
-        "a944595e477d"
-      ],
-      "Story: Report a device change only as Android confirmed it / A write is Applied only when the provider committed it and the readback confirmed it": [
-        "4f03d3a7c85b",
-        "f64ea8230d09"
-      ],
-      "Story: Report a device change only as Android confirmed it / Only an Applied write yields a committed receipt; a handoff never does": [
-        "33593ff55aba",
-        "87d6ef20a5da",
-        "9ad21faeb50c"
-      ],
-      "Story: Report a device change only as Android confirmed it / An Uncertain write blocks another write until an explicit read that began after it settled": [
-        "bfb8e93761b7",
-        "6c1f4658d727",
-        "9b5f3e87eae2"
-      ]
-    },
     "spec/os/android/files/storage.md": {
       "@document": [
         "3275b0f3e31e"
@@ -15682,7 +15813,7 @@
         "87df87d5cc21"
       ],
       "Story: Name what Files shows without leaking or guessing a file / A card for shown positions exists only when every position resolved to one path, and it executes those paths": [
-        "cd201a30d093",
+        "7b079d8f8418",
         "e49cbd1ec212",
         "87df87d5cc21"
       ],
@@ -16043,7 +16174,7 @@
         "5410fb4c9a2f"
       ],
       "Story: Put the agent's words into an email draft without sending it / An agent's new email reaches only the requesting phone's composer": [
-        "46c5022fed25",
+        "a78c27583aba",
         "8e44ba094845"
       ],
       "Story: Put the agent's words into an email draft without sending it / An inserted reply lands whole in the reviewed draft or is blocked": [
@@ -16071,6 +16202,11 @@
         "c4d235f993b4",
         "fac82077dcd6"
       ],
+      "Story: Read my managed inbox fresh, and only for me / A read of today's mail covers only mail since midnight in the phone's time zone": [
+        "03ebbaa70dbd",
+        "5a377b865799",
+        "b768650014ea"
+      ],
       "Story: Read my managed inbox fresh, and only for me / A read returns mail only for the current owner while permission holds": [
         "6fcb237b86bb",
         "80fc1c19caff",
@@ -16091,8 +16227,8 @@
         "9d4b44eea3ad"
       ],
       "Story: Read my managed inbox fresh, and only for me / INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing": [
-        "c82cdf5ac4c7",
-        "87966e9b0c9d",
+        "5cae9f5f4f60",
+        "d9200894ec61",
         "caffe35bcb4e"
       ],
       "Story: Read my managed inbox fresh, and only for me / Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it": [
@@ -18314,7 +18450,7 @@
     },
     "spec/maps/phonePosition.md": {
       "@document": [
-        "46dc1373595b"
+        "b6d48060bea6"
       ],
       "## Story: Search near me with where my phone is now": [
         "b1a59cd28f7a"
@@ -18332,10 +18468,15 @@
         "620c1b8fb903",
         "db1c2e5ce3d3"
       ],
-      "Story: Search near me with where my phone is now / A reported position never becomes a route origin": [
-        "5c20149ac30b",
+      "Story: Search near me with where my phone is now / A reported position never becomes the start of a route the phone guides": [
+        "882b59cc47f5",
         "8088022ca1a7",
         "545c5463c5a9"
+      ],
+      "Story: Search near me with where my phone is now / How long or how far from where I am is answered from a recent position reported within 100 m": [
+        "d8c73c31e19b",
+        "0579ab203ede",
+        "8f006b67fb63"
       ],
       "## Story: Ask where I am": [
         "e6a2a719dbaa"
@@ -18483,7 +18624,7 @@
     },
     "spec/maps/savedPlaces.md": {
       "@document": [
-        "071ad0d0b0b6"
+        "d464581367a0"
       ],
       "## Story: Keep my saved places safe on this phone": [
         "043c9b682fc1"
@@ -18502,6 +18643,14 @@
       "Story: Save a place with my assistant once / A destination may be a place saved with the assistant, or coordinates the owner names": [
         "5ca84d897b6a",
         "58dbd1d2d656"
+      ],
+      "## Story: Remove a place I saved with my assistant": [
+        "332177714815"
+      ],
+      "Story: Remove a place I saved with my assistant / A place saved with the assistant is removed by its id, or by a name only one saved place has": [
+        "ee95e9fa4b1d",
+        "95f0791e6c3c",
+        "caffe35bcb4e"
       ]
     },
     "spec/maps/screen/navigation.md": {
@@ -20188,7 +20337,7 @@
         "fb6c75a142fb"
       ],
       "Story: Keep my notes as one collection the agent edits only as I asked / A Notes write runs when the model calls a write action, and a read action never writes": [
-        "d221d2c7b341",
+        "41adeb2f5866",
         "9e406b0019fe"
       ],
       "## Story: Keep the notes I saved before this version": [
@@ -22219,86 +22368,6 @@
         "342d2edddea9"
       ]
     },
-    "spec/os/android/system.md": {
-      "@document": [
-        "32f01851c17b"
-      ],
-      "## Story: Hand me to Android's own screens and apps": [
-        "e0fbd7fa017c"
-      ],
-      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
-        "06cff7b9a286",
-        "a46f82d508e0",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
-        "424bc466e108",
-        "96100d38018d",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
-        "23c0475b5e70",
-        "89315d6bc592",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
-        "6f763c1a6716",
-        "c45a3e091da1",
-        "f7c76b58f6f5"
-      ],
-      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
-        "d4a8e5b989bf",
-        "870a8cf1d675"
-      ],
-      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
-        "7e990329d686",
-        "a48d380e8a3d",
-        "96523d7c90f1"
-      ],
-      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
-        "918b914da4c6",
-        "45077cf7cccc"
-      ],
-      "## Story: Report device facts honestly": [
-        "b2673c3e8989"
-      ],
-      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
-        "027b55e3d30b",
-        "944abb4e7665"
-      ],
-      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
-        "c1b654cb1ed5",
-        "6dff4ab3d8d5"
-      ],
-      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
-        "f1528192b23c",
-        "2052a63fbfd1"
-      ],
-      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
-        "88b1618407a0",
-        "8f703943fc8f"
-      ],
-      "## Story: Change volume, mute or brightness and see what Android applied": [
-        "ace41bf6815d"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
-        "0956a80a17a9",
-        "27c493f781b1",
-        "ab31fe3e58ad"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
-        "b8441a773f50",
-        "0be9256e04e5",
-        "a894d38c7991"
-      ],
-      "## Story: Ask for a default role": [
-        "21df526e9dc9"
-      ],
-      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
-        "2d64d7fd9788",
-        "6180717587c1"
-      ]
-    },
     "spec/os/android/taskKeys.md": {
       "@document": [
         "c5432fc5def1"
@@ -23856,9 +23925,9 @@
         "1efd02890375",
         "5c8d37f6ea2e"
       ],
-      "Story: Sign a release only with keys I enrolled / Verified boot is signed with SHA256_RSA4096 and chains exactly vbmeta_system and vbmeta_vendor": [
-        "afffa78e8e62",
-        "cc5cdbb3e34d"
+      "Story: Sign a release only with keys I enrolled / Verified boot signs the enrolled device's complete chain with SHA256_RSA4096": [
+        "f716854ee3de",
+        "054fba8dc0bb"
       ],
       "Story: Sign a release only with keys I enrolled / The update package is built only after every re-signed APK and APEX verifies with a release certificate": [
         "581cbd50169c",
@@ -24950,7 +25019,7 @@
         "1202d9eb7e17"
       ],
       "Story: Talk to the agent through the cloud speech relay / The device accepts relay frames only in protocol order, and any other frame ends the session": [
-        "5de4dec7f118",
+        "971f3e5085c2",
         "9e56b180f827",
         "5ff6eba1e72e"
       ],
@@ -25661,12 +25730,12 @@
       "Story: Automatically run an eligible task without consuming its anchor during a manual run / An automatic claim must match both revisions and the waiting occurrence": [
         "e3b0c44298fc",
         "60899872a8b5",
-        "2d8574e8d2f6"
+        "efc3934c4b5c"
       ],
       "Story: Automatically run an eligible task without consuming its anchor during a manual run / A claimed anchor advances its revision without changing task or occurrence": [
         "01fc0b880319",
         "3c7330de65b5",
-        "4959e1607560"
+        "e17a51d79370"
       ]
     },
     "spec/slack/accounts.md": {
@@ -25701,7 +25770,7 @@
         "5190f6569265"
       ],
       "Story: Connect my Slack account in each of my workspaces / Slack search reports partial coverage when matching rows or message text are missing": [
-        "bad29994a4ba",
+        "dbb877726882",
         "cdac4fb25ddb"
       ],
       "Story: Connect my Slack account in each of my workspaces / The Slack actions read a connected workspace for the owner": [
@@ -25717,7 +25786,7 @@
     },
     "spec/slack/activity.md": {
       "@document": [
-        "22d040c3825b"
+        "97aff1615203"
       ],
       "## Story: See what is unread and what needs me in each workspace": [
         "c40aac62dceb"
@@ -26043,17 +26112,17 @@
         "134ccb86d698"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown": [
-        "031c21ab14a4",
+        "dd5592315dcc",
         "61770fdcdc37",
         "bb6621c979a1"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing": [
-        "59b4d1670286",
+        "027b8d9f216d",
         "4b1adf8d961d",
         "f2ab96e719db"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage": [
-        "b0a1253c89cb",
+        "3cb60495de23",
         "18d1654b3611",
         "f2ab96e719db"
       ],
@@ -26083,8 +26152,8 @@
         "b1ffc539ecd3"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / The Telegram actions read for the owner and propose a send as the agent": [
-        "23e43c7ca68f",
-        "590560e33ae9",
+        "35c3cbbb928b",
+        "4c4d05a6651e",
         "6e3cd740f430"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it": [
@@ -26102,43 +26171,43 @@
       ],
       "Story: Browse and search my Telegram chats / The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts": [
         "42a57538994b",
-        "4c88c4e44cae",
+        "0a998b3975ac",
         "f90a26ab9a11"
       ],
       "Story: Browse and search my Telegram chats / A chat list is readable only while signed in and not revoked, and each read asks under a new ticket": [
         "e3b0c44298fc",
         "5563a7e34caf",
-        "7cf87503177a"
+        "8a697495706a"
       ],
       "Story: Browse and search my Telegram chats / Signing in opens the list under its credential revision, and signing out or a revocation wipes the list, the counts and any read in flight": [
         "e3b0c44298fc",
         "ecfe5354f4c6",
-        "d9d901849f54"
+        "989b7d06c34c"
       ],
       "Story: Browse and search my Telegram chats / Choosing a filter, a folder, a search or a refresh reads the first page again": [
         "e3b0c44298fc",
         "942e77e1fe3c",
-        "52795301b4c2"
+        "4ab1058a5576"
       ],
       "Story: Browse and search my Telegram chats / Only the newest read's answer is taken; a revocation wipes the list, and an offline answer keeps what was shown as stale": [
         "e3b0c44298fc",
-        "c193b4603c0b",
-        "3cb451687051"
+        "b7b82095fc10",
+        "8bed63ad3546"
       ],
       "Story: Browse and search my Telegram chats / Each cursor is spent by the page it loads and never asked again": [
         "e3b0c44298fc",
         "133116433f3d",
-        "52795301b4c2"
+        "4ab1058a5576"
       ],
       "Story: Browse and search my Telegram chats / Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer": [
-        "e3b0c44298fc",
+        "05b862b0b5e6",
         "447c5d7b7830",
-        "26c3c7e72346"
+        "fafec5772aaf"
       ],
       "Story: Browse and search my Telegram chats / Home shows unread and mention counts only for the signed-in account, and never as fresh when the last read failed": [
         "e3b0c44298fc",
         "e38443f5e177",
-        "f18ae8afe48d"
+        "48c81efee713"
       ]
     },
     "spec/telegram/conversation.md": {
@@ -26811,15 +26880,19 @@
         "bb5266f81e1d"
       ],
       "## Story: Change the workflow I named in my own words": [
-        "925e0a4d1976"
+        "fbcbe438d3d3"
       ],
       "Story: Change the workflow I named in my own words / A workflow change runs as the planner proposed it, which is the model's reading of the owner's request": [
-        "574ea11020d5",
+        "bfc86c8abb8d",
         "583c20d21dfb"
       ],
       "Story: Change the workflow I named in my own words / A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name": [
-        "8c945c370197",
+        "5c406c4fa654",
         "7811b5db40fe"
+      ],
+      "Story: Change the workflow I named in my own words / A remove or rename acts only on what the owner's own words name": [
+        "8e64446da3b3",
+        "0c1d0a6569da"
       ],
       "Story: Change the workflow I named in my own words / A workflow the owner names never shares its name": [
         "2703af9c08b7",
@@ -26829,11 +26902,15 @@
         "40472a9ce9db"
       ],
       "Story: Hear from chat what my workflows are and what happened to them / A search ranks workflows by how many of its words their name or description holds": [
-        "129969e19815",
+        "cfb819f3be83",
         "4debc2d21061"
       ],
       "## Story: Hear, run and schedule from chat everything my Workflows list holds": [
-        "18d64aabff6f"
+        "978be2bd1e45"
+      ],
+      "Story: Hear, run and schedule from chat everything my Workflows list holds / The day summary uses the full set of matching schedules and names unread sources": [
+        "017f7c3351a8",
+        "05345f3ba3a9"
       ],
       "Story: Hear, run and schedule from chat everything my Workflows list holds / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
         "efdc2e7e83d1",

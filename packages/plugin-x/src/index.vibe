@@ -2,16 +2,17 @@
 import {
   getConnectorAccountManager,
   logger,
+  parseBooleanValue,
   serviceOf,
   type IAgentRuntime,
 } from "@elizaos/core"
-import { instances as xSettings } from "../gen/x.effect.vibe"
+import { instances as xSettings, Schemas, xAccessSecret, xAccessToken, xAppKey, xAppSecret } from "../gen/x.effect.vibe"
 import { buildPromotedXActions } from "./actions.vibe"
 import { createXConnectorAccountProvider } from "./auth.vibe"
 import { xContextProvider, xIdentityProvider } from "./providers.vibe"
 import { xRoutes } from "./routes.vibe"
 import { XService, xServiceKey } from "./service.vibe"
-import type { XPluginDefinition } from "./types.vibe"
+import type { XAccount, XPluginDefinition } from "./types.vibe"
 
 export const XPlugin: XPluginDefinition = {
   name: "@elizaos/plugin-x",
@@ -50,6 +51,33 @@ export const XPlugin: XPluginDefinition = {
       await service.stop()
     }
   },
+}
+
+const explicitBoolean = { truthy: ["true"], falsy: ["false"] }
+
+export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined {
+  const accessToken = runtime.getSecret(xAccessToken.instance, Schemas.SecretXCredential)
+  const appKey = runtime.getSecret(xAppKey.instance, Schemas.SecretXCredential)
+  const appSecret = runtime.getSecret(xAppSecret.instance, Schemas.SecretXCredential)
+  const accessSecret = runtime.getSecret(xAccessSecret.instance, Schemas.SecretXCredential)
+  if (accessToken === undefined || appKey === undefined || appSecret === undefined || accessSecret === undefined) return undefined
+  const dmSetting = runtime.getSetting("TWITTER_DM_POLICY")
+  const dm = typeof dmSetting === "string" ? dmSetting.trim().toLowerCase() : undefined
+  const flag = (key: string) => parseBooleanValue(runtime.getSetting(key), explicitBoolean)
+  return {
+    binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },
+    credentials: { kind: "oauth1", appKey, appSecret, accessToken, accessSecret },
+    policy: {
+      dryRun: flag("TWITTER_DRY_RUN") ?? false,
+      postsEnabled: flag("TWITTER_ENABLE_POST") ?? false,
+      repliesEnabled: flag("TWITTER_ENABLE_REPLIES") ?? true,
+      directEnabled: flag("TWITTER_ENABLE_DMS") ?? true,
+      timelineActionsEnabled: flag("TWITTER_ENABLE_ACTIONS") ?? false,
+    },
+    dmMode: dm === "open" ? "XDmOpen" : dm === "disabled" ? "XDmDisabled" : dm === "allowlist" ? "XDmAllowlist" : "XDmPairing",
+    allowedSenders: new Set(),
+    pollSeconds: 90,
+  }
 }
 
 export default XPlugin

@@ -2,7 +2,7 @@
 import { ManagedRuntime } from "effect"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Driver, Options } from "../../gen/assistant__scheduledDossiers.conformance.ts"
-import type { DossierControl } from "../../gen/assistant__scheduledDossiers.ts"
+import type { DossierSnapshot } from "../../gen/assistant__scheduledDossiers.ts"
 import { dossierState, dossierStep } from "../../src/dossier.vibe"
 
 const makeRuntime = () => ManagedRuntime.make(KeyValueStore.layerMemory)
@@ -18,7 +18,7 @@ const runtimeFor = (key: string): StoreRuntime => {
   return made
 }
 
-export const driver: Driver<DossierControl> & AsyncDisposable = {
+export const driver: Driver<DossierSnapshot> & AsyncDisposable = {
   async reset() {
     const old = [...runtimes.values()]
     runtimes.clear()
@@ -36,4 +36,4 @@ export const driver: Driver<DossierControl> & AsyncDisposable = {
   },
 }
 
-export const options: Options<DossierControl> = { keys: ["dossier-a", "dossier-b"] }
+export const options: Options<DossierSnapshot> = { keys: ["dossier-a", "dossier-b"] }

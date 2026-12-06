@@ -47,7 +47,10 @@ export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPub
 }
 
 function verificationPage(uri: string): boolean {
-  try { const parsed = new URL(uri); return parsed.protocol === "https:" && parsed.hostname === "github.com" && parsed.pathname === "/login/device" && !parsed.username && !parsed.password } catch { return false }
+  try {
+    const parsed = new URL(uri)
+    return parsed.protocol === "https:" && parsed.hostname === "github.com" && parsed.pathname === "/login/device" && !parsed.port && !parsed.search && !parsed.hash && !parsed.username && !parsed.password
+  } catch { return false }
 }
 
 effect function githubDeviceForm(path: "/login/device/code" | "/login/oauth/access_token", form: URLSearchParams): unknown!GitHubDeviceConnectionFailed!HttpClient.HttpClient {
@@ -129,6 +132,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (response !== undefined) for (const asked of polled.out) fileReceipt("github__deviceFlow", asked.tag, polled)
       let observation: GithubDeviceObservation
       let login: string | undefined
+      let storageFailed = false
       if (response?.access_token) {
         const token = Redacted.make(response.access_token)
         const identity = (effect {
@@ -139,16 +143,30 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
         }) catch () => undefined
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
-        login = identity?.login
-        if (login) try Effect.try(() => runtime.setSetting("GITHUB_USER_PAT", Redacted.value(token), true))
+        const candidateLogin = identity?.login.trim()
+        login = candidateLogin ? candidateLogin : undefined
+        if (login) {
+          const stored = (effect {
+            try Effect.try(() => runtime.setSetting("GITHUB_USER_PAT", Redacted.value(token), true))
+            return true
+          }) catch () => false
+          if (!stored) {
+            storageFailed = true
+            login = undefined
+          }
+        }
         observation = login ? "GitHubDeviceTokenStored" : "GitHubDeviceInvalid"
-      } else observation = response === undefined ? "GitHubDeviceTransportFailure" : response.error === "authorization_pending" ? "GitHubDeviceStillPending" : response.error === "slow_down" ? "GitHubDeviceSlowDown" : response.error === "access_denied" ? "GitHubDeviceAccessDenied" : response.error === "expired_token" ? "GitHubDeviceCodeExpired" : "GitHubDeviceInvalid"
+      } else {
+        const awaiting = try model.state()
+        if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
+        observation = response === undefined ? "GitHubDeviceTransportFailure" : response.error === "authorization_pending" ? "GitHubDeviceStillPending" : response.error === "slow_down" ? "GitHubDeviceSlowDown" : response.error === "access_denied" ? "GitHubDeviceAccessDenied" : response.error === "expired_token" ? "GitHubDeviceCodeExpired" : "GitHubDeviceInvalid"
+      }
       const done = try model.observe(binding, nowMs, observation, From.deviceAdapter)
       recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, done.state)
       if (done.state.phase === "GitHubDeviceComplete" && login) return { status: "complete" as const, login }
       if (done.state.phase === "GitHubDeviceDenied") return { status: "denied" as const }
       if (done.state.phase === "GitHubDeviceExpired") return { status: "expired" as const }
-      if (done.state.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: "provider" })
+      if (done.state.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: storageFailed ? "storage" : "provider" })
       return { status: "pending" as const, retryAfterSeconds: done.state.intervalSeconds }
     },
   }

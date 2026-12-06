@@ -145,18 +145,72 @@ export function isRetryableModelError(error: unknown): boolean {
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
+const HTTP_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+}
+const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const IMF_FIXDATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const RFC850_DATE = /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const ASCTIME_DATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
+
+function parseHttpDateMs(value: string, now: number): number | undefined {
+  const fields = IMF_FIXDATE.exec(value)?.groups ?? RFC850_DATE.exec(value)?.groups ?? ASCTIME_DATE.exec(value)?.groups
+  if (fields === undefined) return undefined
+  const month = HTTP_MONTHS[fields.month]
+  const day = Number(fields.day)
+  const hour = Number(fields.hour)
+  const minute = Number(fields.minute)
+  const second = Number(fields.second)
+  const leapSecond = second === 60 && hour === 23 && minute === 59
+  if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return undefined
+  const carry = leapSecond ? 1000 : 0
+  const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
+  let year = Number(fields.year)
+  if (fields.year.length === 2) {
+    const cutoff = new Date(now)
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+    year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
+    if (atYear(year) + carry > cutoff.getTime()) year -= 100
+  }
+  if (year < 1900) return undefined
+  const base = atYear(year)
+  const at = base + carry
+  if (!Number.isSafeInteger(at)) return undefined
+  const check = new Date(base)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day ||
+      HTTP_WEEKDAYS[check.getUTCDay()] !== fields.weekday.slice(0, 3)) return undefined
+  return leapSecond && at !== Date.UTC(year, month + 1, 1) ? undefined : at
+}
+
+function parseDelayMilliseconds(value: string): number | undefined {
+  const trimmed = value.trim()
+  const [, integer, fraction] = /^\+?(\d*)(?:\.(\d*))?$/.exec(trimmed) ?? []
+  if (!integer && !fraction) return undefined
+  const whole = Number(integer || "0")
+  if (!Number.isSafeInteger(whole) || (whole === Number.MAX_SAFE_INTEGER && /[1-9]/.test(fraction ?? ""))) return undefined
+  return Number(trimmed)
+}
+
+function parseDelaySecondsMs(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const ms = Number(trimmed) * 1000
+  return Number.isSafeInteger(ms) ? ms : undefined
+}
+
 function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
   const rawMs = headers["retry-after-ms"]
   if (rawMs !== undefined) {
-    const parsedMs = Number(rawMs)
-    if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs
+    const parsedMs = parseDelayMilliseconds(rawMs)
+    if (parsedMs !== undefined) return parsedMs
   }
   const rawAfter = headers["retry-after"]
   if (rawAfter === undefined) return undefined
-  const seconds = Number(rawAfter)
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
-  const dateMs = Date.parse(rawAfter)
-  return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : undefined
+  const secondsMs = parseDelaySecondsMs(rawAfter)
+  if (secondsMs !== undefined) return secondsMs
+  const now = Date.now()
+  const at = parseHttpDateMs(rawAfter.trim(), now)
+  return at === undefined ? undefined : Math.max(0, at - now)
 }
 
 function collectResponseHeaders(headers: Headers): Record<string, string> {
@@ -186,6 +240,9 @@ export effect function parseAnthropicHttpError(
   }) catch () => ""
   const responseHeaders = collectResponseHeaders(response.headers)
   const retryAfterMs = parseRetryAfterHeaderMs(responseHeaders)
+  delete responseHeaders["retry-after"]
+  delete responseHeaders["retry-after-ms"]
+  if (retryAfterMs !== undefined) responseHeaders["retry-after-ms"] = String(retryAfterMs)
   const parsedData: unknown = responseBody
     ? (Effect.try({
         try: (): unknown => JSON.parse(responseBody),

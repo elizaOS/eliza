@@ -260,7 +260,12 @@ those days when the read is complete, or how to give Calendar access.
 When an incomplete read finds nothing, the answer says that the phone
 found no events in the calendars it could read and that there may be
 more. The model writes none of it and says nothing about the calendar
-before the phone answers.
+before the phone answers. "What's next on my calendar?" may instead be the
+next event read (`calendar_read_next`), offered wherever the phone
+negotiated `calendar.next-read.v1`: it is grounded as asked too, and runs
+with no card, since it tells the agent only the title and times of one
+event of the coming thirty days, which a day read of those days already
+tells with every other.
 
 ```quint
 type CalendarDayAnswer = CalendarDayPermissionRequired | CalendarDayCompleteEmpty | CalendarDayPartialEmpty | CalendarDayCompleteEvents | CalendarDayPartialEvents

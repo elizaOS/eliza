@@ -1,5 +1,5 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"; spec/os/agentService/inference.md, "Speech readiness and the end-of-turn score say only what the host answered"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
-import { endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
+import { embeddingVerdict, endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
 import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.ts"
 
 export type Capability = "text" | "embedding" | "synthesis" | "transcription" | "endOfTurn"
@@ -84,6 +84,7 @@ effect function embedding(model: InstalledModel) {
   const space = model.model.embedding?.space
   const file = model.files.find((one) => one.endsWith(".gguf"))
   if (space === undefined || file === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} is not an embedding model` })
+  if (!Number.isSafeInteger(space.dimensions) || space.dimensions <= 0) throw new EngineFailed({ capability: "embedding", reason: `${model.model.name} has invalid embedding dimensions` })
   const source = model.model.source
   const pinned = source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
   if (pinned === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} has no pinned digest` })
@@ -114,6 +115,11 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
     embed: (model, text) => effect {
       const { space, request } = try embedding(model)
       const reply = try ask(socket, "embedding", { op: "embed", ...request, text }, Vector)
+      const finite = reply.embedding.every(Number.isFinite)
+      const nonZero = reply.embedding.some((value) => value !== 0)
+      if (embeddingVerdict(true, space.dimensions, reply.embedding.length, finite, nonZero) !== "VectorServed") {
+        throw new EngineFailed({ capability: "embedding", reason: "the inference host answered no valid embedding vector" })
+      }
       return { values: reply.embedding, space }
     },
     speechReady: effect () => map(ask(socket, "synthesis", { op: "capabilities" }, Ready), (reply) => speechReadiness(true, reply.synthesis, reply.transcription)) catch () => speechReadiness(false, false, false),

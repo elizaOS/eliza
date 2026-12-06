@@ -279,8 +279,8 @@ function browserPageText(page: BrowserPage): string {
   return wrapExternalContent(pageLines(page).join("\n"), { source: "browser_page", sender: URL.parse(page.url)?.host ?? "" })
 }
 
-function controlLine({ role, label, value, disabled, consequence }: ScreenDescription["controls"][number]): string {
-  const marks = [...(value === undefined ? [] : [`value ${JSON.stringify(value)}`]), ...(disabled === true ? ["disabled"] : []), ...(consequence === undefined ? [] : [consequence])]
+function controlLine({ role, label, value, disabled, consequence, answers }: ScreenDescription["controls"][number]): string {
+  const marks = [...(value === undefined ? [] : [`value ${JSON.stringify(value)}`]), ...(disabled === true ? ["disabled"] : []), ...(consequence === undefined ? [] : [consequence]), ...(answers === true ? ["answers the question"] : [])]
   return `- ${role} ${JSON.stringify(label)}${marks.length === 0 ? "" : ` (${marks.join("; ")})`}`
 }
 

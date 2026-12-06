@@ -295,13 +295,15 @@ module node {
 
   export const nearestCafes = `Nearest first:\n1. Blue Bottle, 0.2 mi\n2. Ritual Coffee, 0.4 mi\n\n[MAPSCARD]\n${JSON.stringify({ kind: "places", places: [{ name: "Blue Bottle" }, { name: "Ritual Coffee" }] })}\n[/MAPSCARD]`
   export const plainLog = "Step one finished.\nStep two finished."
+  export const unconnectedChats = "No chat account is connected on this phone."
 
   const showResult: Action = {
-    name: "SHOW_RESULT", description: "Shows the owner a fixture result: nearby cafes or a run log.",
-    parameters: [{ name: "which", required: true, description: "cafes or log.", schema: { type: "string" } }],
+    name: "SHOW_RESULT", description: "Shows the owner a fixture result: nearby cafes, a run log, or chats from an account this phone has not connected.",
+    parameters: [{ name: "which", required: true, description: "cafes, log or chats.", schema: { type: "string" } }],
     tags: ["capability:read"],
     validate: async () => true,
     handler: async (_runtime, _message, _state, options) => {
+      if (parameter(options, "which") === "chats") return { success: false, text: unconnectedChats, userFacingText: unconnectedChats }
       const shown = parameter(options, "which") === "cafes" ? nearestCafes : plainLog
       return { success: true, text: shown, verifiedUserFacing: true, userFacingText: shown }
     },
@@ -555,7 +557,7 @@ module node {
     return text
   }
 }
-import { textSentOnlyAsReported, textsReadFresh, namedTools, briefProbe, briefs, calendarProbe, completions, notMoved, phoneWords, unsaidMove, untitledChecklist, unrealTime, cutTurn, modelLogRooms, failParticipantLookupOnce, handedDirectly, privateAgenda, privateReadCount, privateReader, failNext, fixtureApp, lastTurnHistory, lastTurnPrompt, localDay, loseRoomOwnershipOnceAfterReply, movedDentist, nearestCafes, overlapping, plainLog, refuseMoves, hostWords, refusedConnection, reviewText, roomMessages, seedHistory, storeNotice, storeSegmentedReply, watchRunEnds } from node
+import { textSentOnlyAsReported, textsReadFresh, namedTools, briefProbe, briefs, calendarProbe, completions, notMoved, phoneWords, unsaidMove, untitledChecklist, unrealTime, cutTurn, modelLogRooms, failParticipantLookupOnce, handedDirectly, privateAgenda, privateReadCount, privateReader, failNext, fixtureApp, lastTurnHistory, lastTurnPrompt, localDay, loseRoomOwnershipOnceAfterReply, movedDentist, nearestCafes, overlapping, unconnectedChats, plainLog, refuseMoves, hostWords, refusedConnection, reviewText, roomMessages, seedHistory, storeNotice, storeSegmentedReply, watchRunEnds } from node
 
 effect function runEndsOf(ends: readonly { messageId?: string, status: string }[], messageId: string | undefined) {
   for (let wait = 0; wait < 100 && !ends.some((end) => end.messageId === messageId); wait += 1) try Effect.sleep("20 millis")
@@ -1289,7 +1291,7 @@ it.live(`An answer keeps JSON that only shares a name with an offered tool and l
   }))
 }, 120_000)
 
-it.live(`A failure on one recipient or event stays reported beside a success on another, in either order, the model is asked once to report it, its answer reports it in the model's words alone with no fixed line after them, each failure needs its own quote of one whole sentence (a sentence's opening clause, a quote spanning two sentences, a sentence another failure already quoted or another failure's quote reports nothing, and an unreported failure is told in its action's words, or, when its action wrote none, as its step marked untold, never a provider issue, beside the model's quoted report of the other, while an error, a call that did not start and the host's own sentences never reach the owner, and a lone failure without owner words never lets a false success stand), a rendered card or an open proposal's own copy beside a failure stays, the words its action wrote for the owner follow a reply that lacks them only when the model gives no answer, a retry of the same operation that succeeds closes it, words an action wrote to the model never reach the owner under any reply, and a checklist with no title is a question the model asks, not a failure (${planning}, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; ${planning}, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on")`, effect () => {
+it.live(`A failure on one recipient or event stays reported beside a success on another, in either order, the model is asked once to report it, its answer reports it in the model's words alone with no fixed line after them, each failure needs its own quote of one whole sentence (a sentence's opening clause, a quote spanning two sentences, a sentence another failure already quoted or another failure's quote reports nothing, and an unreported failure is told in its action's words, or, when its action wrote none, as its step marked untold, never a provider issue, beside the model's quoted report of the other, while an error, a call that did not start and the host's own sentences never reach the owner, and a lone failure without owner words never lets a false success stand), a rendered card or an open proposal's own copy beside a failure stays, the words its action wrote for the owner follow a reply that lacks them only when the model gives no answer, a retry of the same operation that succeeds closes it, words an action wrote to the model never reach the owner under any reply, and a checklist with no title is a question the model asks, not a failure (${planning}, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; ${planning}, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "A failed lookup tells the model to look in the other places the turn offers before it answers"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
     launch: {
@@ -1381,9 +1383,13 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
   const besideAProposal = try turn("Text Alice and Bob that I'm running late.")
   try Effect.sync(() => { failNext("Alice"); cloud.script(toolCalls("", textTo("Alice"), { name: "PROPOSE_TEXT", arguments: { to: "Bob" } }), text(`The text to Alice didn't go through.\n[reported 1: "The text to Alice didn't go through."]`)) })
   const declaredBesideAProposal = try turn("Text Alice and Bob that I'm running late.")
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "SHOW_RESULT", arguments: { which: "chats" } }), text(`${unconnectedChats}\n[reported 1: "${unconnectedChats}"]`)))
+  try turn("Who asked me about the game?")
   const toolSeen = cloud.calls.flatMap(({ body }) => (body as { readonly messages?: ReadonlyArray<{ readonly role: string; readonly content?: unknown }> }).messages ?? [])
     .filter(({ role }) => role === "tool").map(({ content }) => String(content))
   const unshownNoted = toolSeen.some((content) => content.includes("Done for Bob.") && content.includes("The owner sees none of this tool text"))
+  const toldToLookElsewhere = (said: string) => toolSeen.filter((content) => content.includes(said)).map((content) => content.includes("This place could not be looked in"))
+  const lookedElsewhere = [toldToLookElsewhere(unconnectedChats), toldToLookElsewhere(unrealTime), toldToLookElsewhere("Done for Bob.")].map((told) => told.length > 0 && told.every((one) => one === told[0]) ? told[0] : undefined)
   try Effect.sync(() => cloud.script(text('Sure, one sec. [send_text to="Sam"]'), toolCalls("", textTo("Sam")), text('Sure, one sec. [send_text to="Sam"]'), text("Sam has your text.")))
   const sentThenCue = try turn("Text Sam that I'm running late.")
   const sentThenCueNote = lastTurnPrompt(cloud)
@@ -1514,7 +1520,7 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
   const ownerHeard = [untitled, timeAskedTwice, timeBlankAgain, timeFaultAgain, timeCut, timeTold, unwordedUnreported, unwordedSettled].map(({ text: said }) => modelWords.filter((words) => said.includes(words)))
 
   try Effect.try(() => assert.deepStrictEqual({
-    bobFirst, aliceFirst, retried, events, told, unanswered, bothClaimed, sentClaimed, prefixQuoted, oneOfTwoQuoted, unnumberedOfTwo, bothQuoted, bothQuotedOddly, sameQuoteTwice, spanningQuote, unwordedUnreported, unwordedSettled, unwordedQuoted, shortTold, notJson, noReplyField, phoneNumberPasses, falseClause, toldFirst, otherStepsError, toldFirstPartly, besideACard, besideAProposal, declaredBesideAProposal, sentThenCue, unshownNoted, afterWorkNote: sentThenCueNote.includes("The tool results above are what this turn did."),
+    bobFirst, aliceFirst, retried, events, told, unanswered, bothClaimed, sentClaimed, prefixQuoted, oneOfTwoQuoted, unnumberedOfTwo, bothQuoted, bothQuotedOddly, sameQuoteTwice, spanningQuote, unwordedUnreported, unwordedSettled, unwordedQuoted, shortTold, notJson, noReplyField, phoneNumberPasses, falseClause, toldFirst, otherStepsError, toldFirstPartly, besideACard, besideAProposal, declaredBesideAProposal, sentThenCue, unshownNoted, lookedElsewhere, afterWorkNote: sentThenCueNote.includes("The tool results above are what this turn did."),
     untitled, timeAskedTwice, timeBlankAgain, timeFaultAgain, timeCut: timeCut.text === cutOffReply, timeTold, ownerHeard,
     refusedToldOwn, notStartedToldOwn, refusedToldInReply, bookedUntold, bookedBlank, bookedFault, errorEchoed, echoedFirst, notStartedEchoed, saturdayPasses, abbreviated, titled, mixedEchoed, mixedEchoedFirst, jsonAfterWords, jsonCutShort, boundaries, boundariesFirst, afternoonRunOn, afternoonRunOnFirst, streetRunOn, tomorrowEvening, runOnSentence, runOnSentenceFirst, otherSentenceEchoes, ownersNumber, ownersDevice, ownersEmail, bookedBesideCard,
   }, {
@@ -1548,6 +1554,7 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
     besideAProposal: { text: `The text to Alice did not send.\n\n${reviewText("Bob")}`, calls: 3, laterRunNote: false },
     declaredBesideAProposal: { text: `The text to Alice didn't go through.\n\n${reviewText("Bob")}`, calls: 2, laterRunNote: false },
     unshownNoted: true,
+    lookedElsewhere: [true, false, false],
     sentThenCue: { text: "Sam has your text.", calls: 4, laterRunNote: false },
     afterWorkNote: true,
     untitled: { text: askedTitle, calls: 2, laterRunNote: false },

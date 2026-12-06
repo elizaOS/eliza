@@ -28,7 +28,8 @@ export default {
   compilers: { vibe: vibelang, vibex: vibelang },
   "ignore": [
     "vibestack/examples/**",
-    "**/test/fixtures/**"
+    "**/test/fixtures/**",
+    "**/test/fixture/**"
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
@@ -78,7 +79,7 @@ export default {
   },
   "workspaces": {
     ".": {
-      "ignoreBinaries": ["boat", "systemd-run", "xz"],
+      "ignoreBinaries": ["boat", "ruff", "semgrep", "systemd-run", "xz"],
       "entry": [
         "alchemy.run.ts",
         "vibestack/design/cli.ts",
@@ -87,6 +88,7 @@ export default {
         "vibestack/remote/box.ts",
         "vibestack/chromium.ts",
         "vibestack/machine.ts",
+        "vibestack/memory-preload.ts",
         "vibestack/lsc-worker.ts",
         "vibestack/conform-worker.ts",
         "vibestack/*/test/*.test.ts",

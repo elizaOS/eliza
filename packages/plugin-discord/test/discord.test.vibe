@@ -1,6 +1,6 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"; spec/discord/index.md, "Story: Manage only the Discord server I authorized"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
 import { assert, describe, it } from "@effect/vitest"
-import { actionToTool, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
+import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
 import {
@@ -61,6 +61,7 @@ import {
   persistDiscordAccountDisabled,
   postDiscordPart,
   readDiscordAccountPolicy,
+  readDiscordConnection,
   reconcileStrandedStatusReactions,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
@@ -858,5 +859,27 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isFalse(dmDeliver.delivered)
       assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
     })
+  })
+
+  it.effect('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "Discord policy test",
+      bio: [],
+      secrets: { DISCORD_API_TOKEN: "  bot-test-token\n" },
+    } }))
+    const defaults = readDiscordConnection(runtime)
+    runtime.setSetting("DISCORD_DM_POLICY", "  DISABLED ")
+    runtime.setSetting("DISCORD_GROUP_POLICY", " OPEN\t")
+    runtime.setSetting("DISCORD_REQUIRE_MENTION", "false")
+    const config = readDiscordConnection(runtime)
+    assert.ok(defaults !== undefined)
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual([
+      [defaults.dmMode, defaults.groupMode, defaults.requireMention],
+      [config.dmMode, config.groupMode, config.requireMention],
+    ], [
+      ["DiscordDmPairing", "DiscordGroupAllowlist", true],
+      ["DiscordDmDisabled", "DiscordGroupOpen", false],
+    ])
   })
 })

@@ -927,6 +927,26 @@ pure def lawATurnMakesAtMostOneExtraCall(unreported: bool, ungrounded: bool, cut
 pure def lawAFailureWithoutOwnerWordsNoLaterCallMayHaveAnsweredNeedsItsTelling(ownerWords: bool): bool = needsItsTelling(false, ownerWords, false)
 ```
 
+### A failed lookup tells the model to look in the other places the turn offers before it answers
+
+A call that only reads, by the same test that lets calls run together
+(above), and that failed or was refused looked nowhere: an account not
+connected, a source not set up on this phone, a search the service refused.
+Its tool result tells the model that this place could not be looked in, and
+that before its reply says nothing was found it looks with the other
+actions the turn offers that hold the same kind of thing, such as the
+phone's own messages when Slack is not connected. Whatever it finds there,
+the failure is still reported as above. A call that may change something is
+never told to look elsewhere, since trying another place could make the
+change twice, and a call that ran is told nothing of this, even when it
+found nothing.
+
+```quint
+pure def looksElsewhere(failed: bool, onlyReads: bool): bool = failed and onlyReads
+pure def lawAFailedChangeNeverLooksElsewhere(failed: bool): bool = not(looksElsewhere(failed, false))
+pure def lawALookupThatRanNeverLooksElsewhere(onlyReads: bool): bool = not(looksElsewhere(false, onlyReads))
+```
+
 ### A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them
 
 A call that failed or was refused without an effect receipt names nothing
@@ -2032,6 +2052,27 @@ again comes without the read, or with no tool left to call, gives way to
 that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
 
+```quint
+pure def phoneReadMatches(required: str, proposed: str): bool =
+  (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
+  (required == "calls_read_recent" and proposed == required)
+pure def lawAReadOfTheLastTextSenderAnswersOnlyForTexts(required: str): bool =
+  phoneReadMatches(required, "sms_latest_sender") iff required == "messages_read_recent"
+pure def lawOnlyACallLogReadAnswersForCalls(proposed: str): bool =
+  phoneReadMatches("calls_read_recent", proposed) iff proposed == "calls_read_recent"
+type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
+type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
+pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
+  if (readOwed) ReadOwed
+  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
+  else AnswerHolds
+pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
+  if (held == AnswerHolds) DeliverAnswer
+  else if (not(askedBefore) and toolsLeft) AskToAct
+  else AnswerHeldBack
+pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
+```
+
 ### A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort
 
 A model may answer `Tap Discard` with `The draft is discarded.`, or tell
@@ -2044,7 +2085,10 @@ optional `please` or `can`, `could` or `would` `you`, starts with `press`,
 the message's screen description lists that is not a field (the same
 naming by which the device action's note already asks for that press; a
 `Send` or `Call` control served by its own operation, or a word of
-approval, names none). An answer that comes with no call proposing
+approval, names none); or when, whatever their first word, the owner's
+words choose exactly one answer of the question in front
+([screen press](../deviceActions/operations.md): `yes, discard it` under
+`Discard this draft?`). An answer that comes with no call proposing
 `screen_press` of that control is held back exactly as a missing read is
 (above): asked once more, while a tool can be called, with a host note
 that the owner asked to press it, that no press of it was proposed in this
@@ -2052,6 +2096,13 @@ turn so nothing was pressed, and to propose it now, the phone deciding
 whether it waits for the owner's review; and an answer that again comes
 without it, or with no tool left, gives way to a sentence that it was not
 pressed and that the owner can ask again.
+
+```quint
+pure def namedPressMatches(named: str, proposed: str, label: str): bool =
+  proposed == "screen_press" and label == named
+pure def lawAPressOfAnotherLabelOrAnotherOperationDoesNotAnswerForThePress(named: str, proposed: str, label: str): bool =
+  (proposed != "screen_press" or label != named) implies not(namedPressMatches(named, proposed, label))
+```
 
 ### A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort
 
@@ -2080,20 +2131,9 @@ with no tool left, gives way to a sentence that it was not done in this
 turn. A read the message names is asked for before this check.
 
 ```quint
-type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
-type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
-pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
-  if (readOwed) ReadOwed
-  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
-  else AnswerHolds
-pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
-  if (held == AnswerHolds) DeliverAnswer
-  else if (not(askedBefore) and toolsLeft) AskToAct
-  else AnswerHeldBack
 pure def lawAGroundedAnswerIsDelivered(askedBefore: bool, toolsLeft: bool): bool = heldMove(AnswerHolds, askedBefore, toolsLeft) == DeliverAnswer
 pure def lawAnUngroundedAnswerIsAskedOnceThenHeldBack(held: HeldAnswer, toolsLeft: bool): bool =
   held != AnswerHolds implies (heldMove(held, true, toolsLeft) == AnswerHeldBack and (toolsLeft implies heldMove(held, false, true) == AskToAct))
-pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
 pure def lawWorkThatRanAnswersForItsClaim(claimsWork: bool, asksWhatIs: bool): bool = heldAnswer(false, claimsWork, false, asksWhatIs) == AnswerHolds
 pure def lawAQuestionAboutWhatIsKeepsItsAnswer(claimsWork: bool, nothingDispatched: bool): bool = heldAnswer(false, claimsWork, nothingDispatched, true) == AnswerHolds
 ```

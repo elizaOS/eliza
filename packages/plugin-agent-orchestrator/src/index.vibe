@@ -314,25 +314,6 @@ export function createAgentOrchestratorPlugin(opts?: {
           })
         })
       }
-      const acpSvc: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
-      if (acpSvc instanceof AcpService) {
-        const unsub = acpSvc.onSessionEvent((_sessionId, event, data) => {
-          if (event === "promoted" && typeof data.sessionId === "string" && typeof data.taskId === "string") {
-            const tasks = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
-            const promoted = acpSvc.getSession(data.sessionId)
-            if (tasks instanceof OrchestratorTaskService && promoted) {
-              tasks.attachSession(data.taskId, {
-                id: promoted.id,
-                agentType: promoted.agentType,
-                label: promoted.label,
-                status: promoted.status,
-                workdir: promoted.workdir,
-              })
-            }
-          }
-        })
-        cleanups.push(unsub)
-      }
       runtimeCleanups.set(runtime, cleanups)
     },
     dispose: async (runtime: IAgentRuntime) => {

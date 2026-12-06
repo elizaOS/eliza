@@ -845,6 +845,11 @@ export class NotificationService extends Service {
 
   private readonly inbox: Inbox = newInbox(() => this.runtime)
 
+  static registered(runtime: Pick<NotificationServiceLifecycleRuntime, "getService">): NotificationService | null {
+    const service = runtime.getService(ServiceType.NOTIFICATION)
+    return service instanceof NotificationService ? service : null
+  }
+
   static observeCommitted(runtime: IAgentRuntime, observer: NotificationObserver): () => void {
     const observers = committedObservers.get(runtime) ?? new Set<NotificationObserver>()
     observers.add(observer)

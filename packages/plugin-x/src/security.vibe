@@ -654,6 +654,22 @@ const appRefusal = /client-forbidden|client-not-enrolled|unsupported-authenticat
 const recipientRefusal = /(?:cannot|can't|not (?:allowed|permitted) to) (?:send )?(?:a )?(?:direct )?messages? to (?:this user|users who)/i
 const recipientRefusalCodes = new Set([136, 150, 349])
 
+const RefusalDetails = Schema.Struct({
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+  errors: Schema.optionalKey(Schema.Unknown),
+})
+const RefusalEntry = Schema.Struct({
+  code: Schema.optionalKey(Schema.Unknown),
+  message: Schema.optionalKey(Schema.Unknown),
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+})
+const readRefusalDetails = Schema.decodeUnknownOption(RefusalDetails)
+const readRefusalEntry = Schema.decodeUnknownOption(RefusalEntry)
+
 export function xDmRefusal(
   issue: unknown,
 ): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
@@ -661,19 +677,22 @@ export function xDmRefusal(
     return "XDmOutcomeUnknown"
   }
   if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
-  const data = typeof issue.data === "object" && issue.data !== null ? issue.data : {}
-  const entries = Array.isArray(data.errors) ? data.errors : []
+  const data = Option.getOrUndefined(readRefusalDetails(issue.data))
+  const rawEntries: readonly unknown[] = Array.isArray(data?.errors) ? data.errors : []
+  const entries = rawEntries
+    .map((entry) => Option.getOrUndefined(readRefusalEntry(entry)))
+    .filter((entry) => entry !== undefined)
   const texts = [
-    data.type,
-    data.title,
-    data.detail,
+    data?.type,
+    data?.title,
+    data?.detail,
     ...entries.flatMap((entry) =>
-      "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail],
+      entry.code === undefined ? [entry.type, entry.title, entry.detail] : [entry.message],
     ),
   ].filter((text) => typeof text === "string")
   if (texts.some((text) => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
   if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
-  return entries.some((entry) => "code" in entry && recipientRefusalCodes.has(entry.code)) ||
+  return entries.some((entry) => typeof entry.code === "number" && recipientRefusalCodes.has(entry.code)) ||
     texts.some((text) => recipientRefusal.test(text))
     ? "XDmExplicitPermanentRefusal"
     : "XDmExplicitTransientRefusal"

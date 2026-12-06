@@ -128,6 +128,9 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "description" || keyword === "title") continue
     if (keyword === "required") {
       all.add("RequiredConstraint")
+      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+        omitted.add("RequiredConstraint")
+      }
       continue
     }
     if (keyword === "anyOf" && union !== undefined && node.oneOf === undefined) {

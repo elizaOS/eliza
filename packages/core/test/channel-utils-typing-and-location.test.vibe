@@ -1,0 +1,83 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  createTypingCallbacks,
+  formatLocationText,
+  shouldAckReactionForWhatsApp,
+  toLocationContext,
+} from "../src/utils/channel-utils.vibe"
+
+module platform {
+  /** @throws {never} */
+  export function throwingStop(err: Error): () => Promise<void> {
+    return () => {
+      throw err
+    }
+  }
+}
+import { throwingStop } from platform
+
+it.effect('createTypingCallbacks routes synchronous stop() throws to onStopError instead of throwing out of onIdle (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const stopErrors: unknown[] = []
+  const startErrors: unknown[] = []
+  const boom = new Error("typing stop disconnected")
+  const callbacks = createTypingCallbacks({
+    start: async () => undefined,
+    stop: throwingStop(boom),
+    onStartError: (err) => {
+      startErrors.push(err)
+    },
+    onStopError: (err) => {
+      stopErrors.push(err)
+    },
+  })
+
+  assert.doesNotThrow(() => {
+    callbacks.onIdle?.()
+  })
+  try Effect.promise(() => Promise.resolve().then(() => Promise.resolve()))
+  assert.deepStrictEqual(startErrors, [])
+  assert.deepStrictEqual(stopErrors, [boom])
+
+  const fallbackErrors: unknown[] = []
+  const fallbackBoom = new Error("fallback stop failure")
+  const fallbackCallbacks = createTypingCallbacks({
+    start: async () => undefined,
+    stop: throwingStop(fallbackBoom),
+    onStartError: (err) => {
+      fallbackErrors.push(err)
+    },
+  })
+  assert.doesNotThrow(() => {
+    fallbackCallbacks.onIdle?.()
+  })
+  try Effect.promise(() => Promise.resolve().then(() => Promise.resolve()))
+  assert.deepStrictEqual(fallbackErrors, [fallbackBoom])
+})
+
+it.effect('channel-utils ignores whitespace-only location labels and WhatsApp ack emoji (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const location = {
+    latitude: 37.7749,
+    longitude: -122.4194,
+    name: "   ",
+    address: "\t\n",
+  }
+  assert.strictEqual(formatLocationText(location), "📍 37.774900, -122.419400")
+  const ctx = toLocationContext(location)
+  assert.strictEqual(ctx.LocationSource, "pin")
+  assert.strictEqual(ctx.LocationName, undefined)
+  assert.strictEqual(ctx.LocationAddress, undefined)
+
+  assert.strictEqual(
+    shouldAckReactionForWhatsApp({
+      emoji: "   ",
+      isDirect: true,
+      isGroup: false,
+      directEnabled: true,
+      groupMode: "always",
+      wasMentioned: true,
+      groupActivated: true,
+    }),
+    false,
+  )
+})

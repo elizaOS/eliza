@@ -1,6 +1,7 @@
 // spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"; spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"; spec/x/index.md, "Story: Do not repeat an X direct message that may already have reached the recipient"; spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"; spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits"; spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries"; spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/engagement.md, "Story: Route X subactions by model class and bound provider context windows"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  AgentRuntime,
   ConnectorAccountManager,
   InMemoryConnectorAccountStorage,
   OWNER_EXCLUSIVE_DISCLOSURE_GATE,
@@ -41,6 +42,7 @@ import {
   parseTweetV2ToV1,
   quoteThreadFirstChunkMaxLength,
   quoteTweetText,
+  readXAccountConfig,
   resolveCloudApiKeyForXEndpoint,
   resolveTwitterAccountConfig,
   resolveTwitterDmPolicy,
@@ -1118,6 +1120,30 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     assert.deepStrictEqual(
       [xDmRefusal(new Error("socket hang up")), xDmRefusal(apiRefusal(500)), xDmRefusal(undefined)],
       ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"],
+    )
+  })
+
+  it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "X policy test",
+      bio: [],
+      secrets: { TWITTER_ACCESS_TOKEN: " tok\n", TWITTER_API_KEY: " key ", TWITTER_API_SECRET_KEY: "\tsecret ", TWITTER_ACCESS_TOKEN_SECRET: " tsec\n" },
+      settings: { TWITTER_DM_POLICY: " DISABLED ", TWITTER_DRY_RUN: "true", TWITTER_ENABLE_POST: " true ", TWITTER_ENABLE_REPLIES: " FALSE ", TWITTER_ENABLE_DMS: "false", TWITTER_ENABLE_ACTIONS: " TRUE " },
+    } }))
+    const config = readXAccountConfig(runtime)
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual(
+      { dmMode: config.dmMode, policy: config.policy },
+      {
+        dmMode: "XDmDisabled",
+        policy: {
+          dryRun: true,
+          postsEnabled: true,
+          repliesEnabled: false,
+          directEnabled: false,
+          timelineActionsEnabled: true,
+        },
+      },
     )
   })
 })

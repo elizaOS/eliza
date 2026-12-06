@@ -787,11 +787,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     users: effect (accountId, query) => {
       const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
       if (person !== undefined) return [person.view]
-      const wanted = query.trim().toLowerCase()
+      const wanted = query.trim().toLowerCase().replace(/^@(?=.)/, "")
       return [...(try directory(accountId)).value.byId.values()]
         .filter((entry) => entry.view.deactivated !== true)
+        .filter((entry) => wanted === "" || entry.view.id.toLowerCase() === wanted || entry.view.name.toLowerCase().includes(wanted) || entry.view.realName.toLowerCase().includes(wanted) || entry.handle.toLowerCase().includes(wanted))
         .map((entry) => entry.view)
-        .filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted))
         .slice(0, 50)
     },
     userName: nameOf,

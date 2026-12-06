@@ -1206,12 +1206,12 @@ export class ComputerUseService extends Service {
     if (!preCheck.allowed) {
       return { success: false, error: preCheck.reason ?? "Blocked file path", errorCode: "blocked_path" }
     }
-    const canonical = await resolveCanonicalPath(rawPath)
-    const postCheck = validateFilePath(canonical)
-    if (!postCheck.allowed) {
-      return { success: false, error: postCheck.reason ?? "Blocked canonical file path", errorCode: "blocked_path" }
-    }
     try {
+      const canonical = await resolveCanonicalPath(rawPath)
+      const postCheck = validateFilePath(canonical)
+      if (!postCheck.allowed) {
+        return { success: false, error: postCheck.reason ?? "Blocked canonical file path", errorCode: "blocked_path" }
+      }
       switch (params.action) {
         case "read": {
           const content = await readNativeFile(canonical)

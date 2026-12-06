@@ -318,7 +318,7 @@ export effect function restoreIn(document: NotesDocument, request: { readonly id
   const entry = document.trash.find((row) => row.note.id === request.id)
   const evidence = {
     currentOwner: true, canUpdate: true, activeId: document.notes.some((note) => note.id === request.id),
-    matchesDeletion: entry !== undefined && (request.deletedAt === undefined || request.deletedAt === entry.deletedAt),
+    matchesDeletion: entry !== undefined && request.deletedAt === entry.deletedAt,
     openedAtRevision: true, undoToast: false, readyToRestore: true,
   }
   if (!canonicalRestore(evidence, request.expectedRevision, document.revision) || entry === undefined) {

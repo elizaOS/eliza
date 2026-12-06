@@ -1,0 +1,54 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import type { PinnedLookupFetchParams } from "../src/network/fetch-guard.vibe"
+import { nodePinnedFetchPromise } from "../src/network/node-pinned-fetch.vibe"
+
+describe("nodePinnedFetch abort handling", () => {
+  it("does not invoke lookup or open a request when signal is already aborted and preserves abort reason", async () => {
+    const lookedUp: string[] = []
+    const lookup: PinnedLookupFetchParams["lookup"] = ((hostname: string, _options: unknown, callback: (err: NodeJS.ErrnoException | null, address: string, family: number) => void) => {
+      lookedUp.push(hostname)
+      callback(null, "93.184.216.34", 4)
+    }) as PinnedLookupFetchParams["lookup"]
+    const controller = new AbortController()
+    const customReason = new Error("caller-pre-aborted")
+    controller.abort(customReason)
+
+    let caught: unknown
+    try {
+      await nodePinnedFetchPromise({
+        url: new URL("http://example.com/resource"),
+        init: { method: "POST", body: "payload", signal: controller.signal },
+        lookup,
+        addresses: ["93.184.216.34"],
+      })
+    } catch (error) {
+      caught = error
+    }
+
+    assert.deepStrictEqual(lookedUp, [])
+    assert.strictEqual(caught, customReason)
+  })
+
+  it("preserves custom signal.reason when aborted while request is in flight", async () => {
+    const controller = new AbortController()
+    const customReason = new Error("caller-inflight-abort")
+    const lookup: PinnedLookupFetchParams["lookup"] = ((_hostname: string, _options: unknown, _callback: unknown) => {
+      controller.abort(customReason)
+    }) as PinnedLookupFetchParams["lookup"]
+
+    let caught: unknown
+    try {
+      await nodePinnedFetchPromise({
+        url: new URL("http://example.com/inflight"),
+        init: { method: "GET", signal: controller.signal },
+        lookup,
+        addresses: ["93.184.216.34"],
+      })
+    } catch (error) {
+      caught = error
+    }
+
+    assert.strictEqual(caught, customReason)
+  })
+})

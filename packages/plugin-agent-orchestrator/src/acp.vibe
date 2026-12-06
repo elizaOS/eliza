@@ -219,6 +219,7 @@ import {
   resolveModelGatewayConfig,
 } from "./security.vibe"
 import { truncateTail } from "./optimization.vibe"
+import { taskServiceForRuntime } from "./tasks-service.vibe"
 
 export const ACP_SUBPROCESS_SERVICE_TYPE = "ACP_SUBPROCESS_SERVICE"
 
@@ -697,13 +698,26 @@ export class AcpService extends Service {
       }
       : rawPrompt
     const result = boundedPrompt catch effect (failure) => {
-      this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
-      this.runtime?.reportError("AcpService.sendPrompt", failure, { sessionId })
-      this.emitSessionEvent(sessionId, "error", { reason: failure.reason })
-      if (existing.slotClass === "worker") try tryPromise({ try: () => this.releaseWorkerAndPromote(), catch: () => failure })
+      const current = this.store.get(sessionId)
+      if (!current || !isSessionTerminal(current.status)) {
+        this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
+        this.runtime?.reportError("AcpService.sendPrompt", failure, { sessionId })
+        this.emitSessionEvent(sessionId, "error", { reason: failure.reason })
+        if (existing.slotClass === "worker") try tryPromise({ try: () => this.releaseWorkerAndPromote(), catch: () => failure })
+      }
       throw failure
     }
     this.appendOutput(sessionId, result.output)
+    const settled = this.store.get(sessionId)
+    if (settled && isSessionTerminal(settled.status)) {
+      return {
+        sessionId,
+        status: settled.status,
+        output: result.output,
+        stopReason: result.stopReason,
+        durationMs: Date.now() - startedAt,
+      }
+    }
     this.store.update(sessionId, { status: "ready", lastActivityAt: Date.now() })
     this.emitSessionEvent(sessionId, "message", { text: result.output })
     if (turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted") {
@@ -753,6 +767,18 @@ export class AcpService extends Service {
           return
         }
         const promoted = this.materializeSession(nextEntry.spawnOptions, admitted.agentType)
+        if (nextEntry.taskId) {
+          const tasksSvc = taskServiceForRuntime(this.runtime)
+          if (tasksSvc) {
+            tasksSvc.attachSession(nextEntry.taskId, {
+              id: promoted.id,
+              agentType: promoted.agentType,
+              label: promoted.label,
+              status: promoted.status,
+              workdir: promoted.workdir,
+            })
+          }
+        }
         this.emitSessionEvent(nextEntry.id, "promoted", { sessionId: promoted.id, taskId: nextEntry.taskId })
         if (nextEntry.spawnOptions.task) {
           await runPromise(effect { return this.sendPromptEffect(promoted.id, nextEntry.spawnOptions.task!) catch () => undefined })

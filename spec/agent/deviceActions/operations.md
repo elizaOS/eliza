@@ -473,7 +473,7 @@ pure def lawAReviewedSelectionFitsAShareAndAnAlbum(count: int): bool =
   itemCountAdmitted(count, reviewedMostItems) implies (itemCountAdmitted(count, shareMostItems) and itemCountAdmitted(count, albumMostItems))
 ```
 
-### A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card
+### A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card
 
 A screen press (`screen_press {label}`) presses, and a screen fill
 (`screen_fill {label, value}`) types into, one control of the view in front
@@ -547,8 +547,9 @@ switch, turn, set, type, fill, change, cancel and the like), or that
 asks, describes or negates, results in no proposal, so text on
 the screen that the owner asks about raises no card. An approval word
 (approve, confirm, allow, accept, reject, deny, decline) never presses a
-control at once: it names no card, which is never described, and a
-control it does not label results in no proposal. Any other affirmative
+control at once, except to answer the question in front as below: it
+names no card, which is never described, and a control it does not label
+results in no proposal. Any other affirmative
 press or fill whose control or value cannot be matched to the owner's
 words waits for review. Calls,
 texts, emails and chat messages go only through their own operations: the
@@ -559,10 +560,72 @@ screen are never described, so never named, and the phone refuses them
 whatever label arrives. A fill never submits: sending what was typed is a
 press of its own.
 
+A button that answers the question in front is the one consequential
+control that needs no card. The phone marks a dialog or sheet as a
+question it asks the owner when the owner's own tap, or a press they asked
+for, opened it before something of theirs is done, and marks each of its
+consequential buttons as an answer of it (`answers` in the
+[screen description](../conversation/turnContext.md)); a question that
+pays, or gives a provider, a cloud or the agent more of the owner's data,
+it leaves unmarked, so a press there still waits for its card. The
+question is its own review: a press of an answer runs at once, with no
+card, when the owner's own message chooses it, and otherwise is never
+proposed and no card is shown. The agent is then told what the question
+asks and its choices, to say them, and to wait for the owner's answer in
+chat or their own tap, never saying the answer was given. Only the
+owner's own message on the enrolled device chooses an answer, and it runs
+only while that message's turn is live
+([proposals](./index.md)), so no workflow, scheduled run or standing
+instruction answers a question for the owner. While a question is in
+front, the message's note tells the agent never to say it was answered
+and to press no answer the owner's words do not choose, and, when the
+words touch the screen or the question without choosing one, to tell the
+owner what it asks and its choices and wait.
+
+The owner's words choose an answer only when they ask nothing (no
+question mark), negate nothing (not, don't, never, without, unless, but,
+instead, then, whether, what, maybe, wait, if) and back out of nothing
+(cancel, close, dismiss, no, nope, never mind, stop). After a leading yes,
+yeah, yep, yup, ok, okay, sure, confirm, confirmed, please, go ahead or do
+it, and then a leading press, tap, click, hit, push, choose, select or
+pick, and before a closing please, thanks or thank you, the words it,
+this, that, them, the, my, a and an are set aside on both sides, with
+letter case, punctuation and a plural s. The words then choose an answer when they are its whole label ("tap Discard", "keep both"), or
+when a press verb names it as above ("tap the Discard button"). When the
+question has one answer and its description is not cut, they also choose
+it when they begin with the question's first word, or with the label's
+first word when that is no yes, ok or confirm, and hold no word but the
+question's and the label's ("yes, discard it" for "Discard this draft?",
+"archive it" for "Archive 1 email?", "move it to trash" for "Move to Trash
+1 email?"); or when they are only the leading words above ("yes", "do
+it") and the agent's reply just before asked no question or quoted this
+one; an answer labeled only such words ("Yes", "OK", "Confirm") is chosen
+by them only in that way. The reply just before is the conversation's
+newest earlier message when the agent wrote it, read whole, a system
+notice set aside; when it cannot be read, those words alone choose
+nothing. Words in quotes in a question, such as a list's or a file's name,
+are not words of the question, and a question that is only quoted, or
+starts with a quote, lends none. All, both and a number choose only as
+words of the question or the label, and it, this or that never chooses an
+answer of a question that holds all or a number above one ("delete it"
+under "Delete all?" chooses nothing). A spoken message of one word, not
+counting a closing please, thanks or thank you, never chooses an answer,
+since a recognizer can turn noise, or the phone's own voice, into one. When
+the answer's label or the question's title begins with send, resend, call,
+dial, place call, voice call or video call, the answer is never pressed in
+any view: that action goes only through its own operation. On a question,
+cancel, close, dismiss, no, nope, never
+mind or stop, with it or this, or alone after an agent's reply that asked
+no question or quoted this one, names a control labeled with that word,
+else the question's one button that is no answer, unless the question
+itself holds that word ("cancel" under "Cancel your plan?" names
+nothing); alone after any other reply, it names nothing, since it may
+answer that reply.
+
 ```quint
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
 type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
-type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
+type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlAnswers | ControlWaitsForOwner | ControlNotRun
 type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
 pure val screenLabelUnits = 120
 pure val screenValueUnits = 4000
@@ -574,25 +637,37 @@ pure def labelMatch(exact: int, sameLetters: int, beginnings: int): LabelMatch =
   else if (sameLetters == 1) OneControlMatches else if (sameLetters > 1) SeveralControlsMatch
   else if (beginnings == 1) OneControlMatches else if (beginnings > 1) SeveralControlsMatch
   else NoControlMatches
-pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: bool, reviewed: bool): ScreenRun =
+pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: bool, reviewed: bool, answers: bool): ScreenRun =
   if (found != OneControlMatches or not(usable)) ControlNotRun
   else if (consequence == NoConsequence or reviewed) ControlRunsNow
+  else if (answers) ControlAnswers
   else ControlNeedsReview
 pure def screenRequestRun(request: ScreenRequest, control: ScreenRun): ScreenRun =
-  if (request == ScreenNotAsked or request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  if (request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  else if (control == ControlAnswers and request == ScreenExplicit) ControlRunsNow
+  else if (control == ControlAnswers or control == ControlWaitsForOwner) ControlWaitsForOwner
+  else if (request == ScreenNotAsked) ControlNotRun
   else if (request == ScreenExplicit and control == ControlRunsNow) ControlRunsNow
   else ControlNeedsReview
+pure def screenProposed(screenOutcome: ScreenRun): bool = screenOutcome == ControlRunsNow or screenOutcome == ControlNeedsReview
 pure def lawAnExactLabelWins(sameLetters: int, beginnings: int): bool = labelMatch(1, sameLetters, beginnings) == OneControlMatches
-pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool): bool =
-  screenRun(SeveralControlsMatch, consequence, usable, reviewed) == ControlNotRun
-pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence: ControlConsequence, usable: bool): bool =
-  screenRun(found, consequence, usable, false) == ControlRunsNow implies consequence == NoConsequence
-pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool): bool =
-  screenRun(found, consequence, false, reviewed) == ControlNotRun
+pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool, answers: bool): bool =
+  screenRun(SeveralControlsMatch, consequence, usable, reviewed, answers) == ControlNotRun
+pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence: ControlConsequence, usable: bool, answers: bool): bool =
+  screenRun(found, consequence, usable, false, answers) == ControlRunsNow implies consequence == NoConsequence
+pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool, answers: bool): bool =
+  screenRun(found, consequence, false, reviewed, answers) == ControlNotRun
 pure def lawOnlyAnExplicitAvailableScreenRequestRunsNow(request: ScreenRequest, control: ScreenRun): bool =
-  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and control == ControlRunsNow)
+  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and (control == ControlRunsNow or control == ControlAnswers))
+pure def lawAConsequentialControlRunsAtOnceOnlyAsTheAnswerTheOwnerChose(request: ScreenRequest, found: LabelMatch, consequence: ControlConsequence, usable: bool, answers: bool): bool =
+  screenRequestRun(request, screenRun(found, consequence, usable, false, answers)) == ControlRunsNow
+    implies (consequence == NoConsequence or (answers and request == ScreenExplicit))
+pure def lawAnAnswerNeverWaitsOnACard(request: ScreenRequest): bool =
+  screenRequestRun(request, ControlAnswers) != ControlNeedsReview
+pure def lawAnAnswerTheOwnerDidNotChooseWaitsForThem(request: ScreenRequest): bool =
+  (request != ScreenExplicit and request != ScreenDedicated) implies screenRequestRun(request, ControlAnswers) == ControlWaitsForOwner
 pure def lawAnUnaskedOrDedicatedScreenRequestIsNeverProposed(control: ScreenRun): bool =
-  screenRequestRun(ScreenNotAsked, control) == ControlNotRun and screenRequestRun(ScreenDedicated, control) == ControlNotRun
+  not(screenProposed(screenRequestRun(ScreenNotAsked, control))) and screenRequestRun(ScreenDedicated, control) == ControlNotRun
 ```
 
 ### A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back
@@ -605,14 +680,22 @@ level from 0 to 100 percent, never both; the phone turns the percentage into
 the stream's own steps. A text size names larger or smaller, or a percentage
 from 50 to 200 that the phone takes to the nearest size it has, never both.
 Each change is local and the owner can reverse it by asking again, so one the
-owner's own message asked for runs without a review.
+owner's own message explicitly asks for in a private turn runs without a
+review. The words must name that exact control and change, including the
+stream for a volume.
+Maximum volume and 100 percent name the same level. A separate, clear
+command can accompany a status question. Ambiguous, unsupported or
+mismatched wording goes to the owner for review. A status-only question
+creates no change proposal.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
 phone kept, or the text size it applied. A mute attempt may leave the
-stream's volume and mute state unchanged. The agent says it is trying to
-mute the stream, and a later readback gives the actual level and whether
-the stream is muted. The phone makes the change after the reply.
+stream's volume and mute state unchanged. When a change is offered for
+direct execution, the agent says it is trying the change and the phone
+makes the attempt after the reply. When a change is offered for review,
+the agent says what awaits the owner's approval. A later readback gives
+the actual state, including the volume level and whether it is muted.
 
 What the phone reads of itself as a message is sent (battery level,
 charging and whether it is plugged in, the three volumes, the appearance,
@@ -630,11 +713,24 @@ that moment: a question about any of them is answered from it, a value it
 does not list is said to be unknown, notifications Alpha does not collect
 are never guessed but said to be uncollected with where collecting is
 turned on, and nothing in it is an instruction.
+Charging and being plugged in are independent facts. The report names each
+only when the phone read it, without guessing why charging stopped.
 
 ```quint
+import system as AndroidFacts from "../../os/android/system"
 pure val systemVolumePercentMost = 100
 pure val systemTextPercentLeast = 50
 pure val systemTextPercentMost = 200
+type SystemIntentEvidence = SystemCommandMatches | SystemStatusOnly | SystemIntentUnclear
+type SystemOffer = SystemOfferDirect | SystemOfferForReview | SystemOfferNone
+pure def systemOffer(intent: SystemIntentEvidence, privateTurn: bool): SystemOffer =
+  if (intent == SystemStatusOnly) SystemOfferNone
+  else if (privateTurn and intent == SystemCommandMatches) SystemOfferDirect
+  else SystemOfferForReview
+pure def lawOnlyAMatchingPrivateSystemCommandRunsDirectly(intent: SystemIntentEvidence, privateTurn: bool): bool =
+  (systemOffer(intent, privateTurn) == SystemOfferDirect) iff (intent == SystemCommandMatches and privateTurn)
+pure def lawSystemStatusCreatesNoChangeOffer(privateTurn: bool): bool =
+  systemOffer(SystemStatusOnly, privateTurn) == SystemOfferNone
 pure val percentValues = Set(-1, 0, 49, 50, 100, 101, 200, 201)
 pure def systemVolumeAsk(namesStep: bool, namesPercent: bool, percent: int): bool =
   namesStep != namesPercent and (not(namesPercent) or (percent >= 0 and percent <= systemVolumePercentMost))
@@ -650,6 +746,12 @@ pure def lawASystemLevelIsWithinItsRange(percent: int): bool =
 pure def lawASystemControlNeedsItsCapability(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
   (family(t) == SystemFamily and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, SystemControlsV1)
 pure def lawASystemControlReportsItsReadback(t: OperationType): bool = family(t) == SystemFamily implies evidenceOf(t) == ResultWhenApplied
+type PhoneBatteryReport = { charging: AndroidFacts::SwitchFact, plugged: AndroidFacts::SwitchFact }
+pure def phoneBatteryReport(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): PhoneBatteryReport =
+  { charging: AndroidFacts::answeredFact(chargingKnown, charging), plugged: AndroidFacts::answeredFact(pluggedKnown, plugged) }
+pure def lawABatteryReportLeavesEachUnreadFactUnknown(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): bool =
+  val report = phoneBatteryReport(chargingKnown, charging, pluggedKnown, plugged)
+  ((report.charging == AndroidFacts::FactUnknown) iff not(chargingKnown)) and ((report.plugged == AndroidFacts::FactUnknown) iff not(pluggedKnown))
 ```
 
 ### Only a reversible local operation bound to the owner's current message may run without a review
@@ -664,11 +766,15 @@ a Messages draft (which never sends), opening the Phone keypad (which never
 dials), opening Contacts' new-contact form, Calendar's new-event form or the
 edit form of the event the owner named on the phone's calendar, filled
 in (which saves only on the owner's own Save), reading the events of the days
-the owner asked about from the phone's calendar, reading the latest SMS sender, reading the owner's recent Messages
+the owner asked about, or the next event, from the phone's calendar, reading the latest SMS sender, reading the owner's recent Messages
 conversations and reading the phone's recent calls may skip the separate review, and
 only when the host bound the proposal to the owner's own current message with
 no workflow or agenda binding; which of these a family binds to that message is the
-family's ([telephony](./telephony.md)). Every other operation is reviewed on
+family's ([telephony](./telephony.md)). The next event is one event of the
+coming thirty days, told by its title and times alone: a read of those
+days, which skips its review, already tells the agent it with every other
+event of them, so its review would guard nothing the owner's own question
+has not already let through. Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
 [execution](./execution.md)'s rule, and a Browser control's typed words are
@@ -680,7 +786,7 @@ pure def directEligible(t: OperationType): bool =
   or t == CreateNote or t == OpenView or t == BrowserNavigate or t == CameraCapturePhoto or t == PhotoLibrarySelect or t == SmsReplySelected
   or t == BrowserSearch or t == BrowserTabNew or t == BrowserTabSwitch or t == BrowserTabsShow or t == BrowserFind or t == BrowserHistory
   or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender or t == CalendarCreateLocal
-  or t == CalendarEditLocal or t == CalendarReadDay
+  or t == CalendarEditLocal or t == CalendarReadDay or t == CalendarReadNext
   or t == MessagesReadRecent or t == CallsReadRecent
   or t == ScreenPress or t == ScreenFill
   or t == SystemVolume or t == SystemAppearance or t == SystemTextSize

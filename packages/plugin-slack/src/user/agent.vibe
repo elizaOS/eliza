@@ -262,6 +262,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     description: "List the owner's Slack conversations in a connected workspace, newest activity first, with unread and mention counts and the time of each one's newest message: what is unread, and where someone wrote today. Read-only.",
     similes: ["SLACK_UNREAD", "CHECK_SLACK", "LIST_SLACK_CHANNELS"],
+    tags: ["capability:read"],
     describe: { limit: "Max conversations (1-50).", section: "Which conversations; default unread.", workspace: workspaceDescription },
     bounds: limitBounds,
     handle: {
@@ -288,6 +289,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     description: `Read the newest messages of a Slack channel, a direct message with a person, or a thread, as the owner. Read-only. ${untrusted}`,
     similes: ["READ_SLACK", "SLACK_HISTORY", "READ_SLACK_THREAD"],
+    tags: ["capability:read"],
     describe: { limit: "Max messages (1-50).", channel: channelDescription, person: personDescription, thread: "Thread's parent ts, with channel or person.", workspace: workspaceDescription },
     bounds: limitBounds,
     handle: {
@@ -310,6 +312,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     description: `Search the owner's Slack messages in a connected workspace with Slack's search syntax. Read-only. For a recap, give both UTC timestamps to keep returned matches within that exact interval. This reports indexed search evidence. ${untrusted}`,
     similes: ["FIND_IN_SLACK", "SLACK_FIND"],
+    tags: ["capability:read"],
     describe: {
       query: "Slack search, e.g. 'budget in:#finance from:@ana'. Use from:me for messages the owner wrote, to:me for messages to the owner, or Slack's date filters. A recap with both UTC bounds can use a date-filter search without additional terms.",
       startAt: "Recap start inclusive, an exact UTC ISO timestamp, used together with endAt.",

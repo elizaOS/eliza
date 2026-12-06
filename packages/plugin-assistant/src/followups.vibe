@@ -29,9 +29,9 @@ const indexKey = "followups"
 function approvalOf(view: ApprovalView | undefined): ApprovalState {
   if (view === undefined) return "ApprovalResolved"
   switch (view.state) {
-    case "pending": return "ApprovalPending"
+    case "pending":
+    case "retryable": return "ApprovalPending"
     case "approved":
-    case "retryable":
     case "reconciliation_required": return "ApprovalProcessing"
     case "done":
     case "rejected":

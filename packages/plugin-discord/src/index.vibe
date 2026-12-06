@@ -2,10 +2,11 @@
 import {
   getConnectorAccountManager,
   logger,
+  parseBooleanValue,
   type IAgentRuntime,
   type Plugin,
 } from "@elizaos/core"
-import { instances as discordSettings } from "../gen/discord.effect.vibe"
+import { discordApiToken, instances as discordSettings, Schemas } from "../gen/discord.effect.vibe"
 import {
   DISCORD_PARITY_MATRIX,
   discordCanonicalActions,
@@ -410,6 +411,36 @@ export const discordPlugin: Plugin = {
       }
     }
   },
+}
+
+function readIds(value: unknown): Set<string> {
+  return new Set(typeof value === "string" ? value.split(",").map(id => id.trim()).filter(id => /^\d+$/.test(id)) : [])
+}
+
+function readMode(runtime: IAgentRuntime, key: string): string | undefined {
+  const value = runtime.getSetting(key)
+  return typeof value === "string" ? value.trim().toLowerCase() : undefined
+}
+
+export function readDiscordConnection(runtime: IAgentRuntime): DiscordConnection | undefined {
+  const token = runtime.getSecret(discordApiToken.instance, Schemas.SecretDiscordToken)
+  if (token === undefined) return undefined
+  const dmSetting = readMode(runtime, "DISCORD_DM_POLICY")
+  const groupSetting = readMode(runtime, "DISCORD_GROUP_POLICY")
+  const requireMention = parseBooleanValue(runtime.getSetting("DISCORD_REQUIRE_MENTION"), { truthy: ["true"], falsy: ["false"] }) ?? true
+  return {
+    accountId: "default",
+    token,
+    channelIds: readIds(runtime.getSetting("CHANNEL_IDS")),
+    guildIds: readIds(runtime.getSetting("DISCORD_GUILD_IDS")),
+    directSenderIds: readIds(runtime.getSetting("DISCORD_ALLOW_FROM")),
+    dmMode: dmSetting === "open" ? "DiscordDmOpen" : dmSetting === "disabled" ? "DiscordDmDisabled" : dmSetting === "allowlist" ? "DiscordDmAllowlist" : "DiscordDmPairing",
+    groupMode: groupSetting === "disabled" ? "DiscordGroupDisabled" : groupSetting === "open" ? "DiscordGroupOpen" : "DiscordGroupAllowlist",
+    requireMention,
+    replyMode: "DiscordTagStale",
+    replyThreshold: 3,
+    allowAutoThreads: false,
+  }
 }
 
 export default discordPlugin

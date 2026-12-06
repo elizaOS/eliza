@@ -387,7 +387,7 @@ export default withWorkspaceBarrels(defineConfig(
       "service/lookups": ["error", {
         left: {
           "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
-          "packages/plugin-agent-orchestrator/src/index.vibe": 3,
+          "packages/plugin-agent-orchestrator/src/index.vibe": 1,
           "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
           "packages/plugin-assistant/src/host.vibe": 3,
           "packages/plugin-assistant/src/index.vibe": 1,

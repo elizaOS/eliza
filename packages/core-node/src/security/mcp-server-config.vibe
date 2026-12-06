@@ -134,6 +134,9 @@ function blockedMcpEnvPrefix(upperKey: string): string | null {
 }
 
 function rejectMcpEnvEntry(key: string, value: string): string | null {
+  if (key.length === 0 || key !== key.trim() || key.includes("\0") || key.includes("=")) {
+    return `env variable name "${key}" is invalid and not allowed`
+  }
   if (isBlockedObjectKey(key)) {
     return `env key "${key}" is blocked for security reasons`
   }
@@ -162,6 +165,13 @@ function shortOptionCluster(arg: string, valueFlagLetters: string): string {
   return valueAt === -1 ? letters : letters.slice(0, valueAt + 1)
 }
 
+function normalizeLongOption(trimmed: string): string | null {
+  if (!trimmed.startsWith("--")) return null
+  const eqIndex = trimmed.indexOf("=")
+  const head = eqIndex === -1 ? trimmed : trimmed.slice(0, eqIndex)
+  return `--${head.slice(2).toLowerCase().replace(/_/g, "-")}`
+}
+
 function hasBlockedFlag(
   args: string[],
   blockedFlags: ReadonlySet<string>,
@@ -169,9 +179,13 @@ function hasBlockedFlag(
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
+    const normalizedLong = normalizeLongOption(trimmed)
     const shortCluster = shortOptionCluster(trimmed, valueFlagLetters)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
+        return flag
+      }
+      if (normalizedLong !== null && flag.startsWith("--") && normalizedLong === flag.toLowerCase()) {
         return flag
       }
       if (
@@ -210,6 +224,24 @@ function hasBlockedFlagPrefix(
     }
   }
   return null
+}
+
+function hasDataUriArg(args: string[]): boolean {
+  for (const arg of args) {
+    const trimmed = arg.trim()
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const eqIndex = trimmed.indexOf("=")
+      if (eqIndex !== -1 && /^data:/i.test(trimmed.slice(eqIndex + 1).trim())) {
+        return true
+      }
+      continue
+    }
+    if (/^data:/i.test(trimmed)) {
+      return true
+    }
+  }
+  return false
 }
 
 function collectRemoteUrlArgs(args: string[]): string[] {
@@ -306,6 +338,9 @@ effect function validateMcpServerConfig(
         if (typeof arg !== "string") {
           return "Each arg must be a string"
         }
+        if (arg.includes("\0")) {
+          return "Args must not contain null bytes"
+        }
       }
       const args = config.args as string[]
       if (INTERPRETER_MCP_COMMANDS.has(normalizedCommand)) {
@@ -342,6 +377,9 @@ effect function validateMcpServerConfig(
         if (blockedDenoFlagPrefix) {
           return `Flag "${blockedDenoFlagPrefix}" is not allowed for deno MCP servers`
         }
+        if (hasDataUriArg(args)) {
+          return "data: URIs are not allowed for deno MCP servers"
+        }
         for (const remoteUrlArg of collectRemoteUrlArgs(args)) {
           const urlRejection = try resolveMcpRemoteUrlRejection(remoteUrlArg)
           if (urlRejection) return urlRejection
@@ -375,8 +413,13 @@ effect function validateMcpServerConfig(
     }
   }
 
-  if (config.cwd !== undefined && typeof config.cwd !== "string") {
-    return "cwd must be a string"
+  if (config.cwd !== undefined) {
+    if (typeof config.cwd !== "string") {
+      return "cwd must be a string"
+    }
+    if (config.cwd.includes("\0")) {
+      return "cwd must not contain null bytes"
+    }
   }
 
   if (config.timeoutInMillis !== undefined) {

@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Duration, Effect } from "effect";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import { serveConsole } from "../src/dev/environment.vibe";
@@ -63,6 +64,7 @@ function scratchConsole(): string {
   }));
   return scratch;
 }
+
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -272,3 +274,37 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 180_000);
+
+it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
+  const scratch = scratchConsole();
+  const ready = join(scratch, "runner-ready");
+  const marker = join(scratch, "marker.txt");
+  writeFileSync(join(scratch, "src/dev/runner.vibe"), 'import "./shutdown-fixture.ts"\n');
+  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { writeFileSync } from "node:fs"
+import { Duration, Effect } from "effect"
+process.on("SIGTERM", () => {
+  void Effect.runPromise(Effect.sleep(Duration.seconds(15))).then(() => {
+    writeFileSync(${JSON.stringify(marker)}, "")
+    process.exit(0)
+  })
+})
+process.on("message", () => {})
+process.stdin.resume()
+writeFileSync(${JSON.stringify(ready)}, "")
+`);
+  const port = await freePort();
+  const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
+  let shutdown: Promise<void> | undefined;
+  try {
+    await expect.poll(() => existsSync(ready), { interval: 100, timeout: 60_000 }).toBe(true);
+    const closing = server.close();
+    shutdown = closing;
+    await Effect.runPromise(Effect.timeout(Effect.promise(() => closing), Duration.seconds(60)));
+    expect(existsSync(directory)).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    const closing = shutdown ?? server.close();
+    await Effect.runPromise(Effect.timeoutOption(Effect.promise(() => closing.catch(() => undefined)), Duration.seconds(65)));
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 300_000);

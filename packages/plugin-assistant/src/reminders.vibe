@@ -19,7 +19,7 @@ import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { plain } from "./todos.vibe"
 
-import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, phoneWallTime, wallText, zonedInstant } from "./time.vibe"
 
 export const reminderKind = "personal-assistant.reminder"
 
@@ -41,7 +41,10 @@ function dueTrigger(due: ReminderDue, now: number, zone: string): DueTrigger {
   switch (due.kind) {
     case "in": return once(now + due.minutes * 60_000)
     case "at": return once(offsetInstant(due.instant))
-    case "local": return once(zonedInstant(due.date, due.time, zone))
+    case "local": {
+      const wall = phoneWallTime(due.date, due.time, zone)
+      return once(wall?.kind === "Unique" ? wall.instant : undefined)
+    }
     case "day": return once(zonedInstant(due.date, hhmm(dayReminderMinute), zone))
     case "repeat": {
       const minute = minuteOf(due.time)
@@ -316,10 +319,11 @@ export effect function deliverReminder(task: TaskRow) {
 }
 
 const live = new Set(["Scheduled", "Fired", "Acknowledged"])
+const settled = new Set(["Skipped", "Completed", "Failed"])
 
 export effect function liveReminders() {
   const scheduler = try Scheduler
-  return (try scheduler.list()).filter((task) => task.kind === reminderKind && live.has(task.status))
+  return (try scheduler.list()).filter((task) => task.kind === reminderKind && (live.has(task.status) || (task.trigger.kind === "cron" && settled.has(task.status))))
 }
 
 function snoozeUntil(answer: ReminderAnswer, at: number, minuteOfDay: number, zone: string): number {

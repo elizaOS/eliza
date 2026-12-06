@@ -73,4 +73,4 @@ Eliza on Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/
 - **Zero-trust publication boundary**:
   - Untrusted PR verification jobs (`.github/workflows/ci.yml`) read shared caches and run offline `pnpm test:deploy` (`workerd`) with **no** Cloudflare deploy secrets.
   - Privileged deploy jobs (`.github/workflows/deploy-cloud-worker.yml`) run with `concurrency: { cancel-in-progress: false }` on `staging` and `main`, verify database identity and release migrations read-only before deploying, never restore untrusted PR caches, and fail atomically if post-deploy `Alchemy.Action` verification fails.
-- **Credentials**: Alchemy reads `~/.alchemy/profiles.json` (`alchemy profile edit --add Cloudflare`) or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (it does not read Wrangler's OAuth token).
+- **Credentials**: Alchemy reads `~/.alchemy/profiles.json` (`alchemy profile edit --add Cloudflare`) or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (it does not read Wrangler's OAuth token). Run `pnpm exec vibestack doctor` to verify readiness.

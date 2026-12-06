@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig } from "../config.ts";
+import { loadConfig, OWNER_MANIFEST_FILES } from "../config.ts";
 import { DEFAULT_MANIFEST_PATH } from "../emulate/registry.ts";
+import { stampsMatchRestored } from "../installed.ts";
 import { isStd, located, readSpecs, specFiles, type Spec } from "../parse.ts";
 import { dependencies } from "../review.ts";
 import { formatStamp, writeWhole } from "../run.ts";
@@ -15,6 +16,8 @@ import {
   manifest,
   packageCode,
   packageManager,
+  parseTomlStringArray,
+  UNREAD,
   workspacePackages,
   type Citation,
 } from "../util.ts";
@@ -23,12 +26,14 @@ import {
   discoverCodeDirs,
   extractStoriesFromSpecs,
   findStories,
+  readPnpmWorkspaceDirs,
+  longestCodeDirPrefix,
   type QaStory,
   type QaStorySpecBase,
 } from "./stories.ts";
 
 export const QA_SCHEMA_VERSION = 1 as const;
-export const QA_INDEX_VERSION = 1 as const;
+export const QA_INDEX_VERSION = 2 as const;
 export const QA_CACHE_DIR = ".cache/qa";
 export const QA_RECEIPTS_FILE = ".cache/qa/receipts.json";
 export const QA_INDEX_FILE = ".cache/qa/index.json";
@@ -144,6 +149,11 @@ export interface QaFingerprintMemo {
   workspaceList?: WorkspacePkgInfo[];
   workspaceMap?: Map<string, WorkspacePkgInfo>;
   workspaceSig?: string;
+  codeDirs?: readonly string[];
+  solidityRemappings?: Map<string, readonly [string, string][]>;
+  cargoPackageNames?: Map<string, string | null>;
+  cargoWorkspaceCrates?: Map<string, string>;
+  targetModuleFiles?: Map<string, readonly string[]>;
   lockFile?: string | null;
   disk?: QaDiskIndexState;
   visitMarks?: Uint32Array;
@@ -284,8 +294,8 @@ const KNOWN_EXACT_EXT_RE = /\.(?:[cm]?ts|tsx|vibex?|css|json|mjs|cjs)$/;
 const FROM_IMPORT_RE = /\b(?:import|export)\s+(?:type\s+)?[^;"'=(]*?\s+from\s+(["'])([^"'\r\n]+)\1/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+(["'])([^"'\r\n]+)\1/g;
 const CALL_IMPORT_RE = /\b(?:import|require)\s*\(\s*(["'])([^"'\r\n]+)\1/g;
-const SCANNABLE_CODE_FILE = /\.(?:[cm]?[jt]sx?|vibex?)$/;
-const IGNORED_UNMAPPED = /^(?:\.cache\/|\.spec-cache\/|\.studio\/|gen\/|spec\/lock\.json$|pnpm-lock\.yaml$|package-lock\.json$|yarn\.lock$|\.gitignore$)/;
+const SCANNABLE_CODE_FILE = /\.(?:[cm]?[jt]sx?|vibex?|rs|py|sol|swift|kt)$/;
+const IGNORED_UNMAPPED = /^(?:\.cache\/|\.spec-cache\/|\.studio\/|gen\/|spec\/lock\.json$|pnpm-lock\.yaml$|package-lock\.json$|yarn\.lock$|Cargo\.lock$|uv\.lock$|Package\.resolved$|gradle\.lockfile$|\.gitignore$)/;
 const STORY_CONFIG_FILES = [
   "package.json",
   "tsconfig.json",
@@ -295,11 +305,45 @@ const STORY_CONFIG_FILES = [
   "vitest.config.js",
   "vitest.config.mjs",
   "vitest.config.cjs",
+  "Cargo.toml",
+  "rust-toolchain.toml",
+  "pyproject.toml",
+  "foundry.toml",
+  "remappings.txt",
+  "Anchor.toml",
+  "Package.swift",
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+] as const;
+const POLYGLOT_LOCK_FILES = [
+  "Cargo.lock",
+  "uv.lock",
+  "Package.resolved",
+  "gradle.lockfile",
 ] as const;
 const EXPORT_CONDITIONS = ["import", "module", "development", "node", "default", "require", "types"] as const;
 
 function toPosix(rel: string): string {
   return rel.split(path.sep).join("/");
+}
+
+function nullProtoRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
+function toNullProtoRecord<T>(src: Record<string, T> | undefined): Record<string, T> {
+  const out = nullProtoRecord<T>();
+  if (!src) return out;
+  for (const [key, value] of Object.entries(src)) {
+    out[key] = value;
+  }
+  return out;
+}
+
+function ownGet<T>(rec: Record<string, T> | undefined, key: string): T | undefined {
+  return rec && Object.hasOwn(rec, key) ? rec[key] : undefined;
 }
 
 function isFile(filePath: string): boolean {
@@ -520,7 +564,7 @@ function indexPath(root: string): string {
 
 function readDiskIndex(root: string): QaDiskIndexState {
   const nowNs = BigInt(Date.now()) * 1_000_000n;
-  const empty: QaDiskIndex = { version: QA_INDEX_VERSION, files: {}, fileTable: [] };
+  const empty: QaDiskIndex = { version: QA_INDEX_VERSION, files: nullProtoRecord<QaCachedFileEntry>(), fileTable: [] };
   const file = indexPath(root);
   if (!isFile(file)) return { index: empty, fileTableIndex: new Map(), nowNs, dirty: false };
   try {
@@ -534,11 +578,27 @@ function readDiskIndex(root: string): QaDiskIndexState {
     ) {
       return { index: empty, fileTableIndex: new Map(), nowNs, dirty: false };
     }
-    const index = parsed as QaDiskIndex;
-    index.fileTable ??= [];
+    const raw = parsed as QaDiskIndex;
+    const index: QaDiskIndex = {
+      version: QA_INDEX_VERSION,
+      files: toNullProtoRecord(raw.files),
+      fileTable: Array.isArray(raw.fileTable) ? raw.fileTable : [],
+      ...(raw.storyCache && typeof raw.storyCache === "object"
+        ? { storyCache: toNullProtoRecord(raw.storyCache) }
+        : {}),
+      ...(raw.specIndex && typeof raw.specIndex === "object"
+        ? {
+            specIndex: {
+              ...raw.specIndex,
+              configStamps: toNullProtoRecord(raw.specIndex.configStamps),
+              specStamps: toNullProtoRecord(raw.specIndex.specStamps),
+            },
+          }
+        : {}),
+    };
     const fileTableIndex = new Map<string, number>();
-    for (let i = 0; i < index.fileTable.length; i++) {
-      fileTableIndex.set(index.fileTable[i], i);
+    for (let i = 0; i < index.fileTable!.length; i++) {
+      fileTableIndex.set(index.fileTable![i], i);
     }
     return { index, fileTableIndex, nowNs, dirty: false };
   } catch {
@@ -568,7 +628,7 @@ function writeDiskIndex(root: string, state: QaDiskIndexState): void {
 
 function toRelWithinRoot(root: string, absPath: string): string | undefined {
   const rel = toPosix(path.relative(root, absPath));
-  if (!rel || rel === "." || rel.startsWith("../") || path.isAbsolute(rel)) return undefined;
+  if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return undefined;
   return rel;
 }
 
@@ -584,8 +644,13 @@ function readCachedFileBuffer(
     return { sha256: "", stampInfo: null };
   }
   const disk = memo.disk;
-  const existing = rel && disk ? disk.index.files[rel] : undefined;
-  if (existing && existing.settled && existing.stamp === stampInfo.stamp && existing.sha256) {
+  const existing = rel && disk ? ownGet(disk.index.files, rel) : undefined;
+  if (existing && existing.settled && existing.sha256 && stampsMatchRestored(existing.stamp, stampInfo.stamp)) {
+    if (existing.stamp !== stampInfo.stamp) {
+      existing.stamp = stampInfo.stamp;
+      existing.settled = stampInfo.settled;
+      disk!.dirty = true;
+    }
     memo.fileDigests.set(absPath, existing.sha256);
     return { sha256: existing.sha256, stampInfo, diskEntry: existing };
   }
@@ -593,13 +658,17 @@ function readCachedFileBuffer(
   const sha256 = createHash("sha256").update(buf).digest("hex");
   memo.fileDigests.set(absPath, sha256);
   if (rel && disk) {
+    const preserve = Boolean(existing && existing.stamp === stampInfo.stamp && existing.sha256 === sha256);
     const next: QaCachedFileEntry = {
+      ...(preserve ? existing : {}),
       stamp: stampInfo.stamp,
       settled: stampInfo.settled,
       sha256,
     };
-    disk.index.files[rel] = next;
-    disk.dirty = true;
+    if (!preserve || existing!.settled !== stampInfo.settled) {
+      disk.index.files[rel] = next;
+      disk.dirty = true;
+    }
     return { sha256, buf, stampInfo, diskEntry: next };
   }
   return { sha256, buf, stampInfo };
@@ -623,8 +692,7 @@ function readWorkspacePackageDirs(root: string): string[] {
     if (!isFile(pkgPath)) return;
     try {
       const real = fs.realpathSync(dir);
-      const rel = toPosix(path.relative(root, real));
-      if (!rel || rel === "." || rel.startsWith("../") || path.isAbsolute(rel)) return;
+      if (!toRelWithinRoot(root, real)) return;
       dirs.add(real);
     } catch { /* ignore unreadable dirs */ }
   };
@@ -635,28 +703,21 @@ function readWorkspacePackageDirs(root: string): string[] {
     } catch { /* ignore */ }
   }
 
-  for (const parent of ["apps", "packages"]) {
-    const absParent = path.join(root, parent);
-    if (!fs.existsSync(absParent)) continue;
-    try {
-      for (const entry of fs.readdirSync(absParent, { withFileTypes: true })) {
-        if (entry.isDirectory()) tryAdd(path.join(absParent, entry.name));
-      }
-    } catch { /* ignore */ }
-  }
-
-  const wsFile = path.join(root, "pnpm-workspace.yaml");
-  if (isFile(wsFile)) {
-    try {
-      const text = fs.readFileSync(wsFile, "utf8");
-      for (const match of text.matchAll(/^\s*-\s*["']?([^"'\r\n#]+?)["']?\s*$/gm)) {
-        const pattern = match[1].trim();
-        if (!pattern || pattern.startsWith("!")) continue;
-        for (const found of fs.globSync(pattern, { cwd: root })) {
-          tryAdd(path.join(root, found));
+  const wsDirs = readPnpmWorkspaceDirs(root);
+  if (wsDirs !== undefined) {
+    for (const rel of wsDirs) {
+      tryAdd(path.join(root, rel));
+    }
+  } else {
+    for (const parent of ["apps", "packages"]) {
+      const absParent = path.join(root, parent);
+      if (!fs.existsSync(absParent)) continue;
+      try {
+        for (const entry of fs.readdirSync(absParent, { withFileTypes: true })) {
+          if (entry.isDirectory()) tryAdd(path.join(absParent, entry.name));
         }
-      }
-    } catch { /* ignore */ }
+      } catch { /* ignore */ }
+    }
   }
 
   return [...dirs].sort();
@@ -688,6 +749,16 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
       main: typeof pkg.main === "string" ? pkg.main : undefined,
       module: typeof pkg.module === "string" ? pkg.module : undefined,
     });
+  }
+  for (const dirRel of ["", ...discoverCodeDirs(root)]) {
+    const absDir = dirRel ? path.join(root, dirRel) : root;
+    for (const manifestName of ["Cargo.toml", "pyproject.toml", "foundry.toml"]) {
+      const manifestAbs = path.join(absDir, manifestName);
+      const st = statStampMemo(manifestAbs, memo);
+      if (st) {
+        sigParts.push(`poly\0${dirRel}${manifestName}\0${st.stamp}\0${fileDigestMemo(root, manifestAbs, memo)}`);
+      }
+    }
   }
   const sig = createHash("sha256").update(sigParts.sort().join("\n")).digest("hex").slice(0, 16);
   memo.workspaceMap = map;
@@ -793,7 +864,7 @@ function pickExportTargets(node: unknown, out: string[]): void {
   if (!node || typeof node !== "object") return;
   const rec = node as Record<string, unknown>;
   for (const cond of EXPORT_CONDITIONS) {
-    if (cond in rec) pickExportTargets(rec[cond], out);
+    if (Object.hasOwn(rec, cond)) pickExportTargets(rec[cond], out);
   }
 }
 
@@ -807,7 +878,7 @@ function resolvePackageExportPaths(pkg: WorkspacePkgInfo, subpath: string): stri
     const hasSubpathKeys = Object.keys(rec).some((k) => k.startsWith("."));
     if (!hasSubpathKeys) {
       if (subpath === ".") pickExportTargets(rec, targets);
-    } else if (subpath in rec) {
+    } else if (Object.hasOwn(rec, subpath)) {
       pickExportTargets(rec[subpath], targets);
     } else {
       for (const [pattern, val] of Object.entries(rec)) {
@@ -890,6 +961,499 @@ function resolveWorkspaceImport(
   return [...resolved];
 }
 
+function resolveExactWithinRoot(root: string, candidate: string, memo: QaFingerprintMemo): string | undefined {
+  if (!isFileMemo(candidate, memo)) return undefined;
+  const real = realPathMemo(candidate, memo);
+  if (real === null) return undefined;
+  const rel = toPosix(path.relative(root, real));
+  if (!rel || rel.startsWith("../") || path.isAbsolute(rel)) return undefined;
+  if (rel.includes("/node_modules/") || rel.startsWith("node_modules/")) return undefined;
+  if (rel.startsWith(".cache/") || rel.startsWith(".spec-cache/")) return undefined;
+  return rel;
+}
+
+function findEnclosingManifestDir(root: string, absFile: string, manifestFile: string): string | undefined {
+  const realRoot = path.resolve(root);
+  let dir = path.dirname(absFile);
+  for (;;) {
+    if (fs.existsSync(path.join(dir, manifestFile))) return dir;
+    if (dir === realRoot) return undefined;
+    const parent = path.dirname(dir);
+    if (parent === dir || !parent.startsWith(realRoot)) return undefined;
+    dir = parent;
+  }
+}
+
+function getCargoPackageName(cargoDir: string, memo: QaFingerprintMemo): string | null {
+  memo.cargoPackageNames ??= new Map();
+  const cached = memo.cargoPackageNames.get(cargoDir);
+  if (cached !== undefined) return cached;
+  let result: string | null = null;
+  try {
+    const text = fs.readFileSync(path.join(cargoDir, "Cargo.toml"), "utf8");
+    let inPackage = false;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, "").trim();
+      if (!line) continue;
+      if (line.startsWith("[")) {
+        inPackage = /^\[package\]$/i.test(line);
+        continue;
+      }
+      if (!inPackage) continue;
+      const m = /^name\s*=\s*["']([^"']+)["']/.exec(line);
+      if (m) {
+        result = m[1]!.trim().replaceAll("-", "_");
+        break;
+      }
+    }
+  } catch { /* ignore */ }
+  memo.cargoPackageNames.set(cargoDir, result);
+  return result;
+}
+
+function getCargoWorkspaceCrates(root: string, memo: QaFingerprintMemo): Map<string, string> {
+  if (memo.cargoWorkspaceCrates) return memo.cargoWorkspaceCrates;
+  const crates = new Map<string, string>();
+  const seenDirs = new Set<string>();
+  const registerCrateDir = (crateDir: string) => {
+    const resolved = path.resolve(crateDir);
+    if (seenDirs.has(resolved)) return;
+    seenDirs.add(resolved);
+    const cargoPath = path.join(resolved, "Cargo.toml");
+    if (!isFileMemo(cargoPath, memo)) return;
+    const pkgName = getCargoPackageName(resolved, memo);
+    if (pkgName) {
+      const srcDir = fs.existsSync(path.join(resolved, "src")) ? path.join(resolved, "src") : resolved;
+      crates.set(pkgName, srcDir);
+    }
+    const genDir = path.join(resolved, "gen");
+    if (isFileMemo(path.join(genDir, "Cargo.toml"), memo)) registerCrateDir(genDir);
+    try {
+      const text = fs.readFileSync(cargoPath, "utf8");
+      for (const m of text.matchAll(/\bpath\s*=\s*["']([^"']+)["']/g)) {
+        const depDir = path.resolve(resolved, m[1]!);
+        const rel = toPosix(path.relative(root, depDir));
+        if (rel && !rel.startsWith("../") && !path.isAbsolute(rel) && isFileMemo(path.join(depDir, "Cargo.toml"), memo)) {
+          registerCrateDir(depDir);
+        }
+      }
+    } catch { /* ignore unreadable Cargo.toml */ }
+  };
+
+  registerCrateDir(root);
+  const rootCargo = path.join(root, "Cargo.toml");
+  if (isFileMemo(rootCargo, memo)) {
+    try {
+      const text = fs.readFileSync(rootCargo, "utf8");
+      for (const pat of parseTomlStringArray(text, /^\[workspace\]$/i, "members")) {
+        if (!pat.includes("*")) {
+          registerCrateDir(path.join(root, pat));
+        } else {
+          for (const found of fs.globSync(pat, { cwd: root })) {
+            registerCrateDir(path.join(root, found));
+          }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  for (const dirRel of discoverCodeDirs(root)) {
+    if (dirRel) registerCrateDir(path.join(root, dirRel));
+  }
+
+  memo.cargoWorkspaceCrates = crates;
+  return crates;
+}
+
+function resolveRustModulePath(
+  root: string,
+  baseDir: string,
+  segments: readonly string[],
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): boolean {
+  let matched = false;
+  for (let len = segments.length; len >= 1; len--) {
+    const sub = segments.slice(0, len);
+    const asFile = resolveExactWithinRoot(root, path.join(baseDir, ...sub.slice(0, -1), `${sub[sub.length - 1]}.rs`), memo);
+    if (asFile) {
+      found.add(asFile);
+      matched = true;
+      break;
+    }
+    const asMod = resolveExactWithinRoot(root, path.join(baseDir, ...sub, "mod.rs"), memo);
+    if (asMod) {
+      found.add(asMod);
+      matched = true;
+      break;
+    }
+  }
+  return matched;
+}
+
+function extractRustImports(
+  root: string,
+  absFile: string,
+  text: string,
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): void {
+  const dir = path.dirname(absFile);
+  const baseName = path.basename(absFile);
+  const stem = baseName.replace(/\.rs$/, "");
+  const isModEntry = baseName === "lib.rs" || baseName === "main.rs" || baseName === "mod.rs";
+
+  for (const match of text.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/gm)) {
+    const modName = match[1]!;
+    const candidates = isModEntry
+      ? [path.join(dir, `${modName}.rs`), path.join(dir, modName, "mod.rs")]
+      : [
+          path.join(dir, stem, `${modName}.rs`),
+          path.join(dir, stem, modName, "mod.rs"),
+          path.join(dir, `${modName}.rs`),
+          path.join(dir, modName, "mod.rs"),
+        ];
+    for (const candidate of candidates) {
+      const hit = resolveExactWithinRoot(root, candidate, memo);
+      if (hit) {
+        found.add(hit);
+        break;
+      }
+    }
+  }
+
+  const cargoDir = findEnclosingManifestDir(root, absFile, "Cargo.toml");
+  const crateSrcDir = cargoDir && fs.existsSync(path.join(cargoDir, "src")) ? path.join(cargoDir, "src") : dir;
+  const cratePkgName = cargoDir ? getCargoPackageName(cargoDir, memo) : null;
+  const workspaceCrates = getCargoWorkspaceCrates(root, memo);
+
+  const resolveUsePath = (origin: string, rawPath: string) => {
+    const cleaned = rawPath.replace(/\s+as\s+[A-Za-z0-9_]+$/g, "").trim();
+    const braceIdx = cleaned.indexOf("::{");
+    const prefixStr = braceIdx >= 0 ? cleaned.slice(0, braceIdx) : cleaned;
+    const prefixSegs = prefixStr.split("::").map((s) => s.trim()).filter((s) => s && s !== "*");
+
+    const resolveExternalCrate = (segs: string[]) => {
+      const targetSrcDir = cratePkgName && origin === cratePkgName ? crateSrcDir : workspaceCrates.get(origin);
+      if (!targetSrcDir) return;
+      const libHit = resolveExactWithinRoot(root, path.join(targetSrcDir, "lib.rs"), memo);
+      if (libHit) found.add(libHit);
+      if (segs.length) resolveRustModulePath(root, targetSrcDir, segs, memo, found);
+    };
+
+    const resolveOrigin = (segs: string[]) => {
+      if (origin === "crate") {
+        if (!resolveRustModulePath(root, crateSrcDir, segs, memo, found)) {
+          const libHit = resolveExactWithinRoot(root, path.join(crateSrcDir, "lib.rs"), memo);
+          if (libHit) found.add(libHit);
+        }
+      } else if (origin === "super") {
+        const superDir = isModEntry ? path.dirname(dir) : dir;
+        if (!resolveRustModulePath(root, superDir, segs, memo, found)) {
+          resolveRustModulePath(root, path.dirname(dir), segs, memo, found);
+        }
+      } else if (origin === "self") {
+        const selfDir = isModEntry ? dir : path.join(dir, stem);
+        resolveRustModulePath(root, selfDir, segs, memo, found);
+      } else {
+        resolveExternalCrate(segs);
+      }
+    };
+
+    if (braceIdx >= 0) {
+      const closeBrace = cleaned.lastIndexOf("}");
+      const inner = closeBrace > braceIdx ? cleaned.slice(braceIdx + 3, closeBrace) : "";
+      const items = inner.split(",").map((s) => s.trim().replace(/\s+as\s+[A-Za-z0-9_]+$/, "")).filter(Boolean);
+      if (prefixSegs.length) resolveOrigin(prefixSegs);
+      for (const item of items) {
+        if (item === "self" || item === "*") continue;
+        const itemSegs = item.split("::").map((s) => s.trim()).filter(Boolean);
+        resolveOrigin([...prefixSegs, ...itemSegs]);
+      }
+    } else if (prefixSegs.length) {
+      resolveOrigin(prefixSegs);
+    } else {
+      resolveExternalCrate([]);
+    }
+  };
+
+  for (const match of text.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+(crate|super|self|[A-Za-z_][A-Za-z0-9_]*)(?:::([^;]+))?;/gm)) {
+    const origin = match[1]!;
+    const rest = match[2] ?? "";
+    if (origin === "crate" || origin === "super" || origin === "self" || (cratePkgName && origin === cratePkgName) || workspaceCrates.has(origin)) {
+      resolveUsePath(origin, rest);
+    }
+  }
+}
+
+function resolvePythonModule(
+  root: string,
+  baseDir: string,
+  modParts: readonly string[],
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): boolean {
+  if (!modParts.length) return false;
+  for (let len = modParts.length; len >= 1; len--) {
+    const sub = modParts.slice(0, len);
+    const asPy = resolveExactWithinRoot(root, path.join(baseDir, ...sub.slice(0, -1), `${sub[sub.length - 1]}.py`), memo);
+    if (asPy) {
+      found.add(asPy);
+      return true;
+    }
+    const asInit = resolveExactWithinRoot(root, path.join(baseDir, ...sub, "__init__.py"), memo);
+    if (asInit) {
+      found.add(asInit);
+      return true;
+    }
+  }
+  return false;
+}
+
+function parsePyImportList(raw: string): string[] {
+  return raw
+    .replace(/[()]/g, "")
+    .split(",")
+    .map((s) => s.trim().split(/\s+as\s+/i, 1)[0]?.trim())
+    .filter((s): s is string => Boolean(s && s !== "*"));
+}
+
+function extractPythonImports(
+  root: string,
+  absFile: string,
+  text: string,
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): void {
+  const dir = path.dirname(absFile);
+  const pyProjectDir = findEnclosingManifestDir(root, absFile, "pyproject.toml");
+  const searchBases = [...new Set([
+    ...(pyProjectDir ? [path.join(pyProjectDir, "src"), pyProjectDir] : []),
+    path.join(root, "src"),
+    root,
+  ])];
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+
+    const relFrom = /^from\s+(\.+)([A-Za-z0-9_.]*)\s+import\s+(.+)$/.exec(line);
+    if (relFrom) {
+      const dots = relFrom[1]!.length;
+      let baseDir = dir;
+      for (let d = 1; d < dots; d++) baseDir = path.dirname(baseDir);
+      const modPart = relFrom[2]!;
+      const modParts = modPart ? modPart.split(".").filter(Boolean) : [];
+      const importedNames = parsePyImportList(relFrom[3]!);
+
+      if (modParts.length) {
+        resolvePythonModule(root, baseDir, modParts, memo, found);
+        for (const name of importedNames) {
+          resolvePythonModule(root, baseDir, [...modParts, name], memo, found);
+        }
+      } else {
+        for (const name of importedNames) {
+          resolvePythonModule(root, baseDir, [name], memo, found);
+        }
+      }
+      continue;
+    }
+
+    const absFrom = /^from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$/.exec(line);
+    if (absFrom) {
+      const modParts = absFrom[1]!.split(".").filter(Boolean);
+      const importedNames = parsePyImportList(absFrom[2]!);
+      for (const base of searchBases) {
+        const hit = resolvePythonModule(root, base, modParts, memo, found);
+        for (const name of importedNames) {
+          resolvePythonModule(root, base, [...modParts, name], memo, found);
+        }
+        if (hit) break;
+      }
+      continue;
+    }
+
+    const plainImp = /^import\s+(.+)$/.exec(line);
+    if (plainImp) {
+      for (const rawPart of plainImp[1]!.split(",")) {
+        const modStr = rawPart.trim().split(/\s+as\s+/i, 1)[0]?.trim();
+        if (!modStr) continue;
+        const modParts = modStr.split(".").filter(Boolean);
+        for (const base of searchBases) {
+          if (resolvePythonModule(root, base, modParts, memo, found)) break;
+        }
+      }
+    }
+  }
+}
+
+function getSolidityRemappings(projectDir: string, memo: QaFingerprintMemo): readonly [string, string][] {
+  memo.solidityRemappings ??= new Map();
+  const cached = memo.solidityRemappings.get(projectDir);
+  if (cached !== undefined) return cached;
+
+  const entries: [string, string][] = [];
+  const addLine = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#")) return;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) return;
+    const prefix = trimmed.slice(0, eq).trim();
+    const target = trimmed.slice(eq + 1).trim();
+    if (prefix && target) entries.push([prefix, target]);
+  };
+
+  const remapFile = path.join(projectDir, "remappings.txt");
+  if (fs.existsSync(remapFile)) {
+    try {
+      for (const line of fs.readFileSync(remapFile, "utf8").split(/\r?\n/)) addLine(line);
+    } catch { /* ignore */ }
+  }
+
+  const foundryFile = path.join(projectDir, "foundry.toml");
+  if (fs.existsSync(foundryFile)) {
+    try {
+      const text = fs.readFileSync(foundryFile, "utf8");
+      const m = /\bremappings\s*=\s*\[([\s\S]*?)\]/.exec(text);
+      if (m) {
+        for (const s of m[1]!.matchAll(/["']([^"']+)["']/g)) addLine(s[1]!);
+      }
+    } catch { /* ignore */ }
+  }
+
+  entries.sort((a, b) => b[0].length - a[0].length);
+  memo.solidityRemappings.set(projectDir, entries);
+  return entries;
+}
+
+function extractSolidityImports(
+  root: string,
+  absFile: string,
+  text: string,
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): void {
+  const foundryDir = findEnclosingManifestDir(root, absFile, "foundry.toml") ?? root;
+  const remappings = getSolidityRemappings(foundryDir, memo);
+  const solImportRe = /^\s*import\s+(?:[^;"']+\s+from\s+)?["']([^"']+)["']\s*;/gm;
+
+  for (const match of text.matchAll(solImportRe)) {
+    const spec = match[1]!.trim();
+    if (!spec) continue;
+    if (spec.startsWith("./") || spec.startsWith("../")) {
+      const hit = resolveExactWithinRoot(root, path.resolve(path.dirname(absFile), spec), memo);
+      if (hit) found.add(hit);
+      continue;
+    }
+    let mapped: string | undefined;
+    for (const [prefix, target] of remappings) {
+      if (spec.startsWith(prefix)) {
+        mapped = path.resolve(foundryDir, target + spec.slice(prefix.length));
+        break;
+      }
+    }
+    const candidate = mapped ?? path.resolve(foundryDir, spec);
+    const hit = resolveExactWithinRoot(root, candidate, memo);
+    if (hit) found.add(hit);
+  }
+}
+
+function listTargetSourceFiles(
+  root: string,
+  targetDir: string,
+  ext: ".swift" | ".kt",
+  memo: QaFingerprintMemo,
+): readonly string[] {
+  memo.targetModuleFiles ??= new Map();
+  const key = `${targetDir}\0${ext}`;
+  const cached = memo.targetModuleFiles.get(key);
+  if (cached !== undefined) return cached;
+
+  const out: string[] = [];
+  if (fs.statSync(targetDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const entry of fs.globSync(`**/*${ext}`, {
+      cwd: targetDir,
+      withFileTypes: true,
+      exclude: (entry) => UNREAD.test(entry.name),
+    })) {
+      if (!entry.isFile()) continue;
+      const hit = resolveExactWithinRoot(root, path.join(entry.parentPath, entry.name), memo);
+      if (hit) out.push(hit);
+    }
+  }
+  out.sort();
+  memo.targetModuleFiles.set(key, out);
+  return out;
+}
+
+function extractTargetModuleClosure(
+  root: string,
+  absFile: string,
+  ext: ".swift" | ".kt",
+  memo: QaFingerprintMemo,
+  found: Set<string>,
+): void {
+  const selfRel = toRelWithinRoot(root, absFile);
+  if (ext === ".swift") {
+    const swiftPkgDir = findEnclosingManifestDir(root, absFile, "Package.swift") ?? root;
+    const sourcesDir = path.join(swiftPkgDir, "Sources");
+    for (const file of listTargetSourceFiles(root, sourcesDir, ".swift", memo)) {
+      if (file !== selfRel) found.add(file);
+    }
+    return;
+  }
+  const gradleDir =
+    findEnclosingManifestDir(root, absFile, "build.gradle.kts")
+    ?? findEnclosingManifestDir(root, absFile, "build.gradle")
+    ?? root;
+  for (const sub of ["src/main/kotlin", "src/main/java"]) {
+    for (const file of listTargetSourceFiles(root, path.join(gradleDir, sub), ".kt", memo)) {
+      if (file !== selfRel) found.add(file);
+    }
+  }
+}
+
+/** Extract direct local/workspace/module dependencies of a source or test file across all supported languages. */
+export function extractDirectImports(
+  root: string,
+  absFile: string,
+  text: string,
+  memo?: QaFingerprintMemo,
+): { files: string[]; hasUnresolvedImport: boolean } {
+  const resolvedRoot = memo?.root ?? fs.realpathSync(path.resolve(root));
+  const activeMemo = memo ?? createQaFingerprintMemo(undefined, resolvedRoot);
+  const found = new Set<string>();
+  let hasUnresolvedImport = false;
+  const ext = path.extname(absFile).toLowerCase();
+
+  if (ext === ".rs") {
+    extractRustImports(resolvedRoot, absFile, text, activeMemo, found);
+  } else if (ext === ".py") {
+    extractPythonImports(resolvedRoot, absFile, text, activeMemo, found);
+  } else if (ext === ".sol") {
+    extractSolidityImports(resolvedRoot, absFile, text, activeMemo, found);
+  } else if (ext === ".swift" || ext === ".kt") {
+    extractTargetModuleClosure(resolvedRoot, absFile, ext, activeMemo, found);
+  } else {
+    const { map: workspaceMap } = getWorkspaceMap(resolvedRoot, activeMemo);
+    for (const pattern of [FROM_IMPORT_RE, SIDE_EFFECT_IMPORT_RE, CALL_IMPORT_RE]) {
+      pattern.lastIndex = 0;
+      for (const match of text.matchAll(pattern)) {
+        const spec = match[2];
+        if (spec.startsWith("./") || spec.startsWith("../")) {
+          const target = resolveLocalImport(resolvedRoot, absFile, spec, activeMemo);
+          if (target) found.add(target);
+          else hasUnresolvedImport = true;
+        } else if (workspaceMap.size > 0) {
+          const targets = resolveWorkspaceImport(resolvedRoot, spec, workspaceMap, activeMemo);
+          for (const target of targets) found.add(target);
+        }
+      }
+    }
+  }
+
+  return { files: [...found].sort(), hasUnresolvedImport };
+}
+
 function directImportsOf(root: string, file: string, memo: QaFingerprintMemo): readonly string[] {
   const cached = memo.directImports.get(file);
   if (cached !== undefined) return cached;
@@ -903,11 +1467,11 @@ function directImportsOf(root: string, file: string, memo: QaFingerprintMemo): r
     return [];
   }
 
-  const { map: workspaceMap, sig: workspaceSig } = getWorkspaceMap(root, memo);
+  const { sig: workspaceSig } = getWorkspaceMap(root, memo);
   const disk = memo.disk;
   if (disk) {
     const stampInfo = statStampMemo(abs, memo);
-    const existing = disk.index.files[file];
+    const existing = ownGet(disk.index.files, file);
     if (
       stampInfo
       && existing
@@ -935,29 +1499,13 @@ function directImportsOf(root: string, file: string, memo: QaFingerprintMemo): r
   memo.fileDigests.set(abs, sha256);
 
   const text = buf.toString("utf8");
-  const found = new Set<string>();
-  let hasUnresolvedImport = false;
-  for (const pattern of [FROM_IMPORT_RE, SIDE_EFFECT_IMPORT_RE, CALL_IMPORT_RE]) {
-    pattern.lastIndex = 0;
-    for (const match of text.matchAll(pattern)) {
-      const spec = match[2];
-      if (spec.startsWith("./") || spec.startsWith("../")) {
-        const target = resolveLocalImport(root, abs, spec, memo);
-        if (target) found.add(target);
-        else hasUnresolvedImport = true;
-      } else if (workspaceMap.size > 0) {
-        const targets = resolveWorkspaceImport(root, spec, workspaceMap, memo);
-        for (const target of targets) found.add(target);
-      }
-    }
-  }
-  const result = [...found].sort();
+  const { files: result, hasUnresolvedImport } = extractDirectImports(root, abs, text, memo);
   memo.directImports.set(file, result);
 
   if (disk) {
     const stampInfo = statStampMemo(abs, memo);
     if (stampInfo) {
-      const existing = disk.index.files[file];
+      const existing = ownGet(disk.index.files, file);
       const unchanged =
         existing
         && existing.stamp === stampInfo.stamp
@@ -1080,18 +1628,27 @@ function collectEmulatorFilesWithChunk(
   manifestRelPath: string,
   memo: QaFingerprintMemo,
 ): { files: readonly string[]; chunk: string } {
-  const normalized = manifestRelPath.replaceAll("\\", "/");
+  const normalized = manifestRelPath.replaceAll("\\", "/").trim();
   const cached = memo.emulators.get(normalized);
   if (cached !== undefined) return cached;
 
-  const absManifest = path.join(root, normalized);
-  if (!isFileMemo(absManifest, memo)) {
+  const absManifest = path.resolve(root, normalized);
+  const manifestRel = path.isAbsolute(normalized) || path.win32.isAbsolute(normalized)
+    ? undefined
+    : toRelWithinRoot(root, absManifest);
+  if (!manifestRel || !isFileMemo(absManifest, memo)) {
+    const empty = { files: [] as readonly string[], chunk: "" };
+    memo.emulators.set(normalized, empty);
+    return empty;
+  }
+  const realManifest = realPathMemo(absManifest, memo);
+  if (!realManifest || !toRelWithinRoot(root, realManifest)) {
     const empty = { files: [] as readonly string[], chunk: "" };
     memo.emulators.set(normalized, empty);
     return empty;
   }
 
-  const files = new Set<string>([normalized]);
+  const files = new Set<string>([manifestRel]);
   try {
     const raw = JSON.parse(fs.readFileSync(absManifest, "utf8")) as unknown;
     const entries = raw && typeof raw === "object" && Array.isArray((raw as { entries?: unknown }).entries)
@@ -1103,8 +1660,16 @@ function collectEmulatorFilesWithChunk(
       if (!Array.isArray(list)) continue;
       for (const file of list) {
         if (typeof file !== "string" || !file.trim()) continue;
-        const clean = file.replaceAll("\\", "/").replace(/^\.\//, "");
-        if (!clean.startsWith("../") && !path.isAbsolute(clean)) files.add(clean);
+        const clean = file.replaceAll("\\", "/").trim();
+        if (path.isAbsolute(clean) || path.win32.isAbsolute(clean)) continue;
+        const absFile = path.resolve(root, clean);
+        const relFile = toRelWithinRoot(root, absFile);
+        if (!relFile) continue;
+        if (isFileMemo(absFile, memo)) {
+          const realFile = realPathMemo(absFile, memo);
+          if (!realFile || !toRelWithinRoot(root, realFile)) continue;
+        }
+        files.add(relFile);
       }
     }
   } catch {
@@ -1150,7 +1715,7 @@ function computeSpecSectionHash(
     const depMap = new Map<string, string>();
     for (const rule of sortedRules) {
       const canonicalRule = ownerRulesByKey.get(rule.key) ?? rule;
-      for (const dep of dependencies(ownerSpec, canonicalRule, [...specs])) {
+      for (const dep of dependencies(ownerSpec, canonicalRule, specs)) {
         const key = `${dep.spec.file}\0${dep.rule.key}`;
         if (!depMap.has(key)) depMap.set(key, dep.rule.code.replace(/\r\n/g, "\n").trim());
       }
@@ -1178,6 +1743,12 @@ function collectStoryConfigAndLock(
   const wsList = memo.workspaceList ?? [];
   const workspaceDirs = new Set<string>([root]);
   if (story.owner) workspaceDirs.add(path.join(root, story.owner));
+
+  memo.codeDirs ??= discoverCodeDirs(root);
+  for (const file of [...story.srcFiles, ...story.testFiles, ...story.qaFiles]) {
+    const prefix = longestCodeDirPrefix(file, memo.codeDirs);
+    if (prefix) dirs.add(prefix);
+  }
 
   for (const idx of pkgIndices) {
     const pkg = wsList[idx];
@@ -1227,8 +1798,26 @@ function collectStoryConfigAndLock(
     }
   }
 
+  const polyglotLockFiles: string[] = [];
+  for (const dir of [...dirs].sort()) {
+    for (const name of POLYGLOT_LOCK_FILES) {
+      const rel = `${dir}${name}`;
+      if (isFileMemo(path.join(root, rel), memo)) polyglotLockFiles.push(rel);
+    }
+  }
+  if (polyglotLockFiles.length > 0) {
+    const lockHash = createHash("sha256");
+    if (lockDigest) lockHash.update(`node:${lockDigest}\0`);
+    for (const rel of polyglotLockFiles.sort()) {
+      lockHash.update(`poly:${rel}\0${fileDigestMemo(root, path.join(root, rel), memo)}\0`);
+    }
+    lockDigest = lockHash.digest("hex");
+  }
+
   return {
-    configFiles: configInfo.configFiles,
+    configFiles: polyglotLockFiles.length > 0
+      ? [...new Set([...configInfo.configFiles, ...polyglotLockFiles])].sort()
+      : configInfo.configFiles,
     configChunk: configInfo.configChunk,
     configChunkHash: configInfo.configChunkHash,
     lockDigest,
@@ -1248,7 +1837,7 @@ function isCleanSettledClosureFile(
     memo.cleanSettledFiles.set(file, false);
     return false;
   }
-  const entry = disk.index.files[file];
+  const entry = ownGet(disk.index.files, file);
   if (!entry || !entry.settled || entry.hasUnresolvedImport) {
     memo.cleanSettledFiles.set(file, false);
     return false;
@@ -1351,7 +1940,7 @@ export function computeStoryFingerprint(
 
   if (disk && diskMeta) {
     const { workspaceSig, emulatorChunkHash, importedSpecsHash } = diskMeta;
-    const cachedStory = disk.index.storyCache?.[story.id];
+    const cachedStory = ownGet(disk.index.storyCache, story.id);
     const table = disk.index.fileTable;
     if (
       cachedStory
@@ -1414,8 +2003,8 @@ export function computeStoryFingerprint(
 
   if (disk && diskMeta) {
     const { workspaceSig, emulatorChunkHash, importedSpecsHash } = diskMeta;
-    disk.index.storyCache ??= {};
-    const prev = disk.index.storyCache[story.id];
+    disk.index.storyCache ??= nullProtoRecord<QaCachedStoryFp>();
+    const prev = ownGet(disk.index.storyCache, story.id);
     const same = prev
       && prev.fingerprint === fingerprint
       && prev.specSectionHash === specSectionHash
@@ -1461,7 +2050,9 @@ function collectSpecConfigStamps(root: string, specDir: string, memo: QaFingerpr
   recordStamp("package.json");
   recordStamp("vibestack.json");
   for (const ownerDir of Object.values(loadConfig(root).spec.owners)) {
-    recordStamp(`${ownerDir}/package.json`);
+    for (const manifestName of OWNER_MANIFEST_FILES) {
+      recordStamp(`${ownerDir}/${manifestName}`);
+    }
     out[`${ownerDir}/${specDir}`] = fs.existsSync(path.join(root, ownerDir, specDir)) ? "1" : "0";
   }
   const specRoot = path.join(root, specDir);
@@ -1569,7 +2160,7 @@ function scanCitationsCached(root: string, dirs: readonly string[], memo: QaFing
       const stampInfo = statStampMemo(abs, memo);
       if (!stampInfo) continue;
 
-      const existing = disk?.index.files[rel];
+      const existing = disk ? ownGet(disk.index.files, rel) : undefined;
       if (
         existing
         && existing.settled
@@ -1615,11 +2206,57 @@ function receiptsPath(root: string): string {
   return path.join(path.resolve(root), QA_RECEIPTS_FILE);
 }
 
+const RECEIPTS_LOCK_STALE_MS = 10_000;
+const RECEIPTS_LOCK_TIMEOUT_MS = 5_000;
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function withReceiptsLock<T>(root: string, fn: () => T): T {
+  const file = receiptsPath(root);
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const lockFile = path.join(dir, "receipts.lock");
+  const deadline = Date.now() + RECEIPTS_LOCK_TIMEOUT_MS;
+  let acquired = false;
+
+  while (!acquired) {
+    try {
+      const fd = fs.openSync(lockFile, "wx");
+      try {
+        fs.writeSync(fd, `${process.pid}\n`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") throw error;
+      const stat = fs.statSync(lockFile, { throwIfNoEntry: false });
+      if (stat && Date.now() - stat.mtimeMs > RECEIPTS_LOCK_STALE_MS) {
+        fs.rmSync(lockFile, { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        fs.rmSync(lockFile, { force: true });
+        break;
+      }
+      Atomics.wait(LOCK_SLEEP_BUF, 0, 0, 10);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      fs.rmSync(lockFile, { force: true });
+    }
+  }
+}
+
 function emptyStore(defaultBranch: string): QaReceiptStore {
   return {
     version: QA_SCHEMA_VERSION,
     defaultBranch,
-    branches: {},
+    branches: nullProtoRecord<Record<string, QaReceipt>>(),
   };
 }
 
@@ -1640,10 +2277,15 @@ export function readQaReceipts(root: string): QaReceiptStore {
       return emptyStore(defaultBranch);
     }
     const store = parsed as QaReceiptStore;
+    const branches = nullProtoRecord<Record<string, QaReceipt>>();
+    for (const [branchName, entries] of Object.entries(store.branches)) {
+      if (!entries || typeof entries !== "object") continue;
+      branches[branchName] = toNullProtoRecord(entries);
+    }
     return {
       version: QA_SCHEMA_VERSION,
       defaultBranch: typeof store.defaultBranch === "string" && store.defaultBranch ? store.defaultBranch : defaultBranch,
-      branches: store.branches,
+      branches,
     };
   } catch {
     return emptyStore(defaultBranch);
@@ -1651,10 +2293,10 @@ export function readQaReceipts(root: string): QaReceiptStore {
 }
 
 function lookupReceipt(store: QaReceiptStore, storyId: string, branch: string): QaReceipt | undefined {
-  const exact = store.branches[branch]?.[storyId];
+  const exact = ownGet(ownGet(store.branches, branch), storyId);
   if (exact) return exact;
   if (branch !== store.defaultBranch) {
-    const fallback = store.branches[store.defaultBranch]?.[storyId];
+    const fallback = ownGet(ownGet(store.branches, store.defaultBranch), storyId);
     if (fallback) return fallback;
   }
   return undefined;
@@ -1664,33 +2306,40 @@ function lookupReceipt(store: QaReceiptStore, storyId: string, branch: string): 
 export function recordQaReceipts(root: string, inputs: readonly RecordQaReceiptInput[]): QaReceipt[] {
   if (inputs.length === 0) return [];
   const resolvedRoot = path.resolve(root);
-  const store = readQaReceipts(resolvedRoot);
   const defaultCurrentBranch = inputs.some((item) => !item.branch?.trim())
     ? getCurrentBranch(resolvedRoot)
     : "";
-  const recordedAt = new Date().toISOString();
-  const receipts: QaReceipt[] = [];
 
-  for (const input of inputs) {
-    const branch = input.branch?.trim() || defaultCurrentBranch;
-    const receipt: QaReceipt = {
-      storyId: input.storyId,
-      fingerprint: input.fingerprint,
-      status: input.status,
-      recordedAt,
-      branch,
-      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-      ...(input.testFiles?.length ? { testFiles: [...new Set(input.testFiles)].sort() } : {}),
-      ...(input.evidenceDir ? { evidenceDir: input.evidenceDir } : {}),
-      ...(input.note ? { note: input.note } : {}),
-    };
-    store.branches[branch] ??= {};
-    store.branches[branch][input.storyId] = receipt;
-    receipts.push(receipt);
-  }
+  return withReceiptsLock(resolvedRoot, () => {
+    const store = readQaReceipts(resolvedRoot);
+    const recordedAt = new Date().toISOString();
+    const receipts: QaReceipt[] = [];
 
-  writeWhole(receiptsPath(resolvedRoot), `${JSON.stringify(store, null, 2)}\n`);
-  return receipts;
+    for (const input of inputs) {
+      const branch = input.branch?.trim() || defaultCurrentBranch;
+      const receipt: QaReceipt = {
+        storyId: input.storyId,
+        fingerprint: input.fingerprint,
+        status: input.status,
+        recordedAt,
+        branch,
+        ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+        ...(input.testFiles?.length ? { testFiles: [...new Set(input.testFiles)].sort() } : {}),
+        ...(input.evidenceDir ? { evidenceDir: input.evidenceDir } : {}),
+        ...(input.note ? { note: input.note } : {}),
+      };
+      let branchEntries = ownGet(store.branches, branch);
+      if (!branchEntries) {
+        branchEntries = nullProtoRecord<QaReceipt>();
+        store.branches[branch] = branchEntries;
+      }
+      branchEntries[input.storyId] = receipt;
+      receipts.push(receipt);
+    }
+
+    writeWhole(receiptsPath(resolvedRoot), `${JSON.stringify(store, null, 2)}\n`);
+    return receipts;
+  });
 }
 
 /** Record a single story's QA pass/fail receipt in `.cache/qa/receipts.json`. */
@@ -1720,8 +2369,9 @@ export function planQa(root: string, options: QaPlanOptions = {}): QaPlan {
 
   const { baseStories, specs } = loadSpecStoriesCached(resolvedRoot, memo);
   const dirs = discoverCodeDirs(resolvedRoot);
+  memo.codeDirs = dirs;
   const citationRows = baseStories.length ? scanCitationsCached(resolvedRoot, dirs, memo) : [];
-  const allStories = attachCitationsToStories(baseStories, citationRows);
+  const allStories = attachCitationsToStories(baseStories, citationRows, dirs, resolvedRoot);
 
   const matchedIds = options.story?.trim()
     ? new Set(findStories(allStories, options.story).map((s) => s.id))
@@ -1790,16 +2440,12 @@ export function planQa(root: string, options: QaPlanOptions = {}): QaPlan {
         : "story, code, or emulator fingerprint changed";
     }
 
-    const selected = modeAll
-      ? true
-      : matchedIds && options.changed === undefined
-        ? true
-        : changedOnly
-          ? (Boolean(options.noCache) && status === "cached" && touchedChangedFiles.length > 0)
-            || status === "stale"
-            || status === "failed"
-            || status === "new"
-          : true;
+    const selected = changedOnly
+      ? (Boolean(options.noCache) && status === "cached" && touchedChangedFiles.length > 0)
+        || status === "stale"
+        || status === "failed"
+        || status === "new"
+      : Boolean(options.noCache) || status !== "cached";
 
     entries.push({
       story,

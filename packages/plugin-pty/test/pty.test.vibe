@@ -48,6 +48,7 @@ module node {
     killed = false
     killedSignal: string | undefined
     killError: Error | undefined
+    onWrite: ((data: string) => void) | undefined
     private readonly dataListeners: Array<(data: string) => void> = []
     private readonly exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
 
@@ -59,6 +60,7 @@ module node {
     /** @throws {never} */
     write(data: string): void {
       this.written.push(data)
+      this.onWrite?.(data)
     }
 
     /** @throws {never} */
@@ -778,6 +780,64 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
     expect(sendExited.success).toBe(false)
     await h.svc!.stop()
+  })
+
+  it("resolves sendAndWait immediately on synchronous pattern output and matches full delta on synchronous exit", async () => {
+    const fake = makeFakeSpawn()
+    const clock = createFakeClock()
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 }, clock.schedule)
+    const info = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty = fake.ptys[0]
+
+    pty.onWrite = () => {
+      pty.emitData("sync-ready\nPROMPT>")
+    }
+    let settled = false
+    const immediatePromise = store.sendAndWait(info.sessionId, "ping\r", routeOperator, {
+      pattern: "PROMPT>",
+      waitMs: 5_000,
+    }).then((result) => {
+      settled = true
+      return result
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(settled).toBe(true)
+    const immediate = await immediatePromise
+    expect(immediate?.matched).toBe(true)
+    expect(immediate?.timedOut).toBe(false)
+    expect(immediate?.output).toContain("PROMPT>")
+
+    pty.onWrite = () => {
+      pty.emitData("EARLY_TOKEN\n" + "x".repeat(400))
+      pty.emitExit(0)
+    }
+    const exitedEarly = await store.sendAndWait(info.sessionId, "exit\r", routeOperator, {
+      pattern: "EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(exitedEarly?.exited).toBe(true)
+    expect(exitedEarly?.truncated).toBe(true)
+    expect(exitedEarly?.matched).toBe(true)
+
+    const second = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty2 = fake.ptys[1]
+    pty2.onWrite = () => {
+      pty2.emitData("y".repeat(400))
+      pty2.emitExit(0)
+    }
+    const exitedHeader = await store.sendAndWait(second.sessionId, "exit\r", routeOperator, {
+      pattern: "^\\[Truncated",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(exitedHeader?.exited).toBe(true)
+    expect(exitedHeader?.truncated).toBe(true)
+    expect(exitedHeader?.matched).toBe(false)
+
+    await store.stopAll()
   })
 
   it.live("runs a real OS PTY end-to-end through the session store", effect () => {

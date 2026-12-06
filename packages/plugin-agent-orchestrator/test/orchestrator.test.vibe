@@ -451,6 +451,8 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   const s2 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/p2", label: "Bob", task: "test" })
   const s3 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/p3", label: "Cora", priority: "urgent" })
   const capBeforeStop = acp.getCapacity()
+  const queuedListRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp })
+  const queuedListRes = try tryPromise(() => tasksAction.handler(queuedListRuntime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
   const outputLinesS1 = acp.getSessionOutput(s1.sessionId).split("\n").filter(Boolean)
   try tryPromise(() => acp.stopSession(s1.sessionId))
   const capAfterStop = acp.getCapacity()
@@ -485,6 +487,20 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   const unsafeRemote = assertSafeGitRemote("--upload-pack=sh") catch () => "blocked"
   const unsafeRef = assertSafeGitRef("../bad") catch () => "blocked"
   const envForwarded = forwardableSubAgentEnv({ PATH: "/bin", GITHUB_TOKEN: "ghp_secret", OPENCODE_CONFIG_CONTENT: "x", CEREBRAS_API_KEY: "cb-1" })
+  const s4 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/p4", label: "Dora", taskId: "queued-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const queuedCancelRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp, [ORCHESTRATOR_TASK_SERVICE_TYPE]: new OrchestratorTaskService() })
+  const queuedCancelRes = try tryPromise(() => tasksAction.handler(queuedCancelRuntime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId: "queued-task-310" } }))
+  const queueAfterCancel = acp.admissionQueue.length
+  const capAfterCancel = acp.getCapacity()
+  const listAfterCancelRes = try tryPromise(() => tasksAction.handler(queuedCancelRuntime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
+  const acp2 = new AcpService(undefined, { transport: spyTransport })
+  const live1 = try acp2.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Fay", taskId: "cancel-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const live2 = try acp2.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Gil" })
+  const queued1 = try acp2.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/q3", label: "Hal", taskId: "cancel-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const cancelTaskRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp2, [ORCHESTRATOR_TASK_SERVICE_TYPE]: new OrchestratorTaskService() })
+  const cancelTaskRes = try tryPromise(() => tasksAction.handler(cancelTaskRuntime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId: "cancel-task-310" } }))
+  const queueAfterTaskCancel = acp2.admissionQueue.length
+  const activeAfterTaskCancel = acp2.listSessions().filter((s) => s.taskId === "cancel-task-310" && s.status !== "stopped" && s.status !== "cancelled" && s.status !== "completed" && s.status !== "errored").length
   try Effect.try(() => {
     assert.strictEqual(s1.queued, undefined)
     assert.strictEqual(s2.queued, undefined)
@@ -494,9 +510,24 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(outputLinesS1.length, 1)
     assert.strictEqual(capBeforeStop.activeWorkers, 2)
     assert.strictEqual(capBeforeStop.queuedCount, 1)
+    assert.ok((queuedListRes.text ?? "").includes(s3.sessionId))
+    assert.ok((queuedListRes.text ?? "").includes("Cora"))
+    assert.strictEqual((queuedListRes.promptData as { count: number }).count, 3)
     assert.strictEqual(capAfterStop.activeWorkers, 2)
     assert.strictEqual(capAfterStop.queuedCount, 0)
-    assert.strictEqual(acp.admissionQueue.length, 0)
+    assert.strictEqual(s4.queued, true)
+    assert.strictEqual(queuedCancelRes.success, true)
+    assert.ok(((queuedCancelRes.promptData as { cancelledQueueIds: string[] }).cancelledQueueIds ?? []).includes(s4.sessionId))
+    assert.strictEqual(queueAfterCancel, 0)
+    assert.strictEqual(capAfterCancel.queuedCount, 0)
+    assert.ok(!(listAfterCancelRes.text ?? "").includes(s4.sessionId))
+    assert.strictEqual(live1.queued, undefined)
+    assert.strictEqual(live2.queued, undefined)
+    assert.strictEqual(queued1.queued, true)
+    assert.strictEqual(cancelTaskRes.success, true)
+    assert.ok(((cancelTaskRes.promptData as { cancelledQueueIds: string[] }).cancelledQueueIds ?? []).includes(queued1.sessionId))
+    assert.strictEqual(queueAfterTaskCancel, 0)
+    assert.strictEqual(activeAfterTaskCancel, 0)
     assert.strictEqual(activeSessionsAfterStop.length, 2)
     assert.strictEqual(ordered[0]?.id, "q-low-old")
     assert.notStrictEqual(kimiOk, "failed")
@@ -526,6 +557,53 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(envForwarded.GITHUB_TOKEN, undefined)
     assert.strictEqual(envForwarded.OPENCODE_CONFIG_CONTENT, undefined)
     assert.strictEqual(envForwarded.CEREBRAS_API_KEY, "cb-1")
+  })
+})
+
+it.effect('A queued coding task attaches to its task document when a freed slot promotes it under production plugin wiring (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const services: Record<string, unknown> = {}
+  const runtime = makeMockRuntime(services)
+  const plugin = createAgentOrchestratorPlugin()
+  try tryPromise(async () => { await plugin.init!({}, runtime) })
+  const acp = new AcpService(runtime, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService(runtime)
+  services[ACP_SUBPROCESS_SERVICE_TYPE] = acp
+  services[ORCHESTRATOR_TASK_SERVICE_TYPE] = tasks
+  const doc = tasks.createTask({ title: "Queued docs", goal: "Write the queued docs", acceptanceCriteria: ["docs written"] })
+  const s1 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Ada", task: "lint" })
+  const _s2 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Bob", task: "test" })
+  const s3 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/q3", label: "Cora", task: "docs", taskId: doc.task.id })
+  try tryPromise(() => acp.stopSession(s1.sessionId))
+  const after = tasks.getTask(doc.task.id)
+  const detailRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("show task"), undefined, { parameters: { action: "history", metric: "detail", taskId: doc.task.id } }))
+  try Effect.try(() => {
+    assert.strictEqual(s3.queued, true)
+    assert.ok(after?.sessions.some((s) => s.label === "Cora"))
+    assert.ok((detailRes.text ?? "").includes("Cora:"))
+  })
+})
+
+it.effect('A spawn held by the worker cap reports that it queued instead of claiming a session spawned (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-queued-spawn")
+  const spawnParams = (task: string) => ({ parameters: { action: "spawn_agent", task, requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir } })
+  const firstRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn one"), undefined, spawnParams("Build packages/a/src/one.ts")))
+  const secondRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn two"), undefined, spawnParams("Build packages/b/src/two.ts")))
+  const queuedRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn three"), undefined, spawnParams("Build packages/c/src/three.ts")))
+  try Effect.try(() => {
+    assert.strictEqual(firstRes.success, true)
+    assert.ok((firstRes.text ?? "").startsWith("Spawned "))
+    assert.strictEqual(secondRes.success, true)
+    assert.strictEqual(queuedRes.success, true)
+    assert.strictEqual((queuedRes.promptData as { status?: string }).status, "blocked")
+    assert.strictEqual((queuedRes.data as { session?: { queued?: boolean } }).session?.queued, true)
+    assert.ok(!(queuedRes.text ?? "").startsWith("Spawned "))
+    assert.ok((queuedRes.text ?? "").toLowerCase().includes("queued"))
   })
 })
 
@@ -739,6 +817,8 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
   const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
   const cancelByTaskRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId } }))
+  const cancelledLabel = tasks.getTask(taskId)!.sessions[0]!.label
+  const historyAfterCancelRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
   const acpBlocked = new AcpService(undefined, { transport: new FakeAcpTransport() })
   acpBlocked.setDiskBackpressure(true)
   const blockedRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acpBlocked, [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks, [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor() })
@@ -850,6 +930,8 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(archiveRes.success, true)
     assert.strictEqual(reopenRes.success, true)
     assert.strictEqual(stopRes.success, true)
+    assert.ok((historyAfterCancelRes.text ?? "").includes(`${cancelledLabel}:cancelled`))
+    assert.strictEqual((historyAfterCancelRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
     assert.strictEqual(looksLikePersonalLifeOpsTask("create a task to buy groceries"), true)
     assert.strictEqual(pAvail1.text, pAvail2.text)
     assert.ok(pAvail1.referenceBodyDeferred === true)
@@ -1050,4 +1132,170 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       removeTempDir(dir)
     }),
   )
+})
+
+it.effect('Cancelling a running coding session keeps it cancelled when its in-flight turn ends (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
+  const turn: { release?: (value: { readonly output: string, readonly stopReason: string }) => void, fail?: (cause: Error) => void } = {}
+  const gatedTransport = {
+    id: "gated",
+    spawn() { return { ok: true } },
+    prompt() {
+      return new Promise<{ readonly output: string, readonly stopReason: string }>((resolve, reject) => {
+        turn.release = resolve
+        turn.fail = reject
+      })
+    },
+    async cancel() { return },
+    async close() { return },
+  }
+  const acp = new AcpService(undefined, { transport: gatedTransport })
+  const ada = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Ada" })
+  const adaSend = try Effect.try(() => acp.sendPrompt(ada.sessionId, "long task"))
+  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "busy")
+  const adaCancelled = try tryPromise(() => acp.cancelSession(ada.sessionId))
+  assert.strictEqual(adaCancelled, true)
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
+  turn.release?.({ output: "late output", stopReason: "cancelled" })
+  const adaSent = try tryPromise(() => adaSend)
+  assert.strictEqual(adaSent.status, "cancelled")
+  assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  const bob = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Bob" })
+  turn.release = undefined
+  const bobSend = try Effect.try(() => acp.sendPrompt(bob.sessionId, "long task"))
+  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  assert.strictEqual(acp.getSession(bob.sessionId)?.status, "busy")
+  const bobCancelled = try tryPromise(() => acp.cancelSession(bob.sessionId))
+  assert.strictEqual(bobCancelled, true)
+  turn.fail?.(new Error("agent exited after cancel"))
+  try tryPromise(() => bobSend.catch(() => undefined))
+  assert.strictEqual(acp.getSession(bob.sessionId)?.status, "cancelled")
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+})
+
+it.effect('Resuming a paused task whose session errored reports the ended session instead of resuming it (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-resume-crash")
+  const createRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
+    parameters: { action: "create", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  const taskId = (createRes.promptData as { taskId: string }).taskId
+  const listRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
+  const sessionId = (listRes.data as { sessions: { id: string }[] }).sessions[0]!.id
+  const sessionLabel = acp.getSession(sessionId)!.label
+  const pauseRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("pause"), undefined, { parameters: { action: "control", controlAction: "pause", taskId } }))
+  try tryPromise(() => acp.handleAgentExit(sessionId, "agent exited"))
+  const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId, instruction: "continue after crash" } }))
+  const historyRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+
+  try Effect.try(() => {
+    assert.strictEqual(createRes.success, true)
+    assert.strictEqual(pauseRes.success, true)
+    assert.strictEqual(acp.getSession(sessionId)?.status, "errored")
+    assert.strictEqual(resumeRes.success, false)
+    assert.strictEqual(resumeRes.error, "RESUME_SEND_FAILED")
+    assert.strictEqual(tasks.getTask(taskId)?.task.status, "interrupted")
+    assert.ok((historyRes.text ?? "").includes(`${sessionLabel}:errored`))
+    assert.strictEqual((historyRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
+  })
+})
+
+it.effect('Resuming with an instruction on an unknown task reports the task as not found instead of a send failure (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
+  })
+  const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId: "task-missing", instruction: "continue" } }))
+
+  try Effect.try(() => {
+    assert.strictEqual(resumeRes.success, false)
+    assert.strictEqual(resumeRes.error, "TASK_NOT_FOUND")
+  })
+})
+
+it.effect('Resuming an archived task with an instruction reports the refused transition without rewriting its session history (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-resume-archived")
+  const createRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
+    parameters: { action: "create", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  const taskId = (createRes.promptData as { taskId: string }).taskId
+  const listRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
+  const sessionId = (listRes.data as { sessions: { id: string }[] }).sessions[0]!.id
+  const pauseRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("pause"), undefined, { parameters: { action: "control", controlAction: "pause", taskId } }))
+  try tryPromise(() => acp.handleAgentExit(sessionId, "agent exited"))
+  const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "control", controlAction: "archive", taskId } }))
+  const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId, instruction: "continue after crash" } }))
+
+  try Effect.try(() => {
+    assert.strictEqual(createRes.success, true)
+    assert.strictEqual(pauseRes.success, true)
+    assert.strictEqual(archiveRes.success, true)
+    assert.strictEqual(resumeRes.success, false)
+    assert.strictEqual(resumeRes.error, "INVALID_LIFECYCLE_TRANSITION")
+    assert.notStrictEqual(tasks.getTask(taskId)?.sessions[0]?.status, "errored")
+  })
+})
+
+it.effect('A spawned coding session that ends its turn reports its completion in the spawn result, while a cut-off turn reports how it stopped (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport((input) => (input.includes("cut off") ? "max_tokens" : "end_turn")) })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-completion")
+  const spawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
+    parameters: { action: "spawn_agent", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  const cutOffSpawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build"), undefined, {
+    parameters: { action: "spawn_agent", task: "Build packages/c/src/three.ts and get cut off", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(spawnRes.success, true)
+    assert.strictEqual((spawnRes.promptData as { stopReason?: string }).stopReason, "end_turn")
+    assert.ok((spawnRes.text ?? "").includes("end_turn"))
+    assert.strictEqual(cutOffSpawnRes.success, true)
+    assert.strictEqual((cutOffSpawnRes.promptData as { stopReason?: string }).stopReason, "max_tokens")
+    assert.ok((cutOffSpawnRes.text ?? "").includes("max_tokens"))
+  })
+})
+
+it.effect('Detail lookup by task id shows an archived task while plain history still hides it (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: new AcpService(undefined, { transport: new FakeAcpTransport() }),
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const created = tasks.createTask({ title: "Migrate auth", goal: "Migrate auth service and pass unit tests", acceptanceCriteria: ["auth service migrated", "unit tests pass"] })
+  const taskId = created.task.id
+  tasks.attachSession(taskId, { id: "coord-1", agentType: "pi-agent", label: "Ada", status: "ready", workdir: "/tmp/w" })
+  const archived = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
+  const detail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+  const sessionDetail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", sessionId: "coord-1" } }))
+  const plain = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history" } }))
+  try Effect.try(() => {
+    assert.strictEqual(archived.success, true)
+    assert.strictEqual(detail.success, true)
+    assert.ok((detail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by taskId shows the archived task goal")
+    assert.ok((detail.text ?? "").includes("criteria ("), "detail lookup by taskId shows the archived task criteria instead of reporting no match")
+    assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
+    assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
+  })
 })
