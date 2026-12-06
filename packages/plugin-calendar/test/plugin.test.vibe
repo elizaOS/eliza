@@ -246,7 +246,7 @@ it.effect(`Ask the agent about my calendar and get my active account's events, s
   try host.register(google.port)
   try host.bindAccount(owner)
   const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "" }
-  const disclosed = (message: Memory) => [canActionRun(calendarAction, { message, userRoles: ["OWNER"] }), disclosureGateFailure(calendarProvider.disclosureGate, message) === undefined]
+  const disclosed = (message: Memory) => [canActionRun(calendarAction, { message, userRoles: ["OWNER"], activeContexts: ["calendar"] }), disclosureGateFailure(calendarProvider.disclosureGate, message) === undefined]
   assert.deepStrictEqual([disclosed(try ownerTurn([ownerEntity, agentEntity])), disclosed(try ownerTurn([ownerEntity, agentEntity, guestEntity]))], [[true, true], [false, false]])
   const registered = { ...calendarAction, contexts: try Effect.try(() => resolveActionContexts(calendarAction)) }
   const ownerOnly = try ownerTurn([ownerEntity, agentEntity])
@@ -256,7 +256,7 @@ it.effect(`Ask the agent about my calendar and get my active account's events, s
     canActionRun(registered, { message: sharedTurn, userRoles: ["OWNER"], activeContexts: ["general"] }),
     canActionRun(registered, { message: ownerOnly, userRoles: ["USER"], activeContexts: ["general"] }),
   ])
-  assert.deepStrictEqual([calendarAction.contexts, registered.contexts, runsOnTurn, refusedOnTurn], [undefined, ["calendar", "automation", "general"], true, [false, false]])
+  assert.deepStrictEqual([calendarAction.contexts, registered.contexts, runsOnTurn, refusedOnTurn], [["automation", "calendar", "general"], ["automation", "calendar", "general"], true, [false, false]])
   const lunch = try runCalendarAction(host, ask, { subaction: "create_event", title: "Private lunch", startAt: "2030-03-04T12:00:00Z", endAt: "2030-03-04T13:00:00Z", reviewBeforeCreate: false, statedClock: "none" })
   assert.deepStrictEqual([lunch.success, at(lunch.effectReceipts?.[0], "operation"), filed.length], [true, "calendar.event.create", 0])
   try runCalendarAction(host, { ...ask, id: "message-2" }, { subaction: "create_event", calendarId: "work", title: "Board review", startAt: "2030-03-05T12:00:00Z", endAt: "2030-03-05T13:00:00Z", statedClock: "none" })

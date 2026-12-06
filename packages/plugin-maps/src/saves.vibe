@@ -1,8 +1,7 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
 import type { AgentRuntime, EffectReceipt } from "@elizaos/core"
 import { agentChangesLimit, agentPlacesLimit, saveCommitted, saveCourse } from "../gen/maps__savedPlaces.effect.vibe"
-import { boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
-import { AgentPlaceRef } from "@elizaos/plugin-maps-client"
+import { AgentPlaceRef, boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
 
 module node {
   /** @throws {never} */
@@ -81,14 +80,12 @@ export interface AgentSavedPlaceStore {
 }
 
 const Label = Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 120)))
+const PlaceRef = AgentPlaceRef
 
-export const AgentSavedPlace = Schema.Struct({ id: Schema.String, ownerEntityId: Schema.String, place: AgentPlaceRef, label: Label, createdAt: Schema.String, updatedAt: Schema.String })
-export type AgentSavedPlace = typeof AgentSavedPlace.Type
+export schema AgentSavedPlace { id: string; ownerEntityId: string; place: PlaceRef; label: Label; createdAt: string; updatedAt: string }
 
-const Change = Schema.Struct({ key: Schema.String, digest: Schema.String, mutationId: Schema.String, committedAt: Schema.String, result: AgentSavedPlace })
-type Change = typeof Change.Type
-const Saves = Schema.Struct({ version: Schema.Literal(1), ownerEntityId: Schema.String, savedPlaces: Schema.Array(AgentSavedPlace), changes: Schema.Array(Change) })
-type Saves = typeof Saves.Type
+schema Change { key: string; digest: string; mutationId: string; committedAt: string; result: AgentSavedPlace }
+schema Saves { version: 1; ownerEntityId: string; savedPlaces: readonly AgentSavedPlace[]; changes: readonly Change[] }
 const decodeSaves = Schema.decodeUnknownEffect(Schema.fromJsonString(Saves))
 
 export interface SaveOutcome {
@@ -239,6 +236,6 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   return { save, list, remove }
 }
 
-export type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: EffectReceipt } | undefined
+type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: EffectReceipt } | undefined
 
 export type AgentSaves = ReturnType<typeof agentSaves>
