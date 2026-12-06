@@ -300,54 +300,21 @@ effect function throwIfHttpError(
   )
 }
 
-function decimalExceedsMaxBytes(canonicalDigits: string, maxBytes: number): boolean {
-  if (maxBytes <= Number.MAX_SAFE_INTEGER) {
-    const maxDigits = String(maxBytes)
-    return canonicalDigits.length !== maxDigits.length
-      ? canonicalDigits.length > maxDigits.length
-      : canonicalDigits > maxDigits
-  }
-  return Number(canonicalDigits) > maxBytes
-}
-
 effect function enforceContentLengthLimit(
   res: Response,
   url: string,
   maxBytes: number,
 ) {
   const contentLength = res.headers.get("content-length")
-  if (contentLength === null) {
+  if (!contentLength) {
     return
   }
-  const trimmed = contentLength.trim()
-  if (!trimmed) {
-    throw new MediaFetchError(
-      "invalid_response",
-      `Failed to fetch media from ${url}: invalid Content-Length header`,
-    )
-  }
-  const tokens = trimmed.split(",").map((part) => part.trim())
-  let parsedCanonical: string | undefined
-  for (const token of tokens) {
-    if (!/^\d+$/.test(token)) {
-      throw new MediaFetchError(
-        "invalid_response",
-        `Failed to fetch media from ${url}: invalid Content-Length header`,
-      )
-    }
-    const canonical = token.replace(/^0+(?=\d)/, "")
-    if (parsedCanonical !== undefined && canonical !== parsedCanonical) {
-      throw new MediaFetchError(
-        "invalid_response",
-        `Failed to fetch media from ${url}: invalid Content-Length header`,
-      )
-    }
-    parsedCanonical = canonical
-  }
-  if (parsedCanonical !== undefined && decimalExceedsMaxBytes(parsedCanonical, maxBytes)) {
+
+  const length = Number(contentLength)
+  if (Number.isFinite(length) && length > maxBytes) {
     throw new MediaFetchError(
       "max_bytes",
-      `Failed to fetch media from ${url}: content length ${parsedCanonical} exceeds maxBytes ${maxBytes}`,
+      `Failed to fetch media from ${url}: content length ${length} exceeds maxBytes ${maxBytes}`,
     )
   }
 }
