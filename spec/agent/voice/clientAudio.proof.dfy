@@ -12,14 +12,14 @@ lemma FoldLeftConcat<A, T>(f: (A, T) -> A, acc: A, xs: seq<T>, ys: seq<T>)
 }
 
 lemma SegmentRequiresBothEnds(p: SegmentProgress, seen: seq<SegmentSignal>, rest: seq<SegmentSignal>)
-  requires p.ready ==> typed0_agent__voice__clientAudio(SegmentSignal.AudioReady) in seen
-  requires p.loaded ==> typed0_agent__voice__clientAudio(SegmentSignal.AudioReady) in seen && typed0_agent__voice__clientAudio(SegmentSignal.InputLoaded) in seen
-  requires p.ended ==> typed0_agent__voice__clientAudio(SegmentSignal.AudioEnded) in seen
-  requires p.outcome.SegmentPlayed? ==> typed0_agent__voice__clientAudio(SegmentSignal.AudioReady) in seen && typed0_agent__voice__clientAudio(SegmentSignal.InputLoaded) in seen && typed0_agent__voice__clientAudio(SegmentSignal.AudioEnded) in seen
+  requires p.ready ==> SegmentSignal.AudioReady in seen
+  requires p.loaded ==> SegmentSignal.AudioReady in seen && SegmentSignal.InputLoaded in seen
+  requires p.ended ==> SegmentSignal.AudioEnded in seen
+  requires p.outcome.SegmentPlayed? ==> SegmentSignal.AudioReady in seen && SegmentSignal.InputLoaded in seen && SegmentSignal.AudioEnded in seen
   ensures var res := Std.Collections.Seq.FoldLeft((q: SegmentProgress, sig: SegmentSignal) => segmentAfter(q, sig), p, rest);
-    res.outcome.SegmentPlayed? ==> (typed0_agent__voice__clientAudio(SegmentSignal.AudioReady) in (seen + rest)
-      && typed0_agent__voice__clientAudio(SegmentSignal.InputLoaded) in (seen + rest)
-      && typed0_agent__voice__clientAudio(SegmentSignal.AudioEnded) in (seen + rest))
+    res.outcome.SegmentPlayed? ==> (SegmentSignal.AudioReady in (seen + rest)
+      && SegmentSignal.InputLoaded in (seen + rest)
+      && SegmentSignal.AudioEnded in (seen + rest))
   decreases |rest|
 {
   if |rest| == 0 {
@@ -54,7 +54,7 @@ lemma ReplyPlayedBounded(r: ReplyRun, segmentCount: int, events: seq<ReplyEvent>
 
 lemma ReplyIdleStaysWithoutSpeak(r: ReplyRun, segmentCount: int, later: seq<ReplyEvent>)
   requires !r.running
-  requires !(typed1_agent__voice__clientAudio(ReplyEvent.SpeakReply) in later)
+  requires !(ReplyEvent.SpeakReply in later)
   ensures var res := Std.Collections.Seq.FoldLeft((q: ReplyRun, e: ReplyEvent) => replyAfter(q, segmentCount, e), r, later);
     res.played == r.played && !res.running
   decreases |later|
@@ -95,7 +95,7 @@ lemma lawNoMoreSegmentsThanTheReplyHas_ensures(segmentCount: int, events: seq<Re
 lemma lawNothingPlaysAfterStop_ensures(segmentCount: int, events: seq<ReplyEvent>, later: seq<ReplyEvent>)
   ensures (lawNothingPlaysAfterStop(segmentCount, events, later) == true)
 {
-  if !(typed1_agent__voice__clientAudio(ReplyEvent.SpeakReply) in later) {
+  if !(ReplyEvent.SpeakReply in later) {
     var f := (r: ReplyRun, e: ReplyEvent) => replyAfter(r, segmentCount, e);
     var prefix := events + [ReplyEvent.StopReply];
     FoldLeftConcat(f, replyIdle, events, [ReplyEvent.StopReply]);
