@@ -1,13 +1,13 @@
-// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/savedPlaces.md, "A place saved with the assistant is removed by its id, or by a name only one saved place has"; spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent"; spec/maps/phonePosition.md, "A reported position never becomes the start of a route the phone guides"; spec/maps/phonePosition.md, "How long or how far from where I am is answered from a recent position reported within 100 m"; spec/maps/phonePosition.md, "Where I am is the place at my phone's recent position, and only its area when that position is rough"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "A place's location is shared only after the owner's own later yes to sharing that place"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "A place id Cloud refuses or no longer knows falls back to the place's name"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/routing.md, "Only a kind of place near a named place is searched around that place"; spec/maps/routing.md, "Whether the phone reported a recent position is offered to the owner in the Maps context"
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/routing.md, "Same-named areas close together are one place, and same-named street addresses still ask"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/savedPlaces.md, "A place saved with the assistant is removed by its id, or by a name only one saved place has"; spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent"; spec/maps/phonePosition.md, "A reported position never becomes the start of a route the phone guides"; spec/maps/phonePosition.md, "How long or how far from where I am is answered from a recent position reported within 100 m"; spec/maps/phonePosition.md, "Where I am is the place at my phone's recent position, and only its area when that position is rough"; spec/maps/phonePosition.md, "A kind of place near a named place is searched around that place, never around the phone"; spec/maps/phonePosition.md, "Coordinates the owner names are looked up or searched around as given, never the phone's position"; spec/maps/routing.md, "A route's destination that names no locality is taken from within 100 km of its start when any result is there"; spec/maps/routing.md, "A place's location is shared only after the owner's own later yes to sharing that place"; spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/routing.md, "A Maps screen selection asks the planner to name the place"; spec/maps/routing.md, "A first result named as asked is taken when the others are parts of it or mostly around it"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise"; spec/maps/routing.md, "A Maps failure tells the reply model whether asking again can help"; spec/maps/routing.md, "Places found around a point are listed nearest first with how far each is"; spec/maps/routing.md, "A route planned without any traffic says so on its card"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "A place id Cloud refuses or no longer knows falls back to the place's name"; spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/maps/routing.md, "Only a kind of place near a named place is searched around that place"; spec/maps/routing.md, "Whether the phone reported a recent position is offered to the owner in the Maps context"; spec/maps/routing.md, "Owner Maps lookup, coverage, and phone control actions are offered in the Maps and general contexts"
 import { readTurnContext } from "@elizaos/agent"
 import { showsApp, turnNotes, type AgentPlugin } from "@elizaos/agent-host"
 import { estimateFrom, nearbyPositionUsable, pointRequest, roughPosition, searchAround, whereAnswer, type PhonePosition } from "../gen/maps__phonePosition.effect.vibe"
 import {
-  aroundTheFirst, aroundTheStart, atTheSameSite, coverageAnswer, firstResultMeant, listedPlaces, mapsContext, mapsSelectionTarget, modeCourse, namesakeElsewhere, nearbyBranch,
+  aroundTheFirst, aroundTheStart, atTheSameSite, coverageAnswer, firstResultMeant, listedPlaces, mapsContext, mapsCoverage, mapsNavigationReroute, mapsNavigationStop, mapsSaved, mapsSelectionTarget, mapsWhereAmI, modeCourse, namesakeElsewhere, nearbyBranch,
   nearSearch, noLiveTrafficWarning, phonePositionProvider as phonePositionInstance, placeOrder, placePick, retryableFailure, routeEnd, sameLandmark, sharesLocation, startCourse, warnsNoLiveTraffic, type ShareDecision,
 } from "../gen/maps__routing.effect.vibe"
 import { destinationSource, mapsSavedRemove, removeCourse, type MapsSavedRemoveInput } from "../gen/maps__savedPlaces.effect.vibe"
-import { appendInteractionBlock, defineAction, defineProvider, requireConfirmation, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { appendInteractionBlock, defineAction, defineProvider, requireConfirmation, type Action, type ActionResult, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
   appendMapsCard, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
 } from "@elizaos/plugin-maps-client"
@@ -709,6 +709,19 @@ function unlistedChoice(choice: PlaceChoice, action: string): ActionResult {
   }
 }
 
+function asHandled(result: ActionResult): Handled<readonly []> | Refused {
+  if (!result.success) {
+    return {
+      refused: result.text ?? "",
+      ...(result.data === undefined ? {} : { data: result.data }),
+      ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+      ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+    }
+  }
+  const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...rest } = result
+  return { ...rest, filed: [] }
+}
+
 function mapsActions(ports: MapsPluginPorts): Action[] {
   const handle = (operation: PlaceOperation | undefined, work: (service: MapsService, navigation: MapsDeviceNavigation | undefined, message: Memory, params: Params, ask: Ask, runtime: IAgentRuntime) => ActionResult!Refusal): Action["handler"] =>
     (runtime, message, _state, options) => {
@@ -735,8 +748,11 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
         return result
       })
     }
+  const runRead = (work: (service: MapsService, navigation: MapsDeviceNavigation | undefined, message: Memory, runtime: IAgentRuntime) => ActionResult!Refusal) =>
+    async (runtime: IAgentRuntime, message: Memory): Promise<Handled<readonly []> | Refused> =>
+      asHandled(await settle(linked(ports, runtime, effect (service) => try work(service, try ports.navigation(runtime, message), message, runtime))))
   const always: Action["validate"] = () => Promise.resolve(true)
-  const actions: Action[] = [
+  const handBuiltActions: Action[] = [
     {
       name: "MAPS_PLACE",
       description: "Search places by name, category, address, or coordinates. Near me/nearby/nearest: useCurrentLocation. Kind near a place: kind in query, anchor in near or nearSavedPlaceId. Coords alone reverse-lookup.",
@@ -755,15 +771,6 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       ],
       validate: always,
       handler: handle("place", (service, _navigation, message, params, ask, runtime) => findPlaces(service, ports.savedPlaces(runtime), message, params, ask)),
-    },
-    {
-      name: "MAPS_WHERE_AM_I",
-      description: "Owner's current place from phone position (area only if rough).",
-      similes: ["WHERE_AM_I", "MY_LOCATION", "CURRENT_LOCATION"],
-      tags: ["domain:maps", "capability:read"],
-      roleGate: ownerOnly,
-      validate: always,
-      handler: handle(undefined, (service, _navigation, message) => whereAmI(service, message)),
     },
     {
       name: "MAPS_ROUTE",
@@ -806,22 +813,6 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       handler: handle("navigation-start", (service, navigation, message, params, ask, runtime) => startNavigation(service, navigation, ports.savedPlaces(runtime), message, params, ask)),
     },
     {
-      name: "MAPS_NAVIGATION_REROUTE",
-      description: "Reroute active phone navigation from current location.",
-      tags: ["domain:maps", "capability:device"],
-      roleGate: ownerOnly,
-      validate: always,
-      handler: handle(undefined, (_service, navigation) => onConnectedPhone(navigation, (phone) => phone.reroute())),
-    },
-    {
-      name: "MAPS_NAVIGATION_STOP",
-      description: "Stop active phone navigation and location watch.",
-      tags: ["domain:maps", "capability:device"],
-      roleGate: ownerOnly,
-      validate: always,
-      handler: handle(undefined, (_service, navigation) => onConnectedPhone(navigation, (phone) => phone.stop())),
-    },
-    {
       name: "MAPS_SELECT",
       description: "Show a place on the phone's map (or describe if disconnected).",
       tags: ["domain:maps", "capability:device"],
@@ -853,15 +844,42 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       validate: always,
       handler: handle("share", (service, _navigation, message, params, ask, runtime) => sharePlace(service, runtime, message, params, ask)),
     },
-    {
-      name: "MAPS_COVERAGE",
+  ]
+  const loweredActions: Action[] = [
+    defineAction(mapsWhereAmI, {
+      description: "Owner's current place from phone position (area only if rough).",
+      similes: ["WHERE_AM_I", "MY_LOCATION", "CURRENT_LOCATION"],
+      tags: ["domain:maps", "capability:read"],
+      describe: {},
+      handle: {
+        WhereAmI: (_asked, { runtime, message }) => runRead((service, _navigation, msg) => whereAmI(service, msg))(runtime, message),
+      },
+    }),
+    defineAction(mapsNavigationReroute, {
+      description: "Reroute active phone navigation from current location.",
+      tags: ["domain:maps", "capability:device"],
+      describe: {},
+      handle: {
+        RerouteNavigation: (_asked, { runtime, message }) => runRead((_service, navigation) => onConnectedPhone(navigation, (phone) => phone.reroute()))(runtime, message),
+      },
+    }),
+    defineAction(mapsNavigationStop, {
+      description: "Stop active phone navigation and location watch.",
+      tags: ["domain:maps", "capability:device"],
+      describe: {},
+      handle: {
+        StopNavigation: (_asked, { runtime, message }) => runRead((_service, navigation) => onConnectedPhone(navigation, (phone) => phone.stop()))(runtime, message),
+      },
+    }),
+    defineAction(mapsCoverage, {
       description: "Cloud Maps regions, travel modes, limits, and data recipients.",
       similes: ["MAPS_REGIONS", "WHERE_MAPS_WORKS"],
       tags: ["domain:maps", "capability:read"],
-      roleGate: ownerOnly,
-      validate: always,
-      handler: handle(undefined, (service) => describeCoverage(service)),
-    },
+      describe: {},
+      handle: {
+        DescribeCoverage: (_asked, { runtime, message }) => runRead((service) => describeCoverage(service))(runtime, message),
+      },
+    }),
     defineAction(mapsSavedRemove, {
       description: "Remove a place saved with the assistant, by savedPlaceId (MAPS_SAVED) or the words of its label or name.",
       similes: ["UNSAVE_PLACE", "FORGET_SAVED_PLACE", "DELETE_SAVED_PLACE"],
@@ -878,16 +896,16 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
         },
       },
     }),
-    {
-      name: "MAPS_SAVED",
+    defineAction(mapsSaved, {
       description: "List assistant-saved places.",
       tags: ["domain:maps", "capability:read"],
-      roleGate: ownerOnly,
-      validate: always,
-      handler: handle(undefined, (_service, _navigation, message, _params, _ask, runtime) => listSaved(ports.savedPlaces(runtime), message)),
-    },
+      describe: {},
+      handle: {
+        ListSavedPlaces: (_asked, { runtime, message }) => runRead((_service, _navigation, msg, rt) => listSaved(ports.savedPlaces(rt), msg))(runtime, message),
+      },
+    }),
   ]
-  return actions.map((action) => ({ ...action, contexts: [mapsContext, "general"] }))
+  return [...handBuiltActions.map((action) => ({ ...action, contexts: [mapsContext, "general"] })), ...loweredActions]
 }
 
 export const phonePositionProvider = defineProvider(phonePositionInstance, {

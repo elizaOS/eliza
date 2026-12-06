@@ -9,7 +9,7 @@ import {
   changeAutomation, editPrompt, namedAutomations, normalizePromptCron, otherAutomations, promptRuns, runAutomation, schedulePrompt,
   type AutomationChangeKind, type AutomationRow, type OtherAutomations, type PromptEdit,
 } from "./automations.vibe"
-import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
+import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.vibe"
 import {
   confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
@@ -862,12 +862,12 @@ effect function statusText(service: WorkflowService, others: OtherAutomations): 
   return { text: `Current workflows (${count}):\n${lines.join("\n")}${unreadNote(others)}`, discoveryText: `Workflows (${count}): ${compact}${more}` }
 }
 
+const turnProviderOptions = { cacheStable: false, cacheScope: "turn", dynamic: true } as const
+
 export const workflowStatusProvider = defineProvider(workflowStatusProviderInstance, {
   description: "Current workflows and last run status",
   descriptionCompressed: "Workflows and latest run status.",
-  cacheStable: false,
-  cacheScope: "turn",
-  dynamic: true,
+  ...turnProviderOptions,
   get: async (runtime: IAgentRuntime, message: Memory) => {
     const instance = workflowInstances.get(runtime)
     if (instance === undefined) return { text: "", data: {}, values: {} }
@@ -887,9 +887,7 @@ export const workflowStatusProvider = defineProvider(workflowStatusProviderInsta
 export const activeWorkflowsProvider = defineProvider(activeWorkflowsProviderInstance, {
   description: "User's active workflows with IDs and descriptions",
   descriptionCompressed: "Owner's workflows matching the turn.",
-  cacheStable: false,
-  cacheScope: "turn",
-  dynamic: true,
+  ...turnProviderOptions,
   get: async (runtime: IAgentRuntime, message: Memory) => {
     const instance = workflowInstances.get(runtime)
     if (instance === undefined) return { text: "", data: {}, values: {} }

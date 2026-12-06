@@ -13,8 +13,7 @@ import { decisionAccountLimit, decisionAccountMatches, decisionAttemptOutcome, d
 import { isPaid, planRpm } from "./billing/plans.vibe"
 import { readPolicy } from "./billing/policy.vibe"
 import { toInt, type Tx } from "./store/connection.vibe"
-import { WorkerResponse } from "./worker-platform.ts"
-import { limitedBody } from "./worker-platform.ts"
+import { limitedBody, WorkerResponse } from "./worker-platform.vibe"
 import { accessCookie, readCookie, accountTransaction, authQuery, digestCredential, identityTx, RateLimited } from "./identity-store.vibe"
 import {
   CLEF_DECISION_TIMEOUT_MS, CLEF_NO_CHOICE, CLEF_ASK_THRESHOLD, CLEF_TURN_COMPLETE_THRESHOLD,

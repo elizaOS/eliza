@@ -99,16 +99,18 @@ const record = Schema.Struct({
 export type ReleaseRecord = typeof record.Type
 const decodeRecord = Schema.decodeUnknownEffect(record, { onExcessProperty: "error" })
 
-const enrollment = Schema.Struct({
-  schema: Schema.Literal(1),
-  channel: label,
-  product: label,
-  device: label,
-  otaCertificateSha256: hex,
-  avbPublicKeySha256: hex,
-  downgradeAllowed: Schema.Literal(false),
-  recovery: Schema.Struct({ stockFactoryImage: Schema.Struct({ filename: label, sha256: hex }) }),
-})
+schema EnrollmentFactory { readonly filename: label; readonly sha256: hex }
+schema EnrollmentRecovery { readonly stockFactoryImage: EnrollmentFactory }
+schema enrollment {
+  readonly schema: 1
+  readonly channel: label
+  readonly product: label
+  readonly device: label
+  readonly otaCertificateSha256: hex
+  readonly avbPublicKeySha256: hex
+  readonly downgradeAllowed: false
+  readonly recovery: EnrollmentRecovery
+}
 const decodeEnrollment = Schema.decodeUnknownEffect(enrollment)
 
 export interface SigningSourceLock {

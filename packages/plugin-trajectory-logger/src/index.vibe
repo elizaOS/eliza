@@ -1,10 +1,39 @@
-// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
-import { phaseOfRecord, showProgress, type TraceKind, type TurnPhase, type TurnProgress } from "../gen/trajectoryLogger.effect.vibe"
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"; spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase"; spec/trajectoryLogger/index.md, "An active turn highlights only its latest completed phase before evaluation"; spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import {
+  Service,
+  ServiceType,
+  type IAgentRuntime,
+  type Plugin,
+  type TrajectoryDetailRecord,
+  type TrajectoryFinalStatus,
+  type TrajectoryLlmCallRecord,
+  type TrajectoryProviderAccessParams,
+  type TrajectoryRuntimeLlmCallParams,
+  type TrajectoryStepRecord,
+  type TrajectorySummaryRecord,
+} from "@elizaos/core"
+import {
+  apply,
+  initial,
+  phaseOfRecord,
+  showProgress,
+  type Event,
+  type PhaseProgress,
+  type TraceKind,
+  type TrajectoryBuffer,
+  type TurnPhase,
+  type TurnProgress,
+} from "../gen/trajectoryLogger.effect.vibe"
+
+export error TrajectoryBufferRefused { reason: string }
 
 export interface TrajectoryRecord {
   readonly id: string
   readonly kind: TraceKind
   readonly label: string
+  readonly timestamp?: number
+  readonly stepId?: string
+  readonly details?: Readonly<Record<string, unknown>>
 }
 
 export interface TrajectorySnapshot {
@@ -35,3 +64,598 @@ export function describeTrajectory(snapshot: TrajectorySnapshot): TrajectoryInsp
     groups,
   }
 }
+
+export interface CapturedTrajectory {
+  readonly trajectoryId: string
+  readonly agentId: string
+  readonly source: string
+  readonly startTime: number
+  readonly endTime: number | null
+  readonly status: TrajectoryFinalStatus | "active"
+  readonly errored: boolean
+  readonly reward: number
+  readonly records: readonly TrajectoryRecord[]
+  readonly steps: readonly TrajectoryStepRecord[]
+  readonly metadata: Readonly<Record<string, unknown>>
+}
+
+export interface TrajectoryLoggerConfig {
+  readonly maxActive?: number
+  readonly maxCompleted?: number
+  readonly enabled?: boolean
+}
+
+export interface TrajectoryRouteRequest {
+  readonly method: "GET" | "DELETE"
+  readonly path: string
+  readonly params?: Readonly<Record<string, string>>
+  readonly query?: Readonly<Record<string, string>>
+}
+
+export interface TrajectoryRouteResponse {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: unknown
+}
+
+export interface TrajectoryInspectorRoute {
+  readonly method: "GET" | "DELETE"
+  readonly path: string
+  readonly name: string
+  readonly handler: (service: TrajectoryLoggerService, req: TrajectoryRouteRequest) => TrajectoryRouteResponse
+}
+
+function progressForRecords(records: readonly TrajectoryRecord[], errored: boolean): TurnProgress {
+  let handling: PhaseProgress = "PhaseIdle"
+  let planning: PhaseProgress = "PhaseIdle"
+  let acting: PhaseProgress = "PhaseIdle"
+  let evaluating: PhaseProgress = "PhaseIdle"
+  for (const rec of records) {
+    const phase = phaseOfRecord(rec.kind)
+    if (phase === "HandlePhase") handling = "PhaseDone"
+    else if (phase === "PlanPhase") planning = "PhaseDone"
+    else if (phase === "ActionPhase") acting = "PhaseDone"
+    else if (phase === "EvaluatePhase") evaluating = "PhaseDone"
+  }
+  if (errored) {
+    if (evaluating === "PhaseDone") evaluating = "PhaseErrored"
+    else if (acting === "PhaseDone") acting = "PhaseErrored"
+    else if (planning === "PhaseDone") planning = "PhaseErrored"
+    else if (handling === "PhaseDone") handling = "PhaseErrored"
+  }
+  return { handling, planning, acting, evaluating }
+}
+
+function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
+  const stepType = (params as TrajectoryLlmCallRecord).stepType
+  if (typeof stepType === "string" && stepType.trim() !== "") return stepType.trim()
+  if (typeof params.purpose === "string" && params.purpose.trim() !== "") return params.purpose.trim()
+  return "response"
+}
+
+interface MutableTrajectory {
+  readonly trajectoryId: string
+  readonly agentId: string
+  readonly source: string
+  readonly startTime: number
+  endTime: number | null
+  status: TrajectoryFinalStatus | "active"
+  errored: boolean
+  reward: number
+  records: TrajectoryRecord[]
+  steps: TrajectoryStepRecord[]
+  metadata: Record<string, unknown>
+}
+
+const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
+
+export class TrajectoryLoggerService extends Service {
+  static override serviceType = ServiceType.TRAJECTORIES
+  capabilityDescription = "Captures in-flight and completed agent trajectories in a bounded ring buffer with phase inspection routes"
+
+  private bufferState: TrajectoryBuffer
+  private enabled: boolean
+  private seq = 0
+  private readonly activeMap = new Map<string, MutableTrajectory>()
+  private readonly completedList: MutableTrajectory[] = []
+  private readonly stepToTrajectory = new Map<string, string>()
+
+  constructor(runtime?: IAgentRuntime, config: TrajectoryLoggerConfig = {}) {
+    super(runtime)
+    const maxActive = config.maxActive && Number.isSafeInteger(config.maxActive) && config.maxActive > 0 ? config.maxActive : initial.maxActive
+    const maxCompleted = config.maxCompleted && Number.isSafeInteger(config.maxCompleted) && config.maxCompleted > 0 ? config.maxCompleted : initial.maxCompleted
+    this.bufferState = { ...initial, maxActive, maxCompleted }
+    this.enabled = config.enabled ?? true
+    if (runtime) runtimeLoggers.set(runtime, this)
+  }
+
+  static override start(runtime: IAgentRuntime): Promise<TrajectoryLoggerService> {
+    const existing = runtimeLoggers.get(runtime)
+    if (existing) return Promise.resolve(existing)
+    const rawMaxActive = Number(runtime.getSetting?.("TRAJECTORY_MAX_ACTIVE") ?? "")
+    const rawMaxCompleted = Number(runtime.getSetting?.("TRAJECTORY_MAX_COMPLETED") ?? "")
+    return Promise.resolve(
+      new TrajectoryLoggerService(runtime, {
+        maxActive: Number.isSafeInteger(rawMaxActive) && rawMaxActive > 0 ? rawMaxActive : 16,
+        maxCompleted: Number.isSafeInteger(rawMaxCompleted) && rawMaxCompleted > 0 ? rawMaxCompleted : 64,
+      }),
+    )
+  }
+
+  override stop(): Promise<void> {
+    for (const id of [...this.activeMap.keys()]) {
+      this.finishInternal(id, "terminated")
+    }
+    if (this.runtime) runtimeLoggers.delete(this.runtime)
+    return Promise.resolve()
+  }
+
+  isEnabled(): boolean {
+    return this.enabled
+  }
+
+  setEnabled(value: boolean): void {
+    this.enabled = value
+  }
+
+  getBufferState(): TrajectoryBuffer {
+    return this.bufferState
+  }
+
+  effect dispatchBufferEvent(event: Event): TrajectoryBuffer!TrajectoryBufferRefused {
+    const next = apply(this.bufferState, event) catch effect () => {
+      throw new TrajectoryBufferRefused({ reason: `Buffer refused ${event.type}` })
+    }
+    if (event.type === "startRun") {
+      this.activeMap.set(event.runId, {
+        trajectoryId: event.runId,
+        agentId: event.agentId,
+        source: "runtime",
+        startTime: Date.now(),
+        endTime: null,
+        status: "active",
+        errored: false,
+        reward: 0,
+        records: [],
+        steps: [],
+        metadata: {},
+      })
+    } else if (event.type === "recordTrace") {
+      const target = this.activeMap.get(event.runId)
+      if (target) {
+        this.seq += 1
+        const label = event.kind.tag === "ModelCall" ? event.kind.label : event.kind.tag
+        target.records.push({ id: `rec-${this.seq}`, kind: event.kind, label, timestamp: Date.now() })
+      }
+    } else if (event.type === "finishRun") {
+      const target = this.activeMap.get(event.runId)
+      this.activeMap.delete(event.runId)
+      if (target) {
+        target.endTime = Date.now()
+        target.errored = event.errored
+        target.status = event.errored ? "error" : "completed"
+        if (this.completedList.length >= this.bufferState.maxCompleted) {
+          this.completedList.shift()
+        }
+        this.completedList.push(target)
+      }
+    } else if (event.type === "clearCompleted") {
+      this.completedList.length = 0
+    }
+    this.bufferState = next
+    return this.bufferState
+  }
+
+  private applySync(event: Event): boolean {
+    const exitResult = runSync(exit(this.dispatchBufferEvent(event)))
+    return Exit.isSuccess(exitResult)
+  }
+
+  startTrajectory(
+    agentId: string,
+    options?: {
+      readonly trajectoryId?: string
+      readonly source?: string
+      readonly metadata?: Record<string, unknown>
+    },
+  ): string {
+    if (!this.enabled) return ""
+    this.seq += 1
+    const trajectoryId = options?.trajectoryId && options.trajectoryId.trim() !== "" ? options.trajectoryId.trim() : `traj-${this.seq}`
+    const ok = this.applySync({ type: "startRun", runId: trajectoryId, agentId })
+    if (!ok) return ""
+    const item = this.activeMap.get(trajectoryId)
+    if (item) {
+      if (options?.source) {
+        this.activeMap.set(trajectoryId, { ...item, source: options.source, metadata: { ...(options.metadata ?? {}) } })
+      } else if (options?.metadata) {
+        item.metadata = { ...options.metadata }
+      }
+    }
+    return trajectoryId
+  }
+
+  startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+    const target = this.activeMap.get(trajectoryId)
+    if (!target) return ""
+    this.seq += 1
+    const stepId = `step-${this.seq}`
+    target.steps.push({
+      stepId,
+      parentStepId: envState?.parentStepId,
+      timestamp: envState?.timestamp ?? Date.now(),
+      llmCalls: [],
+      providerAccesses: [],
+    })
+    this.stepToTrajectory.set(stepId, trajectoryId)
+    return stepId
+  }
+
+  private recordActiveTrace(
+    trajectoryId: string | undefined,
+    kind: TraceKind,
+    patch: (record: TrajectoryRecord) => TrajectoryRecord,
+  ): MutableTrajectory | undefined {
+    if (!trajectoryId) return undefined
+    const target = this.activeMap.get(trajectoryId)
+    if (!target || !this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return undefined
+    const lastIdx = target.records.length - 1
+    if (lastIdx >= 0) target.records[lastIdx] = patch(target.records[lastIdx])
+    return target
+  }
+
+  logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
+    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const target = this.recordActiveTrace(
+      trajectoryId,
+      { tag: "ModelCall", label: normalizedLlmLabel(params) },
+      (last) => ({
+        ...last,
+        stepId: params.stepId,
+        details: {
+          model: params.model,
+          provider: params.provider,
+          purpose: params.purpose,
+          promptTokens: params.promptTokens,
+          completionTokens: params.completionTokens,
+          latencyMs: params.latencyMs,
+        },
+      }),
+    )
+    if (!target || !trajectoryId) return
+    const step = target.steps.find((s) => s.stepId === params.stepId)
+    if (step) {
+      step.llmCalls = [
+        ...(step.llmCalls ?? []),
+        {
+          stepId: params.stepId,
+          trajectoryId,
+          model: params.model,
+          provider: params.provider,
+          purpose: params.purpose,
+          promptTokens: params.promptTokens,
+          completionTokens: params.completionTokens,
+          latencyMs: params.latencyMs,
+          response: params.response,
+          timestamp: Date.now(),
+        },
+      ]
+    }
+  }
+
+  logProviderAccess(params: TrajectoryProviderAccessParams): void {
+    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const target = this.recordActiveTrace(
+      trajectoryId,
+      { tag: "ProviderRead" },
+      (last) => ({
+        ...last,
+        label: params.providerName,
+        stepId: params.stepId,
+        details: { purpose: params.purpose, durationMs: params.durationMs, tokenCount: params.tokenCount },
+      }),
+    )
+    if (!target || !trajectoryId) return
+    const step = target.steps.find((s) => s.stepId === params.stepId)
+    if (step) {
+      step.providerAccesses = [
+        ...(step.providerAccesses ?? []),
+        {
+          stepId: params.stepId,
+          trajectoryId,
+          providerName: params.providerName,
+          purpose: params.purpose,
+          durationMs: params.durationMs,
+          tokenCount: params.tokenCount,
+          timestamp: Date.now(),
+        },
+      ]
+    }
+  }
+
+  annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
+    const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
+    const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
+    this.recordActiveTrace(trajectoryId, kind, (last) => ({
+      ...last,
+      label: params.evaluatorName ?? params.actionName ?? last.label,
+      stepId: params.stepId,
+    }))
+  }
+
+  completeStep(
+    trajectoryId: string,
+    stepId: string,
+    action: { readonly actionName: string; readonly actionType?: string; readonly success: boolean; readonly error?: string },
+    reward?: number,
+  ): void {
+    const target = this.recordActiveTrace(trajectoryId, { tag: "ToolInvocation" }, (last) => ({
+      ...last,
+      label: action.actionName,
+      stepId,
+      details: { success: action.success, error: action.error },
+    }))
+    if (!target) return
+    if (typeof reward === "number" && Number.isFinite(reward)) {
+      target.reward += reward
+    }
+    const step = target.steps.find((s) => s.stepId === stepId)
+    if (step) {
+      this.seq += 1
+      step.action = {
+        attemptId: `att-${this.seq}`,
+        timestamp: Date.now(),
+        actionType: action.actionType ?? "action",
+        actionName: action.actionName,
+        parameters: {},
+        success: action.success,
+        error: action.error,
+        immediateReward: reward,
+      }
+    }
+  }
+
+  applyReward(trajectoryId: string, reward: number): void {
+    if (!Number.isFinite(reward)) return
+    const active = this.activeMap.get(trajectoryId)
+    if (active) {
+      active.reward += reward
+      return
+    }
+    const completed = this.completedList.find((item) => item.trajectoryId === trajectoryId)
+    if (completed) completed.reward += reward
+  }
+
+  private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus): void {
+    const target = this.activeMap.get(trajectoryId)
+    if (!target) return
+    const errored = status === "error" || status === "timeout"
+    if (!this.applySync({ type: "finishRun", runId: trajectoryId, errored })) return
+    target.status = status
+    for (const step of target.steps) {
+      if (step.stepId) this.stepToTrajectory.delete(step.stepId)
+    }
+  }
+
+  endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+    const target = this.activeMap.get(trajectoryId)
+    if (target && finalMetrics) {
+      target.metadata = { ...target.metadata, finalMetrics }
+    }
+    this.finishInternal(trajectoryId, status)
+    return Promise.resolve()
+  }
+
+  flushWriteQueue(_trajectoryId?: string): Promise<void> {
+    return Promise.resolve()
+  }
+
+  releaseTrajectoryOwnership(trajectoryId: string): void {
+    if (this.activeMap.has(trajectoryId)) {
+      this.finishInternal(trajectoryId, "terminated")
+    }
+  }
+
+  clearCompleted(): boolean {
+    return this.applySync({ type: "clearCompleted" })
+  }
+
+  getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
+    const found = this.activeMap.get(trajectoryId) ?? this.completedList.find((item) => item.trajectoryId === trajectoryId)
+    return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
+  }
+
+  listTrajectories(): readonly CapturedTrajectory[] {
+    return [...this.activeMap.values(), ...this.completedList].map((item) => ({
+      ...item,
+      records: [...item.records],
+      steps: [...item.steps],
+      metadata: { ...item.metadata },
+    }))
+  }
+
+  listSummaries(): readonly TrajectorySummaryRecord[] {
+    return this.listTrajectories().map((item) => {
+      let llmCallCount = 0
+      let providerAccessCount = 0
+      let totalPromptTokens = 0
+      let totalCompletionTokens = 0
+      for (const step of item.steps) {
+        llmCallCount += step.llmCalls?.length ?? 0
+        providerAccessCount += step.providerAccesses?.length ?? 0
+        for (const call of step.llmCalls ?? []) {
+          totalPromptTokens += call.promptTokens ?? 0
+          totalCompletionTokens += call.completionTokens ?? 0
+        }
+      }
+      return {
+        id: item.trajectoryId,
+        agentId: item.agentId,
+        source: item.source,
+        status: item.status,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        durationMs: item.endTime === null ? null : item.endTime - item.startTime,
+        llmCallCount,
+        providerAccessCount,
+        totalPromptTokens,
+        totalCompletionTokens,
+        createdAt: new Date(item.startTime).toISOString(),
+        stepCount: item.steps.length,
+        totalReward: item.reward,
+      }
+    })
+  }
+
+  getDetail(trajectoryId: string): TrajectoryDetailRecord | undefined {
+    const item = this.getTrajectory(trajectoryId)
+    if (!item) return undefined
+    return {
+      trajectoryId: item.trajectoryId,
+      agentId: item.agentId,
+      source: item.source,
+      status: item.status,
+      startTime: item.startTime,
+      endTime: item.endTime ?? undefined,
+      durationMs: item.endTime === null ? undefined : item.endTime - item.startTime,
+      steps: [...item.steps],
+      metadata: { ...item.metadata },
+    }
+  }
+
+  inspectTrajectory(trajectoryId: string): TrajectoryInspection | undefined {
+    const item = this.getTrajectory(trajectoryId)
+    if (!item) return undefined
+    return describeTrajectory({
+      runId: item.trajectoryId,
+      active: item.status === "active",
+      records: item.records,
+      progress: progressForRecords(item.records, item.errored),
+    })
+  }
+
+  inspectCurrent(): TrajectoryInspection | undefined {
+    const active = [...this.activeMap.values()]
+    const target = active.length > 0 ? active[active.length - 1] : this.completedList[this.completedList.length - 1]
+    if (!target) return undefined
+    return this.inspectTrajectory(target.trajectoryId)
+  }
+}
+
+function jsonResponse(status: number, body: unknown): TrajectoryRouteResponse {
+  return { status, headers: { "content-type": "application/json" }, body }
+}
+
+export const trajectoryInspectorRoutes: readonly TrajectoryInspectorRoute[] = [
+  {
+    method: "GET",
+    path: "/api/trajectories",
+    name: "trajectory-list",
+    handler: (service) =>
+      jsonResponse(200, {
+        trajectories: service.listSummaries(),
+        buffer: {
+          activeCount: service.getBufferState().active.length,
+          completedCount: service.getBufferState().completed.length,
+          maxActive: service.getBufferState().maxActive,
+          maxCompleted: service.getBufferState().maxCompleted,
+          totalEvicted: service.getBufferState().totalEvicted,
+        },
+      }),
+  },
+  {
+    method: "GET",
+    path: "/api/trajectories/current",
+    name: "trajectory-current",
+    handler: (service) => {
+      const current = service.inspectCurrent()
+      if (!current) return jsonResponse(404, { error: "No active or completed trajectory" })
+      return jsonResponse(200, current)
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/trajectories/:id",
+    name: "trajectory-detail",
+    handler: (service, req) => {
+      const id = req.params?.id
+      if (!id) return jsonResponse(400, { error: "Trajectory id is required" })
+      const inspection = service.inspectTrajectory(id)
+      const detail = service.getDetail(id)
+      if (!inspection || !detail) return jsonResponse(404, { error: "Trajectory not found" })
+      return jsonResponse(200, { inspection, detail })
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/trajectories",
+    name: "trajectory-clear-completed",
+    handler: (service) => {
+      const cleared = service.clearCompleted()
+      return jsonResponse(200, { cleared })
+    },
+  },
+]
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+export function handleTrajectoryInspectorRequest(
+  service: TrajectoryLoggerService,
+  req: TrajectoryRouteRequest,
+): TrajectoryRouteResponse {
+  if (req.method === "GET" && req.path === "/api/trajectories") {
+    return trajectoryInspectorRoutes[0].handler(service, req)
+  }
+  if (req.method === "GET" && req.path === "/api/trajectories/current") {
+    return trajectoryInspectorRoutes[1].handler(service, req)
+  }
+  if (req.method === "DELETE" && req.path === "/api/trajectories") {
+    return trajectoryInspectorRoutes[3].handler(service, req)
+  }
+  const detailMatch = /^\/api\/trajectories\/([^/]+)$/u.exec(req.path)
+  if (req.method === "GET" && detailMatch) {
+    return trajectoryInspectorRoutes[2].handler(service, { ...req, params: { id: decodeSegment(detailMatch[1]) } })
+  }
+  return jsonResponse(404, { error: "Unknown trajectory inspector route" })
+}
+
+export interface TrajectoryLoggerPlugin extends Plugin {
+  readonly routes: readonly TrajectoryInspectorRoute[]
+}
+
+export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
+  name: "@elizaos/plugin-trajectory-logger",
+  description: "Realtime trajectory inspector and bounded ring-buffer logger with HANDLE / PLAN / ACTION / EVALUATE phase drilldowns",
+  services: [TrajectoryLoggerService],
+  routes: trajectoryInspectorRoutes,
+  events: {
+    RUN_STARTED: [
+      async (payload) => {
+        const service = runtimeLoggers.get(payload.runtime)
+        if (service) {
+          service.startTrajectory(payload.runtime.agentId, {
+            trajectoryId: payload.runId,
+            source: payload.source ?? "run",
+          })
+        }
+      },
+    ],
+    RUN_ENDED: [
+      async (payload) => {
+        const service = runtimeLoggers.get(payload.runtime)
+        if (service) {
+          const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
+          await service.endTrajectory(payload.runId, status)
+        }
+      },
+    ],
+  },
+}
+
+export default trajectoryLoggerPlugin

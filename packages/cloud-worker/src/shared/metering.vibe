@@ -286,6 +286,24 @@ export type Settlement =
   | { readonly kind: "unknown" }
   | { readonly kind: "release" }
 
+export function settlementOf(
+  settlement:
+    | { readonly tag: "ChargeObserved" | "ChargeMeasured"; readonly actual: number }
+    | { readonly tag: "ChargeQuote" }
+    | { readonly tag: "ReleaseUncharged" },
+): Settlement {
+  switch (settlement.tag) {
+    case "ChargeObserved":
+    case "ChargeMeasured": return { kind: "known", actual: settlement.actual }
+    case "ChargeQuote": return { kind: "unknown" }
+    case "ReleaseUncharged": return { kind: "release" }
+    default: {
+      const _exhaustive: never = settlement
+      return _exhaustive
+    }
+  }
+}
+
 function settleEvent(settlement: Settlement, creditFree: number): Event {
   switch (settlement.kind) {
     case "known": return { type: "settleKnown", actual: settlement.actual, creditFree }
