@@ -2,7 +2,7 @@
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { composeAnswer } from "../../gen/inbox__handoff.effect.vibe"
 import { admitEmailDraft, canonicalUuid, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
-import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
+import { agentGmailClient, observeReadableGrants } from "./cloud.vibe"
 
 const richerFields = ["accountId", "connectorAccountId", "from", "cc", "bcc", "attachments", "sendAt", "sendAtMs", "at"] as const
 const threadFields = ["thread", "threadId", "inReplyToId", "channelId", "worldId"] as const
@@ -58,9 +58,9 @@ type GmailSeen = "Readable" | "Unconnected" | "Unknown"
 effect function gmailSeen(runtime: IAgentRuntime): GmailSeen!! {
   const client = try agentGmailClient(runtime)
   if (client === undefined) return "Unknown"
-  const access = observeManagedReadGrant(client) catch () => null
+  const access = observeReadableGrants(client) catch () => null
   if (access === null) return "Unknown"
-  return access.grant.tag === "NoReadableGrant" ? "Unconnected" : "Readable"
+  return access.grants.length === 0 ? "Unconnected" : "Readable"
 }
 
 export const inboxComposeAction: Action = {
