@@ -17,7 +17,7 @@ module node {
   const recorderMime = "audio/webm;codecs=opus"
   const boundMax = 2147483647
 
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 2))
+  const settle = () => Effect.runPromise(Effect.sleep("2 millis"))
 
   async function settled(controller: Controller): Promise<void> {
     for (let i = 0; i < 1000 && controller.pending; i++) await settle()

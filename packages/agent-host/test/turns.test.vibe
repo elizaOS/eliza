@@ -783,7 +783,7 @@ it.live('The boundary refuses a malformed body, client id or voice view context,
 const planning = 'spec/agent/conversation/planning.md'
 
 it.live(`An owner turn of the conversation route reads owner-private data, while a user launch's turn, a turn whose audience lookup failed and a message handed to the message service some other way are refused before the read runs (spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs")`, effect () => {
-  const ask = effect (agent: InProcess, cloud: CloudFake, run: (said: string) => Effect.Effect<unknown, unknown>, ...after: readonly CloudReply[]) => {
+  const ask = effect (agent: InProcess, cloud: CloudFake, run: (said: string) => unknown!unknown, ...after: readonly CloudReply[]) => {
     try Effect.sync(() => cloud.script(toolCalls("", { name: "READ_AGENDA", arguments: {} }), text("Here is what I found."), ...after))
     const reads = privateReadCount()
     try run("What's on my calendar tomorrow?")
@@ -1676,7 +1676,7 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
 })
 
 it.effect(`A standalone answer to a date question is judged on the phone's clock at a fixed instant: a date written as the clock line's own YYYY-MM-DD, abbreviated or day-first is read as itself and asked for again when the clock did not observe it, the UTC date is not the phone's when the two differ, a month with a year alone, a numeric M/D or a timestamp is not read as a date, and another question is never judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
-  const phone = { id: "00000000-0000-4000-8000-000000000032" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const phone: Memory = { id: "00000000-0000-4000-8000-000000000032" as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } }
   const evening = "2030-03-04T17:30:00.000Z"
   const clock = turnClock(phone, "America/New_York", true, Date.parse(evening))
   const asked = (reply: string, request = "What's the date today?") => ungroundedTimeReply(reply, request, clock) !== undefined
@@ -1708,7 +1708,7 @@ it.effect(`A standalone answer to a date question is judged on the phone's clock
 })
 
 it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, the same holds when the question is asked as "what's today", "what day is today", "what day of the week" or "what's the time and date", and a reply that is not a standalone answer to a time question, or answers a calendar, possession or zone question, is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
-  const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const phone: Memory = { id: "00000000-0000-4000-8000-000000000031" as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } }
   const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
   const afternoon = "2030-03-04T06:09:00.000Z"
   const morning = "2030-03-04T01:09:00.000Z"

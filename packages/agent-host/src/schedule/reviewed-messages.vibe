@@ -208,16 +208,18 @@ export function nativeMessagesReviewRoute(
   }
 }
 
+error MessagesReviewCallFailed { cause: unknown }
+
 export effect function commitScheduledMessagesReview(
   adapter: IDatabaseAdapter, review: VerifiedMessagesReview, currentScope: () => MessagesReviewScope | undefined,
 ): (MessagesReviewWrite | undefined)!! {
   const clock = try Clock.Clock
-  const written = tryPromise({ try: () => commitMessagesReview(adapter, review, currentScope, () => clock.currentTimeMillisUnsafe()), catch: (cause) => cause })
+  const written = tryPromise({ try: () => commitMessagesReview(adapter, review, currentScope, () => clock.currentTimeMillisUnsafe()), catch: (cause) => new MessagesReviewCallFailed({ cause }) })
   return written catch () => undefined
 }
 
 export effect function savedScheduledMessagesSource(adapter: IDatabaseAdapter, id: string): ScheduledCommunicationsSource!! {
-  const read = tryPromise({ try: () => readMessagesGrant(adapter, id), catch: (cause) => cause })
+  const read = tryPromise({ try: () => readMessagesGrant(adapter, id), catch: (cause) => new MessagesReviewCallFailed({ cause }) })
   const grant = read catch () => undefined
   return grant === undefined ? { tag: "OrdinaryPrompt" } : { tag: "ReviewedMessages", grant }
 }
@@ -250,7 +252,7 @@ export function reviewedMessagesReader(
     const admit = effect () => {
       const check = tryPromise({
         try: () => reviewedOccurrence(adapter, occurrence, owner, () => serving() && !signal.aborted, () => clock.currentTimeMillisUnsafe()),
-        catch: (cause) => cause,
+        catch: (cause) => new MessagesReviewCallFailed({ cause }),
       })
       return check catch () => undefined
     }
@@ -287,7 +289,7 @@ effect function readAdmittedMessages(
   if (startAt === endAt) return (try isCurrent()) ? { kind: "Read", texts: [], partial: false } : unavailable
   const result = tryPromise({
     try: () => reader({ startAt, endAt }, () => Effect.runPromise(isCurrent()), signal),
-    catch: (cause) => cause,
+    catch: (cause) => new MessagesReviewCallFailed({ cause }),
   }) catch () => unavailable
   if (result.kind !== "Read" || !result.texts.every(({ date }) => Number.isSafeInteger(date) && date >= startAt && date < endAt)) return unavailable
   return (try isCurrent()) ? result : unavailable
