@@ -196,11 +196,7 @@ const code = { rules: { comments, effects, console: countedConsole, "secret-sett
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
   "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
-  "packages/plugin-assistant/src/brief.vibe": 1,
-  "packages/plugin-assistant/src/goals.vibe": 1,
   "packages/plugin-assistant/src/reminders.vibe": 1,
-  "packages/plugin-assistant/src/routines.vibe": 1,
-  "packages/plugin-assistant/src/todos.vibe": 1,
   "packages/plugin-maps/src/plugin.vibe": 6,
   "packages/plugin-mcp/src/index.vibe": 1,
   "packages/plugin-notes/src/agent.vibe": 1,
@@ -411,7 +407,6 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/plugin-imessage/src/index.vibe": 1,
           "packages/plugin-inbox/src/agent/cloud.vibe": 1,
           "packages/plugin-maps/src/index.vibe": 1,
-          "packages/plugin-notes/src/service.vibe": 2,
           "packages/plugin-pty/src/action.vibe": 1,
           "packages/plugin-pty/src/index.vibe": 1,
           "packages/plugin-pty/src/routes.vibe": 1,
@@ -445,7 +440,7 @@ export default withWorkspaceBarrels(defineConfig(
         },
       },
     },
-    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 1 } }] },
   },
 ), {
   root: import.meta.dirname,
