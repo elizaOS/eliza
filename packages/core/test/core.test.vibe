@@ -2079,6 +2079,95 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
     uriReply: "Fetch https://[redacted credential]@example.test/jobs when ready.",
     uriHandlerArgument: uri,
   })
+
+  const spacedGbIban = "GB29 NWBK 6016 1331 9268 19"
+  const compactGbIban = "GB29NWBK60161331926819"
+  for (const [ibanSample, expectedIban] of [
+    [`Ref AB12 9999 ${spacedGbIban}`, spacedGbIban],
+    [`Order NO12 2026 ${spacedGbIban}`, spacedGbIban],
+    [`Batch AB12 CD34 ${spacedGbIban}`, spacedGbIban],
+    [`Wire AB12 ${compactGbIban} EUR`, compactGbIban],
+  ] as const) {
+    assert.deepStrictEqual(
+      detectPii(ibanSample).map((m) => [m.kind, m.value]),
+      [["iban", expectedIban]],
+      ibanSample,
+    )
+    const ibanSwap = new SecretSwapSession()
+    const ibanPrompt = try Effect.try(() => ibanSwap.substituteText(ibanSample))
+    assert.strictEqual(ibanPrompt.includes(expectedIban), false, `IBAN leaked in ${ibanSample}`)
+    assert.strictEqual(try Effect.try(() => ibanSwap.restoreText(ibanPrompt)), ibanSample)
+  }
+
+  const dinersSpaced = "3000 000000 0004"
+  const dinersHyphen = "3600-000000-0008"
+  const visa19Grouped = "4000 0000 0000 0001 012"
+  const visa16Grouped = "4111 1111 1111 1111"
+  assert.deepStrictEqual(
+    {
+      dinersSpaced: detectPii(`Card ${dinersSpaced}`).map((m) => [m.kind, m.value]),
+      dinersHyphen: detectPii(`Card ${dinersHyphen}`).map((m) => [m.kind, m.value]),
+      visa19Grouped: detectPii(`Card ${visa19Grouped}`).map((m) => [m.kind, m.value]),
+      visa16WithAmount: detectPii(`Charge ${visa16Grouped} 100 USD`).map((m) => [m.kind, m.value]),
+      visa16AfterOrderRef: detectPii(`Order 1234 5678 ${visa16Grouped}`).map((m) => [m.kind, m.value]),
+    },
+    {
+      dinersSpaced: [["credit-card", dinersSpaced]],
+      dinersHyphen: [["credit-card", dinersHyphen]],
+      visa19Grouped: [["credit-card", visa19Grouped]],
+      visa16WithAmount: [["credit-card", visa16Grouped]],
+      visa16AfterOrderRef: [["credit-card", visa16Grouped]],
+    },
+  )
+  const cardSwap = new SecretSwapSession()
+  const cardInput = `Pay with ${dinersSpaced} or ${visa19Grouped} today.`
+  const cardSwapped = try Effect.try(() => cardSwap.substituteText(cardInput))
+  assert.strictEqual(cardSwapped.includes(dinersSpaced), false)
+  assert.strictEqual(cardSwapped.includes(visa19Grouped), false)
+  assert.strictEqual(try Effect.try(() => cardSwap.restoreText(cardSwapped)), cardInput)
+
+  const emptyUserGitUrl = "https://:tok_secret_12345@github.com/org/repo.git"
+  const emptyUserRedisUrl = "redis://:s3cr3tpass@redis-internal:6379/0"
+  assert.deepStrictEqual(
+    {
+      gitUrl: detectPii(`git clone ${emptyUserGitUrl}`).map((m) => [m.kind, m.value]),
+      redisUrl: detectPii(`Connect to ${emptyUserRedisUrl}.`).map((m) => [m.kind, m.value]),
+      prosePunct: detectPii(
+        "Use (postgres://admin:s3cr3t@db.internal:5432/app), [docs](https://admin:s3cr3t@example.test/docs(v2))., and [https://admin:s3cr3t@[2001:db8::1]].",
+      ).map((m) => [m.kind, m.value]),
+      portPathEmail: detectPii("Visit http://localhost:3000/profile:alice@example.com for details").map((m) => [
+        m.kind,
+        m.value,
+      ]),
+    },
+    {
+      gitUrl: [["url-credentials", emptyUserGitUrl]],
+      redisUrl: [["url-credentials", emptyUserRedisUrl]],
+      prosePunct: [
+        ["url-credentials", "postgres://admin:s3cr3t@db.internal:5432/app"],
+        ["url-credentials", "https://admin:s3cr3t@example.test/docs(v2)"],
+        ["url-credentials", "https://admin:s3cr3t@[2001:db8::1]"],
+      ],
+      portPathEmail: [["email", "alice@example.com"]],
+    },
+  )
+  const emptyUserSwap = new SecretSwapSession()
+  const emptyUserInput = `git clone ${emptyUserGitUrl}`
+  const emptyUserPrompt = try Effect.try(() => emptyUserSwap.substituteText(emptyUserInput))
+  assert.deepStrictEqual(
+    {
+      hasEmailContact: emptyUserSwap.entries.some((entry) => entry.kind === "email"),
+      prompt: emptyUserPrompt.replace(/__ELIZA_SECRET_[0-9a-f]+_\d+__/g, "[reference]"),
+      reply: emptyUserSwap.restoreUserReplyText(emptyUserPrompt),
+      restored: try Effect.try(() => emptyUserSwap.restoreText(emptyUserPrompt)),
+    },
+    {
+      hasEmailContact: false,
+      prompt: "git clone https://[reference]@github.com/org/repo.git",
+      reply: "git clone https://[redacted credential]@github.com/org/repo.git",
+      restored: emptyUserInput,
+    },
+  )
 })
 
 // spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
