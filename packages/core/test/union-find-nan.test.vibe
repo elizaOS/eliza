@@ -1,0 +1,13 @@
+// spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"
+import { assert, describe, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+describe("UnionFind NaN member (spec/core/identityGroups.md, \"Story: Merge identity groups without losing their members\")", () => {
+  it("finds and unions a NaN member instead of looping forever", () => {
+    const groups = new UnionFind<number>([Number.NaN, 1])
+    assert.strictEqual(Number.isNaN(groups.find(Number.NaN)), true)
+    groups.union(Number.NaN, 1)
+    assert.strictEqual(groups.connected(Number.NaN, 1), true)
+    assert.strictEqual(Number.isNaN(groups.find(1)), true)
+  })
+})
