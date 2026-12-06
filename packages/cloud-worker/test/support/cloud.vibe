@@ -105,7 +105,10 @@ export effect function serveOnStore(cloud: TestCloud, routes: ReadonlyArray<Rout
 export effect function outcomeTag<A, E extends { readonly _tag: string }, R>(program: A!E!R, succeeded: (value: A) => string = () => "ok"): string!!R {
   return match (try exit(program)) {
     when Exit.Success(let value): succeeded(value);
-    when Exit.Failure(let cause): Cause.findErrorOption(cause).pipe(Option.map((error) => error._tag), Option.getOrElse(() => "defect"));
+    when Exit.Failure(let cause): do {
+      const found = Cause.findErrorOption(cause)
+      Option.isSome(found) ? found.value._tag : "defect"
+    };
   }
 }
 

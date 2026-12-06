@@ -460,5 +460,38 @@ accurate it is, is offered to the owner in the Maps context alone.
 
 ```quint
 import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
 pure val phonePositionProvider: Provider = { name: "MAPS_PHONE_POSITION", contexts: Set(), ownContexts: Set(mapsContext), role: Z::Owner, ownerOnly: false }
+```
+
+### Owner Maps lookup, coverage, phone control, and saved-place removal actions are offered in the Maps and general contexts
+
+`MAPS_WHERE_AM_I`, `MAPS_NAVIGATION_REROUTE`, `MAPS_NAVIGATION_STOP`,
+`MAPS_COVERAGE`, `MAPS_SAVED`, and `MAPS_SAVED_REMOVE` are offered to the
+owner in the `maps` and `general` contexts. `MAPS_SAVED_REMOVE` takes an
+optional `savedPlaceId` or `query` and durably removes the matching saved
+place from the owner's assistant saved-place store; the other five actions
+perform no durable store write of their own.
+
+```quint
+type MapsWhereAmIInput = | WhereAmI
+type MapsNavigationRerouteInput = | RerouteNavigation
+type MapsNavigationStopInput = | StopNavigation
+type MapsCoverageInput = | DescribeCoverage
+type MapsSavedInput = | ListSavedPlaces
+type MapsSavedRemoveInput = | RemoveSavedPlace({ savedPlaceId: O::MaybeText, query: O::MaybeText })
+pure val mapsWhereAmI: Action = { name: "MAPS_WHERE_AM_I", contexts: Set(C::General), ownContexts: Set(mapsContext), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val mapsNavigationReroute: Action = { name: "MAPS_NAVIGATION_REROUTE", contexts: Set(C::General), ownContexts: Set(mapsContext), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val mapsNavigationStop: Action = { name: "MAPS_NAVIGATION_STOP", contexts: Set(C::General), ownContexts: Set(mapsContext), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val mapsCoverage: Action = { name: "MAPS_COVERAGE", contexts: Set(C::General), ownContexts: Set(mapsContext), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val mapsSaved: Action = { name: "MAPS_SAVED", contexts: Set(C::General), ownContexts: Set(mapsContext), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val mapsSavedRemove: Action = {
+  name: "MAPS_SAVED_REMOVE",
+  contexts: Set(C::General),
+  ownContexts: Set(mapsContext),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [{ name: "maps.saved-place.remove", on: "RemoveSavedPlace", resource: "maps.saved-place", binding: Unmodeled("saved-place removal commits directly to the owner's saved-place store"), commit: Durable }],
+}
 ```

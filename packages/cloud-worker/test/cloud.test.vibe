@@ -38,7 +38,9 @@ import { decodeRegistration, disableClient, readClient, registerClient, updateCl
 import { deviceKey, openAccount, printed } from "./support/operator.vibe"
 import { operator } from "./support/operator.vibe"
 import { chooseFor } from "../src/services/models.vibe"
-import { forwardScript, forwardScriptHash } from "../src/pages/forward-script.ts"
+import { forwardScript, forwardScriptHash } from "../src/pages/forward-script.vibe"
+
+error CloudTestError { message: string }
 import {
   Deployment, deploymentLayer, parseProfile, accountUsable, checkEntitlement, CLEF_DECISIONS_PATH, CloudError, createCloudClient, creditFromSnapshot, deviceRoutes, EntitlementInvalid, httpVerb, lookupPath, MapsPlacesResponse, MapsRoutesResponse, parseEntitlementKeys, verifyEntitlement as verifyOnDevice, type AuthClass, type CloudClient, type DeviceRoute, unlistedRoutes,
 } from "@elizaos/cloud"
@@ -176,7 +178,10 @@ describe("WP0 Foundation", () => {
       const balance = try sql(cloud, "SELECT credit_balance FROM organizations WHERE id = $1", ["org-funded"])
       const usage = try sql(cloud, "SELECT charged, from_credits, uncollected, outcome FROM usage_records WHERE hold_key = $1", [first.key])
       const refusedHold = try exit(reserve({ organizationId: "org-empty", userId: "user-2" }, { ...key, requestId: "request-2" }, 1))
-      const refusal = Exit.isFailure(refusedHold) ? Cause.findErrorOption(refusedHold.cause).pipe(Option.map((error) => "refusal" in error ? refusalBody(error.refusal) : error._tag), Option.getOrUndefined) : undefined
+      const refusal = Exit.isFailure(refusedHold) ? do {
+        const found = Cause.findErrorOption(refusedHold.cause)
+        Option.isSome(found) ? ("refusal" in found.value ? refusalBody(found.value.refusal) : found.value._tag) : undefined
+      } : undefined
       try check(() => assert.deepStrictEqual(
         {
           added: [added.balance, added.replayed, again.balance, again.replayed],
@@ -555,7 +560,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     const acknowledged = acked.body as { readonly status: string; readonly credentialId: string; readonly expiresAt: string }
     try sync(() => clock.set(1_301_001))
     const registration = try cloud.inside(cloud.store.transaction((tx) => readClient(tx, binding.clientId)))
-    if (registration === undefined) throw new Error("the fixture registration disappeared")
+    if (registration === undefined) throw new CloudTestError({ message: "the fixture registration disappeared" })
     try cloud.inside(cloud.store.transaction((tx) => disableClient(tx, binding.clientId, 1_301_001)))
     const disabledAck = try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId: credential.credentialId, secret: credential.secret } })
     try cloud.inside(cloud.store.transaction((tx) => updateClient(tx, { ...registration, signInReturn: { ...registration.signInReturn, path: "/apps/fixture/replaced" } }, 1_301_001)))
@@ -612,7 +617,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     const cloud = try seededCloud()
     const signed = try signedIn(cloud, "keys@example.com")
     const registration = try cloud.inside(cloud.store.transaction((tx) => readClient(tx, binding.clientId)))
-    if (registration === undefined) throw new Error("the fixture registration disappeared")
+    if (registration === undefined) throw new CloudTestError({ message: "the fixture registration disappeared" })
     try cloud.inside(cloud.store.transaction((tx) => updateClient(tx, { ...registration, credentialTtl: 86_400_000 }, 1_000_000)))
     const expiring = try device(cloud, signed.accessToken, "Expiring")
     try cloud.inside(cloud.store.transaction((tx) => updateClient(tx, registration, 1_000_000)))
@@ -993,7 +998,7 @@ describe("WP2 Native clients and pages: registry (spec/cloud/nativeClients/regis
     const { challengeId, nonce } = try Schema.decodeUnknownEffect(Schema.Struct({ challengeId: Schema.String, nonce: Schema.String }))(opened.body)
     const token = try tryPromise(() => google.issue(nonce))
     const wrongNonceToken = try tryPromise(() => google.issue("different-challenge-nonce"))
-    const reviewSchema = Schema.Struct({ reviewId: Schema.String })
+    schema reviewSchema { readonly reviewId: string }
     const firstReview = try cloud.call(methods, { headers: ownerHeaders })
     const otherReview = try cloud.call(methods, { headers: otherHeaders })
     const firstId = (try Schema.decodeUnknownEffect(reviewSchema)(firstReview.body)).reviewId
@@ -1087,7 +1092,11 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
     const retryAt = firstAt + windowMs
     const clock = try sync(() => manualClock())
     try sync(() => clock.set(firstAt))
-    const { cloud, google } = try provideService(nativeCloud(undefined, native, clock.clock), Clock.Clock, clock.clock)
+    const { cloud, google } = try (effect {
+      provide Clock.Clock = clock.clock {
+        return try nativeCloud(undefined, native, clock.clock)
+      }
+    })
     const opened = try challenge(cloud)
     const idToken = try promise(() => google.idToken(person, { audience: "google-server-client", nonce: opened.nonce }))
     const serverAuthCode = try sync(() => google.serverAuthCode(person, scopes))
@@ -1489,7 +1498,14 @@ describe("WP3 Checkout and provider events (spec/cloud/billing/checkout.md, \"St
     const subscriptions = try sql(cloud, "SELECT status, plan_key, provider_subscription_id FROM subscriptions WHERE key = $1", [caller.organizationId])
     const pinned = try sql(cloud, "SELECT count(*)::int AS n FROM cloud_checkout_customers WHERE organization_id = $1", [caller.organizationId])
     const settled = try checkoutRow(cloud, caller.organizationId)
-    const terms = session as unknown as { readonly success_url: string; readonly cancel_url: string; readonly payment_method_types: ReadonlyArray<string>; readonly allow_promotion_codes: boolean; readonly client_reference_id: string }
+    schema StripeCheckoutTerms {
+      readonly success_url: string
+      readonly cancel_url: string
+      readonly payment_method_types: ReadonlyArray<string>
+      readonly allow_promotion_codes: boolean
+      readonly client_reference_id: string
+    }
+    const terms = try Schema.decodeUnknownEffect(StripeCheckoutTerms)(session)
     try check(() => assert.deepStrictEqual(
       {
         refused: [hosted.code, hosted.status, extra.code, extra.status, anonymous.code, anonymous.status],
@@ -1628,7 +1644,7 @@ describe("WP3 Provider events (spec/cloud/billing/providerEvents.md, \"Story: Ap
     try check(() => assert.equal(checkout.status, 200, JSON.stringify(checkout.body)))
     const sessionId = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }))(checkout.body).sessionId
     const paid = try sync(() => stripe.completeSession(sessionId))
-    if (paid.kind !== "paid") throw new Error("the provider fixture did not pay")
+    if (paid.kind !== "paid") throw new CloudTestError({ message: "the provider fixture did not pay" })
     const invoiceId = paid.invoice.id
     const startsAt = paid.subscription.current_period_start * 1000
     const endsAt = paid.subscription.current_period_end * 1000
@@ -3300,7 +3316,13 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const tooMany = try gmail("/search?query=plan&maxResults=101")
     const read = try gmail("/read?messageId=msg-direct")
     const fetched = try gmail("/read?messageId=msg-trashed")
-    const managedCard = Schema.Struct({ externalId: Schema.String, from: Schema.String, subject: Schema.String, receivedAt: Schema.String, isUnread: Schema.Boolean })
+    schema managedCard {
+      readonly externalId: string
+      readonly from: string
+      readonly subject: string
+      readonly receivedAt: string
+      readonly isUnread: boolean
+    }
     const managedPage = Schema.Struct({
       accountId: Schema.String, messages: Schema.Array(managedCard), nextPageToken: Schema.NullOr(Schema.String),
       folder: Schema.optionalKey(Schema.String), q: Schema.optionalKey(Schema.String),
@@ -3394,19 +3416,19 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       "/inbox-v1/thread?threadId=thr-direct", "/inbox-v1/attachment?messageId=mime-over-limit&partId=2&historyId=" + (mailbox.messages.get("mime-over-limit")?.historyId ?? ""),
       "/inbox-v1/drafts", "/inbox-v1/draft?draftId=draft-1", "/inbox-v1/capabilities"]
     const atSurface = (path: string, grantId: string, side = "owner") => gmail(path + (path.includes("?") ? "&" : "?") + new URLSearchParams({ grantId, side }))
-    const decisions = try all(restricted.map((grant) => effect {
-      const replies = try all(surfaces.map((path) => atSurface(path, grant.id)))
+    const decisions = try forEach(restricted, (grant) => effect {
+      const replies = try forEach(surfaces, (path) => atSurface(path, grant.id))
       return replies.map((reply) => {
         const value = reply.body as { readonly reason?: string; readonly kinds?: ReadonlyArray<string> }
         return reply.status === 200 ? value.kinds ?? 200 : [...errorOf(reply), value.reason]
       })
-    }))
+    })
     const advertised = try promise(() => Promise.all(restricted.map(async (grant) => {
       const value = await client.gmailCapabilities({ grantId: grant.id })
       return ["reads" in value ? value.reads : undefined, "providerExactlyOnce" in value ? value.providerExactlyOnce : undefined]
     })))
     const beforeRejected = cloud.fakes.seen.length
-    const wrongSides = try all(surfaces.map((path) => atSurface(path, "metadata", "other")))
+    const wrongSides = try forEach(surfaces, (path) => atSurface(path, "metadata", "other"))
     const foreign = try atSurface("/read?messageId=msg-direct", "no-held-grant")
     const ambiguous = try gmail("/triage")
     const afterRejected = cloud.fakes.seen.length
@@ -3566,13 +3588,13 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const create = { kind: "draft-create", mode: "compose", to: ["ada@example.org"], subject: "Plan", bodyText: "Initial draft" }
     const lostCreate = try send(createId, create)
     const created = [...mailbox.drafts.values()][0]
-    if (!created) throw new Error("Gmail did not create the draft")
+    if (!created) throw new CloudTestError({ message: "Gmail did not create the draft" })
     const createDigest = sha256Hex(created.raw)
     const foundCreate = try lookup(createId)
     const replace = { ...create, kind: "draft-replace", draftId: created.id, expectedDigest: createDigest, bodyText: "Reviewed replacement" }
     const lostReplace = try send(replaceId, replace)
     const replaced = mailbox.drafts.get(created.id)
-    if (!replaced) throw new Error("Gmail did not replace the specified draft")
+    if (!replaced) throw new CloudTestError({ message: "Gmail did not replace the specified draft" })
     mailbox.drafts.set(replaced.id, { ...replaced, raw: created.raw })
     const changed = try lookup(replaceId)
     mailbox.drafts.set(replaced.id, replaced)
@@ -3666,7 +3688,14 @@ function sessionMailCaller(name: string) {
 effect function grantRefusal<A, E extends { readonly _tag: string }, R>(program: A!E!R): string!!R {
   return match (try exit(program)) {
     when Exit.Success: "granted";
-    when Exit.Failure(let cause): Cause.findErrorOption(cause).pipe(Option.map((error) => "refusal" in error ? (refusalBody(error.refusal as Parameters<typeof refusalBody>[0]).reason ?? refusalBody(error.refusal as Parameters<typeof refusalBody>[0]).error) : error._tag), Option.getOrElse(() => "defect"));
+    when Exit.Failure(let cause): do {
+      const found = Cause.findErrorOption(cause)
+      if (Option.isNone(found)) "defect"
+      else {
+        const error = found.value
+        "refusal" in error ? (refusalBody(error.refusal as Parameters<typeof refusalBody>[0]).reason ?? refusalBody(error.refusal as Parameters<typeof refusalBody>[0]).error) : error._tag
+      }
+    };
   }
 }
 
@@ -4466,12 +4495,18 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
       GOOGLE_CONNECT_TOKEN_KEY: legacyKey, PUBLIC_API_ORIGIN: legacyOrigin,
       GOOGLE_CONNECT_CLIENT_ID: "legacy-google-client", GOOGLE_CONNECT_CLIENT_SECRET: "legacy-google-secret"
     }
-    const sweep = () => provideService(cloud.inside(effect {
-      const deployed = try Deployment
-      return try provideService(sweepDeletions(), Deployment, {
-        ...deployed, secret: effect (name: string) => name in legacyBindings ? legacyBindings[name] : try deployed.secret(name)
-      })
-    }), Clock.Clock, later.clock)
+    const sweep = () => effect {
+      provide Clock.Clock = later.clock {
+        return try cloud.inside(effect {
+          const deployed = try Deployment
+          provide Deployment = {
+            ...deployed, secret: effect (name: string) => name in legacyBindings ? legacyBindings[name] : try deployed.secret(name)
+          } {
+            return try sweepDeletions()
+          }
+        })
+      }
+    }
     try Effect.try(() => providers.loseNextCancelReply(subscribed.subscriptionId))
     const billing = try sweep()
     const phase = effect () => (try sql(cloud, "SELECT phase, step, attempts FROM deletion_requests WHERE key = $1", [owner.userId]))[0]
@@ -4488,7 +4523,11 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
       providers.loseNextRevokeReply(refreshToken)
       providers.loseNextRevokeReply(workerRefresh)
     })
-    const missingKey = try provideService(cloud.inside(sweepDeletions()), Clock.Clock, later.clock)
+    const missingKey = try (effect {
+      provide Clock.Clock = later.clock {
+        return try cloud.inside(sweepDeletions())
+      }
+    })
     const afterMissingKey = try phase()
     const preserved = (try sql(cloud, "SELECT refresh_cipher FROM cloud_google_connections WHERE account_id = $1", [owner.userId]))[0]?.refresh_cipher === cipher
     const google = try sweep()
@@ -4553,7 +4592,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const finished = try checkoutDeletion(cloud, owner)
     const checkout = (try sql(cloud, "SELECT status FROM checkouts WHERE provider_session_id=$1", [sessionId]))[0]?.status
     const provider = try sync(() => stripe.object(sessionId))
-    if (provider.object !== "checkout.session") throw new Error("the provider fixture did not hold a checkout session")
+    if (provider.object !== "checkout.session") throw new CloudTestError({ message: "the provider fixture did not hold a checkout session" })
     const expiry = try sync(() => cloud.fakes.seen.filter((request) => request.method === "POST" && request.path === `/stripe${expirePath}`).map((request) => request.headers["idempotency-key"]))
     try check(() => assert.deepStrictEqual([pending, checked, idle, checkout, provider.status, finished, expiry],
       [{ phase: "running", step: "cancel_billing" }, 1, 0, "expired", "expired", { phase: "running", step: "revoke_google" }, [`expire_${sessionId}`, `expire_${sessionId}`]]))
@@ -4565,13 +4604,13 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const owner = { userId: "user-deletion-paid-checkout", organizationId: "org-deletion-paid-checkout" }
     const sessionId = try hostedCheckout(cloud, owner, "paid-deletion-checkout")
     const paid = try sync(() => stripe.completeSession(sessionId))
-    if (paid.kind !== "paid") throw new Error("the provider fixture did not hold a paid checkout")
+    if (paid.kind !== "paid") throw new CloudTestError({ message: "the provider fixture did not hold a paid checkout" })
     try requestRemoval(cloud, owner)
     try cloud.inside(sweepDeletions())
     const node = try checkoutDeletion(cloud, owner)
     const saved = (try sql(cloud, "SELECT target FROM deletion_receipts WHERE user_id=$1 AND step='cancel_billing'", [owner.userId]))[0]?.target
     const canceled = try sync(() => stripe.object(paid.subscription.id))
-    if (canceled.object !== "subscription") throw new Error("the provider fixture did not hold a subscription")
+    if (canceled.object !== "subscription") throw new CloudTestError({ message: "the provider fixture did not hold a subscription" })
 
     const worker = { userId: "user-deletion-worker-checkout", organizationId: "org-deletion-worker-checkout" }
     try openAccount(cloud, worker)
@@ -4587,7 +4626,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     try cloud.inside(sweepDeletions())
     const legacy = try checkoutDeletion(cloud, worker)
     const expired = try sync(() => stripe.object(legacyId))
-    if (expired.object !== "checkout.session") throw new Error("the provider fixture did not hold a Worker checkout")
+    if (expired.object !== "checkout.session") throw new CloudTestError({ message: "the provider fixture did not hold a Worker checkout" })
     try check(() => assert.deepStrictEqual([node, saved, canceled.status, legacy, expired.status],
       [{ phase: "running", step: "revoke_google" }, JSON.stringify({ kind: "stripe", customerId: paid.subscription.customer, subscriptionId: paid.subscription.id }),
         "canceled", { phase: "running", step: "revoke_google" }, "expired"]))
@@ -4599,7 +4638,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const owner = { userId: "user-deletion-retained-checkout", organizationId: "org-deletion-retained-checkout" }
     const sessionId = try hostedCheckout(cloud, owner, "retained-deletion-checkout")
     const paid = try sync(() => stripe.completeSession(sessionId))
-    if (paid.kind !== "paid") throw new Error("the provider fixture did not hold a paid checkout")
+    if (paid.kind !== "paid") throw new CloudTestError({ message: "the provider fixture did not hold a paid checkout" })
     try requestRemoval(cloud, owner)
     const now = try Clock.currentTimeMillis
     const target = JSON.stringify({ kind: "google-layered", key: "known-google-connection" })
@@ -4615,7 +4654,9 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const before = try receipts()
     const clock = try sync(() => shiftedClock())
     try sync(() => clock.advance(45_000))
-    try provideService(cloud.inside(sweepDeletions()), Clock.Clock, clock.clock)
+    provide Clock.Clock = clock.clock {
+      try cloud.inside(sweepDeletions())
+    }
     const held = try checkoutDeletion(cloud, owner)
     const after = try receipts()
     try check(() => assert.deepStrictEqual([held, after], [{ phase: "running", step: "revoke_google" }, before]))
@@ -4623,7 +4664,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const older = { userId: "user-deletion-retained-erase", organizationId: "org-deletion-retained-erase" }
     const olderSession = try hostedCheckout(cloud, older, "retained-erase-checkout")
     const olderPayment = try sync(() => stripe.completeSession(olderSession))
-    if (olderPayment.kind !== "paid") throw new Error("the provider fixture did not hold a paid checkout")
+    if (olderPayment.kind !== "paid") throw new CloudTestError({ message: "the provider fixture did not hold a paid checkout" })
     try requestRemoval(cloud, older)
     const retainedAt = try Clock.currentTimeMillis
     try cloud.store.transaction(effect (tx: Tx) => {
@@ -4745,13 +4786,15 @@ describe("WP10 Operator and deletion: prices (spec/cloud/operator.md)", () => {
     const cloud = try testCloud()
     const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
     const settings = profile.environments.staging.inference
-    if (settings === undefined) return try fail(new Error("the test profile offers no inference"))
+    if (settings === undefined) throw new CloudTestError({ message: "the test profile offers no inference" })
     const caller = try signedCaller(cloud, "pricer")
     const run = (args: ReadonlyArray<string>) => failureTag(operator(cloud, args))
-    const admission = cloud.store.transaction((tx) => chooseFor(tx, settings, "test-chat", false)).pipe(
-      Effect.map((chosen) => `admitted ${chosen.model.id} at ${chosen.model.inputPer1K}/${chosen.model.outputPer1K} via ${chosen.provider.id}`),
-      Effect.catchTag("Refused", (error) => Effect.succeed(refusalBody(error.refusal).error))
-    )
+    const admission = effect {
+      return cloud.store.transaction((tx) => chooseFor(tx, settings, "test-chat", false)) |> Effect.map(%, (chosen) => `admitted ${chosen.model.id} at ${chosen.model.inputPer1K}/${chosen.model.outputPer1K} via ${chosen.provider.id}`) catch effect (error) => match (error) {
+        when Refused: refusalBody(error.refusal).error;
+        default: throw error;
+      }
+    }
     const listed = effect () => {
       const answer = try cloud.call("/api/v1/models", { headers: caller.headers })
       return [answer.status, (answer.body as { readonly data: ReadonlyArray<{ readonly id: string }> }).data.map((model) => model.id)]

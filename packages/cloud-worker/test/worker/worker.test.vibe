@@ -45,7 +45,9 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
       return workerProfile(fakes.url)
     })
     const database = try acquireRelease(promise(() => serveDatabase()), (served) => promise(() => served.close()))
-    try Effect.provide(migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 }), storeLayer({ kind: "pg", url: database.url }))
+    provide storeLayer({ kind: "pg", url: database.url }) {
+      try migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 })
+    }
     const parsed = try parseProfile(profile)
     const platform = Layer.mergeAll(
       storeLayer({ kind: "pg", url: database.url }),
