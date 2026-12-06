@@ -8,6 +8,8 @@ const BASE64_LOOKUP = new Uint8Array(256).fill(255)
 for (let i = 0; i < BASE64_ALPHABET.length; i += 1) {
   BASE64_LOOKUP[BASE64_ALPHABET.charCodeAt(i)] = i
 }
+BASE64_LOOKUP["-".charCodeAt(0)] = 62
+BASE64_LOOKUP["_".charCodeAt(0)] = 63
 
 module platform {
   /** @throws {never} */
@@ -50,7 +52,7 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 function decodeBase64(str: string): Uint8Array {
-  const cleaned = str.replace(/[^A-Za-z0-9+/=]/g, "")
+  const cleaned = str.replace(/[^A-Za-z0-9+/=_-]/g, "")
   const out: number[] = []
   let acc = 0
   let bits = 0
