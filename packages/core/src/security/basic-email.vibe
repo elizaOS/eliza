@@ -108,6 +108,7 @@ function isEmailAtomChar(code: number): boolean {
     || code === 43
     || code === 45
     || code === 47
+    || code === 61
     || code === 63
     || code === 94
     || code === 95
