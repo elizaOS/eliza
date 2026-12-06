@@ -205,13 +205,10 @@ async function observeState(key: string): Promise<ObservedDesk> {
   };
 }
 
+import { clearWalletEntities } from "./_wallet-harness.ts";
+
 export const driver: Driver<ObservedDesk> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) {
-      await rm(entity.dir, { recursive: true, force: true });
-    }
-    entities.clear();
-  },
+  reset: () => clearWalletEntities(entities),
   dispatch: (key, event) => dispatchEvent(key, event),
   observe: (key) => observeState(key),
   async [Symbol.asyncDispose]() {

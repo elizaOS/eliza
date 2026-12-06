@@ -1,41 +1,16 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
 import { linkKept, textMismatch } from "../../gen/inbox__display.effect.vibe"
+import { hasAsciiControlChar, replaceAsciiControlChars } from "./preview.vibe"
 import type { GmailLink } from "./types.vibe"
 
 const closing = ".,;:!?)]}>"
-
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
-}
-
-function replaceControls(value: string): string {
-  let out = ""
-  let inRun = false
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f) {
-      if (!inRun) {
-        out += " "
-        inRun = true
-      }
-    } else {
-      out += value[i] ?? ""
-      inRun = false
-    }
-  }
-  return out
-}
 
 export function safeMailLink(value: unknown): GmailLink | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null
   const href = "href" in value ? value.href : undefined
   const text = "text" in value ? value.text : undefined
   if (typeof href !== "string" || typeof text !== "string") return null
-  if (hasControlChar(href)) return null
+  if (hasAsciiControlChar(href)) return null
   const url = URL.parse(href)
   const kept = linkKept({
     units: url === null ? href.length : Math.max(href.length, url.href.length),
@@ -45,7 +20,7 @@ export function safeMailLink(value: unknown): GmailLink | null {
     hasCredentials: url !== null && (url.username !== "" || url.password !== ""),
   })
   if (!kept || url === null) return null
-  const shown = replaceControls(text).replace(/\s+/g, " ").trim().slice(0, 200)
+  const shown = replaceAsciiControlChars(text).replace(/\s+/g, " ").trim().slice(0, 200)
   return { href: url.href, text: shown === "" ? url.hostname : shown }
 }
 

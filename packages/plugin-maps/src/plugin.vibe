@@ -709,10 +709,6 @@ function unlistedChoice(choice: PlaceChoice, action: string): ActionResult {
   }
 }
 
-function givenText(value: { readonly tag: "NoText" } | { readonly tag: "SomeText"; readonly given: string }): string | undefined {
-  return value.tag === "SomeText" ? value.given : undefined
-}
-
 function asHandled(result: ActionResult): Handled<readonly []> | Refused {
   if (!result.success) {
     return {

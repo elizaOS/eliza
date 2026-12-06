@@ -39,24 +39,10 @@ export interface PairedRemoteBrowserController {
   handleResultEnvelope(envelope: PairedResultEnvelope, verifier: RemoteEnvelopeVerifier): RemoteOutcomeResult!!
 }
 
+import { openScopedMachine } from "./_machine.vibe"
+
 export effect function makePairedRemoteBrowserController(start: RemoteBrowserState = Remote.initial): PairedRemoteBrowserController!! {
-  const scope = try Scope.make()
-  const built = try Layer.buildWithScope(Remote.machine(start), scope)
-  const machine = Context.get(built, Remote.Machine)
-
-  effect function step(event: RemoteBrowserEvent): (RemoteBrowserState | undefined)!! {
-    return effect {
-      const next = try machine.send(event)
-      return next
-    } catch () => undefined
-  }
-
-  effect function receive(input: unknown): (RemoteBrowserState | undefined)!! {
-    return effect {
-      const next = try machine.receive(input)
-      return next
-    } catch () => undefined
-  }
+  const { machine, step, receive } = try openScopedMachine(Remote.machine(start), Remote.Machine)
 
   effect function dispatch(command: PairedBrowserCommand, revision: number, transport: RemoteEnqueueTransport): RemoteDispatchResult!! {
     const dispatched = try step({ type: "dispatchCommand", revision })

@@ -209,16 +209,25 @@ async function createTestRuntime(settings: Record<string, string>) {
   return runtime
 }
 
+effect function withLoopbackCloud<A>(
+  settings: (origin: string) => Record<string, string>,
+  run: (server: Awaited<ReturnType<typeof startLoopbackCloud>>, runtime: AgentRuntime) => A!unknown,
+): A!unknown {
+  const server = try tryPromise(() => startLoopbackCloud())
+  return try ensuring(effect {
+    const runtime = try tryPromise(() => createTestRuntime(settings(server.origin)))
+    return try run(server, runtime)
+  }, promise(() => server.close()))
+}
+
 describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection")', () => {
-  it.live('tracks persistent connection epochs, catalog alias normalization, detachCloud logout, and funding checks (spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination")', () => effect {
-    const server = try tryPromise(() => startLoopbackCloud())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime({
-        ELIZAOS_CLOUD_BASE_URL: server.origin,
-        ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
-        SMALL_MODEL: "gpt-4.1-mini",
-        ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
-      }))
+  it.live('tracks persistent connection epochs, catalog alias normalization, detachCloud logout, and funding checks (spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+      SMALL_MODEL: "gpt-4.1-mini",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+    }), (server, runtime) => effect {
       const svc = serviceOf(runtime, elizaCloudServiceKey)
       try Effect.try(() => {
         assert.isNotNull(svc)
@@ -280,16 +289,14 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", ["openai/gpt-4.1-mini"], "gpt-4.1-mini", "gpt-4.1"), "LargeUnavailable")
         assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", [], "gpt-4.1-mini", "gpt-4.1"), "UnknownTextModels")
       })
-    }, promise(() => server.close()))
-  })
+    }),
+  )
 
-  it.live('runs CLOUD_ACCOUNT_STATUS for owner only and exposes connection status provider (spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context")', () => effect {
-    const server = try tryPromise(() => startLoopbackCloud())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime({
-        ELIZAOS_CLOUD_BASE_URL: server.origin,
-        ELIZAOS_CLOUD_API_KEY: "eliza_secret_action_key",
-      }))
+  it.live('runs CLOUD_ACCOUNT_STATUS for owner only and exposes connection status provider (spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_action_key",
+    }), (_server, runtime) => effect {
       const providerReply = try tryPromise(() => connectionProvider.get(runtime, makeMessage(GUEST_ID, "status"), { values: {}, data: {}, text: "" }))
       const ownerValid = try tryPromise(() => accountStatusAction.validate(runtime, makeMessage(OWNER_ID, "status")))
       const guestValid = try tryPromise(() => accountStatusAction.validate(runtime, makeMessage(GUEST_ID, "status")))
@@ -302,18 +309,16 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(actionResult?.success)
         assert.include(actionResult?.text ?? "", "both configured text models are available")
       })
-    }, promise(() => server.close()))
-  })
+    }),
+  )
 
-  it.live('routes all 6 Cloud model handlers over authenticated loopback HTTP (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting")', () => effect {
-    const server = try tryPromise(() => startLoopbackCloud())
-    try ensuring(effect {
-      const runtime = try tryPromise(() => createTestRuntime({
-        ELIZAOS_CLOUD_BASE_URL: server.origin,
-        ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
-        ELIZAOS_CLOUD_SMALL_MODEL: "gpt-4.1-mini",
-        ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
-      }))
+  it.live('routes all 6 Cloud model handlers over authenticated loopback HTTP (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
+      ELIZAOS_CLOUD_SMALL_MODEL: "gpt-4.1-mini",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+    }), (server, runtime) => effect {
       const resolved = resolveEffectiveCloudModels(runtime)
       const streamed: string[] = []
       const smallText = try tryPromise(() => handleCloudTextSmall(runtime, {
@@ -344,6 +349,6 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
         assert.isTrue(server.state.seenAuthHeaders.every((h) => h === "Bearer eliza_secret_models_key"))
       })
-    }, promise(() => server.close()))
-  })
+    }),
+  )
 })

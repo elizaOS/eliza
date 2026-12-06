@@ -2,9 +2,9 @@
 import { HttpClient, HttpClientRequest } from "effect/http"
 import {
   WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportFinished,
-  WalletNativeImportPreviewed, WalletRefusal, WalletRequestRow, WalletRequests, WalletReview, WalletStatus, walletPaths,
-  type WalletAsk, type WalletDecision, type WalletKeyAddress, type WalletNativeExport,
-  type WalletNativeImportFinish, type WalletNativeImportPreview,
+  WalletNativeImportPreviewed, WalletOperationPreviewResponse, WalletRefusal, WalletRequestRow, WalletRequests, WalletReview, WalletSpendRoom, WalletStatus, walletPaths,
+  type WalletAsk, type WalletDecision, type WalletFamilyName, type WalletKeyAddress, type WalletNativeExport,
+  type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
 } from "./wire.schema.vibe"
 
 export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
@@ -18,6 +18,12 @@ export interface WalletClientOptions {
   readonly token?: string
 }
 
+export interface WalletSpendRoomQuery {
+  readonly family: WalletFamilyName
+  readonly asset?: string
+  readonly service?: string
+}
+
 export interface WalletClient {
   status(): WalletStatus!WalletClientError!HttpClient.HttpClient
   create(): WalletStatus!WalletClientError!HttpClient.HttpClient
@@ -28,6 +34,8 @@ export interface WalletClient {
   ask(input: WalletAsk): WalletRequestRow!WalletClientError!HttpClient.HttpClient
   review(id: number): WalletReview!WalletClientError!HttpClient.HttpClient
   decide(id: number, decision: WalletDecision): WalletDecided!WalletClientError!HttpClient.HttpClient
+  spendRoom(query: WalletSpendRoomQuery): WalletSpendRoom!WalletClientError!HttpClient.HttpClient
+  previewOperation(input: WalletOperationPreviewRequest): WalletOperationPreviewResponse!WalletClientError!HttpClient.HttpClient
   nativeExport(claim: WalletNativeExport): WalletNativeExported!WalletClientError!HttpClient.HttpClient
   nativeImportPreview(claim: WalletNativeImportPreview): WalletNativeImportPreviewed!WalletClientError!HttpClient.HttpClient
   nativeImportFinish(claim: WalletNativeImportFinish): WalletNativeImportFinished!WalletClientError!HttpClient.HttpClient
@@ -86,6 +94,13 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
     review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
     decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
+    spendRoom: (query) => {
+      const params = [`family=${encodeURIComponent(query.family)}`]
+      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
+      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
+      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
+    },
+    previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
     nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
       ...claim,

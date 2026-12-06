@@ -1,6 +1,6 @@
 // spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"
 import { cloudServiceType, deviceConversation, type AgentModule, type AgentPlugin, type CloudLinkService, type LocalRoute, type ModuleFactory } from "@elizaos/agent-host"
-import type { IAgentRuntime, Memory } from "@elizaos/core"
+import { serviceContractKey, serviceOf, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { MapsFailure } from "@elizaos/plugin-maps-client"
 import { createMapsPlugin, mapsPluginName } from "./plugin.vibe"
 import { conversationNavigation, mapsNavigationPath, mapsNavigationRelay, mapsNavigationRoute, type MapsDeviceNavigation, type MapsNavigationRelay } from "./relay.vibe"
@@ -40,6 +40,11 @@ effect function turnNavigation(runtime: IAgentRuntime, message: Memory): (MapsDe
   return conversationId === undefined ? undefined : conversationNavigation(relayOf(runtime), conversationId, turnActive)
 }
 
+const isCloudLinkService = (value: unknown): value is CloudLinkService =>
+  typeof value === "object" && value !== null && "request" in value && typeof Reflect.get(value, "request") === "function"
+
+const cloudLinkServiceKey = serviceContractKey(cloudServiceType, isCloudLinkService)
+
 function buildMapsPlugin(boundRelay?: MapsNavigationRelay): AgentPlugin {
   let initializedRuntime: IAgentRuntime | undefined
   let fallbackRelay: MapsNavigationRelay | undefined
@@ -56,7 +61,7 @@ function buildMapsPlugin(boundRelay?: MapsNavigationRelay): AgentPlugin {
     handler: (input) => mapsNavigationRoute(activeRelay()).handler(input),
   }
   const plugin = createMapsPlugin({
-    cloud: (runtime) => runtime.getService<CloudLinkService>(cloudServiceType) ?? undefined,
+    cloud: (runtime) => serviceOf(runtime, cloudLinkServiceKey) ?? undefined,
     navigation: (runtime, message) => navigations.get(runtime)?.(message) ?? sync(() => undefined),
     savedPlaces: (runtime) => savedPlaceStores.get(runtime),
   })

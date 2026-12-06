@@ -1,11 +1,11 @@
 // spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"; spec/assistant/routines.md, "OWNER_ROUTINES manages the owner's recurring habits and routines for the owner alone"
-import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type Handled, type IAgentRuntime, type Refused } from "@elizaos/core"
+import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
 import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type MaybeRoutineActionDays, type MaybeRoutineActionWindows, type RoutineActionDay, type RoutineActionWindow, type Routines, ownerRoutinesAction as ownerRoutinesActionInstance, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
 import type { MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
 import { Facts, Scheduler, issueReminderPresentation, onAgent, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt } from "./replies.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
 import { hhmm, minuteOf } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
@@ -443,22 +443,7 @@ const maybeRoutineTexts = (value: MaybeTexts) => value.tag === "SomeTexts" ? [..
 const maybeRoutineWindows = (value: MaybeRoutineActionWindows) => value.tag === "SomeRoutineActionWindows" ? value.given.map((w) => routineWindowWire[w]) : undefined
 const maybeRoutineDays = (value: MaybeRoutineActionDays) => value.tag === "SomeRoutineActionDays" ? value.given.map((d) => routineDayWire[d]) : undefined
 
-const settledRoutine = (result: ActionResult): Handled<readonly []> | Refused =>
-  result.success === false
-    ? {
-        refused: result.text ?? "The routine could not be changed.",
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-      }
-    : {
-        ...(result.text === undefined ? {} : { text: result.text }),
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.values === undefined ? {} : { values: result.values }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-        filed: [] as const,
-      }
+const settledRoutine = (result: ActionResult) => settledActionResult(result, "The routine could not be changed.")
 
 const runRoutineOp = (runtime: IAgentRuntime, messageId: string, input: Record<string, unknown>) =>
   onAgent(runtime, Effect.catch(changeRoutine(input, messageId), (failed) => Effect.succeed({ success: false, text: "The routine could not be changed.", ...forTheOwner("Your routines couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))

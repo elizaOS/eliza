@@ -85,18 +85,9 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
   }
 }
 
-export const driver: Driver<SpeechOutput> = {
-  async reset() {
-    for (const entity of entities.values()) {
-      if (entity.publishFiber !== undefined) {
-        await Effect.runPromise(Fiber.interrupt(entity.publishFiber));
-      }
-    }
-    entities.clear();
-  },
-  dispatch: (key, event) => dispatchEvent(key, event),
-  observe: async (key) => Effect.runPromise(entityOf(key).machine.get()),
-};
+import { asyncMachineDriver } from "./_screen-harness.ts";
+
+export const driver: Driver<SpeechOutput> = asyncMachineDriver(entities, entityOf, dispatchEvent, (entity) => entity.publishFiber);
 
 export const options: Options<SpeechOutput> = {
   keys: ["speaker-a"],

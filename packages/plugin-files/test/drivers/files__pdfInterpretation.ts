@@ -299,30 +299,32 @@ async function sendOpenPdf(entity: Entity, event: Extract<Event, { type: "openPd
   return "accepted";
 }
 
+async function advanceGate(
+  entity: Entity,
+  scope: Entity["scope"],
+  release: (value: "continue") => void,
+  nextPhase: Entity["phase"],
+  message: string,
+): Promise<"accepted"> {
+  entity.scope = scope;
+  entity.gate = { kind: "idle" };
+  release("continue");
+  const outcome = await waitForPauseOrFinish(entity);
+  if (outcome !== "paused") throw new Error(message);
+  entity.phase = nextPhase;
+  return "accepted";
+}
+
 async function sendRenderPdfPage(entity: Entity, event: Extract<Event, { type: "renderPdfPage" }>): Promise<"accepted" | "refused"> {
   if (entity.phase !== "PdfPage" || entity.gate.kind !== "awaitPage" || entity.completed >= entity.pageCount || event.pageNumber !== entity.completed + 1 || !event.imageDecoded || !scopeOk(event.scope)) {
     return "refused";
   }
-  entity.scope = event.scope;
-  const release = entity.gate.release;
-  entity.gate = { kind: "idle" };
-  release("continue");
-  const outcome = await waitForPauseOrFinish(entity);
-  if (outcome !== "paused") throw new Error("interpretPdf did not pause at PdfRendered");
-  entity.phase = "PdfRendered";
-  return "accepted";
+  return advanceGate(entity, event.scope, entity.gate.release, "PdfRendered", "interpretPdf did not pause at PdfRendered");
 }
 
 async function sendRequestVision(entity: Entity, event: Extract<Event, { type: "requestVision" }>): Promise<"accepted" | "refused"> {
   if (entity.phase !== "PdfRendered" || entity.gate.kind !== "awaitVision" || !scopeOk(event.scope)) return "refused";
-  entity.scope = event.scope;
-  const release = entity.gate.release;
-  entity.gate = { kind: "idle" };
-  release("continue");
-  const outcome = await waitForPauseOrFinish(entity);
-  if (outcome !== "paused") throw new Error("interpretPdf did not pause at PdfVision");
-  entity.phase = "PdfVision";
-  return "accepted";
+  return advanceGate(entity, event.scope, entity.gate.release, "PdfVision", "interpretPdf did not pause at PdfVision");
 }
 
 async function sendKeepPdfPage(entity: Entity, event: Extract<Event, { type: "keepPdfPage" }>): Promise<"accepted" | "refused"> {
@@ -344,14 +346,7 @@ async function sendStartInterpretation(entity: Entity, event: Extract<Event, { t
   if (entity.phase !== "PdfPage" || entity.gate.kind !== "awaitStart" || entity.completed !== entity.pageCount || event.checkedDocumentRef !== entity.documentRef || event.envelope.pageCount !== entity.pageCount || !envelopeOk(event.envelope) || !scopeOk(event.scope)) {
     return "refused";
   }
-  entity.scope = event.scope;
-  const release = entity.gate.release;
-  entity.gate = { kind: "idle" };
-  release("continue");
-  const outcome = await waitForPauseOrFinish(entity);
-  if (outcome !== "paused") throw new Error("interpretPdf did not pause at PdfMapping");
-  entity.phase = "PdfMapping";
-  return "accepted";
+  return advanceGate(entity, event.scope, entity.gate.release, "PdfMapping", "interpretPdf did not pause at PdfMapping");
 }
 
 async function sendReturnInterpretation(entity: Entity, event: Extract<Event, { type: "returnInterpretation" }>): Promise<"accepted" | "refused"> {

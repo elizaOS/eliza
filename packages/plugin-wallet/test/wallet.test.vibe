@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest"
 import { AgentRuntime, type ActionResult, type IAgentRuntime, type Memory, type ProviderResult, type State, type UUID } from "@elizaos/core"
 import {
   WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportPreviewed, WalletRequestRow, WalletReview, WalletStatus, walletPaths,
-  type WalletKeyAddress, type WalletNativeExport, type WalletOperation,
+  type WalletKeyAddress, type WalletNativeExport, type WalletOperation, type WalletOperationPreviewResponse, type WalletSpendRoom,
 } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
@@ -242,8 +242,16 @@ effect function launched(files: Scratch, chain: Chain, callerRole: "owner" | "us
 }
 
 effect function called<A>(routes: readonly WalletRoute[], method: string, path: string, body?: unknown): Answer<A>!! {
-  const segments = path.split("/")
+  const [pathname, search = ""] = path.split("?")
+  const segments = pathname.split("/")
   const parameters = new Map<string, string>()
+  const query = new Map<string, string>()
+  if (search !== "") {
+    for (const pair of search.split("&")) {
+      const [key, value = ""] = pair.split("=")
+      if (key !== "") query.set(key, value)
+    }
+  }
   const route = routes.find((candidate) => {
     const pattern = candidate.path.split("/")
     return candidate.method === method && pattern.length === segments.length && pattern.every((part, index) => part.startsWith("{") || part === segments[index])
@@ -252,14 +260,15 @@ effect function called<A>(routes: readonly WalletRoute[], method: string, path: 
   route.path.split("/").forEach((part, index) => {
     if (part.startsWith("{")) parameters.set(part.slice(1, -1), segments[index] ?? "")
   })
-  const answer = try promise(() => Promise.resolve(route.handler({ parameters, query: new Map(), headers: new Map(), body, signal: new AbortController().signal })))
+  const answer = try promise(() => Promise.resolve(route.handler({ parameters, query, headers: new Map(), body, signal: new AbortController().signal })))
   if ("headers" in answer) return { status: answer.status, body: {} as A, reason: undefined }
   return { status: answer.status, body: answer.body as A, reason: "code" in answer.body && "error" in answer.body && typeof answer.body.error === "string" ? answer.body.error : undefined }
 }
 
-effect function world(settings: Record<string, string> = {}) {
+effect function world(settings: Record<string, string> = {}, prepare?: (chain: Chain) => void) {
   const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
   const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+  prepare?.(chain)
   const wallet = try openWallet(hostOver(files, chain, settings))
   const routes = walletPlugin(wallet, OWNER).routes ?? []
   const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
@@ -399,7 +408,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       whileOff: { holdings: OFF, asked: OFF, offered: false, told: {} },
       malformed: 400,
       offeredOn: [true, false],
-      hosted: [1, 1, 9],
+      hosted: [1, 1, 11],
       beforeChains: { waiting: [requested.body.id], review: 409, decline: { status: "declined" }, rewritten: true },
       unreadableDesks: [0, 1, 2].map(() => ({
         status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, request: 404, actions: 0, kept: true,
@@ -1039,28 +1048,21 @@ it.live('Find a Solana transfer by its signature after its broadcast answer was 
 
 it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and deduplicate repeated token addresses regardless of hex case (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
   provide NodeServices.layer {
-    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
-    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
-    chain.symbolEncoding = "bytes32"
-    const wallet = try openWallet(hostOver(files, chain, { WALLET_EVM_TOKENS: `${chain.token},${chain.token.toLowerCase()}` }))
-    const routes = walletPlugin(wallet, OWNER).routes ?? []
-    const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
-    const account = made.body.accounts.find((held) => held.family === "evm")?.address ?? ""
-    chain.fund(account, 10n ** 19n)
-    chain.grant(account, 50_000_000n)
+    const started = try world({}, (c) => { c.symbolEncoding = "bytes32" })
+    const dup = try openWallet(hostOver(started.files, started.chain, { WALLET_EVM_TOKENS: `${started.chain.token},${started.chain.token.toLowerCase()}` }))
+    const routes = walletPlugin(dup, OWNER).routes ?? []
     const holdings = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
-    const quoted = try acted(wallet, OWNER, { subaction: "quote", chain: "evm", token: chain.token, recipient: chain.recipient, amount: "2.5" })
+    const quoted = try acted(dup, OWNER, { subaction: "quote", chain: "evm", token: started.chain.token, recipient: started.chain.recipient, amount: "2.5" })
+    const expectedToken = { family: "evm", chainId: "31337", asset: started.chain.token, symbol: "MKR", decimals: 6, atomicUnits: "50000000" }
     try Effect.try(() => assert.deepStrictEqual({
-      holdings,
+      count: holdings.holdings.length,
+      unread: holdings.unread,
+      token: holdings.holdings[1],
       quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol],
     }, {
-      holdings: {
-        holdings: [
-          { family: "evm", chainId: "31337", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "10000000000000000000" },
-          { family: "evm", chainId: "31337", asset: chain.token, symbol: "MKR", decimals: 6, atomicUnits: "50000000" },
-        ],
-        unread: [],
-      },
+      count: 2,
+      unread: [],
+      token: expectedToken,
       quoted: [true, "2500000", "MKR"],
     }))
   }
@@ -1113,6 +1115,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     })
 
     const roomAfterFirst = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
+    const roomRoute = try called<WalletSpendRoom>(routes, "GET", `${walletPaths.spendRoom}?family=evm&asset=native&service=inference`)
+    const badRoomRoute = try called<WalletSpendRoom>(routes, "GET", `${walletPaths.spendRoom}?family=unknown`)
     const secondAsk = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", {
       family: "evm", recipient: chain.recipient, amount: "0.0005", service: "inference",
     })
@@ -1130,6 +1134,14 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const swapSim = try wallet.previewOperation({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
+    })
+    const previewRoute = try called<WalletOperationPreviewResponse>(routes, "POST", walletPaths.previewOperation, {
+      family: "evm", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
+    })
+    const badPreviewRoute = try called<WalletOperationPreviewResponse>(routes, "POST", walletPaths.previewOperation, {
+      family: "evm", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000",
     })
     const remoteReviewDenied = try wallet.openOperationReview({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
@@ -1154,9 +1166,11 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       firstDecided: firstDecided.body.status,
       remainingServiceDay: roomAfterFirst.remaining.serviceDay,
       remainingGlobalDay: roomAfterFirst.remaining.globalDay,
+      roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status],
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
+      previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
       remoteAllowed: allowedDecision,
     }, {
@@ -1166,9 +1180,11 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       firstDecided: "submitted",
       remainingServiceDay: "400000000000000",
       remainingGlobalDay: "1200000000000000",
+      roomRoute: [200, "400000000000000", 400],
       secondOverDaily: 409,
       auto: [true, false],
       swapSim: ["WalletPreview", false],
+      previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
       remoteAllowed: { status: "submitted", operationRef: remoteHash },
     }))

@@ -108,10 +108,9 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
     try importLibraryFile("Download", { name: "memo.txt", mimeType: "text/plain", bytes: bytes("memo") })
     try importLibraryFile("Download", { name: "note.txt", mimeType: "text/plain", bytes: bytes("note") })
     try importLibraryFile("Download", { name: "old.txt", mimeType: "text/plain", bytes: bytes("old") })
-    const [lease, memo, note, old] = try volume.trash({ paths: ["Download/lease.pdf", "Download/memo.txt", "Download/note.txt", "Download/old.txt"] })
-    const torn = lease.to ?? ""
-    const gone = note.to ?? ""
-    const stale = old.to ?? ""
+    const trashPaths = ["Download/lease.pdf", "Download/memo.txt", "Download/note.txt", "Download/old.txt"]
+    const [lease, memo, note, old] = try volume.trash({ paths: trashPaths })
+    const [torn, memoId, gone, stale] = [lease, memo, note, old].map((item) => item.to ?? "")
     const tornBytes = bytes("{not json")
     const text = (rows: readonly LibraryRow[], name: string) => {
       const row = rows.find((found) => found.name === name)
@@ -122,7 +121,7 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
       remove: rows.filter((row) => row.name === gone).map((row) => row.id),
     }))
     const listed = try volume.trashList()
-    const restored = try volume.restore([torn, gone, memo.to ?? "", "not-a-trash-id"])
+    const restored = try volume.restore([torn, gone, memoId, "not-a-trash-id"])
     const afterRestore = try store.rows()
     const survived = [text(afterRestore, `${torn}.json`), text(afterRestore, torn), text(afterRestore, `${gone}.json`)]
     const stillListed = try volume.trashList()
@@ -150,9 +149,8 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
       unreadableLast: [false, false, true, true],
       unreadable: byId([{ id: torn, name: torn, unreadable: true }, { id: gone, name: gone, unreadable: true }]),
       restored: [
-        { path: torn, status: "failed" },
-        { path: gone, status: "failed" },
-        { path: memo.to ?? "", status: "restored", to: "Download/memo.txt" },
+        ...[torn, gone].map((path) => ({ path, status: "failed" })),
+        { path: memoId, status: "restored", to: "Download/memo.txt" },
         { path: "not-a-trash-id", status: "missing" },
       ],
       survived: ["{not json", "%PDF-1.7", "{not json"],

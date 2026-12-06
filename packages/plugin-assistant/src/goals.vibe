@@ -1,9 +1,9 @@
 // spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/goals.md, "A new goal is refused only when an active goal has the same title"; spec/assistant/goals.md, "A goal's check-ins are reconciled with its status and cadence on every change"; spec/assistant/goals.md, "A check-in the owner dismissed never comes back for the same slot"; spec/assistant/goals.md, "The owner's answer to a fired check-in sets the goal's review state"; spec/assistant/goals.md, "Story: Review how my goals are going"; spec/assistant/goals.md, "A review reads one named goal's latest answer, or groups every active goal by how it is going, and changes nothing"; spec/assistant/goals.md, "A message may ask for several goals, and a goal is renamed only to a nonblank title no other active goal has"; spec/assistant/goals.md, "A list tells every goal the owner keeps with its status, and changes nothing"; spec/assistant/names.md, "Story: Name what I keep without repeating its whole title"; spec/assistant/goals.md, "The owner's goals are offered to a turn that asks for them"
-import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type Handled, type Refused, type UUID } from "@elizaos/core"
+import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type UUID } from "@elizaos/core"
 import { Machine, answerFresh, answeredRecently, canFireCheckin, cadenceSlots, checkinLogLimit, duplicatesGoal, goalListed, renameGoalAdmitted, reviewGroup, stored, type Cadence, type Event as GoalEvent, type Goal, type GoalActionCadence, type GoalActionStatus, type GoalStatus, type MaybeGoalActionCadence, type MaybeGoalActionProgress, type MaybeGoalActionStatus, type ReviewGroup, type ReviewState, ownerGoalsAction as ownerGoalsActionInstance, ownerGoalsProvider as ownerGoalsProviderInstance } from "../gen/assistant__goals.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { Facts, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt, type Attempt } from "./replies.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt, type Attempt } from "./replies.vibe"
 import { noteOwnerAnswer } from "./escalation.vibe"
 import { liveReminders, namedAmong, reminderWhen } from "./reminders.vibe"
 import { GoalRequest } from "./requests.schema.vibe"
@@ -305,22 +305,7 @@ const maybeGoalCadence = (value: MaybeGoalActionCadence) => value.tag === "SomeG
 const maybeGoalStatus = (value: MaybeGoalActionStatus) => value.tag === "SomeGoalActionStatus" ? goalStatusWire[value.given] : undefined
 const maybeGoalProgress = (value: MaybeGoalActionProgress) => value.tag === "SomeGoalActionProgress" ? goalProgressWire[value.given] : undefined
 
-const settledGoal = (result: ActionResult): Handled<readonly []> | Refused =>
-  result.success === false
-    ? {
-        refused: result.text ?? "The goal could not be changed.",
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-      }
-    : {
-        ...(result.text === undefined ? {} : { text: result.text }),
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.values === undefined ? {} : { values: result.values }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-        filed: [] as const,
-      }
+const settledGoal = (result: ActionResult) => settledActionResult(result, "The goal could not be changed.")
 
 const runGoalOp = (runtime: Parameters<typeof onAgent>[0], messageId: string, input: Record<string, unknown>) =>
   onAgent(runtime, Effect.catch(changeGoal(input, messageId), (failed) => Effect.succeed({ success: false, text: "The goal could not be changed.", ...forTheOwner("Your goals couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))

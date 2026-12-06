@@ -102,26 +102,12 @@ function storageKey(taskId: string, revision: number): string {
   return `${taskId}::${revision}`
 }
 
+import { openScopedMachine } from "./_machine.vibe"
+
 export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = GoalSpec.initial): WebsiteGoalCoordinator!! {
-  const scope = try Scope.make()
-  const built = try Layer.buildWithScope(GoalSpec.machine(start), scope)
-  const machine = Context.get(built, GoalSpec.Machine)
+  const { machine, step, receive } = try openScopedMachine(GoalSpec.machine(start), GoalSpec.Machine)
   const rows = new Map<string, StoredGoalRow>()
   let insertSeq = 0
-
-  effect function step(event: WebsiteResultEvent): (WebsiteResultState | undefined)!! {
-    return effect {
-      const next = try machine.send(event)
-      return next
-    } catch () => undefined
-  }
-
-  effect function receive(input: unknown): (WebsiteResultState | undefined)!! {
-    return effect {
-      const next = try machine.receive(input)
-      return next
-    } catch () => undefined
-  }
 
   function latestRowFor(ownerId: string, taskId: string): StoredGoalRow | undefined {
     let best: StoredGoalRow | undefined

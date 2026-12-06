@@ -170,18 +170,9 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
   }
 }
 
-export const driver: Driver<SpeechRouting> = {
-  async reset() {
-    for (const entity of entities.values()) {
-      if (entity.turn?.fiber !== undefined) {
-        await Effect.runPromise(Fiber.interrupt(entity.turn.fiber));
-      }
-    }
-    entities.clear();
-  },
-  dispatch: (key, event) => dispatchEvent(key, event),
-  observe: async (key) => Effect.runPromise(entityOf(key).machine.get()),
-};
+import { asyncMachineDriver } from "./_screen-harness.ts";
+
+export const driver: Driver<SpeechRouting> = asyncMachineDriver(entities, entityOf, dispatchEvent, (entity) => entity.turn?.fiber);
 
 export const options: Options<SpeechRouting> = {
   keys: ["phone-a"],

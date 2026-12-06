@@ -1,11 +1,12 @@
 // spec/calendar/reviewedReads.md, "A named read opens Share for the owner's existing selected event"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"
-import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Scope } from "effect";
 import type { Driver, Options } from "../../gen/calendar__reviewedReads.conformance.ts";
 import type { Event, EventTarget, NamedRead, NamedRequest } from "../../gen/calendar__reviewedReads.ts";
 import {
   CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, executeNamedCalendarRead, ReviewedReadsMachine, reviewedReadsMachine,
   type NamedCalendarReadContext, type NamedCalendarReadProvider, type NamedReadOutcome,
 } from "../../src/client/named-read.vibe";
+import { closeOptionalScope } from "./_calendar-screen-harness.ts";
 
 interface ProviderAnswer {
   readonly status: string;
@@ -62,10 +63,8 @@ async function cleanup(): Promise<void> {
     await Effect.runPromise(Effect.ignore(Fiber.interrupt(active.fiber)));
     active = undefined;
   }
-  if (scope !== undefined) {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-    scope = undefined;
-  }
+  await closeOptionalScope(scope);
+  scope = undefined;
 }
 
 async function dispatch(event: Event): Promise<"accepted" | "refused"> {

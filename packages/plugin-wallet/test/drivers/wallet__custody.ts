@@ -95,13 +95,10 @@ async function observeState(key: string): Promise<ObservedCustody> {
   };
 }
 
+import { clearWalletEntities } from "./_wallet-harness.ts";
+
 export const driver: Driver<ObservedCustody> & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    for (const entity of entities.values()) {
-      await rm(entity.dir, { recursive: true, force: true });
-    }
-    entities.clear();
-  },
+  reset: () => clearWalletEntities(entities),
   dispatch: (key, event, by) => dispatchEvent(key, event, by),
   observe: (key) => observeState(key),
   async [Symbol.asyncDispose]() {

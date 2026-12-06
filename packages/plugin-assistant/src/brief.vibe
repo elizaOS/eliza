@@ -1,6 +1,6 @@
 // spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "BRIEF composes owner briefs, recalibrates sections and schedules check-ins for the owner"
 // spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, type Action, type ActionResult, type Handled, type Refused } from "@elizaos/core"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, type Action, type ActionResult } from "@elizaos/core"
 import { briefKind, briefPeriod, ownerBriefAction, recapsTheDay, type BriefActionPeriod, type BriefActionSection, type BriefAsked, type BriefKind, type BriefPeriod, type MaybeBriefActionPeriod, type MaybeBriefActionSection } from "../gen/assistant__checkin.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { setCheckinTimes } from "./checkin.vibe"
@@ -9,7 +9,7 @@ import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord, ty
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
 import { civilDate, dayStart, localMinutes, longDate, nextDate, wallText } from "./time.vibe"
-import { forTheOwner } from "./replies.vibe"
+import { forTheOwner, settledActionResult } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 
@@ -142,22 +142,7 @@ const maybePeriod = (value: MaybeBriefActionPeriod) => value.tag === "SomeBriefA
 const maybeSection = (value: MaybeBriefActionSection) => value.tag === "SomeBriefActionSection" ? sectionWire[value.given] : undefined
 const maybeText = (value: MaybeText) => value.tag === "SomeText" ? value.given : undefined
 
-const settledBrief = (result: ActionResult): Handled<readonly []> | Refused =>
-  result.success === false
-    ? {
-        refused: result.text ?? "The brief could not be prepared.",
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-      }
-    : {
-        ...(result.text === undefined ? {} : { text: result.text }),
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.values === undefined ? {} : { values: result.values }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
-        filed: [] as const,
-      }
+const settledBrief = (result: ActionResult) => settledActionResult(result, "The brief could not be prepared.")
 
 export const briefAction: Action = defineAction(ownerBriefAction, {
   description: "Owner brief (calendar/todos/goals/routines/reminders). Set compose_* only if named (compose_weekly only for a weekly brief, not a passing mention; omit action if unnamed). recalibrate hides section; reset_recalibration restores all; schedule_checkins sets check-in times (owner clock).",
