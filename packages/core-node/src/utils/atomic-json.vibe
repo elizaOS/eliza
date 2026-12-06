@@ -1,5 +1,5 @@
 // spec/core/atomicWriters.md, "The latest successful rename owns the whole final snapshot"; spec/core/temporaryNames.md, "Every allocated name carries a never-repeated process ordinal"; spec/core/serialisation.md, "Only the head callback executes and every settlement releases its successor"
-import { errorText } from "@elizaos/core"
+import { formatError } from "@elizaos/core"
 import * as EffectSemaphore from "effect/Semaphore"
 import { failingAs, foreign, Foreign, promised, thrown } from "@elizaos/core"
 import { logger } from "@elizaos/core"
@@ -161,7 +161,7 @@ effect function assertFilePath(filePath: string) {
 }
 
 function warnTemporaryLeft(file: string, error: unknown): void {
-  logger.warn({ file, error: errorText(error) }, "[AtomicJson] Failed to remove temporary file")
+  logger.warn({ file, error: formatError(error) }, "[AtomicJson] Failed to remove temporary file")
 }
 
 effect function serializeAsyncWrite<A, E, R>(filePath: string, write: A!E!R): A!E!R {

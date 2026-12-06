@@ -1,5 +1,5 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { Foreign, foreign } from "../edge.vibe"
 import { getSalt } from "../settings.vibe"
 import { BufferUtils } from "../utils/buffer.vibe"
@@ -51,7 +51,7 @@ export effect function pseudonymMapKey(options: EncryptedCachePseudonymMapStoreO
 effect function mapCipher() {
   return try Effect.try({
     try: () => installedSecretCipher(),
-    catch: (cause) => new PseudonymMapStoreError(errorText(cause)),
+    catch: (cause) => new PseudonymMapStoreError(formatError(cause)),
   })
 }
 
@@ -80,7 +80,7 @@ export effect function loadPseudonymMap(cache: ScrubMarkerCache, key: Uint8Array
     ),
     catch: (failure) => new PseudonymMapStoreError(
       `decryption failed (wrong SECRET_SALT or tampered artifact): ${
-        errorText(failure)
+        formatError(failure)
       }`,
     ),
   })
