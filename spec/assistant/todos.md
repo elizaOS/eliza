@@ -39,9 +39,12 @@ pure def alwaysKeysAreUnique(s: Todos): bool = s.mutations.every(m => s.mutation
 ### An item is added unless an open item already says the same, unless the owner confirms the duplicate
 
 Each new item takes the next id, counting up from one, so no two items
-share an id. An open item says the same when its text matches apart from
-case, punctuation and spacing: the shell then asks about the new item
-with that open item's text, so "buy milk." is a duplicate of "Buy milk".
+share an id. The shell ignores case, collapses spacing between words and
+treats punctuation as word separators. It keeps symbols such as `+` and
+keeps `#` immediately after a letter or number when the next character,
+if any, is neither. So "Learn C", "Learn C++" and "Learn C#" are distinct.
+When an open item matches, the shell asks about the new item using that
+open item's text, so "buy milk." is a duplicate of "Buy milk".
 The owner confirms the duplicate with a reply that the confirmation reader
 of [Confirmation replies](../core/confirmation.md) takes for a yes: a
 refusal anywhere in the reply wins over an opening yes, a question or a
@@ -63,9 +66,9 @@ pure def alwaysNextIdIsPositive(s: Todos): bool = s.nextId > 0
 
 ### A change by text applies only when exactly one item matches
 
-The owner's words may name an item by its text apart from case,
-punctuation and spacing, so "complete buy milk" names
-"Buy milk."; the change then carries that item's exact text, and words
+The owner's words name an item using the same text comparison as for
+duplicates, so "complete buy milk" names "Buy milk." The change then
+carries that item's exact text, and words
 that match several different texts change nothing and ask which one was
 meant. An item matches only when its text is the text of the change, so a
 change never lands on a near miss: "Read the new" never names "Read the
@@ -131,8 +134,8 @@ pure def lawADisplayedReferenceSelectsOnlyItsTodo(todo: Todo, content: str, todo
 When the words of a change name no item, the reply still helps the owner
 find the one they meant: it offers every item that shares most of its
 words with the request, each with its t-N reference, as "Pay water bill"
-offers "Pay electricity bill". Words are compared without case or
-punctuation, and an item is offered when the words the two share are at
+offers "Pay electricity bill". Words use the same text comparison as
+duplicates, and an item is offered when the words the two share are at
 least three fifths of the words they hold on average. The offer changes
 nothing; the owner answers with the reference or the exact text.
 

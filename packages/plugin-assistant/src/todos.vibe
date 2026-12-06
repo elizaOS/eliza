@@ -25,7 +25,9 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
   return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${marks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
 }
 
-export const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/gu, " ").trim()
+const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
+export const plain = (text: string) => text.normalize("NFKC").toLowerCase()
+  .replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
 const isOpen = (todo: Todo) => todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress"
 const wordsOf = (text: string) => new Set(plain(text).split(" ").filter((word) => word !== ""))
 
@@ -147,7 +149,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
 
 export const todosAction: Action = {
   name: todoActionName,
-  description: "Owner's to-do list. Changes match one item by text (case/punctuation-insensitive) or t-N ref; clear asks first.",
+  description: "Owner's to-do list. Match one item by text, keeping symbols such as C++ and C#, or by t-N ref. Clear asks first.",
   similes: ["TODOS", "CREATE_TODO", "ADD_TODO", "COMPLETE_TODO", "FINISH_TODO", "CANCEL_TODO", "RENAME_TODO", "UPDATE_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
   parameters: [
     { name: "op", required: true, description: "Op.", schema: { type: "string", enum: ["create", "start", "complete", "cancel", "reopen", "rename", "delete", "list", "clear"] } },
