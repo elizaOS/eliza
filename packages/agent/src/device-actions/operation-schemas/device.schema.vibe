@@ -308,7 +308,10 @@ const PhotosFilter = Schema.Struct({
     Schema.String.check(Schema.isPattern(/^custom:[A-Za-z0-9_-]{1,80}$/))
   ]))
 }).check(Schema.makeFilter(orderedMediaDates))
-const PhotosOpen = Schema.Struct({ type: Schema.Literal("photos_open"), id: MediaId })
+const PhotosOpen = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("photos_open"), id: MediaId }),
+  Schema.Struct({ type: Schema.Literal("photos_open"), newest: Schema.Literal(true), kind: Schema.optionalKey(MediaKind) }),
+])
 const AlbumName = Schema.String.check(Schema.makeFilter(noControl)).pipe(Schema.decodeTo(
   Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(albumNameUnits)),
   SchemaTransformation.transform({ decode: (value) => value.trim(), encode: (value) => value })
@@ -349,7 +352,7 @@ const photoOperations = {
   photo_library_review: photoOperation(LibraryReview, LibraryReviewResult, "PhotoLibraryReview", (result, operation) =>
     result.action === operation.action && result.count === operation.items.length),
   photos_filter: photoOperation(PhotosFilter, PhotosFilterResult, "PhotosFilter", () => true),
-  photos_open: photoOperation(PhotosOpen, PhotosOpenResult, "PhotosOpen", (result) => result.opened),
+  photos_open: photoOperation(PhotosOpen, PhotosOpenResult, "PhotosOpen", (result) => result.opened, (operation) => "newest" in operation),
   photos_album_create: photoOperation(PhotosAlbumCreate, photosReviewResult("photos_album_create", albumMostItems), "PhotosAlbumCreate", (result, operation) =>
     result.count + result.missing === targetsOf(operation), openItem),
   photos_share: photoOperation(PhotosShare, photosReviewResult("photos_share", shareMostItems), "PhotosShare", (result, operation) =>

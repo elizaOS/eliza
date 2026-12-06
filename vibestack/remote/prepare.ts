@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { depotPaths, type Depot } from "./depot.ts";
-import { withLock } from "./lock.ts";
+import { withLock, writeAtomically } from "./lock.ts";
 import { pnpmSubcommand } from "./project.ts";
 import { expandInclude } from "./tree.ts";
 import type { RunRequest } from "./wire.ts";
@@ -40,6 +40,12 @@ const RESTORE_ASK_AGAIN_MS = 1_000;
 
 const digest = (...parts: readonly string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const envNonNeg = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export interface SetupStep { readonly command: string; readonly inputs: string }
@@ -114,11 +120,7 @@ const parseProvision = (value: Record<string, unknown>): ProvisionRecord | null 
   typeof value.commands === "string" && isStrings(value.locks) && isStrings(value.tools) && typeof value.at === "string"
     ? { commands: value.commands, locks: value.locks, tools: value.tools, at: value.at } : null;
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify(value));
-  fs.renameSync(`${file}.${process.pid}`, file);
-};
+const writeJson = (file: string, value: unknown) => writeAtomically(file, JSON.stringify(value));
 
 const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv, timeout = 10 * 60_000) => new Promise<{ ok: boolean; stdout: string; stderr: string; missing: boolean }>((resolve) => {
   execFile(command, args, { env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
@@ -253,8 +255,11 @@ export interface PrepareWant {
   readonly phase: (phase: PreparePhase, detail: string) => void;
   readonly say: (text: string) => void;
   readonly stopped: () => boolean;
+  readonly whenStopped?: Promise<unknown>;
   /** Resolves once the box's disk is restored (or cannot be asked); a step that failed on a young box waits for it before trying again. */
   readonly restored?: () => Promise<void>;
+  /** Optional clock override returning box uptime in seconds; defaults to `/proc/uptime`. */
+  readonly uptime?: () => number | null;
 }
 
 /**
@@ -345,13 +350,16 @@ async function startIfDue(want: PrepareWant): Promise<PrepareFailure | null> {
 
 /** A provision or start command that fails on a box up for under 15 minutes is retried up to 3 times 20 s apart: that disk is slow, not broken. */
 async function patiently(want: PrepareWant, what: "provision" | "start", command: string): Promise<number> {
+  const youngS = envNonNeg("VS_YOUNG_S", YOUNG_S);
+  const retryMs = envNonNeg("VS_PREPARE_RETRY_MS", RETRY_MS);
   for (let retry = 0; ; retry++) {
     const code = await want.shell(command);
     if (code === 0 || retry === RETRIES || want.stopped()) return code;
-    const uptime = uptimeSeconds();
-    if (uptime === null || uptime >= YOUNG_S) return code;
-    want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying once its disk is restored and ${RETRY_MS / 1000}s have passed\n`);
-    await Promise.all([want.restored?.(), sleep(RETRY_MS)]);
+    const uptime = want.uptime ? want.uptime() : uptimeSeconds();
+    if (uptime === null || uptime >= youngS) return code;
+    want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying once its disk is restored and ${retryMs / 1000}s have passed\n`);
+    const wait = Promise.all([want.restored?.(), sleep(retryMs)]);
+    await (want.whenStopped ? Promise.race([wait, want.whenStopped]) : wait);
     if (want.stopped()) return code;
   }
 }

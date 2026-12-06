@@ -1,4 +1,4 @@
-// spec/os/update/operator.md, "A candidate is admitted only from a record of a signed release of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index"; spec/os/update/operator.md, "An incremental package starts from exactly the installed build and its signed target files"; spec/os/update/operator.md, "Stock recovery prints its plan only for the channel's locked factory archive and never flashes"
+// spec/os/update/operator.md, "A candidate is admitted only from a record of a signed release of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index"; spec/os/update/operator.md, "An incremental package starts from exactly the installed build and its signed target files"; spec/os/update/operator.md, "Stock recovery prints its plan only for the channel's locked factory archive and never flashes"; spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"
 import { recordAdmitted, rollbackNotLower, startsFromInstalled, stockPlanAdmitted, updateAdmitted, type OperatorRelease } from "../../gen/os__update__operator.effect.vibe"
 import { parseDigest } from "./apk.vibe"
 import { archiveEntries } from "./signing-archive.vibe"
@@ -62,21 +62,28 @@ export effect function projectRelease(record: ReleaseRecord) {
   return observed
 }
 
-export effect function loadUpdate(channelFile: string, installed: string, candidate: string) {
+export effect function loadCandidate(channelFile: string, candidate: string) {
   const channelDocument = try readSigningJson(channelFile)
   const { model: channel } = try releaseChannel(channelDocument.value)
-  const from = try loadReleaseRecord(installed, channel)
-  const to = try loadReleaseRecord(candidate, channel)
-  const fromRelease = try projectRelease(from.record)
+  const to = try loadReleaseRecord(candidate, channel, "release")
   const toRelease = try projectRelease(to.record)
+  if (!recordAdmitted(channel, toRelease)) throw new OtaRefused({ reason: "The candidate release record does not belong to the enrolled channel" })
+  return { channel, channelSha256: channelDocument.sha256, to, toRelease }
+}
+
+export effect function loadUpdate(channelFile: string, installed: string, candidate: string) {
+  const admitted = try loadCandidate(channelFile, candidate)
+  const { channel, toRelease } = admitted
+  const from = try loadReleaseRecord(installed, channel, "history")
+  const fromRelease = try projectRelease(from.record)
   if (!updateAdmitted(channel, fromRelease, toRelease)) {
-    const reason = !recordAdmitted(channel, fromRelease) || !recordAdmitted(channel, toRelease) ? "The release records do not belong to the enrolled channel" :
+    const reason = !recordAdmitted(channel, fromRelease) ? "The release records do not belong to the enrolled channel" :
       !rollbackNotLower(fromRelease, toRelease) ? "A rollback index decreased or disappeared" :
       !startsFromInstalled(fromRelease, toRelease) ? "The incremental OTA starts from different signed target files or a different build" :
       "The candidate is not a newer compatible release of the channel"
     throw new OtaRefused({ reason })
   }
-  return { channel, channelSha256: channelDocument.sha256, from, to, fromRelease, toRelease }
+  return { ...admitted, from, fromRelease }
 }
 
 export effect function verifyCandidateOta(file: string, candidate: ReleaseRecord) {

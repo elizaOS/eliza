@@ -787,6 +787,54 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     ))
   }))
 
+  it.live(`End a renewed key's lease when its predecessor signs out, and file nothing once it already ended (spec/cloud/nativeClients/deviceKeys.md, "Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor")`, () => scoped(effect {
+    const cloud = try testCloud()
+    try seeded(cloud)
+    const owner = try signedIn(cloud, "legacy-renewed-receipt@example.com")
+    const leaving = try device(cloud, owner.accessToken, "Signing out")
+    const descendant = try device(cloud, owner.accessToken, "Renewed key")
+    const leavingAgain = try device(cloud, owner.accessToken, "Signing out again")
+    const endedFirst = try device(cloud, owner.accessToken, "Already ended key")
+
+    const legacy = effect (credentialId: string, from: string | null) => {
+      try sql(cloud, "DELETE FROM sessions s USING device_grants d WHERE s.grant_key = d.key AND d.credential_id = $1", [credentialId])
+      try sql(cloud, `
+        UPDATE device_grants SET sign_in_at = issued_at,
+          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
+          state = CASE WHEN $2::text IS NULL THEN state ELSE jsonb_set(state, '{origin}',
+            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2))) END
+        WHERE credential_id = $1
+      `, [credentialId, from])
+    }
+    const legacyKeepingLease = effect (credentialId: string, from: string) => {
+      try sql(cloud, `
+        UPDATE device_grants SET sign_in_at = issued_at,
+          renewed_from = (SELECT key FROM device_grants WHERE credential_id = $2),
+          state = jsonb_set(state, '{origin}',
+            jsonb_build_object('tag', 'Renewed', 'fromKey', (SELECT key FROM device_grants WHERE credential_id = $2)))
+        WHERE credential_id = $1
+      `, [credentialId, from])
+    }
+    try legacy(leaving.credential.credentialId, null)
+    try legacyKeepingLease(descendant.credential.credentialId, leaving.credential.credentialId)
+    try legacy(leavingAgain.credential.credentialId, null)
+    try legacy(endedFirst.credential.credentialId, leavingAgain.credential.credentialId)
+
+    const rotate = (refresh: string) => cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(refresh) })
+    const descendantLease = (descendant.minted.body as { readonly lease: { readonly refresh: string } }).lease.refresh
+    const liveBefore = try rotate(descendantLease)
+    const signOut = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(leaving.credential.secret) })
+    const leaseAfter = try rotate(descendantLease)
+    const leaseRow = (try sql(cloud, "SELECT live, state->>'phase' AS phase FROM sessions WHERE kind = 'device_lease' AND grant_key = (SELECT key FROM device_grants WHERE credential_id = $1)", [descendant.credential.credentialId]))[0]
+    const endedKey = try cloud.call("/api/v1/user", { headers: bearer(descendant.credential.secret) })
+    const endedFirstSignOut = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(endedFirst.credential.secret) })
+    const signOutAgain = try cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: bearer(leavingAgain.credential.secret) })
+    try check(() => assert.deepStrictEqual(
+      [liveBefore.status, signOut.status, leaseAfter.status, ...refusal(leaseAfter.body), leaseRow?.live, leaseRow?.phase, endedKey.status, ...refusal(endedKey.body), endedFirstSignOut.status, signOutAgain.status],
+      [200, 204, 401, "authentication_required", "credential_revoked", false, "Revoked", 401, "authentication_required", "credential_revoked", 204, 204]
+    ))
+  }))
+
   it.live("Keep a tablet signed in: the key's sign-in offers a lease, a lost reply answers it again, rotation is two-phase, mail admits only the lease, a renewed key replaces the old one, and a spent lease ends only its device (spec/cloud/identity/sessions.md, \"Story: Keep a tablet signed in to mail and calendar\"; spec/cloud/nativeClients/deviceKeys.md, \"Story: Keep a tablet's key without signing in again\")", () => scoped(effect {
     const clock = try sync(() => manualClock())
     try sync(() => clock.set(1_000_000))
@@ -3908,12 +3956,15 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
       })
     })
-    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const window = "timeMin=2026-11-30T24:00:00.000000000Z&timeMax=2026-12-02T01:00:00%2B01:00"
     const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
     const feed = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Europe/Berlin`, { headers })
     const reversed = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-02T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const empty = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const noZone = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Mars/Olympus`, { headers })
+    const beforeInvalid = google.calls.length
+    const invalidDay = try cloud.call(`${calendarBase}/feed?timeMin=2026-11-31T00:00:00Z&timeMax=2026-12-02T00:00:00Z`, { headers })
+    const invalidDayProviderCalls = google.calls.length - beforeInvalid
     const busyFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=busy@example.com`, { headers })
     const busyEvent = try cloud.call(`${calendarBase}/events/private-busy?calendarId=busy@example.com`, { headers })
     const teamEvent = try cloud.call(`${calendarBase}/events/team-sync?calendarId=team@example.com`, { headers })
@@ -3937,6 +3988,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: [feedBody.events[1]?.seriesId, feedBody.events[1]?.metadata.originalStartTime],
         wrongOwner: [wrongOwner, wrongEventOwner].map((reply) => [reply.status, ...calendarRefusal(reply.body)]),
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
+        invalidDay: [invalidDay.status, calendarRefusal(invalidDay.body), invalidDayProviderCalls],
         rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
@@ -3953,6 +4005,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
+        invalidDay: [400, ["invalid_request", undefined, undefined], 0],
         rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
@@ -5664,6 +5717,7 @@ module node {
       let revokeListing: "grant" | "session" | undefined
       let providerRequestsValid = true
       const providerCalls: string[] = []
+      const calendarQueries: Array<{ timeMin: string | null; timeMax: string | null }> = []
       const suppliedPage = "opaque+/?=%#&".padEnd(4096, "x")
       let searchReply: { historyId: string | null; messages: string[]; nextPageToken?: string } | undefined
       const searchCalls: unknown[][] = []
@@ -5688,6 +5742,7 @@ module node {
           return Response.json({ access_token: "fixture-access", scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events.readonly" })
         providerRequestsValid &&= request.headers.get("authorization") === "Bearer fixture-access"
         if (url.origin === "https://www.googleapis.com" && url.pathname === "/calendar/v3/calendars/primary/events") {
+          calendarQueries.push({ timeMin: url.searchParams.get("timeMin"), timeMax: url.searchParams.get("timeMax") })
           return Response.json({ timeZone: "UTC", items: [{ id: "fixture-appointment", summary: "Library visit",
             start: { dateTime: "2026-12-01T12:00:00Z" }, end: { dateTime: "2026-12-01T13:00:00Z" } }] })
         }
@@ -6095,7 +6150,8 @@ module node {
         worker.fetch(new Request(api + "/api/v1/eliza/google/" + path, { headers }), env)
       const tabletHeaders = bearerHeaders(pair.access)
       const mailPath = "gmail/read?" + query
-      const calendarPath = "calendar/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z&grantId=" + grant
+      const calendarFeedPath = (timeMin: string, timeMax: string) => "calendar/feed?" + new URLSearchParams({ timeMin, timeMax, grantId: grant })
+      const calendarPath = calendarFeedPath("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
       const tabletMessage = await readTablet(mailPath, tabletHeaders)
       const mailBodyOf = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.String, bodyText: Schema.String }))
       const messageBody = mailBodyOf(await tabletMessage.json())
@@ -6107,6 +6163,10 @@ module node {
       const mounted = (path: string, headers: Record<string, string>) => grace.fetch(new Request(api + "/api/v1/eliza/google/" + path, { headers }), env)
       const mountedMail = await mounted(mailPath, tabletHeaders)
       const mountedCalendar = await mounted(calendarPath, tabletHeaders)
+      const calendarReadsStart = calendarQueries.length
+      const invalidDayRead = await mounted(calendarFeedPath("2026-11-31T00:00:00Z", "2026-12-02T00:00:00Z"), tabletHeaders)
+      const invalidFractionRead = await mounted(calendarFeedPath("2026-11-30T24:00:00.0000Z", "2026-12-02T00:00:00Z"), tabletHeaders)
+      const offsetRead = await mounted(calendarFeedPath("2026-11-30T24:00:00.000Z", "2026-12-02T01:00:00.123+01:00"), tabletHeaders)
       const mountedDeviceRefusal = await mounted(mailPath, { ...webHeaders, ...bearerHeaders(tablet.token) })
       const limitKey = "device-key|" + createHash("sha256").update(pair.access).digest("hex")
       await fixture.db.query(`UPDATE rate_windows SET state = jsonb_set(jsonb_set(state, '{count}', '119'), '{end}', to_jsonb($2::bigint)),
@@ -6156,6 +6216,7 @@ module node {
           replacement.credentialId === repeatedReplacement.credentialId, confirmedReplacement.status],
         mail: [tabletMessage.status, messageBody.accountId === owner.account.id, messageBody.bodyText],
         calendar: [tabletCalendar.status, calendarBody.accountId === owner.account.id, calendarBody.events],
+        calendarWindows: [invalidDayRead.status, invalidFractionRead.status, offsetRead.status, calendarQueries.slice(calendarReadsStart)],
         refused: [deviceAndCookie.status, forbiddenWrite.status, closedLease.status, ...afterSignOut.map((answer) => answer.status)],
       }
       revokeListing = "session"
@@ -6229,7 +6290,7 @@ it.live(`Use Grace Google consent on the web and tablet, send once, ask for acce
   }))
 }, 120_000)
 
-it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
+it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence"; spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all")', () => effect {
   const got = try tryPromise(() => readSelectedAttachment())
   try check(() => assert.deepStrictEqual(
     {
@@ -6280,6 +6341,7 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
         renewal: [200, 200, true, true, 204],
         mail: [200, true, "hello"],
         calendar: [200, true, [{ externalId: "fixture-appointment", title: "Library visit" }]],
+        calendarWindows: [400, 400, 200, [{ timeMin: "2026-11-30T24:00:00.000Z", timeMax: "2026-12-02T01:00:00.123+01:00" }]],
         refused: [403, 403, 204, 401, 401],
       },
       text: ["mail-whole", true, true, "Preview only",

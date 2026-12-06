@@ -87,7 +87,7 @@ it runs:
 
 | Key | Default | Means |
 |---|---|---|
-| `memoryGb`, `cpus` | 6, 4 | each run's limit |
+| `memoryGb`, `cpus` | 6, 4 | what each run reserves to start; it may grow into what other runs have not reserved |
 | `commands.<script>` | | `memoryGb`, `cpus`, `watch`, `local`, `timeoutMinutes`, `stallMinutes` for one script or subcommand; `"*"` matches any |
 | `include` | `**/.env`, `**/.env.*`, `**/.dev.vars`, `**/.dev.vars.*` | ignored files that travel both ways: secrets |
 | `outputs` | `gen/**`, `**/gen/**` | ignored files that only come back |
@@ -106,10 +106,36 @@ it runs:
 - Scripts named `dev`, `start`, `serve`, `preview`, `studio`, `storybook` or
   `watch` are watched: no timeout, live sync, a 2 GB reservation.
 - A run reserves at most 2 GB to be admitted unless its command names its own
-  `memoryGb`, which it then reserves in full. The box is sized for the
-  largest command, with 25% headroom.
+  `memoryGb`, which it then reserves in full. Once started, its limit is what the box
+  can spare beside the other runs' reservations (runs share 90% of the box), never less
+  than it reserved. The box is sized so the largest command fits in that 90%.
+- Inside a run, `vibestack check`'s programs and turbo's tasks start once the box's
+  free memory covers each one's peak, learned per program in
+  `$XDG_CACHE_HOME/vibestack/memory/peaks.json`; a program alone always starts.
 - Numbers are positive and bounded, globs relative without `..`, `env`
   entries a valid variable name or `NAME=value`.
+- **Target-aware auto-presets (`vibestack/remote/presets.ts`):**
+  Before applying committed `vibestack.json` `remote` settings (which always
+  override), Vibestack inspects the repository's manifests and `spec.owners` to
+  layer deterministic non-secret presets (union-merged in hybrid repos):
+  - **Rust (`Cargo.toml` / `lang: "rust"`):** `cargo fetch --locked`,
+    `lazyOutputs: ["target/**", "**/target/**"]`, `sccache` provisioning,
+    `env: ["RUSTC_WRAPPER=sccache", "CARGO_INCREMENTAL=0"]`, `memoryGb: 8`.
+  - **Python (`pyproject.toml` / `lang: "python"`):** `uv sync --frozen`,
+    `lazyOutputs: [".venv/**", "**/.venv/**", "**/__pycache__/**"]`, `uv`
+    provisioning, `memoryGb: 6`.
+  - **EVM / Foundry (`foundry.toml` / `lang: "solidity"`):**
+    `forge install --no-commit`, `lazyOutputs: ["out/**", "cache/**"]`,
+    `foundryup`/`halmos` provisioning, `memoryGb: 8`.
+  - **Solana (`Anchor.toml` / `lang: "solana"`):** `cargo fetch --locked`,
+    `lazyOutputs: ["target/**"]`, `memoryGb: 10`, `cpus: 4`.
+  - Run polyglot checks, QA, and emulator audits remotely with `vsr vibestack check`,
+    `vsr vibestack qa run --changed --json`, `vsr vibestack emulate audit --json`,
+    `vsr cargo …`, `vsr uv …`, or `vsr forge …`.
+- **Linux vs macOS boundary:** Remote boxes are Linux x86_64. `vibestack device`
+  and a project's `cli device` script always run locally, and macOS-only native builds
+  (Xcode, SwiftUI, `xcodebuild`, Capacitor iOS, iOS Simulator) stay local or run
+  on macOS CI runners (`native-macos` in `.github/workflows/fuzz.yml`).
 
 ## Develop on a box
 
@@ -168,14 +194,18 @@ it runs:
   or control jobs.
 - **On the box** `VIBESTACK_REMOTE_SIDE=1` turns the shims off, the Turbo
   remote cache is shared, and the box's Chrome is passed as `CHROME` for
-  Bombadil.
+  Bombadil: a repository whose turbo.json is strict lists `CHROME` in
+  `globalPassThroughEnv`, or a page explore turbo starts there uses Playwright's
+  Chromium, which can time out loading the page (`doctor` says so).
 - **Inspect** with `status`, `shell` (a login shell in the worktree on its
   box) and `VIBESTACK_REMOTE_DEBUG=1`, which traces each phase.
 
 ## Memory
 
 Each run gets a systemd user scope capped at its limit, so one runaway proof
-cannot take down the others. A run is admitted when what is already reserved
+cannot take down the others. When its command exits, the runner stops that
+scope, including detached services, before releasing the memory reservation.
+A run is admitted when what is already reserved
 leaves room; a run alone always starts, and after 10 minutes of waiting it
 starts with what is left, at least 1 GB. A command asking for more than the
 box has runs with the box's limit. `stats` suggests each command's p95 peak
@@ -198,8 +228,8 @@ plus 30%, never more than 90% of the largest box, from the runs recorded in
 | `no box available: box bootstrap failed: …` (exit 75) | retrying will not help: give the SSH box passwordless sudo, or git, curl and xz, and use x86_64 for Dafny |
 | `setup failed with exit N` (or `provision`, `start`) | fix that command in `remote.setup`, `provision` or `start` |
 | `setup ran out of memory at its N GB limit` (or `provision`, `start`) | they run under the project's largest command's `memoryGb`: raise `remote.memoryGb` or that command's |
-| `out of memory: … hit its … limit` | raise `remote.commands.<script>.memoryGb` (`stats` suggests one) |
-| `out of memory: the box … is too small` | the plan or the command's limit must change: report it |
+| `out of memory: … hit its … limit while other runs held the rest` | raise `remote.commands.<script>.memoryGb` (`stats` suggests one) so it waits for that much |
+| `out of memory: … used all … a run may have on this box` | run fewer tasks or test workers at once: `TURBO_CONCURRENCY`, `VITEST_MAX_WORKERS` in `remote.env` |
 | `timed out after N minutes` | raise `remote.commands.<script>.timeoutMinutes`, or the top-level `remote.timeoutMinutes` for every command |
 | `stopped: nothing written and under N s of CPU used in N minutes` | raise `remote.commands.<script>.stallMinutes`, or `remote.stallMinutes` for every command |
 | `the shared cache at … does not accept this machine's boxToken` | deploy the cache worker with `CACHE_BOX_TOKEN` set to that token |
@@ -231,7 +261,10 @@ and `remote` need (`VIBESTACK_REMOTE=off pnpm install`).
   worktree is gone, and lists as unrecorded the `vs …` sandboxes this machine
   has no record of. Those may be live sandboxes of the user's other machine,
   with a run in progress, so `gc --yes`, which deletes them, is the user's
-  call.
+  call. A `vs …` sandbox stopped longer than `deleteStoppedAfterHours` (the
+  boat provider's setting in `remote.json`, default 168: a week, as long as a result waits for `vsr attach`) is deleted by `gc`,
+  which also runs by itself every 6 hours after a command: a stopped sandbox
+  keeps its disk, and the worktree's next command makes a new one from the image.
 
 ## Where state lives
 

@@ -1,7 +1,7 @@
 // spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"
-import { showsApp, type AgentPlugin } from "@elizaos/agent-host"
+import { showsApp, turnNotes, type AgentPlugin } from "@elizaos/agent-host"
 import { inboxAccessProvider } from "./agent/access.vibe"
-import { inboxComposeAction } from "./agent/compose.vibe"
+import { inboxComposeAction, namedRecipientNote } from "./agent/compose.vibe"
 import { inboxContext, inboxReadAction } from "./agent/read.vibe"
 import { instances as managedReadSettings } from "../gen/inbox__managedRead.effect.vibe"
 
@@ -14,6 +14,7 @@ export { brokerTransport } from "./agent/broker.vibe"
 export const inboxPluginName = "@elizaos/plugin-inbox"
 
 for (const action of [inboxReadAction, inboxComposeAction]) showsApp(action, inboxContext.id)
+turnNotes.set(inboxComposeAction, (_runtime, message) => namedRecipientNote(typeof message.content.text === "string" ? message.content.text : ""))
 
 export const inboxPlugin: AgentPlugin = {
   name: inboxPluginName,

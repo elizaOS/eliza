@@ -158,7 +158,7 @@ const SHOWN_SCHEMAS = [
   branch("files_move", ["shown", "dest"], { shown: filesShown, dest: destination }),
 ]
 
-export const FILES_SHOWN_TARGET_GUIDANCE = "files_share, files_move and files_trash may also name files by shown instead of paths: the positions (1 is the first) of items in the files_filter results on screen, for example shown [1] after a filter found one file. The phone shows the owner the actual files to review."
+export const FILES_SHOWN_TARGET_GUIDANCE = "files_share, files_move and files_trash may also name files by shown instead of paths: the positions (1 is the first) of items in the files_filter results on screen, for example shown [1] after a filter found one file. Positions name the results Files shows as this message arrives, before any files_filter of this message runs, so never name by shown a file that only this message's filter finds. When the owner names a file to share, move, delete or trash without its folder, propose only files_filter with its name and say that Files is finding it and that once it shows, the owner can ask for the change, which you will offer to review; on that later message propose the change with shown [1]. The phone shows the owner the actual files to review."
 
 export function filesToolSurface(capabilities: readonly string[]): { readonly schemas: readonly ActionParameterSchema[]; readonly guidance: readonly string[] } {
   const browser = capabilities.includes(FILES_CAPABILITY)

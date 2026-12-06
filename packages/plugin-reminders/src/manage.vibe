@@ -6,7 +6,7 @@ import { daysInMonth } from "../gen/reminders__recurrence.effect.vibe"
 import { ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderList, type ReminderSubtask, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList,
-  parseCivilDate, priorityOf, recurrenceOf, updateList, clamp,
+  parseCivilDate, priorityOf, recurrenceOf, updateList, clamp, type ItemPatch,
 } from "./document.vibe"
 import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
@@ -209,6 +209,12 @@ function dueOf(asked: Dated, now: number, timeZone: string) {
   return dueMinute === "invalid" ? invalidDueTime : dueDate === "invalid" ? invalidDueDate : { dueDate, dueMinute }
 }
 
+// spec/reminders/editor.md, "Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded"
+export function hasRequiredDueDate(edit: Pick<ItemPatch, "dueDate" | "dueMinute" | "recurrence">, existingDueDate: ReminderItem["dueDate"] = null): boolean {
+  const dueDate = edit.dueDate === undefined ? existingDueDate : edit.dueDate
+  return dueDate !== null || (edit.dueMinute == null && (edit.recurrence ?? "none") === "none")
+}
+
 export effect function serially<A>(book: Book, work: A!RemindersUnavailable): (A | Refused)!! {
   return book.serially(effect {
     try reconcile(book)
@@ -245,12 +251,14 @@ export effect function createReminder<R>(book: Book, asked: CreateAsked, receipt
   const now = try book.store.now()
   const due = dueOf(asked, now, book.timeZone)
   if (typeof due === "string") return refused(due)
+  const recurrence = repeatOf(asked.recurrence)
+  if (!hasRequiredDueDate({ ...due, recurrence })) return refused(invalidDueDate)
   const listName = givenText(asked.listName)
   const list = listNamed(try book.store.read(), listName)
   if (listName !== undefined && list === undefined) return refused(listMissing)
   const created = try book.store.change((document, at) => createItem(document, at, {
     id: newId("rem"), listId: list?.id, title, notes: givenRaw(asked.notes) ?? "", dueDate: due.dueDate ?? null,
-    dueMinute: due.dueMinute ?? null, alertMinutes: 0, recurrence: repeatOf(asked.recurrence),
+    dueMinute: due.dueMinute ?? null, alertMinutes: 0, recurrence,
     priority: priorityGiven(asked.priority), flagged: givenFlag(asked.flagged), subtasks: [],
   }))
   const followed = try followTask(book, undefined, created)
@@ -336,9 +344,11 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       if (listName !== undefined && list === undefined) return refused(listMissing)
       const due = dueOf(asked, now, zone)
       if (typeof due === "string") return refused(due)
+      const recurrence = repeatOf(asked.recurrence)
+      if (!hasRequiredDueDate({ ...due, recurrence }, item.dueDate)) return refused(invalidDueDate)
       const updated = try patchItem(book, item.id, {
         title: givenText(asked.newTitle), notes: givenRaw(asked.notes), dueDate: due.dueDate, dueMinute: due.dueMinute,
-        recurrence: repeatOf(asked.recurrence), priority: priorityGiven(asked.priority), flagged: givenFlag(asked.flagged), listId: list?.id,
+        recurrence, priority: priorityGiven(asked.priority), flagged: givenFlag(asked.flagged), listId: list?.id,
       })
       if (updated === undefined) return refused("Reminder not found.")
       const followed = try followTask(book, item, updated)

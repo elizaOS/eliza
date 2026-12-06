@@ -33,7 +33,11 @@ if [ "$remote" = 1 ]; then
     dir=${dir%/*}
   done
   if [ -n "$common" ] && [ -f "$common/vibestack-remote.json" ]; then
-    node="__NODE__"; [ -x "$node" ] || node=$(command -v node)
+    node="__NODE__"; [ -x "$node" ] || node=$(command -v node || true)
+    if [ -z "$node" ]; then
+      echo "node: not found on PATH (vibestack remote shim)" >&2
+      exit 127
+    fi
     export VIBESTACK_REMOTE_COMMON="$common"
     export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$HOME/.cache/vibestack/node-compile-cache}"
     exec "$node" "__CLI__" exec "$tool" "$@"
@@ -46,6 +50,7 @@ if [ "$tool" = vsr ]; then
   esac
   exec "$@"
 fi
+set -f
 IFS=:
 seen=:
 for dir in $PATH; do
@@ -54,8 +59,10 @@ for dir in $PATH; do
   [ -n "$dir" ] && [ -x "$dir/$tool" ] || continue
   [ "$dir/$tool" -ef "$here/$tool" ] && continue
   unset IFS
+  set +f
   # shellcheck disable=SC2093 # the first real binary on PATH replaces this shim
   exec "$dir/$tool" "$@"
 done
+set +f
 echo "$tool: not found on PATH (vibestack remote shim)" >&2
 exit 127

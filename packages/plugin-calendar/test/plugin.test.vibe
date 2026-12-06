@@ -301,18 +301,34 @@ it.effect(`Find my events by their words, and what is on while I am away (spec/c
     row("dinner", "Dinner with Ana", "2030-03-07T01:00:00.000Z", "2030-03-07T02:00:00.000Z"),
     row("hotel", "Hotel", "2030-03-06T18:00:00.000Z", "2030-03-08T16:00:00.000Z", { location: "Denver, CO" }),
     row("home", "Back at the office", "2030-03-09T17:00:00.000Z", "2030-03-09T18:00:00.000Z"),
+    row("cafe", "Café René", "2030-03-09T19:00:00.000Z", "2030-03-09T20:00:00.000Z", {
+      location: "Zürich",
+      attendees: [{ email: "jose@example.com", displayName: "José Müller", responseStatus: "accepted", self: false, organizer: false, optional: false }],
+    }),
+    row("cafe-equipment", "Cafe equipment", "2030-03-09T17:30:00.000Z", "2030-03-09T18:30:00.000Z"),
+    row("resume-accent", "Résumé review", "2030-03-09T20:05:00.000Z", "2030-03-09T20:30:00.000Z"),
+    row("resume-ascii", "Resume review", "2030-03-09T20:30:00.000Z", "2030-03-09T21:00:00.000Z"),
+    row("cyrillic", "Мой отчёт", "2030-03-09T21:00:00.000Z", "2030-03-09T21:30:00.000Z"),
+    row("kana", "ガス点検", "2030-03-09T21:30:00.000Z", "2030-03-09T22:00:00.000Z"),
   ]) google.events.set(event.id, event)
   const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "" }
   const titles = effect (subaction: string, query: string) => (at((try runCalendarAction(host, ask, { subaction, query, ...march })).data, "events") as CalendarEvent[]).map((event) => event.title)
   assert.deepStrictEqual([try titles("search_events", "dentist appointments"), try titles("search_events", "dentist"), try titles("search_events", "my meeting with Sam"),
-    try titles("search_events", "the Ferry Building"), try titles("search_events", "sam@example.com"), try titles("search_events", "plumber")], [
+    try titles("search_events", "the Ferry Building"), try titles("search_events", "sam@example.com"), try titles("search_events", "plumber"),
+    try titles("search_events", "Cafe Rene"), try titles("search_events", "Muller"),
+    try titles("search_events", "Résumé review"), try titles("search_events", "Resume review"),
+    try titles("search_events", "Мои отчет"), try titles("search_events", "カス点検")], [
     ["Dentist appointment"], ["Dentist appointment"], ["Planning meeting"], ["Lunch"], ["Planning meeting"], [],
+    ["Café René"], ["Café René"], ["Résumé review"], ["Resume review"], [], [],
   ])
   assert.deepStrictEqual(try titles("trip_window", "Denver"), ["Flight to Denver", "Hotel", "Dinner with Ana"])
+  assert.deepStrictEqual(try titles("trip_window", "Zurich"), ["Café René"])
   const nowhere = try runCalendarAction(host, ask, { subaction: "trip_window", query: "Lisbon", ...march })
   assert.deepStrictEqual([nowhere.success, nowhere.text, at(nowhere.data, "location")], [true, "I couldn't find a trip to Lisbon in your calendar in that range.", "Lisbon"])
   const moved = try runCalendarAction(host, { ...ask, id: "message-2" }, { subaction: "update_event", query: "dentist appointments", ...march, title: "Dentist" })
   assert.deepStrictEqual([moved.success, at(moved.data, "change", "target", "eventId")], [true, "dentist"])
+  const cafe = try runCalendarAction(host, { ...ask, id: "message-3" }, { subaction: "update_event", query: "Cafe Rene", ...march, title: "Lunch with René" })
+  assert.deepStrictEqual([cafe.success, at(cafe.data, "change", "target", "eventId")], [true, "cafe"])
 })
 
 it.effect(`Ask when I am free and get openings from my real calendar (spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"; spec/calendar/actions.md, "A free-time question reads exactly the asked window and answers only from a complete read"; spec/calendar/actions.md, "A morning-only question reads only that morning, from midnight to noon"; spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"; spec/calendar/actions.md, "Openings are at most two quarter-hour starts of the asked length inside the window"; spec/calendar/actions.md, "A free-time question refuses only as before the window notes, and a note never changes the window read")`, effect () => {
@@ -651,6 +667,16 @@ it.effect(`Create a repeating event through the reviewed create (spec/calendar/a
   const named = try runCalendarAction(host, { ...ask, id: "message-5a" },
     { subaction: "update_event", query: "piano lesson", title: "Piano", recurrenceScope: "series", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })
   assert.deepStrictEqual([named.success, at(named.data, "event", "title")], [true, "Piano"])
+  const redaily = try runCalendarAction(host, { ...ask, id: "message-5b", text: "Make the whole series daily" },
+    { subaction: "update_event", eventId: lesson, repeat: "daily", recurrenceScope: "series" })
+  const stillWeekly = try runCalendarAction(host, ask, { subaction: "search_events", query: "piano", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })
+  assert.deepStrictEqual([redaily.success, (at(stillWeekly.data, "events") as CalendarEvent[]).map((event) => event.startAt)],
+    [false, ["2030-03-04T17:00:00.000Z", "2030-03-18T17:00:00.000Z", "2030-03-25T17:00:00.000Z"]])
+  const emptySkips = try runCalendarAction(host, { ...ask, id: "message-5c", text: "Rename the series to Piano" },
+    { subaction: "update_event", eventId: lesson, title: "Piano", recurrenceScope: "series", skipStarts: [] })
+  const reskipped = try runCalendarAction(host, { ...ask, id: "message-5d", text: "Skip the March 11 lesson" },
+    { subaction: "update_event", eventId: lesson, title: "Piano", recurrenceScope: "series", skipStarts: ["2030-03-11T17:00:00Z"] })
+  assert.deepStrictEqual([emptySkips.success, at(emptySkips.data, "event", "title"), reskipped.success], [true, "Piano", false])
   const lessons = effect () => (at((try runCalendarAction(host, ask, { subaction: "search_events", query: "piano", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })).data, "events") as CalendarEvent[]).map((event) => event.startAt)
   const deleting = (id: string, text: string, recurrenceScope?: string, selected?: string, ownerAnswer?: string) =>
     runCalendarAction(host, { ...ask, id, text, ...(selected === undefined ? {} : { selected }) },
@@ -744,7 +770,7 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const errand = (id: string, text: string, startAt: string) => said(id, text, { subaction: "create_event", title: "Errand", startAt, statedClock: "start" })
   const addressed = [try errand("slot-4zl", "Lunch tomorrow at 1230 Broadway", "2030-03-21T12:30"), try errand("slot-4zm", "Meet Sam tomorrow at 1430 Main St", "2030-03-21T14:30"),
     try errand("slot-4zn", "Coffee tomorrow at 0930 Elm Ave", "2030-03-21T09:30"), try errand("slot-4zo", "Dinner tomorrow at 1600 Pennsylvania Ave at 7pm", "2030-03-21T16:00"),
-    try errand("slot-4zp", "Pick up the kids tomorrow from 1745 Oak Street at 3", "2030-03-21T17:45"), try errand("slot-4zq", "Meet tomorrow at 1430 on 3rd Ave", "2030-03-21T14:30")]
+    try errand("slot-4zp", "Pick up the kids tomorrow from 1745 Oak Street at 3", "2030-03-21T17:45"), try errand("slot-4zq", "Meet tomorrow at 1430 on 3rd Ave at 3", "2030-03-21T14:30")]
   assert.deepStrictEqual(addressed.map(clockRefused), [false, false, false, true, true, true])
   const clauseEnd = try said("slot-4zr", "Lunch tomorrow at 1230.", { subaction: "create_event", title: "Lunch out", startAt: "2030-03-21T12:30", statedClock: "start" })
   const dayAfter = try said("slot-4zs", "Team sync at 0930 on Tuesday", { subaction: "create_event", title: "Team sync", startAt: "2030-03-19T09:30", statedClock: "start" })
@@ -981,6 +1007,12 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Audit competing", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
     [true, "Audit clock", "2030-03-05T23:00:00.000Z", "2030-03-05T23:15:00.000Z"],
   ])
+  const rangeTodayNextYear = try rangeSaid("slot-20al", "Rename the 9 June next year audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit next year" })
+  const rangeTodayNextYearMonthFirst = try rangeSaid("slot-20am", "Rename the June 9 next year digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest next year" })
+  assert.deepStrictEqual([rangeTodayNextYear, rangeTodayNextYearMonthFirst].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit next year", "2031-06-09T22:00:00.000Z", "2031-06-09T22:15:00.000Z"],
+    [true, "Digest next year", "2031-06-09T23:00:00.000Z", "2031-06-09T23:15:00.000Z"],
+  ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
@@ -1098,7 +1130,7 @@ it.effect(`A create or change keeps a clock time the owner's words spell in any 
   assert.deepStrictEqual(span(answered), ["2030-04-09T23:00:00.000Z", "2030-04-10T00:00:00.000Z"])
 })
 
-it.effect(`Put an event on my phone's own calendar through the phone's review (spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone")`, effect () => {
+it.effect(`Put an event on my phone's own calendar through the phone's review (spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone"; spec/calendar/actions.md, "The next event and free time are read on the phone where the phone offers those reads")`, effect () => {
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
   const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
   const text = "put lunch with Ana on my phone calendar Friday at noon"
@@ -1113,6 +1145,12 @@ it.effect(`Put an event on my phone's own calendar through the phone's review (s
   assert.deepStrictEqual([noPhone.success, at(noPhone.data, "event", "startAt"), unasked.success, try lunches()], [true, "2030-03-08T20:00:00.000Z", true, 2])
   const formed = try runCalendarAction(host, { ...ask, id: "phone-4", text: "Add lunch with Ana Sunday at noon", calendarDraft: true }, { ...lunch, startAt: "2030-03-10T12:00" })
   assert.deepStrictEqual([formed.success, at(formed.data, "code"), formed.effectReceipts?.length ?? 0, try lunches()], [false, "CALENDAR_PHONE_FORM", 0, 2])
+  // spec/calendar/actions.md, "The next event and free time are read on the phone where the phone offers those reads"
+  const window = { timeMin: "2030-03-02T17:00:00-08:00", timeMax: "2030-03-02T18:00:00-08:00" }
+  const next = try runCalendarAction(host, { ...ask, id: "phone-5", text: "What's my next event?", phoneNext: true }, { subaction: "next_event" })
+  const free = try runCalendarAction(host, { ...ask, id: "phone-6", text: "Am I free at 5pm tomorrow?", phoneAvailability: true }, { subaction: "check_availability", ...window, statedClock: "start" })
+  const here = try runCalendarAction(host, { ...ask, id: "phone-7", text: "What's my next event?" }, { subaction: "next_event" })
+  assert.deepStrictEqual([next.success, at(next.data, "code"), free.success, at(free.data, "code"), at(here.data, "code")], [false, "CALENDAR_PHONE_NEXT", false, "CALENDAR_PHONE_AVAILABILITY", undefined])
 })
 
 it.effect(`Attendees hear of a change only when the owner asked and the calendar can tell them (spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {
@@ -1142,6 +1180,14 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   assert.deepStrictEqual([emails(invited), emails(dropped), guessed.text, absent.text, unnamed.text], [["sam@example.com", "ana@example.com"], ["ana@example.com"],
     "I won't invite bob@example.com: that exact address isn't in your request. Nothing was changed.", "Alex isn't a guest of that event. Nothing was changed.",
     "You didn't name ana@example.com as a guest to remove. Nothing was changed."])
+  const truncated = try guestChange("message-10", "Invite kim@example.co.uk to Sync", { addGuests: ["kim@example.co"] })
+  assert.deepStrictEqual([truncated.text, emails(truncated)], ["I won't invite kim@example.co: that exact address isn't in your request. Nothing was changed.", undefined])
+  for (const [id, address] of [["message-11", "kim@example.co.рф"], ["message-12", "ékim@example.co"]] as const) {
+    const refused = try guestChange(id, `Invite ${address} to Sync`, { addGuests: ["kim@example.co"] })
+    assert.deepStrictEqual([refused.success, emails(refused)], [false, undefined])
+  }
+  const punctuated = try guestChange("message-13", "Invite kim@example.co.", { addGuests: ["kim@example.co"] })
+  assert.deepStrictEqual([punctuated.success, emails(punctuated)], [true, ["ana@example.com", "kim@example.co"]])
   const lunch = try runCalendarAction(host, { ...ask, id: "message-9", text: "Add lunch with ana@example.com and save it now" },
     { subaction: "create_event", title: "Lunch", startAt: "2030-03-05T19:00:00Z", endAt: "2030-03-05T20:00:00Z", attendees: ["ana@example.com"], timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
   assert.deepStrictEqual(emails(lunch), ["ana@example.com"])

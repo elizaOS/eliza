@@ -6,9 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ImageFacts } from "./image.ts";
-import { withLock } from "./lock.ts";
+import { withLock, writeAtomically } from "./lock.ts";
 import type { PackRemote } from "./packs.ts";
 import { parseRemoteProject, type RemoteProject } from "./project.ts";
+import { resolveProjectLayers } from "./presets.ts";
+import { safePath } from "./tree.ts";
 
 export interface Worktree {
   /** Absolute root; also the box path when the box allows it. */
@@ -38,6 +40,8 @@ export type ProviderConfig =
   | {
     kind: "boat";
     idleMinutes?: number;
+    /** Hours a vibestack sandbox may stay stopped before gc deletes it; the next command makes a new one from the image. */
+    deleteStoppedAfterHours?: number;
     maxType?: BoatType;
     templates?: Record<string, string | ImageFacts>;
     templateFacts?: Record<string, ImageFacts>;
@@ -151,6 +155,13 @@ export function readProject(root: string): RemoteProject | null {
   return null;
 }
 
+export function readProjectLayers(
+  worktree: Pick<Worktree, "path" | "commonDir">,
+  defaultProvision?: (root: string) => readonly string[],
+): RemoteProject[] {
+  return resolveProjectLayers(worktree.path, readMarker(worktree)?.project, readProject(worktree.path), defaultProvision);
+}
+
 const TURBO_CACHE = ".config/vibestack/turbo-cache.json";
 const DEFAULT_MACHINE: MachineConfig = {
   defaultProvider: "",
@@ -190,14 +201,19 @@ export function sharedCacheOf(raw: unknown, source: string): Pick<MachineConfig,
  * its `apiUrl` and `boxToken` alone, so the write token never reaches a box; one that does not parse is not sent.
  */
 export function boxHomeFiles(machine: Pick<MachineConfig, "homeFiles">, homeDir = home()): [string, Buffer][] {
+  const resolvedHome = path.resolve(homeDir);
   return machine.homeFiles.flatMap((file): [string, Buffer][] => {
+    const normalized = file.replaceAll("\\", "/");
+    if (!safePath(normalized)) return [];
+    const full = path.resolve(resolvedHome, normalized);
+    if (full !== resolvedHome && !full.startsWith(resolvedHome + path.sep)) return [];
     let bytes: Buffer;
-    try { bytes = fs.readFileSync(path.join(homeDir, file)); } catch { return []; }
-    if (path.normalize(file) !== TURBO_CACHE) return [[file, bytes]];
+    try { bytes = fs.readFileSync(full); } catch { return []; }
+    if (path.posix.normalize(normalized) !== TURBO_CACHE) return [[normalized, bytes]];
     let cache: unknown;
     try { cache = JSON.parse(bytes.toString("utf8")); } catch { return []; }
     const { apiUrl, boxToken } = typeof cache === "object" && cache !== null ? cache as Record<string, unknown> : {};
-    return [[file, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
+    return [[normalized, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
   });
 }
 
@@ -212,10 +228,7 @@ export function packRemote(machine: Pick<MachineConfig, "sharedCache">, homeDir 
 
 export function saveMachine(config: MachineConfig) {
   ensureDir(configDir());
-  const file = machineConfigFile();
-  const scratch = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  fs.writeFileSync(scratch, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(scratch, file);
+  writeAtomically(machineConfigFile(), JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
 }
 
 /** Per-worktree local state that is a cache only: safe to lose. */
@@ -228,10 +241,7 @@ export function readState<T>(kind: string, key: string): T | null {
 }
 
 export function writeState(kind: string, key: string, value: unknown) {
-  const file = stateFile(kind, key);
-  const scratch = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
-  fs.writeFileSync(scratch, JSON.stringify(value) + "\n", { mode: 0o600 });
-  fs.renameSync(scratch, file);
+  writeAtomically(stateFile(kind, key), JSON.stringify(value) + "\n", { mode: 0o600 });
 }
 
 /** A per-machine lock for slow provider steps (creating or resuming a sandbox). */
@@ -250,7 +260,8 @@ function realBinary(tool: string): string | null {
     const candidate = path.join(dir, tool);
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
-      if (realShimDir && fs.realpathSync(candidate).startsWith(realShimDir)) continue;
+      const real = fs.realpathSync(candidate);
+      if (realShimDir && (real === realShimDir || real.startsWith(realShimDir + path.sep))) continue;
       return candidate;
     } catch { /* not here */ }
   }

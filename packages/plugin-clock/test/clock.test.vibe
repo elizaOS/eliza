@@ -252,8 +252,11 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const paris = findCity("Paris")?.id ?? 0
   assert.deepStrictEqual([tokyo, paris, findCity("kabul")?.id, new Set(cities.map((entry) => entry.id)).size], [118, 45, 130, cities.length])
   assert.deepStrictEqual(["São Paulo", "Zürich", "Bogotá", "Montréal", "San José", "São Paulo, Brazil"].map((name) => findCity(name)?.id), [37, 51, 30, 17, 25, 37])
+  assert.deepStrictEqual(["gmt", "GMT", "universal", "bst", "uk", "london"].map((name) => findCity(name)?.id), [128, 128, 128, 40, 40, 40])
   assert.deepStrictEqual(searchCities("São Paulo").map((city) => city.id), [37])
   assert.include(searchCities("Zürich").map((city) => city.id), 51)
+  assert.deepStrictEqual(searchCities(".").map((city) => city.id), [20])
+  assert.deepStrictEqual(searchCities("'").map((city) => city.id), [20])
   assert.strictEqual(cityForZone("America/Sao_Paulo", "São Paulo")?.id, 37)
   const added = await agent.act(clockWorldActionName, { action: "add_city", city: "Tokyo" })
   assert.isTrue(added.success, added.text)
@@ -269,6 +272,8 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const zurich = await agent.act(clockWorldActionName, { action: "add_city", city: "Zürich" })
   assert.isTrue(zurich.success, zurich.text)
   assert.isTrue((await agent.act(clockWorldActionName, { action: "remove_city", city: "Zürich" })).success)
+  assert.isTrue((await agent.act(clockWorldActionName, { action: "add_city", city: "St. John's" })).success)
+  assert.isTrue((await agent.act(clockWorldActionName, { action: "remove_city", city: "St Johns" })).success)
   const removed = await agent.act(clockWorldActionName, { action: "remove_city", city: "tokyo" })
   assert.isTrue(removed.success, removed.text)
   assert.deepStrictEqual(filed(removed), [["world.remove_city", "clock.world", String(tokyo)]])
@@ -395,7 +400,16 @@ journey(`An alarm whose host slept through its time is missed, never rung late, 
   const later = await startAgent(dir, undefined, eleven + 20 * minute)
   assert.deepInclude((await run(later.phone.snapshot())).alarms.items[1], { phase: "Idle", missed: true })
   assert.deepStrictEqual([later.posted, later.withdrawn], [[], ["clock:alarm:2"]])
+  await run(later.phone.alarm({ type: "create", hour: 12, minute: 0, daysMask: 127, snoozeMinutes: 10, vibrate: true, label: "Daily", sound: "Radar" }))
   await later.stop()
+
+  const nextNoon = Date.UTC(2026, 11, 2, 12, 0)
+  const revived = await startAgent(dir, undefined, nextNoon - 400)
+  revived.at(nextNoon)
+  for (let tries = 0; tries < 60 && revived.posted.length === 0; tries += 1) await runPromise(sleep("50 millis"))
+  assert.deepStrictEqual(revived.posted, ["clock:alarm:3"])
+  assert.deepInclude((await run(revived.phone.snapshot())).alarms.items[2], { phase: "Ringing", missed: false })
+  await revived.stop()
 })
 
 journey(`An alarm rings at its time on the zone the host gives, across a change of the clocks too, with nobody reading Clock (${stories.manage}; ${stories.ring})`, async (dir) => {

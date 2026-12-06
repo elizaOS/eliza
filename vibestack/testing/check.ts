@@ -5,11 +5,11 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type * as TS from "typescript";
 import { withTestsTools } from "../cache.ts";
-import { loadConfig } from "../config.ts";
+import { loadConfig, type ResolvedOwnerConfig } from "../config.ts";
 import { InstallationChanged } from "../installed.ts";
 import { heading, isKind, isStd, type Spec } from "../parse.ts";
 import { escapeRegex, exec, relativeTo } from "../run.ts";
-import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readFileWithDigest, testInputs, testReceipt, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
+import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readCargoPackageName, readFileWithDigest, scanPythonTestDefs, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
 /** The configuration every package shares (vibestack/testing/vitest.ts): `spec init` writes it, and `check` where test/ has nothing to run it. */
@@ -18,6 +18,7 @@ export const VITEST_CONFIG = `import { project } from "vibestack/testing/vitest"
 export interface TestsOptions {
   maxWorkers?: number;
   onCitations?: (citations: readonly Citation[]) => void;
+  skipRun?: boolean;
 }
 
 function resolveTsconfigExtends(fromFile: string, specifier: string): string | undefined {
@@ -156,8 +157,8 @@ export async function tests(
   fresh = false,
   autoVitest = true,
   options?: TestsOptions,
-): Promise<Reported<"tests">[]> {
-  const said: Reported<"tests">[] = [];
+): Promise<Reported<"tests" | "skipped">[]> {
+  const said: Reported<"tests" | "skipped">[] = [];
   const root = path.join(checking, dir);
   try {
     const scripts = packageScripts(root);
@@ -189,15 +190,15 @@ export async function tests(
       script = "vitest run";
     }
     if (!script) return said;
+    if (options?.skipRun) {
+      said.push([true, "skipped", "tests skipped (--skip-tests): running test suite separately"]);
+      return said;
+    }
     const manager = packageManager(root);
     const fingerprint = testInputs(root, mode);
-    if (!fresh && fingerprint !== undefined) {
-      try {
-        if (JSON.parse(fs.readFileSync(testReceipt(root, mode), "utf8")).fingerprint === fingerprint) {
-          said.push([true, "tests", "pass: the test runner recorded success for these inputs"]);
-          return said;
-        }
-      } catch { /* no matching successful test run */ }
+    if (!fresh && fingerprint !== undefined && hasCompleteTestReceipt(root, mode, fingerprint)) {
+      said.push([true, "tests", "pass: the test runner recorded success for these inputs"]);
+      return said;
     }
     const runTests = async (): Promise<Reported<"tests">> => {
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;
@@ -212,9 +213,10 @@ export async function tests(
       const ok = t.status === 0 && !t.stopped;
       // From the runner's list of failures, Vitest's or Node's, at most 200 lines of it; else the end of what it said.
       const stdout = relativeTo(checking, stripVTControlCharacters(t.stdout)), stderr = relativeTo(checking, stripVTControlCharacters(t.stderr));
-      const lines = `${stdout}${stderr}`.split("\n");
+      const joinOut = (a: string, b: string) => a && b && !a.endsWith("\n") ? `${a}\n${b}` : `${a}${b}`;
+      const lines = joinOut(stdout, stderr).split("\n");
       const first = lines.findIndex((l) => /✖ failing tests:|⎯.*Failed (?:Suites|Tests) \d+/.test(l));
-      const shown = first < 0 ? stdout.split("\n").slice(-80).join("\n") + stderr
+      const shown = first < 0 ? joinOut(stdout.split("\n").slice(-80).join("\n"), stderr)
         : [...lines.slice(first, first + 200), ...lines.length > first + 200 ? [`… ${lines.length - first - 200} more lines`] : []].join("\n");
       return [ok, "tests", ok ? "pass" : "fail", indent((shown + (t.stopped ? `\n${t.stopped}` : "")).trim()), `${manager.name} run test`];
     };
@@ -314,7 +316,7 @@ function readTests(text: string, file?: string, specDir = "spec"): { generated: 
     if (tokens[i].text === "import" && tokens[i + 1]?.text !== "(") {
       if (tokens[i + 1]?.text === "type") continue;
       let fromAt = -1;
-      for (let j = i + 1; j <= s.to; j++) if (tokens[j].text === "from") { fromAt = j; break; }
+      for (let j = i + 1; j <= s.to; j++) if (tokens[j].depth === 0 && tokens[j].text === "from" && /^["']/.test(tokens[j + 1]?.text ?? "")) { fromAt = j; break; }
       const module = tokens[fromAt < 0 ? i + 1 : fromAt + 1]?.text;
       if (!module) continue;
       if (/^["'](?:vitest|@effect\/vitest|node:test)["']$/.test(module)) {
@@ -349,7 +351,12 @@ function readTests(text: string, file?: string, specDir = "spec"): { generated: 
     while (tokens[j]?.text === "." && word(j + 1)) j += 2;
     if (tokens[j]?.text !== "(") return;
     let to = close(j);
-    while (tokens[to + 1]?.text === "(") to = close(to + 1);
+    if (to < 0) return;
+    while (tokens[to + 1]?.text === "(") {
+      const next = close(to + 1);
+      if (next < 0) break;
+      to = next;
+    }
     blocks.push({ from: i, to });
   });
   const firstBlockAtOrAfter = (from: number) => {
@@ -640,4 +647,469 @@ function driverImports(root: string, entries: readonly (readonly [string, string
     visit(source);
     return found;
   });
+}
+
+export interface PolyglotTestCheckResult {
+  readonly problems: Reported<"tests">[];
+  readonly notes: Reported<"tests">[];
+  readonly citations: Citation[];
+}
+
+interface PolyglotTestFn {
+  readonly name: string;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+const POLYGLOT_EXT_RE = /\.(?:rs|py|sol|swift|kt)$/;
+const POLYGLOT_DRIVER_FILE_RE = /^(?:tests?\/drivers\/|src\/bin\/driver[^/]*\.rs$|(?:.*\/)?driver_[^/]+\.rs$)/;
+const SOLIDITY_GEN_BASE_RE = /(?:^|\/)test\/gen\/[^/]*ConformanceBase\.t\.sol$/;
+
+const RUST_STD_AND_TEST_CRATES = new Set([
+  "std", "core", "alloc", "proptest", "rstest", "tokio", "serde", "serde_json",
+  "pretty_assertions", "insta", "tempfile", "assert_matches", "mockall", "quickcheck",
+  "criterion", "futures", "anyhow", "thiserror", "tracing", "rand", "regex", "chrono",
+  "uuid", "bytes", "http", "tower", "axum_test",
+]);
+
+const PYTHON_STD_AND_TEST_MODS = new Set([
+  "abc", "anyio", "asyncio", "base64", "collections", "contextlib", "copy", "dataclasses",
+  "datetime", "decimal", "enum", "fractions", "freezegun", "functools", "hashlib", "hmac",
+  "http", "httpx", "hypothesis", "inspect", "io", "itertools", "json", "logging", "math",
+  "os", "pathlib", "pydantic", "pytest", "random", "re", "respx", "secrets", "shutil",
+  "socket", "sqlite3", "starlette", "struct", "subprocess", "sys", "tempfile", "textual",
+  "time", "trio", "typing", "unittest", "urllib", "uuid",
+]);
+
+const SWIFT_STD_AND_TEST_MODS = new Set(["XCTest", "Testing", "Foundation", "Combine", "SwiftUI", "UIKit", "Darwin", "Glibc"]);
+
+const readCargoPkgNameFromDir = (dir: string): string | undefined => readCargoPackageName(path.join(dir, "Cargo.toml"));
+
+function stripLineCommentsByExt(lines: readonly string[], ext: string): string[] {
+  if (ext === ".py") return lines.map((l) => l.replace(/#.*$/, ""));
+  const out: string[] = [];
+  let inBlock = false;
+  for (const raw of lines) {
+    let cur = raw;
+    if (inBlock) {
+      const end = cur.indexOf("*/");
+      if (end < 0) { out.push(""); continue; }
+      cur = cur.slice(end + 2);
+      inBlock = false;
+    }
+    cur = cur.replace(/\/\*[\s\S]*?\*\//g, " ");
+    const open = cur.indexOf("/*");
+    if (open >= 0) {
+      cur = cur.slice(0, open);
+      inBlock = true;
+    }
+    const slash = cur.indexOf("//");
+    if (slash >= 0) cur = cur.slice(0, slash);
+    out.push(cur);
+  }
+  return out;
+}
+
+function findBraceBlockEnd(lines: readonly string[], startIdx: number): number {
+  let depth = 0;
+  let opened = false;
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    for (let k = 0; k < line.length; k += 1) {
+      if (line[k] === "{") { depth += 1; opened = true; }
+      else if (line[k] === "}") {
+        depth -= 1;
+        if (opened && depth <= 0) return i + 1;
+      }
+    }
+  }
+  return lines.length;
+}
+
+function parsePolyglotTestFunctions(lines: readonly string[], ext: string): PolyglotTestFn[] {
+  const fns: PolyglotTestFn[] = [];
+  if (ext === ".rs") {
+    let sawTestAttr = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i]!.trim();
+      if (/^#\[(?:\s*[A-Za-z0-9_]+::)*(?:test|rstest|proptest)\b/.test(trimmed)) {
+        sawTestAttr = true;
+        continue;
+      }
+      if (sawTestAttr) {
+        const m = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(trimmed);
+        if (m) {
+          fns.push({ name: m[1]!, line: i + 1, endLine: findBraceBlockEnd(lines, i) });
+          sawTestAttr = false;
+          continue;
+        }
+        if (trimmed && !trimmed.startsWith("#[") && !trimmed.startsWith("//") && !trimmed.startsWith("/*")) {
+          sawTestAttr = false;
+        }
+      }
+    }
+    return fns;
+  }
+  if (ext === ".py") {
+    return scanPythonTestDefs(lines).map((s) => ({ name: s.name, line: s.startLine, endLine: s.endLine }));
+  }
+  if (ext === ".sol") {
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = /^\s*function\s+((?:test|invariant)[A-Za-z0-9_]*)\s*\(/.exec(lines[i]!);
+      if (m) fns.push({ name: m[1]!, line: i + 1, endLine: findBraceBlockEnd(lines, i) });
+    }
+    return fns;
+  }
+  if (ext === ".swift" || ext === ".kt") {
+    const annotatedRe = ext === ".swift"
+      ? /^(?:(?:public|internal|private|override|async)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/
+      : /^(?:(?:public|internal|override|suspend)\s+)*fun\s+([A-Za-z_][A-Za-z0-9_]*|`[^`]+`)\s*\(/;
+    const unannotatedRe = ext === ".swift"
+      ? /^(?:(?:public|internal|private|override|async)\s+)*func\s+(test[A-Za-z0-9_]*)\s*\(/
+      : undefined;
+    let sawTestAttr = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i]!.trim();
+      if (/^@Test\b/.test(trimmed)) { sawTestAttr = true; continue; }
+      const m = sawTestAttr ? annotatedRe.exec(trimmed) : unannotatedRe?.exec(trimmed);
+      if (m) {
+        fns.push({ name: m[1]!, line: i + 1, endLine: findBraceBlockEnd(lines, i) });
+        sawTestAttr = false;
+      } else if (trimmed && !trimmed.startsWith("@") && !trimmed.startsWith("//")) {
+        sawTestAttr = false;
+      }
+    }
+  }
+  return fns;
+}
+
+function classifyPolyglotImports(
+  codeLines: readonly string[],
+  ext: string,
+  genCrateName: string | undefined,
+  appCrateName: string | undefined,
+): { hasGen: boolean; hasOutside: boolean } {
+  let hasGen = false;
+  let hasOutside = false;
+
+  const isGenCrate = (crate: string) =>
+    crate === "gen" || crate === genCrateName || crate.endsWith("_gen");
+
+  if (ext === ".rs") {
+    const joined = codeLines.join("\n");
+    for (const m of joined.matchAll(/\b(?:use|extern\s+crate)\s+([A-Za-z_][A-Za-z0-9_]*)/g)) {
+      const crate = m[1]!;
+      if (isGenCrate(crate)) hasGen = true;
+      else if (crate === appCrateName || crate === "crate" || crate === "super" || crate === "self") hasOutside = true;
+      else if (!RUST_STD_AND_TEST_CRATES.has(crate)) hasOutside = true;
+    }
+    for (const m of joined.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)::/g)) {
+      const crate = m[1]!;
+      if (isGenCrate(crate)) hasGen = true;
+      else if (crate === appCrateName) hasOutside = true;
+    }
+    return { hasGen, hasOutside };
+  }
+
+  if (ext === ".py") {
+    for (const line of codeLines) {
+      const fromMatch = /^\s*from\s+(\.*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b/.exec(line);
+      if (fromMatch) {
+        const mod = fromMatch[1]!;
+        if (mod.startsWith(".")) { hasOutside = true; continue; }
+        const top = mod.split(".")[0]!;
+        if (top === "gen") hasGen = true;
+        else if (!PYTHON_STD_AND_TEST_MODS.has(top)) hasOutside = true;
+        continue;
+      }
+      const impMatch = /^\s*import\s+(.+)$/.exec(line);
+      if (impMatch) {
+        for (const part of impMatch[1]!.split(",")) {
+          const mod = part.trim().split(/\s+as\s+/i, 1)[0]?.trim();
+          if (!mod) continue;
+          const top = mod.split(".")[0]!;
+          if (top === "gen") hasGen = true;
+          else if (!PYTHON_STD_AND_TEST_MODS.has(top)) hasOutside = true;
+        }
+      }
+    }
+    return { hasGen, hasOutside };
+  }
+
+  if (ext === ".sol") {
+    for (const line of codeLines) {
+      const m = /^\s*import\s+(?:[^"']*\s+from\s+)?["']([^"']+)["']/.exec(line);
+      if (!m) continue;
+      const spec = m[1]!;
+      if (/(?:^|\/)gen\//.test(spec)) hasGen = true;
+      else if (/^(?:forge-std|ds-test|@?openzeppelin|solmate|solady)\//.test(spec)) continue;
+      else hasOutside = true;
+    }
+    return { hasGen, hasOutside };
+  }
+
+  if (ext === ".swift") {
+    for (const line of codeLines) {
+      const m = /^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (!m) continue;
+      const mod = m[1]!;
+      if (mod === "Gen" || mod.endsWith("Gen")) hasGen = true;
+      else if (!SWIFT_STD_AND_TEST_MODS.has(mod)) hasOutside = true;
+    }
+    return { hasGen, hasOutside };
+  }
+
+  if (ext === ".kt") {
+    for (const line of codeLines) {
+      const m = /^\s*import\s+([A-Za-z_][A-Za-z0-9_.*]*)/.exec(line);
+      if (!m) continue;
+      const pkg = m[1]!;
+      if (pkg.startsWith("gen.") || pkg.includes(".gen.")) hasGen = true;
+      else if (/^(?:org\.junit\.|kotlin\.|kotlinx\.|java\.|javax\.|io\.mockk\.|com\.google\.common\.truth\.)/.test(pkg)) continue;
+      else hasOutside = true;
+    }
+  }
+  return { hasGen, hasOutside };
+}
+
+function isSkippableLeadingLine(trimmed: string, ext: string): boolean {
+  if (!trimmed) return true;
+  if (ext === ".py") return trimmed.startsWith("#") || trimmed.startsWith("@");
+  if (ext === ".rs") return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("#[");
+  return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("@");
+}
+
+function readPolyglotSourceLines(ownerRoot: string, file: string): { ext: string; rawLines: string[]; codeLines: string[] } {
+  const ext = path.extname(file).toLowerCase();
+  const rawLines = readFileWithDigest(path.join(ownerRoot, file)).text.split(/\r?\n/);
+  return { ext, rawLines, codeLines: stripLineCommentsByExt(rawLines, ext) };
+}
+
+function checkPolyglotDriverOracle(
+  ownerRoot: string,
+  driverFiles: readonly string[],
+  genCrateName: string | undefined,
+): string[] {
+  const problems: string[] = [];
+  const isGenCrate = (crate: string) => crate === "gen" || crate === genCrateName || crate.endsWith("_gen");
+
+  for (const file of driverFiles) {
+    const { ext, codeLines } = readPolyglotSourceLines(ownerRoot, file);
+
+    if (ext === ".rs") {
+      for (let i = 0; i < codeLines.length; i += 1) {
+        const line = codeLines[i]!;
+        const useMatch = /\buse\s+([A-Za-z_][A-Za-z0-9_]*)::([^;]+)/.exec(line);
+        if (useMatch && isGenCrate(useMatch[1]!)) {
+          const rest = useMatch[2]!;
+          const firstSeg = rest.split("::")[0]?.trim() ?? "";
+          if (firstSeg !== "_conformance" && firstSeg !== "_emulate" && firstSeg !== "_machine" && !firstSeg.endsWith("_machine")) {
+            if (/\b(?:step|enabled|inv)\b|\*/.test(rest)) {
+              problems.push(`${file}:${i + 1}: imports oracle from ${useMatch[1]}::${rest.trim()}`);
+            }
+          }
+        }
+        for (const callMatch of line.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)::(step|enabled|inv)\b/g)) {
+          if (isGenCrate(callMatch[1]!) && callMatch[2] !== "_conformance" && !callMatch[2]!.endsWith("_machine")) {
+            problems.push(`${file}:${i + 1}: calls oracle ${callMatch[0]}`);
+          }
+        }
+      }
+    } else if (ext === ".py") {
+      const importedOracleMods = new Set<string>();
+      for (let i = 0; i < codeLines.length; i += 1) {
+        const line = codeLines[i]!;
+        const fromMatch = /^\s*from\s+gen\.([A-Za-z_][A-Za-z0-9_]*)\s+import\s+(.+)$/.exec(line);
+        if (fromMatch) {
+          const mod = fromMatch[1]!;
+          const items = fromMatch[2]!;
+          if (mod !== "_conformance" && mod !== "_emulate" && mod !== "_machine" && !mod.endsWith("_machine")) {
+            if (/\b(?:step|enabled|inv)\b|\*/.test(items)) {
+              problems.push(`${file}:${i + 1}: imports oracle from gen.${mod}`);
+            }
+          }
+          continue;
+        }
+        const impMatch = /^\s*import\s+gen\.([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(line);
+        if (impMatch) {
+          const mod = impMatch[1]!;
+          if (mod !== "_conformance" && mod !== "_emulate" && mod !== "_machine" && !mod.endsWith("_machine")) {
+            importedOracleMods.add(impMatch[2] ?? `gen.${mod}`);
+            problems.push(`${file}:${i + 1}: imports oracle module gen.${mod}`);
+          }
+          continue;
+        }
+        for (const mod of importedOracleMods) {
+          if (new RegExp(`\\b${escapeRegex(mod)}\\.(?:step|enabled|inv)\\b`).test(line)) {
+            problems.push(`${file}:${i + 1}: calls oracle ${mod}`);
+          }
+        }
+      }
+    } else if (ext === ".sol") {
+      for (let i = 0; i < codeLines.length; i += 1) {
+        const line = codeLines[i]!;
+        const m = /^\s*import\s+(?:[^"']*\s+from\s+)?["']([^"']+)["']/.exec(line);
+        if (m && /(?:^|\/)gen\//.test(m[1]!) && !/(?:^|\/)I[A-Z]\w*\.sol$|ConformanceBase\.t\.sol$/.test(m[1]!)) {
+          problems.push(`${file}:${i + 1}: imports oracle ${m[1]}`);
+        }
+      }
+    } else if (ext === ".swift" || ext === ".kt") {
+      for (let i = 0; i < codeLines.length; i += 1) {
+        const line = codeLines[i]!;
+        if (/\bgen\b.*\b(?:step|enabled|inv)\b/.test(line)) {
+          problems.push(`${file}:${i + 1}: references gen oracle directly`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+function isPolyglotTestFile(file: string): boolean {
+  if (!POLYGLOT_EXT_RE.test(file)) return false;
+  if (POLYGLOT_DRIVER_FILE_RE.test(file) || SOLIDITY_GEN_BASE_RE.test(file)) return false;
+  return isTestFile(file) || /^tests?\/.*\.t\.sol$/.test(file) || /_test\.rs$/.test(file);
+}
+
+/**
+ * Enforce all Vibestack static test rules across polyglot owners (`.rs`, `.py`, `.sol`, `.swift`, `.kt`):
+ * dangling citations, test-function citations, reach-past-`gen/`, driver oracle isolation, and unchecked-story notes.
+ */
+export function checkPolyglotTestFiles(
+  root: string,
+  dir: string,
+  specs: readonly Spec[],
+  ownerCfg: ResolvedOwnerConfig,
+): PolyglotTestCheckResult {
+  const dirPrefix = !dir || dir === "." ? "" : dir.endsWith("/") ? dir : `${dir}/`;
+  const ownerRoot = dirPrefix ? path.join(root, dirPrefix) : root;
+  const problems: Reported<"tests">[] = [];
+  const notes: Reported<"tests">[] = [];
+  if (!fs.existsSync(ownerRoot)) return { problems, notes, citations: [] };
+
+  const specDir = loadConfig(root).spec.dir;
+  const codeFiles = packageCode(ownerRoot).filter((file) => !/(?:^|\/)(?:venv|lib)\//.test(file));
+  const dirCitations = codeFiles.flatMap((file) => cachedFileCitations(dirPrefix + file, path.join(ownerRoot, file), specDir));
+
+  const dangling = missingCitations([...specs], dirCitations);
+  if (dangling.length) {
+    problems.push([false, "tests", `${dangling.length} citations name no story or rule of the spec`, indent(dangling.join("\n"))]);
+  }
+
+  const genCrateName = readCargoPkgNameFromDir(path.join(ownerRoot, "gen"));
+  const appCrateName = readCargoPkgNameFromDir(ownerRoot);
+
+  const driverFiles = codeFiles.filter((file) => POLYGLOT_DRIVER_FILE_RE.test(file));
+  const tsDrivers = driverFiles.filter((file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file));
+  const polyDrivers = driverFiles.filter((file) => POLYGLOT_EXT_RE.test(file));
+  const oracleIssues = [
+    ...driverImportsCached(ownerRoot, tsDrivers).map((p) => dirPrefix + p),
+    ...checkPolyglotDriverOracle(ownerRoot, polyDrivers, genCrateName).map((p) => dirPrefix + p),
+  ];
+  if (oracleIssues.length) {
+    problems.push([
+      false,
+      "tests",
+      "a driver imports gen/ oracle logic directly: it must drive src/ and may only import _conformance from gen/",
+      indent(oracleIssues.join("\n")),
+    ]);
+  }
+
+  const citationLinesByFile = new Map<string, number[]>();
+  for (const row of dirCitations) {
+    const colon = row.at.lastIndexOf(":");
+    if (colon <= 0) continue;
+    const f = row.at.slice(0, colon);
+    const lineNum = Number.parseInt(row.at.slice(colon + 1), 10);
+    if (!Number.isFinite(lineNum)) continue;
+    const list = citationLinesByFile.get(f) ?? [];
+    list.push(lineNum);
+    citationLinesByFile.set(f, list);
+  }
+
+  const generatedOnly: string[] = [];
+  const uncited: string[] = [];
+  const testFiles = codeFiles.filter(isPolyglotTestFile);
+
+  for (const file of testFiles) {
+    const { ext, rawLines, codeLines } = readPolyglotSourceLines(ownerRoot, file);
+    const { hasGen, hasOutside } = classifyPolyglotImports(codeLines, ext, genCrateName, appCrateName);
+    if (hasGen && !hasOutside) {
+      generatedOnly.push(`${dirPrefix}${file}: imports nothing but gen/ and test libraries`);
+    }
+
+    const citeLines = citationLinesByFile.get(dirPrefix + file) ?? [];
+    const fns = parsePolyglotTestFunctions(rawLines, ext);
+    if (fns.length === 0) {
+      if (citeLines.length === 0) uncited.push(`${dirPrefix}${file}:1`);
+      continue;
+    }
+
+    const firstFnLine = fns[0]!.line;
+    let firstLeading = firstFnLine;
+    while (firstLeading > 1 && isSkippableLeadingLine(rawLines[firstLeading - 2]!.trim(), ext)) {
+      firstLeading -= 1;
+    }
+    const headerCited = citeLines.some((ln) => ln < firstLeading);
+
+    for (const fn of fns) {
+      if (headerCited) continue;
+      let leadStart = fn.line;
+      while (leadStart > 1 && isSkippableLeadingLine(rawLines[leadStart - 2]!.trim(), ext)) {
+        leadStart -= 1;
+      }
+      const covered = citeLines.some((ln) => ln >= leadStart && ln <= fn.endLine);
+      if (!covered) uncited.push(`${dirPrefix}${file}:${fn.line}`);
+    }
+  }
+
+  if (generatedOnly.length) {
+    problems.push([
+      false,
+      "tests",
+      `${generatedOnly.length} tests touch only generated code, which the spec proves: route each through src/, or propose deleting it`,
+      indent(generatedOnly.join("\n")),
+    ]);
+  }
+  if (uncited.length) {
+    problems.push([
+      false,
+      "tests",
+      `${uncited.length} tests cite no story or rule: cite the one each serves, fold it into the journey that does, or propose deleting it`,
+      indent(uncited.join("\n")),
+    ]);
+  }
+
+  const hasImplDir = ["src", "Sources", "app/src/main"].some((d) => fs.existsSync(path.join(ownerRoot, d)))
+    || codeFiles.some((f) => !isPolyglotTestFile(f) && !POLYGLOT_DRIVER_FILE_RE.test(f));
+  if (hasImplDir) {
+    const testFileSet = new Set(testFiles.map((f) => dirPrefix + f));
+    const checked = new Set(
+      dirCitations
+        .filter((c) => {
+          const colon = c.at.lastIndexOf(":");
+          return testFileSet.has(colon > 0 ? c.at.slice(0, colon) : c.at);
+        })
+        .map((c) => c.spec),
+    );
+    const belongs = specBelongsTo(root, dirPrefix, specDir);
+    const unchecked = specs.filter((s) =>
+      s.stories.length > 0
+      && !isStd(s.file)
+      && !isKind(s)
+      && belongs(s.file)
+      && !checked.has(s.file)
+      && !(s.name in ownerCfg.drivers)
+      && !fs.existsSync(path.join(ownerRoot, "test/drivers", `${s.name}.ts`))
+      && !fs.existsSync(path.join(ownerRoot, "test/traces", `${s.name}.jsonl`)));
+    if (unchecked.length) {
+      notes.push([
+        true,
+        "tests",
+        `note: no test or driver checks ${unchecked.map((s) => s.file).join(", ")}; a story that leaves the verified core needs a journey that cites it`,
+      ]);
+    }
+  }
+
+  return { problems, notes, citations: dirCitations };
 }

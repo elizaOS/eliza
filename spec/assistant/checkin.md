@@ -4,7 +4,10 @@ A scheduled check-in (in the morning, for instance) collects what changed
 for the owner, renders a summary with the configured model, and stores the
 summary as the day's report. A summary is stored only when the model
 returned real text for the right day; any failure leaves storage as it
-was. This machine follows one check-in.
+was. A stored summary reaches the owner as one notice titled Morning
+check-in or Night check-in, with the summary as its body and the `/chat`
+link, so the phone shows it and a tap opens the owner's chat. This machine
+follows one check-in.
 
 What the collectors gather and how good the model's text is are outside
 this model; so are scheduling, delivery and cancellation at the scheduler.

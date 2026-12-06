@@ -11,6 +11,7 @@ import type { BoxFacts } from "./adopt.ts";
 import type { Lifetime, StayedOnBy } from "./job.ts";
 import type { PackRemote } from "./packs.ts";
 import type { Requirements } from "./project.ts";
+import { safePath } from "./tree.ts";
 import type { WarmReport } from "./warm.ts";
 
 export type Sha = string;
@@ -212,8 +213,12 @@ const isPackRemote = (value: unknown): value is PackRemote =>
   isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
 
 function isRunRequest(run: unknown): run is RunRequest {
-  return isRecord(run) && isSha(run.state) && isSha(run.tree) && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string" && typeof run.cwd === "string" && Array.isArray(run.argv) && isJobKey(run.job)
-    && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs)) && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+  return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
+    && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string"
+    && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
+    && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
+    && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
+    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {

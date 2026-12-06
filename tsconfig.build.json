@@ -33,6 +33,13 @@
     "vibestack/testing/index.ts",
     "vibestack/testing/vitest.ts",
     "vibestack/testing/generate.ts",
+    "vibestack/testing/plain-properties.ts",
+    "vibestack/memory-preload.ts",
+    "vibestack/redact.ts",
+    "vibestack/emulate/index.ts",
+    "vibestack/emulate/cli.ts",
+    "vibestack/qa/index.ts",
+    "vibestack/qa/cli.ts",
     "vibestack/stories/meta.ts",
     "vibestack/stories/storybook.ts",
     "vibestack/stories/cli.ts",
@@ -46,7 +53,8 @@
     "vibestack/doctor.ts",
     "vibestack/upgrade.ts",
     "vibestack/vite.ts",
-    "vibestack/remote/box.ts"
+    "vibestack/remote/box.ts",
+    "vibestack/remote/presets.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/build"

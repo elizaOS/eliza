@@ -423,6 +423,8 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     assert.notMatch(`${told[0]} ${told[1]}`, /for the owner to open|ready to open/)
     assert.deepStrictEqual(told.slice(2), [undefined, undefined])
     assert.strictEqual(toldShown?.forOwner, "Showing your open tabs.")
+    assert.strictEqual(browserProposalFamily.proposedText({ type: "browser_tab_switch", target: "reddit" }, { direct: true, timeZone: undefined, ownerText: "Switch to the reddit tab" })?.forOwner,
+      "Looking for the “reddit” tab; if no open tab matches, the tab in front stays.")
     assert.match(toldShown?.forModel ?? "", /has not run yet/)
     assert.isUndefined(browserProposalFamily.settledText(shown, { outcome: "applied" }, undefined))
     assert.deepStrictEqual(outright, [

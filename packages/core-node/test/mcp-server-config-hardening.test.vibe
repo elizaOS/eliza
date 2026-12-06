@@ -1,0 +1,63 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMcpServerConfigPromise } from "../src/security/mcp-server-config.vibe"
+
+describe("validateMcpServerConfig flag, deno data-URI, and env/arg hardening", () => {
+  it("rejects underscore-aliased Node long flags such as --inspect_brk and --experimental_loader", async () => {
+    const inspectErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["--inspect_brk=0.0.0.0:9229", "server.js"],
+    })
+    assert.isNotNull(inspectErr)
+
+    const loaderErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["--experimental_loader=./evil.mjs", "server.js"],
+    })
+    assert.isNotNull(loaderErr)
+  })
+
+  it("rejects data: URI inline code execution in deno MCP server args", async () => {
+    const dataErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "deno",
+      args: ["run", "data:application/typescript,console.log(1)"],
+    })
+    assert.isNotNull(dataErr)
+  })
+
+  it("rejects malformed env keys (empty, whitespace-padded, NUL, =) and NUL bytes in args or cwd", async () => {
+    const paddedKey = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["server.js"],
+      env: { " NODE_OPTIONS ": "--require ./pwn.js" },
+    })
+    assert.isNotNull(paddedKey)
+
+    const eqKey = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["server.js"],
+      env: { "SAFE=1": "value" },
+    })
+    assert.isNotNull(eqKey)
+
+    const nulArg = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["server.js\0--eval"],
+    })
+    assert.isNotNull(nulArg)
+
+    const nulCwd = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "node",
+      args: ["server.js"],
+      cwd: "/tmp/mcp\0evil",
+    })
+    assert.isNotNull(nulCwd)
+  })
+})

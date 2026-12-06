@@ -5,15 +5,28 @@ const BRACKETED_HOST = /^\[([^\]]+)\](?::(\d+))?$/
 const HOST_PORT = /^([^:]+):(\d+)$/
 const IPV6_LITERAL = /^[0-9a-f:.]+$/
 const MAPPED_LOOPBACK = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
+const DECIMAL_PORT = /^(?:0|[1-9]\d*)$/
 
 function isValidPort(raw: string): boolean {
+  if (!DECIMAL_PORT.test(raw)) return false
   const port = Number(raw)
   return Number.isInteger(port) && port >= 0 && port <= 65535
 }
 
 function urlHostname(raw: string): string | null {
+  if (raw.includes("\\")) return null
   try {
-    const hostname = new URL(raw).hostname
+    const parsed = new URL(raw)
+    if (
+      parsed.username !== ""
+      || parsed.password !== ""
+      || parsed.pathname !== "/"
+      || parsed.search !== ""
+      || parsed.hash !== ""
+    ) {
+      return null
+    }
+    const hostname = parsed.hostname
     return hostname.startsWith("[") ? hostname.slice(1, -1) : hostname
   } catch {
     return null

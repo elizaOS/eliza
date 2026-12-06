@@ -141,7 +141,7 @@ const APP_INFO_REFUSAL: Readonly<Record<string, AppInfoRefusal>> = {
   InfoFailed: "failed",
 }
 const PROBLEM_SOURCE: Readonly<Record<NativeCrashSource, ProblemSource>> = { renderer: "RendererFailure", uncaught: "NativeUncaught", exit: "AndroidExit" }
-const SWITCHES: readonly SystemSwitch[] = ["wifiEnabled", "bluetoothEnabled", "airplaneMode", "locationEnabled", "mobileDataEnabled", "adaptiveBrightness", "wifiActive", "cellularActive", "internetValidated", "charging", "powerSave"]
+const SWITCHES: readonly SystemSwitch[] = ["wifiEnabled", "bluetoothEnabled", "airplaneMode", "locationEnabled", "mobileDataEnabled", "adaptiveBrightness", "wifiActive", "cellularActive", "internetValidated", "charging", "plugged", "powerSave"]
 const ROLE_NAMES: readonly AndroidRoleName[] = ["home", "dialer", "sms", "assistant"]
 const PROFILES = ["work", "private", "clone", "other"]
 const JAVA_CLASS = /^[A-Za-z_$][A-Za-z0-9_$.]{0,159}$/

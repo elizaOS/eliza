@@ -340,8 +340,11 @@ if refresh is delayed. Admission and each new speech window check the deadline
 at their current time. The provider boundary checks it again after preparation
 and any required dispatch record. At the deadline no new provider work starts.
 Open speech connections check the latest credential observation before
-sending new audio or text. An older observation cannot replace a newer one,
-and a refusal for the session is final. Control messages may finish or cancel
+sending new audio or text. A live speech connection observes its credential
+again every 20 seconds, outside its windows' accounting, so an observation
+never lapses under a session whose credential stays current; an answer that
+asks for a retry keeps the earlier observation. An older observation cannot
+replace a newer one, and a refusal for the session is final. Control messages may finish or cancel
 earlier work. When the applicable rate checks pass, a decision at least one
 second old schedules a coalesced
 refresh. Issuance can request immediate
@@ -356,6 +359,7 @@ type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
 type ProviderObservation = WaitingProviderObservation | LiveProviderObservation({ checkedAt: Millis, expiresAt: Millis }) | RefusedProviderObservation
 pure val cacheRefreshAgeMs: Millis = 1000
 pure val cacheMaxAgeMs: Millis = 60000
+pure val speechObservationRefreshMs: Millis = 20000
 pure def cachedCredentialLive(expiresAt: Millis, now: Millis): bool = now < expiresAt
 pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
   if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh

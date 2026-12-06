@@ -6,18 +6,18 @@ export interface TaskBindingPorts {
   read(key: string): Promise<unknown>;
   write(key: string, value: unknown): Promise<void>;
   clearGuidance(id: string): Promise<void>;
-  getUrl(id: string): Promise<string>;
+  getUrl(id: string): Promise<string | undefined>;
   validTabId(id: unknown): boolean;
   now?: () => number;
 }
 
 export interface TaskBindings {
-  bind(message: unknown, current: () => boolean): Promise<{ bound: boolean; bindingRevision: number; tabId: string; taskId: string; epoch: number }>;
-  scope(command: unknown, cleanup?: boolean): Promise<{ command: Record<string, unknown>; current: () => boolean }>;
-  blocked(): Error;
-  validId(value: unknown): boolean;
-  liveBinding(id: string): unknown;
-  settled(id: string): Promise<void>;
+  bind(this: void, message: unknown, current: () => boolean): Promise<{ bound: boolean; bindingRevision: number; tabId: string; taskId: string; epoch: number }>;
+  scope(this: void, command: unknown, cleanup?: boolean): Promise<{ command: Record<string, unknown>; current: () => boolean }>;
+  blocked(this: void): Error;
+  validId(this: void, value: unknown): boolean;
+  liveBinding(this: void, id: string): unknown;
+  settled(this: void, id: string): Promise<void>;
 }
 
 export function createTaskBindings(ports: TaskBindingPorts): TaskBindings;

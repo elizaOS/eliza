@@ -153,7 +153,7 @@ lemma previewClear_ensures(s: Todos, key: string)
   ensures (inv(s) ==> canPreviewClear(s, key) ==> stepClearKeepsUnpreviewedItems(s, "previewClear", previewClear(s, key)))
 {
   if inv(s) && canPreviewClear(s, key) && !replayed(s, key) {
-    FreshKey(s.(clearPreviewed := true, previewIds := Std.Collections.Seq.FoldLeft((ids: seq<int>, t: Todo) => (ids + Std.Collections.Seq.Filter((set_x: int) => !((set_x in ids)), [t.todoId])), [], s.todos)), key, previewRequest, TodoOutcome.Applied);
+    FreshKey(s.(clearPreviewed := |s.todos| > 0, previewIds := Std.Collections.Seq.FoldLeft((ids: seq<int>, t: Todo) => (ids + Std.Collections.Seq.Filter((set_x: int) => !((set_x in ids)), [t.todoId])), [], s.todos)), key, previewRequest, TodoOutcome.Applied);
   }
 }
 

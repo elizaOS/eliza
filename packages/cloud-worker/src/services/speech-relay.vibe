@@ -1,5 +1,5 @@
 // spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "A speech window bounds the audio and text sent to providers"
-// spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"
+// spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Socket } from "effect/socket"
 import {
   acceptsAudio, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, relayAtUpgrade, relayChannels, relaySampleRate, relayStep,
@@ -10,6 +10,7 @@ import { refused, Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
 import { openStt, openTts, realtimeOpenBudget, type CloseCode, type SpeechWriteFailure, type SttEdge, type SttLink, type TtsEdge, type TtsLink } from "../providers/speech.vibe"
 import { cachedRelaySession, phaseLogOf, relaySession, timedPhase, type PhaseLog } from "./speech-session.vibe"
+import { speechObservationRefreshMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 
 export type Failure = { readonly _tag: string }
 
@@ -36,6 +37,7 @@ export interface RelaySession {
   readonly dispatchWindow: (sessionId: string, window: number) => void!Failure!CloudContext
   readonly beforeProviderStart: (window: number) => void!Refused
   readonly providerInputAllowed: () => boolean!!
+  readonly observe: (sessionId: string) => void!Failure!CloudContext
   readonly settleWindow: (sessionId: string, window: number, usage: WindowUsage) => void!Failure!CloudContext
   readonly retire: (sessionId: string) => void!Failure!CloudContext
   readonly ended: (sessionId: string) => SessionEnd!!CloudContext
@@ -422,6 +424,15 @@ effect function untilAt(at: number) {
   try sleep(Duration.millis(Math.max(0, at - now)))
 }
 
+effect function watchObservation(ports: RelayPorts, sessionId: string) {
+  while (true) {
+    try sleep(Duration.millis(speechObservationRefreshMs))
+    ports.session.observe(sessionId) catch effect (failure) => {
+      try annotateLogs(logWarning("a live speech session could not observe its credential again"), { sessionId, failure: failure._tag })
+    }
+  }
+}
+
 effect function renew(ports: RelayPorts, sessionId: string, window: Window): Arrival!Failure!CloudContext {
   const admission = try ports.session.admitWindow(sessionId, window.number + 1)
   return match (admission) {
@@ -526,6 +537,7 @@ effect function arrive(shell: Shell, ports: RelayPorts, sessionId: string, arriv
     case "opened": {
       const first = windowOf(shell, 1)
       if (first !== undefined) fork.scoped watchWindow(shell, ports, sessionId, arrivals, first)
+      fork.scoped watchObservation(ports, sessionId)
       try advance(shell, writer, { tag: "Admitted" })
       return
     }

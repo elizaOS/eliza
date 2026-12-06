@@ -148,7 +148,7 @@ export async function mapsChat(
     const cloudPort = await listen(server);
     const launch = (persistMemory: boolean) => Effect.flatMap(parseLaunch(JSON.stringify({
       schema: 1, character: { name: "Eliza", system: "Help the owner use Maps." },
-      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
+      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_ROUTE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
       model: { backend: "cloud", cloudBaseUrl: `https://localhost:${cloudPort}`, smallModel: "small", largeModel: "large", imageModel: "small" },
       account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory, callerRole: "owner",
     }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })), (parsed) => startAgent({

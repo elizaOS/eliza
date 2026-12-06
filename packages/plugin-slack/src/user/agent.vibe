@@ -165,7 +165,7 @@ function searchReply(teamName: string, found: SlackSearchPage, limit: number, wi
     return {
       success: true,
       text: scope === undefined && complete && shown.length === 0 ? "No Slack messages match." : [
-        untrusted, report, ...shown.map((match) => `#${match.channelName} ${match.userName}: ${match.text.trim() === "" ? "[text unavailable]" : match.text} (ts ${match.ts}, sent ${timeOf(match.ts)})`),
+        untrusted, report, ...shown.map((match) => `${conversationLabel(match)} ${match.userName}: ${match.text.trim() === "" ? "[text unavailable]" : match.text} (ts ${match.ts}, sent ${timeOf(match.ts)})`),
       ].join("\n"),
       data: { workspace, matches: shown, total, coverage: complete ? "complete" as const : "partial" as const, omittedMatches, incompleteBodies: incomplete, ...(scope === undefined ? {} : { scope }) },
     }
@@ -227,6 +227,8 @@ effect function recapSearch(ports: SlackAgentPorts, search: SearchGiven, schedul
   if (workspaces.every(({ coverage }) => coverage === "unavailable")) return { refused: unavailableEverywhere, data }
   return { data, filed: [] }
 }
+
+const conversationLabel = (match: { readonly channel: string; readonly channelName: string }) => match.channel.startsWith("D") ? `DM with ${match.channelName}` : `#${match.channelName}`
 
 const signedOut = "That Slack account is no longer signed in. Sign in again on the device."
 const unreachable = "Slack could not be reached. Try again shortly."

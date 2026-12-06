@@ -15,3 +15,13 @@ lemma lawAdmittedChannelTrustsOnlyTheProductsKeys_ensures(ch: ReleaseChannel, pr
 {
   reveal Std.Collections.Seq.Filter();
 }
+
+lemma lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain_ensures(installed: bool)
+  ensures (lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain(installed) == true)
+{
+  assert "boot" in stallionBootPartitions;
+  assert "boot" !in chainedBootPartitions;
+  assert !bootChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions);
+  assert bootChainAdmitted("historical", avbAlgorithm, chainedBootPartitions);
+  assert recordedChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions, installed) == installed;
+}

@@ -238,8 +238,7 @@ jobs:
         include:
           - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 1, shards: 2, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
           - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 2, shards: 2, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "true" }
           - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
           - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
           - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
@@ -273,6 +272,7 @@ jobs:
           cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
       - name: Compute content-addressed shard cache key
         id: shard-key
+        if: matrix.label != 'agent-host'
         shell: bash
         env:
           PKG: ${{ matrix.pkg }}
@@ -282,15 +282,6 @@ jobs:
         run: |
           hash=$(node vibestack/spec.ts tasks "${PKG}#test" --only --dry=json 2>/dev/null \
             | jq -er --arg task "${PKG}#test" '.tasks[] | select(.taskId == $task) | .hash' || true)
-          if [[ $PKG == "@elizaos/agent-host" && $hash =~ ^[0-9a-f]{16}$ ]]; then
-            graph=$(node vibestack/spec.ts tasks build --dry=json 2>/dev/null \
-              | jq -cer '.tasks | map([.taskId, .hash]) | select(length > 0) | sort' || true)
-            if [[ -n $graph ]]; then
-              hash=$(printf '%s\n%s\n' "$hash" "$graph" | sha256sum | cut -c1-16)
-            else
-              hash=
-            fi
-          fi
           if [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
             printf 'hash=%s\nkey=test-shard-v1-%s-%s-%s-%sof%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$LABEL" "$SHARD" "$SHARDS" "$hash" >> "$GITHUB_OUTPUT"
           fi
@@ -303,7 +294,7 @@ jobs:
           path: .cache/test-shard-ok.txt
           key: ${{ steps.shard-key.outputs.key }}
           lookup-only: true
-      - name: Run sharded package Vitest suite
+      - name: Run package Vitest suite
         if: steps.restore-shard-cache.outputs.cache-hit != 'true'
         env:
           PKG: ${{ matrix.pkg }}
@@ -342,7 +333,7 @@ jobs:
         with:
           name: unit-test-receipts-${{ matrix.label }}
           path: ${{ runner.temp }}/unit-test-receipts
-          if-no-files-found: ignore
+          if-no-files-found: ${{ matrix.label == 'agent-host' && 'error' || 'ignore' }}
           include-hidden-files: true
           retention-days: 1
       - name: Save per-shard test receipt
@@ -492,7 +483,7 @@ jobs:
       actions: read
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

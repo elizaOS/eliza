@@ -29,6 +29,7 @@ import { profile } from "./testing/profile.ts";
 import { generateTests } from "./testing/generate.ts";
 import { depsInstaller, installChromium } from "./chromium.ts";
 import { hostedCachedFixture, isolatedInstalls } from "./selftests/install.ts";
+import { verifyEmulateAndQaCli } from "./selftests/emulate-qa.ts";
 import { verifySimulatorParity } from "./selftests/examples.ts";
 import { PACKED, toolShards } from "./selftests/tools.ts";
 import { bigNumberInteger } from "./gen/types.ts";
@@ -171,7 +172,9 @@ function copySources(from: string, to: string): void {
 }
 /** `root` with its own copy of the toolchain, and of node_modules only the packages and the executables `tools`. */
 function toolchain(root: string, ...tools: string[]): string {
-  copySources(path.join(project, "vibestack"), path.join(root, "vibestack"));
+  const toolsDir = path.join(root, "vibestack");
+  copySources(path.join(project, "vibestack"), toolsDir);
+  fs.writeFileSync(path.join(toolsDir, "package.json"), '{"type":"module"}\n');
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(path.join(modules, ".bin"), { recursive: true });
   for (const entry of fs.readdirSync(nodeModules).filter((f) => f !== ".bin"))
@@ -1678,10 +1681,10 @@ export effect function probe() {
     const booked = hall.step(hall.initial, { type: "book", row: 1, kind: "Adult" });
     assert.equal(hall.enabled(booked, { type: "book", row: 1, kind: "Adult" }), false);
     const parsed = hall.parseState(booked);
-    assert.deepEqual(parsed, { booked: [{ row: 1, kind: "Adult" }], byRow: { 1: 1 }, byKind: { Adult: 1 } });
+    assert.deepEqual(parsed, { booked: [{ row: 1, kind: "Adult" }], byRow: Object.assign(Object.create(null), { 1: 1 }), byKind: Object.assign(Object.create(null), { Adult: 1 }) });
     parsed.byRow[1] = 2;
     parsed.byKind.Adult = 2;
-    assert.deepEqual([booked.byRow, booked.byKind], [{ 1: 1 }, { Adult: 1 }]);
+    assert.deepEqual([booked.byRow, booked.byKind], [Object.assign(Object.create(null), { 1: 1 }), Object.assign(Object.create(null), { Adult: 1 })]);
     for (const x of [{ ...booked, byRow: { "01": 1 } }, { ...booked, byRow: { $1: 1 } }, { ...booked, byKind: { Senior: 1 } }])
       assert.equal(hall.parseState(x), undefined, JSON.stringify(x));
   });
@@ -1738,7 +1741,7 @@ it.effect("a till", effect () => {
     ],
     states: [2, 2, 2, 2],
     copied: true,
-    taken: [true, false, false, false, true, false, false, true, false, true, false, false],
+    taken: [true, false, false, false, true, false, false, true, true, true, false, false],
   }))
 })
 `,
@@ -2078,7 +2081,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "b8b799a1b2f2c150e3f9602fed18a6977030f6a72fc795ff62f113e6b96e3f02" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "1a481c2e9ff15594341b981c635ed6bea58f8e27d1b70d028eb5f60996a83599" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -2846,7 +2849,7 @@ pure val amountValues = Set(0, 1)`;
     assert.ok(configured.said("proof", unproved), configured.text);
     // Nor can the project's tsconfig.json add files, globals or options to the proof: each unit has its own.
     assert.ok(ownConfig.said("proof", unproved), ownConfig.text);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tsconfigured, "gen/proof/index/gen/tsconfig.json"), "utf8")).files, ["index.ts"]);
+    assert.ok(fs.existsSync(path.join(tsconfigured, "gen/proof/index/index.dfy")), ownConfig.text);
     // An annotation that asks the prover for trust is refused wherever it sits on the line.
     assert.ok(sneaky.said("proof", /`\/\/@ assume` is not allowed/), sneaky.text);
     // So is an import of anything but a generated module, however it is indented, or of a look-alike of one.
@@ -2859,10 +2862,9 @@ pure val amountValues = Set(0, 1)`;
     const root = fixtures(["door"], (files) => { files["spec/door.md"] = files["spec/door.md"].replace("d.opened - (0 - 1) > 0 and ", ""); });
     const first = await runIsolated(root);
     assert.ok(first.said("proof", /^door\.ts: 2 of 4 obligations not proved/), first.text);
-    const unit = read("gen/proof/door/gen/door.ts", root);
-    const provable = unit.replace(/(export function alwaysCountsOpenings\(d: Door\): boolean \{\n\s*return )[^;]+;/, "$1true;");
-    assert.notEqual(provable, unit);
-    fs.writeFileSync(path.join(root, "gen/proof/door/gen/door.ts"), provable);
+    const unit = read("gen/proof/door/door.dfy", root);
+    assert.ok(unit.includes("alwaysCountsOpenings"));
+    fs.writeFileSync(path.join(root, "gen/proof/door/door.dfy"), "lemma Forged() ensures true {}\n");
     fs.rmSync(path.join(root, ".spec-cache"), { recursive: true });
     const forged = await runIsolated(root);
     assert.deepEqual(forged.results, first.results, forged.text);
@@ -3098,7 +3100,8 @@ pure val amountValues = Set(0, 1)`;
     assert.equal(failed.status, 1, failed.stdout + failed.stderr);
     assert.ok(result.results.some((r: Result) => r.stage === "types" && !r.ok), failed.stdout);
     assert.ok(result.results.some((r: Result) => r.stage === "proof" && r.ok), failed.stdout);
-    assert.deepEqual(["gen", "check", "verify"].map((run) => fs.existsSync(path.join(root, "gen/proof/highest", run))), [false, true, true], "an edit to the proof file generates nothing again, and checks and verifies the Dafny it changed");
+    assert.deepEqual(["gen", "check", "verify"].map((run) => fs.existsSync(path.join(root, "gen/proof/highest", run))), [false, false, true], "an edit to the proof file runs Dafny against the changed unit without LemmaScript");
+    assert.match(read("gen/proof/highest/verify/highest.dfy", root), /lemma RecheckedBesideTheFailedCompiler/);
     assert.ok(!fs.existsSync(path.join(root, ".spec-cache/lock")));
   });
 
@@ -3546,6 +3549,7 @@ import { spawn } from "node:child_process";
 const writer = spawn(process.execPath, ["inherited.mjs"], { stdio: ["ignore", process.stdout, process.stderr] });
 writer.once("spawn", () => { fs.writeFileSync("writer.pid", String(writer.pid)); process.exit(0); });`,
       "accounting-run.ts": read("vibestack/run.ts"),
+      "memory.ts": read("vibestack/memory.ts"),
       "accounting-hold.mjs": 'process.send("ready");\nsetInterval(() => {}, 60_000);\n',
       "ps": `#!${process.execPath}
 import fs from "node:fs";
@@ -3642,6 +3646,7 @@ for (const mode of ["alive", "exited"]) {
       "short-watchdog.ts": read("vibestack/run.ts")
         .replace(/^const WATCH = .*;$/m, "const WATCH = 100;")
         .replace(/^const SLOTS = .*;$/m, "const SLOTS = 2;"),
+      "memory.ts": read("vibestack/memory.ts"),
       "inherited-output.mjs": `import { spawn } from "node:child_process";
 const mode = process.argv[2];
 const helper = spawn(process.execPath, ["hold-output.mjs", mode, String(process.pid)], {
@@ -4183,6 +4188,10 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
     assert.match(generated, /^export const takeRoute: TakeRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Post","path":"\/take"\};$/m);
     assert.match(generated, /^export const instances: \{ readonly Endpoint: readonly \[TakeRoute, ReadRoute, ReplaceRoute\] \} = \{ Endpoint: \[takeRoute, readRoute, replaceRoute\] \};$/m);
     assert.match(generated, /^export const replaceRoute: ReplaceRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Put","path":"\/take"\};$/m);
+    // A proof has nothing to say of an instance, and LemmaScript cannot read a tuple of records: it knows each instance's type by name and skips its constant.
+    assert.match(generated, /^\/\/@ declare-type TakeRoute = string\nexport interface TakeRoute \{/m);
+    assert.match(generated, /^\/\/@ skip\nexport const takeRoute: TakeRoute = /m);
+    assert.match(generated, /^\/\/@ skip\nexport const instances: /m);
     assert.match(read("gen/till.effect.vibe", valid.root), /^export const takeRoute: adapter_runtime\.Bound<T\.TakeRoute, undefined, T\.Event, "till"> = /m);
     assert.deepEqual(fs.readdirSync(path.join(valid.root, "gen")).filter((f) => /reflect|kinds|machine/.test(f)).sort(), ["_machine.ts", "desk.reflect.qnt", "kinds__endpoint.qnt", "machine.qnt", "till.reflect.qnt"]);
     const broken: [string[], string, string[]][] = [
@@ -4435,14 +4444,16 @@ export effect function flipped() {
     assert.deepEqual(stock.parseEvent({ type: "receive", sku: "a", get qty() { return reads++ ? 1000 : 2; }, extra: 1 }), { type: "receive", sku: "a", qty: 2 });
     assert.equal(stock.parseEvent({ type: "receive", sku: "a", qty: 1.5 }), undefined);
     // parseState admits exactly a value with the state's shape that keeps every rule, as a fresh copy.
-    const kept = { levels: { $a: 2 }, known: ["a"] };
+    const kept = { levels: { a: 2 }, known: ["a"] };
     const parsed = stock.parseState(kept);
-    assert.deepEqual(parsed, kept);
+    assert.deepEqual({ ...parsed, levels: { ...parsed.levels } }, kept);
     assert.ok(parsed !== kept && parsed.levels !== kept.levels, "a fresh copy");
+    assert.equal(Object.getPrototypeOf(parsed.levels), null);
     assert.equal(stock.level(parsed, "a"), 2);
+    assert.deepEqual(stock.parseLegacyState({ ...kept, levels: { $a: 2 } }), parsed);
     const refused = [
-      undefined, null, "state", [], { levels: { a: 2 }, known: ["a"] }, { levels: { $a: 1.5 }, known: ["a"] }, { levels: [], known: [] },
-      { ...kept, extra: 1 }, { levels: { $a: -1 }, known: ["a"] }, // the last has the right shape but breaks alwaysNoLevelIsNegative
+      undefined, null, "state", [], { levels: { a: 1.5 }, known: ["a"] }, { levels: [], known: [] },
+      { ...kept, extra: 1 }, { levels: { a: -1 }, known: ["a"] }, // the last has the right shape but breaks alwaysNoLevelIsNegative
     ];
     for (const x of refused) assert.equal(stock.parseState(x), undefined, JSON.stringify(x));
   });
@@ -6239,6 +6250,7 @@ pure def left(a: int, b: int): int = a % b`);
           "",
         ].join("\n"),
       });
+      fs.symlinkSync(scratchModules, path.join(custom, "node_modules"), "dir");
 
       const [accepted, badShard, missingWeights] = await Promise.all([
         runCli(cli, custom, "accept"),
@@ -8404,6 +8416,8 @@ await win.close();
     const exploreRes = await runCli(cli, brownfield, "explore");
     assert.equal(exploreRes.status, 0, exploreRes.stdout + exploreRes.stderr);
   });
+
+  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, and invalidate cache", verifyEmulateAndQaCli);
 }
 
 const LANES = process.env.CI ? Math.min(4, os.availableParallelism()) : Math.max(4, Math.min(8, os.availableParallelism()));

@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { encode } from "uqr";
-import { EXPOSURE, accepts, appDirAt, lanAddresses } from "../../device.ts";
+import { loadConfig } from "../../config.ts";
+import { EXPOSURE, accepts, appDirAt, detectNativeMode, lanAddresses, type NativeMode } from "../../device.ts";
 import { packageScripts } from "../../util.ts";
 
 type NonEmpty<T> = readonly [T, ...T[]];
@@ -62,24 +63,105 @@ async function servedAt(root: string, port: number, addresses: readonly string[]
   return undefined;
 }
 
+function portOfUrl(raw: string): number | undefined {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.port) {
+      const port = Number(parsed.port);
+      return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+    }
+    return parsed.protocol === "https:" ? 443 : parsed.protocol === "http:" ? 80 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function detectProjectNative(root: string, servedDir?: string): { mode: Exclude<NativeMode, "web">; relDir: string } | undefined {
+  const candidates: string[] = [];
+  const add = (dir: string) => {
+    const abs = realDir(dir);
+    if (abs !== undefined && inside(root, abs) && !candidates.includes(abs)) candidates.push(abs);
+  };
+  if (servedDir) add(servedDir);
+  add(root);
+  add(path.join(root, DEFAULT_APP));
+  try {
+    for (const rel of Object.values(loadConfig(root).spec.owners)) add(path.join(root, rel));
+  } catch { /* ignore unreadable config */ }
+  const appsDir = path.join(root, "apps");
+  if (fs.existsSync(appsDir)) {
+    try {
+      for (const entry of fs.readdirSync(appsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isDirectory()) add(path.join(appsDir, entry.name));
+      }
+    } catch { /* ignore */ }
+  }
+  for (const dir of candidates) {
+    const mode = detectNativeMode(dir);
+    if (mode !== "web") {
+      const rel = path.relative(root, dir).split(path.sep).join("/") || ".";
+      return { mode, relDir: rel };
+    }
+  }
+  return undefined;
+}
+
 /** Where an app of `project` answers, on Vite's ports or at `started`, the address of the app Studio runs. */
-export async function deviceView(project: string, started?: string): Promise<DeviceView> {
+export async function deviceView(
+  project: string,
+  started?: string,
+  options?: { platform?: NodeJS.Platform },
+): Promise<DeviceView> {
   const root = realDir(project) ?? project;
+  const platform = options?.platform ?? process.platform;
   const tried = Array.from({ length: PORTS_TRIED }, (_, offset) => VITE_PORT + offset);
-  const ports = [...new Set([...(started === undefined ? [] : [Number(new URL(started).port)]), ...tried])];
+  const startedPort = started === undefined ? undefined : portOfUrl(started);
+  const ports = [...new Set([...(startedPort === undefined ? [] : [startedPort]), ...tried])];
   const addresses = lanAddresses();
   const found = (await Promise.all(ports.map((port) => servedAt(root, port, addresses)))).filter((served) => served !== undefined);
   const shared = found.find((served) => served.network.length > 0);
   const app = found.find((served) => served.network.length === 0 && (shared === undefined || served.dir === shared.dir)) ?? shared;
   const served = shared ?? app;
-  const named = served === undefined ? (fs.existsSync(path.join(root, DEFAULT_APP, "package.json")) ? DEFAULT_APP : undefined) : path.relative(root, served.dir) || ".";
-  const chosen = named === undefined || named === DEFAULT_APP ? "" : ` --app ${shellWord(named)}`;
-  const simulated = shared?.reusePort === undefined ? ` --host 127.0.0.1${chosen}` : `${chosen} --port ${String(shared.reusePort)}`;
-  const commands: DeviceCommand[] = named === undefined || packageScripts(root).cli === undefined ? [] : [
-    ...(shared === undefined ? [{ device: "phone" as const, command: `pnpm cli device${chosen}` }] : []),
-    ...(process.platform === "darwin" ? [{ device: "ios" as const, command: `pnpm cli device --ios${simulated}` }] : []),
-    { device: "android", command: `pnpm cli device --android${simulated}` },
-  ];
+  const hasCli = packageScripts(root).cli !== undefined;
+  const native = detectProjectNative(root, served?.dir);
+
+  let commands: DeviceCommand[];
+  if (native !== undefined) {
+    const appRel = native.relDir;
+    const isDefaultOrRoot = appRel === "." || appRel === DEFAULT_APP;
+    const appFlag = isDefaultOrRoot ? "" : ` --app ${shellWord(appRel)}`;
+    if (native.mode === "capacitor") {
+      const chosen = appRel === DEFAULT_APP ? "" : (appRel === "." && !hasCli ? "" : ` --app ${shellWord(appRel)}`);
+      const simulated = shared?.reusePort === undefined ? ` --host 127.0.0.1${chosen}` : `${chosen} --port ${String(shared.reusePort)}`;
+      const base = hasCli ? "pnpm cli device" : "vibestack device";
+      commands = [
+        ...(hasCli && shared === undefined ? [{ device: "phone" as const, command: `pnpm cli device${chosen}` }] : []),
+        ...(platform === "darwin" ? [{ device: "ios" as const, command: `${base} --capacitor --ios${hasCli ? simulated : chosen}` }] : []),
+        { device: "android", command: `${base} --capacitor --android${hasCli ? simulated : chosen}` },
+      ];
+    } else if (native.mode === "tauri") {
+      const base = hasCli ? "pnpm cli device" : "vibestack device";
+      commands = [
+        ...(platform === "darwin" ? [{ device: "ios" as const, command: `${base} --tauri --ios${appFlag}` }] : []),
+        { device: "android", command: `${base} --tauri --android${appFlag}` },
+      ];
+    } else {
+      commands = [
+        ...(platform === "darwin" ? [{ device: "ios" as const, command: `vibestack device --uniffi --ios${appFlag}` }] : []),
+        { device: "android", command: `vibestack device --uniffi --android${appFlag}` },
+      ];
+    }
+  } else {
+    const named = served === undefined ? (fs.existsSync(path.join(root, DEFAULT_APP, "package.json")) ? DEFAULT_APP : undefined) : path.relative(root, served.dir) || ".";
+    const chosen = named === undefined || named === DEFAULT_APP ? "" : ` --app ${shellWord(named)}`;
+    const simulated = shared?.reusePort === undefined ? ` --host 127.0.0.1${chosen}` : `${chosen} --port ${String(shared.reusePort)}`;
+    commands = named === undefined || !hasCli ? [] : [
+      ...(shared === undefined ? [{ device: "phone" as const, command: `pnpm cli device${chosen}` }] : []),
+      ...(platform === "darwin" ? [{ device: "ios" as const, command: `pnpm cli device --ios${simulated}` }] : []),
+      { device: "android", command: `pnpm cli device --android${simulated}` },
+    ];
+  }
+
   const [first, ...more] = shared?.network ?? [];
   return {
     ...(app?.local === undefined ? {} : { local: app.local }),

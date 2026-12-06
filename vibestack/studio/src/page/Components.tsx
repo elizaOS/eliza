@@ -7,30 +7,19 @@ import { Button, Checkbox, EmptyState, Input, cn, focusRing } from "@repo/ui";
 import { Machine } from "../../gen/components.effect.vibe";
 import { useMachine } from "../../gen/components.react.ts";
 import { initial, type Event } from "../../gen/components.ts";
-import type { RuleMeta, RuleRole, SimResult, SpecModelGraph } from "../graph.ts";
+import type { RuleMeta, SimResult, SpecModelGraph } from "../graph.ts";
 import type { Component, ComponentIndex, Prop, Story } from "../../../stories/emit.ts";
 import {
-  S, clip, graphOf, isDarkTheme, openComponent, openStateFocus, reveal, select, useStudio,
+  S, graphOf, isDarkTheme, openComponent, openStateFocus, reveal, select, useStudioSelector,
 } from "./studio.ts";
 import {
-  breadcrumbOf, buildHierarchy, buildStageArgs, descendantsOf, dispatchPreviewAction, getCatalog, isLayoutComponent,
-  useModelSim, usePreviewHost, type Arg, type Hierarchy, type PreviewInfo,
+  ROLE_GLYPH_META, breadcrumbOf, buildHierarchy, buildStageArgs, descendantsOf, dispatchPreviewAction,
+  formatStateValue, getCatalog, isLayoutComponent, transitionNameFromGuard, useModelSim, usePreviewHost,
+  type Arg, type Hierarchy, type PreviewInfo,
 } from "./componentsModel.ts";
-import { CollapsibleSection, Dot, Icon, IconButton, InlineMarkdown, InspectorToggle, Tooltip } from "./text.tsx";
+import { CollapsibleSection, Dot, Icon, IconButton, InlineMarkdown, InspectorToggle, ViewportToggle } from "./text.tsx";
 
 const STORYBOOK = "http://localhost:6006";
-
-const ROLE_GLYPH: Record<RuleRole, string> = {
-  domain: "◇",
-  transition: "→",
-  always: "∀",
-  step: "⊢",
-  sometimes: "⚑",
-  leadsTo: "↝",
-  law: "≡",
-  refines: "≡",
-  helper: "◇",
-};
 
 function argsParam(args: Record<string, Arg>): string {
   const safe = (s: string) => /^[\w .-]*$/.test(s);
@@ -48,14 +37,6 @@ function previewUrl(storybook: string, story: string, args: Record<string, Arg> 
 const typeOf = (p: Prop) => (p.options ? p.options.map((o) => JSON.stringify(o)).join(" | ") : p.kind);
 const isArg = (v: unknown): v is Arg => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 
-function formatStateValue(value: unknown): string {
-  if (value === null || value === undefined) return String(value);
-  if (typeof value === "boolean" || typeof value === "number") return String(value);
-  if (typeof value === "string") return clip(value, 25);
-  if (Array.isArray(value)) return `${value.length} item${value.length === 1 ? "" : "s"}`;
-  return "{…}";
-}
-
 function stateEntries(state: unknown): { key: string; value: unknown; text: string }[] {
   if (!state || typeof state !== "object" || Array.isArray(state)) return [];
   return Object.entries(state as Record<string, unknown>).map(([key, value]) => ({
@@ -63,13 +44,6 @@ function stateEntries(state: unknown): { key: string; value: unknown; text: stri
     value,
     text: formatStateValue(value),
   }));
-}
-
-function transitionNameFromGuard(symbol: string): string {
-  if (symbol.startsWith("can") && symbol.length > 3 && /^[A-Z]/.test(symbol[3])) {
-    return symbol[3].toLowerCase() + symbol.slice(4);
-  }
-  return symbol;
 }
 
 function matchGuard(symbol: string, sim: SimResult | undefined): { kind: "guard" | "helper"; allowed?: boolean; eventName?: string } {
@@ -450,12 +424,14 @@ function hasInteractiveControl(prop: Prop): boolean {
 }
 
 function PropControl({
+  componentId,
   prop,
   story,
   current,
   onChange,
   compact = false,
 }: {
+  componentId: string;
   prop: Prop;
   story: Story | undefined;
   current: unknown;
@@ -491,7 +467,7 @@ function PropControl({
   if (prop.kind === "number" || prop.kind === "string") {
     return (
       <Input
-        key={`${story?.id} ${prop.name}`}
+        key={`${componentId} ${story?.id ?? ""} ${prop.name}`}
         className={cn("h-8 font-mono text-xs", compact ? "w-full" : "w-44")}
         type={prop.kind === "number" ? "number" : "text"}
         aria-label={prop.name}
@@ -529,7 +505,7 @@ function PropsTable({
                 <code className="font-mono text-muted-foreground break-all">{typeOf(p)}</code>
               </div>
               {hasInteractiveControl(p) && (
-                <PropControl prop={p} story={story} current={current} onChange={(v) => onEdit(p.name, v)} compact />
+                <PropControl componentId={component.id} prop={p} story={story} current={current} onChange={(v) => onEdit(p.name, v)} compact />
               )}
               {p.description && (
                 <p className="text-muted-foreground">
@@ -568,7 +544,7 @@ function PropsTable({
                   )}
                 </td>
                 <td className="px-3 py-2 align-top">
-                  <PropControl prop={p} story={story} current={current} onChange={(v) => onEdit(p.name, v)} />
+                  <PropControl componentId={component.id} prop={p} story={story} current={current} onChange={(v) => onEdit(p.name, v)} />
                 </td>
                 <td className="px-3 py-2 align-top text-muted-foreground">
                   {p.description ? <InlineMarkdown text={p.description} /> : ""}
@@ -694,7 +670,7 @@ function ElementInspector({
                 onClick={() => reveal(graph!.file, rule.key)}
                 className={cn(focusRing, "flex items-baseline gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left text-xs transition-colors duration-fast hover:bg-accent")}
               >
-                <span className="font-mono text-primary">{ROLE_GLYPH[rule.role]}</span>
+                <span className="font-mono text-primary">{ROLE_GLYPH_META[rule.role].symbol}</span>
                 <span className="min-w-0 flex-1 text-foreground">{rule.heading}</span>
               </button>
             )) : component.citations?.map((cit) => (
@@ -761,36 +737,6 @@ function StoryButtons({
         >
           {s.name}
         </button>
-      ))}
-    </div>
-  );
-}
-
-function ViewportToggle({
-  viewport,
-  onChange,
-}: {
-  viewport: "desktop" | "mobile";
-  onChange: (vp: "desktop" | "mobile") => void;
-}) {
-  return (
-    <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
-      {(["desktop", "mobile"] as const).map((vp) => (
-        <Tooltip key={vp} label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"} align="right">
-          <button
-            type="button"
-            aria-label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"}
-            aria-pressed={viewport === vp}
-            onClick={() => onChange(vp)}
-            className={cn(
-              focusRing,
-              "grid size-6 place-items-center rounded-sm transition-colors duration-fast",
-              viewport === vp ? "bg-accent text-primary" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Icon name={vp} className="size-3.5" />
-          </button>
-        </Tooltip>
       ))}
     </div>
   );
@@ -989,7 +935,9 @@ function PrimitiveViewer({
 
 /** The generated catalog's selected preview. @model spec/components.md */
 export function Components({ index }: { index: ComponentIndex }) {
-  useStudio();
+  const railCollapsed = useStudioSelector(() => S.railCollapsed);
+  const selectedId = useStudioSelector(() => S.selectedComponentId);
+  useStudioSelector(() => S.theme);
   const [query, setQuery] = useState("");
   const catalog = useMemo(() => getCatalog(), []);
   const { state: selection = initial, can, send } = useMachine(catalog);
@@ -1024,7 +972,6 @@ export function Components({ index }: { index: ComponentIndex }) {
     void catalog.runPromiseExit(Effect.flatMap(Effect.service(Machine), (m) => m.send({ type: "load", counts, key })));
   }, [catalog, key, counts]);
 
-  const selectedId = S.selectedComponentId;
   useEffect(() => {
     if (!selectedId || selection.key !== key) return;
     const at = index.components.findIndex((c) => c.id === selectedId || c.name === selectedId);
@@ -1064,7 +1011,7 @@ export function Components({ index }: { index: ComponentIndex }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {S.railCollapsed && (
+      {railCollapsed && (
         <nav aria-label="Component switcher" className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-1.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {topComponents.map((c) => {
