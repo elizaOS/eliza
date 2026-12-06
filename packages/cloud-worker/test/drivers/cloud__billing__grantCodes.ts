@@ -1,9 +1,10 @@
 // spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"
 import { Deployment, deploymentLayer, parseProfile } from "@elizaos/cloud";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import type { Driver, Options } from "../../gen/cloud__billing__grantCodes.conformance.ts";
 import type { Code, CodeEffect, Event, RedeemAnswer } from "../../gen/cloud__billing__grantCodes.ts";
 import { codeKey, codes, disableGrantCodes, mintGrantCodes, redeemIn, revokeGrants } from "../../src/billing/grant-codes.vibe";
+import { parsePlanKey } from "../../src/billing/plans.vibe";
 import { reconcileSubscription } from "../../src/billing/subscriptions.vibe";
 import { Refused } from "../../src/http/refusal.vibe";
 import type { Store, Tx } from "../../src/store/connection.vibe";
@@ -18,7 +19,11 @@ let deployment: Promise<Layer.Layer<Deployment>> | undefined;
 let mintedText: string | undefined;
 let mintedKey: string | undefined;
 let lastAnswer: RedeemAnswer = { tag: "NoAnswer" };
-let emitted: ReadonlyArray<CodeEffect> = [];
+const grantRows = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({
+  id: Schema.String, plan_key: Schema.String, starts: Schema.Number, ends: Schema.NullOr(Schema.Number),
+  revoked: Schema.Boolean, open_month: Schema.Boolean, paid_subscription: Schema.Boolean,
+})));
+let priorGrants = new Map<string, boolean>();
 const realToSpecGrant = new Map<string, string>();
 const usedSpecGrants = new Set<string>();
 
@@ -84,8 +89,38 @@ async function prepareRedeem(event: Extract<Event, { type: "redeem" }>, current:
   return userId;
 }
 
+async function savedGrants() {
+  if (mintedKey === undefined) return [];
+  return grantRows(await cloud.sql(`
+    SELECT g.id, g.plan_key, g.effective_from::double precision AS starts, g.effective_until::double precision AS ends, g.revoked,
+      EXISTS (SELECT 1 FROM allowance_periods p WHERE p.organization_id = g.organization_id
+        AND starts_with(p.key, 'grant/' || g.id || '/') AND p.status = 'open') AS open_month,
+      EXISTS (SELECT 1 FROM subscriptions s WHERE s.key = g.organization_id AND s.status = 'active') AS paid_subscription
+    FROM grants g WHERE g.code_key = $1 ORDER BY g.id`, [mintedKey]));
+}
+
+async function observedOutput(): Promise<ReadonlyArray<CodeEffect>> {
+  const changes: CodeEffect[] = [];
+  for (const row of await savedGrants()) {
+    const previous = priorGrants.get(row.id);
+    const grantId = realToSpecGrant.get(row.id) ?? row.id;
+    if (previous === undefined) {
+      const planKey = parsePlanKey(row.plan_key);
+      if (planKey === undefined || row.revoked || row.open_month === row.paid_subscription) {
+        throw new Error("The issued grant and its first allowance month disagree");
+      }
+      changes.push({ tag: "OpenGrantMonths", grantId, planKey, startsAt: row.starts,
+        ends: row.ends === null ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: row.ends } });
+    } else if (!previous && row.revoked) {
+      if (row.open_month) throw new Error("A revoked grant still has open allowance months");
+      changes.push({ tag: "RetireGrantMonths", grantId });
+    }
+  }
+  return changes;
+}
+
 async function dispatch(_key: string, event: Event): Promise<"accepted" | "refused"> {
-  emitted = [];
+  priorGrants = new Map((await savedGrants()).map((grant) => [grant.id, grant.revoked]));
   switch (event.type) {
     case "mint": {
       if (mintedText !== undefined) return "refused";
@@ -119,7 +154,6 @@ async function dispatch(_key: string, event: Event): Promise<"accepted" | "refus
       if (done.kind === "failed" && done.tag === "InvalidGrantCodeRequest") return "refused";
       const revoked = must("revoking grant", done);
       if (revoked === 0) return "refused";
-      emitted = [{ tag: "RetireGrantMonths", grantId: realToSpecGrant.get(target.grantId) ?? target.grantId }];
       return "accepted";
     }
     case "redeem": {
@@ -143,10 +177,6 @@ async function dispatch(_key: string, event: Event): Promise<"accepted" | "refus
       if (!answer.replayed) {
         realToSpecGrant.set(answer.grant.id, event.grantId);
         usedSpecGrants.add(event.grantId);
-        const ends = answer.grant.effectiveUntil === null
-          ? { tag: "NeverEnds" as const }
-          : { tag: "EndsAt" as const, endsAtMs: answer.grant.effectiveUntil };
-        emitted = [{ tag: "OpenGrantMonths", grantId: event.grantId, planKey: current.planKey, startsAt: answer.grant.effectiveFrom, ends }];
       }
       const specGrantId = realToSpecGrant.get(answer.grant.id) ?? event.grantId;
       lastAnswer = { tag: "Answered", organizationId: event.organizationId, grantId: specGrantId, replayed: answer.replayed };
@@ -173,7 +203,7 @@ export const driver: Driver & AsyncDisposable = {
     mintedText = undefined;
     mintedKey = undefined;
     lastAnswer = { tag: "NoAnswer" };
-    emitted = [];
+    priorGrants.clear();
     realToSpecGrant.clear();
     usedSpecGrants.clear();
     await cloud.reset(["org1", "org2"]);
@@ -181,7 +211,7 @@ export const driver: Driver & AsyncDisposable = {
   },
   dispatch,
   observe,
-  observeOutput: () => emitted,
+  observeOutput: observedOutput,
   [Symbol.asyncDispose]: () => cloud.dispose(),
 };
 
