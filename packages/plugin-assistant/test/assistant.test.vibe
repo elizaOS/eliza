@@ -167,6 +167,31 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish 
   }
 })
 
+it.effect('A stated local reminder time the zone repeats is refused rather than silently kept at one of its occurrences, and the same day at a time that occurs once is saved (spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn"; spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that")', effect () => {
+  const seen = ports()
+  const roomId = "room-4" as UUID
+  const planned = (title: string, due: ReminderDue) => ({ ...asked("c"), roomId, plan: { title, due } })
+  provide portsLayer(seen) {
+    try stateOwnerZone("Antarctica/Troll")
+    seen.answers.push(check({}), check({}), check({}))
+    const repeated = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2030-10-27", time: "01:30" })))
+    const skipped = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2030-03-31", time: "01:30" })))
+    const unique = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2030-10-27", time: "03:30" })))
+    const [row] = rowsOf(seen, reminderKind)
+    try equal({
+      repeated: outcomeOf(repeated),
+      skipped: outcomeOf(skipped),
+      unique: [unique.success, row.trigger],
+      kept: rowsOf(seen, reminderKind).length,
+    }, {
+      repeated: { success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" },
+      skipped: { success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" },
+      unique: [true, { kind: "once", atIso: "2030-10-27T03:30:00.000Z" }],
+      kept: 1,
+    })
+  }
+})
+
 it.effect(`Show Reminders while a reminder I asked for in chat is saved, and save it from any owner chat but never for another role (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked")`, effect () => {
   const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
   try Effect.try(() => runtime.contexts.tryRegister(remindersContext))
