@@ -2758,7 +2758,7 @@
     },
     "spec/agent/index.md": {
       "@document": [
-        "fff50b3e6922"
+        "9840c84237ab"
       ]
     },
     "spec/core/notifications/index.md": {
@@ -2837,6 +2837,53 @@
         "a72dbb8e6a5d",
         "91f991c88875",
         "ce9d79f36904"
+      ]
+    },
+    "spec/agent/notificationSummaries.md": {
+      "@document": [
+        "51c176a24f2b"
+      ],
+      "## Story: Summarize notifications without leaking secrets or exceeding consent": [
+        "449958f2ba88"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Summarization and cloud fallback start off until the owner enables them": [
+        "c259c8ebe696",
+        "83e1575fe928"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications": [
+        "587ed8847b1a",
+        "4c4086e8c452",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission": [
+        "e39386ce5a7e",
+        "27d6ec53774c",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Conversations stay out of promotional bundles": [
+        "cec67ceb832f",
+        "68863b11c8c9",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Summarizing records only clear summaries in a digest bounded to 50 entries": [
+        "691c09241108",
+        "c65a280ffe4a",
+        "c3459fa1f431"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Disabling summarization or opting out a package immediately purges matching digest entries": [
+        "a8abbed36cae",
+        "1e8bb7825903",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Clear notifications can be summarized locally, via consented cloud, or deterministically, while sensitive ones redact and opt-out purges the digest": [
+        "e3b0c44298fc",
+        "e4328033139c",
+        "1e6909371f25"
+      ],
+      "Story: Summarize notifications without leaking secrets or exceeding consent / Each change to notification summaries has a route of its own that sends its step, and status and digest are read over two more": [
+        "e3b0c44298fc",
+        "55b59a3c675d",
+        "e5a159acca1d"
       ]
     },
     "spec/agent/plugins/bundle.md": {
