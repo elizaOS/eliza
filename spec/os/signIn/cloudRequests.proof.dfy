@@ -1,4 +1,4 @@
-lemma lawASentRequestIsAdmittedOnTheOrigin_ensures(routes: agent__access__routes_RouteList, h: Holding, origin: cloud__client_BaseUrl, request: agent__access__routes_Request, headers: seq<string>)
+lemma lawASentRequestIsAdmittedOnTheOrigin_ensures(routes: seq<agent__access__routes_Group>, h: Holding, origin: cloud__client_BaseUrl, request: agent__access__routes_Request, headers: seq<string>)
   ensures (lawASentRequestIsAdmittedOnTheOrigin(routes, h, origin, request, headers) == true)
 {
   var admission := agent__access__routes_admission(routes, request);
@@ -89,21 +89,6 @@ lemma RouteMatchesFold(r: cloud__client_DeviceRoute, parts: seq<string>)
     assert parts == prefix + [last];
     RouteMatchesFold(r, prefix);
     ProofLib.FoldLeftAppend(f, 0, prefix, last);
-    var prev := Std.Collections.Seq.FoldLeft(f, 0, prefix);
-    var res := Std.Collections.Seq.FoldLeft(f, 0, parts);
-    if res == |parts| {
-      assert prev == |prefix|;
-      assert cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, |prefix|, cloud__client_Segment.Literal("")), last);
-      forall k | 0 <= k < |parts|
-        ensures cloud__client_segmentMatches((if k < |r.path| then r.path[k] else cloud__client_Segment.Literal("")), parts[k])
-      {
-        if k < |prefix| {
-          assert parts[k] == prefix[k];
-        } else {
-          assert k == |prefix| && parts[k] == last;
-        }
-      }
-    }
   }
 }
 
