@@ -1,4 +1,4 @@
-lemma lawLongestClaimWins_ensures(routes: seq<Group>, request: Request)
+lemma lawLongestClaimWins_ensures(routes: RouteList, request: Request)
   ensures (lawLongestClaimWins(routes, request) == true)
 {
   AdmissionIsFilter(routes, request);
