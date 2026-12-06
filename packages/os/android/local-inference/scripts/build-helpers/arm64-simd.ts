@@ -66,6 +66,8 @@ export const ANDROID_ARM64_KLEIDIAI_SYMBOLS = [
  *
  * Returns an empty array for any non-arm64 ABI so callers can splat it
  * unconditionally.
+ *
+ * @throws {never}
  */
 export function androidArm64SimdCmakeFlags(
   abi: string,
@@ -92,6 +94,8 @@ export function androidArm64SimdCmakeFlags(
 /**
  * Returns any required KleidiAI runtime-dispatch or Q4_0 microkernel symbols
  * missing from an unstripped `llvm-nm` symbol table of `libelizainference.so`.
+ *
+ * @throws {never}
  */
 export function missingKleidiAiSymbols(symbolTable: string): string[] {
   return ANDROID_ARM64_KLEIDIAI_SYMBOLS.filter(
