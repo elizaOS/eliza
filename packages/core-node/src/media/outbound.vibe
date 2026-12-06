@@ -24,41 +24,160 @@ module node {
   import { Buffer } from "node:buffer"
   import type { FetchLike } from "./fetch.vibe"
 
+  const UTF8_ENCODER = new TextEncoder()
+
   export class DataUrlMaxBytesError extends Error {}
+
+  function base64Sextet(code: number): number {
+    if (code >= 0x41 && code <= 0x5a) return code - 0x41
+    if (code >= 0x61 && code <= 0x7a) return code - 0x61 + 26
+    if (code >= 0x30 && code <= 0x39) return code - 0x30 + 52
+    if (code === 0x2b) return 62
+    if (code === 0x2f) return 63
+    return -1
+  }
+
+  function isAsciiWhitespace(code: number): boolean {
+    return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20
+  }
+
+  function hexDigit(code: number): number {
+    if (code >= 0x30 && code <= 0x39) return code - 0x30
+    if (code >= 0x41 && code <= 0x46) return code - 0x41 + 10
+    if (code >= 0x61 && code <= 0x66) return code - 0x61 + 10
+    return -1
+  }
+
+  function nextUrlCode(text: string, start: number): { code: number; next: number } | undefined {
+    let index = start
+    while (index < text.length) {
+      const code = text.charCodeAt(index)
+      if (code === 0x23) return undefined
+      if (code === 0x09 || code === 0x0a || code === 0x0d) {
+        index += 1
+        continue
+      }
+      return { code, next: index + 1 }
+    }
+    return undefined
+  }
 
   /** @throws {Error} */
   export function decodeBoundedBase64DataUrl(payload: string, maxBytes: number): Buffer {
     if (!(maxBytes >= 0)) {
       throw new DataUrlMaxBytesError()
     }
-    let dataChars = 0
-    for (let index = 0; index < payload.length; index += 1) {
-      let ch = payload[index] as string
-      if (ch === "%") {
-        const hex = payload.slice(index + 1, index + 3)
-        if (!/^[0-9a-fA-F]{2}$/.test(hex)) break
-        ch = String.fromCharCode(Number.parseInt(hex, 16))
-        index += 2
+    const out: number[] = []
+    const pushByte = (byte: number): void => {
+      if (out.length >= maxBytes) {
+        throw new DataUrlMaxBytesError()
       }
-      if (/\s/.test(ch) || ch === "=") continue
-      if (/^[A-Za-z0-9+/]$/.test(ch)) {
-        dataChars += 1
-        if (Math.floor((dataChars * 3) / 4) > maxBytes) {
-          throw new DataUrlMaxBytesError()
+      out.push(byte)
+    }
+    const quad = [0, 0, 0, 0]
+    let quadLen = 0
+    let padCount = 0
+    let cursor = 0
+    while (true) {
+      const step = nextUrlCode(payload, cursor)
+      if (!step) break
+      cursor = step.next
+      let code = step.code
+      if (code === 0x25) {
+        const h1 = nextUrlCode(payload, cursor)
+        const h2 = h1 ? nextUrlCode(payload, h1.next) : undefined
+        const d1 = h1 ? hexDigit(h1.code) : -1
+        const d2 = h2 ? hexDigit(h2.code) : -1
+        if (h2 && d1 >= 0 && d2 >= 0) {
+          code = (d1 << 4) | d2
+          cursor = h2.next
         }
       }
+      if (isAsciiWhitespace(code)) continue
+      if (code === 0x3d) {
+        padCount += 1
+        if (quadLen < 2 || quadLen + padCount > 4) {
+          throw new Error("Malformed base64 padding in data URL")
+        }
+        continue
+      }
+      if (padCount > 0) {
+        throw new Error("Unexpected base64 character after padding in data URL")
+      }
+      const sextet = base64Sextet(code)
+      if (sextet < 0) {
+        throw new Error("Invalid base64 character in data URL")
+      }
+      quad[quadLen] = sextet
+      quadLen += 1
+      if (quadLen === 4) {
+        pushByte(((quad[0] as number) << 2) | ((quad[1] as number) >> 4))
+        pushByte((((quad[1] as number) & 0x0f) << 4) | ((quad[2] as number) >> 2))
+        pushByte((((quad[2] as number) & 0x03) << 6) | (quad[3] as number))
+        quadLen = 0
+      }
     }
-    const normalized = decodeURIComponent(payload).replace(/\s+/g, "")
-    const buffer = Buffer.from(normalized, "base64")
-    if (buffer.length > maxBytes) {
-      throw new DataUrlMaxBytesError()
+    if (padCount > 0 && quadLen + padCount !== 4) {
+      throw new Error("Incomplete base64 padding in data URL")
     }
-    return buffer
+    if (quadLen === 1) {
+      throw new Error("Truncated base64 quantum in data URL")
+    }
+    if (quadLen === 2) {
+      pushByte(((quad[0] as number) << 2) | ((quad[1] as number) >> 4))
+    } else if (quadLen === 3) {
+      pushByte(((quad[0] as number) << 2) | ((quad[1] as number) >> 4))
+      pushByte((((quad[1] as number) & 0x0f) << 4) | ((quad[2] as number) >> 2))
+    }
+    return Buffer.from(out)
   }
 
-  /** @throws {never} */
-  export async function openDataUrlResponse(url: string): Promise<Response> {
-    return await fetch(url)
+  /** @throws {Error} */
+  export function decodeBoundedRawDataUrl(payload: string, maxBytes: number): Buffer {
+    if (!(maxBytes >= 0)) {
+      throw new DataUrlMaxBytesError()
+    }
+    const out: number[] = []
+    const pushByte = (byte: number): void => {
+      if (out.length >= maxBytes) {
+        throw new DataUrlMaxBytesError()
+      }
+      out.push(byte)
+    }
+    let cursor = 0
+    while (cursor < payload.length) {
+      const code = payload.charCodeAt(cursor)
+      if (code === 0x23) break
+      if (code === 0x09 || code === 0x0a || code === 0x0d) {
+        cursor += 1
+        continue
+      }
+      if (code === 0x25) {
+        const h1 = nextUrlCode(payload, cursor + 1)
+        const h2 = h1 ? nextUrlCode(payload, h1.next) : undefined
+        const d1 = h1 ? hexDigit(h1.code) : -1
+        const d2 = h2 ? hexDigit(h2.code) : -1
+        if (h2 && d1 >= 0 && d2 >= 0) {
+          pushByte((d1 << 4) | d2)
+          cursor = h2.next
+          continue
+        }
+        pushByte(0x25)
+        cursor += 1
+        continue
+      }
+      if (code < 0x80) {
+        pushByte(code)
+        cursor += 1
+        continue
+      }
+      const cp = payload.codePointAt(cursor) ?? code
+      cursor += cp > 0xffff ? 2 : 1
+      for (const byte of UTF8_ENCODER.encode(String.fromCodePoint(cp))) {
+        pushByte(byte)
+      }
+    }
+    return Buffer.from(out)
   }
 
   /** @throws {never} */
@@ -74,13 +193,20 @@ module node {
 import {
   DataUrlMaxBytesError,
   decodeBoundedBase64DataUrl,
+  decodeBoundedRawDataUrl,
   fetchWithTimeout,
-  openDataUrlResponse,
   platformFetch,
 } from node
 
 function isDataUrl(url: string): boolean {
   return url.trim().slice(0, 5).toLowerCase() === "data:"
+}
+
+function findDataUrlComma(url: string): number {
+  const comma = url.indexOf(",")
+  if (comma < 0) return -1
+  const hash = url.slice(0, comma).indexOf("#")
+  return hash >= 0 ? -1 : comma
 }
 
 function parseDataUrlHeader(header: string): { isBase64: boolean; mediaType: string | undefined } {
@@ -100,7 +226,7 @@ export function summarizeOutboundAttachmentUrl(url: string): {
 } {
   const trimmed = url.trim()
   if (isDataUrl(trimmed)) {
-    const comma = trimmed.indexOf(",")
+    const comma = findDataUrlComma(trimmed)
     const { mediaType } = parseDataUrlHeader(comma >= 0 ? trimmed.slice(5, comma) : "")
     return { scheme: "data", path: mediaType || "application/octet-stream" }
   }
@@ -120,7 +246,7 @@ effect function decodeDataUrl(
   url: string,
   maxBytes: number,
 ) {
-  const comma = url.indexOf(",")
+  const comma = findDataUrlComma(url)
   if (!isDataUrl(url) || comma < 0) {
     throw new MediaFetchError("fetch_failed", "malformed data URL")
   }
@@ -129,30 +255,16 @@ effect function decodeDataUrl(
   const { isBase64, mediaType } = parseDataUrlHeader(header)
   const mime = mediaType?.toLowerCase() || "application/octet-stream"
 
-  const buffer = isBase64
-    ? Effect.try({
-        try: () => decodeBoundedBase64DataUrl(payload, maxBytes),
-        catch: (cause) =>
-          cause instanceof DataUrlMaxBytesError
-            ? new MediaFetchError("max_bytes", `data URL exceeds maxBytes ${maxBytes}`)
-            : new MediaFetchError("fetch_failed", "failed to decode data URL", cause),
-      })
-    : effect {
-        const response = foreign(() => openDataUrlResponse(url)) catch effect (failure) => {
-          throw new MediaFetchError(
-            "fetch_failed",
-            "failed to decode data URL",
-            failure.cause,
-          )
-        }
-        return try ensuring(
-          readResponseWithLimit(response, maxBytes),
-          effect {
-            foreign(() => response.body?.cancel()) catch () => undefined
-          },
-        )
-      }
-  const resolved = try buffer
+  const resolved = try Effect.try({
+    try: () =>
+      isBase64
+        ? decodeBoundedBase64DataUrl(payload, maxBytes)
+        : decodeBoundedRawDataUrl(payload, maxBytes),
+    catch: (cause) =>
+      cause instanceof DataUrlMaxBytesError
+        ? new MediaFetchError("max_bytes", `data URL exceeds maxBytes ${maxBytes}`)
+        : new MediaFetchError("fetch_failed", "failed to decode data URL", cause),
+  })
   if (resolved.length === 0) {
     throw new MediaFetchError("fetch_failed", "data URL contained no bytes")
   }
