@@ -51,17 +51,10 @@ interface AccountsInstance {
 
 const instances = new Map<string, AccountsInstance>()
 
-function deferred<A>(): Deferred<A> {
-  let resolve!: (value: A) => void
-  const promise = new Promise<A>((res) => { resolve = res })
-  return { promise, resolve }
-}
+const deferred = <A>(): Deferred<A> => Promise.withResolvers<A>()
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  })
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 }
 
 function decodeForm(request: HttpClientRequest.HttpClientRequest): Record<string, string> {
@@ -245,9 +238,7 @@ async function observeState(instance: AccountsInstance): Promise<Observed> {
 
 export const driver: Driver<Observed> & { [Symbol.asyncDispose](): Promise<void> } = {
   async reset() {
-    for (const instance of instances.values()) {
-      await drain(instance)
-    }
+    await Promise.all([...instances.values()].map(drain))
     instances.clear()
   },
   async dispatch(key: string, event: Event) {

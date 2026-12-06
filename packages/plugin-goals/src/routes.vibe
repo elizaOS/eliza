@@ -14,11 +14,11 @@ export interface GoalRouteReply {
   readonly body: object
 }
 
-export interface GoalRoute {
-  readonly method: "GET" | "POST"
+export type GoalRoute = {
   readonly path: string
-  readonly query?: readonly { readonly key: string; readonly accepts: { readonly kind: "any" } }[]
+  readonly method: "GET" | "POST"
   readonly maxBodyBytes?: number
+  readonly query?: readonly { readonly key: string; readonly accepts: { readonly kind: "any" } }[]
   readonly handler: (input: GoalRouteInput) => Promise<GoalRouteReply>
 }
 

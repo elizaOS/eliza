@@ -61,18 +61,18 @@ effect function githubDeviceForm(path: "/login/device/code" | "/login/oauth/acce
 }
 
 export effect function openGitHubDeviceFlow() {
-  const kept = try Ref.make(initial)
-  const machine = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
+  const stateRef = try Ref.make(initial)
+  const flowMachine = try machineOver(() => Ref.get(stateRef), (updated) => Ref.set(stateRef, updated))
   return {
-    state: () => machine.get(),
+    state: () => flowMachine.get(),
     start: (binding: GithubDeviceBinding, nowMs: number, deadline: number, intervalSeconds: number, by: Sender<"GitHubDeviceHost">) =>
-      machine.send({ type: "startGitHubDevice", binding, nowMs, deadline, intervalSeconds }, by),
+      flowMachine.send({ type: "startGitHubDevice", binding, nowMs, deadline, intervalSeconds }, by),
     poll: (binding: GithubDeviceBinding, nowMs: number, by: Sender<"GitHubDeviceHost">) =>
-      machine.send({ type: "pollGitHubDevice", binding, nowMs }, by),
+      flowMachine.send({ type: "pollGitHubDevice", binding, nowMs }, by),
     expire: (nowMs: number, by: Sender<"GitHubDeviceHost">) =>
-      machine.send({ type: "expireGitHubDevice", nowMs }, by),
+      flowMachine.send({ type: "expireGitHubDevice", nowMs }, by),
     observe: (binding: GithubDeviceBinding, pollAt: number, observation: GithubDeviceObservation, by: Sender<"GitHubDeviceAdapter">) =>
-      machine.send({ type: "observeGitHubDevice", binding, pollAt, observation }, by),
+      flowMachine.send({ type: "observeGitHubDevice", binding, pollAt, observation }, by),
   }
 }
 

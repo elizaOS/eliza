@@ -100,22 +100,22 @@ function trackCredentialEpoch(runtime: IAgentRuntime, account: "user" | "agent",
 }
 
 export effect function openGitHubOperation() {
-  const kept = try Ref.make(initial)
-  const machine = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
+  const stateRef = try Ref.make(initial)
+  const opMachine = try machineOver(() => Ref.get(stateRef), (updated) => Ref.set(stateRef, updated))
   return {
-    state: () => machine.get(),
+    state: () => opMachine.get(),
     preview: (proposal: GitHubRequest, by: Sender<"GitHubAdapter">) =>
-      machine.send({ type: "previewGitHub", proposal }, by),
+      opMachine.send({ type: "previewGitHub", proposal }, by),
     decide: (proposal: GitHubRequest, approve: boolean, activeEpoch: number, by: Sender<"GitHubOwner">) =>
-      machine.send({ type: "decideGitHub", proposal, approve, activeEpoch }, by),
+      opMachine.send({ type: "decideGitHub", proposal, approve, activeEpoch }, by),
     reserve: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
-      machine.send({ type: "reserveGitHub", activeEpoch }, by),
+      opMachine.send({ type: "reserveGitHub", activeEpoch }, by),
     dispatch: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
-      machine.send({ type: "dispatchGitHub", activeEpoch }, by),
+      opMachine.send({ type: "dispatchGitHub", activeEpoch }, by),
     retire: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
-      machine.send({ type: "retireGitHub", activeEpoch }, by),
+      opMachine.send({ type: "retireGitHub", activeEpoch }, by),
     observe: (proposal: GitHubRequest, observation: GitHubObservation, by: Sender<"GitHubAdapter">) =>
-      machine.send({ type: "observeGitHub", proposal, observation }, by),
+      opMachine.send({ type: "observeGitHub", proposal, observation }, by),
   }
 }
 

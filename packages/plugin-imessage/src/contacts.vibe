@@ -226,19 +226,18 @@ function stringField(record: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value : ""
 }
 
+function addContactEntry(map: ContactsMap, handle: string | undefined, name: string | undefined): void {
+  if (!handle || !name) return
+  const normalized = normalizeContactHandle(handle)
+  if (normalized && !map.has(normalized)) map.set(normalized, { name: name.trim() })
+}
+
 export function parseContactsOutput(raw: string): ContactsMap {
   const map: ContactsMap = new Map()
   if (!raw.trim()) return map
   for (const line of raw.split("\n")) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const fields = trimmed.split("\t")
-    if (fields.length < 3) continue
-    const [, handle, name] = fields
-    if (!handle || !name) continue
-    const normalized = normalizeContactHandle(handle)
-    if (!normalized || map.has(normalized)) continue
-    map.set(normalized, { name: name.trim() })
+    const fields = line.trim().split("\t")
+    if (fields.length >= 3) addContactEntry(map, fields[1], fields[2])
   }
   return map
 }
@@ -246,13 +245,7 @@ export function parseContactsOutput(raw: string): ContactsMap {
 function contactsMapFromNativeRows(rows: readonly unknown[] | undefined): ContactsMap {
   const map: ContactsMap = new Map()
   for (const row of rows ?? []) {
-    if (!isRecord(row)) continue
-    const handle = stringField(row, "handle")
-    const name = stringField(row, "name")
-    if (!handle || !name) continue
-    const normalized = normalizeContactHandle(handle)
-    if (!normalized || map.has(normalized)) continue
-    map.set(normalized, { name: name.trim() })
+    if (isRecord(row)) addContactEntry(map, stringField(row, "handle"), stringField(row, "name"))
   }
   return map
 }

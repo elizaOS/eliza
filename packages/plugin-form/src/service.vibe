@@ -135,24 +135,18 @@ export effect function expireFormSession(ref: FormReference) {
 }
 
 function memoryHost(now: number!! = Clock.currentTimeMillis): FormServiceHost {
-  const rows = new Map<string, unknown>()
+  const bucket = new Map<string, unknown>()
   return {
-    getCache: async <T,>(key: string) => rows.get(key) as T | undefined,
-    setCache: async <T,>(key: string, value: T) => {
-      rows.set(key, value)
-      return true
-    },
     now,
+    getCache: async <T,>(key: string) => bucket.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { bucket.set(key, value); return true },
   }
 }
 
 function runtimeHost(runtime: IAgentRuntime | undefined): FormServiceHost {
-  if (runtime === undefined) return memoryHost()
-  return {
-    getCache: (key) => runtime.getCache(key),
-    setCache: (key, value) => runtime.setCache(key, value),
-    now: Clock.currentTimeMillis,
-  }
+  return runtime === undefined
+    ? memoryHost()
+    : { getCache: (key) => runtime.getCache(key), setCache: (key, value) => runtime.setCache(key, value), now: Clock.currentTimeMillis }
 }
 
 schema SessionIndex = {
@@ -160,6 +154,21 @@ schema SessionIndex = {
 }
 
 const decodeIndex = Schema.decodeUnknownOption(SessionIndex)
+
+export interface RecordAnswerParams {
+  readonly question: string
+  readonly answerText: string
+  readonly confirmed?: boolean
+  readonly version?: number
+  readonly at?: number
+  readonly visible?: readonly string[]
+  readonly required?: readonly string[]
+}
+
+export interface SessionStepParams {
+  readonly version?: number
+  readonly at?: number
+}
 
 export class FormService extends Service {
   static override readonly serviceType = formSessionService.instance.key
@@ -176,13 +185,11 @@ export class FormService extends Service {
     this.host = host ?? runtimeHost(runtime)
   }
 
-  static override start(runtime: IAgentRuntime): Promise<Service> {
-    return Promise.resolve(new FormService(runtime))
+  static override async start(runtime: IAgentRuntime): Promise<Service> {
+    return new FormService(runtime)
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
-  }
+  override async stop(): Promise<void> {}
 
   private serial<A, E>(work: A!E): A!E {
     return this.lock.withPermits(1)(work)
@@ -364,18 +371,7 @@ export class FormService extends Service {
     return runPromise(this.startSessionEffect(ref, params))
   }
 
-  effect recordAnswerEffect(
-    ref: FormReference,
-    params: {
-      readonly question: string
-      readonly answerText: string
-      readonly confirmed?: boolean
-      readonly version?: number
-      readonly at?: number
-      readonly visible?: readonly string[]
-      readonly required?: readonly string[]
-    },
-  ) {
+  effect recordAnswerEffect(ref: FormReference, params: RecordAnswerParams) {
     return try this.serial(effect {
       const current = try this.readStoredSession(ref)
       const at = params.at ?? (try this.host.now)
@@ -416,45 +412,29 @@ export class FormService extends Service {
     })
   }
 
-  recordAnswer(
-    ref: FormReference,
-    params: {
-      readonly question: string
-      readonly answerText: string
-      readonly confirmed?: boolean
-      readonly version?: number
-      readonly at?: number
-      readonly visible?: readonly string[]
-      readonly required?: readonly string[]
-    },
-  ) {
+  recordAnswer(ref: FormReference, params: RecordAnswerParams) {
     return runPromise(this.recordAnswerEffect(ref, params))
   }
 
   effect confirmAnswerEffect(
     ref: FormReference,
-    params: { readonly question: string; readonly version?: number; readonly at?: number },
+    params: SessionStepParams & { readonly question: string },
   ) {
     return try this.serial(effect {
       const current = try this.readStoredSession(ref)
-      const at = params.at ?? (try this.host.now)
-      const version = params.version ?? current.revision
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "confirmAnswer",
         ownerId: ref.ownerId,
-        version,
-        at,
+        version: params.version ?? current.revision,
+        at: params.at ?? (try this.host.now),
         question: params.question,
       })
       return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
     })
   }
 
-  confirmAnswer(
-    ref: FormReference,
-    params: { readonly question: string; readonly version?: number; readonly at?: number },
-  ) {
+  confirmAnswer(ref: FormReference, params: SessionStepParams & { readonly question: string }) {
     return runPromise(this.confirmAnswerEffect(ref, params))
   }
 
@@ -478,84 +458,52 @@ export class FormService extends Service {
     return results
   }
 
-  effect submitSessionEffect(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
+  private effect runSimpleTransition<T extends "submitForm" | "stashForm" | "resumeForm" | "cancelForm">(
+    type: T,
+    ref: FormReference,
+    params?: SessionStepParams,
+  ) {
+    const current = try this.readStoredSession(ref)
+    const at = params?.at ?? (try this.host.now)
+    const version = params?.version ?? current.revision
+    const machine = try this.machineFor(ref)
+    const accepted = try machine.send({ type, ownerId: ref.ownerId, version, at } as Extract<Event, { readonly type: T }>)
+    return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: T }>>
+  }
+
+  effect submitSessionEffect(ref: FormReference, params?: SessionStepParams) {
     return try this.serial(effect {
-      const current = try this.readStoredSession(ref)
-      const at = params?.at ?? (try this.host.now)
-      const version = params?.version ?? current.revision
-      const machine = try this.machineFor(ref)
-      const accepted = try machine.send({
-        type: "submitForm",
-        ownerId: ref.ownerId,
-        version,
-        at,
-      })
-      const callbacks = try this.dispatchSubmissionCallbacks(ref.sessionId, accepted)
-      return { sessionId: ref.sessionId, session: accepted, accepted, callbacks } satisfies FormStepResult<Extract<Event, { readonly type: "submitForm" }>>
+      const step = try this.runSimpleTransition("submitForm", ref, params)
+      const callbacks = try this.dispatchSubmissionCallbacks(ref.sessionId, step.session)
+      return { ...step, callbacks }
     })
   }
 
-  submitSession(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
+  submitSession(ref: FormReference, params?: SessionStepParams) {
     return runPromise(this.submitSessionEffect(ref, params))
   }
 
-  effect stashSessionEffect(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
-    return try this.serial(effect {
-      const current = try this.readStoredSession(ref)
-      const at = params?.at ?? (try this.host.now)
-      const version = params?.version ?? current.revision
-      const machine = try this.machineFor(ref)
-      const accepted = try machine.send({
-        type: "stashForm",
-        ownerId: ref.ownerId,
-        version,
-        at,
-      })
-      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "stashForm" }>>
-    })
+  effect stashSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("stashForm", ref, params))
   }
 
-  stashSession(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
+  stashSession(ref: FormReference, params?: SessionStepParams) {
     return runPromise(this.stashSessionEffect(ref, params))
   }
 
-  effect resumeSessionEffect(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
-    return try this.serial(effect {
-      const current = try this.readStoredSession(ref)
-      const at = params?.at ?? (try this.host.now)
-      const version = params?.version ?? current.revision
-      const machine = try this.machineFor(ref)
-      const accepted = try machine.send({
-        type: "resumeForm",
-        ownerId: ref.ownerId,
-        version,
-        at,
-      })
-      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "resumeForm" }>>
-    })
+  effect resumeSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("resumeForm", ref, params))
   }
 
-  resumeSession(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
+  resumeSession(ref: FormReference, params?: SessionStepParams) {
     return runPromise(this.resumeSessionEffect(ref, params))
   }
 
-  effect cancelSessionEffect(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
-    return try this.serial(effect {
-      const current = try this.readStoredSession(ref)
-      const at = params?.at ?? (try this.host.now)
-      const version = params?.version ?? current.revision
-      const machine = try this.machineFor(ref)
-      const accepted = try machine.send({
-        type: "cancelForm",
-        ownerId: ref.ownerId,
-        version,
-        at,
-      })
-      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "cancelForm" }>>
-    })
+  effect cancelSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("cancelForm", ref, params))
   }
 
-  cancelSession(ref: FormReference, params?: { readonly version?: number; readonly at?: number }) {
+  cancelSession(ref: FormReference, params?: SessionStepParams) {
     return runPromise(this.cancelSessionEffect(ref, params))
   }
 

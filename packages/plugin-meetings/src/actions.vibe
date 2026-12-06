@@ -410,6 +410,15 @@ const MEETING_PARAM_DESCRIPTIONS = {
   sessionId: "Target meeting session ID.",
 } as const
 
+async function runLeaveHandler(
+  input: { readonly meetingUrl: MaybeText; readonly sessionId: MaybeText },
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+) {
+  return toDefinedOutcome(await handleLeaveOp(runtime, message, { meetingUrl: textOf(input.meetingUrl), sessionId: textOf(input.sessionId) }, callback))
+}
+
 export const meetingsAction: Action = defineAction(meetingsActionInstance, {
   description: "Manage live notetaker bots on Google Meet, Microsoft Teams, and Zoom (join, leave, status), read bounded transcripts, and import Zoom cloud recordings.",
   descriptionCompressed: "Meetings bot (Meet|Teams|Zoom): join|leave|transcript|status|import_zoom.",
@@ -481,18 +490,7 @@ export const meetingsAction: Action = defineAction(meetingsActionInstance, {
           callback,
         ),
       ),
-    Leave: async (input, { runtime, message, callback }) =>
-      toDefinedOutcome(
-        await handleLeaveOp(
-          runtime,
-          message,
-          {
-            meetingUrl: textOf(input.meetingUrl),
-            sessionId: textOf(input.sessionId),
-          },
-          callback,
-        ),
-      ),
+    Leave: (input, { runtime, message, callback }) => runLeaveHandler(input, runtime, message, callback),
     Transcript: async (input, { runtime, message, state, callback }) =>
       toDefinedOutcome(
         await handleTranscriptOp(
@@ -627,18 +625,7 @@ export const leaveMeetingAction: Action = defineAction(leaveMeetingActionInstanc
     return /\b(leave|exit|stop|end|drop)\b/i.test(messageText(message))
   },
   handle: {
-    LeaveMeeting: async (input, { runtime, message, callback }) =>
-      toDefinedOutcome(
-        await handleLeaveOp(
-          runtime,
-          message,
-          {
-            meetingUrl: textOf(input.meetingUrl),
-            sessionId: textOf(input.sessionId),
-          },
-          callback,
-        ),
-      ),
+    LeaveMeeting: (input, { runtime, message, callback }) => runLeaveHandler(input, runtime, message, callback),
   },
 })
 

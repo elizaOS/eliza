@@ -16,54 +16,32 @@ import {
   runtimeGoalDirectoryLayer,
 } from "../src/index.vibe"
 
-const ownerId: UUID = "00000000-0000-4000-8000-0000000000aa"
-const otherId: UUID = "00000000-0000-4000-8000-0000000000bb"
-const roomId: UUID = "00000000-0000-4000-8000-0000000000cc"
+const testIds = {
+  owner: "00000000-0000-4000-8000-0000000000aa" as UUID,
+  other: "00000000-0000-4000-8000-0000000000bb" as UUID,
+  room: "00000000-0000-4000-8000-0000000000cc" as UUID,
+}
+const { owner: ownerId, other: otherId, room: roomId } = testIds
 
 module node {
   import { AgentRuntime, type UUID } from "@elizaos/core"
 
-  export class CacheBackedRuntime extends AgentRuntime {
-    readonly #cache = new Map<string, unknown>()
-
-    constructor(adminOwnerId: UUID) {
-      super({
-        character: {
-          name: "GoalsTestAgent",
-          bio: ["Goals test agent"],
-          settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId },
-        },
-      })
-    }
-
-    override getCache<T>(key: string): Promise<T | undefined> {
-      return Promise.resolve(this.#cache.get(key) as T | undefined)
-    }
-
-    override setCache<T>(key: string, value: T): Promise<boolean> {
-      this.#cache.set(key, value)
-      return Promise.resolve(true)
-    }
-
-    override deleteCache(key: string): Promise<boolean> {
-      return Promise.resolve(this.#cache.delete(key))
-    }
-  }
-
   export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
-    return new CacheBackedRuntime(adminOwnerId)
+    const entries = new Map<string, unknown>()
+    const rt = new AgentRuntime({
+      character: { name: "GoalsTestAgent", bio: ["Goals test agent"], settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId } },
+    })
+    rt.deleteCache = async (key: string) => entries.delete(key)
+    rt.getCache = async <T>(key: string) => entries.get(key) as T | undefined
+    rt.setCache = async <T>(key: string, value: T) => { entries.set(key, value); return true }
+    return rt
   }
 }
 import { makeRuntime } from node
 
-function messageFrom(entityId: UUID, text: string): Memory {
-  return {
-    id: "00000000-0000-4000-8000-000000000099",
-    entityId,
-    roomId,
-    content: { text, source: "client_chat" },
-  }
-}
+const messageFrom = (entityId: UUID, text: string): Memory => ({
+  id: "00000000-0000-4000-8000-000000000099", entityId, roomId, content: { text, source: "client_chat" },
+})
 
 const sampleGoals: readonly GoalViewRow[] = [
   { ownerId, goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" },

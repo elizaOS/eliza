@@ -209,7 +209,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
   const ranks: Record<string, number> = {}
   order.forEach((path, index) => {
-    ranks[`$${path}`] = index
+    ranks[path] = index
   })
   if (!dependencyGraphAcyclic(edges, ranks)) {
     throw new CyclicFormDependency({ cycle: findCycle(fields.map((f) => f.path), depsByNode) })

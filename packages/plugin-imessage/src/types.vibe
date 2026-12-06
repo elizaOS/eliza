@@ -155,11 +155,10 @@ export error IMessageNotSupportedError {
 }
 
 export function hasC0Control(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
+  return [...value].some((ch) => {
+    const code = ch.charCodeAt(0)
+    return code <= 0x1f || code === 0x7f
+  })
 }
 
 export function isPhoneNumber(input: string): boolean {

@@ -33,6 +33,7 @@ module intl {
   export function civilPartsAt(instantMs: number, timeZone: string): CivilParts | undefined {
     try {
       const formatter = new Intl.DateTimeFormat("en-US", {
+        hourCycle: "h23",
         timeZone,
         year: "numeric",
         month: "2-digit",
@@ -40,7 +41,6 @@ module intl {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
-        hourCycle: "h23",
       })
       const parts = formatter.formatToParts(new Date(instantMs))
       const pick = (type: Intl.DateTimeFormatPartTypes): number => {

@@ -3,20 +3,12 @@ import type { Driver } from "../../gen/discord__debouncer.conformance.ts"
 import type { DrainMachine, Event } from "../../gen/discord__debouncer.ts"
 import { createTurnDrainRegistry } from "../../src/index.vibe"
 
-let registry = createTurnDrainRegistry()
+let drainRegistry = createTurnDrainRegistry()
 
 export const driver: Driver = {
-  reset() {
-    registry = createTurnDrainRegistry()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const res = registry.stepMachine(key, event)
-    return Promise.resolve(res.accepted ? "accepted" : "refused")
-  },
-  observe(key: string): Promise<DrainMachine> {
-    return Promise.resolve(registry.getMachineState(key))
-  },
+  reset: () => { drainRegistry = createTurnDrainRegistry() },
+  dispatch: (key: string, event: Event) => drainRegistry.stepMachine(key, event).accepted ? "accepted" : "refused",
+  observe: (key: string): DrainMachine => drainRegistry.getMachineState(key),
 }
 
 export const options = { keys: ["a", "b"] }

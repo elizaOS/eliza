@@ -62,14 +62,11 @@ export {
 
 export type GoalsPlugin = Plugin & { readonly routes: readonly GoalRoute[] }
 
-function ownerIdOf(runtime: IAgentRuntime): string | undefined {
-  const owner = validateUuid(resolveCanonicalOwnerId(runtime))
-  return owner ?? undefined
-}
+const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
 
-function isOwnerMessage(runtime: IAgentRuntime, message: Memory): string | undefined {
-  const owner = ownerIdOf(runtime)
-  return owner !== undefined && message.entityId === owner ? owner : undefined
+const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
+  const configured = ownerIdOf(runtime)
+  return configured === message.entityId ? configured : undefined
 }
 
 function formatStatus(status: GoalViewRow["goalStatus"]): string {
@@ -160,11 +157,12 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
 
 export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProviderInstance, {
   description: "Owner-scoped active and archived goals overview.",
-  dynamic: true,
   private: true,
+  dynamic: true,
   get: async (runtime): Promise<ProviderResult> => {
-    const ownerId = ownerIdOf(runtime)
-    if (ownerId === undefined) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    const owner = ownerIdOf(runtime)
+    if (!owner) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    const ownerId = owner
     const directory = await runtimeGoalDirectoryFor(runtime)
     const activeGoals = await runPromise(Effect.orElseSucceed(effect {
       provide GoalDirectory = directory {

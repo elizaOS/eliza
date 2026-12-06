@@ -44,11 +44,7 @@ const INITIAL_BLOCK: FocusBlock = {
 
 const entities = new Map<string, Entity>()
 
-function deferred<A>(): Deferred<A> {
-  let resolve!: (value: A) => void
-  const promise = new Promise<A>((res) => { resolve = res })
-  return { promise, resolve }
-}
+const deferred = <A>(): Deferred<A> => Promise.withResolvers<A>()
 
 function freshControl(): Control {
   return {
@@ -63,14 +59,15 @@ function freshControl(): Control {
 }
 
 function makeClock(control: Control): Clock.Clock {
+  const nanos = () => BigInt(control.now) * 1_000_000n
   return {
+    sleep: () => Effect.void,
     currentTimeMillisUnsafe: () => control.now,
     currentTimeMillis: Effect.sync(() => control.now),
-    currentTimeNanosUnsafe: () => BigInt(control.now) * 1_000_000n,
-    currentTimeNanos: Effect.sync(() => BigInt(control.now) * 1_000_000n),
-    monotonicTimeNanosUnsafe: () => BigInt(control.now) * 1_000_000n,
-    monotonicTimeNanos: Effect.sync(() => BigInt(control.now) * 1_000_000n),
-    sleep: () => Effect.void,
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
   }
 }
 
@@ -156,32 +153,35 @@ async function drain(entity: Entity): Promise<void> {
   }
 }
 
-async function sendRequestBlock(entity: Entity, event: Extract<Event, { type: "requestBlock" }>, by: string): Promise<"accepted" | "refused"> {
+async function runGated<A, E>(
+  entity: Entity,
+  now: number,
+  hook: "onBeforeApply" | "onBeforeClear",
+  effectWork: Effect.Effect<A, E, FocusBackend | KeyValueStore.KeyValueStore>,
+): Promise<"accepted" | "refused"> {
   const { control } = entity
-  if (control.gate.kind !== "idle") return "refused"
-  control.now = event.now
+  control.now = now
   const paused = deferred<void>()
-  control.onBeforeApply = () => paused.resolve()
+  control[hook] = () => paused.resolve()
   const completion = deferred<void>()
   control.activeDone = completion.promise
-  const work = runWithEntity(
-    entity,
-    enableFocus({
-      ownerId: From.owner(event.ownerId),
-      blockKind: event.blockKind,
-      targets: event.targets,
-      deadline: event.deadline,
-      requestedBy: From.owner(by),
-    }),
-  ).then(() => "finished" as const, () => "refused" as const).finally(() => {
-    completion.resolve()
-  })
-  const outcome = await Promise.race([
-    paused.promise.then(() => "paused" as const),
-    work,
-  ])
-  control.onBeforeApply = undefined
+  const work = runWithEntity(entity, effectWork)
+    .then(() => "finished" as const, () => "refused" as const)
+    .finally(() => { completion.resolve() })
+  const outcome = await Promise.race([paused.promise.then(() => "paused" as const), work])
+  control[hook] = undefined
   return outcome === "paused" ? "accepted" : "refused"
+}
+
+async function sendRequestBlock(entity: Entity, event: Extract<Event, { type: "requestBlock" }>, by: string): Promise<"accepted" | "refused"> {
+  if (entity.control.gate.kind !== "idle") return "refused"
+  return runGated(entity, event.now, "onBeforeApply", enableFocus({
+    ownerId: From.owner(event.ownerId),
+    blockKind: event.blockKind,
+    targets: event.targets,
+    deadline: event.deadline,
+    requestedBy: From.owner(by),
+  }))
 }
 
 async function sendObserveApplied(entity: Entity, event: Extract<Event, { type: "observeApplied" }>, by: string): Promise<"accepted" | "refused"> {
@@ -196,29 +196,11 @@ async function sendObserveApplied(entity: Entity, event: Extract<Event, { type: 
 }
 
 async function sendRequestClear(entity: Entity, event: Extract<Event, { type: "requestClear" }>, by: string): Promise<"accepted" | "refused"> {
-  const { control } = entity
-  if (control.gate.kind !== "idle") return "refused"
+  if (entity.control.gate.kind !== "idle" || by === "device") return "refused"
   const current = readSlot(entity)
-  if (by === "device") return "refused"
-  control.now = event.now
-  const paused = deferred<void>()
-  control.onBeforeClear = () => paused.resolve()
-  const completion = deferred<void>()
-  control.activeDone = completion.promise
   const expired = by === "scheduler"
   const actorOwner = expired ? current.ownerId : by
-  const work = runWithEntity(
-    entity,
-    clearFocus(From.owner(actorOwner), current.blockKind, event.generation, expired),
-  ).then(() => "finished" as const, () => "refused" as const).finally(() => {
-    completion.resolve()
-  })
-  const outcome = await Promise.race([
-    paused.promise.then(() => "paused" as const),
-    work,
-  ])
-  control.onBeforeClear = undefined
-  return outcome === "paused" ? "accepted" : "refused"
+  return runGated(entity, event.now, "onBeforeClear", clearFocus(From.owner(actorOwner), current.blockKind, event.generation, expired))
 }
 
 async function sendObserveCleared(entity: Entity, event: Extract<Event, { type: "observeCleared" }>, by: string): Promise<"accepted" | "refused"> {

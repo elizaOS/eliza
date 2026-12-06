@@ -50,10 +50,15 @@ function describeBlock(label: string, block: FocusBlock): string {
   return `- ${label}: idle`
 }
 
+function blockerEnv(options?: BlockerPluginOptions) {
+  return Layer.merge(
+    Layer.succeed(FocusBackend, options?.backend ?? createNativeFocusBackend()),
+    Layer.succeed(KeyValueStore.KeyValueStore, options?.store ?? makeInMemoryStore()),
+  )
+}
+
 export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
-  const backend = options?.backend ?? createNativeFocusBackend()
-  const store = options?.store ?? makeInMemoryStore()
-  const env = Layer.merge(Layer.succeed(FocusBackend, backend), Layer.succeed(KeyValueStore.KeyValueStore, store))
+  const env = blockerEnv(options)
 
   const enableAction = defineAction(enableFocusBlock, {
     similes: ["BLOCK_FOCUS", "BLOCK_WEBSITES", "BLOCK_APPS"],
@@ -134,9 +139,7 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
 }
 
 export function createFocusStatusProvider(options?: BlockerPluginOptions): Provider {
-  const backend = options?.backend ?? createNativeFocusBackend()
-  const store = options?.store ?? makeInMemoryStore()
-  const env = Layer.merge(Layer.succeed(FocusBackend, backend), Layer.succeed(KeyValueStore.KeyValueStore, store))
+  const env = blockerEnv(options)
 
   return defineProvider(focusStatusProvider, {
     description: "Current website and application focus block status for the owner.",
