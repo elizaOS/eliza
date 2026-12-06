@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -5937,7 +5937,7 @@ it('Wrap an external reference with one line per metadata field (spec/core/secur
   })
 })
 
-it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions")', effect () => {
   const ordinaryElement = "A guide to <final-step>review</final-step> comes next"
   assert.deepEqual([
     sanitizeOutboundText("Hello world</final>"),
@@ -5959,6 +5959,95 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
     stripReasoningBlocks("Hello <think /> world"),
   ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after", "<think/>Visible answer", "Hello <think /> world"])
   assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
+  assert.deepStrictEqual({
+    quotedSlashGt: sanitizeOutboundText('before <think hint="a /> b">secret reasoning</think> after'),
+    quotedSlashGtToolCall: sanitizeOutboundText("before <tool_call args='{\"expr\":\"x /> y\"}'>internal tool call</tool_call> after"),
+    quotedSlashGtBlocks: stripReasoningBlocks('before <think hint="a /> b">secret reasoning</think> after'),
+    quotedValueAcrossNewline: sanitizeOutboundText('before <think hint="a\nb /> c">secret</think> after'),
+    unquotedApostrophe: sanitizeOutboundText("<think hint=it's>secret</think> ok"),
+    unclosedQuote: sanitizeOutboundText('<think hint="unclosed>secret</think> ok'),
+    unclosedSingleQuoteBeforeApostrophe: sanitizeOutboundText("<think hint='>secret it's</think> ok"),
+    unclosedSingleQuoteBeforeApostropheWords: sanitizeOutboundText("<think hint='>secret it's fine</think> ok"),
+    unclosedDoubleQuoteBeforeQuotes: sanitizeOutboundText('<think hint=">secret "quoted" stuff</think> ok'),
+    quotedOpenTag: sanitizeOutboundText('<think hint="<think>">secret</think> ok'),
+    quotedCloseTag: sanitizeOutboundText('<think a="x</think>">s</think>ok'),
+    quotedCloseTagBlocks: stripReasoningBlocks('<think a="x</think>">s</think>ok'),
+    slashGtBeforeQuotedClose: sanitizeOutboundText('<think a="/>secret</think> "quoted" ok'),
+    strayFinalWithAttribute: sanitizeOutboundText("a </final x> b"),
+    proseLessThan: sanitizeOutboundText("Check if a < think about b, then reply. <think>hidden</think>Done."),
+    proseApostropheLessThan: sanitizeOutboundText("Check if a < think it's fine. <think>secret</think> Done."),
+    proseApostropheLessThanBlocks: stripReasoningBlocks("Check if a < think it's fine. <think>secret</think> Done."),
+    crossAlias: sanitizeOutboundText("Hi <think>draft</thinking> answer"),
+    attributedSelfClosing: sanitizeOutboundText('Hello <think mode="fast" hint="a > b" />world'),
+    unquotedSelfClosing: sanitizeOutboundText("Hello <think a=1/>world"),
+    lessThanInValue: sanitizeOutboundText("<think data-x=a<b>secret</think> ok"),
+    lessThanInToolCallValue: sanitizeOutboundText('<tool_call name=a<b>{"x":1}</tool_call> ok'),
+    lessThanAfterName: sanitizeOutboundText("<think x<y>secret</think> ok"),
+    lessThanInSpacedTag: sanitizeOutboundText("< think x<y>secret</think> ok"),
+    repeatedOpenHead: sanitizeOutboundText("<think <think>secret</think> ok"),
+    openHeadRunsIntoClose: sanitizeOutboundText("<think\nsecret plan x < y</think> Hello."),
+    openHeadRunsIntoCloseBlocks: stripReasoningBlocks("<think\nsecret plan x < y</think> Hello."),
+    missingGtBeforeClose: sanitizeOutboundText("<thinking SECRET</thinking>Answer"),
+    nestedElementInMalformedOpen: sanitizeOutboundText("Hi <think\n<step>SECRET</step>\n</think>Answer"),
+    lessThanDigitInValue: sanitizeOutboundText("<think time<5>SECRET</think>Answer"),
+    spokenQuotedSlashGt: sanitizeSpeechText('<think hint="a /> b">secret reasoning</think>Hello world.'),
+    spokenUnclosedSingleQuote: sanitizeSpeechText("<think hint='>secret it's</think> ok"),
+    spokenLessThanInValue: sanitizeSpeechText("<think data-x=a<b>secret plan</think> Hello."),
+    spokenOpenHeadRunsIntoClose: sanitizeSpeechText("<think\nsecret plan x < y</think> Hello."),
+    spokenQuotedGtSelfClosing: sanitizeSpeechText('<think a=">secret plan" />Hello.'),
+    spokenNestedElementInMalformedOpen: sanitizeSpeechText("Hi <think\n<step>SECRET</step>\n</think>Answer"),
+  }, {
+    quotedSlashGt: "before  after",
+    quotedSlashGtToolCall: "before  after",
+    quotedSlashGtBlocks: "before  after",
+    quotedValueAcrossNewline: "before  after",
+    unquotedApostrophe: "ok",
+    unclosedQuote: "ok",
+    unclosedSingleQuoteBeforeApostrophe: "ok",
+    unclosedSingleQuoteBeforeApostropheWords: "ok",
+    unclosedDoubleQuoteBeforeQuotes: "ok",
+    quotedOpenTag: "ok",
+    quotedCloseTag: "ok",
+    quotedCloseTagBlocks: "ok",
+    slashGtBeforeQuotedClose: '"quoted" ok',
+    strayFinalWithAttribute: "a  b",
+    proseLessThan: "Check if a < think about b, then reply. Done.",
+    proseApostropheLessThan: "Check if a < think it's fine.  Done.",
+    proseApostropheLessThanBlocks: "Check if a < think it's fine.  Done.",
+    crossAlias: "Hi  answer",
+    attributedSelfClosing: "Hello world",
+    unquotedSelfClosing: "Hello world",
+    lessThanInValue: "ok",
+    lessThanInToolCallValue: "ok",
+    lessThanAfterName: "ok",
+    lessThanInSpacedTag: "ok",
+    repeatedOpenHead: "ok",
+    openHeadRunsIntoClose: "",
+    openHeadRunsIntoCloseBlocks: "",
+    missingGtBeforeClose: "",
+    nestedElementInMalformedOpen: "Hi Answer",
+    lessThanDigitInValue: "Answer",
+    spokenQuotedSlashGt: "Hello world.",
+    spokenUnclosedSingleQuote: "ok",
+    spokenLessThanInValue: "Hello.",
+    spokenOpenHeadRunsIntoClose: "",
+    spokenQuotedGtSelfClosing: "Hello.",
+    spokenNestedElementInMalformedOpen: "Hi Answer",
+  })
+  const unterminatedAttributes = `<think ${'"a"'.repeat(2500)}<`
+  const unterminatedFinal = `<final ${"'x'".repeat(2500)}<`
+  const repeatedOpenHeads = '<think a="b" '.repeat(80_000)
+  const repeatedQuotedCloses = '<think a="</think>" '.repeat(60_000)
+  const startMs = Date.now()
+  assert.deepStrictEqual([
+    sanitizeOutboundText(unterminatedAttributes),
+    sanitizeOutboundText(unterminatedFinal),
+    sanitizeOutboundTextWithLiterals(`ok ${unterminatedAttributes}`, [{ start: 0, end: 2 }]).text,
+    sanitizeOutboundText(repeatedOpenHeads),
+    sanitizeOutboundText(repeatedQuotedCloses),
+    stripReasoningBlocks(repeatedQuotedCloses),
+  ], [unterminatedAttributes, unterminatedFinal, `ok ${unterminatedAttributes}`, repeatedOpenHeads.trim(), "", ""])
+  assert.isBelow(Date.now() - startMs, 500)
   assert.deepStrictEqual([
     isSafeExecutableValue("node"),
     isSafeExecutableValue("/usr/bin/node"),
