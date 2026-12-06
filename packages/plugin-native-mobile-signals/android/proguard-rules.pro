@@ -1,0 +1,1 @@
+-keep class ai.eliza.plugins.mobilesignals.** { *; }

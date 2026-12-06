@@ -90,10 +90,27 @@ public class ElizaPhotoGraphPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func armGeofences(_ call: CAPPluginCall) {
+        let requestedCap = call.getInt("maxRegions") ?? 20
+        let maxRegions = min(max(0, requestedCap), 20)
+        let requestedIds = (call.getArray("regionIds") as? [String] ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        var boundedIds: [String] = []
+        for id in requestedIds {
+            if boundedIds.count >= maxRegions { break }
+            if seen.insert(id).inserted {
+                boundedIds.append(id)
+            }
+        }
         Task {
             await PlaceGeofenceEngine.shared.requestPermissions()
             await PlaceGeofenceEngine.shared.syncGeofencesAndDeadlines()
-            call.resolve(["ok": true])
+            call.resolve([
+                "ok": true,
+                "maxRegions": maxRegions,
+                "regionIds": boundedIds,
+            ])
         }
     }
 

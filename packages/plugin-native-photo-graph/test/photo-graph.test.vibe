@@ -3,10 +3,16 @@ import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, State } from "@elizaos/core"
 import {
   PhotoGraphRefused,
+  armManagedPhotoGraphGeofences,
   armPhotoGraphGeofences,
+  armPhotoGraphRegion,
   createPhotoGraphPlugin,
+  currentPhotoGraphIndex,
+  disarmPhotoGraphRegion,
   filterUnindexedAssetIds,
+  indexPhotoGraphAsset,
   maxGeofenceRegions,
+  photoGraphMachine,
   scanDeviceScreenshots,
   selectGeofenceCandidates,
   type PhotoGraphPlugin,
@@ -56,6 +62,7 @@ function createFakePhotoGraphPort(placeCount = 3) {
   }
   const allRecords = [receipt, ...places]
   let armCalls = 0
+  let lastArmOptions: { readonly maxRegions?: number; readonly regionIds?: readonly string[] } | undefined
   let scanCalls = 0
 
   const port: PhotoGraphPlugin = {
@@ -79,9 +86,10 @@ function createFakePhotoGraphPort(placeCount = 3) {
     },
     getSavedPlaces: async () => ({ places }),
     getUpcomingDeadlines: async () => ({ deadlines: [receipt] }),
-    armGeofences: async () => {
+    armGeofences: async (options) => {
       armCalls += 1
-      return { ok: true }
+      lastArmOptions = options
+      return { ok: true, ...(options?.maxRegions === undefined ? {} : { maxRegions: options.maxRegions }), ...(options?.regionIds === undefined ? {} : { regionIds: options.regionIds }) }
     },
     askMemory: async (options) => ({
       answer: `Found Zara return ($189.00) for "${options.question}".`,
@@ -92,6 +100,7 @@ function createFakePhotoGraphPort(placeCount = 3) {
   return {
     port,
     getArmCalls: () => armCalls,
+    getLastArmOptions: () => lastArmOptions,
     getScanCalls: () => scanCalls,
   }
 }
@@ -191,4 +200,38 @@ it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadline
     providerDeadlines: 1,
     contexts: [0, 1, 2, 3].map(() => ["general", "memory", "photos"]),
   })
+})
+
+it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms replaced geofences, and forwards cap/IDs to Swift (spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"; spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20")', effect () => {
+  const { port, getLastArmOptions } = createFakePhotoGraphPort(5)
+  provide photoGraphMachine() {
+    const firstIndex = try indexPhotoGraphAsset("PhotosAuthorized", "asset-a")
+    const duplicateRefused = indexPhotoGraphAsset("PhotosAuthorized", "asset-a") catch (error) => error instanceof PhotoGraphRefused ? "dup" : "other"
+    const deniedRefused = indexPhotoGraphAsset("PhotosDenied", "asset-b") catch (error) => error instanceof PhotoGraphRefused ? "denied" : "other"
+    try armPhotoGraphRegion("stale-region")
+    const managed = try armManagedPhotoGraphGeofences(port, 3)
+    const afterArm = try currentPhotoGraphIndex()
+    try disarmPhotoGraphRegion("spot-1")
+    const afterDisarm = try currentPhotoGraphIndex()
+
+    try equal({
+      firstTotalScans: firstIndex.totalScans,
+      duplicateRefused,
+      deniedRefused,
+      managedCount: managed.monitoredCount,
+      passedMaxRegions: getLastArmOptions()?.maxRegions,
+      passedRegionIds: getLastArmOptions()?.regionIds,
+      afterArmRegions: afterArm.monitoredRegions,
+      afterDisarmRegions: afterDisarm.monitoredRegions,
+    }, {
+      firstTotalScans: 1,
+      duplicateRefused: "dup",
+      deniedRefused: "denied",
+      managedCount: 3,
+      passedMaxRegions: 3,
+      passedRegionIds: ["spot-1", "spot-2", "spot-3"],
+      afterArmRegions: ["spot-1", "spot-2", "spot-3"],
+      afterDisarmRegions: ["spot-2", "spot-3"],
+    })
+  }
 })

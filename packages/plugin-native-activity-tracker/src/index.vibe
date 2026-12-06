@@ -1,7 +1,16 @@
-// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"; spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"; spec/nativeActivityTracker/index.md, "Only the current process can close the collector"; spec/nativeActivityTracker/index.md, "Collector generation is non-negative and positive while running"
 import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
-import { initial, mayPublishCollectorLine, startCollector, type CollectorLine } from "../gen/nativeActivityTracker.effect.vibe"
+import {
+  Machine,
+  NotAnEvent,
+  Rejected,
+  machine,
+  mayPublishCollectorLine,
+  type CollectorLine,
+  type CollectorPlatform,
+  type CollectorState,
+} from "../gen/nativeActivityTracker.effect.vibe"
 
 module nodePlatform {
   import { platform } from "node:process"
@@ -10,27 +19,40 @@ module nodePlatform {
 }
 import { isDarwin } from nodePlatform
 
-const At = Schema.Number.check(Schema.isFinite())
-const Focus = Schema.Struct({
-  ts: At,
-  event: Schema.Literals(["activate", "deactivate"]),
-  bundleId: Schema.String,
-  appName: Schema.String,
-  windowTitle: Schema.optionalKey(Schema.String),
-})
-const Idle = Schema.Struct({ ts: At, event: Schema.Literal("hid_idle"), idleSeconds: At })
+schema Focus {
+  readonly ts: number
+  readonly event: "activate" | "deactivate"
+  readonly bundleId: string
+  readonly appName: string
+  readonly windowTitle?: string
+}
+
+schema Idle {
+  readonly ts: number
+  readonly event: "hid_idle"
+  readonly idleSeconds: number
+}
+
 const CollectorEvent = Schema.fromJsonString(Schema.Union([Focus, Idle]))
 
 export type ActivityObservation = typeof CollectorEvent.Type
+export type { CollectorLine, CollectorPlatform, CollectorState } from "../gen/nativeActivityTracker.effect.vibe"
 export error CollectorUnavailable { binaryPath: string }
 export error CollectorExited { exitCode: number }
+export error CollectorRefused { reason: string }
+
+export const activityCollectorMachine = machine
 
 function collectorLine(observation: ActivityObservation): CollectorLine {
+  if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
-  if (observation.event === "hid_idle") return {
-    tag: "IdleSample",
-    sampledAtMs: rounded,
-    idleMs: Math.round(observation.idleSeconds * 1000),
+  if (observation.event === "hid_idle") {
+    if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
+    return {
+      tag: "IdleSample",
+      sampledAtMs: rounded,
+      idleMs: Math.round(observation.idleSeconds * 1000),
+    }
   }
   if (observation.event === "activate") return {
     tag: "Activated",
@@ -50,17 +72,93 @@ export function isSupportedPlatform(): boolean {
   return isDarwin
 }
 
-export effect function* observeActivity(binaryPath: string, args: readonly string[] = []) {
-  if (!isSupportedPlatform() || binaryPath === "") throw new CollectorUnavailable({ binaryPath })
-  const spawner = try ChildProcessSpawner
-  const child = try spawner.spawn(ChildProcess.make(binaryPath, [...args], { stdin: "ignore", stderr: "ignore" }))
-  const running = startCollector(initial, "MacCollector", true)
-  for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
-    const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
-    if (Option.isNone(decoded)) continue
-    const value = decoded.value
-    if (mayPublishCollectorLine(running, running.generation, collectorLine(value))) yield value
+export effect function currentCollectorState() {
+  const collector = try Machine
+  return try collector.get()
+}
+
+export effect function startActivityCollector(platform: CollectorPlatform, binaryPresent: boolean) {
+  const collector = try Machine
+  return collector.send({ type: "startCollector", platform, binaryPresent }) catch effect (error) => {
+    throw new CollectorRefused({
+      reason: `Cannot start activity collector on ${platform} while running=${String(error.state.running)}.`,
+    })
   }
-  const exitCode: number = try child.exitCode
-  if (exitCode !== 0) throw new CollectorExited({ exitCode })
+}
+
+export effect function stopActivityCollector() {
+  const collector = try Machine
+  return collector.send({ type: "stopCollector" }) catch effect () => {
+    throw new CollectorRefused({ reason: "Activity collector is not running." })
+  }
+}
+
+export effect function observeActivityCollectorExit(generation: number) {
+  const collector = try Machine
+  return collector.send({ type: "observeCollectorExit", generation }) catch effect (error) => {
+    throw new CollectorRefused({
+      reason: `Ignoring collector exit for generation ${generation} while current generation is ${error.state.generation}.`,
+    })
+  }
+}
+
+export effect function receiveCollectorEvent(input: unknown) {
+  const collector = try Machine
+  return collector.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new CollectorRefused({ reason: "Malformed activity collector event." })
+    }
+    if (error instanceof Rejected) {
+      throw new CollectorRefused({ reason: `Activity collector rejected ${error.event.type}.` })
+    }
+    throw new CollectorRefused({ reason: "Activity collector event refused." })
+  }
+}
+
+export effect function parseCollectorLine(line: string, generation: number) {
+  const current = try currentCollectorState()
+  const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+  if (Option.isNone(decoded)) {
+    mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
+    return Option.none<ActivityObservation>()
+  }
+  const value = decoded.value
+  return mayPublishCollectorLine(current, generation, collectorLine(value))
+    ? Option.some(value)
+    : Option.none<ActivityObservation>()
+}
+
+export effect function* observeActivity(
+  binaryPath: string,
+  args: readonly string[] = [],
+  platform: CollectorPlatform = isSupportedPlatform() ? "MacCollector" : "OtherCollector",
+) {
+  provide machine() {
+    const gate = try Machine
+    const next = gate.send({
+      type: "startCollector",
+      platform,
+      binaryPresent: binaryPath.trim() !== "",
+    }) catch effect () => {
+      throw new CollectorUnavailable({ binaryPath })
+    }
+    const spawner = try ChildProcessSpawner
+    const child = try spawner.spawn(ChildProcess.make(binaryPath, [...args], { stdin: "ignore", stderr: "ignore" }))
+    let state: CollectorState = next
+    const generation = state.generation
+    try acquireRelease(Effect.void, () => effect {
+      if (state.running) {
+        state = gate.send({ type: "stopCollector" }) catch () => state
+      }
+    })
+    for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
+      const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+      if (Option.isNone(decoded)) continue
+      const value = decoded.value
+      if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
+    }
+    const exitCode: number = try child.exitCode
+    state = gate.send({ type: "observeCollectorExit", generation }) catch () => state
+    if (exitCode !== 0) throw new CollectorExited({ exitCode })
+  }
 }
