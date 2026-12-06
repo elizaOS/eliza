@@ -17,7 +17,8 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
     public static let backgroundScanTaskIdentifier = "ai.elizaos.photograph.overnight-scan"
 
     private let locationManager = CLLocationManager()
-    private let maxMonitoredRegions = 18
+    private let defaultMonitoredRegions = 18
+    private let maxMonitoredRegions = 20
 
     public var lastKnownCoordinate: (latitude: Double, longitude: Double)? {
         guard let coord = locationManager.location?.coordinate,
@@ -237,18 +238,50 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
         }
     }
 
-    public func syncGeofencesAndDeadlines(database: MemoryGraphDatabase = .shared) async {
+    @discardableResult
+    public func syncGeofencesAndDeadlines(
+        database: MemoryGraphDatabase = .shared,
+        maxRegions: Int? = nil,
+        regionIds: [String]? = nil
+    ) async -> [String] {
         let geoRecords = (try? await database.geoTaggedRecords()) ?? []
         let deadlineRecords = (try? await database.upcomingDeadlines(withinDays: 30)) ?? []
+        let effectiveCap = min(max(0, maxRegions ?? defaultMonitoredRegions), maxMonitoredRegions)
 
-        await MainActor.run {
+        let selectedRecords: [MemoryRecord]
+        if let regionIds {
+            var recordsById: [String: MemoryRecord] = [:]
+            for record in geoRecords where record.latitude != nil && record.longitude != nil {
+                if recordsById[record.id] == nil {
+                    recordsById[record.id] = record
+                }
+            }
+            var seen = Set<String>()
+            var ordered: [MemoryRecord] = []
+            for rawId in regionIds {
+                if ordered.count >= effectiveCap { break }
+                let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty, seen.insert(id).inserted, let match = recordsById[id] else { continue }
+                ordered.append(match)
+            }
+            selectedRecords = ordered
+        } else {
+            selectedRecords = Array(
+                geoRecords
+                    .filter { $0.latitude != nil && $0.longitude != nil }
+                    .prefix(effectiveCap)
+            )
+        }
+
+        let armedIds: [String] = await MainActor.run {
             for region in locationManager.monitoredRegions {
                 if region.identifier.hasPrefix("eliza-spot:") {
                     locationManager.stopMonitoring(for: region)
                 }
             }
+            var started: [String] = []
             if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
-                for record in geoRecords.prefix(maxMonitoredRegions) {
+                for record in selectedRecords {
                     guard let lat = record.latitude, let lon = record.longitude else { continue }
                     let region = CLCircularRegion(
                         center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
@@ -258,12 +291,14 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
                     region.notifyOnEntry = true
                     region.notifyOnExit = false
                     locationManager.startMonitoring(for: region)
+                    started.append(record.id)
                 }
             }
             locationManager.startMonitoringVisits()
+            return started
         }
 
-        guard Self.hasAppBundleProxy else { return }
+        guard Self.hasAppBundleProxy else { return armedIds }
         let center = UNUserNotificationCenter.current()
         for record in deadlineRecords.prefix(10) {
             guard let deadline = record.deadlineAt else { continue }
@@ -286,6 +321,7 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
             )
             try? await center.add(req)
         }
+        return armedIds
     }
 
     public func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {

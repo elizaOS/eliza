@@ -443,7 +443,10 @@ const recentText: ProposalText = {
   forModel: "The requesting phone reads those texts right after this reply, with no review, and their content then answers the owner in a following message. Nothing has been read yet: say only that you are checking the messages, never what they say, who sent them or how many there are.",
 }
 
-const Outcome = Schema.Struct({ kind: Schema.String, status: Schema.String })
+schema Outcome {
+  readonly kind: string
+  readonly status: string
+}
 const readOutcome = Schema.decodeUnknownOption(Outcome)
 
 const settledKinds: Partial<Record<DeviceOperationType, SettledTelephony>> = {

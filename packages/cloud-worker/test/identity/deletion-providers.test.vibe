@@ -50,10 +50,11 @@ describe("Deletion provider steps (spec/cloud/identity/deletion.md, \"Story: Del
     const persisted = try cloud.store.transaction((tx) => billingSourceOf(tx, "org-del"))
     const customerOnly = try cloud.store.transaction((tx) => billingSourceOf(tx, "org-worker"))
     const absent = try cloud.store.transaction((tx) => billingSourceOf(tx, "org-none"))
-    if (persisted === undefined || customerOnly === undefined) throw new Error("The provider fixture lost a billing source")
+    error MissingFixture { message: string }
+    if (persisted === undefined || customerOnly === undefined) throw new MissingFixture({ message: "The provider fixture lost a billing source" })
     const storedTarget = try cloud.inside(identifyBilling(persisted))
     const workerTarget = try cloud.inside(identifyBilling(customerOnly))
-    if (storedTarget === undefined || workerTarget === undefined) throw new Error("The provider fixture lost a Stripe subscription")
+    if (storedTarget === undefined || workerTarget === undefined) throw new MissingFixture({ message: "The provider fixture lost a Stripe subscription" })
     try Effect.try(() => providers.loseNextCancelReply(stored.subscriptionId))
     const lost = try cloud.inside(cancelBilling(storedTarget, now + 30_000))
     const statusAfterLost = try Effect.try(() => providers.subscriptionStatus(stored.subscriptionId))

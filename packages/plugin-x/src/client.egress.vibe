@@ -1,10 +1,106 @@
-// spec/x/index.md, "The app and account credentials leave only to the X client the connector opens"
-import { TwitterApi } from "twitter-api-v2"
-import { declassifyToXClient } from "../gen/x.effect.vibe"
-import type { XCredentials } from "./index.vibe"
+// spec/x/index.md, "The app and account credentials leave only to the X client and broker the connector opens"
 
-export function xClient(credential: XCredentials): TwitterApi {
-  return credential.kind === "oauth2"
-    ? new TwitterApi(declassifyToXClient(Redacted.value(credential.accessToken)))
-    : new TwitterApi({ appKey: declassifyToXClient(Redacted.value(credential.appKey)), appSecret: declassifyToXClient(Redacted.value(credential.appSecret)), accessToken: declassifyToXClient(Redacted.value(credential.accessToken)), accessSecret: declassifyToXClient(Redacted.value(credential.accessSecret)) })
+module node {
+  import { createHash, timingSafeEqual } from "node:crypto"
+  import { Redacted } from "effect"
+  import { TwitterApi } from "twitter-api-v2"
+  import {
+    declassifyToXBroker,
+    declassifyToXClient,
+    type SecretXCredential,
+  } from "../gen/x.effect.vibe"
+  import type { XCredentials } from "./types.vibe"
+
+  /** @throws {never} */
+  export function sameXCredentials(left: XCredentials, right: XCredentials): boolean {
+    if (left.kind !== right.kind) return false
+    if (left.kind === "oauth2" && right.kind === "oauth2") {
+      const leftHash = createHash("sha256")
+        .update(declassifyToXClient(Redacted.value(left.accessToken)))
+        .digest()
+      const rightHash = createHash("sha256")
+        .update(declassifyToXClient(Redacted.value(right.accessToken)))
+        .digest()
+      return timingSafeEqual(leftHash, rightHash)
+    }
+    if (left.kind === "oauth1" && right.kind === "oauth1") {
+      const leftHash = createHash("sha256")
+        .update(declassifyToXClient(Redacted.value(left.appKey)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(left.appSecret)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(left.accessToken)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(left.accessSecret)))
+        .digest()
+      const rightHash = createHash("sha256")
+        .update(declassifyToXClient(Redacted.value(right.appKey)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(right.appSecret)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(right.accessToken)))
+        .update("\0")
+        .update(declassifyToXClient(Redacted.value(right.accessSecret)))
+        .digest()
+      return timingSafeEqual(leftHash, rightHash)
+    }
+    return false
+  }
+
+  export function fetchXApi(
+    url: string,
+    method: string,
+    credentials: XCredentials,
+    body: string | undefined,
+    timeoutMs: number,
+    fetchImpl?: typeof globalThis.fetch,
+  ): Promise<Response> {
+    const fn = fetchImpl ?? globalThis.fetch
+    return fn(url, {
+      method,
+      headers: {
+        Authorization:
+          credentials.kind === "oauth2"
+            ? `Bearer ${declassifyToXClient(Redacted.value(credentials.accessToken))}`
+            : `OAuth oauth_consumer_key="${declassifyToXClient(Redacted.value(credentials.appKey))}", oauth_token="${declassifyToXClient(Redacted.value(credentials.accessToken))}"`,
+        Accept: "application/json",
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  }
+
+  export function fetchXBroker(
+    url: string,
+    token: Redacted.Redacted<SecretXCredential>,
+    timeoutMs: number,
+    fetchImpl?: typeof globalThis.fetch,
+  ): Promise<Response> {
+    const fn = fetchImpl ?? globalThis.fetch
+    return fn(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${declassifyToXBroker(Redacted.value(token))}`,
+        Accept: "application/json",
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  }
+
+  /** @throws {never} */
+  export function xClient(credential: XCredentials): TwitterApi {
+    return credential.kind === "oauth2"
+      ? new TwitterApi(declassifyToXClient(Redacted.value(credential.accessToken)))
+      : new TwitterApi({
+          appKey: declassifyToXClient(Redacted.value(credential.appKey)),
+          appSecret: declassifyToXClient(Redacted.value(credential.appSecret)),
+          accessToken: declassifyToXClient(Redacted.value(credential.accessToken)),
+          accessSecret: declassifyToXClient(Redacted.value(credential.accessSecret)),
+        })
+  }
 }
+
+export { fetchXApi, fetchXBroker, sameXCredentials, xClient } from node

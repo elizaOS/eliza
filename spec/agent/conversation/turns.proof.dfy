@@ -427,32 +427,22 @@ lemma EndTurnFreshAndKeyed(s: Turns, turn: int, kind: ReplyKind, units: seq<int>
   RecordsProveKeyed(after);
 }
 
-lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+lemma EndTurnAnsweredKeys(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
   requires inv(s) && canEndTurn(s, turn, kind, now)
   ensures alwaysAnsweredKeysNameTheirReply(endTurn(s, turn, kind, units, now).state)
-  ensures alwaysHeardBoundaryInsideTheReply(endTurn(s, turn, kind, units, now).state)
-  ensures stepRefusalsAndRepeatsStoreNothing(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
-  ensures stepARecordedKeyNeverRunsAgain(s, endTurn(s, turn, kind, units, now).state)
-  ensures stepStopAnswersAreTrue(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
-  ensures stepStoredRepliesStayWhole(s, endTurn(s, turn, kind, units, now).state)
 {
   hide *;
-  reveal inv, canEndTurn, endTurn, settleKey, stopAnswerOnEnd, stopPending, stopWindowOpen, timeAt, roomBusy, runningTurn, answeredReply, boundaryOf, heardBoundary,
-    alwaysAnsweredKeysNameTheirReply, alwaysHeardBoundaryInsideTheReply,
-    stepRefusalsAndRepeatsStoreNothing, stepARecordedKeyNeverRunsAgain, stepStopAnswersAreTrue, stepStoredRepliesStayWhole,
-    ProofLib.DistinctBy, ProofLib.Filter;
+  reveal inv, canEndTurn, endTurn, settleKey, runningTurn, answeredReply,
+    alwaysAnsweredKeysNameTheirReply, ProofLib.DistinctBy;
   TurnsExtract(s);
   RecordsExtract(s);
   TurnAtSpec(s, turn);
   var cur := turnAt(s, turn);
   var after := endTurn(s, turn, kind, units, now).state;
-  var neq := (x: Turn) => (x.id != turn);
-  forall t | t in after.turns ensures t in s.turns && t.id != turn && t.room != cur.room {
-    ProofLib.FilterMember(neq, s.turns, t);
-    var i :| 0 <= i < |s.turns| && s.turns[i] == t;
-    var j :| 0 <= j < |s.turns| && s.turns[j] == cur;
-    assert i != j;
-  }
+  var newReply := after.replies[|s.replies|];
+  assert |after.records| == |s.records|;
+  assert after.replies == s.replies + [newReply];
+  assert newReply.id == s.nextId && newReply.room == cur.room && newReply.userMessage == turn;
   forall q | q in after.records && answeredReply(q.phase) > 0
     ensures exists r :: r in after.replies && r.id == answeredReply(q.phase) && r.room == q.room && r.userMessage == q.userMessage
   {
@@ -463,10 +453,77 @@ lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: in
       var a :| 0 <= a < |s.turns| && s.turns[a] == t;
       var b :| 0 <= b < |s.turns| && s.turns[b] == cur;
       assert a == b && t == cur;
-      var newReply := after.replies[|s.replies|];
-      assert newReply in after.replies && newReply.id == s.nextId && newReply.room == cur.room && newReply.userMessage == turn;
+      assert newReply in after.replies;
+    } else {
+      assert orig in s.records;
+      assert q == orig;
+      var r :| r in s.replies && r.id == answeredReply(orig.phase) && r.room == orig.room && r.userMessage == orig.userMessage;
+      assert r in after.replies;
     }
   }
+}
+
+lemma EndTurnHeardAndWhole(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires inv(s) && canEndTurn(s, turn, kind, now)
+  ensures alwaysHeardBoundaryInsideTheReply(endTurn(s, turn, kind, units, now).state)
+  ensures stepStoredRepliesStayWhole(s, endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  reveal inv, canEndTurn, endTurn, boundaryOf, heardBoundary,
+    alwaysHeardBoundaryInsideTheReply, stepStoredRepliesStayWhole;
+  var after := endTurn(s, turn, kind, units, now).state;
+  var newReply := after.replies[|s.replies|];
+  assert after.replies == s.replies + [newReply];
+  assert boundaryOf(newReply) == |newReply.units|;
+  forall r | r in s.replies ensures r in after.replies { }
+}
+
+lemma EndTurnAnswered(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires inv(s) && canEndTurn(s, turn, kind, now)
+  ensures alwaysAnsweredKeysNameTheirReply(endTurn(s, turn, kind, units, now).state)
+  ensures alwaysHeardBoundaryInsideTheReply(endTurn(s, turn, kind, units, now).state)
+  ensures stepStoredRepliesStayWhole(s, endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  EndTurnAnsweredKeys(s, turn, kind, units, now);
+  EndTurnHeardAndWhole(s, turn, kind, units, now);
+}
+
+lemma EndTurnSteps(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires inv(s) && canEndTurn(s, turn, kind, now)
+  ensures stepRefusalsAndRepeatsStoreNothing(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
+  ensures stepARecordedKeyNeverRunsAgain(s, endTurn(s, turn, kind, units, now).state)
+  ensures stepStopAnswersAreTrue(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
+{
+  hide *;
+  reveal inv, canEndTurn, endTurn, settleKey, stopAnswerOnEnd, stopPending, stopWindowOpen, timeAt, roomBusy, runningTurn,
+    stepRefusalsAndRepeatsStoreNothing, stepARecordedKeyNeverRunsAgain, stepStopAnswersAreTrue,
+    ProofLib.DistinctBy, ProofLib.Filter;
+  TurnsExtract(s);
+  TurnAtSpec(s, turn);
+  var cur := turnAt(s, turn);
+  var after := endTurn(s, turn, kind, units, now).state;
+  var neq := (x: Turn) => (x.id != turn);
+  forall t | t in after.turns ensures t in s.turns && t.id != turn && t.room != cur.room {
+    ProofLib.FilterMember(neq, s.turns, t);
+    var i :| 0 <= i < |s.turns| && s.turns[i] == t;
+    var j :| 0 <= j < |s.turns| && s.turns[j] == cur;
+    assert i != j;
+  }
+}
+
+lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires inv(s) && canEndTurn(s, turn, kind, now)
+  ensures alwaysAnsweredKeysNameTheirReply(endTurn(s, turn, kind, units, now).state)
+  ensures alwaysHeardBoundaryInsideTheReply(endTurn(s, turn, kind, units, now).state)
+  ensures stepRefusalsAndRepeatsStoreNothing(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
+  ensures stepARecordedKeyNeverRunsAgain(s, endTurn(s, turn, kind, units, now).state)
+  ensures stepStopAnswersAreTrue(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
+  ensures stepStoredRepliesStayWhole(s, endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  EndTurnAnswered(s, turn, kind, units, now);
+  EndTurnSteps(s, turn, kind, units, now);
 }
 
 lemma endTurn_ensures(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)

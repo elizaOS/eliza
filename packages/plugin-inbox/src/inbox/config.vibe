@@ -1,0 +1,66 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import type { IAgentRuntime } from "@elizaos/core"
+import type { InboxTriageConfig } from "./types.vibe"
+
+const INBOX_TRIAGE_CONFIG_SETTING = "ELIZA_INBOX_TRIAGE_CONFIG_JSON"
+
+export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
+  enabled: false,
+  triageCron: "0 * * * *",
+  digestCron: "0 8 * * *",
+  digestTimezone: undefined,
+  channels: ["discord", "telegram", "imessage", "whatsapp", "gmail", "x_dm"],
+  prioritySenders: [],
+  priorityChannels: [],
+  autoReply: {
+    enabled: false,
+    confidenceThreshold: 0.85,
+    senderWhitelist: [],
+    channelWhitelist: [],
+    maxAutoRepliesPerHour: 5,
+  },
+  triageRules: {
+    alwaysUrgent: [],
+    alwaysIgnore: [],
+    alwaysNotify: [],
+  },
+  digestDeliveryChannel: "client_chat",
+  retentionDays: 30,
+}
+
+function deepMergeConfig(
+  defaults: InboxTriageConfig,
+  overrides: Partial<InboxTriageConfig>,
+): InboxTriageConfig {
+  return {
+    ...defaults,
+    ...overrides,
+    autoReply: {
+      ...defaults.autoReply,
+      ...(overrides.autoReply ?? {}),
+    },
+    triageRules: {
+      ...defaults.triageRules,
+      ...(overrides.triageRules ?? {}),
+    },
+  }
+}
+
+export function loadInboxTriageConfig(
+  runtime?: Pick<IAgentRuntime, "getSetting">,
+): InboxTriageConfig {
+  const raw = typeof runtime?.getSetting === "function"
+    ? runtime.getSetting(INBOX_TRIAGE_CONFIG_SETTING)
+    : null
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<InboxTriageConfig>
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed)
+      }
+    } catch {
+      return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+    }
+  }
+  return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+}

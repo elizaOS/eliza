@@ -5,9 +5,18 @@ import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
 import { request, requestStream } from "./support/socket-client.ts"
 import { launchOnSocket } from "./support/socket-agent.vibe"
 
-const Conversation = Schema.Struct({ conversation: Schema.Struct({ id: Schema.String, roomId: Schema.String }) })
+schema ConversationSummary {
+  readonly id: string
+  readonly roomId: string
+}
+schema Conversation {
+  readonly conversation: ConversationSummary
+}
 const History = Schema.Struct({ messages: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })) })
-const Enrollment = Schema.Struct({ installationId: Schema.String, enrollmentId: Schema.String })
+schema Enrollment {
+  readonly installationId: string
+  readonly enrollmentId: string
+}
 const DeviceContext = Schema.Struct({
   ...Enrollment.fields, agentId: Schema.String, subjectUserId: Schema.String,
   scope: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),

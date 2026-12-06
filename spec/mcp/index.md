@@ -81,3 +81,14 @@ pure def sometimesArgumentsAcceptedOnRetry(s: McpInvocation): bool = s.phase == 
 pure val eval_witness_sometimesArgumentsAcceptedOnRetry = (("observeArguments", false), ("observeArguments", true), "authorizeInvocation")
 pure val serverValues = Set({ serverId: "calendar", serverEpoch: 1, transport: HttpTransport, enabled: true }, { serverId: "calendar", serverEpoch: 2, transport: StdioTransport, enabled: false })
 ```
+
+### Configured MCP servers and discovered tools are exposed through the MCP service and provider
+
+The MCP service manages configured server lifecycles, reconnects, and schema-validated tool invocation, and exposes read-only snapshots of configured servers and discovered tools. The `MCP_SERVERS` provider is offered in the connectors context to administrators and summarizes connected MCP servers and their advertised tools from that service.
+
+```quint
+import agent.* from "../kinds/agent"
+import service.* from "../kinds/service"
+pure val mcpServiceSpec: Service = { key: "mcp", allowsMultiple: false, drives: Map("callTool" -> "authorizeInvocation"), reads: Set("getServers", "getTools"), machine: reflected }
+pure val mcpServersProvider: Provider = { name: "MCP_SERVERS", contexts: Set(C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+```

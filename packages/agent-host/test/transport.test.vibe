@@ -4,7 +4,7 @@ import { host, scratch } from "./support/kernel.vibe"
 
 module node {
   import { connect, type Socket } from "node:net"
-  import { Redacted } from "effect"
+  import { Effect, Redacted } from "effect"
   import { createRouter } from "../src/access/router.vibe"
   import { listenOnSocket } from "../src/access/socket.vibe"
   import type { AgentEvent, EventSubscriptions } from "../src/access/events-port.vibe"
@@ -18,32 +18,7 @@ module node {
     readonly open: () => number
   }
 
-  function eventHub(): Hub {
-    const feeds = new Set<(event: AgentEvent | undefined) => void>()
-    return {
-      open: () => feeds.size,
-      publish: (event) => { for (const deliver of feeds) deliver(event) },
-      subscriptions: {
-        subscribe: (request, signal) => {
-          if (request.streams.includes("unknown")) return { kind: "refused", reason: "unknown_stream" }
-          const queue: (AgentEvent | undefined)[] = []
-          let wake: (() => void) | undefined
-          const deliver = (event: AgentEvent | undefined) => { queue.push(event); wake?.() }
-          feeds.add(deliver)
-          signal.addEventListener("abort", () => { feeds.delete(deliver); deliver(undefined) }, { once: true })
-          return {
-            [Symbol.asyncIterator]: () => ({
-              next: async (): Promise<IteratorResult<AgentEvent>> => {
-                while (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
-                const event = queue.shift()
-                return event === undefined ? { done: true, value: undefined } : { done: false, value: event }
-              },
-            }),
-          }
-        },
-      },
-    }
-  }
+  import { benchTracker, eventHub } from "./support/driver-harness.ts"
 
   export interface Bench {
     readonly path: string
@@ -56,20 +31,8 @@ module node {
 
   export async function openBench(directory: string): Promise<Bench> {
     const path = `${directory}/agent.sock`
-    const calls: string[] = []
-    const aborts: string[] = []
-    const waiting = new Map<string, PromiseWithResolvers<void>>()
-    const entered = (name: string) => {
-      calls.push(name)
-      const signal = waiting.get(name) ?? Promise.withResolvers<void>()
-      waiting.set(name, signal)
-      signal.resolve()
-    }
-    const held = (name: string) => (input: { signal: AbortSignal }) => new Promise<Response>((_resolve, reject) => {
-      entered(name)
-      input.signal.addEventListener("abort", () => { aborts.push(name); reject(input.signal.reason) }, { once: true })
-    })
-    const hub = eventHub()
+    const { calls, aborts, entered, held, started } = benchTracker()
+    const hub = eventHub({ rejectUnknown: true })
     const router = createRouter({
       token: Redacted.make(token), epoch: 1, instanceId: "transport", routes: [
         { method: "GET", path: "/api/echo", handler: () => { entered("echo"); return { status: 200, body: { ok: true } } } },
@@ -94,14 +57,7 @@ module node {
       ],
     })
     const close = await listenOnSocket(path, router, { token: Redacted.make(token), events: hub.subscriptions })
-    return {
-      path, hub, calls, aborts, stop: close,
-      started: (name) => {
-        const signal = waiting.get(name) ?? Promise.withResolvers<void>()
-        waiting.set(name, signal)
-        return signal.promise
-      },
-    }
+    return { path, hub, calls, aborts, stop: close, started }
   }
 
   interface Raw {
@@ -162,7 +118,7 @@ module node {
     await bench.started("hang")
     hung.socket.destroy()
     await hung.closed
-    for (let tries = 0; tries < 50 && !bench.aborts.includes("hang"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    for (let tries = 0; tries < 50 && !bench.aborts.includes("hang"); tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
     return { frames: hung.frames, aborts: [...bench.aborts] }
   }
 
@@ -181,7 +137,7 @@ module node {
     const heard = [await first.next(), await second.next()]
     first.close()
     second.close()
-    for (let tries = 0; tries < 50 && bench.hub.open() > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    for (let tries = 0; tries < 50 && bench.hub.open() > 0; tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
     const anonymous = await sendRaw(bench.path, JSON.stringify({ id: "feed-4", method: "events_subscribe", payload: { streams: ["conversation"] } }))
     const unnamed = await sendRaw(bench.path, JSON.stringify({ id: "feed-5", method: "events_subscribe", payload: { streams: [], headers: { authorization: `Bearer ${token}` } } }))
     const unknown = await sendRaw(bench.path, JSON.stringify({ id: "feed-6", method: "events_subscribe", payload: { streams: ["unknown"], headers: { authorization: `Bearer ${token}` } } }))
