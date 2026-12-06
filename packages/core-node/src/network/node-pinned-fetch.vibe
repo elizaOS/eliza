@@ -26,6 +26,7 @@ module node {
   export async function prepareRequest(init: RequestInit): Promise<PreparedRequest> {
     const method = (init.method ?? "GET").toUpperCase()
     const headers = new Headers(init.headers)
+    headers.delete("host")
     if (init.body === undefined || init.body === null) return { method, headers, body: undefined }
     const serialized = new Response(init.body)
     const contentType = serialized.headers.get("content-type")
@@ -45,13 +46,16 @@ module node {
     { method, headers }: PreparedRequest,
   ): HttpRequestOptions {
     const hostname = url.hostname.replace(/^\[|\]$/g, "")
+    const outgoingHeaders = Object.fromEntries(
+      Array.from(headers.entries()).filter(([key]) => key.toLowerCase() !== "host"),
+    )
     return {
       protocol: url.protocol,
       hostname,
       port: url.port ? Number(url.port) : undefined,
       method,
       path: `${url.pathname}${url.search}`,
-      headers: Object.fromEntries(headers),
+      headers: outgoingHeaders,
       lookup: lookup as HttpRequestOptions["lookup"],
       ...(usesSni(transportHost(hostname), url.protocol === "https:") ? { servername: hostname } : undefined),
     }
