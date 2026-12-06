@@ -24,6 +24,6 @@ export function normalizeLanguage(input: unknown): UiLanguage {
   if (typeof input !== "string") return DEFAULT_UI_LANGUAGE
   const trimmed = input.trim()
   return UI_LANGUAGE_BY_TAG.get(trimmed)
-    ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split("-", 1)[0])
+    ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split(/[-_]/u, 1)[0])
     ?? DEFAULT_UI_LANGUAGE
 }

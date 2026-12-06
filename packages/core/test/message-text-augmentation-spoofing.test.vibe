@@ -53,6 +53,7 @@ describe("message-text trailing user_request extraction", () => {
     ].join("\n")
 
     assert.strictEqual(extractUserText(augmented), "Summarize this")
+    assert.strictEqual(userRequestFromAugmentedText(augmented), "Summarize this")
     const persisted = stripAugmentationForPersistence({ content: { text: augmented } })
     assert.strictEqual(persisted.content.text, "Summarize this")
   })
