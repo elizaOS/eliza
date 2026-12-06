@@ -21,6 +21,7 @@ function skipWhitespace(text: string, from: number): number {
 
 interface CachedTagRegexes {
   readonly open: RegExp
+  readonly openTest: RegExp
   readonly close: RegExp
   readonly closeTest: RegExp
 }
@@ -32,6 +33,7 @@ function tagRegexes(tagAlternation: string): CachedTagRegexes {
   if (!cached) {
     cached = {
       open: new RegExp(`<\\s*(${tagAlternation})(?=[\\s/>])`, "gi"),
+      openTest: new RegExp(`<\\s*(?:${tagAlternation})(?=[\\s/>])`, "i"),
       close: new RegExp(`<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`, "gi"),
       closeTest: new RegExp(`<\\s*\\/\\s*(?:${tagAlternation})(?=[\\s>])`, "i"),
     }
@@ -64,6 +66,9 @@ export type OpenTagEnd =
 
 export interface OpenTagScanCache {
   readonly closeGlobalRe: RegExp
+  readonly closeStickyRe: RegExp
+  readonly openStickyRe: RegExp
+  cachedText: string | null
   dqFrom: number
   nextDq: number
   sqFrom: number
@@ -75,9 +80,20 @@ export interface OpenTagScanCache {
   nextCloseEnd: number
 }
 
-export function createOpenTagScanCache(closeTagTestRe: RegExp): OpenTagScanCache {
+export function createOpenTagScanCache(
+  closeTagTestRe: RegExp,
+  openTagTestRe?: RegExp,
+): OpenTagScanCache {
+  const openSource = openTagTestRe
+    ? openTagTestRe.source
+    : closeTagTestRe.source
+      .replace("<\\s*\\/\\s*", "<\\s*")
+      .replace(/\(\?=\[\\s>\]\)$/, "(?=[\\s/>])")
   return {
     closeGlobalRe: new RegExp(closeTagTestRe.source, "gi"),
+    closeStickyRe: new RegExp(closeTagTestRe.source, "iy"),
+    openStickyRe: new RegExp(openSource, "iy"),
+    cachedText: null,
     dqFrom: -1,
     nextDq: -2,
     sqFrom: -1,
@@ -97,6 +113,18 @@ export function scanOpenTagEnd(
   scanCache?: OpenTagScanCache,
 ): OpenTagEnd | null {
   const cache = scanCache ?? createOpenTagScanCache(closeTagTestRe)
+  if (cache.cachedText !== text) {
+    cache.cachedText = text
+    cache.dqFrom = -1
+    cache.nextDq = -2
+    cache.sqFrom = -1
+    cache.nextSq = -2
+    cache.nlFrom = -1
+    cache.nextNl = -2
+    cache.closeFrom = -1
+    cache.nextCloseStart = -2
+    cache.nextCloseEnd = -2
+  }
   let state: AttrScanState = "before-attr-name"
   let quote: "\"" | "'" | null = null
   let firstQuotedGt: number | null = null
@@ -124,7 +152,18 @@ export function scanOpenTagEnd(
       if (firstQuotedGt !== null) {
         return { kind: "closed", end: firstQuotedGt + 1, selfClosing: false }
       }
-      return { kind: "restart", nextPos: cursor }
+      cache.closeStickyRe.lastIndex = cursor
+      if (cache.closeStickyRe.test(text)) {
+        return { kind: "closed", end: cursor, selfClosing: false }
+      }
+      cache.openStickyRe.lastIndex = cursor
+      if (cache.openStickyRe.test(text)) {
+        return { kind: "restart", nextPos: cursor }
+      }
+      lastNonWs = ch
+      if (state === "before-attr-name" || state === "after-attr-name") state = "attr-name"
+      else if (state === "before-attr-value") state = "unquoted-attr-value"
+      continue
     }
     if (ch === ">") {
       return {
@@ -231,8 +270,8 @@ function findNextOpenTagNamed(
   tagAlternation: string,
   scanCache?: OpenTagScanCache,
 ): NamedTagMatch | null {
-  const { open: openRe, closeTest: closeTestRe } = tagRegexes(tagAlternation)
-  const cache = scanCache ?? createOpenTagScanCache(closeTestRe)
+  const { open: openRe, openTest: openTestRe, closeTest: closeTestRe } = tagRegexes(tagAlternation)
+  const cache = scanCache ?? createOpenTagScanCache(closeTestRe, openTestRe)
   let pos = from
   while (pos < text.length) {
     openRe.lastIndex = pos
@@ -313,7 +352,8 @@ interface TagBlock {
 function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
-  const scanCache = createOpenTagScanCache(tagRegexes(tagAlternation).closeTest)
+  const { closeTest, openTest } = tagRegexes(tagAlternation)
+  const scanCache = createOpenTagScanCache(closeTest, openTest)
   let previousOpen: TagBlock | undefined
   let open = findNextOpenTagNamed(text, 0, tagAlternation, scanCache)
   let close = findNextCloseTagNamed(text, 0, tagAlternation)
