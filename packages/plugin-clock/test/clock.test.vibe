@@ -252,6 +252,7 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const paris = findCity("Paris")?.id ?? 0
   assert.deepStrictEqual([tokyo, paris, findCity("kabul")?.id, new Set(cities.map((entry) => entry.id)).size], [118, 45, 130, cities.length])
   assert.deepStrictEqual(["São Paulo", "Zürich", "Bogotá", "Montréal", "San José", "São Paulo, Brazil"].map((name) => findCity(name)?.id), [37, 51, 30, 17, 25, 37])
+  assert.deepStrictEqual(["gmt", "GMT", "universal", "bst", "uk", "london"].map((name) => findCity(name)?.id), [128, 128, 128, 40, 40, 40])
   assert.deepStrictEqual(searchCities("São Paulo").map((city) => city.id), [37])
   assert.include(searchCities("Zürich").map((city) => city.id), 51)
   assert.strictEqual(cityForZone("America/Sao_Paulo", "São Paulo")?.id, 37)

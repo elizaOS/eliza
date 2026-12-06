@@ -51,7 +51,7 @@ const rows: readonly Row[] = [
   [38, "Rio de Janeiro", "Brazil", "America/Sao_Paulo"],
   [39, "Reykjavik", "Iceland", "Atlantic/Reykjavik"],
   [129, "Ponta Delgada", "Portugal", "Atlantic/Azores"],
-  [40, "London", "United Kingdom", "Europe/London", ["uk", "gmt", "bst"]],
+  [40, "London", "United Kingdom", "Europe/London", ["uk", "bst"]],
   [41, "Dublin", "Ireland", "Europe/Dublin"],
   [42, "Lisbon", "Portugal", "Europe/Lisbon"],
   [43, "Madrid", "Spain", "Europe/Madrid"],
