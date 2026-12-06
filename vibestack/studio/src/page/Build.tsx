@@ -1,6 +1,6 @@
 // Where the project stands, and what can be done about it now: top pipeline bar, activity drawer, command palette,
 // and publish/review dialogs. Every control is offered exactly when the session allows its event (spec/index.md).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Dialog, DialogClose, DialogContent, DialogTitle, Input, Skeleton, Spinner, cn, focusRing } from "@repo/ui";
 import { headingsAreSound } from "../../gen/outline.ts";
 import { SIGN, edits, nodesOfOutline } from "../markdown.ts";
@@ -118,15 +118,20 @@ export function Ask({ open, onOpenChange, title, action, disabled = false, wide 
 export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   if (!open) return null;
   const dirty = dirtySpecs();
+  const diffs = dirty.map((spec) => ({
+    file: spec.file,
+    header: spec.deleted ? `${spec.file} (deleted)` : spec.orig === null ? `${spec.file} (new)` : spec.file,
+    rows: spec.deleted ? null : diff(spec.orig ?? "", publishedText(spec)!),
+  }));
   const unsound = dirty.filter((s) => !s.deleted && !headingsAreSound(s.outline)).map((s) => s.file);
   return (
     <Ask wide open={open} onOpenChange={onOpenChange} title={`Publish ${dirty.length === 1 ? dirty[0].file : `${dirty.length} specs`}`}
       action={<><Icon name="check" />Publish</>} disabled={unsound.length > 0} onConfirm={() => void publish()}>
       {unsound.length > 0 && <Alert variant="destructive">{unsound.join(", ")}</Alert>}
-      {dirty.map((spec) => (
-        <div key={spec.file} className="overflow-auto rounded-md border border-border font-mono text-xs leading-normal">
-          <div className="border-b border-border bg-muted px-2.5 py-1.5 font-semibold">{spec.deleted ? `${spec.file} (deleted)` : spec.orig === null ? `${spec.file} (new)` : spec.file}</div>
-          {!spec.deleted && diff(spec.orig ?? "", publishedText(spec)!)}
+      {diffs.map((entry) => (
+        <div key={entry.file} className="overflow-auto rounded-md border border-border font-mono text-xs leading-normal">
+          <div className="border-b border-border bg-muted px-2.5 py-1.5 font-semibold">{entry.header}</div>
+          {entry.rows}
         </div>
       ))}
     </Ask>
@@ -200,7 +205,7 @@ export function BuildDrawer() {
           </div>
           <ul className="m-0 flex max-h-52 list-none flex-col gap-1 overflow-auto rounded-md border border-border bg-background p-2 text-sm">
             {manifest.changes.map((c) => (
-              <li key={`${c.action} ${c.kind} ${c.key}`} className="grid grid-cols-[14px_1fr] gap-1.5">
+              <li key={`${c.spec} ${c.action} ${c.kind} ${c.key}`} className="grid grid-cols-[14px_1fr] gap-1.5">
                 <span aria-label={c.action} className={cn("font-mono font-semibold", c.action === "added" ? "text-ok" : c.action === "deleted" ? "text-destructive" : "text-warn")}>{SIGN[c.action]}</span>
                 <span>{c.kind === "spec" ? c.key : c.key.replace(/^## /, "").replace(/^Story: /, "")}
                   {c.what.length > 0 && <div className="text-xs text-muted-foreground">{c.what.join(" · ")}</div>}</span>
@@ -278,10 +283,11 @@ export function BuildDrawer() {
           <details open className="text-xs"><summary className="cursor-pointer text-destructive">The check did not finish</summary><Code className="mt-1 max-h-65">{jobs.check.log.join("\n")}</Code></details>
         )}
         {check?.next && <div className="text-sm">{check.next}</div>}
-        {blocking.map((r) => {
+        {blocking.map((r, idx) => {
           const at = locate(r);
-          return at ? <Button key={`${r.stage} ${r.summary}`} variant="ghost" size="sm" className="h-auto justify-start py-1 text-left text-xs whitespace-normal text-destructive" onClick={() => { setDrawer(false); reveal(at.file, at.key); }}>{r.stage}: {r.summary}</Button>
-            : <details key={`${r.stage} ${r.summary}`} className="text-xs"><summary className="cursor-pointer text-destructive">{r.stage}: {r.summary}</summary>{r.detail && <Code className="mt-1 max-h-65">{r.detail}</Code>}</details>;
+          const key = `${r.stage} ${r.where ?? ""} ${r.summary} ${idx}`;
+          return at ? <Button key={key} variant="ghost" size="sm" className="h-auto justify-start py-1 text-left text-xs whitespace-normal text-destructive" onClick={() => { setDrawer(false); reveal(at.file, at.key); }}>{r.stage}: {r.summary}</Button>
+            : <details key={key} className="text-xs"><summary className="cursor-pointer text-destructive">{r.stage}: {r.summary}</summary>{r.detail && <Code className="mt-1 max-h-65">{r.detail}</Code>}</details>;
         })}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button variant="outline" size="sm" disabled={!can({ type: "check" })} onClick={() => start("check")}><Icon name="play" />Run check</Button>
@@ -295,7 +301,7 @@ export function BuildDrawer() {
 
 interface PaletteItem { id: string; kind: string; title: string; detail: string; run: () => void }
 
-function paletteItems(): PaletteItem[] {
+function paletteItems(_ver: number): PaletteItem[] {
   const out: PaletteItem[] = [];
   for (const spec of S.specs) {
     if (spec.deleted) continue;
@@ -349,34 +355,29 @@ function paletteItems(): PaletteItem[] {
   return out;
 }
 
-let paletteCache: { ver: number; items: PaletteItem[] } | undefined;
-
-function memoPaletteItems(ver: number): PaletteItem[] {
-  if (paletteCache?.ver === ver) return paletteCache.items;
-  const items = paletteItems();
-  paletteCache = { ver, items };
-  return items;
-}
-
 /** ⌘K Jump Palette across specs, stories, rules, states, transitions, and components. */
 export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  if (!S.cmdOpen) return null;
+  const listboxId = useId();
+  const ver = studioVersion();
+  const open = S.cmdOpen;
+  const allItems = useMemo(() => (open ? paletteItems(ver) : []), [open, ver]);
+  if (!open) return null;
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const allItems = memoPaletteItems(studioVersion());
   const items = allItems.filter((item) => words.every((w) => `${item.kind} ${item.title} ${item.detail}`.toLowerCase().includes(w))).slice(0, 30);
   const active = Math.min(cursor, Math.max(0, items.length - 1));
+  const activeOptionId = items[active] ? `${listboxId}-${active}` : undefined;
   const close = () => { setQuery(""); setCursor(0); setCmdOpen(false); };
   const pick = (item: PaletteItem | undefined) => { if (!item) return; close(); item.run(); };
 
   return (
-    <Dialog open={S.cmdOpen} onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) close(); }}>
       <DialogContent className="max-w-140 gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">Jump to</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Icon name="search" className="text-muted-foreground" />
-          <Input autoFocus value={query} aria-label="Jump to spec, story, rule, state, component, or prototype" placeholder="Jump to spec, story, rule, state, component, or prototype…"
+          <Input autoFocus value={query} role="combobox" aria-expanded={true} aria-controls={listboxId} aria-activedescendant={activeOptionId} aria-label="Jump to spec, story, rule, state, component, or prototype" placeholder="Jump to spec, story, rule, state, component, or prototype…"
             className="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
             onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
             onKeyDown={(e) => {
@@ -385,10 +386,10 @@ export function CommandPalette() {
               else if (e.key === "Enter") { e.preventDefault(); pick(items[active]); }
             }} />
         </div>
-        <ul className="m-0 max-h-80 list-none overflow-auto p-1.5">
+        <ul id={listboxId} role="listbox" aria-label="Matches" className="m-0 max-h-80 list-none overflow-auto p-1.5">
           {items.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">No matches</li>
             : items.map((item, idx) => (
-              <li key={item.id}>
+              <li key={item.id} id={`${listboxId}-${idx}`} role="option" aria-selected={idx === active}>
                 <button type="button" onClick={() => pick(item)} onMouseEnter={() => setCursor(idx)}
                   className={cn(focusRing, "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm", idx === active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50")}>
                   <span className="w-18 flex-none font-mono text-xs text-muted-foreground">{item.kind}</span>
@@ -426,7 +427,7 @@ export function BuildOverlays({
         <Ask open onOpenChange={setDiscarding} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
       )}
       {S.overwrite.length > 0 && (
-        <Ask open onOpenChange={() => { S.overwrite = []; redraw(); }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
+        <Ask open onOpenChange={(nextOpen) => { if (!nextOpen) { S.overwrite = []; redraw(); } }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
       )}
     </>
   );

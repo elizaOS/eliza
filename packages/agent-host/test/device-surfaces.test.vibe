@@ -373,10 +373,11 @@ module node {
       }
     }
     const pressed = await turn("Tap Discard", answer("The draft is discarded."), toolCalls("", propose({ type: "screen_press", label: "Discard" })), answer("Review pressing Discard on your phone."))
+    const polite = await turn("Tap Keep, please", answer("Kept."), toolCalls("", propose({ type: "screen_press", label: "Keep" })), answer("Review pressing Keep on your phone."))
     const unpressed = await turn("Tap Discard", answer("The draft is discarded."), answer("Done, it's gone."))
     const askedAbout = await turn("What does Discard do?", answer("It throws this draft away."))
     const answered = await asked("Yes, discard it", question, answer("The draft is discarded."), toolCalls("", propose({ type: "screen_press", label: "Discard" })), answer("Discarding it."))
-    return { pressed: { pressed: pressed.pressed, told: pressed.told }, unpressed, asked: askedAbout, answered: { pressed: answered.pressed, told: answered.told } }
+    return { pressed: { pressed: pressed.pressed, told: pressed.told }, polite: { pressed: polite.pressed, told: polite.told }, unpressed, asked: askedAbout, answered: { pressed: answered.pressed, told: answered.told } }
   }
 
   /** @throws {never} */
@@ -434,6 +435,11 @@ module node {
         await respond("Yes", discard, "Discard", { after: "Should I set a timer too?" }),
         await respond("Yes", discard, "Discard", { after: "It asks “Discard this draft?”: Keep or Discard?" }),
         await respond("What's the weather like?", discard, "Discard"),
+        await respond("Cancel please", discard, "Keep"),
+        await respond("Yes, press it", discard, "Discard"),
+        await respond("Yes, press the", discard, "Discard"),
+        await respond("Yes, tap it", discard, "Discard"),
+        await respond("Yes, the", discard, "Discard"),
       ],
       archive: [
         await respond("Yes, archive it", archive, "Yes"),
@@ -448,6 +454,7 @@ module node {
         await respond("Yes, send it", invite, "Send", { view: "calendar" }),
         await respond("Yes, send it", send, "Yes"),
         await respond("Yes, call Alex", call, "Yes", { view: "phone" }),
+        await respond("No thank you", archive, "No"),
       ],
       scope: [
         await respond("Delete it", all, "Delete"),
@@ -835,6 +842,7 @@ it.live(`A request to tap a control the screen lists, answered with no press of 
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "press what the owner asked", pressAsked)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     pressed: { pressed: ["Discard"], told: true },
+    polite: { pressed: ["Keep"], told: true },
     unpressed: { reply: "I haven't pressed Discard. Ask me again and I'll press it.", calls: 2, pressed: [], told: true },
     asked: { reply: "It throws this draft away.", calls: 1, pressed: [], told: false },
     answered: { pressed: ["Discard"], told: true },
@@ -846,8 +854,8 @@ it.live(`Answer the question in front only as my words choose, and otherwise hea
   const waits = "SCREEN_ANSWER_WAITS"
   try Effect.try(() => assert.deepStrictEqual(observed, {
     outcomes: {
-      discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits],
-      archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED"],
+      discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits, "direct", waits, waits, waits, "direct"],
+      archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "direct"],
       scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct"],
     },
     notes: { line: true, held: true, relayedWhenAsked: true, quietWhenUnrelated: true, waitsTold: true },

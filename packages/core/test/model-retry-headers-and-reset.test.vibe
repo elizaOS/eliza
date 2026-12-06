@@ -1,0 +1,75 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  parseProviderRateLimit,
+  parseProviderResetAt,
+  providerRateLimitRetryAt,
+  providerRetryAfterMs,
+} from "../src/utils/model-retry.vibe"
+
+module platform {
+  /** @throws {never} */
+  export function makeHeaders(init: Record<string, string>): globalThis.Headers {
+    return new globalThis.Headers(init)
+  }
+
+  /** @throws {never} */
+  export function makeThrowingHeaders(retryAfter: string): Record<string, unknown> {
+    return {
+      entries: () => {
+        throw new Error("boom")
+      },
+      "retry-after": retryAfter,
+    }
+  }
+}
+import { makeHeaders, makeThrowingHeaders } from platform
+
+it.effect('providerRetryAfterMs reads Fetch Headers/Map instances and skips blank leading array values (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const now = 1_700_000_000_000
+  const headersSeconds = makeHeaders({ "Retry-After": "7" })
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: headersSeconds }, now), 7_000)
+
+  const headersMs = makeHeaders({ "Retry-After-Ms": "1250", "Retry-After": "9" })
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: headersMs }, now), 1_250)
+
+  const mapHeaders = new Map<string, string>([["retry-after", "3"]])
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: mapHeaders }, now), 3_000)
+
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, responseHeaders: makeHeaders({ "retry-after": "5" }) }, now),
+    now + 5_000,
+  )
+
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: { "retry-after": ["   ", "4"] } }, now),
+    4_000,
+  )
+
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: { entries: () => 42, "retry-after": "5" } }, now),
+    5_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeThrowingHeaders("6") }, now),
+    6_000,
+  )
+})
+
+it.effect('parseProviderResetAt rejects impossible calendar dates and out-of-range offsets instead of rolling over (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  assert.strictEqual(parseProviderResetAt("2026-02-29T12:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2026-02-31T12:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2026-04-31T00:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2026-12-05T24:00:00Z"), undefined)
+  assert.strictEqual(parseProviderResetAt("2026-12-05T12:00:00+25:00"), undefined)
+  assert.strictEqual(parseProviderResetAt("2024-02-29T12:00:00Z"), "2024-02-29T12:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("2026-12-05T12:00:00+02:30"), "2026-12-05T09:30:00.000Z")
+
+  const parsed = parseProviderRateLimit({
+    kind: "rate_limited",
+    retryAfterMs: 1_000,
+    resetAt: "2026-02-31T12:00:00Z",
+    resetAfterSeconds: 60,
+  })
+  assert.deepStrictEqual(parsed, { kind: "rate_limited", retryAfterMs: 1_000 })
+})

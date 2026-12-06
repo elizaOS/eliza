@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { detectOwnerLang, loadConfig } from "../../config.ts";
 import { themeCss, tokensCss } from "../../design/generate.ts";
 import { parseTokens, type Tokens } from "../../design/tokens.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
@@ -211,18 +212,89 @@ function readProjectTokensCached(root: string): CachedTokens | undefined {
   }
 }
 
-function searchDirs(root: string, studioRoot: string): string[] {
-  const workspaceChildren = ["apps", "packages"].flatMap((group) => {
+function ownerDirsFor(root: string): string[] {
+  const dirs = new Set<string>();
+  for (const group of ["apps", "packages"]) {
     const dir = path.join(root, group);
-    if (!fs.existsSync(dir)) return [];
+    if (!fs.existsSync(dir)) continue;
     try {
-      return fs.readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => path.join(dir, entry.name));
-    } catch {
-      return [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) dirs.add(path.join(dir, entry.name));
+      }
+    } catch { /* ignore */ }
+  }
+  try {
+    for (const rel of Object.values(loadConfig(root).spec.owners)) {
+      const full = path.join(root, rel);
+      if (fs.existsSync(full)) dirs.add(full);
     }
-  });
+  } catch { /* ignore */ }
+  return [...dirs];
+}
+
+export interface StudioOverrides {
+  readonly dev?: string;
+  readonly build?: string;
+  readonly check?: string;
+  readonly components?: boolean;
+}
+
+/** Read `vibestack.json#studio` (or `package.json#vibestack.studio`) overrides. @throws {never} */
+export function readStudioConfig(root: string): StudioOverrides {
+  const readFileJson = (file: string): unknown => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
+  const pick = (raw: unknown): StudioOverrides | undefined => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const studio = (raw as Record<string, unknown>).studio;
+    if (!studio || typeof studio !== "object" || Array.isArray(studio)) return undefined;
+    const rec = studio as Record<string, unknown>;
+    const out: { dev?: string; build?: string; check?: string; components?: boolean } = {};
+    for (const key of ["dev", "build", "check"] as const) {
+      if (typeof rec[key] === "string" && rec[key].trim()) out[key] = rec[key].trim();
+    }
+    if (typeof rec.components === "boolean") out.components = rec.components;
+    return out;
+  };
+  try {
+    const fromVs = pick(readFileJson(path.join(root, "vibestack.json")));
+    if (fromVs) return fromVs;
+  } catch { /* fall through */ }
+  try {
+    const pkg = readFileJson(path.join(root, "package.json")) as Record<string, unknown> | undefined;
+    const fromPkg = pick(pkg?.vibestack);
+    if (fromPkg) return fromPkg;
+  } catch { /* fall through */ }
+  return {};
+}
+
+/** Whether `root` should expose React/UI Components and embedded preview in Studio. @throws {never} */
+export function hasReactOwner(root: string): boolean {
+  const studio = readStudioConfig(root);
+  if (studio.components === false) return false;
+  if (studio.components === true) return true;
+  try {
+    const config = loadConfig(root);
+    const owners = Object.values(config.spec.ownerConfigs);
+    if (owners.length > 0) {
+      return owners.some((owner) =>
+        (owner.lang === "vibelang" || owner.lang === "ts" || owner.targets.includes("vibelang") || owner.targets.includes("ts"))
+        && owner.faces.react !== false,
+      );
+    }
+    if (config.rootOwner.faces.react === false) return false;
+    const isTsLike = config.rootOwner.lang === "vibelang"
+      || config.rootOwner.lang === "ts"
+      || config.rootOwner.targets.includes("vibelang")
+      || config.rootOwner.targets.includes("ts");
+    if (!isTsLike) return false;
+    if (!fs.existsSync(path.join(root, "package.json")) && detectOwnerLang(root) !== undefined) return false;
+    return true;
+  } catch {
+    return fs.existsSync(path.join(root, "package.json")) || detectOwnerLang(root) === undefined;
+  }
+}
+
+function searchDirs(root: string, studioRoot: string): string[] {
+  const workspaceChildren = ownerDirsFor(root);
   const repoRoot = path.resolve(studioRoot, "..", "..");
   return [...new Set([root, ...workspaceChildren, studioRoot, repoRoot])];
 }
@@ -325,7 +397,7 @@ function loadThemeCss(root: string, dirs: string[], useTailwind: boolean): strin
 }
 
 function inlinePreviewTokensCss(tokensCssText: string): string {
-  return `${tokensCssText}html,body{background:var(--background);color:var(--foreground);}`;
+  return `${tokensCssText}html,body{background:var(--background);color:var(--foreground);}`.replace(/<\/style/gi, "<\\/style");
 }
 
 function previewHtml(root: string, reqUrl: string): string {
@@ -452,8 +524,8 @@ function PreviewApp() {
     for (const origin of ALLOWED_ORIGINS) window.parent.postMessage(msg, origin);
   }, []);
   const [spec, setSpec] = useState(() => ({
-    file: params.get("file") || "",
-    name: params.get("name") || "",
+    file: "",
+    name: "",
     args: {},
     props: [],
     children: [],
@@ -495,6 +567,13 @@ function PreviewApp() {
     let cancelled = false;
     const key = spec.file + "#" + spec.name;
     const clean = spec.file.replace(/^\\/+/, "");
+    const segs = clean.split("/");
+    const unsafe = !clean || clean.includes("\\0") || clean.includes("\\\\") || clean.includes("://") || clean.startsWith("@")
+      || segs.some((s) => !s || s === "." || s === ".." || s.startsWith("@"));
+    if (unsafe) {
+      setLoaded({ key, Comp: null, metaArgs: {}, error: "Refused unsafe component path: " + spec.file });
+      return;
+    }
     Promise.all([
       import(/* @vite-ignore */ "/" + clean),
       fetch("/@studio-preview/meta?file=" + encodeURIComponent(clean))
@@ -665,12 +744,13 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
           res.end("cross-origin requests are not allowed");
           return;
         }
+        res.setHeader("x-content-type-options", "nosniff");
         const fetchSite = firstHeader(req.headers, "sec-fetch-site");
-        if (fetchSite === "cross-site") {
+        if (fetchSite === "cross-site" || fetchSite === "same-site") {
           const referer = firstHeader(req.headers, "referer");
           let refererOrigin: string | undefined;
           try { refererOrigin = referer ? new URL(referer).origin : undefined; } catch { refererOrigin = undefined; }
-          if (!isAllowedOrigin(refererOrigin, allowedOrigins)) {
+          if (!isAllowedOrigin(refererOrigin, allowedOrigins) && !isAllowedOrigin(origin, allowedOrigins)) {
             res.statusCode = 403;
             res.setHeader("content-type", "text/plain; charset=utf-8");
             res.end("cross-site requests are not allowed");
@@ -807,10 +887,21 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
 
 /** Lazily start an embedded Vite/React preview server for `root`, or return `{ url: null, mode: "none" }`. */
 export function ensurePreview(root: string, components?: ComponentIndex, allowedOrigins: readonly string[] = []): Promise<PreviewInfo> {
-  if (!hasRunnableComponents(root, components)) return Promise.resolve({ url: null, mode: "none" });
+  if (!hasReactOwner(root) || !hasRunnableComponents(root, components)) return Promise.resolve({ url: null, mode: "none" });
   const existing = servers.get(root);
   if (existing) {
-    for (const origin of allowedOrigins) existing.allowedOrigins.add(origin);
+    let added = false;
+    for (const origin of allowedOrigins) {
+      if (!existing.allowedOrigins.has(origin)) {
+        existing.allowedOrigins.add(origin);
+        added = true;
+      }
+    }
+    if (added && existing.server) {
+      const graph = existing.server.environments?.client?.moduleGraph ?? existing.server.moduleGraph;
+      const mod = graph?.getModuleById(`\0${VIRTUAL_ENTRY}`);
+      if (mod) graph?.invalidateModule(mod, undefined, Date.now(), true);
+    }
     return existing.ready;
   }
   const entry: PreviewEntry = {
@@ -824,6 +915,7 @@ export function ensurePreview(root: string, components?: ComponentIndex, allowed
 
 /** Shut down the embedded preview Vite server for `root`, if one was started. */
 export async function closePreview(root: string): Promise<void> {
+  tokensCache.delete(root);
   const entry = servers.get(root);
   if (!entry) return;
   servers.delete(root);

@@ -59,6 +59,29 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+async function runCliAt(root: string, args: string[]) {
+  const outChunks: string[] = [];
+  const errChunks: string[] = [];
+  const code = await runEmulateCommand(args, root, {
+    stdout: (c) => outChunks.push(c),
+    stderr: (c) => errChunks.push(c),
+  });
+  return { code, stdout: outChunks.join(""), stderr: errChunks.join("") };
+}
+
+function buildWsUpgradeRequest(port: number, reqPath: string): string {
+  return [
+    `GET ${reqPath} HTTP/1.1`,
+    `Host: 127.0.0.1:${port}`,
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+    "Sec-WebSocket-Version: 13",
+    "",
+    "",
+  ].join("\r\n");
+}
+
 afterEach(async () => {
   while (runningServers.length > 0) {
     const srv = runningServers.pop()!;
@@ -377,11 +400,11 @@ describe("emulate/server", () => {
 
     // RequestLog ring buffer cap & FaultArmory unit test
     const log = new RequestLog(2);
-    const fakeReq = (p: string) => ({
+    const fakeReq = (p: string, namespace = "default") => ({
       method: "GET",
       url: new URL(`http://127.0.0.1${p}`),
       pathname: p,
-      namespace: "default",
+      namespace,
       cookies: {},
       query: {},
       headers: {},
@@ -391,9 +414,18 @@ describe("emulate/server", () => {
       params: {},
     });
     log.record(fakeReq("/1"));
-    log.record(fakeReq("/2"));
+    log.record(fakeReq("/2", "secondary"));
     log.record(fakeReq("/3"));
     expect(log.list().map((r) => r.path)).toEqual(["/2", "/3"]);
+    expect(log.list({ namespace: "secondary" }).map((r) => r.path)).toEqual(["/2"]);
+    log.clear("secondary");
+    expect(log.list().map((r) => r.path)).toEqual(["/3"]);
+    log.record(fakeReq("/4"));
+    log.record(fakeReq("/5", "secondary"));
+    expect(log.list().map((r) => [r.path, r.seq])).toEqual([["/4", 4], ["/5", 5]]);
+    log.clear();
+    expect(log.size).toBe(0);
+    expect(log.record(fakeReq("/6")).seq).toBe(6);
 
     const armory = new FaultArmory();
     armory.arm({ path: "/api/*", status: 500, remaining: 1 });
@@ -1545,18 +1577,7 @@ describe("emulate/hardening", () => {
       new Promise<{ sock: net.Socket; handshake: string }>((resolve, reject) => {
         const sock = net.createConnection({ host: "127.0.0.1", port: srv.port }, () => {
           sock.setNoDelay(true);
-          sock.write(
-            [
-              "GET /ws HTTP/1.1",
-              `Host: 127.0.0.1:${srv.port}`,
-              "Upgrade: websocket",
-              "Connection: Upgrade",
-              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-              "Sec-WebSocket-Version: 13",
-              "",
-              "",
-            ].join("\r\n"),
-          );
+          sock.write(buildWsUpgradeRequest(srv.port, "/ws"));
         });
         let raw = Buffer.alloc(0);
         const onData = (chunk: Buffer): void => {
@@ -1744,15 +1765,7 @@ describe("emulate/hardening", () => {
     expect(audit.uncovered.map((s) => s.service)).toEqual(["cerebras"]);
 
     // 3. CLI: unknown flags exit 2, unknown subcommand honors --json, malformed capture errors cleanly, directory --capture verifies all
-    const runCli = async (args: string[]) => {
-      const outChunks: string[] = [];
-      const errChunks: string[] = [];
-      const code = await runEmulateCommand(args, root, {
-        stdout: (c) => outChunks.push(c),
-        stderr: (c) => errChunks.push(c),
-      });
-      return { code, stdout: outChunks.join(""), stderr: errChunks.join("") };
-    };
+    const runCli = (args: string[]) => runCliAt(root, args);
 
     const bogusFlag = await runCli(["status", "--strict_verified", "--json"]);
     expect(bogusFlag.code).toBe(2);
@@ -1789,6 +1802,24 @@ describe("emulate/hardening", () => {
     runningServers.push(multiSrv);
 
     const capDir = path.join(root, "emulators", "captures", "multi");
+    fs.mkdirSync(path.join(root, "emulators"), { recursive: true });
+    fs.writeFileSync(path.join(root, "emulators", "multi.ts"), "export const multi = 1;\n");
+    saveManifest(root, {
+      version: 1,
+      ignoreHosts: ["chase.com"],
+      ignoreDirs: ["harness/fake"],
+      entries: [
+        {
+          service: "multi",
+          kind: "http",
+          provider: "vibestack-custom",
+          baseUrlEnv: "MULTI_BASE_URL",
+          files: ["emulators/multi.ts"],
+          status: "unverified",
+          contractHash: "",
+        },
+      ],
+    });
     await runCli([
       "capture",
       "--service",
@@ -1831,5 +1862,235 @@ describe("emulate/hardening", () => {
     expect(dirVerJson.count).toBe(2);
     expect(dirVerJson.manifestEntry.status).toBe("verified");
     expect(dirVerJson.manifestEntry.verifiedEndpoints).toEqual(["GET /v1/a", "GET /v1/b"]);
+  });
+
+  it("preserves non-string secret field shapes before redaction and enforces fetch timeout and response size caps", async () => {
+    const upstream = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: async (req, res) => {
+        if (req.pathname === "/nullable-secret") {
+          sendJson(res, 200, {
+            apiKey: null,
+            credentials: { expiresIn: 3600 },
+            token: "sk_live_secret_value_123456",
+          });
+          return;
+        }
+        if (req.pathname === "/big") {
+          sendJson(res, 200, { data: "x".repeat(2048) });
+          return;
+        }
+        if (req.pathname === "/slow") {
+          await new Promise((r) => setTimeout(r, 200));
+          sendJson(res, 200, { slow: true });
+          return;
+        }
+        sendJson(res, 404, { missing: req.pathname });
+      },
+    });
+    const emu = await createEmulatorServer<{ ok: true }>({
+      createInitial: () => ({ ok: true }),
+      onRequest: (_req, res) =>
+        sendJson(res, 200, { apiKey: null, credentials: { expiresIn: 1200 }, token: "emu-token" }),
+    });
+    runningServers.push(upstream, emu);
+
+    let sawSignal = false;
+    const capture = await captureExchange({
+      url: `${upstream.origin}/nullable-secret`,
+      fetchImpl: (input, init) => {
+        sawSignal = init?.signal instanceof AbortSignal;
+        return globalThis.fetch(input, init);
+      },
+    });
+    expect(sawSignal).toBe(true);
+    expect(capture.shape.body).toEqual({
+      kind: "object",
+      fields: {
+        apiKey: { kind: "null" },
+        credentials: { kind: "object", fields: { expiresIn: { kind: "number" } } },
+        token: { kind: "string" },
+      },
+    });
+    expect(() => assertNoSecrets(capture)).not.toThrow();
+
+    const parity = await verifyEmulatorParity({
+      realCapture: capture,
+      emulatorOrigin: emu.origin,
+      path: "/nullable-secret",
+    });
+    expect(parity.ok).toBe(true);
+    expect(parity.issues).toEqual([]);
+
+    await expect(
+      captureExchange({ url: `${upstream.origin}/big`, maxBodyBytes: 256 }),
+    ).rejects.toThrow(/exceeds maximum size/);
+
+    await expect(
+      captureExchange({ url: `${upstream.origin}/slow`, timeoutMs: 30 }),
+    ).rejects.toThrow();
+  });
+
+  it("blocks WebSocket CRLF header injection and rejects unmasked client frames with 1002", async () => {
+    const closes: Array<{ code: number; reason: string }> = [];
+    let crlfErrors = 0;
+
+    const srv = await createEmulatorServer<{ ws: true }>({
+      createInitial: () => ({ ws: true }),
+      onRequest: (_req, res) => sendJson(res, 200, { ws: true }),
+      onUpgrade: (req, socket, head) => {
+        if (req.url === "/bad-proto") {
+          try {
+            acceptWebSocket(req, socket, { protocol: "chat\r\nX-Injected: 1" });
+          } catch {
+            crlfErrors += 1;
+          }
+          return;
+        }
+        if (req.url === "/bad-header") {
+          try {
+            acceptWebSocket(req, socket, { extraHeaders: { "X-Ok": "a\r\nX-Evil: 2" } });
+          } catch {
+            crlfErrors += 1;
+          }
+          return;
+        }
+        acceptWebSocket(req, socket, {
+          head,
+          onClose: (code, reason) => {
+            closes.push({ code, reason });
+          },
+        });
+      },
+    });
+    runningServers.push(srv);
+
+    const openUpgrade = (reqPath: string) =>
+      new Promise<{ sock: net.Socket; raw: string }>((resolve) => {
+        const sock = net.createConnection({ host: "127.0.0.1", port: srv.port }, () => {
+          sock.write(buildWsUpgradeRequest(srv.port, reqPath));
+        });
+        let raw = "";
+        sock.on("data", (d) => {
+          raw += d.toString("utf8");
+          if (raw.includes("\r\n\r\n")) resolve({ sock, raw });
+        });
+        sock.once("close", () => resolve({ sock, raw }));
+      });
+
+    const bad1 = await openUpgrade("/bad-proto");
+    expect(bad1.raw).not.toContain("X-Injected");
+    const bad2 = await openUpgrade("/bad-header");
+    expect(bad2.raw).not.toContain("X-Evil");
+    expect(crlfErrors).toBe(2);
+
+    const { sock, raw } = await openUpgrade("/ws");
+    expect(raw).toContain("101 Switching Protocols");
+    // Unmasked client text frame (MASK bit = 0)
+    const unmasked = Buffer.from([0x81, 0x02, 0x68, 0x69]);
+    sock.write(unmasked);
+    const deadline = Date.now() + 2000;
+    while (!closes.some((e) => e.code === 1002) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(closes.some((e) => e.code === 1002 && e.reason === "unmasked_client_frame")).toBe(true);
+    sock.destroy();
+  });
+
+  it("caps namespace map without evicting default and avoids mutating states on GET /__control/state", async () => {
+    const srv = await createEmulatorServer<{ hits: number }>({
+      options: { maxNamespaces: 3 },
+      createInitial: () => ({ hits: 0 }),
+      onRequest: (_req, res, ctx) => {
+        const next = ctx.getState().hits + 1;
+        ctx.setState({ hits: next });
+        sendJson(res, 200, { namespace: ctx.namespace, hits: next });
+      },
+    });
+    runningServers.push(srv);
+
+    const probe = await fetch(`${srv.origin}/__control/state?namespace=never-created`);
+    expect(probe.status).toBe(200);
+    expect(await probe.json()).toEqual({ ok: true, namespace: "never-created", state: { hits: 0 } });
+    expect(srv.listNamespaces()).toEqual(["default"]);
+
+    await fetch(`${srv.origin}/hit`, { headers: { "x-vibestack-namespace": "ns-1" } });
+    await fetch(`${srv.origin}/hit`, { headers: { "x-vibestack-namespace": "ns-2" } });
+    await fetch(`${srv.origin}/hit`, { headers: { "x-vibestack-namespace": "ns-3" } });
+    expect(srv.listNamespaces()).toEqual(["default", "ns-2", "ns-3"]);
+  });
+
+  it("refuses verified status with empty files and supports packages/** globs, multiline templates, and regexes in audit", async () => {
+    const root = makeTempDir("vs-emu-empty-files-");
+    fs.writeFileSync(
+      path.join(root, "pnpm-workspace.yaml"),
+      [
+        "packages:",
+        "  - 'packages/**'",
+        "  - 'apps/*/packages/*'",
+        "  - '!packages/excluded'",
+        "",
+      ].join("\n"),
+    );
+    fs.mkdirSync(path.join(root, "packages", "deep", "sdk", "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages", "excluded", "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "apps", "web", "packages", "billing", "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "packages", "deep", "sdk", "src", "api.ts"),
+      [
+        "const tpl = `line1",
+        "/* not a block comment",
+        'https://api.stripe.com/v1/charges`;',
+        "const re1 = /https?:\\/\\//;",
+        "const re2 = /\\/\\*/;",
+        'export const live = "https://api.openai.com/v1/models";',
+        "export { tpl, re1, re2 };",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(root, "packages", "excluded", "src", "ignored.ts"),
+      'export const ignored = "https://api.slack.com/api/chat.postMessage";\n',
+    );
+    fs.writeFileSync(
+      path.join(root, "apps", "web", "packages", "billing", "src", "pay.ts"),
+      'export const pay = "https://api.stripe.com/v1/invoices";\n',
+    );
+
+    const audit = auditExternalServices(root);
+    expect(audit.uncovered.map((s) => s.service).sort()).toEqual(["openai", "stripe"]);
+
+    // Hand-crafted manifest entry with status: "verified" and files: [] resolves to unverified
+    const resolved = resolveManifestStatus(root, {
+      version: 1,
+      entries: [
+        {
+          service: "empty-svc",
+          kind: "http",
+          provider: "vibestack-custom",
+          baseUrlEnv: "EMPTY_BASE_URL",
+          files: [],
+          status: "verified",
+          contractHash: computeContractHash(root, []),
+        },
+      ],
+    });
+    expect(resolved.entries[0]!.effectiveStatus).toBe("unverified");
+    expect(resolved.summary.verified).toBe(0);
+    expect(resolved.summary.unverified).toBe(1);
+
+    // CLI verify skips stamping verified when files is empty
+    const srv = await createEmulatorServer<{ ok: true }>({
+      createInitial: () => ({ ok: true }),
+      onRequest: (_req, res) => sendJson(res, 200, { ok: true }),
+    });
+    runningServers.push(srv);
+    await runCliAt(root, ["capture", "--service", "nofiles", "--url", `${srv.origin}/ok`, "--out", "cap.json", "--json"]);
+    const ver = await runCliAt(root, ["verify", "--service", "nofiles", "--capture", "cap.json", "--emulator-url", srv.origin, "--json"]);
+    expect(ver.code).toBe(0);
+    const verJson = JSON.parse(ver.stdout) as { ok: boolean; warning?: string; manifestEntry?: unknown };
+    expect(verJson.ok).toBe(true);
+    expect(verJson.warning).toContain("no tracked files");
+    expect(verJson.manifestEntry).toBeUndefined();
+    expect(loadManifest(root).entries.find((e) => e.service === "nofiles")).toBeUndefined();
   });
 });

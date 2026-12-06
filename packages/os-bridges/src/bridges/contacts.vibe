@@ -17,6 +17,7 @@ import {
 } from "../../gen/os__android__contacts.effect.vibe"
 import { noRow, startOf, type CursorRefusal, type PageCursor, type PageStart } from "../../gen/os__android__paging.effect.vibe"
 import { actionJournalPlugin, queuedDeletions } from "./action-journal.vibe"
+import type { BridgeFailure } from "./bridge.vibe"
 import { hiddenRecords, parseStagedDeletion } from "./deletion-window.vibe"
 import type { ActionJournalPlugin } from "./definitions/action-journal.ts"
 import type {
@@ -432,7 +433,7 @@ effect function read<A>(
   kind: ReadKind,
   ask: PageAsk,
   start: PageStart,
-  answer: () => A!(ContactCallRejected | MalformedContactReply),
+  answer: () => A!(ContactCallRejected | MalformedContactReply | BridgeFailure),
 ) {
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
   const begun = book.send({ type: "beginRead", kind, facts, ask }) catch effect (refused) => {
@@ -455,10 +456,11 @@ effect function list(book: Book, plugin: AddressBookNativePlugin, journal: Actio
   const start = startOf(resume === undefined ? { tag: "FirstRequest" } : { tag: "ContinueRequest", resume }, ask.query, true)
   if (start.tag === "Refused") throw new ContactCursorRefused({ reason: start.reason })
   const options = { query: ask.query, limit, ...(ask.cursor === undefined ? {} : { cursor: ask.cursor }) }
-  const listed = try read(book, plugin, ask.kind ?? "AutomaticRead", page, start, effect () =>
-    try parseAddressBookPage(try called("list", () => plugin.list(options)), { query: ask.query, limit, start }))
-  const hidden = hiddenRecords(try queuedDeletions(journal), "contact")
-  return { ...listed, contacts: listed.contacts.filter((row) => !hidden.has(row.id)) }
+  return try read(book, plugin, ask.kind ?? "AutomaticRead", page, start, effect () => {
+    const listed = try parseAddressBookPage(try called("list", () => plugin.list(options)), { query: ask.query, limit, start })
+    const hidden = hiddenRecords(try queuedDeletions(journal), "contact")
+    return { ...listed, contacts: listed.contacts.filter((row) => !hidden.has(row.id)) }
+  })
 }
 
 effect function get(book: Book, plugin: AddressBookNativePlugin, id: ContactId, kind: ReadKind) {

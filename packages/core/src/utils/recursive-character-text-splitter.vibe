@@ -18,6 +18,12 @@ export error OverlapNotBelowChunkSize { message: string }
 export effect function splitterSettings(fields?: RecursiveCharacterTextSplitterParams): SplitterSettings!OverlapNotBelowChunkSize {
   const chunkSize = fields?.chunkSize ?? 1000
   const chunkOverlap = fields?.chunkOverlap ?? 200
+  if (!Number.isFinite(chunkSize) || chunkSize <= 0) {
+    throw new OverlapNotBelowChunkSize({ message: "chunkSize must be a positive finite number" })
+  }
+  if (!Number.isFinite(chunkOverlap) || chunkOverlap < 0) {
+    throw new OverlapNotBelowChunkSize({ message: "chunkOverlap must be a non-negative finite number" })
+  }
   if (chunkOverlap >= chunkSize) {
     throw new OverlapNotBelowChunkSize({ message: "Cannot have chunkOverlap >= chunkSize" })
   }
@@ -121,7 +127,7 @@ effect function splitRecursively(settings: SplitterSettings, text: string, separ
       for (const chunk of merged) finalChunks.push(chunk)
       goodSplits.length = 0
     }
-    if (newSeparators) {
+    if (newSeparators && newSeparators.length > 0) {
       const nested = try splitRecursively(settings, s, newSeparators)
       for (const chunk of nested) finalChunks.push(chunk)
     } else {

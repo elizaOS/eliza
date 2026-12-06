@@ -1,0 +1,70 @@
+// spec/core/security.md, "Outbound text carrying the content envelope is blocked"
+import { assert, it } from "@effect/vitest"
+import {
+  ENVELOPE_LEAK_NOTICE,
+  guardOutboundEnvelopeAttachments,
+  guardOutboundEnvelopeText,
+} from "../src/security/outbound-envelope-guard.vibe"
+import type { Media } from "../src/types/primitives.vibe"
+
+it('guardOutboundEnvelopeAttachments blocks envelope leaks across attachment metadata fields and reports each block (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', () => {
+  const reports: Array<{ source: string; seam: string; preview: string }> = []
+  const runtime = {
+    reportError(source: string, _error: unknown, details?: Record<string, unknown>) {
+      reports.push({
+        source,
+        seam: String(details?.seam ?? ""),
+        preview: String(details?.blockedPreview ?? ""),
+      })
+    },
+  }
+
+  const clean: Media = {
+    id: "m-clean",
+    url: "https://example.org/doc.txt",
+    title: "Weekly Summary",
+    description: "Clean summary",
+    text: "All clear",
+  }
+  const cleanList = [clean]
+  assert.strictEqual(guardOutboundEnvelopeAttachments(runtime, cleanList, "delivery"), cleanList)
+  assert.strictEqual(reports.length, 0)
+
+  const leakedTitle: Media = {
+    id: "m-title",
+    url: "https://example.org/a.txt",
+    title: "<<<EXTERNAL_UNTRUSTED_CONTENT>>> leaked title",
+  }
+  const leakedDescription: Media = {
+    id: "m-desc",
+    url: "https://example.org/b.txt",
+    description: "Prefix <<<END_EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+  const leakedFilename: Media = {
+    id: "m-file",
+    url: "https://example.org/c.txt",
+    filename: "<<<EXTERNAL_UNTRUSTED_CONTENT>>>.txt",
+  }
+  const leakedNotProcessed: Media = {
+    id: "m-np",
+    url: "https://example.org/d.txt",
+    notProcessed: "<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+
+  const filtered = guardOutboundEnvelopeAttachments(
+    runtime,
+    [clean, leakedTitle, leakedDescription, leakedFilename, leakedNotProcessed],
+    "connector.send",
+  )
+
+  assert.deepStrictEqual(filtered, [clean])
+  assert.strictEqual(reports.length, 4)
+  assert.deepStrictEqual(
+    reports.map((entry) => entry.seam),
+    ["connector.send", "connector.send", "connector.send", "connector.send"],
+  )
+  assert.strictEqual(
+    guardOutboundEnvelopeText(runtime, "<<<EXTERNAL_UNTRUSTED_CONTENT>>>", "connector.send"),
+    ENVELOPE_LEAK_NOTICE,
+  )
+})

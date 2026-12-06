@@ -235,6 +235,7 @@ it("Propose only operations the device can check: a targeted text, a draft in th
   ]) assert.isUndefined(readOperation(input), JSON.stringify(input))
   assert.isTrue(mayRunDirectly(checked(draft), "NoBinding", true))
   assert.isTrue(mayRunDirectly(checked(samples.PhoneKeypad), "NoBinding", true))
+  assert.isTrue(mayRunDirectly(checked({ type: "calendar_read_next" }), "NoBinding", true))
   assert.isFalse(mayRunDirectly(checked(targeted), "NoBinding", true))
   assert.strictEqual(outcome(draft, { outcome: "applied", operationId: "claim-1", result: { kind: "sms-compose", status: "drafted" } }), "ReportedApplied")
   assert.strictEqual(outcome(draft, { outcome: "applied", operationId: "claim-1", result: { kind: "sms-compose", status: "sent" } }), "refused")

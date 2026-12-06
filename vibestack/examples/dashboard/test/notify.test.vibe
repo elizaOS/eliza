@@ -63,7 +63,7 @@ it.effect("be told what changed and what is due, once, on the chat app", () => e
       owners: typed.state.tasks[0]!.owners, attempts: [waited, retried, afterFirst], lost, secondLost, posted,
     }, {
       owners: ["ana", "cal", "ana"],
-      attempts: [{ "@ana": 1 }, { "@ana": 2 }, { "@ana": 3, "@cal": 3 }],
+      attempts: [{ "@ana": 1, "@cal": 1 }, { "@ana": 2, "@cal": 2 }, { "@ana": 3, "@cal": 3 }],
       lost: [{ to: "cal", handle: "@cal", text: "✎ #1 changed" }],
       secondLost: [],
       posted: [
@@ -105,7 +105,7 @@ it.effect("delivers notifications over loopback HTTP chat emulator with fault in
     tryPromise(() => startChatEmulator()),
     (server) => promise(() => server.stop())
   )
-  const failedTries = try Queue.unbounded<void>()
+  const failedTries = try Queue.unbounded<number>()
   const chat = {
     effect post(handle: string, text: string) {
       const res = try mapError(
@@ -113,15 +113,15 @@ it.effect("delivers notifications over loopback HTTP chat emulator with fault in
         (cause) => new Undelivered({ handle, cause })
       )
       if (res.status < 200 || res.status >= 300) {
-        try Queue.offer(failedTries, undefined)
-        throw new Undelivered({ handle, cause: res.status })
+        try Queue.offer(failedTries, res.retryAfter ?? 1)
+        throw new Undelivered({ handle, cause: res.status, retryAfterSeconds: res.retryAfter })
       }
     },
   }
   effect function advanceRetries(count: number) {
     for (let i = 0; i < count; i++) {
-      try Queue.take(failedTries)
-      try TestClock.adjust("1 second")
+      const waitSeconds = try Queue.take(failedTries)
+      try TestClock.adjust(`${waitSeconds} seconds`)
     }
   }
   provide machine(), Chat = chat {
@@ -142,9 +142,15 @@ it.effect("delivers notifications over loopback HTTP chat emulator with fault in
     try tracker.send({ type: "addOwner", id: 2, owner: "ben" }, signedIn("ana"))
     try quiet()
 
-    try tryPromise(() => armChatFault(emulator.origin, { method: "POST", path: "/v1/chat/messages", namespace, status: 429, retryAfter: 1, remaining: 3 }))
+    try tryPromise(() => armChatFault(emulator.origin, { method: "POST", path: "/v1/chat/messages", namespace, status: 429, retryAfter: 2, remaining: 3 }))
     const second = fork pass(handles)
-    try advanceRetries(2)
+    try Queue.take(failedTries)
+    try TestClock.adjust("1 second")
+    const midRetryRequests = (try tryPromise(() => listChatControlRequests(emulator.origin, `namespace=${namespace}`)))
+      .filter((r) => r.method === "POST" && r.path === "/v1/chat/messages" && (r.body as { handle?: string }).handle === "@ben")
+    try TestClock.adjust("1 second")
+    try Queue.take(failedTries)
+    try TestClock.adjust("2 seconds")
     const secondLost = try join second
 
     const wireRequests = try tryPromise(() => listChatControlRequests(emulator.origin, `namespace=${namespace}`))
@@ -155,18 +161,18 @@ it.effect("delivers notifications over loopback HTTP chat emulator with fault in
       {
         firstLost,
         secondLost,
+        midRetryCount: midRetryRequests.length,
         wireCount: postRequests.length,
-        wireHandles: postRequests.map((r) => (r.body as { handle?: string }).handle),
-        stored: storedMessages.map((m) => [m.id, m.handle, m.text]),
+        storedHandles: storedMessages.map((m) => [m.handle, m.text]).sort((a, b) => a[0]!.localeCompare(b[0]!)),
       },
       {
         firstLost: [],
         secondLost: [{ to: "ben", handle: "@ben", text: "✎ #2 changed" }],
+        midRetryCount: 1,
         wireCount: 7,
-        wireHandles: ["@ana", "@ana", "@ana", "@cal", "@ben", "@ben", "@ben"],
-        stored: [
-          ["msg_1", "@ana", "✎ #1 changed"],
-          ["msg_2", "@cal", "✎ #1 changed"],
+        storedHandles: [
+          ["@ana", "✎ #1 changed"],
+          ["@cal", "✎ #1 changed"],
         ],
       }
     ))

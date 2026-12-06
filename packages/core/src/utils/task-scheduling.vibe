@@ -14,9 +14,11 @@ export function createSerialise(): <T>(fn: () => Promise<T>) => Promise<T> {
 interface PermitWaiter {
   readonly signal: AbortSignal | undefined
   readonly turn: Deferred.Deferred<void, Foreign>
+  granted: boolean
 }
 
 interface Permits {
+  readonly capacity: number
   available: number
   readonly waiters: PermitWaiter[]
 }
@@ -36,19 +38,30 @@ export effect function acquirePermit(semaphore: Semaphore, signal?: AbortSignal)
     permits.available -= 1
     return
   }
-  const waiter: PermitWaiter = { signal, turn: try Deferred.make<void, Foreign>() }
+  const waiter: PermitWaiter = { signal, turn: try Deferred.make<void, Foreign>(), granted: false }
   permits.waiters.push(waiter)
-  try scoped(effect {
-    if (signal) fork.scoped cancelWhenAborted(permits, waiter, signal)
-    try Deferred.await(waiter.turn)
-  })
+  try Effect.onInterrupt(
+    scoped(effect {
+      if (signal) fork.scoped cancelWhenAborted(permits, waiter, signal)
+      try Deferred.await(waiter.turn)
+    }),
+    () => sync(() => {
+      const index = permits.waiters.indexOf(waiter)
+      if (index >= 0) {
+        permits.waiters.splice(index, 1)
+      } else if (waiter.granted) {
+        semaphore.release()
+      }
+    }),
+  )
 }
 
 export class Semaphore {
   readonly permits: Permits
 
   constructor(count: number) {
-    this.permits = { available: Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1, waiters: [] }
+    const capacity = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1
+    this.permits = { capacity, available: capacity, waiters: [] }
   }
 
   get availablePermits(): number {
@@ -70,10 +83,11 @@ export class Semaphore {
         Deferred.doneUnsafe(next.turn, fail(new Foreign({ cause: next.signal.reason })))
         continue
       }
+      next.granted = true
       Deferred.doneUnsafe(next.turn, Effect.void)
       return
     }
-    permits.available += 1
+    permits.available = Math.min(permits.capacity, permits.available + 1)
   }
 }
 
@@ -193,11 +207,15 @@ export effect function disposeTaskDrain(drain: TaskDrain, runtime: IAgentRuntime
   state.disposed = true
   const taskId = state.taskId
   if (!taskId || typeof runtime.deleteTask !== "function") return
-  const pending = try Effect.try({
-    try: () => runtime.deleteTask(taskId).catch((err) => runtime.reportError("TaskDrain.dispose", err, { taskId })),
-    catch: (cause) => new Foreign({ cause }),
-  })
-  try foreign(() => pending)
+  (effect {
+    const pending = try Effect.try({
+      try: () => runtime.deleteTask(taskId),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    try foreign(() => pending)
+  }) catch effect (error) => {
+    Effect.try(() => runtime.reportError("TaskDrain.dispose", error.cause, { taskId })) catch () => undefined
+  }
   state.taskId = null
 }
 

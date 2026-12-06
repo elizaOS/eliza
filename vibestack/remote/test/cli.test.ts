@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_GUIDANCE, largestBoat, stoppedToDelete, suggestLimit, withAgentBlock, withShellBlock } from "../cli.ts";
+import { AGENT_GUIDANCE, largestBoat, stoppedToDelete, suggestLimit, turboPassesChrome, withAgentBlock, withShellBlock } from "../cli.ts";
 import type { RunRecord } from "../wire.ts";
 
 const GB = 1024 ** 3;
@@ -52,6 +52,19 @@ describe("the shim", () => {
         .toEqual(["here inner", "remote exec pnpm outer", "here inner", "remote exec pnpm outer"]);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("turboPassesChrome", () => {
+  it("says when a strict turbo.json would keep the box's browser from the page explores it starts", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-turbo-"));
+    try {
+      const with_ = (config: unknown) => { fs.writeFileSync(path.join(dir, "turbo.json"), JSON.stringify(config)); return turboPassesChrome(dir); };
+      expect([turboPassesChrome(dir), with_({ globalPassThroughEnv: ["QUINT_HOME"] }), with_({ globalPassThroughEnv: ["QUINT_HOME", "CHROME"] }), with_({ envMode: "loose" }), with_({})])
+        .toEqual([true, false, true, true, false]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
