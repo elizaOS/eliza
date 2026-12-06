@@ -178,5 +178,36 @@ offered to guests, and a turn reads it only when it asks for it by name.
 
 ```quint
 import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
 pure val ownerGoalsProvider: Provider = { name: "PERSONAL_ASSISTANT_GOALS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
+### OWNER_GOALS manages the owner's goals and check-ins for the owner alone
+
+The owner's agent offers `OWNER_GOALS` to the owner alone, in the tasks and general contexts, to create, update, rename, delete, dismiss check-ins, check in, list or review goals.
+
+```quint
+type GoalActionCadence = None | Daily | Weekly
+type MaybeGoalActionCadence = NoGoalActionCadence | SomeGoalActionCadence({ given: GoalActionCadence })
+type GoalActionStatus = Active | Paused | Archived | Satisfied
+type MaybeGoalActionStatus = NoGoalActionStatus | SomeGoalActionStatus({ given: GoalActionStatus })
+type MaybeGoalActionProgress = NoGoalActionProgress | SomeGoalActionProgress({ given: ReviewState })
+type OwnerGoalsActionInput =
+  | Create({ title: AI::MaybeText, description: AI::MaybeText, cadence: MaybeGoalActionCadence })
+  | Update({ target: AI::MaybeText, status: MaybeGoalActionStatus, cadence: MaybeGoalActionCadence })
+  | Rename({ target: AI::MaybeText, title: AI::MaybeText })
+  | Delete({ target: AI::MaybeText })
+  | DismissCheckin({ target: AI::MaybeText, slot: AI::MaybeText })
+  | Checkin({ target: AI::MaybeText, progress: MaybeGoalActionProgress, note: AI::MaybeText })
+  | ListGoals
+  | Review({ target: AI::MaybeText })
+pure val ownerGoalsAction: Action = {
+  name: "OWNER_GOALS",
+  contexts: Set(C::Tasks, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
 ```

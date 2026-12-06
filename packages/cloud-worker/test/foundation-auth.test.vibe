@@ -223,7 +223,7 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
       headers: { "idempotency-key": idempotencyKey }, json: { code: offered, idempotencyKey, expectedAccountId }
     })
     const formatted = `\u00a0${code.slice(0, 8).toLowerCase()}-${code.slice(8).toLowerCase()}\u00a0`
-    const refusedCode = Schema.Struct({ error: Schema.String })
+    schema refusedCode { readonly error: string }
     const wrongAccount = try redeem(formatted, "member-request", peerToken, "member")
     const wrongAccountRefusal = try Schema.decodeUnknownEffect(refusedCode)(wrongAccount.body)
     const memberBefore = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", token)).body)
@@ -649,8 +649,8 @@ describe("Node subscriptions", () => {
       const pending = try paidReviewSubscription(cloud, stripe, "org-recover-schedule", "pro_monthly", now)
       const existing = try sync(() => provider.existing(direct.subscriptionId))
       const target = { json: { targetPlanKey: "plus_monthly" } }
-      const identity = Schema.Struct({ quoteId: Schema.String })
-      const view = Schema.Struct({ commandId: Schema.String, status: Schema.String, kind: Schema.String })
+      schema identity { readonly quoteId: string }
+      schema view { readonly commandId: string; readonly status: string; readonly kind: string }
       const reviewedDirect = try cloud.call(path + "/review", token, target)
       const { quoteId: directId } = try Schema.decodeUnknownEffect(identity)(reviewedDirect.body)
       const directConfirm = { json: { quoteId: directId, idempotencyKey: "direct-downgrade-20261121", expectedSubscriptionRevision: direct.revision } }
@@ -1171,7 +1171,7 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
         try session(cloud, owner, tokens[index] ?? "", live, now)
         try cloud.inside(addCredits({ organizationId: `org-${owner}`, amount: index === 0 ? 10_000_000 : 10_000, requestKey: `speech-credit-${owner}` }))
       }
-      const Minted = Schema.Struct({ sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String })
+      schema Minted { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const sessionPath = "/api/v1/voice/speech/session"
       const refused = try Effect.forEach([{}, { consent: false }, { consent: "true" }, { consent: 1 }, { consent: null }],
         (json) => cloud.call(sessionPath, tokens[0] ?? "", { json }))
@@ -1181,7 +1181,7 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
       const ownerToken = tokens[0] ?? ""
       const otherCredential = sessionToken("s")
       try session(cloud, owners[0] ?? "", otherCredential, live, now)
-      const Consent = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
+      schema Consent { readonly consentNonce: string; readonly expiresAt: string }
       const consentPath = "/api/v1/voice/speech/consent"
       const consent = try cloud.call(consentPath, ownerToken, { json: {} })
       const legacy = try Schema.decodeUnknownEffect(Consent)(consent.body)

@@ -21,6 +21,7 @@ module node {
   }
 }
 import { sha256Of } from node
+export { sha256Of }
 
 export interface LauncherHoldingsOptions {
   readonly staged: string

@@ -1,3 +1,106 @@
-// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"
+// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
 export { deviceLibraryClient, deviceLibraryPlugin, permittedPhotosClient, permittedPhotosPlugin, photosClient, photosPlugin, selectedDocumentsClient, selectedDocumentsPlugin } from "@elizaos/os-bridges"
 export type { MediaId, MediaRevision, MediaCursor, TrashConfirmation, EditSessionId, EditOperationId, AlbumId, AlbumRevision, SelectionId, MediaKind, KindAccess, LibraryScopeKind, LibraryFilter, FlagChange, LibraryChange, RowStatus, LibraryAccess, LibraryScope, MediaItem, MediaPage, LibraryPage, Validated, RowOutcome, BatchReport, ChangedItem, Reviewed, HandoffStatus, ShareOpened, SharedMany, KeepOutcome, Thumbnail, LibrarySummary, PreparedTrash, TrashReceipt, TrashSelection, OwnedAlbum, AlbumList, AlbumChange, AlbumWritten, CropRect, PhotoEdit, EditPreview, EditStatus, EditReceipt, VideoEditSession, VideoEdit, DocumentStatus, SelectedDocument, PdfPage, DocumentText, DocumentHandoff, ListOptions, OwnedListOptions, LibraryPageOptions, PermittedPhotosPlugin, PhotosPlugin, DeviceLibraryPlugin, SelectedDocumentsPlugin, PermittedPhotosClient, PhotosClient, DeviceLibraryClient, SelectedDocumentsClient } from "@elizaos/os-bridges"
+export type { MediaFence, MediaOperation } from "../gen/nativeMedia.effect.vibe"
+
+import { permittedPhotosClient, photosClient } from "@elizaos/os-bridges"
+import type { BatchReport, ChangedItem, EditReceipt, LibraryAccess, MediaId, MediaItem, MediaKind, MediaRevision, PermittedPhotosClient, PhotoEdit, PhotosClient, Reviewed } from "@elizaos/os-bridges"
+import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/nativeMedia.effect.vibe"
+
+export error MediaSelectionRefused { operation: MediaOperation; itemId: string }
+
+function validFenceIntegers(fence: MediaFence): boolean {
+  return Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
+}
+
+function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
+  if (access.scope === "denied") return false
+  if (kind === "image") return access.images !== "denied"
+  if (kind === "video") return access.videos !== "denied"
+  return access.images !== "denied" || access.videos !== "denied"
+}
+
+effect function requireMediaFence(
+  reviewed: MediaFence,
+  observed: MediaFence,
+  operation: MediaOperation,
+  stillPermitted: boolean,
+  ownerReviewed: boolean,
+): void!MediaSelectionRefused {
+  if (!validFenceIntegers(reviewed) || !validFenceIntegers(observed) || !mayUseMedia(reviewed, observed, operation, stillPermitted, ownerReviewed)) {
+    throw new MediaSelectionRefused({ operation, itemId: reviewed.itemId })
+  }
+}
+
+export effect function readReviewedMedia(
+  input: {
+    readonly id: MediaId
+    readonly revision?: MediaRevision
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly operation?: "ReadMediaBytes" | "PlayMedia"
+    readonly pixels?: boolean
+    readonly edge?: number
+  },
+  device: PermittedPhotosClient = permittedPhotosClient(),
+): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
+  const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
+  const access = try tryPromise(() => device.libraryAccess())
+  const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
+  try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)
+  const item = try tryPromise(() =>
+    device.readPermitted({
+      id: input.id,
+      ...(input.revision === undefined ? {} : { revision: input.revision }),
+      ...(input.pixels === undefined ? {} : { pixels: input.pixels }),
+      ...(input.edge === undefined ? {} : { edge: input.edge }),
+    }),
+  )
+  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  return item
+}
+
+export effect function saveReviewedEdit(
+  input: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly edit: PhotoEdit
+    readonly replaceOriginal?: boolean
+    readonly ownerReviewed?: boolean
+  },
+  device: PhotosClient = photosClient(),
+): EditReceipt!(MediaSelectionRefused | Cause.UnknownError) {
+  const operation: MediaOperation = input.replaceOriginal === true ? "ReplaceOriginal" : "SaveEditCopy"
+  const access = try tryPromise(() => device.libraryAccess())
+  try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access), input.ownerReviewed === true)
+  return try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
+}
+
+export effect function trashReviewedMedia(
+  input: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly item: Reviewed
+  },
+  device: PhotosClient = photosClient(),
+): ChangedItem!(MediaSelectionRefused | Cause.UnknownError) {
+  const access = try tryPromise(() => device.libraryAccess())
+  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
+  try requireMediaFence(input.reviewed, input.observed, "TrashMedia", stillPermitted, false)
+  return try tryPromise(() => device.setTrashed(input.item, true))
+}
+
+export effect function permanentlyDeleteReviewedMedia(
+  input: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly item: Reviewed
+    readonly ownerReviewed: boolean
+  },
+  device: PhotosClient = photosClient(),
+): BatchReport!(MediaSelectionRefused | Cause.UnknownError) {
+  const access = try tryPromise(() => device.libraryAccess())
+  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
+  try requireMediaFence(input.reviewed, input.observed, "PermanentlyDeleteMedia", stillPermitted, input.ownerReviewed)
+  return try tryPromise(() => device.deletePermittedTrash([input.item]))
+}

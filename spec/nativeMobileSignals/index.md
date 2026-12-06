@@ -34,3 +34,14 @@ pure val grantsValues = Set(
   { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true },
   { deviceAllowed: true, screenTimeAllowed: false, healthAllowed: true, protectedDataAvailable: false })
 ```
+
+### Monitor generation stays non-negative, positive while running, and never decreases
+
+Starting monitoring advances the monitor generation from a non-negative count, and stopping never decreases it so retired listeners cannot match a newer generation.
+
+```quint
+pure def alwaysMonitorGenerationValid(s: MobileMonitor): bool =
+  s.generation >= 0 and (s.running implies s.generation > 0)
+pure def stepMonitorGenerationNeverDecreases(before: MobileMonitor, after: MobileMonitor): bool =
+  before.generation <= after.generation
+```

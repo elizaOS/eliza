@@ -73,14 +73,18 @@ module node {
     return JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content ?? "")
   }
 
-  /** @throws {never} */
-  export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["system.controls.v1"]
+  async function openSurfaceSession(runtime: AgentRuntime, socket: string, token: string, capabilities: readonly string[]) {
     const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
     await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
     const path = `/api/conversations/${conversation.id}/messages`
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    return { client, conversation, path, proposals }
+  }
+
+  /** @throws {never} */
+  export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["system.controls.v1"])
     const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.") => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const firstPrompt = cloud.calls.length
@@ -157,12 +161,7 @@ module node {
 
   /** @throws {never} */
   export async function proposeScreenControls(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const refusals: Array<"unasked" | "dedicated" | "incomplete"> = []
     const hints: string[] = []
     const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated" | "layer">, label = control.label) => {
@@ -407,11 +406,7 @@ module node {
 
   /** @throws {never} */
   export async function pressAsked(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, conversation, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const screen = { view: "inbox", revision: 1, controls: [{ role: "button", label: "Keep" }, { role: "button", label: "Discard", consequence: "destructive" }], text: "Discard this draft?", truncated: false }
     const question = { ...screen, layer: "Discard this draft?", controls: [{ role: "button", label: "Keep" }, { role: "button", label: "Discard", consequence: "destructive", answers: true }], text: "" }
     const turn = async (words: string, ...replies: readonly CloudReply[]) => asked(words, screen, ...replies)
@@ -438,12 +433,7 @@ module node {
 
   /** @throws {never} */
   export async function answerQuestions(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const button = (label: string, mark: Partial<ScreenControl> = {}): ScreenControl => ({ role: "button", label, ...mark })
     const answering = (label: string, consequence: "outward" | "destructive" = "destructive") => button(label, { consequence, answers: true })
     const discard = { layer: "Discard this draft?", controls: [button("Keep"), answering("Discard")] }
@@ -547,12 +537,7 @@ module node {
 
   /** @throws {never} */
   export async function proposeSurfaces(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = [...negotiated, "system.controls.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, [...negotiated, "system.controls.v1"])
     const turn = async (words: string, metadata?: object) => (await client.call("POST", path, { text: words, ...(metadata === undefined ? {} : { metadata }) })).json as Turn
     const say = async (words: string, metadata?: object) => (await turn(words, metadata)).text
     const settledAgain = async (words: string, metadata: object, call: ReturnType<typeof propose>, receipt: unknown, reports = (text: string) => text.includes(settledText) && !text.includes("already")) => {
