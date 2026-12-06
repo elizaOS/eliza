@@ -1217,7 +1217,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
 
     fixtures[`${portal}/post-wizard`] = `<!doctype html><body><main>
       <h1>Wizard Step 1</h1>
-      <form method="post" action="/post-step2"><input name="a" value="1"><button type="submit" id="post-cont">Proceed to Payment</button></form>
+      <form method="post" action="/post-step2"><input name="a" value="1"><button type="submit" id="post-cont">Proceed to Payment</button><button type="button" id="script-next" onclick="this.form.requestSubmit()">Next step</button></form>
       <button type="button" id="spa-tab">Load Benefits</button>
       <button type="button" id="spa-commit">Submit payment</button>
       <button type="button" id="nav-commit">Confirm</button>
@@ -1346,6 +1346,27 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     ).toBe(true);
     await receiptWait;
     expect(new URL(p.url()).pathname).toBe("/receipt");
+
+    await p.goto(`${portal}/post-wizard`);
+    snap = await runPageCmd({ subaction: "snapshot" }, "pw-s5");
+    const scriptNext = (snap.elements as Record<string, unknown>[]).find((e) => e.label === "Next step")!;
+    expect(
+      (
+        await runPageCmd({
+          subaction: "click",
+          snapshotId: "pw-s5",
+          nodeId: scriptNext.id,
+          taskPolicy: makePolicy(portal, String(scriptNext.targetSelector), "click"),
+        })
+      ).dispatched,
+    ).toBe(true);
+    await p.waitForTimeout(80);
+    const afterScriptSubmit = await runPageCmd(
+      { subaction: "snapshot", taskPolicy: makePolicy(portal, "#none", "click") },
+      "pw-s6",
+    );
+    expect(afterScriptSubmit.effectViolation).toBe("submit");
+    expect(new URL(p.url()).pathname).toBe("/post-wizard");
 
     let passwordFilled = false;
     let handoffCalls = 0;

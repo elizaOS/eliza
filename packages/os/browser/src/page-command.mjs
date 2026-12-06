@@ -4214,7 +4214,6 @@ export function pageCommand(
     // The last submit event, so the form data it sends is not taken for a
     // script form.submit(), which sends no submit event.
     let lastSubmit = null;
-    let allowedWizardSubmit = null;
     watched.addEventListener(
       "submit",
       (event) => {
@@ -4260,27 +4259,6 @@ export function pageCommand(
               consent.defaultPrevented = true;
             }
           }, 0);
-          return;
-        }
-        // A permitted non-commit wizard/search GET or POST submitter on the same
-        // or explicitly permitted origin (including Shadow DOM custom submit
-        // buttons and OAuth/SSO forms) may advance without tripping a violation.
-        if (
-          command.subaction === "click" &&
-          !grant &&
-          clickedConsequence !== "commit" &&
-          sent &&
-          (sent.method === "get" || sent.method === "post") &&
-          isPermittedNavigationOrigin(sent.action) &&
-          ["", "_self"].includes(sent.target) &&
-          form === enclosingForm &&
-          (submitter === node || submitter === null)
-        ) {
-          allowedWizardSubmit = {
-            form,
-            action: sent.action,
-            method: sent.method,
-          };
           return;
         }
         report("submit", event);
@@ -4340,20 +4318,6 @@ export function pageCommand(
           )
             return;
           if (!byPerson(performance.now())) record("navigation");
-          return;
-        }
-        if (
-          allowedWizardSubmit &&
-          isPermittedNavigationOrigin(event.destination.url) &&
-          samePath(event.destination.url, allowedWizardSubmit.action) &&
-          (allowedWizardSubmit.method === "post"
-            ? event.formData != null
-            : event.formData == null) &&
-          (event.sourceElement === node ||
-            event.sourceElement === allowedWizardSubmit.form ||
-            !("sourceElement" in event))
-        ) {
-          allowedWizardSubmit = null;
           return;
         }
         // Commit-granted non-form button navigating within a permitted origin (e.g. location.href).
