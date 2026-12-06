@@ -453,8 +453,11 @@ it(`A Browser open or control grounded as asked carries the owner's message only
     photosFilterShows: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_filter", kind: "video" }),
     photosOpenShows: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_open", id: "lib:i:12:345" }),
     photosShareStaysReviewed: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_share", selected: true }),
+    nextEventReadsAtOnce: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_read_next" }),
+    namedEventStaysReviewed: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_named", action: "read", name: "standup" }),
   }, {
     opensAtOnce: true, reviewedWithout: false, searchOpensAtOnce: true, tabCloseStaysReviewed: false, otherFamily: false, conversationOpens: true, draftStaysReviewed: false,
     filesStillDirect: true, filesModeOpensNothing: false, photosFilterShows: true, photosOpenShows: true, photosShareStaysReviewed: false,
+    nextEventReadsAtOnce: true, namedEventStaysReviewed: false,
   })
 })
