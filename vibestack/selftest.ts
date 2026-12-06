@@ -2083,7 +2083,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "1a481c2e9ff15594341b981c635ed6bea58f8e27d1b70d028eb5f60996a83599" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "5edd3ecfd782d094e39fbfbe371da1cc41da7fdccec3758d8b9104816f3c4edb" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -3552,6 +3552,7 @@ const writer = spawn(process.execPath, ["inherited.mjs"], { stdio: ["ignore", pr
 writer.once("spawn", () => { fs.writeFileSync("writer.pid", String(writer.pid)); process.exit(0); });`,
       "accounting-run.ts": read("vibestack/run.ts"),
       "memory.ts": read("vibestack/memory.ts"),
+      "remote/project.ts": read("vibestack/remote/project.ts"),
       "accounting-hold.mjs": 'process.send("ready");\nsetInterval(() => {}, 60_000);\n',
       "ps": `#!${process.execPath}
 import fs from "node:fs";
@@ -3649,6 +3650,7 @@ for (const mode of ["alive", "exited"]) {
         .replace(/^const WATCH = .*;$/m, "const WATCH = 100;")
         .replace(/^const SLOTS = .*;$/m, "const SLOTS = 2;"),
       "memory.ts": read("vibestack/memory.ts"),
+      "remote/project.ts": read("vibestack/remote/project.ts"),
       "inherited-output.mjs": `import { spawn } from "node:child_process";
 const mode = process.argv[2];
 const helper = spawn(process.execPath, ["hold-output.mjs", mode, String(process.pid)], {

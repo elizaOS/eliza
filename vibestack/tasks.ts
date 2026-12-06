@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type * as TS from "typescript";
-import { memoryLimited, withPreload } from "./memory.ts";
+import { memoryDir, memoryLimited, withPreload } from "./memory.ts";
 import { activePeerCount, bin, exec, startAttached, writeWhole } from "./run.ts";
 
 type GenerationLayout = { kind: "ordinary" | "proof-directory"; owners: [string, string | null][]; dirs: string[] } | { kind: "invalid" };
@@ -562,7 +562,10 @@ export async function runTasks(root: string, args: string[]): Promise<number | n
     const config = legacy ? undefined : await generationConfig(root, args, env);
     const baseOptions = legacy?.args ?? (config ? args.toSpliced(config.index, config.count, "--root-turbo-json", config.path) : args);
     const options = withDynamicConcurrency(baseOptions, env);
-    const taskEnv = memoryLimited() ? withPreload(env, pathToFileURL(path.join(import.meta.dirname, `memory-preload${path.extname(import.meta.filename)}`)).href) : env;
+    // Turbo drops variables it is not told to pass, XDG_CACHE_HOME among them, so the preload's address says where memory is kept.
+    const preload = pathToFileURL(path.join(import.meta.dirname, `memory-preload${path.extname(import.meta.filename)}`));
+    preload.searchParams.set("dir", memoryDir());
+    const taskEnv = memoryLimited() ? withPreload(env, preload.href) : env;
     const child = startAttached(turboBin.exe, [...turboBin.prefixArgs, "run", ...options], root, "inherit", taskEnv);
     return await new Promise((resolve, reject) => {
       child.once("error", reject);

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { entry, executableDigest, installedProgram, inSteadyCheck, recall, recoverIsolatedProgram, stableInstallation, store, steady, dafnyLauncher, verifierIdentity, verifyIsolatedProgram, type Memory } from "./cache.ts";
 import { InstallationChanged } from "./installed.ts";
+import { programKey } from "./memory.ts";
 import { NEEDS_DAFNY, exec, relativeTo, serve, stamp, writeWhole } from "./run.ts";
 
 const SIMULATOR = path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`);
@@ -216,7 +217,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       : coresIdx >= 0
         ? (granted: number) => granted > 1 ? args.with(coresIdx + 1, String(granted)) : args
         : args;
-    const memKey = `${tool} ${args[0] ?? ""}`.trim();
+    const memKey = programKey(tool, args[0] ?? "", memory.root);
     const r = await (activeScript ? serve(isolated ?? installed!, activeScript, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined, memKey)
       : exec(selected ? process.execPath : exe, execArgs, where, env, undefined, memory.actionSignal, priority, { global: true, slots: maxCores, memoryKey: memKey }))
       .catch((e: Error) => { throw new Error(`${tool} could not be run (${exe}): ${e.message}; ${tool === "dafny" ? NEEDS_DAFNY : "run pnpm install"}`); });
