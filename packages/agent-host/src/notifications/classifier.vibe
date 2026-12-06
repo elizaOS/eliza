@@ -112,6 +112,9 @@ const maxPackageNameLength = 128
 
 const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})\s*$/i
 const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})(?:$|[^\d])/i
+const alphanumericCodeTokenPattern =
+  /(?:^|[^A-Za-z0-9])([A-Za-z0-9]{4,8}|[A-Za-z0-9]{3,4}-[A-Za-z0-9]{3,4})(?=$|[^A-Za-z0-9])/g
+const durationOrOrdinalPattern = /^\d+(?:s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|am|pm|st|nd|rd|th)$/i
 const otpContextPattern =
   /\b(?:otp|2fa|mfa|totp|one[-\s]?time|passcode|pin|verification|verify|verifying|security|auth(?:enticat\w*)?|login|log[-\s]?in|sign[-\s]?in|confirm(?:ation)?|code|token|do\s+not\s+share|never\s+share|expires?\s+in)\b/i
 const explicitOtpPhrasePattern =
@@ -202,10 +205,20 @@ export function isValidPackageName(packageName: string): boolean {
   return packageName.length > 0 && packageName.length <= maxPackageNameLength && packageNamePattern.test(packageName)
 }
 
+function hasAlphanumericCode(text: string): boolean {
+  for (const match of text.matchAll(alphanumericCodeTokenPattern)) {
+    const token = match[1]
+    if (token !== undefined && /[A-Za-z]/.test(token) && /\d/.test(token) && !durationOrOrdinalPattern.test(token)) {
+      return true
+    }
+  }
+  return false
+}
+
 function isOtpText(fields: readonly string[], combined: string): boolean {
   if (fields.some((field) => bareCodePattern.test(field))) return true
   if (explicitOtpPhrasePattern.test(combined)) return true
-  return otpContextPattern.test(combined) && digitCodePattern.test(combined)
+  return otpContextPattern.test(combined) && (digitCodePattern.test(combined) || hasAlphanumericCode(combined))
 }
 
 function isCredentialPackage(normalizedPackage: string): boolean {
