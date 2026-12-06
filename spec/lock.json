@@ -23328,7 +23328,7 @@
       ],
       "Story: Generate my app's Android host from data / An os module comes from the closed list once, whole or as a subset of its main or androidTest sources, with the os modules it needs": [
         "3cbc859d24de",
-        "57eb2f0e1c0b",
+        "0055178268e4",
         "e176553922be"
       ],
       "Story: Generate my app's Android host from data / Gradle project names are distinct and never app, and a Maven dependency takes its version only from a toolchain version key": [
@@ -23352,7 +23352,7 @@
       "Story: Generate my app's Android host from data / A profile is admitted only when every rule holds, and a refusal names the first one broken": [
         "435ac8d9562c",
         "4f4f1dfc8993",
-        "9cd223b5ab2e"
+        "97e93d69f520"
       ],
       "## Story: Keep my schema-1 profile readable through one fixed map": [
         "6deab4cb9cce"
@@ -23360,7 +23360,7 @@
       "Story: Keep my schema-1 profile readable through one fixed map / A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in": [
         "c0c2188cbe00",
         "ca4b3b2d9607",
-        "7f9834044c90"
+        "c692b528f30d"
       ],
       "## Story: Build my release only with the toolchain and signing I pinned": [
         "ec7f27a65324"
@@ -23785,50 +23785,50 @@
     },
     "spec/os/image/product.md": {
       "@document": [
-        "6316b24551f1"
+        "a06116491d03"
       ],
       "## Story: Compose my product from a pinned device profile": [
         "13356a93fbd6"
       ],
-      "Story: Compose my product from a pinned device profile / A product targets the Pixel 10a or the Cuttlefish x86_64 phone, from the source profile pinned for it and a source verdict that admitted it": [
-        "a7a8c766599e",
-        "c87be47e9809",
-        "16a60bb52012"
+      "Story: Compose my product from a pinned device profile / A product targets a pinned Pixel (10a, 10, or Tablet) or Cuttlefish (x86_64 or arm64) profile, from the source profile pinned for it and a source verdict that admitted it": [
+        "4f611b72e19c",
+        "f33fbaa3ec19",
+        "6e011c4d1472"
       ],
       "Story: Compose my product from a pinned device profile / The product's launcher is the staged launcher, and on a Pixel it stays off the system partition and apart from the hardware config identity": [
         "7605a547635d",
         "db4305e2d489",
-        "0276e06eb0e8"
+        "683b3597f80c"
       ],
       "Story: Compose my product from a pinned device profile / Composition never overwrites the product list, the product makefile, the device templates, the brand assets, the record, the updater or first-run sources": [
-        "e8febc87d1a0",
+        "238451c7874b",
         "4e461be0fd06",
-        "4d3f4714edce"
+        "3cfcc07d1038"
       ],
       "Story: Compose my product from a pinned device profile / The lunch choices are the product with its release configuration as userdebug and user, and production builds user": [
         "24335fed67bd",
         "86cff60331f9",
-        "9e3c9a72170d"
+        "aa09e71587a0"
       ],
       "Story: Compose my product from a pinned device profile / The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once": [
         "9ab755133e72",
         "da0ce5de38ce",
-        "d8d444626019"
+        "b322af16e698"
       ],
       "Story: Compose my product from a pinned device profile / The boot animation is the stock one, or exactly the pinned archive of stored entries with a root desc.txt and a frame in every part": [
         "ef8749753166",
         "a3b347eb62e6",
-        "56ae34612fcc"
+        "3ca753bcd9a5"
       ],
       "Story: Compose my product from a pinned device profile / A production composition has no unset or placeholder field, and a production Cuttlefish product pins its host packages and platform certificate": [
         "24c08678420b",
         "37edc27919c3",
-        "ee6eeb2583df"
+        "7d309b05f06a"
       ],
       "Story: Compose my product from a pinned device profile / A composition is admitted only when no check above refuses it, and a refusal names every problem": [
         "5760c36efff2",
-        "4dd4a4c5e82e",
-        "8a49f760e4c4"
+        "49756930f9e5",
+        "3d859df99660"
       ],
       "Story: Compose my product from a pinned device profile / The composition record binds every staged artifact to the descriptor digest and claims staging only": [
         "4ffab4fdb401",
@@ -23841,17 +23841,17 @@
       "Story: Enroll my product's update channel / The shared updater is staged only from its reviewed sources, with updates disabled": [
         "92c76e848f49",
         "0dee192fc713",
-        "0d0cfae0ec64"
+        "709656b69eee"
       ],
       "Story: Enroll my product's update channel / An enrollment enables updates from an HTTPS manifest on a listed host, for this product and device, under the channel's OTA certificate": [
-        "a81264372229",
-        "9531397116c8",
-        "7ac9e839fc40"
+        "29de7ffea87d",
+        "934ebf91d088",
+        "79ae48510f53"
       ],
       "Story: Enroll my product's update channel / An enrollment is written only on explicit execute, into a checkout whose updater sources and product makefile are what was reviewed, and never over an earlier one": [
         "02516cb42ae5",
         "e38d5f9014a7",
-        "a84c2cbb7bc1"
+        "5fea482c09a1"
       ]
     },
     "spec/os/image/qualification.md": {
@@ -23945,7 +23945,7 @@
       "Story: Sign a release only with keys I enrolled / A channel signs only for its product and device, under a pinned OTA certificate and the descriptor's AVB key, with downgrades refused": [
         "75598e4de739",
         "976704f76116",
-        "a938ae29b6ce"
+        "178bb73c4172"
       ],
       "Story: Sign a release only with keys I enrolled / The release record binds the target files, the signed outputs and the certificates by digest and carries no key material": [
         "caec9842b044",
@@ -24811,12 +24811,12 @@
       "Story: Update a device by cable / A candidate is admitted only from a record of a signed release of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index": [
         "1e059b9cd2c5",
         "54122c327e18",
-        "383fc42f11a8"
+        "35142f08d0fa"
       ],
       "Story: Update a device by cable / An incremental package starts from exactly the installed build and its signed target files": [
         "e3b0c44298fc",
         "109a83978dd0",
-        "47bba4f3451d"
+        "188c0ed5cf23"
       ],
       "Story: Update a device by cable / One device has one operator: every journal change and device write happens under the device's install lock": [
         "54bcb7381153",
@@ -24826,12 +24826,12 @@
       "Story: Update a device by cable / An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state": [
         "62fc946c4203",
         "8d02b3a8e20f",
-        "8aacc3752e29"
+        "29b4a77193fd"
       ],
       "Story: Update a device by cable / Each run resumes from what the device shows, sends the package only under a marked lock, and refuses a foreign build or the installed build on the other slot": [
         "1290ebda287f",
         "92278ab4f14f",
-        "f13998df3590"
+        "fed243546b56"
       ],
       "Story: Update a device by cable / Status can read earlier journal formats without adopting an update": [
         "64b6c7592150",
@@ -24840,7 +24840,7 @@
       "Story: Update a device by cable / An update is verified only when the candidate booted on the other slot, enforcing, still locked if it was, with verified boot no weaker and the candidate's patch level": [
         "9e57f1ba5175",
         "ce137f29403a",
-        "64a32fb39ea6"
+        "d8ae1c5ad090"
       ],
       "## Story: Get back if the update fails": [
         "60e59e7f5f50"
@@ -24853,17 +24853,17 @@
       "Story: Get back if the update fails / A fallback rolls back only when the installed build boots enforcing on the original slot, and a journal that started a fallback is never updated again": [
         "f441b27e4f50",
         "c3df08374212",
-        "f13998df3590"
+        "fed243546b56"
       ],
       "Story: Get back if the update fails / A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record": [
         "739396c2b156",
         "e7bdf77e663a",
-        "6c493d4c192c"
+        "b64bc81b84a6"
       ],
       "Story: Get back if the update fails / Stock recovery prints its plan only for the channel's locked factory archive and never flashes": [
         "53d29c29aca1",
         "191edc88d42c",
-        "ca83c8cb43fd"
+        "36e6048f78e7"
       ]
     },
     "spec/os/voice/microphone.md": {
