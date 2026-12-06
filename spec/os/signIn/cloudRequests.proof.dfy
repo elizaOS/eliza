@@ -56,12 +56,12 @@ lemma lawAGrantReadsOnce_ensures(grants: seq<Grant>, grant: string)
 }
 
 lemma RouteForMember(method_: cloud__client_HttpMethod, parts: seq<string>, routes: seq<cloud__client_DeviceRoute>)
-  ensures var res := Std.Collections.Seq.FoldLeft((best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best))), cloud__client_typed1_cloud__client(cloud__client_RouteLookup.Unlisted), routes);
+  ensures var res := Std.Collections.Seq.FoldLeft((best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best))), cloud__client_RouteLookup.Unlisted, routes);
     res.Listed? ==> res.route in routes && cloud__client_routeMatches(res.route, method_, parts)
   decreases |routes|
 {
   var f := (best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best)));
-  var start := cloud__client_typed1_cloud__client(cloud__client_RouteLookup.Unlisted);
+  var start := cloud__client_RouteLookup.Unlisted;
   if |routes| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {
