@@ -1,6 +1,6 @@
 // spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
 import { assert, it } from "@effect/vitest"
-import { mmsBinding, normalizePhoneNumber, operationIdOf, smsBindingHash, type ActionJournalPlugin, type TelephonyStatus } from "@elizaos/os-bridges"
+import { mmsBinding, normalizePhoneNumber, operationIdOf, smsBindingHash, type TelephonyStatus } from "@elizaos/os-bridges"
 import {
   NativeMessageSendRefused,
   classifyNativeSendParts,
@@ -42,17 +42,6 @@ function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly
     subscriptions: [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }],
     defaultSmsSubscriptionId: 1,
   }
-}
-
-const emptyJournal: ActionJournalPlugin = {
-  reserve: async () => ({ status: "reserved" }),
-  markApplying: async () => ({ status: "applying" }),
-  finish: async () => ({ status: "finished" }),
-  get: async () => ({ entry: null }),
-  list: async () => ({ entries: [] }),
-  pending: async () => ({ pending: [], deletedNoteOrigins: [] }),
-  undo: async () => ({ status: "not-kept" }),
-  dismiss: async () => ({ status: "dismissed" }),
 }
 
 function createFakeMessagesBridge(options: {
@@ -139,7 +128,7 @@ function createFakeMessagesBridge(options: {
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: messagesClient(plugin, emptyJournal), calls }
+  return { client: messagesClient(plugin), calls }
 }
 
 it.effect('Confirmed SMS and MMS sends succeed only with provider authority and report full multi-part send evidence (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {

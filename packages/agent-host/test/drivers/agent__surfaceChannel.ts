@@ -3,35 +3,23 @@ import { Effect } from "effect";
 import type { Driver, Options } from "../../gen/agent__surfaceChannel.conformance.ts";
 import type { Channel, Settlement } from "../../gen/agent__surfaceChannel.ts";
 import { openSurfaceChannel, type SurfaceChannel } from "../../src/tasks/surface-channel.vibe";
+import { keyedOutputStore } from "../support/driver-harness.ts";
 
-interface Held {
-  readonly channel: SurfaceChannel;
-  out: readonly Settlement[];
-}
-
-const held = new Map<string, Held>();
-
-const heldFor = (key: string): Held => {
-  const found = held.get(key);
-  if (found !== undefined) return found;
-  const made: Held = { channel: Effect.runSync(openSurfaceChannel()), out: [] };
-  held.set(key, made);
-  return made;
-};
+const store = keyedOutputStore<SurfaceChannel, Settlement>(() => Effect.runSync(openSurfaceChannel()));
 
 export const driver: Driver<Channel> = {
-  reset: () => { held.clear(); },
+  reset: store.reset,
   dispatch: async (key, event) => {
-    const entry = heldFor(key);
-    const step = await entry.channel.run(entry.channel.step(event));
+    const entry = store.forKey(key);
+    const step = await entry.target.run(entry.target.step(event));
     entry.out = step?.out ?? [];
     return step === undefined ? "refused" : "accepted";
   },
   observe: (key) => {
-    const entry = heldFor(key);
-    return entry.channel.run(entry.channel.state());
+    const entry = store.forKey(key);
+    return entry.target.run(entry.target.state());
   },
-  observeOutput: (key) => heldFor(key).out,
+  observeOutput: store.observeOutput,
 };
 
 export const options: Options<Channel> = { keys: ["a", "b"] };

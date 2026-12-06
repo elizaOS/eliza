@@ -40,32 +40,35 @@ function mmsPartsSummary(result: MmsSendResult): MessageParts {
   return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
 }
 
+effect function sendAuthorizedMessage<R>(
+  kind: NativeMessageKind,
+  confirmedExactContent: boolean,
+  device: MessagesClient,
+  dispatch: () => Promise<R>,
+  summarize: (result: R) => MessageParts,
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = messageAuthorityFromStatus(status, confirmedExactContent)
+  if (!maySendNativeMessage(authority, kind)) {
+    throw new NativeMessageSendRefused({ kind, authority })
+  }
+  const result = try tryPromise(dispatch)
+  const parts = summarize(result)
+  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+}
+
 export effect function sendNativeSms(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = messageAuthorityFromStatus(status, input.confirmedExactContent)
-  if (!maySendNativeMessage(authority, "NativeSms")) {
-    throw new NativeMessageSendRefused({ kind: "NativeSms", authority })
-  }
-  const result = try tryPromise(() => device.sendSms(input.review, input.operationId))
-  const parts = smsPartsSummary(result)
-  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
 }
 
 export effect function sendNativeMms(
   input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  const status = try tryPromise(() => device.status())
-  const authority = messageAuthorityFromStatus(status, input.confirmedExactContent)
-  if (!maySendNativeMessage(authority, "NativeMms")) {
-    throw new NativeMessageSendRefused({ kind: "NativeMms", authority })
-  }
-  const result = try tryPromise(() => device.sendMms(input.review, input.operationId))
-  const parts = mmsPartsSummary(result)
-  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
 }
 
 export effect function inspectSmsSendStatus(

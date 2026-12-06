@@ -1,16 +1,20 @@
 // spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/nativeSafariExtension/index.md, "The Safari actions search, analyze and propose for the owner"; spec/nativeSafariExtension/index.md, "The active tab and recent Safari memories are offered to the owner alone, and only where the owner alone hears them"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
+import { ManagedRuntime } from "effect"
 import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { safariAnalyzeTab, safariMemoryProvider, safariMemorySearch, safariPropose, type ProposedKind } from "../gen/nativeSafariExtension.effect.vibe"
+import { safariAnalyzeTab, safariMemoryProvider, safariMemorySearch, safariPropose, type Machine, type ProposedKind } from "../gen/nativeSafariExtension.effect.vibe"
 import {
   SafariActionRefused,
   SafariExtension,
   analyzeActiveSafariTab,
-  proposeSafariAction,
+  proposeManagedSafariAction,
   readSafariStatus,
+  safariExtensionMachine,
   searchSafariMemory,
 } from "./bridge.vibe"
 import type { SafariActionPayload, SafariExtensionPlugin } from "./native-contract.vibe"
+
+export type SafariActionRuntime = ManagedRuntime.ManagedRuntime<Machine, never>
 
 type Answered = Handled<readonly []> | Refused
 
@@ -73,7 +77,10 @@ function given(value: MaybeText): string | undefined {
   return value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined
 }
 
-export function createSafariExtensionActions(port: SafariExtensionPlugin = SafariExtension): Action[] {
+export function createSafariExtensionActions(
+  port: SafariExtensionPlugin = SafariExtension,
+  actionRuntime: SafariActionRuntime = ManagedRuntime.make(safariExtensionMachine()),
+): Action[] {
   const searchAction = defineAction(safariMemorySearch, {
     similes: ["SEARCH_SAFARI_MEMORY", "FIND_BROWSED_PAGES"],
     description: "Search pages previously captured from mobile Safari in the owner's private on-device SQLite FTS5 memory graph.",
@@ -140,7 +147,7 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
     },
     bounds: { targetDomain: { maxLength: 255 }, reason: { maxLength: 500 }, selector: { maxLength: 300 }, value: { maxLength: 1000 }, url: { maxLength: 2000 } },
     handle: {
-      Propose: (proposed) => runPromise(effect {
+      Propose: (proposed) => actionRuntime.runPromise(effect {
         const kind = proposedKind[proposed.kind]
         const targetDomain = proposed.targetDomain.trim()
         const reason = proposed.reason.trim()
@@ -154,7 +161,7 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
         const value = given(proposed.value)
         const url = given(proposed.url)
         return (effect {
-          const queued = try proposeSafariAction({
+          const queued = try proposeManagedSafariAction({
             kind,
             targetDomain,
             reason,
@@ -177,11 +184,14 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
   return [searchAction, analyzeTabAction, proposeAction]
 }
 
-export function createSafariExtensionPlugin(port: SafariExtensionPlugin = SafariExtension): Plugin {
+export function createSafariExtensionPlugin(
+  port: SafariExtensionPlugin = SafariExtension,
+  actionRuntime: SafariActionRuntime = ManagedRuntime.make(safariExtensionMachine()),
+): Plugin {
   return {
     name: "@elizaos/capacitor-safari-extension",
     description: "On-device Safari Web Extension memory graph, active-tab BS/fee analyzer, and owner-approved browser action proposals.",
-    actions: createSafariExtensionActions(port),
+    actions: createSafariExtensionActions(port, actionRuntime),
     providers: [createSafariMemoryProvider(port)],
   }
 }

@@ -846,7 +846,7 @@ export class NotificationService extends Service {
   private readonly inbox: Inbox = newInbox(() => this.runtime)
 
   static registered(runtime: Pick<NotificationServiceLifecycleRuntime, "getService">): NotificationService | null {
-    const service = runtime.getService(ServiceType.NOTIFICATION)
+    const service = serviceOf(runtime, notificationServiceKey)
     return service instanceof NotificationService ? service : null
   }
 

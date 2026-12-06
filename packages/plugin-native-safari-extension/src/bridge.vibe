@@ -276,11 +276,3 @@ export effect function receiveSafariActionEvent(input: unknown) {
     throw new SafariActionRefused({ reason: "Safari action event refused.", domain: "" })
   }
 }
-
-export effect function proposeSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
-  provide machine() {
-    return try proposeManagedSafariAction(action, port)
-  }
-}
-
-export const queueSafariAction = proposeSafariAction

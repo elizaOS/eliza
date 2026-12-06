@@ -22,8 +22,6 @@ export {
   executeManagedSafariAction,
   normalizeSafariDomain,
   proposeManagedSafariAction,
-  proposeSafariAction,
-  queueSafariAction,
   readSafariStatus,
   receiveSafariActionEvent,
   resetManagedSafariSlot,
@@ -37,4 +35,5 @@ export {
   createSafariExtensionPlugin,
   createSafariMemoryProvider,
   safariExtensionPlugin,
+  type SafariActionRuntime,
 } from "./agent.vibe"

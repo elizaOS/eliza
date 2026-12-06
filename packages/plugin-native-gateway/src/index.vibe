@@ -39,15 +39,17 @@ schema ConnectedSchema {
   readonly sessionId?: string
 }
 
-const ReplySchema = Schema.Struct({
-  ok: Schema.Boolean,
-  payload: Schema.optionalKey(Schema.Json),
-  error: Schema.optionalKey(Schema.Struct({
-    code: Schema.String,
-    message: Schema.String,
-    details: Schema.optionalKey(Schema.Json),
-  })),
-})
+schema ReplyErrorSchema {
+  readonly code: string
+  readonly message: string
+  details?: Schema.Json
+}
+
+schema ReplySchema {
+  readonly ok: boolean
+  payload?: Schema.Json
+  readonly error?: ReplyErrorSchema
+}
 
 schema GatewayEndpointSchema {
   readonly stableId: string
@@ -68,11 +70,11 @@ schema DiscoveryResultSchema {
   readonly status: string
 }
 
-const GatewayEventSchema = Schema.Struct({
-  event: Schema.String,
-  payload: Schema.optionalKey(Schema.Json),
-  seq: Schema.optionalKey(Schema.Number),
-})
+schema GatewayEventSchema {
+  readonly event: string
+  payload?: Schema.Json
+  readonly seq?: number
+}
 
 const sessions = new WeakMap<GatewayPlugin, Semaphore.Semaphore>()
 
@@ -153,7 +155,7 @@ export effect function observeGatewayEvents(
       if (Option.isNone(decoded)) return
       const current = runSync(gateway.get())
       if (mayRouteGatewayRpc(current, endpointId, generation)) {
-        onEvent(decoded.value as GatewayEvent)
+        onEvent(decoded.value)
       }
     })),
     (listener) => effect {
@@ -203,11 +205,5 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     effect disconnect() {
       return try disconnectGatewayConnection(port)
     },
-  }
-}
-
-export effect function openGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
-  provide machine() {
-    return try openManagedGatewaySession(options, port)
   }
 }

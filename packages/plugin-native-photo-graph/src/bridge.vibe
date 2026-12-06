@@ -228,12 +228,6 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
   return { ok: reply.ok, monitoredCount: regionIds.length, regionIds }
 }
 
-export effect function armPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
-  provide machine() {
-    return try armManagedPhotoGraphGeofences(port, configuredCap)
-  }
-}
-
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {
   const trimmed = question.trim()
   if (trimmed === "") {

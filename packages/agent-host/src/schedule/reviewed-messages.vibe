@@ -150,33 +150,24 @@ const NativePrepare = Schema.Struct({ terms: Schema.Struct(NativeScope), proof: 
 const decodeNativeReview = Schema.decodeUnknownOption(NativeReview, { onExcessProperty: "error" })
 const decodeNativePrepare = Schema.decodeUnknownOption(NativePrepare, { onExcessProperty: "error" })
 
-export function nativeMessagesReviewPrepareRoute(
-  adapter: IDatabaseAdapter, deviceId: string, verify: NativeMessagesReviews["prepare"], serving: () => boolean,
-  findConversation: ConversationStore["find"],
+function verifiedReviewRoute<T extends { readonly deviceId: string }, V>(
+  path: string,
+  decode: (input: unknown) => Option.Option<{ readonly terms: T; readonly proof: string }>,
+  deviceId: string,
+  verify: (terms: T, proof: string, now: number) => V | undefined,
+  serving: () => boolean,
+  handle: (claim: { readonly terms: T; readonly proof: string }, verified: V, active: () => boolean) => Promise<{ readonly status: number; readonly body: object }>,
 ): LocalRoute {
   return {
-    method: "POST", path: "/api/host/scheduled-messages-review/prepare", maxBodyBytes: 4096,
+    method: "POST", path, maxBodyBytes: 4096,
     async handler(input) {
-      const claim = Option.getOrUndefined(decodeNativePrepare(input.body))
+      const claim = Option.getOrUndefined(decode(input.body))
       if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
       const active = () => serving() && !input.signal.aborted
       const verified = active() && claim.terms.deviceId === deviceId ? verify(claim.terms, claim.proof, Date.now()) : undefined
       if (verified === undefined) return { status: 403, body: { error: "native_review_refused" } }
       try {
-        const prepared = await prepareMessagesReview(adapter, verified, deviceId)
-        const conversation = prepared === undefined ? undefined : await findConversation(prepared.terms.conversationId)
-        if (prepared === undefined || conversation === undefined || !knownZone(prepared.timeZone) ||
-            !active() || verify(claim.terms, claim.proof, Date.now()) === undefined)
-          return { status: 409, body: { error: "native_review_stale" } }
-        return { status: 200, body: {
-          terms: prepared.terms,
-          display: {
-            workflowName: prepared.name, cronExpression: prepared.cron, timeZone: prepared.timeZone,
-            conversation: { id: conversation.id, title: conversation.title },
-            source: "sent-and-received-phone-sms-and-mms", window: "local-midnight-to-scheduled-time",
-            processing: "configured-ai-writes-recap-from-message-text", delivery: "originating-conversation",
-          },
-        } }
+        return await handle(claim, verified, active)
       } catch {
         return { status: 503, body: { error: "native_review_unavailable" } }
       }
@@ -184,28 +175,37 @@ export function nativeMessagesReviewPrepareRoute(
   }
 }
 
+export function nativeMessagesReviewPrepareRoute(
+  adapter: IDatabaseAdapter, deviceId: string, verify: NativeMessagesReviews["prepare"], serving: () => boolean,
+  findConversation: ConversationStore["find"],
+): LocalRoute {
+  return verifiedReviewRoute("/api/host/scheduled-messages-review/prepare", decodeNativePrepare, deviceId, verify, serving, async (claim, verified, active) => {
+    const prepared = await prepareMessagesReview(adapter, verified, deviceId)
+    const conversation = prepared === undefined ? undefined : await findConversation(prepared.terms.conversationId)
+    if (prepared === undefined || conversation === undefined || !knownZone(prepared.timeZone) ||
+        !active() || verify(claim.terms, claim.proof, Date.now()) === undefined)
+      return { status: 409, body: { error: "native_review_stale" } }
+    return { status: 200, body: {
+      terms: prepared.terms,
+      display: {
+        workflowName: prepared.name, cronExpression: prepared.cron, timeZone: prepared.timeZone,
+        conversation: { id: conversation.id, title: conversation.title },
+        source: "sent-and-received-phone-sms-and-mms", window: "local-midnight-to-scheduled-time",
+        processing: "configured-ai-writes-recap-from-message-text", delivery: "originating-conversation",
+      },
+    } }
+  })
+}
+
 export function nativeMessagesReviewRoute(
   adapter: IDatabaseAdapter, deviceId: string,
   verify: NativeMessagesReviews["commit"], serving: () => boolean,
 ): LocalRoute {
-  return {
-    method: "POST", path: "/api/host/scheduled-messages-review", maxBodyBytes: 4096,
-    async handler(input) {
-      const claim = Option.getOrUndefined(decodeNativeReview(input.body))
-      if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
-      const active = () => serving() && !input.signal.aborted
-      const verified = active() && claim.terms.deviceId === deviceId
-        ? verify(claim.terms, claim.proof, Date.now()) : undefined
-      if (verified === undefined) return { status: 403, body: { error: "native_review_refused" } }
-      try {
-        const written = await commitMessagesReview(adapter, verified, () => active() ? verified : undefined, Date.now, deviceId)
-        return written === undefined ? { status: 409, body: { error: "native_review_stale" } }
-          : { status: 200, body: { status: written.kind } }
-      } catch {
-        return { status: 503, body: { error: "native_review_unavailable" } }
-      }
-    },
-  }
+  return verifiedReviewRoute("/api/host/scheduled-messages-review", decodeNativeReview, deviceId, verify, serving, async (_claim, verified, active) => {
+    const written = await commitMessagesReview(adapter, verified, () => active() ? verified : undefined, Date.now, deviceId)
+    return written === undefined ? { status: 409, body: { error: "native_review_stale" } }
+      : { status: 200, body: { status: written.kind } }
+  })
 }
 
 error MessagesReviewCallFailed { cause: unknown }

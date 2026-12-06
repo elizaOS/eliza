@@ -9,7 +9,6 @@ import {
   observeTaskWakes,
   readTaskStatus,
   recordTaskWake,
-  scheduleNativeWake,
   scheduleTaskWake,
   type ElizaTasksPlugin,
   type ElizaTasksWakeEvent,
@@ -75,7 +74,7 @@ it.effect('Scheduling enforces minimum 1s delay, tracks separate refresh and pro
 
   provide elizaTasksMachine() {
     const tooSoon = scheduleTaskWake({ earliestBeginSec: 0.5 }, port) catch (error) => error instanceof InvalidWakeDelay ? "too-soon" : "other"
-    const legacyTooSoon = scheduleNativeWake({ earliestBeginSec: 0 }, port) catch (error) => error instanceof InvalidWakeDelay ? "too-soon" : "other"
+    const zeroDelay = scheduleTaskWake({ earliestBeginSec: 0 }, port) catch (error) => error instanceof InvalidWakeDelay ? "too-soon" : "other"
     const platformDenied = scheduleTaskWake({ earliestBeginSec: 30 }, refusedPort) catch (error) => error instanceof TaskScheduleRefused ? "denied" : "other"
     const cancelEmpty = cancelTaskWakes(port) catch (error) => error instanceof TaskScheduleRefused ? "empty" : "other"
 
@@ -85,7 +84,7 @@ it.effect('Scheduling enforces minimum 1s delay, tracks separate refresh and pro
 
     try equal({
       tooSoon,
-      legacyTooSoon,
+      zeroDelay,
       platformDenied,
       cancelEmpty,
       refreshPositive: scheduled.schedule.refreshAt > 0,
@@ -97,7 +96,7 @@ it.effect('Scheduling enforces minimum 1s delay, tracks separate refresh and pro
       cancelCalls: getCancelCalls(),
     }, {
       tooSoon: "too-soon",
-      legacyTooSoon: "too-soon",
+      zeroDelay: "too-soon",
       platformDenied: "denied",
       cancelEmpty: "empty",
       refreshPositive: true,

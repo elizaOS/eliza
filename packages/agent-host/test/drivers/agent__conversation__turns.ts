@@ -1,40 +1,20 @@
 // spec/agent/conversation/turns.md, "Story: Send one message and get one reply even when the request repeats"; spec/agent/conversation/turns.md, "Story: Remember what of a spoken reply was heard"
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import type { Driver, Options } from "../../gen/agent__conversation__turns.conformance.ts";
 import type { TurnAnswer, Turns } from "../../gen/agent__conversation__turns.ts";
 import { openTurnLifecycle } from "../../src/conversation/turns.vibe";
+import { keyedOutputStore, stepSyncOutput } from "../support/driver-harness.ts";
 
-type TurnMachine = Effect.Success<ReturnType<typeof openTurnLifecycle>>;
-
-interface Held {
-  readonly machine: TurnMachine;
-  out: readonly TurnAnswer[];
-}
-
-const held = new Map<string, Held>();
-
-const heldFor = (key: string): Held => {
-  const found = held.get(key);
-  if (found !== undefined) return found;
-  const made: Held = { machine: Effect.runSync(openTurnLifecycle()), out: [] };
-  held.set(key, made);
-  return made;
-};
+const store = keyedOutputStore<Effect.Success<ReturnType<typeof openTurnLifecycle>>, TurnAnswer>(() => Effect.runSync(openTurnLifecycle()));
 
 export const driver: Driver<Turns> = {
-  reset: () => { held.clear(); },
+  reset: store.reset,
   dispatch: (key, event) => {
-    const entry = heldFor(key);
-    const outcome = Effect.runSync(Effect.result(entry.machine.send(event)));
-    if (Result.isFailure(outcome)) {
-      entry.out = [];
-      return "refused";
-    }
-    entry.out = outcome.success.out;
-    return "accepted";
+    const entry = store.forKey(key);
+    return stepSyncOutput(entry, entry.target.send(event));
   },
-  observe: (key) => Effect.runSync(heldFor(key).machine.get()),
-  observeOutput: (key) => heldFor(key).out,
+  observe: (key) => Effect.runSync(store.forKey(key).target.get()),
+  observeOutput: store.observeOutput,
 };
 
 export const options: Options<Turns> = { keys: ["a", "b"] };

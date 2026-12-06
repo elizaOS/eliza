@@ -1,6 +1,6 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"; spec/os/agentService/inference.md, "Speech readiness and the end-of-turn score say only what the host answered"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
 import { embeddingVerdict, endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
-import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.ts"
+import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.vibe"
 
 export type Capability = "text" | "embedding" | "synthesis" | "transcription" | "endOfTurn"
 

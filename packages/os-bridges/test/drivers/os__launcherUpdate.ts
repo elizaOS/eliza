@@ -1,5 +1,6 @@
 // spec/os/launcherUpdate/index.md, "Story: Read the update channel"; spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/launcherUpdate/index.md, "Story: Allow automatic updates"
 import { Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { failErrorTags, stubLauncherUpdatePlugin } from "../support/bridge-helpers.ts";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import type { Driver, Options } from "../../gen/os__launcherUpdate.conformance.ts";
 import type { Effect as UpdateEffect, Ending, Event, Permission, Release, Updates } from "../../gen/os__launcherUpdate.ts";
@@ -80,16 +81,11 @@ function makeSlot(key: string) {
     pendingInstall: undefined,
   };
 
-  const plugin: LauncherUpdatePlugin = {
+  const plugin: LauncherUpdatePlugin = stubLauncherUpdatePlugin({
     snapshot: () => Promise.resolve(state.snapshot),
     checkForUpdate: () => Promise.resolve(state.channel),
     installUpdate: () => Promise.resolve(state.installStatus === undefined ? {} : { status: state.installStatus }),
-    updateState: () => Promise.resolve({ idle: true }),
-    activateUpdate: () => Promise.resolve(),
-    continueUpdate: () => Promise.resolve(),
-    openUpdatePermissionSettings: () => Promise.resolve({ status: "opened" }),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-  };
+  });
 
   const store = KeyValueStore.layerMemory;
   const machineLayer = LauncherUpdate.stored(`updates:${key}`).pipe(Layer.provide(store));
@@ -167,8 +163,7 @@ async function sendDirect(slot: PhoneSlot, event: Event): Promise<"accepted" | "
     }
     return "accepted";
   }
-  const tags = exit.cause.reasons.flatMap((r) => (r._tag === "Fail" ? [r.error._tag] : []));
-  if (tags.includes("Rejected")) return "refused";
+  if (failErrorTags(exit.cause).includes("Rejected")) return "refused";
   throw new Error(`launcherUpdate machine failed: ${String(exit.cause)}`);
 }
 
@@ -226,15 +221,12 @@ export const driver: Driver<Updates> & AsyncDisposable = {
   async receive(key, raw) {
     const slot = slotOf(key);
     slot.lastOut = [];
-    const exit = await slot.runtime.runPromiseExit(
-      Effect.flatMap(LauncherUpdate.Machine, (m) => m.receive(raw)),
-    );
+    const exit = await slot.runtime.runPromiseExit(Effect.flatMap(LauncherUpdate.Machine, (m) => m.receive(raw)));
     if (Exit.isSuccess(exit)) {
       slot.lastOut = exit.value.out;
       return "accepted";
     }
-    const tags = exit.cause.reasons.flatMap((r) => (r._tag === "Fail" ? [r.error._tag] : []));
-    if (tags.includes("Rejected") || tags.includes("NotAnEvent")) return "refused";
+    if (failErrorTags(exit.cause).some((tag) => tag === "Rejected" || tag === "NotAnEvent")) return "refused";
     throw new Error(`launcherUpdate receive failed: ${String(exit.cause)}`);
   },
   observe: (key) => slotOf(key).runtime.runPromise(Effect.flatMap(LauncherUpdate.Machine, (m) => m.get())),

@@ -5,7 +5,6 @@ import {
   NotAnEvent,
   Rejected,
   canScheduleNext,
-  initial,
   machine,
   type TaskSchedule,
   type WakeKind,
@@ -179,17 +178,4 @@ export effect function observeTaskWakes(
     },
   )
   return handle
-}
-
-export effect function scheduleNativeWake(
-  options: Parameters<ElizaTasksPlugin["scheduleNext"]>[0],
-  port: ElizaTasksPlugin = ElizaTasks,
-) {
-  const nowMs = try Clock.currentTimeMillis
-  const delaySeconds = options?.earliestBeginSec
-  if (delaySeconds !== undefined && (!Number.isSafeInteger(delaySeconds * 1000) ||
-      !canScheduleNext(initial, nowMs, delaySeconds * 1000, true))) {
-    throw new InvalidWakeDelay({ delaySeconds })
-  }
-  return try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
 }
