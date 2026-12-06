@@ -1,0 +1,195 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+module node {
+  import { createHash } from "node:crypto"
+  import http from "node:http"
+  import type { AddressInfo } from "node:net"
+  import type { ApkReleaseManifest, OsOtaManifest } from "./manifest.vibe"
+
+  export interface LocalOtaRequestLog {
+    readonly method: string
+    readonly url: string
+    readonly range: string | undefined
+    readonly status: number
+  }
+
+  export interface LocalOtaServerOptions {
+    readonly apk?: {
+      readonly schema: string
+      readonly variant: string
+      readonly versionCode: number
+      readonly versionName: string
+      readonly signerSha256: string
+      readonly bytes: Uint8Array
+      readonly filename?: string
+      readonly corruptDigest?: boolean
+    }
+    readonly os?: {
+      readonly product: string
+      readonly device: string
+      readonly buildFingerprint: string
+      readonly buildTimestamp: number
+      readonly bytes: Uint8Array
+      readonly filename?: string
+      readonly corruptDigest?: boolean
+    }
+    readonly ignoreRange?: boolean
+    readonly failStatus?: number
+    readonly redirectArtifactTo?: string
+  }
+
+  export interface LocalOtaServerHandle {
+    readonly host: string
+    readonly port: number
+    readonly baseUrl: string
+    readonly apkManifestUrl: string | undefined
+    readonly osManifestUrl: string | undefined
+    readonly apkManifest: ApkReleaseManifest | undefined
+    readonly osManifest: OsOtaManifest | undefined
+    readonly requests: readonly LocalOtaRequestLog[]
+    readonly close: () => Promise<void>
+  }
+
+  function sha256Hex(bytes: Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex")
+  }
+
+  function sendBytes(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    bytes: Uint8Array,
+    contentType: string,
+    ignoreRange: boolean,
+  ): number {
+    const buffer = Buffer.from(bytes)
+    const rangeHeader = req.headers.range
+    if (!ignoreRange && typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim())
+      if (match !== null) {
+        const start = Number(match[1])
+        const end = match[2] === "" ? buffer.length - 1 : Math.min(Number(match[2]), buffer.length - 1)
+        if (start >= 0 && start <= end && start < buffer.length) {
+          const slice = buffer.subarray(start, end + 1)
+          res.writeHead(206, {
+            "Content-Type": contentType,
+            "Content-Length": String(slice.length),
+            "Content-Range": `bytes ${start}-${end}/${buffer.length}`,
+            "Accept-Ranges": "bytes",
+          })
+          res.end(slice)
+          return 206
+        }
+        res.writeHead(416, { "Content-Range": `bytes */${buffer.length}` })
+        res.end()
+        return 416
+      }
+    }
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": String(buffer.length),
+      "Accept-Ranges": ignoreRange ? "none" : "bytes",
+    })
+    res.end(buffer)
+    return 200
+  }
+
+  export async function startServer(options: LocalOtaServerOptions): Promise<LocalOtaServerHandle> {
+    const requests: LocalOtaRequestLog[] = []
+    const apkFile = options.apk?.filename ?? "launcher-release.apk"
+    const osFile = options.os?.filename ?? "ota-update.zip"
+    let apkManifest: ApkReleaseManifest | undefined
+    let osManifest: OsOtaManifest | undefined
+
+    function serveJson(res: http.ServerResponse, value: unknown): number {
+      const payload = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8")
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(payload.length) })
+      res.end(payload)
+      return 200
+    }
+
+    function serveArtifact(req: http.IncomingMessage, res: http.ServerResponse, bytes: Uint8Array, contentType: string): number {
+      if (options.redirectArtifactTo !== undefined) {
+        res.writeHead(302, { Location: options.redirectArtifactTo })
+        res.end()
+        return 302
+      }
+      return sendBytes(req, res, bytes, contentType, options.ignoreRange === true)
+    }
+
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url ?? "/").split("?")[0] ?? "/"
+      const range = typeof req.headers.range === "string" ? req.headers.range : undefined
+      let status = 404
+      if (options.failStatus !== undefined) {
+        status = options.failStatus
+        res.writeHead(status)
+        res.end()
+      } else if (urlPath === "/apk/latest.json" && apkManifest !== undefined) {
+        status = serveJson(res, apkManifest)
+      } else if (urlPath === `/apk/${apkFile}` && options.apk !== undefined) {
+        status = serveArtifact(req, res, options.apk.bytes, "application/vnd.android.package-archive")
+      } else if (urlPath === "/os/latest.json" && osManifest !== undefined) {
+        status = serveJson(res, osManifest)
+      } else if (urlPath === `/os/${osFile}` && options.os !== undefined) {
+        status = serveArtifact(req, res, options.os.bytes, "application/zip")
+      } else {
+        res.writeHead(404)
+        res.end()
+      }
+      requests.push({ method: req.method ?? "GET", url: urlPath, range, status })
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => resolve())
+    })
+    const address = server.address() as AddressInfo
+    const baseUrl = `http://127.0.0.1:${address.port}`
+    if (options.apk !== undefined) {
+      const digest = options.apk.corruptDigest ? "0".repeat(64) : sha256Hex(options.apk.bytes)
+      apkManifest = {
+        schema: options.apk.schema,
+        variant: options.apk.variant,
+        versionCode: options.apk.versionCode,
+        versionName: options.apk.versionName,
+        apkUrl: `${baseUrl}/apk/${apkFile}`,
+        sha256: digest,
+        sizeBytes: options.apk.bytes.byteLength,
+        signerSha256: options.apk.signerSha256.toLowerCase(),
+      }
+    }
+    if (options.os !== undefined) {
+      const digest = options.os.corruptDigest ? "0".repeat(64) : sha256Hex(options.os.bytes)
+      osManifest = {
+        schema: 1,
+        product: options.os.product,
+        device: options.os.device,
+        url: `${baseUrl}/os/${osFile}`,
+        sha256: digest,
+        sizeBytes: options.os.bytes.byteLength,
+        buildFingerprint: options.os.buildFingerprint,
+        buildTimestamp: options.os.buildTimestamp,
+      }
+    }
+    return {
+      host: "127.0.0.1",
+      port: address.port,
+      baseUrl,
+      apkManifestUrl: apkManifest === undefined ? undefined : `${baseUrl}/apk/latest.json`,
+      osManifestUrl: osManifest === undefined ? undefined : `${baseUrl}/os/latest.json`,
+      apkManifest,
+      osManifest,
+      requests,
+      close: () =>
+        new Promise<void>((resolve, reject) => {
+          server.close((err) => (err ? reject(err) : resolve()))
+        }),
+    }
+  }
+}
+import { startServer, type LocalOtaRequestLog, type LocalOtaServerHandle, type LocalOtaServerOptions } from node
+
+export type { LocalOtaRequestLog, LocalOtaServerHandle, LocalOtaServerOptions }
+
+export effect function startLocalOtaServer(options: LocalOtaServerOptions) {
+  return try tryPromise(() => startServer(options))
+}

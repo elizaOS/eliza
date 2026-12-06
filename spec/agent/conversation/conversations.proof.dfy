@@ -214,7 +214,7 @@ lemma ConvForkAnswerFilter(s: Conversations, conversationId: int, messageId: int
       if ((local_2.conversationId != conversationId) || (!local_2.author.User?)) then
         ForkAnswer.ForkUnknown
       else
-        if (local_2.body != typed0_agent__conversation__conversations(Said(expectedText))) then
+        if (local_2.body != Said(expectedText)) then
           ForkAnswer.ForkTextChanged
         else
           ForkAnswer.ForkNew)
@@ -827,7 +827,7 @@ lemma ConvForkPrefix(s: Conversations, after: Conversations, sel: seq<Message>, 
   reveal alwaysIdsAreFresh;
   forall m | m in s.messages ensures m.conversationId < s.nextConversation { }
   forall g | g in s.forks ensures g.source < g.forkId && g.forkId < s.nextConversation { }
-  reveal beforeBoundary, copiedFrom, rowOf, typed1_agent__conversation__conversations;
+  reveal beforeBoundary, copiedFrom, rowOf;
   forall g, m | g in after.forks && m in after.messages && m.conversationId == g.source && beforeBoundary(m, g)
     ensures exists c :: c in after.messages && c.conversationId == g.forkId && copiedFrom(c, m)
   {
@@ -980,7 +980,7 @@ lemma ConvBodiesOnlyCopies(s: Conversations, after: Conversations)
   ensures forall f, m :: f in after.forks && m in after.messages && m.conversationId == f.source && beforeBoundary(m, f) ==> exists c :: c in after.messages && c.conversationId == f.forkId && copiedFrom(c, m)
 {
   hide *;
-  reveal sameExceptBody, beforeBoundary, copiedFrom, rowOf, typed1_agent__conversation__conversations;
+  reveal sameExceptBody, beforeBoundary, copiedFrom, rowOf;
   forall f, m | f in after.forks && m in after.messages && m.conversationId == f.source && beforeBoundary(m, f)
     ensures exists c :: c in after.messages && c.conversationId == f.forkId && copiedFrom(c, m)
   {
@@ -1002,7 +1002,7 @@ lemma ConvBodiesOnlySources(s: Conversations, after: Conversations)
   ensures forall f, c :: f in after.forks && c in after.messages && c.conversationId == f.forkId && !c.origin.Original? ==> exists m :: m in after.messages && m.conversationId == f.source && beforeBoundary(m, f) && copiedFrom(c, m)
 {
   hide *;
-  reveal sameExceptBody, beforeBoundary, copiedFrom, rowOf, typed1_agent__conversation__conversations;
+  reveal sameExceptBody, beforeBoundary, copiedFrom, rowOf;
   forall f, c | f in after.forks && c in after.messages && c.conversationId == f.forkId && !c.origin.Original?
     ensures exists m :: m in after.messages && m.conversationId == f.source && beforeBoundary(m, f) && copiedFrom(c, m)
   {

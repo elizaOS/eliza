@@ -1,5 +1,5 @@
 lemma EntriesAtFilter(r: cloud__nativeClients__registry_Registration, url: cloud__nativeClients__registry_ReturnUrl)
-  ensures cloud__nativeClients__registry_entriesAt(r, url) == ((var s_map := ProofLib.Filter((p: cloud__nativeClients__registry_ReturnPurpose) => cloud__nativeClients__registry_hasReturn(r, p, url), [cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.SignInPurpose), cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.BillingPurpose), cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose)]); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var p := s_map[i_map]; cloud__nativeClients__registry_ReturnEntry(r, p))))
+  ensures cloud__nativeClients__registry_entriesAt(r, url) == ((var s_map := ProofLib.Filter((p: cloud__nativeClients__registry_ReturnPurpose) => cloud__nativeClients__registry_hasReturn(r, p, url), [cloud__nativeClients__registry_ReturnPurpose.SignInPurpose, cloud__nativeClients__registry_ReturnPurpose.BillingPurpose, cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose]); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var p := s_map[i_map]; cloud__nativeClients__registry_ReturnEntry(r, p))))
 {}
 
 lemma ReturnsAtFilter(registry: seq<cloud__nativeClients__registry_Registration>, served: cloud__deployment_Environment, url: cloud__nativeClients__registry_ReturnUrl)
@@ -111,7 +111,7 @@ lemma EntryTargetsRegistration(r: cloud__nativeClients__registry_Registration, u
   ensures e.registration == r && url in cloud__nativeClients__registry_returnsOf(r)
 {
   var p := (p: cloud__nativeClients__registry_ReturnPurpose) => cloud__nativeClients__registry_hasReturn(r, p, url);
-  var purposes := [cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.SignInPurpose), cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.BillingPurpose), cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose)];
+  var purposes := [cloud__nativeClients__registry_ReturnPurpose.SignInPurpose, cloud__nativeClients__registry_ReturnPurpose.BillingPurpose, cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose];
   EntriesAtFilter(r, url);
   var matching := ProofLib.Filter(p, purposes);
   var entries := cloud__nativeClients__registry_entriesAt(r, url);
@@ -170,9 +170,9 @@ lemma ReturnPurposeCount(r: cloud__nativeClients__registry_Registration, url: cl
 {
   EntriesAtFilter(r, url);
   var matches := (p: cloud__nativeClients__registry_ReturnPurpose) => cloud__nativeClients__registry_hasReturn(r, p, url);
-  var signIn := cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.SignInPurpose);
-  var billing := cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.BillingPurpose);
-  var connect := cloud__nativeClients__registry_typed0_cloud__nativeClients__registry(cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose);
+  var signIn := cloud__nativeClients__registry_ReturnPurpose.SignInPurpose;
+  var billing := cloud__nativeClients__registry_ReturnPurpose.BillingPurpose;
+  var connect := cloud__nativeClients__registry_ReturnPurpose.ConnectPurpose;
   var purposes := [signIn, billing, connect];
   var found := ProofLib.Filter(matches, purposes);
   var entries := cloud__nativeClients__registry_entriesAt(r, url);

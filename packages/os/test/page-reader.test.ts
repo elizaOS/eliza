@@ -31,6 +31,7 @@ const embedded = (file: string, name: string, contents = readFileSync(new URL(fi
 };
 const channel = nativeControlProgram();
 const pageGuidance = source("page-guidance.mjs", "pageGuidance");
+const walkthroughGuidanceHud = source("page-guidance.mjs", "walkthroughGuidanceHud");
 const Read = Schema.Struct({ complete: Schema.Literal(true), text: Schema.String, elements: Schema.Array(Fields) });
 const Box = Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number });
 type Fields = typeof Fields.Type;
@@ -126,6 +127,166 @@ const pages: Record<string, string> = {
   [`${secure}/verify`]: logon("/auth/verify"),
   [`${secure}/auth/verify`]: `<form id="verify" action="/auth/verify" method="post"><bank-field id="otp" label="One-time code"></bank-field><button type="button" id="next">Next</button></form>${field}`,
   [`${secure}/empty`]: `<title>empty</title><button type="button" id="beacon">Telemetry</button><script>document.body.style.width = "4000px";</script>`,
+  [`${shop}/shadow-components`]: page(`
+    <main>
+      <h1>Bill payment controls</h1>
+      <form id="wc-form" action="/scheduled" method="post">
+        <wc-accordion-item id="acc-payee" label="Clearwater Electric (...6214)">
+          <wc-text-input id="wc-amount" label="Payment amount" currency-symbol="$" value="$0.00"></wc-text-input>
+          <wc-text-input id="wc-memo"><label slot="label">Payment memo</label></wc-text-input>
+          <wc-datepicker id="wc-date" label="Deliver by" placeholder="mm/dd/yyyy"></wc-datepicker>
+          <wc-select id="wc-acct" label="Pay from">
+            <option value="chk-4812" data-sub="$4,820.50" selected>Checking (...4812)</option>
+            <option value="sav-9021" data-sub="$12,400.00">Savings (...9021)</option>
+          </wc-select>
+          <wc-otp id="wc-otp-host" autocomplete="one-time-code" label="Security code"></wc-otp>
+        </wc-accordion-item>
+        <wc-button id="wc-submit" type="submit" text="Continue"></wc-button>
+      </form>
+      <p id="wc-events"></p>
+    </main>
+    <script>
+      const logEvent = (msg) => {
+        const el = document.getElementById("wc-events");
+        el.textContent = (el.textContent ? el.textContent + "|" : "") + msg;
+      };
+      customElements.define("wc-accordion-item", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.innerHTML = '<button type="button" id="toggle" aria-expanded="false">' + (this.getAttribute("label") || "") + '</button><div id="panel" hidden><slot></slot></div>';
+          const btn = shadow.getElementById("toggle");
+          const panel = shadow.getElementById("panel");
+          btn.addEventListener("click", () => {
+            const next = btn.getAttribute("aria-expanded") !== "true";
+            btn.setAttribute("aria-expanded", String(next));
+            panel.hidden = !next;
+            logEvent("acc:" + next);
+          });
+        }
+      });
+      customElements.define("wc-text-input", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          const isCurrency = Boolean(this.getAttribute("currency-symbol"));
+          shadow.innerHTML = '<slot name="label"></slot><input id="inp" type="text">';
+          const inp = shadow.getElementById("inp");
+          inp.value = this.getAttribute("value") || "";
+          inp.addEventListener("focus", () => {
+            if (isCurrency && inp.value.trim() === "$0.00") inp.value = "";
+          });
+          inp.addEventListener("input", () => {
+            this.dataset.syncedValue = inp.value;
+            logEvent("input:" + this.id + ":" + inp.value);
+          });
+          inp.addEventListener("blur", () => {
+            if (isCurrency) {
+              const cleaned = inp.value.replace(/^\\$|,/g, "").trim();
+              const num = Number(cleaned);
+              if (Number.isFinite(num) && num > 0) inp.value = "$" + num.toFixed(2);
+              else inp.value = "$0.00";
+            }
+            this.dataset.syncedValue = inp.value;
+            logEvent("blur:" + this.id + ":" + inp.value);
+          });
+        }
+      });
+      customElements.define("wc-datepicker", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.innerHTML = '<input id="dp" type="text" placeholder="' + (this.getAttribute("placeholder") || "") + '">';
+          const inp = shadow.getElementById("dp");
+          const sync = () => {
+            this.setAttribute("selected-date", inp.value);
+            logEvent("date:" + inp.value);
+          };
+          inp.addEventListener("change", sync);
+          inp.addEventListener("blur", sync);
+        }
+      });
+      customElements.define("wc-select", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          const opts = [...this.querySelectorAll("option")].map((o) => ({
+            value: o.value,
+            label: o.textContent.trim(),
+            sub: o.getAttribute("data-sub") || "",
+            selected: o.hasAttribute("selected"),
+          }));
+          let current = opts.find((o) => o.selected) || opts[0];
+          this.dataset.value = current.value;
+          shadow.innerHTML = '<button type="button" id="combo" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="lb">' + current.label + '</button><ul id="lb" role="listbox" hidden></ul>';
+          const combo = shadow.getElementById("combo");
+          const lb = shadow.getElementById("lb");
+          const renderList = () => {
+            lb.innerHTML = "";
+            for (const o of opts) {
+              const li = document.createElement("li");
+              li.setAttribute("role", "option");
+              li.setAttribute("aria-selected", String(o.value === current.value));
+              li.innerHTML = '<span>' + o.label + '</span><span>' + o.sub + '</span>';
+              li.addEventListener("click", () => {
+                if (lb.hidden) return;
+                current = o;
+                this.dataset.value = o.value;
+                combo.textContent = o.label;
+                lb.hidden = true;
+                combo.setAttribute("aria-expanded", "false");
+                renderList();
+                logEvent("select:" + o.value);
+              });
+              lb.appendChild(li);
+            }
+          };
+          renderList();
+          combo.addEventListener("click", () => {
+            const open = lb.hidden;
+            lb.hidden = !open;
+            combo.setAttribute("aria-expanded", String(open));
+            if (open) renderList();
+          });
+        }
+      });
+      customElements.define("wc-otp", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.innerHTML = '<input id="code" type="text">';
+        }
+      });
+      customElements.define("wc-button", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.innerHTML = '<button type="button" id="btn">' + (this.getAttribute("text") || "") + '</button>';
+        }
+      });
+    </script>
+  `),
+  [`${shop}/logonbox-host`]: page(`
+    <header><a href="/home">Portal Home</a></header>
+    <main style="padding-top:40px">
+      <iframe id="logonbox" name="logonbox" title="Sign in frame" src="/logonbox-inner" style="width:420px;height:320px;border:2px solid #ccc;padding:8px"></iframe>
+    </main>
+    <footer><p>Member notice and legal footer copy repeated so page text is longer than the form alone to verify dedicated sign-in viewport coverage.</p><a href="/privacy">Privacy</a></footer>
+  `),
+  [`${shop}/logonbox-inner`]: page(`
+    <form id="logon-form" action="/auth/submit" method="post">
+      <wc-logon-field id="lb-user" label="Username" name="userId" autocomplete="username"></wc-logon-field>
+      <wc-logon-field id="lb-pass" label="Password" name="password" type="password" autocomplete="current-password"></wc-logon-field>
+      <label><input type="checkbox" id="remember"> Remember username</label>
+      <button type="submit" id="lb-submit">Sign in</button>
+    </form>
+    <script>
+      customElements.define("wc-logon-field", class extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.innerHTML = '<input id="inp" type="' + (this.getAttribute("type") || "text") + '">';
+        }
+      });
+    </script>
+  `),
+  [`${shop}/logonbox-below-fold`]: page(`
+    <div style="height:1200px">Top spacer</div>
+    <iframe id="logonbox" name="logonbox" title="Sign in frame" src="/logonbox-inner" style="width:420px;height:320px;border:2px solid #ccc;padding:8px"></iframe>
+  `),
 };
 
 
@@ -959,5 +1120,111 @@ describe('The page keeps a sign-on or log-on control the person\'s (spec/os/brow
     expect(await presses()).toEqual([]);
     expect(await act(await snapshot(), "click", "Branch hours", { taskPolicy: policy("#hours") })).toMatchObject({ dispatched: true });
     expect(await presses()).toEqual(["hours"]);
+  });
+});
+
+describe('Open Shadow DOM components, piercing guidance rects, and nested #logonbox sign-in detection (spec/os/browser/pageCommands.md, "An observation belongs to the live binding it was read under, and a read or an input holds none")', () => {
+  it("resolves shadow host labels and sensitivity, expands accordion, fills currency/date with formatted readback, selects re-rendered ARIA combobox options, and pierces guidance rings", async () => {
+    await open(`${shop}/shadow-components`);
+    let state = await snapshot({ structuredRegions: true });
+    const toggle = find(state, "Clearwater Electric (...6214)");
+    expect(toggle).toMatchObject({ inShadowRoot: true, expanded: false });
+    const submitBtn = find(state, "Continue");
+    expect(submitBtn).toMatchObject({ inShadowRoot: true, submits: true });
+
+    const toggleHud = fields(await call(walkthroughGuidanceHud, [{
+      kind: "show",
+      targetSelector: selectorOf(toggle),
+      narration: "Expand payee",
+      showHighlightRing: true,
+    }]));
+    expect(toggleHud).toMatchObject({ visible: true, highlighted: true });
+    const hudRingRect = await evaluate("(() => { const r = globalThis.__elizaWalkthroughHudV1.ring.getBoundingClientRect(); return { x: r.x + 4, y: r.y + 4, width: r.width - 8, height: r.height - 8 }; })()");
+    const toggleBox = Schema.decodeUnknownSync(Box)(await tab.locator("#acc-payee #toggle").boundingBox());
+    const hudBox = Schema.decodeUnknownSync(Box)(hudRingRect);
+    expect(Math.max(Math.abs(hudBox.x - toggleBox.x), Math.abs(hudBox.y - toggleBox.y), Math.abs(hudBox.width - toggleBox.width), Math.abs(hudBox.height - toggleBox.height))).toBeLessThanOrEqual(3);
+    await call(walkthroughGuidanceHud, [{ kind: "hide" }]);
+
+    expect(await act(state, "click", "Clearwater Electric (...6214)", { taskPolicy: policy(selectorOf(toggle), "click") })).toMatchObject({ dispatched: true });
+    state = await snapshot({ structuredRegions: true });
+    expect(find(state, "Clearwater Electric (...6214)").expanded).toBe(true);
+
+    const amount = find(state, "Payment amount");
+    const memo = find(state, "Payment memo");
+    const deliverBy = find(state, "Deliver by");
+    const payFrom = find(state, "Pay from");
+    const otp = find(state, "Security code");
+    expect(amount).toMatchObject({ inShadowRoot: true, sensitive: null });
+    expect(memo).toMatchObject({ inShadowRoot: true, sensitive: null });
+    expect(deliverBy).toMatchObject({ inShadowRoot: true, sensitive: null });
+    expect(payFrom).toMatchObject({ inShadowRoot: true, role: "combobox", expanded: false });
+    expect(otp).toMatchObject({ inShadowRoot: true, sensitive: "one-time-code" });
+    expect(await refusal(state, "fill", "Security code", { text: "123456", taskPolicy: policy(selectorOf(otp), "fill") })).toBe("POLICY_BLOCKED");
+
+    expect(await act(state, "fill", "Payment amount", { text: "1.00", taskPolicy: policy(selectorOf(amount), "fill") })).toMatchObject({ dispatched: true });
+    expect(await tab.locator("#wc-amount #inp").inputValue()).toBe("$1.00");
+    state = await snapshot({ taskPolicy: policy("#none") });
+    expect(fields(state.value.inputReadback)).toMatchObject({ matches: true, formatted: true });
+
+    expect(await act(state, "fill", "Payment memo", { text: "Utility bill", taskPolicy: policy(selectorOf(find(state, "Payment memo")), "fill") })).toMatchObject({ dispatched: true });
+    expect(await tab.locator("#wc-memo #inp").inputValue()).toBe("Utility bill");
+    state = await snapshot();
+
+    expect(await act(state, "fill", "Deliver by", { text: "12/05/2026", taskPolicy: policy(selectorOf(find(state, "Deliver by")), "fill") })).toMatchObject({ dispatched: true });
+    expect(await tab.locator("#wc-date #dp").inputValue()).toBe("12/05/2026");
+    expect(await tab.locator("#wc-date").getAttribute("selected-date")).toBe("12/05/2026");
+    state = await snapshot();
+
+    expect(await act(state, "select", "Pay from", { text: "Savings (...9021)", taskPolicy: policy(selectorOf(find(state, "Pay from")), "select") })).toMatchObject({ dispatched: true });
+    expect(await tab.locator("#wc-acct").getAttribute("data-value")).toBe("sav-9021");
+
+    state = await snapshot();
+    expect(await guide(state, "Payment amount")).toMatchObject({ accepted: true });
+    await expect.poll(guided, { timeout: 5000 }).toBe(true);
+    await near(await ring(), tab.locator("#wc-amount #inp"));
+    await call(pageGuidance, [{ kind: "hide" }]);
+  });
+
+  it("detects nested #logonbox iframe sign-in wall, pierces guidance rings into shadow DOM inside #logonbox, and scrolls an off-screen iframe into view", async () => {
+    await open(`${shop}/logonbox-host`);
+    const state = await snapshot({ structuredRegions: true });
+    expect(state.value.blockers).toEqual([
+      expect.objectContaining({ kind: "login-wall", covers: "viewport", overlay: false }),
+    ]);
+    const user = find(state, "Username");
+    const pass = find(state, "Password");
+    expect(user).toMatchObject({ inShadowRoot: true, sensitive: null, frame: { index: 1, origin: shop } });
+    expect(pass).toMatchObject({ inShadowRoot: true, sensitive: "password", frame: { index: 1, origin: shop } });
+    expect(selectorOf(user)).toMatch(/^#logonbox >>> #lb-user >>> #inp$/);
+    expect(selectorOf(pass)).toMatch(/^#logonbox >>> #lb-pass >>> #inp$/);
+    const forms = Schema.decodeUnknownSync(Schema.Array(Fields))(fields(state.value.structuredRegions).forms);
+    expect(forms).toEqual([expect.objectContaining({ hasPassword: true, frameIndex: 1 })]);
+    expect(await refusal(state, "fill", "Password", { text: "secret-pass", taskPolicy: policy(selectorOf(pass), "fill") })).toBe("POLICY_BLOCKED");
+
+    expect(await guide(state, "Username")).toMatchObject({ accepted: true });
+    await expect.poll(guided, { timeout: 5000 }).toBe(true);
+    await near(await ring(), tab.frameLocator("#logonbox").locator("#lb-user #inp"));
+    await call(pageGuidance, [{ kind: "hide" }]);
+
+    const hudRes = fields(await call(walkthroughGuidanceHud, [{
+      kind: "show",
+      targetSelector: selectorOf(pass),
+      narration: "Enter your password privately",
+      showHighlightRing: true,
+    }]));
+    expect(hudRes).toMatchObject({ visible: true, highlighted: true });
+    const hudRingRect = await evaluate("(() => { const r = globalThis.__elizaWalkthroughHudV1.ring.getBoundingClientRect(); return { x: r.x + 4, y: r.y + 4, width: r.width - 8, height: r.height - 8 }; })()");
+    const passBox = Schema.decodeUnknownSync(Box)(await tab.frameLocator("#logonbox").locator("#lb-pass #inp").boundingBox());
+    const hudBox = Schema.decodeUnknownSync(Box)(hudRingRect);
+    expect(Math.max(Math.abs(hudBox.x - passBox.x), Math.abs(hudBox.y - passBox.y), Math.abs(hudBox.width - passBox.width), Math.abs(hudBox.height - passBox.height))).toBeLessThanOrEqual(3);
+    await call(walkthroughGuidanceHud, [{ kind: "hide" }]);
+
+    await open(`${shop}/logonbox-below-fold`);
+    const below = await snapshot();
+    expect(find(below, "Username").inViewport).toBe(false);
+    expect(await guide(below, "Username")).toMatchObject({ accepted: true, placement: "scrolled" });
+    await expect.poll(guided, { timeout: 5000 }).toBe(true);
+    await near(await ring(), tab.frameLocator("#logonbox").locator("#lb-user #inp"));
+    await call(pageGuidance, [{ kind: "hide" }]);
   });
 });
