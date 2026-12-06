@@ -17,6 +17,7 @@ interface PermitWaiter {
 }
 
 interface Permits {
+  readonly capacity: number
   available: number
   readonly waiters: PermitWaiter[]
 }
@@ -48,7 +49,8 @@ export class Semaphore {
   readonly permits: Permits
 
   constructor(count: number) {
-    this.permits = { available: Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1, waiters: [] }
+    const capacity = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1
+    this.permits = { capacity, available: capacity, waiters: [] }
   }
 
   get availablePermits(): number {
@@ -73,7 +75,7 @@ export class Semaphore {
       Deferred.doneUnsafe(next.turn, Effect.void)
       return
     }
-    permits.available += 1
+    permits.available = Math.min(permits.capacity, permits.available + 1)
   }
 }
 
