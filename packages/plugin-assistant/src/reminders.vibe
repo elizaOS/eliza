@@ -155,7 +155,7 @@ export interface ReminderRequest {
 
 export type ReminderOutcome =
   | { readonly kind: "malformed" }
-  | { readonly kind: "blankTitle" }
+  | { readonly kind: "blankTitle"; readonly intent: ReminderIntent }
   | { readonly kind: "notRequested"; readonly intent: ReminderIntent }
   | { readonly kind: "unverified"; readonly intent: ReminderIntent }
   | { readonly kind: "badTime"; readonly intent: ReminderIntent }
@@ -228,7 +228,7 @@ export effect function createReminder(request: ReminderRequest) {
     if (checked.reminderPhase !== "IntentReady") {
       return { kind: verified ? "notRequested" : "unverified", intent: checked } satisfies ReminderOutcome
     }
-    if (plan.title.trim() === "") return { kind: "blankTitle" } satisfies ReminderOutcome
+    if (plan.title.trim() === "") return { kind: "blankTitle", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
