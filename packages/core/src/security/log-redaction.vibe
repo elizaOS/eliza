@@ -28,14 +28,14 @@ const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = [
   "sessionkey",
   "webhook",
   "connectionstring",
-  "cookie",
-  "jwt",
-  "bearer",
 ]
 
 const SENSITIVE_KEY_EXACT: ReadonlySet<string> = new Set([
   "auth",
   "session",
+  "jwt",
+  "bearer",
+  "cookie",
   "dsn",
 ])
 
@@ -79,6 +79,13 @@ export function isSensitiveLogKey(key: string): boolean {
   if (/(?:^|[_\-. ])key$/i.test(key) || /[a-z]Key$/.test(key)) return true
 
   if (/(?:master|signing|ssh|encryption)key$/.test(normalized)) return true
+
+  if (
+    /(?:^|[_\-. ])(jwt|bearer|cookie)$/i.test(key)
+    || /[a-z](Jwt|Bearer|Cookie)$/.test(key)
+  ) {
+    return true
+  }
   return false
 }
 

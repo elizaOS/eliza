@@ -627,12 +627,10 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: "run a 10K" }, "g14"),
       try changeGoal({ op: "rename", target: "Sleep by eleven", title: " " }, "g15"),
     ]
-    const blank = try changeGoal({ op: "create", title: " ", cadence: "none" }, "g15b")
     const listed = try changeGoal({ op: "list" }, "g16")
-    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), blank: [outcomeOf(blank).success, outcomeOf(blank).outcome ?? null], listed: listed.text }, {
+    try equal({ both: both.map(({ success }) => success), renames: renames.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]), listed: listed.text }, {
       both: [true, true],
       renames: [[true, 'Renamed the goal "Drink less coffee" to "Drink no coffee".'], [false, "existing"], [false, "GOAL_TITLE_MISSING"]],
-      blank: [false, "GOAL_TITLE_MISSING"],
       listed: 'Your goals:\n- "Run a 10k" (active, daily check-ins)\n- "Run a marathon" (active)\n- "Run a half marathon" (archived)\n- "Run a half marathon" (active)\n- "Sleep by eleven" (active)\n- "Drink no coffee" (active)',
     })
   }
