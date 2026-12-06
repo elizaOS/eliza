@@ -56,6 +56,10 @@ const GROUPED_RUN_SCAN_LIMIT = 512
 
 const OPENER_WINDOW = 512
 
+const MAX_SAFE_CUT_STEPS = 8
+
+const MAX_OPENER_STEPS = 2
+
 const ARMOR_BEGIN = "-----BEGIN"
 
 function isDigit(code: number): boolean {
@@ -95,20 +99,31 @@ export function findSafeCut(p: string, maxTokenLength: number, tokenKeys: () => 
   if (cut > n) cut = n
   if (cut <= 0) return 0
   const keys = tokenKeys()
-  for (let iterations = 0; iterations <= n + 2; iterations += 1) {
+  let openerSteps = 0
+  let openerWalkBack = 0
+  for (let iterations = 0; iterations < MAX_SAFE_CUT_STEPS; iterations += 1) {
     let next = snapToWhitespace(p, cut)
     next = Math.min(next, groupedNumberRunStart(p, next))
     next = Math.min(next, phoneRunStart(p, next))
     next = Math.min(next, bip39RunStart(p, next))
-    next = Math.min(next, openerTailStart(p, next))
+    const beforeOpener = next
+    const afterOpener = openerTailStart(p, next)
+    if (afterOpener < beforeOpener) {
+      openerSteps += 1
+      openerWalkBack += beforeOpener - afterOpener
+      if (openerSteps > MAX_OPENER_STEPS || openerWalkBack > 2 * OPENER_WINDOW) {
+        return 0
+      }
+      next = afterOpener
+    }
     next = Math.min(next, openArmorStart(p, next))
     next = Math.min(next, knownTokenCrossingStart(p, next, keys))
     next = snapToWhitespace(p, next)
-    if (next >= cut) break
+    if (next >= cut) return cut > 0 ? cut : 0
+    if (next <= 0) return 0
     cut = next
-    if (cut <= 0) return 0
   }
-  return cut > 0 ? cut : 0
+  return 0
 }
 
 function snapToWhitespace(p: string, index: number): number {
