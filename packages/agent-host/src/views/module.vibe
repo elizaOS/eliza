@@ -1,6 +1,6 @@
 // spec/agent/views.md, "Story: Declare my views once"; spec/agent/views.md, "Story: Switch to the view the agent named"; spec/agent/views.md, "Closing ends every pending request with the outcome Stopped, and nothing changes after"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
 // spec/agent/views.md, "The views service reads the names declared for its running agent"
-import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceKey, type IAgentRuntime } from "@elizaos/core"
 import { ModuleRefused, type AgentModule, type ModuleFactory, type PublishEvent, type ViewFeeds } from "../host/module.vibe"
 import { declaredNamesOf, declaredViewsService } from "../../gen/agent__views.effect.vibe"
 import { declareViews, viewsModuleName } from "./declarations.vibe"
@@ -30,6 +30,19 @@ abstract class DeclaredViewService extends Service {
 }
 
 export const declaredViews = serviceKey(declaredViewsService.instance, DeclaredViewService)
+
+export interface ViewHostServiceContract {
+  readonly views: ViewHost.Shape
+  declaredNames?(): readonly string[]
+}
+
+function isViewHostService(found: unknown): found is ViewHostServiceContract {
+  if (typeof found !== "object" || found === null || !("views" in found)) return false
+  const views = found.views
+  return typeof views === "object" && views !== null && "ask" in views && typeof views.ask === "function"
+}
+
+export const viewHostServiceKey = serviceContractKey(viewHostServiceType, isViewHostService)
 
 function hostService(views: ViewHost.Shape) {
   return class ViewHostService extends DeclaredViewService {

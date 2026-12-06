@@ -1,7 +1,7 @@
-// spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "The BROWSER command goes back, forward or reloads for the owner"; spec/browser/control.md, "A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain"; spec/browser/remoteControl.md, "A history command carries the observed tab and revision, and the renderer refuses a changed page"; spec/browser/control.md, "A history move has one home: the Browser control where my phone negotiated it, or else the BROWSER command"; spec/browser/control.md, "A reload of a page my phone withheld runs only after my review on the phone, or as the BROWSER command only when the model says I asked for it"
+// spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "Story: Tell me you cannot read my page, and never reload it unasked"; spec/browser/control.md, "The BROWSER command goes back, forward or reloads for the owner"; spec/browser/control.md, "A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain"; spec/browser/remoteControl.md, "A history command carries the observed tab and revision, and the renderer refuses a changed page"; spec/browser/control.md, "A history move has one home: the Browser control where my phone negotiated it, or else the BROWSER command"; spec/browser/control.md, "A reload of a page my phone withheld runs only after my review on the phone, or as the BROWSER command only when the model says I asked for it"
 import { readTurnContext } from "@elizaos/agent"
 import { deviceTurnFor } from "@elizaos/agent-host"
-import { defineAction, readViewInteractionClientId, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type ViewDeclaration } from "@elizaos/core"
+import { defineAction, readViewInteractionClientId, serviceContractKey, serviceOf, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type ViewDeclaration } from "@elizaos/core"
 import { browserAction as browserInstance, historyReport, type HistoryReceipt, type HistoryReport } from "../gen/browser__control.effect.vibe"
 import { BROWSER_RELOAD_WITHHELD_REFUSAL, browserCommandReloadRuns, browserHistoryHome, NATIVE_HISTORY_SUBACTIONS, field, observedNativeHistorySelection, record, type NativeHistorySelection, type NativeHistorySubaction } from "@elizaos/plugin-browser-client"
 
@@ -130,10 +130,15 @@ function isViewAsker(value: unknown): value is BrowserViewAsker {
   return views !== undefined && typeof field(views, "ask") === "function"
 }
 
+const isViewHost = (value: unknown): value is { readonly views: BrowserViewAsker } => {
+  const host = record(value)
+  return host !== undefined && isViewAsker(field(host, "views"))
+}
+
+const viewHostServiceKey = serviceContractKey(viewHostServiceType, isViewHost)
+
 export function browserViewAsker(runtime: IAgentRuntime): BrowserViewAsker | undefined {
-  const service = record(runtime.getService(viewHostServiceType))
-  const views = service === undefined ? undefined : field(service, "views")
-  return isViewAsker(views) ? views : undefined
+  return serviceOf(runtime, viewHostServiceKey)?.views
 }
 
 const dispatchedFact: Readonly<Record<NativeHistorySubaction, string>> = {

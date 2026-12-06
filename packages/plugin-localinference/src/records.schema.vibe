@@ -2,34 +2,53 @@
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const RelativePath = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}){0,7}$/))
 const ModelName = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,63}$/))
-const FileEntry = Schema.Struct({ path: RelativePath, sha256: Digest })
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-export const BundleManifest = Schema.Struct({
-  id: Schema.String,
-  files: Schema.Record(Schema.String, Schema.Array(FileEntry)),
-  evals: Schema.Struct({ textEval: Schema.Struct({ passed: Schema.Boolean }) }),
-})
+schema FileEntry {
+  readonly path: RelativePath
+  readonly sha256: Digest
+}
 
-export const InstalledRecord = Schema.Struct({
-  version: Schema.Literal(1),
-  models: Schema.Array(Schema.Struct({
-    id: Schema.Literals(["model1", "model2"]),
-    evalsPassed: Schema.Boolean,
-    files: Schema.Array(Schema.Struct({ path: RelativePath, sha256: Digest, bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })),
-  })),
-})
+schema EvalReport {
+  readonly passed: boolean
+}
 
-export const AssignmentRecord = Schema.Struct({
-  version: Schema.Literal(1),
-  assignments: Schema.Struct({
-    TEXT_SMALL: Schema.optionalKey(ModelName),
-    TEXT_LARGE: Schema.optionalKey(ModelName),
-    TEXT_EMBEDDING: Schema.optionalKey(ModelName),
-    TEXT_TO_SPEECH: Schema.optionalKey(ModelName),
-    TRANSCRIPTION: Schema.optionalKey(ModelName),
-  }),
-})
+schema ManifestEvals {
+  readonly textEval: EvalReport
+}
 
-export type BundleManifest = typeof BundleManifest.Type
-export type InstalledRecord = typeof InstalledRecord.Type
-export type AssignmentRecord = typeof AssignmentRecord.Type
+export schema BundleManifest {
+  readonly id: string
+  readonly files: Readonly<Record<string, readonly FileEntry[]>>
+  readonly evals: ManifestEvals
+}
+
+schema InstalledFileEntry {
+  readonly path: RelativePath
+  readonly sha256: Digest
+  readonly bytes: NonNegativeInt
+}
+
+schema InstalledModelEntry {
+  readonly id: "model1" | "model2"
+  readonly evalsPassed: boolean
+  readonly files: readonly InstalledFileEntry[]
+}
+
+export schema InstalledRecord {
+  readonly version: 1
+  readonly models: readonly InstalledModelEntry[]
+}
+
+schema SlotAssignments {
+  readonly TEXT_SMALL?: ModelName
+  readonly TEXT_LARGE?: ModelName
+  readonly TEXT_EMBEDDING?: ModelName
+  readonly TEXT_TO_SPEECH?: ModelName
+  readonly TRANSCRIPTION?: ModelName
+}
+
+export schema AssignmentRecord {
+  readonly version: 1
+  readonly assignments: SlotAssignments
+}

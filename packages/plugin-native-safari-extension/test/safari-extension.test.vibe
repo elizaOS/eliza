@@ -1,14 +1,21 @@
 // spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
 import { assert, it } from "@effect/vitest"
-import type { IAgentRuntime, Memory, State } from "@elizaos/core"
+import { AgentRuntime, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
 import {
   SafariActionRefused,
   analyzeActiveSafariTab,
+  approveManagedSafariAction,
   canCaptureSafariDomain,
   canExecuteApprovedSafariAction,
   createSafariExtensionPlugin,
-  proposeSafariAction,
+  currentSafariActionState,
+  dismissManagedSafariAction,
+  executeManagedSafariAction,
+  proposeManagedSafariAction,
+  resetManagedSafariSlot,
+  safariExtensionMachine,
   searchSafariMemory,
+  updateSafariPolicy,
   type SafariActionPayload,
   type SafariExtensionPlugin,
   type SafariExtensionStatus,
@@ -305,9 +312,12 @@ import { actionDispatches, explicitReads, passiveReads } from node
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-const runtime = {} as IAgentRuntime
-const message = {} as Memory
-const state = {} as State
+effect function makeSafariAgentTurn() {
+  const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({ logLevel: "fatal", character: { name: "SafariOwner", bio: [] } }))
+  const state: State = { text: "", data: {}, values: {} }
+  const message: Memory = { roomId: "33333333-3333-4333-8333-333333333333", entityId: "44444444-4444-4444-8444-444444444444", content: { text: "" } }
+  return { runtime, message, state }
+}
 
 function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
   const queued: SafariActionPayload[] = []
@@ -427,49 +437,52 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     { effects: 0, receipts: ["refused"], claims: 2, issuedBeforeResume: 1 },
   ])
 
-  const blockedOutcome = proposeSafariAction({
-    kind: "click",
-    targetDomain: "https://secure.chase.com/transfer",
-    selector: "#submit",
-    reason: "Blocked banking test",
-    approvedByOwner: true,
-  }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+  provide safariExtensionMachine() {
+    const blockedOutcome = proposeManagedSafariAction({
+      kind: "click",
+      targetDomain: "https://secure.chase.com/transfer",
+      selector: "#submit",
+      reason: "Blocked banking test",
+      approvedByOwner: true,
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
-  const unlistedOutcome = proposeSafariAction({
-    kind: "navigate",
-    targetDomain: "unknown-site.example",
-    url: "https://unknown-site.example",
-    reason: "Unlisted domain test",
-  }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const unlistedOutcome = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "unknown-site.example",
+      url: "https://unknown-site.example",
+      reason: "Unlisted domain test",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
-  const allowed = try proposeSafariAction({
-    id: "act-amazon-1",
-    kind: "click",
-    targetDomain: "https://www.Amazon.com/dp/B0SONYWH1000",
-    selector: "#compare",
-    reason: "Open price history comparison panel",
-    approvedByOwner: true,
-  }, port)
+    const allowed = try proposeManagedSafariAction({
+      id: "act-amazon-1",
+      kind: "click",
+      targetDomain: "https://www.Amazon.com/dp/B0SONYWH1000",
+      selector: "#compare",
+      reason: "Open price history comparison panel",
+      approvedByOwner: true,
+    }, port)
 
-  try equal({
-    blockedOutcome,
-    unlistedOutcome,
-    allowed,
-    queuedCount: queued.length,
-    queuedDomain: queued[0]?.targetDomain,
-    queuedApproved: queued[0]?.approvedByOwner,
-  }, {
-    blockedOutcome: "secure.chase.com",
-    unlistedOutcome: "unknown-site.example",
-    allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
-    queuedCount: 1,
-    queuedDomain: "amazon.com",
-    queuedApproved: false,
-  })
+    try equal({
+      blockedOutcome,
+      unlistedOutcome,
+      allowed,
+      queuedCount: queued.length,
+      queuedDomain: queued[0]?.targetDomain,
+      queuedApproved: queued[0]?.approvedByOwner,
+    }, {
+      blockedOutcome: "secure.chase.com",
+      unlistedOutcome: "unknown-site.example",
+      allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
+      queuedCount: 1,
+      queuedDomain: "amazon.com",
+      queuedApproved: false,
+    })
+  }
 })
 
 it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis, action proposals, and context provider (spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval")', effect () => {
   const { port, queued } = createFakeSafariPort()
+  const { runtime, message, state } = try makeSafariAgentTurn()
   const plugin = createSafariExtensionPlugin(port)
   const search = plugin.actions?.find((action) => action.name === "SAFARI_MEMORY_SEARCH")
   const analyze = plugin.actions?.find((action) => action.name === "SAFARI_ANALYZE_ACTIVE_TAB")
@@ -484,6 +497,9 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
   const allowedRes = try tryPromise(() => propose!.handler(runtime, message, state, {
     parameters: { kind: "scroll", targetDomain: "airbnb.com", value: "420", reason: "Scroll to cancellation policy" },
   }))
+  const concurrentPendingRes = try tryPromise(() => propose!.handler(runtime, message, state, {
+    parameters: { kind: "click", targetDomain: "amazon.com", selector: "#buy", reason: "Second overlapping proposal" },
+  }))
   const context = try tryPromise(() => provider!.get(runtime, message, state))
   const directSearch = try searchSafariMemory("sony", 5, port)
   const directAnalyze = try analyzeActiveSafariTab("Are there hidden fees?", port)
@@ -497,6 +513,8 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedCode: blockedRes?.data?.code,
     allowedSuccess: allowedRes?.success,
     allowedPending: allowedRes?.data?.awaitingOwnerApproval,
+    concurrentPendingSuccess: concurrentPendingRes?.success,
+    concurrentPendingCode: concurrentPendingRes?.data?.code,
     queuedApproved: queued[0]?.approvedByOwner,
     providerAvailable: context.values?.safariMemoryAvailable,
     providerMentionsTab: context.text?.includes("Kyoto Machiya Townhouse"),
@@ -511,10 +529,69 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedCode: "SAFARI_ACTION_REFUSED",
     allowedSuccess: true,
     allowedPending: true,
+    concurrentPendingSuccess: false,
+    concurrentPendingCode: "SAFARI_ACTION_REFUSED",
     queuedApproved: false,
     providerAvailable: true,
     providerMentionsTab: true,
     directSearchCount: 1,
     directAnalyzeOk: true,
   })
+})
+
+it.effect('Managed Safari action machine enforces propose, approve, execute, dismiss, reset lifecycle and updates normalized policy (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  const { port } = createFakeSafariPort()
+  provide safariExtensionMachine() {
+    const policyRes = try updateSafariPolicy({
+      passiveCaptureEnabled: false,
+      allowedDomains: ["https://www.Amazon.com/dp/1", ""],
+      blockedDomains: ["https://chase.com/login"],
+    }, port)
+    const proposed = try proposeManagedSafariAction({
+      id: "act-life-1",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Click compare button",
+    }, port)
+    const prematureExec = executeManagedSafariAction("act-life-1") catch (error) => error instanceof SafariActionRefused ? "unapproved" : "other"
+    const approved = try approveManagedSafariAction("act-life-1")
+    const executed = try executeManagedSafariAction("act-life-1")
+    const afterReset1 = try resetManagedSafariSlot()
+
+    try proposeManagedSafariAction({
+      id: "act-life-2",
+      kind: "scroll",
+      targetDomain: "airbnb.com",
+      reason: "Scroll down",
+    }, port)
+    const dismissed = try dismissManagedSafariAction("act-life-2")
+    const afterReset2 = try resetManagedSafariSlot()
+    const finalState = try currentSafariActionState()
+
+    try equal({
+      policyOk: policyRes.ok,
+      proposedId: proposed.id,
+      prematureExec,
+      approvedPhase: approved.phase,
+      approvedFlag: approved.approvedByOwner,
+      executedPhase: executed.phase,
+      executedCount: executed.executedCount,
+      reset1Phase: afterReset1.phase,
+      dismissedPhase: dismissed.phase,
+      reset2Phase: afterReset2.phase,
+      finalExecutedCount: finalState.executedCount,
+    }, {
+      policyOk: true,
+      proposedId: "act-life-1",
+      prematureExec: "unapproved",
+      approvedPhase: "ActionApproved",
+      approvedFlag: true,
+      executedPhase: "ActionCompleted",
+      executedCount: 1,
+      reset1Phase: "ActionEmpty",
+      dismissedPhase: "ActionDismissed",
+      reset2Phase: "ActionEmpty",
+      finalExecutedCount: 1,
+    })
+  }
 })

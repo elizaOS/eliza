@@ -1,0 +1,157 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+export interface KnowledgeChunk {
+  readonly chunkId: string
+  readonly docId: string
+  readonly index: number
+  readonly text: string
+  readonly tokens: readonly string[]
+  readonly embedding?: readonly number[]
+}
+
+export interface ChunkingOptions {
+  readonly maxChars?: number
+  readonly overlapChars?: number
+}
+
+export interface ScoredChunk {
+  readonly chunk: KnowledgeChunk
+  readonly score: number
+  readonly bm25Score: number
+  readonly cosineScore: number
+}
+
+export interface RetrievalScoringOptions {
+  readonly queryEmbedding?: readonly number[]
+  readonly k1?: number
+  readonly b?: number
+  readonly lexicalWeight?: number
+  readonly semanticWeight?: number
+}
+
+const tokenPattern = /[a-z0-9]+/gu
+
+export function tokenizeText(text: string): string[] {
+  const matches = text.toLowerCase().match(tokenPattern)
+  return matches === null ? [] : [...matches]
+}
+
+export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
+  const normalized = text.replace(/\r\n/gu, "\n").trim()
+  if (normalized === "") return []
+  const maxChars = Math.max(64, Math.floor(options?.maxChars ?? 600))
+  const overlapChars = Math.max(0, Math.min(Math.floor(options?.overlapChars ?? 80), Math.floor(maxChars / 2)))
+  const paragraphs = normalized.split(/\n{2,}/u).map((part) => part.trim()).filter((part) => part.length > 0)
+  const segments: string[] = []
+  let buffer = ""
+  const flushBuffer = () => {
+    const trimmed = buffer.trim()
+    if (trimmed !== "") segments.push(trimmed)
+    buffer = ""
+  }
+  for (const para of paragraphs) {
+    if (para.length > maxChars) {
+      flushBuffer()
+      const step = Math.max(1, maxChars - overlapChars)
+      for (let start = 0; start < para.length; start += step) {
+        const piece = para.slice(start, start + maxChars).trim()
+        if (piece !== "") segments.push(piece)
+        if (start + maxChars >= para.length) break
+      }
+      continue
+    }
+    if (buffer === "") {
+      buffer = para
+    } else if (buffer.length + 2 + para.length <= maxChars) {
+      buffer = `${buffer}\n\n${para}`
+    } else {
+      flushBuffer()
+      buffer = para
+    }
+  }
+  flushBuffer()
+  const chunks: KnowledgeChunk[] = []
+  segments.forEach((segment, index) => {
+    const tokens = tokenizeText(segment)
+    if (tokens.length > 0) {
+      chunks.push({
+        chunkId: `${docId}#${index}`,
+        docId,
+        index,
+        text: segment,
+        tokens,
+      })
+    }
+  })
+  return chunks
+}
+
+export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0
+  let dot = 0
+  let normA = 0
+  let normB = 0
+  for (let i = 0; i < a.length; i += 1) {
+    const av = a[i]
+    const bv = b[i]
+    dot += av * bv
+    normA += av * av
+    normB += bv * bv
+  }
+  if (normA === 0 || normB === 0) return 0
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB))
+}
+
+export function scoreChunksBm25AndCosine(
+  query: string,
+  chunks: readonly KnowledgeChunk[],
+  options?: RetrievalScoringOptions,
+): ScoredChunk[] {
+  if (chunks.length === 0) return []
+  const queryTokens = tokenizeText(query)
+  const uniqueQueryTerms = [...new Set(queryTokens)]
+  const k1 = options?.k1 ?? 1.5
+  const b = options?.b ?? 0.75
+  const totalDocs = chunks.length
+  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
+  const avgDocLength = totalLength === 0 ? 1 : totalLength / totalDocs
+  const docFreq = new Map<string, number>()
+  for (const chunk of chunks) {
+    const seen = new Set(chunk.tokens)
+    for (const term of seen) {
+      docFreq.set(term, (docFreq.get(term) ?? 0) + 1)
+    }
+  }
+  const queryEmbedding = options?.queryEmbedding
+  const hasEmbedding = queryEmbedding !== undefined && queryEmbedding.length > 0
+  const lexicalWeight = options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)
+  const semanticWeight = options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)
+  const scored: ScoredChunk[] = []
+  for (const chunk of chunks) {
+    const termCounts = new Map<string, number>()
+    for (const token of chunk.tokens) {
+      termCounts.set(token, (termCounts.get(token) ?? 0) + 1)
+    }
+    let bm25Score = 0
+    const dl = chunk.tokens.length
+    for (const term of uniqueQueryTerms) {
+      const tf = termCounts.get(term) ?? 0
+      if (tf === 0) continue
+      const df = docFreq.get(term) ?? 0
+      const idf = Math.log(1 + (totalDocs - df + 0.5) / (df + 0.5))
+      const denom = tf + k1 * (1 - b + b * (dl / avgDocLength))
+      bm25Score += idf * ((tf * (k1 + 1)) / denom)
+    }
+    const cosineScore = hasEmbedding && chunk.embedding !== undefined
+      ? Math.max(0, cosineSimilarity(queryEmbedding, chunk.embedding))
+      : 0
+    const score = lexicalWeight * bm25Score + semanticWeight * cosineScore
+    if (score > 0) {
+      scored.push({ chunk, score, bm25Score, cosineScore })
+    }
+  }
+  return scored.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score
+    if (left.chunk.docId !== right.chunk.docId) return left.chunk.docId.localeCompare(right.chunk.docId)
+    return left.chunk.index - right.chunk.index
+  })
+}

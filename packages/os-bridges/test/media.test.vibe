@@ -1,6 +1,6 @@
 // spec/os/android/media/catalog.md, "Story: Page my photos without repeats"; spec/os/android/media/trash.md, "Story: Trash or restore the exact items I selected"; spec/os/android/media/trash.md, "Story: Delete only the trash I confirmed"; spec/os/android/media/albums.md, "Story: Change an album only as listed"; spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
 import { assert, it } from "@effect/vitest"
-import { BridgeUnavailable, MalformedReply } from "../src/bridges/bridge.vibe"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
 import { photosClient, photosPlugin, selectedDocumentsClient, UnconfirmedRow } from "../src/bridges/media.vibe"
 
 module android {
@@ -192,14 +192,12 @@ module android {
     }
   }
 }
+import { refusalOf } from "./support/refusal.vibe"
 import { documents, phone, photos, picker, touch } from android
 
 effect function refusal(call: () => Promise<unknown>) {
-  const { cause } = try flip(tryPromise(() => call()))
-  if (cause instanceof MalformedReply) return `malformed ${cause.method}`
-  if (cause instanceof BridgeUnavailable) return `unavailable ${cause.plugin}.${cause.method}`
-  if (cause instanceof UnconfirmedRow) return `unconfirmed ${cause.method} ${cause.id} ${cause.status}`
-  return cause instanceof Error ? cause.message : String(cause)
+  return try refusalOf(call, (cause) =>
+    cause instanceof UnconfirmedRow ? `unconfirmed ${cause.method} ${cause.id} ${cause.status}` : cause instanceof Error ? cause.message : String(cause))
 }
 
 it.live("Page my photos with a cursor, trash two, delete only the confirmed trash once, change an album as listed and forget a selected document (spec/os/android/media/catalog.md, \"Story: Page my photos without repeats\"; spec/os/android/media/trash.md, \"Story: Trash or restore the exact items I selected\"; spec/os/android/media/trash.md, \"Story: Delete only the trash I confirmed\"; spec/os/android/media/albums.md, \"Story: Change an album only as listed\"; spec/os/android/files/documentGrants.md, \"Story: Keep only the documents I selected\")", () => effect {

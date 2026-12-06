@@ -1,0 +1,260 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType, Service, type Memory, type UUID } from "@elizaos/core"
+import { plugin, resolveCaptureCommand, visionAction, VisionRefused, VisionService } from "../src/index.vibe"
+
+const OWNER_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const GUEST_ID = "22222222-2222-4222-8222-222222222222" as UUID
+
+class ProtectionStub extends Service {
+  static override serviceType = "screen-capture-protection"
+  override capabilityDescription = "Test screen protection stub."
+  protectedNow = false
+
+  isScreenProtected(): Promise<boolean> {
+    return Promise.resolve(this.protectedNow)
+  }
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+const SAMPLE_TSV = [
+  "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+  "5\t1\t1\t1\t1\t1\t10\t20\t80\t16\t95\tSubmit",
+  "5\t1\t1\t1\t1\t2\t100\t20\t70\t16\t92\tOrder",
+].join("\n")
+
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+function makeMessage(entityId: UUID): Memory {
+  return {
+    id: "33333333-3333-4333-8333-333333333333" as UUID,
+    entityId,
+    roomId: "44444444-4444-4444-8444-444444444444" as UUID,
+    content: { text: "check screen" },
+  }
+}
+
+describe('Control visual sources and grounded screen reads (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', () => {
+  it('drives persistent revisions, retires captures, enforces screen protection and opt-in image release, and gates VISION to owner (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    const protection = new ProtectionStub()
+    let failNextCapture = false
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        VISION_MODE: "both",
+        VISION_CAMERA_INPUT: "0",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Desk", description: "A tidy workbench with a monitor." }),
+      "vision-test",
+    )
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async (_source, _camera, ocr) => {
+        if (failNextCapture) throw new Error("camera disconnected")
+        return {
+          dataUrl: SAMPLE_DATA_URL,
+          width: 1280,
+          height: 720,
+          controlTable: ocr ? SAMPLE_TSV : "",
+        }
+      },
+    })
+    const originalGetService = runtime.getService.bind(runtime)
+    const testServices = new Map<string, Service>([
+      ["screen-capture-protection", protection],
+      ["vision", service],
+    ])
+    runtime.getService = (<T extends Service>(name: string): T | null => {
+      const found = testServices.get(name)
+      return found ? (found as T) : originalGetService<T>(name)
+    }) as typeof runtime.getService
+
+    try {
+      assert.strictEqual(plugin.name, "@elizaos/plugin-vision")
+
+      const screenRead = await service.observe("ScreenSource", "ReadControls", false)
+      assert.strictEqual(screenRead.text, "Submit Order")
+      assert.strictEqual(screenRead.elements.length, 2)
+      assert.strictEqual(screenRead.image, undefined)
+      assert.strictEqual(screenRead.revision, 1)
+      assert.strictEqual((await service.state()).phase, "FrameReady")
+
+      const screenWithImage = await service.observe("ScreenSource", "ReadControls", true)
+      assert.strictEqual(screenWithImage.image, SAMPLE_DATA_URL)
+      assert.strictEqual(screenWithImage.revision, 1)
+
+      failNextCapture = true
+      const failed = await service.observe("CameraSource", "CameraStill", false).catch((err: unknown) => err)
+      assert.ok(failed instanceof VisionRefused)
+      assert.strictEqual((await service.state()).phase, "CaptureFailed")
+
+      failNextCapture = false
+      const cameraStill = await service.observe("CameraSource", "CameraStill", false)
+      assert.strictEqual(cameraStill.image, SAMPLE_DATA_URL)
+      assert.strictEqual((await service.state()).phase, "FrameReady")
+
+      protection.protectedNow = true
+      const protectedErr = await service.observe("ScreenSource", "ReadControls", false).catch((err: unknown) => err)
+      assert.ok(protectedErr instanceof VisionRefused)
+      assert.strictEqual((await service.state()).protectedScreen, true)
+      assert.strictEqual((await service.state()).revision, 2)
+      assert.strictEqual((await service.state()).phase, "NoCapture")
+
+      protection.protectedNow = false
+      const guestResult = await visionAction.handler(runtime, makeMessage(GUEST_ID), undefined, {
+        parameters: { action: "capture" },
+      })
+      assert.strictEqual(guestResult.success, false)
+
+      const ownerDescribe = await visionAction.handler(runtime, makeMessage(OWNER_ID), undefined, {
+        parameters: { action: "describe", source: "camera", prompt: "What is on the desk?" },
+      })
+      assert.strictEqual(ownerDescribe.success, true)
+      assert.strictEqual(ownerDescribe.text, "A tidy workbench with a monitor.")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('enforces visionDescriptionAllowed under critical memory pressure and concurrency limits (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
+    let memoryCritical = true
+    let modelAvailable = true
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    let releaseFirst: (() => void) | undefined
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      () => new Promise((resolve) => {
+        releaseFirst = () => resolve({ title: "Scene", description: "Desk lamp" })
+      }),
+      "vision-concurrency-test",
+    )
+    const service = await VisionService.start(runtime, {
+      concurrencyLimit: 1,
+      resourceProbe: () => ({ memoryCritical, modelAvailable }),
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+    })
+    try {
+      const memRefused = await service.observe("CameraSource", "DescribeScene", false).catch((err: unknown) => err)
+      assert.ok(memRefused instanceof VisionRefused)
+
+      memoryCritical = false
+      modelAvailable = false
+      const modelRefused = await service.observe("CameraSource", "DescribeScene", false).catch((err: unknown) => err)
+      assert.ok(modelRefused instanceof VisionRefused)
+
+      modelAvailable = true
+      const firstPromise = service.observe("CameraSource", "DescribeScene", false)
+      await Promise.resolve()
+      await Promise.resolve()
+      const concurrentRefused = await service.observe("CameraSource", "DescribeScene", false).catch((err: unknown) => err)
+      assert.ok(concurrentRefused instanceof VisionRefused)
+      releaseFirst?.()
+      const firstResult = await firstPromise
+      assert.strictEqual(firstResult.text, "Desk lamp")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
+
+describe('Name and track an observed subject with current evidence (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', () => {
+  it('tracks visible current subjects, names with owner instruction, and rejects stale revisions (spec/vision/index.md, "A subject matches the current observation and an explicit instruction")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+      subjectDetector: async ({ frameRef, revision }) => [
+        { subjectId: "person-1", frameRef, revision, visible: true },
+        { subjectId: "hidden-2", frameRef, revision, visible: false },
+        { subjectId: "stale-3", frameRef: "other-frame", revision, visible: true },
+      ],
+    })
+    try {
+      const tracked = await service.trackScene("CameraSource")
+      assert.strictEqual(tracked.subjects.length, 1)
+      const subject = tracked.subjects[0]!
+      assert.strictEqual(subject.subjectId, "person-1")
+
+      const unrequested = await service.nameSubject(subject, "Alice", false).catch((err: unknown) => err)
+      assert.ok(unrequested instanceof VisionRefused)
+
+      const blankLabel = await service.nameSubject(subject, "   ", true).catch((err: unknown) => err)
+      assert.ok(blankLabel instanceof VisionRefused)
+
+      const named = await service.nameSubject(subject, "Alice", true)
+      assert.strictEqual(named.label, "Alice")
+      assert.strictEqual(service.getNamedSubject("person-1")?.label, "Alice")
+
+      const selected = await service.selectTrackedSubject(subject)
+      assert.strictEqual(selected.subjectId, "person-1")
+      assert.strictEqual(selected.label, "Alice")
+      assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alice")
+
+      await service.invalidateSurface({ mode: "VisionOff" })
+      const staleName = await service.nameSubject(subject, "Bob", true).catch((err: unknown) => err)
+      assert.ok(staleName instanceof VisionRefused)
+      const staleTrack = await service.selectTrackedSubject(subject).catch((err: unknown) => err)
+      assert.ok(staleTrack instanceof VisionRefused)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('resolves macOS, Linux, and Windows screen and camera capture commands including DirectShow dshow (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+    const macScreen = resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png")
+    assert.strictEqual(macScreen.bin, "/usr/sbin/screencapture")
+    assert.deepStrictEqual(macScreen.args, ["-x", "-t", "png", "/tmp/a.png"])
+
+    const macCam = resolveCaptureCommand("darwin", "CameraSource", "0", "/tmp/a.png")
+    assert.deepStrictEqual(macCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", "0", "-frames:v", "1", "/tmp/a.png"] })
+
+    const linuxScreen = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png", {
+      linuxScreenTool: { bin: "/usr/bin/grim", args: (f) => [f] },
+    })
+    assert.deepStrictEqual(linuxScreen, { bin: "/usr/bin/grim", args: ["/tmp/a.png"] })
+
+    const linuxCam = resolveCaptureCommand("linux", "CameraSource", "/dev/video0", "/tmp/a.png")
+    assert.deepStrictEqual(linuxCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] })
+
+    const winScreen = resolveCaptureCommand("win32", "ScreenSource", "Integrated Webcam", "C:\\tmp\\cap.png", {
+      windowsScreenTool: { bin: "ffmpeg.exe", args: (f) => ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", f] },
+    })
+    assert.deepStrictEqual(winScreen, { bin: "ffmpeg.exe", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    const winCam = resolveCaptureCommand("win32", "CameraSource", "Integrated Webcam", "C:\\tmp\\cap.png")
+    assert.deepStrictEqual(winCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=Integrated Webcam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    const winCamPrefixed = resolveCaptureCommand("win32", "CameraSource", "video=USB Cam", "C:\\tmp\\cap.png")
+    assert.deepStrictEqual(winCamPrefixed, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+
+    for (const source of ["ScreenSource", "CameraSource"] as const) {
+      let thrown: unknown
+      try {
+        resolveCaptureCommand("freebsd", source, "0", "/tmp/a.png")
+      } catch (err) {
+        thrown = err
+      }
+      assert.ok(thrown instanceof Error && /not supported/.test(thrown.message))
+    }
+  })
+})

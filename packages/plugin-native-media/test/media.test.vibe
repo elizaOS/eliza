@@ -1,0 +1,234 @@
+// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  permanentlyDeleteReviewedMedia,
+  photosClient,
+  readReviewedMedia,
+  saveReviewedEdit,
+  trashReviewedMedia,
+  type EditOperationId,
+  type EditSessionId,
+  type LibraryAccess,
+  type MediaFence,
+  type MediaId,
+  type MediaRevision,
+  type PhotosPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const mediaId = Brand.nominal<MediaId>()
+const mediaRevision = Brand.nominal<MediaRevision>()
+const editSessionId = Brand.nominal<EditSessionId>()
+const editOperationId = Brand.nominal<EditOperationId>()
+
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+  const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
+  const replaceFlags: boolean[] = []
+
+  const plugin: PhotosPlugin = {
+    libraryAccess: async () => access,
+    watchLibrary: async ({ active }) => ({ active }),
+    openLibrarySettings: async () => undefined,
+    requestLibraryAccess: async () => access,
+    listPermitted: async () => ({ items: [], next: "" }),
+    readPermitted: async (options) => {
+      calls.readPermitted += 1
+      return {
+        id: options.id,
+        kind: "image",
+        width: 1200,
+        height: 800,
+        date: 1700000000000,
+        size: 123456,
+        revision: options.revision ?? "rev-3",
+        image: "data:image/jpeg;base64,AAAA",
+      }
+    },
+    share: async () => ({ status: "opened" }),
+    addListener: async () => ({ remove: async () => undefined }),
+    beginEdit: async () => ({
+      sessionId: "sess-1",
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AAAA",
+      width: 1200,
+      height: 800,
+      reduced: false,
+      maxEdge: 1200,
+      filter: "none",
+    }),
+    previewEdit: async (edit) => ({
+      sessionId: edit.sessionId,
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AAAA",
+      width: 1200,
+      height: 800,
+      reduced: false,
+      maxEdge: 1200,
+      filter: edit.filter,
+    }),
+    saveEdit: async (edit) => {
+      calls.saveEdit += 1
+      replaceFlags.push(edit.replace === true)
+      return {
+        status: "saved",
+        operationId: edit.sessionId,
+        id: "photo42",
+        replaced: edit.replace === true,
+        revision: "rev-4",
+      }
+    },
+    editResult: async ({ operationId }) => ({ status: "saved", operationId }),
+    cancelEdit: async () => undefined,
+    beginVideoEdit: async () => ({ sessionId: "vs-1", operationId: "vo-1", duration: 10, width: 1920, height: 1080 }),
+    saveVideoEdit: async (edit) => ({ status: "saved", operationId: edit.sessionId }),
+    cancelVideoEdit: async () => undefined,
+    reviewRemovedVideoCopy: async ({ operationId }) => ({ status: "saved", operationId }),
+    list: async () => ({ items: [], next: "" }),
+    thumbnails: async () => ({ items: [] }),
+    read: async (options) => ({ id: options.id, kind: "image", width: 1200, height: 800, date: 1700000000000, size: 123456, revision: "rev-3" }),
+    keepCapture: async () => ({ status: "saved", id: "photo42" }),
+    shareMany: async ({ items }) => ({ status: "opened", count: items.length }),
+    setTrashed: async (options) => {
+      calls.setTrashed += 1
+      return {
+        id: options.id,
+        kind: "image",
+        width: 1200,
+        height: 800,
+        date: 1700000000000,
+        size: 123456,
+        revision: options.revision,
+        trashed: options.trashed,
+        status: "trashed",
+      }
+    },
+    setFavorite: async (options) => ({
+      id: options.id,
+      kind: "image",
+      width: 1200,
+      height: 800,
+      date: 1700000000000,
+      size: 123456,
+      revision: options.revision,
+      favorite: options.favorite,
+      status: "favorited",
+    }),
+    deletePermittedTrash: async ({ items }) => {
+      calls.deletePermittedTrash += 1
+      return {
+        status: "complete",
+        outcomes: items.map((item) => ({ id: item.id, status: "deleted" })),
+      }
+    },
+    changeMany: async ({ items }) => ({ status: "complete", outcomes: items.map((item) => ({ id: item.id, status: "unchanged" })) }),
+    summary: async () => ({ favorites: 0, videos: 0, trash: 0, canFavorite: true }),
+    prepareDeleteTrash: async () => ({ confirmation: "conf-1", count: 1 }),
+    cancelDeleteTrash: async () => undefined,
+    deletePreparedTrash: async () => ({ status: "deleted", deletedIds: ["photo42"], skippedIds: [], failedIds: [] }),
+    albums: async () => ({ items: [] }),
+    changeAlbum: async () => ({ status: "saved", id: "alb-1", revision: "arev-1" }),
+  }
+
+  return { client: photosClient(plugin), calls, replaceFlags }
+}
+
+const reviewedFence: MediaFence = {
+  itemId: "photo42",
+  userScope: "owner",
+  volumeId: "primary",
+  providerRevision: 3,
+  accessEpoch: 7,
+}
+
+it.effect('Matching selection fence reads permitted bytes, saves an edit copy without replacement review, and replaces or permanently deletes only with owner review (spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it")', effect () => {
+  const { client, calls, replaceFlags } = createFakePhotosBridge()
+  const id = mediaId("photo42")
+  const revision = mediaRevision("rev-3")
+  const edit = { sessionId: editSessionId(editOperationId("op-edit-1")), rotation: 90, filter: "vivid" }
+
+  const item = try readReviewedMedia({ id, revision, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true }, client)
+  const copyReceipt = try saveReviewedEdit({ reviewed: reviewedFence, observed: { ...reviewedFence }, edit, replaceOriginal: false }, client)
+  const replaceReceipt = try saveReviewedEdit({ reviewed: reviewedFence, observed: { ...reviewedFence }, edit, replaceOriginal: true, ownerReviewed: true }, client)
+  const trashed = try trashReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision } }, client)
+  const deleted = try permanentlyDeleteReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision }, ownerReviewed: true }, client)
+
+  try equal({
+    itemId: item.id,
+    copyReplaced: copyReceipt.replaced,
+    replaceReplaced: replaceReceipt.replaced,
+    trashedStatus: trashed.status,
+    deletedStatus: deleted.status,
+    replaceFlags,
+    calls,
+  }, {
+    itemId: id,
+    copyReplaced: false,
+    replaceReplaced: true,
+    trashedStatus: "trashed",
+    deletedStatus: "complete",
+    replaceFlags: [false, true],
+    calls: { readPermitted: 1, saveEdit: 2, setTrashed: 1, deletePermittedTrash: 1 },
+  })
+})
+
+it.effect('Provider revision drift, user scope mismatch, missing owner review, or denied access refuses before hitting the native media bridge (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const { client, calls } = createFakePhotosBridge()
+  const id = mediaId("photo42")
+  const revision = mediaRevision("rev-3")
+  const edit = { sessionId: editSessionId("op-edit-2"), rotation: 0, filter: "none" }
+
+  const staleRead = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence, providerRevision: 4 },
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const wrongUserPlay = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence, userScope: "different-user" },
+    operation: "PlayMedia",
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const unreviewedReplace = saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: true,
+    ownerReviewed: false,
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const unreviewedDelete = permanentlyDeleteReviewedMedia({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    item: { id, revision },
+    ownerReviewed: false,
+  }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const denied = createFakePhotosBridge({ scope: "denied", images: "denied", videos: "denied" })
+  const deniedTrash = trashReviewedMedia({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    item: { id, revision },
+  }, denied.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  try equal({
+    staleRead,
+    wrongUserPlay,
+    unreviewedReplace,
+    unreviewedDelete,
+    deniedTrash,
+    calls,
+    deniedCalls: denied.calls,
+  }, {
+    staleRead: "ReadMediaBytes",
+    wrongUserPlay: "PlayMedia",
+    unreviewedReplace: "ReplaceOriginal",
+    unreviewedDelete: "PermanentlyDeleteMedia",
+    deniedTrash: "TrashMedia",
+    calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+    deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+  })
+})

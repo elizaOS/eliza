@@ -1,32 +1,86 @@
-// spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context"; spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
-import { cloudServiceType, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
-import { creditFromSnapshot, snapshotFromResponse } from "@elizaos/cloud"
-import { defineAction, defineProvider, resolveCanonicalOwnerId, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
-import { Schema } from "effect"
-import { Machine, cloudAccountStatus, cloudStatusProvider, cloudTextReadiness, effectiveCloudModel, machine } from "../gen/elizaCloud.effect.vibe"
+// spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context"; spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud"
+import type { CloudLinkRequest, CloudLinkService } from "@elizaos/agent-host"
+import { creditFromSnapshot, snapshotFromResponse, type CreditView } from "@elizaos/cloud"
+import {
+  defineAction,
+  defineProvider,
+  ModelType,
+  resolveCanonicalOwnerId,
+  serviceOf,
+  validateUuid,
+  type Handled,
+  type IAgentRuntime,
+  type Memory,
+  type Plugin,
+} from "@elizaos/core"
+import {
+  cloudAccountStatus,
+  cloudStatusProvider,
+  instances as elizaCloudInstances,
+  type CloudView,
+  type EffectiveCloudModel,
+  type TextReadiness,
+} from "../gen/elizaCloud.effect.vibe"
+import { createElizaCloudClient, elizaCloudKeyFingerprint } from "./authorization.egress.vibe"
+import {
+  DEFAULT_CLOUD_EMBEDDING_MODEL,
+  DEFAULT_CLOUD_LARGE_MODEL,
+  DEFAULT_CLOUD_SMALL_MODEL,
+  evaluateCloudTextReadiness,
+  expandCatalogAliases,
+  normalizeCloudModelIdentifier,
+  resolveEffectiveCloudModels,
+} from "./catalog.vibe"
+import {
+  cloudConnectionMachine,
+  CloudConnectionRejected,
+  CloudFundingRefused,
+  ElizaCloudService,
+  elizaCloudServiceKey,
+  getElizaCloudService,
+  parseSecureCheckoutUrl,
+  resolveCloudFundingUrl,
+  validateCloudOrigin,
+  type CloudConnectionMachine,
+  type FundingDestinationRequest,
+  type ValidatedCloudOrigin,
+} from "./connection.vibe"
+import {
+  CloudModelFailed,
+  handleCloudImageGeneration,
+  handleCloudTextEmbedding,
+  handleCloudTextLarge,
+  handleCloudTextSmall,
+  handleCloudTextToSpeech,
+  handleCloudTranscription,
+  readCloudApiKey,
+  resolveCloudBaseUrl,
+} from "./models.vibe"
 
 export error CloudAccountUnavailable { reason: string }
 
-const profileSchema = Schema.Struct({
-  success: Schema.Literal(true),
-  data: Schema.Struct({ id: Schema.String }),
-})
-const modelSchema = Schema.Struct({
-  object: Schema.Literal("list"),
-  data: Schema.Array(Schema.Struct({ id: Schema.String })),
-})
-
-function getLink(runtime: IAgentRuntime) {
-  const service = runtime.getService<CloudLinkService>(cloudServiceType)
-  return service === null || service === undefined || typeof service.request !== "function" ? undefined : service
+schema ProfileBody {
+  readonly success: true
+  readonly data: { readonly id: string }
 }
 
-function getSetting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+schema ModelListBody {
+  readonly object: "list"
+  readonly data: readonly { readonly id: string }[]
 }
 
-effect function readCloud(link: CloudLinkService, path: CloudLinkRequest["path"]) {
+export interface CloudAccountStatus {
+  readonly accountId: string
+  readonly originId: string
+  readonly epoch: number
+  readonly credit: CreditView
+  readonly readiness: TextReadiness
+  readonly small: EffectiveCloudModel
+  readonly large: EffectiveCloudModel
+  readonly view: CloudView
+}
+
+effect function readViaLink(link: CloudLinkService, path: CloudLinkRequest["path"]) {
   const response = try tryPromise({
     try: (signal) => link.request({ method: "GET", path, signal }),
     catch: () => new CloudAccountUnavailable({ reason: "Cloud could not be reached through the current connection." }),
@@ -35,29 +89,144 @@ effect function readCloud(link: CloudLinkService, path: CloudLinkRequest["path"]
   return response.body
 }
 
-export effect function accountStatus(runtime: IAgentRuntime) {
-  const link = getLink(runtime)
-  if (link === undefined) throw new CloudAccountUnavailable({ reason: "The agent has no authenticated Cloud connection." })
-  const account = try Schema.decodeUnknownEffect(profileSchema)(try readCloud(link, "/api/v1/user"))
-  const accountId = account.data.id
-  const originId = String(runtime.agentId)
-  provide machine() {
-    const view = try Machine
-    try view.send({ type: "attachCloud", accountId, originId, epoch: 1, originAllowed: true })
-    if (getLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
-    try view.send({ type: "observeCloud", accountId, originId, epoch: 1, observation: "ProfileSummary" })
-    const billing = try snapshotFromResponse(try readCloud(link, "/api/v1/billing/limits"))
-    if (getLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the funding request." })
-    try view.send({ type: "observeCloud", accountId, originId, epoch: 1, observation: "CreditSummary" })
-    const catalog = (effect {
-      return try Schema.decodeUnknownEffect(modelSchema)(try readCloud(link, "/api/v1/models"))
-    }) catch () => undefined
-    if (getLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
-    const small = effectiveCloudModel(getSetting(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"), getSetting(runtime, "SMALL_MODEL"), "gpt-4.1-mini")
-    const large = effectiveCloudModel(getSetting(runtime, "ELIZAOS_CLOUD_LARGE_MODEL"), getSetting(runtime, "LARGE_MODEL"), "gpt-4.1")
-    const readiness = cloudTextReadiness(catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot", catalog?.data.map((entry) => entry.id) ?? [], small.modelId, large.modelId)
-    return { accountId, credit: creditFromSnapshot(billing, try Clock.currentTimeMillis), readiness, small, large }
+function ensureService(runtime: IAgentRuntime): ElizaCloudService {
+  const existing = getElizaCloudService(runtime)
+  if (existing !== undefined) return existing
+  return new ElizaCloudService(runtime)
+}
+
+effect function buildAccountStatus(
+  accountId: string,
+  originId: string,
+  epoch: number,
+  billing: Parameters<typeof creditFromSnapshot>[0],
+  catalog: { readonly data: readonly { readonly id: string }[] } | undefined,
+  models: ReturnType<typeof resolveEffectiveCloudModels>,
+  view: CloudView,
+): CloudAccountStatus!never {
+  const readiness = evaluateCloudTextReadiness(
+    catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot",
+    catalog?.data.map((entry) => entry.id) ?? [],
+    models.small.modelId,
+    models.large.modelId,
+  )
+  return {
+    accountId,
+    originId,
+    epoch,
+    credit: creditFromSnapshot(billing, try Clock.currentTimeMillis),
+    readiness,
+    small: models.small,
+    large: models.large,
+    view,
   }
+}
+
+export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: CloudLinkService): CloudAccountStatus!CloudAccountUnavailable {
+  const svc = ensureService(runtime)
+  const link = explicitLink ?? svc.getBoundLink()
+  const baseUrl = resolveCloudBaseUrl(runtime)
+  const validated = validateCloudOrigin(baseUrl)
+  if (!validated.allowed) {
+    throw new CloudAccountUnavailable({ reason: "Configured Eliza Cloud origin is not allowed." })
+  }
+  const models = resolveEffectiveCloudModels(runtime)
+  if (link !== undefined) {
+    const profileRaw = try readViaLink(link, "/api/v1/user")
+    const account = Schema.decodeUnknownEffect(ProfileBody)(profileRaw) catch effect () => {
+      throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable account profile." })
+    }
+    const accountId = account.data.id
+    const attached = try tryPromise({
+      try: () => svc.attach(accountId, validated.origin),
+      catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
+    })
+    const epoch = attached.link.epoch
+    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+      throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
+    }
+    try tryPromise({
+      try: () => svc.observe(accountId, validated.origin, epoch, "ProfileSummary"),
+      catch: () => new CloudAccountUnavailable({ reason: "Stale Cloud profile reply ignored after reconnect." }),
+    })
+    const billingRaw = try readViaLink(link, "/api/v1/billing/limits")
+    const billing = snapshotFromResponse(billingRaw) catch effect () => {
+      throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable billing snapshot." })
+    }
+    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+      throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the funding request." })
+    }
+    const observed = try tryPromise({
+      try: () => svc.observe(accountId, validated.origin, epoch, "CreditSummary"),
+      catch: () => new CloudAccountUnavailable({ reason: "Stale Cloud funding reply ignored after reconnect." }),
+    })
+    const catalog = (effect {
+      const raw = try readViaLink(link, "/api/v1/models")
+      return try Schema.decodeUnknownEffect(ModelListBody)(raw)
+    }) catch () => undefined
+    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+      throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
+    }
+    return try buildAccountStatus(accountId, validated.origin, epoch, billing, catalog, models, observed)
+  }
+  const key = readCloudApiKey(runtime)
+  if (key === undefined) {
+    throw new CloudAccountUnavailable({ reason: "The agent has no authenticated Cloud connection." })
+  }
+  const fingerprint = elizaCloudKeyFingerprint(key)
+  const client = createElizaCloudClient(validated.origin, key, svc.getFetch())
+  const account = try tryPromise({
+    try: () => client.account(),
+    catch: () => new CloudAccountUnavailable({ reason: "Cloud account could not be read through the current connection." }),
+  })
+  const currentKeyAfterProfile = readCloudApiKey(runtime)
+  if (currentKeyAfterProfile === undefined || elizaCloudKeyFingerprint(currentKeyAfterProfile) !== fingerprint) {
+    throw new CloudAccountUnavailable({ reason: "The Cloud credential changed during the account request." })
+  }
+  const currentView = svc.currentView()
+  const needsAttach = currentView.link.accountId !== account.id
+    || currentView.link.originId !== validated.origin
+    || svc.currentFingerprint() !== fingerprint
+  const activeView = needsAttach
+    ? try tryPromise({
+        try: () => svc.attach(account.id, validated.origin),
+        catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
+      })
+    : currentView
+  svc.setKeyFingerprint(fingerprint)
+  const epoch = activeView.link.epoch
+  try tryPromise({
+    try: () => svc.observe(account.id, validated.origin, epoch, "ProfileSummary"),
+    catch: () => new CloudAccountUnavailable({ reason: "Stale Cloud profile reply ignored after reconnect." }),
+  })
+  const billing = try tryPromise({
+    try: () => client.snapshot(),
+    catch: () => new CloudAccountUnavailable({ reason: "Cloud billing limits could not be read." }),
+  })
+  const currentKeyAfterBilling = readCloudApiKey(runtime)
+  if (currentKeyAfterBilling === undefined || elizaCloudKeyFingerprint(currentKeyAfterBilling) !== fingerprint) {
+    throw new CloudAccountUnavailable({ reason: "The Cloud credential changed during the funding request." })
+  }
+  const observed = try tryPromise({
+    try: () => svc.observe(account.id, validated.origin, epoch, "CreditSummary"),
+    catch: () => new CloudAccountUnavailable({ reason: "Stale Cloud funding reply ignored after reconnect." }),
+  })
+  const catalog = (tryPromise({
+    try: () => client.models(),
+    catch: () => "unavailable",
+  })) catch () => undefined
+  return try buildAccountStatus(account.id, validated.origin, epoch, billing, catalog, models, observed)
+}
+
+export effect function detachCloudAccount(runtime: IAgentRuntime): CloudView!CloudAccountUnavailable {
+  const svc = serviceOf(runtime, elizaCloudServiceKey)
+  if (svc === null || svc.currentView().link.accountId === "") {
+    throw new CloudAccountUnavailable({ reason: "Cloud is already disconnected." })
+  }
+  return try tryPromise({
+    try: () => svc.detach(),
+    catch: () => new CloudAccountUnavailable({ reason: "Cloud session could not be detached." }),
+  })
 }
 
 function isAccountOwner(runtime: IAgentRuntime, message: Memory): boolean {
@@ -65,10 +234,17 @@ function isAccountOwner(runtime: IAgentRuntime, message: Memory): boolean {
   return owner !== null && owner === message.entityId
 }
 
+function hasCloudConnection(runtime: IAgentRuntime): boolean {
+  const svc = getElizaCloudService(runtime)
+  if (svc !== undefined && (svc.getBoundLink() !== undefined || svc.currentView().link.accountId !== "")) return true
+  if (serviceOf(runtime, elizaCloudServiceKey)?.currentView().link.accountId) return true
+  return readCloudApiKey(runtime) !== undefined
+}
+
 export const accountStatusAction = defineAction(cloudAccountStatus, {
   description: "Show the owner's current Eliza Cloud funding and configured model availability.",
   describe: {},
-  validate: (runtime, message) => Promise.resolve(isAccountOwner(runtime, message) && getLink(runtime) !== undefined),
+  validate: (runtime, message) => Promise.resolve(isAccountOwner(runtime, message) && hasCloudConnection(runtime)),
   handle: {
     ShowAccountStatus: (_, { runtime, message }) => runPromise(effect {
       if (!isAccountOwner(runtime, message)) throw new CloudAccountUnavailable({ reason: "Cloud account status is visible only to the configured owner." })
@@ -78,21 +254,76 @@ export const accountStatusAction = defineAction(cloudAccountStatus, {
         : status.readiness === "UnknownTextModels"
           ? "Cloud is connected. Model availability is temporarily unknown."
           : "Cloud is connected, but a configured text model is missing from its catalog."
-      return { text, data: status, filed: [] } as Handled<readonly []>
+      return { text, data: { ...status }, filed: [] } satisfies Handled<readonly []>
     }),
   },
 })
 
 export const connectionProvider = defineProvider(cloudStatusProvider, {
   description: "Whether the agent has an authenticated Cloud link.",
-  get: (runtime) => Promise.resolve({ text: getLink(runtime) === undefined ? "Cloud is disconnected." : "Cloud is connected." }),
+  get: (runtime) => Promise.resolve({ text: hasCloudConnection(runtime) ? "Cloud is connected." : "Cloud is disconnected." }),
 })
+
+const elizaCloudModelMetadata: NonNullable<Plugin["modelMetadata"]> = {
+  [ModelType.TEXT_SMALL]: {
+    streamable: true,
+    displayModelSettings: ["ELIZAOS_CLOUD_SMALL_MODEL", "SMALL_MODEL"],
+    displayModelDefault: DEFAULT_CLOUD_SMALL_MODEL,
+  },
+  [ModelType.TEXT_LARGE]: {
+    streamable: true,
+    displayModelSettings: ["ELIZAOS_CLOUD_LARGE_MODEL", "LARGE_MODEL"],
+    displayModelDefault: DEFAULT_CLOUD_LARGE_MODEL,
+  },
+  [ModelType.TEXT_EMBEDDING]: {
+    displayModelSetting: "ELIZAOS_CLOUD_EMBEDDING_MODEL",
+    displayModelDefault: DEFAULT_CLOUD_EMBEDDING_MODEL,
+  },
+}
 
 export const plugin: Plugin = {
   name: "@elizaos/plugin-elizacloud",
-  description: "Owner-scoped Cloud status, credit, and model catalog using the agent’s authenticated Cloud link.",
+  description: "Owner-scoped Cloud connection state, model handlers, credit status, and checkout verification.",
+  services: [ElizaCloudService],
   actions: [accountStatusAction],
   providers: [connectionProvider],
+  settings: elizaCloudInstances.Setting,
+  modelMetadata: elizaCloudModelMetadata,
+  models: {
+    [ModelType.TEXT_SMALL]: handleCloudTextSmall,
+    [ModelType.TEXT_LARGE]: handleCloudTextLarge,
+    [ModelType.TEXT_EMBEDDING]: handleCloudTextEmbedding,
+    [ModelType.IMAGE]: handleCloudImageGeneration,
+    [ModelType.TEXT_TO_SPEECH]: handleCloudTextToSpeech,
+    [ModelType.TRANSCRIPTION]: handleCloudTranscription,
+  },
 }
 
+export const elizaCloudPlugin: Plugin = plugin
 export default plugin
+
+export {
+  cloudConnectionMachine,
+  CloudConnectionRejected,
+  CloudFundingRefused,
+  CloudModelFailed,
+  ElizaCloudService,
+  elizaCloudServiceKey,
+  getElizaCloudService,
+  evaluateCloudTextReadiness,
+  expandCatalogAliases,
+  handleCloudImageGeneration,
+  handleCloudTextEmbedding,
+  handleCloudTextLarge,
+  handleCloudTextSmall,
+  handleCloudTextToSpeech,
+  handleCloudTranscription,
+  normalizeCloudModelIdentifier,
+  parseSecureCheckoutUrl,
+  resolveCloudFundingUrl,
+  resolveEffectiveCloudModels,
+  validateCloudOrigin,
+  type CloudConnectionMachine,
+  type FundingDestinationRequest,
+  type ValidatedCloudOrigin,
+}
