@@ -566,7 +566,11 @@ effect function stripe(call: { readonly method: "GET" | "POST"; readonly path: s
   }) catch (failure) => ({ kind: "unknown", cause: failure._tag })
 }
 
-const ProviderSubscription = Schema.Struct({ id: Schema.String, customer: Schema.String, cancel_at_period_end: Schema.Boolean })
+schema ProviderSubscription {
+  readonly id: string
+  readonly customer: string
+  readonly cancel_at_period_end: boolean
+}
 
 function cancellation(kind: "CancelCommand" | "UndoCommand"): CommandSpec {
   const target = kind === "CancelCommand"

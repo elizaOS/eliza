@@ -17,18 +17,30 @@ const BillingTargetSchema = Schema.Struct({
 })
 export type BillingTarget = typeof BillingTargetSchema.Type
 
-const LayeredTarget = Schema.Struct({ kind: Schema.Literal("google-layered"), key: ConnectionKey })
-const LegacyTarget = Schema.Struct({ kind: Schema.Literal("google-worker"), key: ConnectionKey })
+schema LayeredTarget {
+  readonly kind: "google-layered"
+  readonly key: ConnectionKey
+}
+schema LegacyTarget {
+  readonly kind: "google-worker"
+  readonly key: ConnectionKey
+}
 const GoogleTargetSchema = Schema.Union([LayeredTarget, LegacyTarget])
 export type GoogleTarget = typeof GoogleTargetSchema.Type
 
 export const ProviderTargetSchema = Schema.Union([BillingTargetSchema, GoogleTargetSchema])
 export type ProviderTarget = typeof ProviderTargetSchema.Type
 
-const LegacyCustody = Schema.Struct({
-  account_id: ConnectionKey, subject: ConnectionKey, refresh_cipher: ConnectionKey,
-  mail: Schema.Boolean, calendar: Schema.Boolean, send_mail: Schema.Boolean, trash_mail: Schema.Boolean, write_calendar: Schema.Boolean
-})
+schema LegacyCustody {
+  readonly account_id: ConnectionKey
+  readonly subject: ConnectionKey
+  readonly refresh_cipher: ConnectionKey
+  readonly mail: boolean
+  readonly calendar: boolean
+  readonly send_mail: boolean
+  readonly trash_mail: boolean
+  readonly write_calendar: boolean
+}
 
 export interface BillingSource {
   readonly customerId: string

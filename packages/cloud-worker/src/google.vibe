@@ -200,7 +200,9 @@ effect function unseal(key: Aead.Key, encoded: string, aad: Uint8Array) {
 
 export effect function openLegacyRefreshToken(origin: string, rawKey: string | undefined, connection: LegacyGoogleCustody) {
   const key = try tokenKey(rawKey)
-  return try Effect.provide(unseal(key, connection.refresh_cipher, credentialContext({ PUBLIC_API_ORIGIN: origin }, connection.account_id, connection.subject, connection)), providerLayer)
+  provide providerLayer {
+    return try unseal(key, connection.refresh_cipher, credentialContext({ PUBLIC_API_ORIGIN: origin }, connection.account_id, connection.subject, connection))
+  }
 }
 
 effect function status(db: Client, env: GoogleEnv, account: string) {
