@@ -104,6 +104,8 @@ effect function civilMidnight(instant: number, timeZone: string): number!GoogleC
   return Date.UTC(part("year"), part("month") - 1, part("day"))
 }
 
+const dateOnly = (value: string): number | undefined => /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : undefined
+
 export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calendar: GoogleCalendarSource): GoogleCalendarReadEvent!GoogleCalendarInvalidResponse {
   let begin = Date.parse(event.startAt)
   let end = Date.parse(event.endAt)
@@ -111,8 +113,8 @@ export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calen
   const timeZone = event.timezone ?? calendar.timeZone
   if (event.isAllDay) {
     if (timeZone === null) throw new GoogleCalendarInvalidResponse()
-    begin = try civilMidnight(begin, timeZone)
-    end = try civilMidnight(end, timeZone)
+    begin = dateOnly(event.startAt) ?? try civilMidnight(begin, timeZone)
+    end = dateOnly(event.endAt) ?? try civilMidnight(end, timeZone)
     if (!Number.isFinite(begin) || !Number.isFinite(end) || end <= begin) throw new GoogleCalendarInvalidResponse()
   } else if (timeZone !== null) {
     try Effect.try({ try: () => new Intl.DateTimeFormat("en-US", { timeZone }), catch: () => new GoogleCalendarInvalidResponse() })
