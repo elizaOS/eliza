@@ -18,7 +18,7 @@ lemma HoldSplitBounds(lane: cloud__shared__metering_FundingLane, quote: int, all
     && 0 <= sp.creditPart <= creditAvailable
 {
   ReservedCoversQuote(quote);
-  hide cloud__shared__metering_reservedFor, cloud__shared__metering_quotient_cloud__shared__metering, JSFloorDiv, MathAbs;
+  hide cloud__shared__metering_reservedFor, cloud__shared__metering_quotient_cloud__shared__metering;
 }
 
 lemma CreditChargeBounds(fa: int, fc: int, charged: int, limit: int)
@@ -33,7 +33,7 @@ lemma lawMeteredChargeFitsTheFunds_ensures(lane: cloud__shared__metering_Funding
 {
   if cloud__shared__metering_fundable(lane, quote, allowanceAvailable, creditAvailable) && actual >= 0 && creditFree >= 0 && !cloud__shared__metering_deploymentFunded(lane) {
     HoldSplitBounds(lane, quote, allowanceAvailable, creditAvailable);
-    hide cloud__shared__metering_reservedFor, cloud__shared__metering_quotient_cloud__shared__metering, JSFloorDiv, MathAbs;
+    hide cloud__shared__metering_reservedFor, cloud__shared__metering_quotient_cloud__shared__metering;
     var reserved := cloud__shared__metering_reserve(cloud__shared__metering_initial, cloud__shared__metering_holdKeyOf(cloud__shared__metering_initial), quote, lane, allowanceAvailable, creditAvailable, 0);
     var fa := reserved.fromAllowance;
     var fc := reserved.fromCredits;
