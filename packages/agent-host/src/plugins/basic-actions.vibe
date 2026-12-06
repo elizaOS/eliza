@@ -1,7 +1,6 @@
 // spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
-import { defineAction, type Handled, type Refused, type RoleGateRole } from "@elizaos/core"
+import { defineAction, type Handled, type Refused } from "@elizaos/core"
 import { calculateAction as calculateInstance } from "../../gen/agent__plugins__profile.effect.vibe"
-import type { Role } from "../../gen/core__roles.effect.vibe"
 import type { AgentModule, ModuleFactory } from "../host/module.vibe"
 
 export const basicActionsModuleName = "@elizaos/agent/basic-actions"
@@ -168,8 +167,6 @@ export effect function calculate(expression: string): Calculation!ExpressionRefu
   if (!Number.isFinite(result.value)) throw refused(cursor, { kind: "NotFinite" })
   return { expression, value: String(Number(result.value.toPrecision(15))), exact: false }
 }
-
-export const gateRoles: Partial<Record<Role, RoleGateRole>> = { Guest: "GUEST", User: "USER", Admin: "ADMIN", Owner: "OWNER" }
 
 const calculateName = calculateInstance.instance.name
 

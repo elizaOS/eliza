@@ -21,11 +21,15 @@ const seen = (methods: { email: boolean; sms: boolean; google: boolean }) => ({ 
 describe("Show only the methods the cloud is ready for", () => {
   it("answers as the generated spec does over every value the spec names", () => {
     const cases = javaLines("ai.eliza.plugins.signin.ReadinessLawCheck") as Case[];
-    const functions = spec as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const functions = new Map<string, unknown>(Object.entries(spec));
     const names = new Set(cases.map((c) => c.fn));
     expect(cases.length).toBeGreaterThan(1000);
-    expect([...names].filter((name) => typeof functions[name] !== "function")).toEqual([]);
-    expectCasesAgree(cases, (c) => functions[c.fn](...c.args));
+    expect([...names].filter((name) => typeof functions.get(name) !== "function")).toEqual([]);
+    expectCasesAgree(cases, (c) => {
+      const fn = functions.get(c.fn);
+      if (typeof fn !== "function") throw new Error(`missing function ${c.fn}`);
+      return (fn as (...args: readonly unknown[]) => unknown)(...c.args);
+    });
     const opened = (handlers: readonly string[]) => cases.filter((c) => c.fn === "browserToOpen" && JSON.stringify(c.args[0]) === JSON.stringify(handlers)).map((c) => c.result);
     expect(new Set(opened(["ai.example.phone", "org.chromium.webview_shell"]))).toEqual(new Set([""]));
     expect(new Set(opened(["org.chromium.webview_shell", "com.android.chrome"]))).toEqual(new Set(["com.android.chrome"]));

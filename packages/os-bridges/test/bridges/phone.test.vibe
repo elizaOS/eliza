@@ -1,4 +1,5 @@
 // spec/os/android/phone.md, "Story: Hand an approved number to my phone"; spec/os/android/phone.md, "Story: Read my recent calls"; spec/os/android/voicemail.md, "Story: See my voicemail only when my carrier offers it"; spec/os/android/voicemail.md, "Story: Hear a voicemail"; spec/os/android/voicemail.md, "Story: Change a voicemail only as the provider confirms it"; spec/os/android/deferredDeletion.md, "Story: Undo a deleted message, conversation, voicemail or contact"; spec/os/android/phone.md, "Story: See my SIM lines without guesses"
+import { androidJournal } from "../support/bridge-helpers.ts"
 import { assert, it } from "@effect/vitest"
 import { createDeferredDeletions } from "../../src/bridges/action-journal.vibe"
 import { MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
@@ -17,7 +18,6 @@ module android {
   import { Buffer } from "node:buffer"
   import { CapacitorException } from "@capacitor/core"
   import type { PhoneNativePlugin, TelephonyPermissionState } from "../../src/bridges/definitions/phone.ts"
-  import type { ActionJournalPlugin } from "../../src/bridges/definitions/action-journal.ts"
 
   interface Call { id: number; number: string; date: number; type: string }
   interface Voicemail { id: number; number: string; date: number; read: boolean; hasAudio: boolean; deleted: boolean; samples: number; source: boolean }
@@ -89,25 +89,6 @@ module android {
   /** @throws {never} */
   export function wav(samples: number): string {
     return Buffer.alloc(44 + samples * 2).toString("base64")
-  }
-
-  /** @throws {never} */
-  export function androidJournal(phone: Device): ActionJournalPlugin {
-    const unused = async (): Promise<never> => { throw new Error("Not a deletion call") }
-    return {
-      reserve: unused,
-      markApplying: unused,
-      finish: unused,
-      get: unused,
-      list: unused,
-      dismiss: unused,
-      pending: async () => ({ pending: phone.staged.map((row) => ({ ...row, window: "open" })) }),
-      undo: async ({ kind, id }) => {
-        const row = phone.staged.find((one) => one.kind === kind && one.id === id)
-        if (row !== undefined && row.phase === "queued") row.phase = "undone"
-        return { phase: row?.phase ?? "unknown" }
-      },
-    }
   }
 
   /** @throws {never} */
@@ -243,7 +224,7 @@ module android {
     }
   }
 }
-import { androidJournal, androidTelephony, device, wav } from android
+import { androidTelephony, device, wav } from android
 
 effect function refusal(call: () => Promise<unknown>) {
   const { cause } = try flip(tryPromise(() => call()))

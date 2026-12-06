@@ -3,7 +3,7 @@ import { retainedAdmitted, retainedLimit } from "../../gen/inbox__outgoing.effec
 import { utf8Length } from "./digest.vibe"
 
 const Recipients = Schema.Array(Schema.String)
-const RetainedAttachment = Schema.Struct({ name: Schema.String, mimeType: Schema.String, dataBase64: Schema.String })
+schema RetainedAttachment { readonly name: string; readonly mimeType: string; readonly dataBase64: string }
 const RetainedDraft = Schema.Struct({
   version: Schema.Literal(1),
   id: Schema.String.check(Schema.isMinLength(1)),

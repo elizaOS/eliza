@@ -293,16 +293,7 @@ function splitMarkdownText(text: string, limit: number): string[] {
   return chunks
 }
 
-const GraphemeSegmenter = (
-  Intl as unknown as {
-    Segmenter: new(
-      locale: string,
-      options: { granularity: "grapheme" },
-    ) => { segment(text: string): Iterable<{ segment: string }> }
-  }
-).Segmenter
-
-const graphemeSegmenter = new GraphemeSegmenter("en", {
+const graphemeSegmenter = new Intl.Segmenter("en", {
   granularity: "grapheme",
 })
 

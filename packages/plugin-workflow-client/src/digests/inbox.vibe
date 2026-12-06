@@ -5,7 +5,7 @@ import {
   type DigestIndex, type DigestPageRow, type DigestStatus, type SavedDigestRow,
 } from "../../gen/workflow__hostedDigest.effect.vibe"
 import {
-  DIGEST_PAGE_LIMIT, DIGEST_RENEWAL_WINDOW_MS, DIGEST_RETAINED_RESULTS, digestSourceState, isDigestNotRunStatus, missedRunNowMutationId,
+  DIGEST_PAGE_LIMIT, DIGEST_RENEWAL_WINDOW_MS, DIGEST_RETAINED_RESULTS, digestSourceState, isDigestNotRunStatus, missedRunNowMutationId, validateDigestSpec,
   type DigestNotRunStatus, type DigestSourceState, type DigestSpec, type DigestTemplate, type HostedLiveSelection, type HostedNativeSelection,
 } from "../contract/digest.vibe"
 import { workflowUuid, zoneOffsetMinutes } from "../contract/phone.vibe"
@@ -265,13 +265,13 @@ export function hostedDigestProtocol(request: WorkflowRequest) {
     const found: DigestLoop[] = []
     for (const raw of values) {
       const v = try object(raw)
-      const spec = try object(v.spec)
+      const spec = try mapError(validateDigestSpec(v.spec), () => new WorkflowResponseInvalid({ message: "Invalid loop" }))
       const state = v.sourceState
-      if (typeof v.name !== "string" || typeof v.active !== "boolean" || typeof v.removed !== "boolean" || (spec.template !== "morning" && spec.template !== "evening")) {
+      if (typeof v.name !== "string" || typeof v.active !== "boolean" || typeof v.removed !== "boolean") {
         return try invalid("Invalid loop")
       }
       found.push({
-        id: try id(v.id), versionId: try id(v.versionId), name: v.name, active: v.active, removed: v.removed, spec: spec as unknown as DigestSpec,
+        id: try id(v.id), versionId: try id(v.versionId), name: v.name, active: v.active, removed: v.removed, spec,
         ...(state === "current" || state === "expired" || state === "revoked" ? { sourceState: state } : {}),
       })
     }

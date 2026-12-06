@@ -110,10 +110,13 @@ pure def lawOverlappingScopeNeverReady(depsSatisfied: bool): bool =
   evaluateLaneReadiness(false, depsSatisfied, true) != LaneReady
 pure def sometimesParallelLanesRunning(w: WaveState): bool =
   w.activeLanes >= 2
+pure val eval_witness_sometimesParallelLanesRunning = (("launchLane", 1), ("launchLane", 1))
 pure def sometimesWaveCompleted(w: WaveState): bool =
   w.completedLanes == w.totalLanes
+pure val eval_witness_sometimesWaveCompleted = (("launchLane", 1), "completeLane", ("launchLane", 1), "completeLane", ("launchLane", 1), "completeLane", ("launchLane", 1), "completeLane")
 pure def sometimesFailedLaneReleasedItsSlot(w: WaveState): bool =
   w.failedLanes > 0 and w.activeLanes < w.maxParallel
+pure val eval_witness_sometimesFailedLaneReleasedItsSlot = (("launchLane", 1), "failLane")
 pure def stepFailedLaneNeverCompletes(before: WaveState, via: str, after: WaveState): bool =
   via == "failLane" implies (after.completedLanes == before.completedLanes and after.activeLanes == before.activeLanes - 1)
 pure val laneCostValues = Set(0, 1, 2, 3)

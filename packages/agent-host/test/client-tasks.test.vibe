@@ -9,7 +9,7 @@ module node {
   import { tasksModule, tasksModuleName, type TaskActuator, type TaskGoalAuthorizer } from "../src/tasks/module.vibe"
   import { createSurfaceClient, SurfaceTransport, TaskLifecycle, TaskView, type SurfaceRequest, type TaskLifecycleRequest, type TaskLifecycleState } from "@elizaos/agent"
   import type { SurfaceChannelService } from "../src/tasks/surface-channel.vibe"
-  import { Option, Schema } from "effect"
+  import { Effect, Option, Schema } from "effect"
 
   export const storageKey = randomBytes(32).toString("base64")
   const messages = { start: "Could not start", pause: "Could not pause", resume: "Could not resume", cancel: "Could not cancel" }
@@ -65,7 +65,7 @@ module node {
     const deadline = Date.now() + 10_000
     while (!check()) {
       if (Date.now() > deadline) throw new Error("The awaited client state never came")
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await Effect.runPromise(Effect.sleep("10 millis"))
     }
   }
 
@@ -270,11 +270,11 @@ it.effect('A reply with no task member or a malformed view is never read as no t
 
 it.live('The page runs delivered commands once, reports an uncertain effect, and reconnects at a higher epoch (spec/agent/surfaceChannel.md, "A connection opens only with an epoch higher than any seen before"; spec/agent/surfaceChannel.md, "A pull hands over only the oldest command not yet handed over, and only one pull waits at a time"; spec/agent/surfaceChannel.md, "A reply settles only a handed-over command of the same connection before its deadline"; spec/agent/surfaceChannel.md, "Opening, closing, lapsing or stopping retires every pending command with one settlement each")', effect () => {
   const agent = try startInProcess({ http: true, launch: { load: [surfaceModuleName] } })
-  const found = try host("surface service", () => agent.agent.runtime.getServiceLoadPromise(surfaceChannelServiceType))
-  const service = try Effect.try(() => {
-    assert.isDefined(found)
-    return found as unknown as SurfaceChannelService
-  })
+  const found: unknown = try host("surface service", () => agent.agent.runtime.getServiceLoadPromise(surfaceChannelServiceType))
+  const isSurfaceChannelService = (value: unknown): value is SurfaceChannelService =>
+    typeof value === "object" && value !== null && "currentConnection" in value && "send" in value && typeof value.currentConnection === "function" && typeof value.send === "function"
+  if (!isSurfaceChannelService(found)) return try Effect.die("Surface channel service was not registered")
+  const service = found
   const observed = try host("surface client over HTTP", () => surfaceConnections(wireOf(agent), service))
   try Effect.try(() => {
     assert.strictEqual(observed.current, observed.firstId)
