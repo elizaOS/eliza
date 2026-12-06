@@ -8,6 +8,8 @@ export schema OperationTerms {
   readonly recipient: string
   readonly maximumFee: string
   readonly reservedAt: number
+  readonly service?: string
+  readonly autonomous?: boolean
 }
 
 export schema OperationOutcome {

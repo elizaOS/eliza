@@ -1,4 +1,4 @@
-// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -100,6 +100,7 @@ export schema WalletAsk {
   readonly token?: string
   readonly recipient: string
   readonly amount: string
+  readonly service?: string
 }
 
 export schema WalletRequestRow {
@@ -177,10 +178,29 @@ export schema WalletOperation {
   readonly reservedAt: number
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
   readonly operationRef: string
+  readonly service?: string
 }
 
 export schema WalletActivity {
   readonly operations: readonly WalletOperation[]
+}
+
+export schema WalletSpendLimits {
+  readonly globalRequest: string
+  readonly serviceRequest: string
+  readonly globalDay: string
+  readonly serviceDay: string
+}
+
+export schema WalletSpendRoom {
+  readonly service: string
+  readonly family: WalletFamilyName
+  readonly chainId: string
+  readonly asset: string
+  readonly spentToday: string
+  readonly reservedToday: string
+  readonly remaining: WalletSpendLimits
+  readonly autonomousTradesToday: number
 }
 
 export schema WalletRefusal {
