@@ -1,0 +1,305 @@
+// spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"; spec/browser/websiteGoal.md, "The goal contract keeps the user's entire request and names each requested outcome"; spec/browser/websiteGoal.md, "A separate completion review cites exact quotes under every requirement ID"; spec/browser/websiteGoal.md, "The displayed answer binds to the current cleaned address and page body"; spec/browser/websiteGoal.md, "An active current task can save an answer and only an eligible answer can request completion"; spec/browser/websiteGoal.md, "Expiry deletes the answer for every owner and preserves only a matching completion marker"; spec/browser/websiteGoal.md, "A completed saved result loses its answer at expiry and keeps the task finished"
+import * as GoalSpec from "../gen/browser__websiteGoal.effect.vibe"
+import {
+  boardIncludesResult,
+  cleanHttpsAddress,
+  createObservedAnswer,
+  evaluateCompletionAdmission,
+  evaluateExpireDocument,
+  evaluateResultRoute,
+  evaluateSaveAnswer,
+  hostMayProduceResult,
+  isElapsedRetention,
+  parseCompletionReview,
+  parseGoalContract,
+  projectRetainedResult,
+  readObservedAnswer,
+  routeAfterGoalSave,
+  WEBSITE_EXPIRED_MESSAGE,
+  type BoardAnswerItem,
+  type CanonicalGoalContract,
+  type ObservedWebsiteAnswer,
+  type ParsedCompletionReview,
+  type ReviewSource,
+  type WebsiteHostResultFacts,
+  type WebsiteResultEvent,
+  type WebsiteResultProjection,
+  type WebsiteResultState,
+  type WebsiteResultTaskShape,
+  type WebsiteSavedAnswerShape,
+} from "@elizaos/plugin-browser-client"
+
+export interface RetainedAnswerRow {
+  readonly kind: "answer"
+  readonly ownerId: string
+  readonly taskId: string
+  readonly revision: number
+  readonly epoch: number
+  readonly observedAt: number
+  readonly answer: ObservedWebsiteAnswer
+  readonly hasConstraint: boolean
+  readonly insertedSeq: number
+}
+
+export interface RetainedMarkerRow {
+  readonly kind: "marker"
+  readonly version: 1
+  readonly expired: true
+  readonly ownerId: string
+  readonly taskId: string
+  readonly revision: number
+  readonly epoch: number
+  readonly eligible: boolean
+  readonly insertedSeq: number
+}
+
+export type StoredGoalRow = RetainedAnswerRow | RetainedMarkerRow
+
+export interface GoalSaveInput {
+  readonly ownerId: string
+  readonly taskId: string
+  readonly task: WebsiteResultTaskShape
+  readonly answer: ObservedWebsiteAnswer
+  readonly revision: number
+  readonly epoch: number
+  readonly observedAt: number
+  readonly clock: number
+}
+
+export interface GoalSaveOutcome {
+  readonly status: "write" | "keep-first" | "task-conflict" | "invalid-record" | "already-expired" | "review-conflict" | "key-conflict"
+  readonly row?: StoredGoalRow
+  readonly route: "guide-decision" | "finished" | "request-unfinished"
+}
+
+export interface GoalRouteResponse {
+  readonly branch: "TASK_CONFLICT" | "retained-finished" | "finished-without-answer" | "guide"
+  readonly projection: WebsiteResultProjection
+  readonly url: string | null
+  readonly observedAt: number | null
+  readonly saved: boolean
+  readonly message?: string
+}
+
+export interface WebsiteGoalCoordinator {
+  state(): WebsiteResultState!!
+  step(event: WebsiteResultEvent): (WebsiteResultState | undefined)!!
+  receive(input: unknown): (WebsiteResultState | undefined)!!
+  interpretGoal(originalRedactedRequest: string, rawModelOutput: unknown): CanonicalGoalContract | undefined
+  reviewCompletion(contract: CanonicalGoalContract, sources: readonly ReviewSource[], rawModelOutput: unknown, attempt: number): ParsedCompletionReview
+  buildObservedAnswer(contract: CanonicalGoalContract, review: ParsedCompletionReview, currentUrl: string, currentRedactedBody: string): ObservedWebsiteAnswer | undefined
+  produceHostResult(facts: WebsiteHostResultFacts, answer: ObservedWebsiteAnswer | undefined, revision: number, epoch: number, clock: number): { readonly answer: ObservedWebsiteAnswer; readonly revision: number; readonly epoch: number; readonly observedAt: number } | undefined
+  sweepExpired(clock: number): number!!
+  saveResult(input: GoalSaveInput): GoalSaveOutcome!!
+  completeTask(taskId: string, ownerId: string, task: WebsiteResultTaskShape, ownerCurrent: boolean, unresolved: boolean): { readonly admission: string; readonly nextTask?: WebsiteResultTaskShape }!!
+  projectRoute(ownerId: string, taskId: string, task: WebsiteResultTaskShape, method: "GET" | "POST" | "details", routeAction: string, clock: number): GoalRouteResponse!!
+  listBoard(ownerId: string, tasks: ReadonlyMap<string, WebsiteResultTaskShape>, hiddenTaskIds: ReadonlySet<string>, clock: number): readonly BoardAnswerItem[]!!
+}
+
+const BOARD_CANDIDATE_LIMIT = 24
+
+function storageKey(taskId: string, revision: number): string {
+  return `${taskId}::${revision}`
+}
+
+import { openScopedMachine } from "./_machine.vibe"
+
+export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = GoalSpec.initial): WebsiteGoalCoordinator!! {
+  const { machine, step, receive } = try openScopedMachine(GoalSpec.machine(start), GoalSpec.Machine)
+  const rows = new Map<string, StoredGoalRow>()
+  let insertSeq = 0
+
+  function latestRowFor(ownerId: string, taskId: string): StoredGoalRow | undefined {
+    let best: StoredGoalRow | undefined
+    for (const row of rows.values()) {
+      if (row.ownerId !== ownerId || row.taskId !== taskId) continue
+      if (best === undefined || row.revision > best.revision) best = row
+    }
+    return best
+  }
+
+  effect function sweepExpired(clock: number): number!! {
+    let swept = 0
+    for (const [key, row] of [...rows.entries()]) {
+      if (row.kind === "marker") continue
+      const selected = isElapsedRetention(row.observedAt, clock)
+      const action = evaluateExpireDocument({
+        marker: false,
+        selectedBySweep: selected,
+        fieldsReadable: true,
+        observedAt: row.observedAt,
+        revision: row.revision,
+        epoch: row.epoch,
+        constraintScanReadable: true,
+        hasConstraint: row.hasConstraint,
+      })
+      if (action === "marker") {
+        rows.set(key, {
+          kind: "marker",
+          version: 1,
+          expired: true,
+          ownerId: row.ownerId,
+          taskId: row.taskId,
+          revision: row.revision,
+          epoch: row.epoch,
+          eligible: !row.hasConstraint,
+          insertedSeq: row.insertedSeq,
+        })
+        swept += 1
+      } else if (action === "delete") {
+        rows.delete(key)
+        swept += 1
+      }
+    }
+    try step({ type: "sweepReading", clock })
+    return swept
+  }
+
+  effect function saveResult(input: GoalSaveInput): GoalSaveOutcome!! {
+    try sweepExpired(input.clock)
+    const key = storageKey(input.taskId, input.revision)
+    const existing = rows.get(key)
+    const cleanUrl = cleanHttpsAddress(input.answer.cleanUrl)
+    const retainedBody = input.answer.excerpts.join(" ")
+    const answerValid = cleanUrl !== undefined && readObservedAnswer(input.answer, input.answer.goal, cleanUrl, retainedBody) !== undefined
+    const previous = existing === undefined
+      ? "none"
+      : existing.ownerId !== input.ownerId
+        ? "foreign-key"
+        : existing.kind === "marker"
+          ? "own-marker"
+          : "own-answer"
+    const equalExceptTime = existing !== undefined && existing.kind === "answer" && existing.ownerId === input.ownerId
+      && existing.epoch === input.epoch
+      && JSON.stringify(existing.answer) === JSON.stringify(input.answer)
+    const record: WebsiteSavedAnswerShape = {
+      versionOne: input.answer.version === 1,
+      redactedGoal: input.answer.goal.goal.trim().length > 0,
+      cleanHttps: cleanUrl !== undefined,
+      answerValid,
+      observedAt: input.observedAt,
+      revision: input.revision,
+      epoch: input.epoch,
+      hasConstraint: input.answer.goal.hasConstraint,
+    }
+    const decision = evaluateSaveAnswer({ task: input.task, record, clock: input.clock, previous, equalExceptTime })
+    if (decision === "keep-first" && existing !== undefined) {
+      const route = routeAfterGoalSave(true, false) === "finished" ? "finished" : "request-unfinished"
+      return { status: "keep-first", row: existing, route }
+    }
+    if (decision !== "write") {
+      const status = decision === "task-conflict" || decision === "invalid-record" || decision === "already-expired" || decision === "review-conflict" || decision === "key-conflict"
+        ? decision
+        : "invalid-record"
+      return { status, route: "guide-decision" }
+    }
+    insertSeq += 1
+    const saved: RetainedAnswerRow = {
+      kind: "answer",
+      ownerId: input.ownerId,
+      taskId: input.taskId,
+      revision: input.revision,
+      epoch: input.epoch,
+      observedAt: input.observedAt,
+      answer: input.answer,
+      hasConstraint: input.answer.goal.hasConstraint,
+      insertedSeq: insertSeq,
+    }
+    rows.set(key, saved)
+    try step({ type: "saveReading", reading: record, clock: input.clock, ownerCurrent: true })
+    return { status: "write", row: saved, route: "request-unfinished" }
+  }
+
+  effect function completeTask(
+    taskId: string,
+    ownerId: string,
+    task: WebsiteResultTaskShape,
+    ownerCurrent: boolean,
+    unresolved: boolean,
+  ): { readonly admission: string; readonly nextTask?: WebsiteResultTaskShape }!! {
+    const latest = latestRowFor(ownerId, taskId)
+    if (latest === undefined || latest.kind !== "answer" || latest.hasConstraint) {
+      return { admission: "TASK_CONFLICT" }
+    }
+    const admission = evaluateCompletionAdmission(task, latest.revision, ownerCurrent, unresolved)
+    if (admission !== "complete" || task.taskEpoch !== latest.epoch) return { admission }
+    try step({ type: "completeReading", ownerCurrent, unresolved })
+    return {
+      admission: "complete",
+      nextTask: { taskStatus: "completed", taskRevision: latest.revision + 1, taskEpoch: latest.epoch + 1 },
+    }
+  }
+
+  effect function projectRoute(
+    ownerId: string,
+    taskId: string,
+    task: WebsiteResultTaskShape,
+    method: "GET" | "POST" | "details",
+    routeAction: string,
+    clock: number,
+  ): GoalRouteResponse!! {
+    try sweepExpired(clock)
+    const row = latestRowFor(ownerId, taskId)
+    const projection = row === undefined
+      ? projectRetainedResult(task, "absent", false, false, 0, 0)
+      : row.kind === "marker"
+        ? projectRetainedResult(task, "marker", false, row.eligible, row.revision, row.epoch)
+        : projectRetainedResult(task, "answer", true, !row.hasConstraint, row.revision, row.epoch)
+    const rawBranch = evaluateResultRoute(task, projection, method, routeAction)
+    const branch = rawBranch === "TASK_CONFLICT" || rawBranch === "retained-finished" || rawBranch === "finished-without-answer" ? rawBranch : "guide"
+    if (projection.expired) {
+      return { branch, projection, url: null, observedAt: null, saved: false, message: WEBSITE_EXPIRED_MESSAGE }
+    }
+    if (row !== undefined && row.kind === "answer" && projection.present) {
+      return { branch, projection, url: row.answer.cleanUrl, observedAt: row.observedAt, saved: true, message: row.answer.message }
+    }
+    return { branch, projection, url: null, observedAt: null, saved: false }
+  }
+
+  effect function listBoard(
+    ownerId: string,
+    tasks: ReadonlyMap<string, WebsiteResultTaskShape>,
+    hiddenTaskIds: ReadonlySet<string>,
+    clock: number,
+  ): readonly BoardAnswerItem[]!! {
+    try sweepExpired(clock)
+    const newestPerTask = new Map<string, number>()
+    for (const row of rows.values()) {
+      const prior = newestPerTask.get(row.taskId)
+      if (prior === undefined || row.insertedSeq > prior) newestPerTask.set(row.taskId, row.insertedSeq)
+    }
+    const candidates = [...newestPerTask.entries()]
+      .toSorted((a, b) => b[1] - a[1])
+      .slice(0, BOARD_CANDIDATE_LIMIT)
+      .map(([taskId]) => taskId)
+    const items: BoardAnswerItem[] = []
+    for (const taskId of candidates) {
+      const row = latestRowFor(ownerId, taskId)
+      const taskShape = tasks.get(taskId)
+      if (row === undefined || taskShape === undefined) continue
+      const projection = row.kind === "marker"
+        ? projectRetainedResult(taskShape, "marker", false, row.eligible, row.revision, row.epoch)
+        : projectRetainedResult(taskShape, "answer", true, !row.hasConstraint, row.revision, row.epoch)
+      if (row.kind === "answer" && boardIncludesResult(projection, row.ownerId === ownerId, hiddenTaskIds.has(taskId), true)) {
+        items.push({ taskId, cleanUrl: row.answer.cleanUrl, observedAt: row.observedAt, message: row.answer.message })
+      }
+    }
+    return items
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    interpretGoal: parseGoalContract,
+    reviewCompletion: parseCompletionReview,
+    buildObservedAnswer: createObservedAnswer,
+    produceHostResult: (facts, answer, revision, epoch, clock) =>
+      hostMayProduceResult(facts) && answer !== undefined ? { answer, revision, epoch, observedAt: clock } : undefined,
+    sweepExpired,
+    saveResult,
+    completeTask,
+    projectRoute,
+    listBoard,
+  }
+}

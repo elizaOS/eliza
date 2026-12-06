@@ -1,12 +1,12 @@
-// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
-import { AgentRuntime } from "@elizaos/core"
+import { AgentRuntime, ModelType } from "@elizaos/core"
 import { pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
   import { EventEmitter } from "node:events"
-  import { mkdtemp, rm, writeFile } from "node:fs/promises"
+  import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
   import { IncomingMessage } from "node:http"
   import https from "node:https"
   import { syncBuiltinESMExports } from "node:module"
@@ -54,8 +54,70 @@ module node {
       await rm(directory, { recursive: true, force: true })
     }
   }
+
+  export interface LocalToolEnv {
+    readonly dir: string
+    readonly cacheDir: string
+    readonly localClip: string
+    readonly ffmpegCalls: () => Promise<number>
+    readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
+    readonly listCacheEntries: () => Promise<readonly string[]>
+  }
+
+  export async function withFakeFfmpegAndLocalClip(run: (env: LocalToolEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-local-"))
+    const cacheDir = join(dir, "cache")
+    const localClip = join(dir, "sample.mp4")
+    const countFile = join(dir, "ffmpeg-count.txt")
+    const failFlag = join(dir, "ffmpeg-fail.txt")
+    const { PATH: previousPath } = process.env
+    const fakeFfmpeg = [
+      "#!/usr/bin/env node",
+      'const fs = require("node:fs");',
+      `const countPath = ${JSON.stringify(countFile)};`,
+      `const failPath = ${JSON.stringify(failFlag)};`,
+      'const current = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, "utf8")) : 0;',
+      'fs.writeFileSync(countPath, String(current + 1));',
+      'if (fs.existsSync(failPath) && fs.readFileSync(failPath, "utf8") === "1") process.exit(2);',
+      'const out = process.argv[process.argv.length - 1];',
+      'const inputIndex = process.argv.indexOf("-i");',
+      'const src = inputIndex >= 0 ? fs.readFileSync(process.argv[inputIndex + 1]) : Buffer.from("raw");',
+      'fs.writeFileSync(out, Buffer.concat([Buffer.from("RIFF"), src]));',
+    ].join("\n")
+    try {
+      await writeFile(localClip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(join(dir, "ffmpeg"), fakeFfmpeg, { mode: 0o700 })
+      process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
+      await run({
+        dir,
+        cacheDir,
+        localClip,
+        ffmpegCalls: async () => {
+          try {
+            return Number((await readFile(countFile, "utf8")).trim())
+          } catch {
+            return 0
+          }
+        },
+        setFfmpegFail: async (shouldFail) => {
+          await writeFile(failFlag, shouldFail ? "1" : "0")
+        },
+        listCacheEntries: async () => {
+          try {
+            return await readdir(cacheDir)
+          } catch {
+            return []
+          }
+        },
+      })
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
 }
-import { usingOversizedAudio } from node
+import { usingOversizedAudio, withFakeFfmpegAndLocalClip } from node
 
 const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
 const asrUrl = "https://www.youtube.com/api/timedtext?kind=asr&lang=en&fmt=json3"
@@ -82,14 +144,92 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     ])
   })
 
-  it('Read captionless audio through the bounded media guard (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio")', async () => {
+  it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
     await usingOversizedAudio(async (requests) => {
-      const runtime = new AgentRuntime({ enableAutonomy: false })
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
       const service = await VideoService.start(runtime)
       try {
-        const result = await service.transcribe("https://www.youtube.com/watch?v=fixture").catch((failure: unknown) => failure)
+        const url = "https://www.youtube.com/watch?v=fixture"
+        const result = await service.transcribe(url).catch((failure: unknown) => failure)
         assert.deepStrictEqual([requests, result instanceof VideoFailure && result.reason], [["/clip"], "Video media could not be downloaded."])
-      } finally { await runtime.stop() }
+        const runState = await service.getRunState(url, "BuildTranscript", "text")
+        assert.strictEqual(runState?.phase, "VideoJobFailed")
+        assert.strictEqual(runState?.artifactRef, "")
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+})
+
+describe('Transcribe a video and reuse only completed work (spec/video/index.md, "Story: Transcribe a video and reuse only completed work")', () => {
+  it('supports LocalVideo download, ConvertMedia, single-flight deduplication, content-addressed cache hits, and failure cleanup (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
+    await withFakeFfmpegAndLocalClip(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+      let modelCalls = 0
+      runtime.registerModel(
+        ModelType.TRANSCRIPTION,
+        async () => {
+          modelCalls += 1
+          return "Local clip spoken transcript"
+        },
+        "video-local-test",
+      )
+      const service = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+      try {
+        await env.setFfmpegFail(true)
+        const failedConversion = await service.convertMedia(env.localClip, "wav").catch((err: unknown) => err)
+        assert.ok(failedConversion instanceof VideoFailure)
+        assert.deepStrictEqual(await env.listCacheEntries(), [])
+        const failedState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
+        assert.strictEqual(failedState?.phase, "VideoJobFailed")
+        assert.strictEqual(failedState?.artifactRef, "")
+
+        await env.setFfmpegFail(false)
+        const downloaded = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(downloaded), "fake-mp4-payload-bytes")
+
+        const [convertedA, convertedB] = await Promise.all([
+          service.convertMedia(env.localClip, "wav"),
+          service.convertMedia(env.localClip, "wav"),
+        ])
+        assert.deepStrictEqual(convertedA, convertedB)
+        assert.strictEqual(new TextDecoder().decode(convertedA), "RIFFfake-mp4-payload-bytes")
+        const callsAfterSingleFlight = await env.ffmpegCalls()
+        assert.strictEqual(callsAfterSingleFlight, 2)
+
+        const cachedConvert = await service.convertMedia(env.localClip, "wav")
+        assert.deepStrictEqual(cachedConvert, convertedA)
+        assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
+        const convertState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
+        assert.strictEqual(convertState?.phase, "VideoArtifactReady")
+        assert.ok((convertState?.artifactRef ?? "") !== "")
+
+        const [transcriptA, transcriptB] = await Promise.all([
+          service.transcribe(env.localClip),
+          service.transcribe(env.localClip),
+        ])
+        assert.strictEqual(transcriptA, "Local clip spoken transcript")
+        assert.strictEqual(transcriptB, "Local clip spoken transcript")
+        assert.strictEqual(modelCalls, 1)
+
+        const secondService = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+        try {
+          const fromDiskCache = await secondService.transcribe(env.localClip)
+          assert.strictEqual(fromDiskCache, "Local clip spoken transcript")
+          assert.strictEqual(modelCalls, 1)
+        } finally {
+          await secondService.stop()
+        }
+
+        const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
+        assert.ok(outsideRefused instanceof VideoFailure)
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
     })
   })
 })

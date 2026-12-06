@@ -27,6 +27,8 @@ function clientOf(baseUrl: string, credential: () => string): CloudClient {
 }
 const unknownKey = `eliza_mobile_${"0".repeat(64)}`
 
+error MissingInferenceProfile
+
 describe("Cloud device client", () => {
   it.live('A signed device reads through its current credential (spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service")', () => scoped(effect {
     const cloud = try testCloud()
@@ -38,7 +40,7 @@ describe("Cloud device client", () => {
     try cloud.store.transaction((tx) => revokeAll(tx, ended.userId, now))
     try cloud.inside(effect {
       const profile = (try Deployment).settings.inference
-      if (profile === undefined) return try fail(new Error("missing test inference profile"))
+      if (profile === undefined) throw new MissingInferenceProfile()
       try cloud.store.transaction((tx) => setModelPrice(tx, profile, { modelId: "test-chat", inputPer1K: 1_000, outputPer1K: 2_000 }))
     })
     let held = unknownKey

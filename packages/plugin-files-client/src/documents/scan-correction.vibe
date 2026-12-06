@@ -126,8 +126,12 @@ function quadrilateral(points: readonly Point[], w: number, h: number): ScanCorn
   if (outline.length !== 4 || polygonArea(outline) / full < 0.9) return undefined
   let first = 0
   for (let i = 1; i < 4; i++) if (outline[i].x + outline[i].y < outline[first].x + outline[first].y) first = i
-  const corners = [...outline.slice(first), ...outline.slice(0, first)].map((p) => ({ x: p.x / (w - 1), y: p.y / (h - 1) }))
-  return scanCornersAdmitted(corners) ? corners as unknown as ScanCorners : undefined
+  const point = (index: number): ScanCorner => {
+    const p = outline[(first + index) % 4]
+    return { x: p.x / (w - 1), y: p.y / (h - 1) }
+  }
+  const corners: ScanCorners = [point(0), point(1), point(2), point(3)]
+  return scanCornersAdmitted(corners) ? corners : undefined
 }
 
 export effect function detectScanEdges(image: Blob): (ScanCorners | undefined)!ImageRefused {
@@ -184,13 +188,12 @@ export interface CorrectionParent {
   readonly documentBytesWith: (page: Blob) => number
 }
 
-export effect function correctionReview(page: Blob, hasText: boolean, parent: CorrectionParent) {
+export effect function correctionSession(parent: CorrectionParent) {
   const state = try Ref.make<Correction>(initial)
+  const page = try Ref.make<Blob | undefined>(undefined)
   const corners = try Ref.make<ScanCorners>(fullPageCorners())
   const preview = try Ref.make<Blob | undefined>(undefined)
   const review = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
-  try orDie(review.send({ type: "loadPage", hasText }))
-  try orDie(review.send({ type: "openCorrection" }))
 
   effect function owner(): number!! {
     return (try review.get()).generation
@@ -198,6 +201,19 @@ export effect function correctionReview(page: Blob, hasText: boolean, parent: Co
 
   effect function settle(next: Correction): Correction!! {
     if (!next.previewUrl) try Ref.set(preview, undefined)
+    return next
+  }
+
+  effect function load(nextPage: Blob, hasText: boolean) {
+    const next = try review.send({ type: "loadPage", hasText })
+    try Ref.set(page, nextPage)
+    return next
+  }
+
+  effect function open() {
+    const next = try review.send({ type: "openCorrection" })
+    try Ref.set(corners, fullPageCorners())
+    try Ref.set(preview, undefined)
     return next
   }
 
@@ -210,8 +226,10 @@ export effect function correctionReview(page: Blob, hasText: boolean, parent: Co
   effect function detect() {
     try review.send({ type: "detectCorners" })
     const ownerId = try owner()
-    const found = detectScanEdges(page) catch () => undefined
-    const next = try orDie(review.send({ type: "settleDetection", ownerId, found: found !== undefined }))
+    const current = try Ref.get(page)
+    const found = current === undefined ? undefined : (detectScanEdges(current) catch () => undefined)
+    const next = review.send({ type: "settleDetection", ownerId, found: found !== undefined }) catch () => undefined
+    if (next === undefined) return try review.get()
     if (found !== undefined) try Ref.set(corners, found)
     return try settle(next)
   }
@@ -221,10 +239,11 @@ export effect function correctionReview(page: Blob, hasText: boolean, parent: Co
     try Ref.set(preview, undefined)
     const ownerId = try owner()
     const chosen = try Ref.get(corners)
-    const produced = correctScanPage(page, chosen) catch () => undefined
-    try orDie(review.send({ type: "settlePreview", ownerId, produced: produced !== undefined }))
-    try Ref.set(preview, produced)
-    return produced
+    const current = try Ref.get(page)
+    const produced = current === undefined ? undefined : (correctScanPage(current, chosen) catch () => undefined)
+    const next = review.send({ type: "settlePreview", ownerId, produced: produced !== undefined }) catch () => undefined
+    if (next !== undefined) try Ref.set(preview, produced)
+    return next !== undefined ? produced : undefined
   }
 
   effect function adopt() {
@@ -249,6 +268,23 @@ export effect function correctionReview(page: Blob, hasText: boolean, parent: Co
     corners: () => Ref.get(corners),
     preview: () => Ref.get(preview),
     reset: () => move(fullPageCorners()),
-    move, detect, generate, adopt, cancel,
+    load, open, move, detect, generate, adopt, cancel,
+  }
+}
+
+export effect function correctionReview(page: Blob, hasText: boolean, parent: CorrectionParent) {
+  const session = try correctionSession(parent)
+  try orDie(session.load(page, hasText))
+  try orDie(session.open())
+  return {
+    state: session.state,
+    corners: session.corners,
+    preview: session.preview,
+    reset: session.reset,
+    move: session.move,
+    detect: session.detect,
+    generate: session.generate,
+    adopt: session.adopt,
+    cancel: session.cancel,
   }
 }

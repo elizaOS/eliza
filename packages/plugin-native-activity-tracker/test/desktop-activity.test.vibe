@@ -1,20 +1,92 @@
-// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"; spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"; spec/nativeActivityTracker/index.md, "Only the current process can close the collector"; spec/nativeActivityTracker/index.md, "Collector generation is non-negative and positive while running"
 import { assert, makeMethods } from "@effect/vitest"
 import { test } from "vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { isSupportedPlatform, observeActivity } from "../src/index.vibe"
+import {
+  CollectorExited,
+  CollectorRefused,
+  CollectorUnavailable,
+  activityCollectorMachine,
+  currentCollectorState,
+  observeActivity,
+  observeActivityCollectorExit,
+  parseCollectorLine,
+  startActivityCollector,
+  stopActivityCollector,
+} from "../src/index.vibe"
 
 const it = makeMethods(test)
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-it.effect.skipIf(!isSupportedPlatform())('Observe valid desktop focus and idle events through the running collector (spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running")', effect () => {
+it.effect('Observe valid desktop focus and idle events through the running collector (spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running")', effect () => {
   provide NodeServices.layer {
     const path = try Path.Path
     const fixture = path.join(import.meta.dirname, "fixtures", "desktop-activity.ndjson")
-    const activity = try Stream.runCollect(observeActivity("/bin/cat", [fixture]))
-    try Effect.try(() => assert.deepStrictEqual(activity, [
+    const activity = try Stream.runCollect(observeActivity("/bin/cat", [fixture], "MacCollector"))
+    try equal(activity, [
       { ts: 1714000000000, event: "activate", bundleId: "com.apple.TextEdit", appName: "TextEdit", windowTitle: "Untitled" },
       { ts: 1714000020000, event: "hid_idle", idleSeconds: 1.25 },
       { ts: 1714000030000, event: "deactivate", bundleId: "", appName: "" },
-    ]))
+    ])
+  }
+})
+
+it.effect('Collector machine enforces macOS/binary preconditions, ignores malformed or stale lines, and rejects stale exit callbacks (spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"; spec/nativeActivityTracker/index.md, "Only the current process can close the collector"; spec/nativeActivityTracker/index.md, "Collector generation is non-negative and positive while running")', effect () => {
+  provide activityCollectorMachine() {
+    const nonMacRefused = startActivityCollector("OtherCollector", true) catch (error) => error instanceof CollectorRefused ? "non-mac" : "other"
+    const missingBinRefused = startActivityCollector("MacCollector", false) catch (error) => error instanceof CollectorRefused ? "no-bin" : "other"
+    const stopIdle = stopActivityCollector() catch (error) => error instanceof CollectorRefused ? "not-running" : "other"
+
+    const gen1 = try startActivityCollector("MacCollector", true)
+    const validLine = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', gen1.generation)
+    const malformedLine = try parseCollectorLine("not-json-at-all", gen1.generation)
+    const staleGenLine = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":2}', gen1.generation + 1)
+    const stopped1 = try stopActivityCollector()
+    const afterStopLine = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"a","appName":"A"}', gen1.generation)
+
+    const gen2 = try startActivityCollector("MacCollector", true)
+    const staleExit = observeActivityCollectorExit(gen1.generation) catch (error) => error instanceof CollectorRefused ? "stale-exit" : "other"
+    const cleanExit = try observeActivityCollectorExit(gen2.generation)
+    const finalState = try currentCollectorState()
+
+    try equal({
+      nonMacRefused,
+      missingBinRefused,
+      stopIdle,
+      gen1,
+      validParsed: Option.isSome(validLine),
+      malformedIgnored: Option.isNone(malformedLine),
+      staleGenIgnored: Option.isNone(staleGenLine),
+      stopped1,
+      afterStopIgnored: Option.isNone(afterStopLine),
+      gen2,
+      staleExit,
+      cleanExit,
+      finalState,
+    }, {
+      nonMacRefused: "non-mac",
+      missingBinRefused: "no-bin",
+      stopIdle: "not-running",
+      gen1: { generation: 1, running: true },
+      validParsed: true,
+      malformedIgnored: true,
+      staleGenIgnored: true,
+      stopped1: { generation: 1, running: false },
+      afterStopIgnored: true,
+      gen2: { generation: 2, running: true },
+      staleExit: "stale-exit",
+      cleanExit: { generation: 2, running: false },
+      finalState: { generation: 2, running: false },
+    })
+  }
+})
+
+it.effect('observeActivity rejects unsupported platform or empty binary and surfaces non-zero exit codes (spec/nativeActivityTracker/index.md, "Only the current process can close the collector")', effect () => {
+  provide NodeServices.layer {
+    const unsupported = Stream.runCollect(observeActivity("/bin/cat", [], "OtherCollector")) catch (error) => error instanceof CollectorUnavailable ? "unavailable" : "other"
+    const emptyPath = Stream.runCollect(observeActivity("", [], "MacCollector")) catch (error) => error instanceof CollectorUnavailable ? "empty" : "other"
+    const failedExit = Stream.runCollect(observeActivity("/bin/sh", ["-c", "exit 7"], "MacCollector")) catch (error) => error instanceof CollectorExited ? error.exitCode : -1
+
+    try equal({ unsupported, emptyPath, failedExit }, { unsupported: "unavailable", emptyPath: "empty", failedExit: 7 })
   }
 })

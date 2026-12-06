@@ -222,8 +222,13 @@ pure val fair_pageRead = "weak"
 pure val fair_changeAnswered = "weak"
 
 pure def sometimesMarkedReadVisibly(c: Conversation): bool = c.front and c.newestLoaded and c.unread == 0 and c.pages >= 1
+pure val eval_witness_sometimesMarkedReadVisibly = (("sessionChanged", true), ("openChat", "user:1", DirectMessage, true, true), ("pageRead", 1, true, "", 2, 2))
 pure def sometimesOlderPageLoaded(c: Conversation): bool = c.pages >= 2
+pure val eval_witness_sometimesOlderPageLoaded = (("sessionChanged", true), ("openChat", "user:1", DirectMessage, true, true), ("pageRead", 1, true, "p1", 0, 2), "loadOlder", ("pageRead", 2, true, "", 0, 2))
 pure def sometimesSent(c: Conversation): bool = c.opKind == SendMsg and c.op.outcome == O::Confirmed
+pure val eval_witness_sometimesSent = (("sessionChanged", true), ("openChat", "user:1", DirectMessage, true, true), ("send", "hello"), ("changeAnswered", 1, true, true))
 pure def sometimesDeleteConfirmed(c: Conversation): bool = c.opKind == DeleteMsg and c.op.outcome == O::Confirmed
+pure val eval_witness_sometimesDeleteConfirmed = (("sessionChanged", true), ("openChat", "user:1", DirectMessage, true, true), ("askDelete", 1), "confirmDelete", ("changeAnswered", 1, true, true))
 pure def sometimesReadOnlyChannel(c: Conversation): bool = c.chat != "" and c.kind == BroadcastChannel and not(c.canPost)
+pure val eval_witness_sometimesReadOnlyChannel = (("sessionChanged", true), ("openChat", "channel:2", BroadcastChannel, false, true))
 ```

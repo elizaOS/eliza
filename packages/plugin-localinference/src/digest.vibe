@@ -1,0 +1,21 @@
+// spec/localInference/models.md, "A download is installed only when every file matches its published digest"
+export interface RunningDigest {
+  update(bytes: Uint8Array): void
+  hex(): string
+}
+
+module node {
+  import { createHash } from "node:crypto"
+  import type { RunningDigest } from "./digest.vibe"
+
+  /** @throws {never} */
+  export function sha256(): RunningDigest {
+    const hash = createHash("sha256")
+    return {
+      update: (bytes) => { hash.update(bytes) },
+      hex: () => hash.digest("hex"),
+    }
+  }
+}
+import { sha256 } from node
+export { sha256 }

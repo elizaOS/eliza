@@ -1,6 +1,7 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { Foreign, foreign, promised, runDetached } from "../edge.vibe"
 import { ElizaError, elizaErrorOrForeign } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import type { PiiScrubRequestPayload } from "../types/events.vibe"
 import type { Memory } from "../types/memory.vibe"
 import { ModelType, type PiiPseudonymAssignment, type TextEmbeddingParams } from "../types/model.vibe"
@@ -514,6 +515,12 @@ effect function searchMessageFragments(runtime: IAgentRuntime, roomIds: readonly
     }))
 }
 
+const documentSearchServiceKey = serviceContractKey(
+  "documents",
+  (found): found is Service & DocumentSearchService =>
+    typeof found === "object" && found !== null && "searchDocuments" in found && typeof found.searchDocuments === "function",
+)
+
 export function sourcesFromRuntime(
   runtime: IAgentRuntime,
   options: RuntimeContextSourceOptions = {},
@@ -526,13 +533,10 @@ export function sourcesFromRuntime(
     sources.resolveEntity = options.resolveEntity
   }
 
-  const documents = runtime.getService("documents") as
-    | (Service & Partial<DocumentSearchService>)
-    | null
-  const searchDocumentsFn = documents?.searchDocuments
-  if (documents && typeof searchDocumentsFn === "function") {
+  const documents = serviceOf(runtime, documentSearchServiceKey)
+  if (documents) {
     sources.searchDocuments = (query) =>
-      runDetached(searchDocumentFragments(runtime, documents, searchDocumentsFn, options.roomIds, query))
+      runDetached(searchDocumentFragments(runtime, documents, documents.searchDocuments, options.roomIds, query))
   }
 
   if (runtime.getModel(ModelType.TEXT_EMBEDDING)) {

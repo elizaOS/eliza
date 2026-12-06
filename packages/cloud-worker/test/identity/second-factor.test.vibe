@@ -7,7 +7,7 @@ import { issueSession } from "../../src/identity/sessions.vibe"
 import { s256, secretText } from "../../src/shared/credential-crypto.vibe"
 import { cloudWorker, type CloudBindings } from "../../src/worker.vibe"
 import { authenticatorCode } from "../support/authenticator.ts"
-import { check, testCloud, type Answer, type TestCloud } from "../support/cloud.vibe"
+import { callAsOwner as asOwner, check, formatRefusal as refusal, testCloud, type TestCloud } from "../support/cloud.vibe"
 import { signedIn } from "../support/identity-fixture.ts"
 import { latestCode } from "../support/inbox.ts"
 import { openBackupDatabase, webRequest } from "../support/password-backup.ts"
@@ -24,15 +24,6 @@ interface Challenge {
   readonly challengeId: string
   readonly methods: ReadonlyArray<string>
   readonly expiresAt: number
-}
-
-function refusal(answer: Answer): string {
-  const body = answer.body as { readonly error?: string; readonly reason?: string }
-  return `${answer.status} ${body.error}${body.reason === undefined ? "" : ` ${body.reason}`}`
-}
-
-effect function asOwner(cloud: TestCloud, token: string, path: string, json?: unknown, method?: string) {
-  return try cloud.call(path, { method, headers: { authorization: `Bearer ${token}` }, json })
 }
 
 effect function signInAgain(cloud: TestCloud, email: string) {

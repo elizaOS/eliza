@@ -264,10 +264,14 @@ pure val fair_conflicted = "weak"
 
 ```quint
 pure def sometimesSaved(e: Editor): bool = e.savedCount > 0 and not(e.open)
+pure val eval_witness_sometimesSaved = (("openNew", 1), ("editTitle", true), "save", "landed")
 
 pure def sometimesConflicted(e: Editor): bool = e.open and e.draft.sync == D::Conflicted
+pure val eval_witness_sometimesConflicted = (("openExisting", 1, 1, 1, false, 0, false, 0, false, 0), "editDetails", "save", ("conflicted", 2))
 
 pure def sometimesSubtasksAdded(e: Editor): bool = e.open and e.subtaskCount >= 2
+pure val eval_witness_sometimesSubtasksAdded = (("openNew", 1), "addSubtask", "addSubtask")
 
 pure def sometimesDraftRecoveredAfterRestart(e: Editor): bool = e.open and e.draft.sync == D::Edited and e.draft.carried > 0
+pure val eval_witness_sometimesDraftRecoveredAfterRestart = (("openNew", 1), ("editTitle", true), "save", "reopen")
 ```

@@ -31,16 +31,7 @@ import type { StagingMode } from "../../gen/os__image__apk.effect.vibe"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { parseXmlTree, type ManifestNode } from "./apk.vibe"
-
-module node {
-  import { createHash } from "node:crypto"
-
-  /** @throws {never} */
-  export function sha256Of(bytes: Uint8Array): string {
-    return createHash("sha256").update(bytes).digest("hex")
-  }
-}
-import { sha256Of } from node
+import { sha256Of } from "./holdings.vibe"
 
 export type ProvisioningAdmitted = Extract<ProvisioningDefaults, { tag: "ProvisioningAdmitted" }>
 

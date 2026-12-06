@@ -566,12 +566,16 @@ it.live('Plans an immediate phone fix exactly once in the agent-selected mode (s
     try until((state) => !state.trip.away && state.link.provider !== 0 && state.link.location.grant === "Granted")
     const screen = try MapsScreen.Machine
     const routes = "/api/v1/maps/routes"
-    const relay = try Effect.provideService(mapsScreenRelay(), MapsScreen.Machine, {
-      ...screen,
-      send: (event, current) => Effect.tap(screen.send(event, current), () => event.type === "proposeRoute"
-        ? Effect.andThen(fixAt(phone, start), eventually(() => asks(phone, routes) > 0))
-        : Effect.void),
-    })
+    const relay = try effect {
+      provide MapsScreen.Machine = {
+        ...screen,
+        send: (event, current) => Effect.tap(screen.send(event, current), () => event.type === "proposeRoute"
+          ? Effect.andThen(fixAt(phone, start), eventually(() => asks(phone, routes) > 0))
+          : Effect.void),
+      } {
+        return try mapsScreenRelay()
+      }
+    }
     const owner = relay.current()
     if (owner === undefined) return try Effect.die("Maps has no active account")
     const receipt = try Effect.exit(relay.execute(owner, { kind: "start", request: { destination: ferryRef, travelMode: "walk" } }))
@@ -661,5 +665,86 @@ it.live(`Skips or retires a Calendar lookup and leaves coordinate cards usable w
     const spot = (try Atlas).spot(place)
     try checked([refused, before.place, coordinatesOpened, spot?.name, spot?.providerId, offline.asked.map((call) => call.path)],
       [false, 0, true, "Ferry Building", "coordinates", [user]])
+  }
+})
+
+it.live(`See the map, show the right copyright for the view, keep only saved place identity, plan a route and keep it on failure, reroute while guiding, hear spoken instructions, use location settings when denied, and keep connection and trip rules across account changes (spec/maps/screen/connection.md, "Story: See the map"; spec/maps/screen/credits.md, "Story: Show the right copyright for the map I am looking at"; spec/maps/screen/index.md, "Story: Use my location"; spec/maps/screen/index.md, "Story: Keep the trip's and the connection's rules"; spec/maps/screen/navigation.md, "Story: Plan a route"; spec/maps/screen/navigation.md, "Story: Reroute"; spec/maps/screen/navigation.md, "Story: Hear the next instruction"; spec/maps/screen/places.md, "Story: Keep only what identifies a saved place")`, effect () => {
+  let failRoutes = false
+  const phone = try phoneOf()
+  const tiles: Replies = (path) =>
+    path === "/api/v1/maps/capabilities" ? ok(tiled)
+      : path === "/api/v1/maps/tiles/viewport" ? ok({ providerId: provider, copyright: "Map data OpenStreetMap contributors" })
+      : path.startsWith("/api/v1/maps/tiles/") ? ok({ tile: path })
+      : path === "/api/v1/maps/routes" && failRoutes ? { status: 503, body: { error: "unavailable" } }
+      : undefined
+  provide running(phone, tiles) {
+    try SubscriptionRef.set(phone.shown, true)
+    const cloudMap = try until((s) => s.link.provider !== 0 && s.link.basemap === "Cloud")
+    const brokenPlane = cloudMap.link.plane
+    try sent({ type: "reportMap", plane: brokenPlane, ok: false })
+    const broken = try until((s) => s.link.surface === "Broken")
+    try sent({ type: "retryMap" })
+    const retrying = try until((s) => s.link.plane === brokenPlane + 1 && s.link.surface === "Drawing")
+    const staleRejected = (try MapsScreen.Machine).send({ type: "reportMap", plane: brokenPlane, ok: true }) |> Effect.as(%, false) |> Effect.orElseSucceed(%, () => true)
+    const staleWasRejected = try staleRejected
+    try sent({ type: "reportMap", plane: retrying.link.plane, ok: true })
+    const credits = try MapsCredits.Machine
+    try (Stream.runHead(Stream.filter(credits.changes, (c) => c.drawn && c.plane === retrying.link.plane)) |> Effect.timeout(%, "3 seconds") |> Effect.orDie(%))
+    try cameraSettled({ zoom: 12, north: 37.8, south: 37.7, east: -122.3, west: -122.5 })
+    try (Stream.runHead(Stream.filter(credits.changes, (c) => c.copyrightShown)) |> Effect.timeout(%, "3 seconds") |> Effect.orDie(%))
+    const viewportAsksBefore = asks(phone, "/api/v1/maps/tiles/viewport")
+    try cameraSettled({ zoom: 12, north: 37.8, south: 37.7, east: -122.3, west: -122.5 })
+    const viewportAsksInside = asks(phone, "/api/v1/maps/tiles/viewport")
+    try Effect.orDie(credits.send({ type: "openInfo" }))
+    const infoOpened = (try credits.get()).infoOpen
+    try Effect.orDie(credits.send({ type: "closeInfo" }))
+    const infoClosed = (try credits.get()).infoOpen
+
+    try sent({ type: "openSearch" })
+    try sent({ type: "search", query: "ferry", chars: 5 })
+    try until((s) => s.search.status === "Loaded" && s.results === 1)
+    const [ferryPlace] = (try Atlas).snapshot().results
+    try sent({ type: "pickResult", place: ferryPlace ?? 0 })
+    try until((s) => s.details.status === "Loaded")
+    try sent({ type: "namePlace", name: "Ferry" })
+    try until((s) => s.saved.length === 1 && s.notice === "PlaceSaved")
+    const savedRaw = try Effect.orDie((try KeyValueStore.KeyValueStore).get("maps/saved"))
+    const identityOnly = savedRaw !== undefined && savedRaw.includes("Ferry") && savedRaw.includes("node/1") && !savedRaw.includes("415") && !savedRaw.includes("ferrybuilding")
+
+    try sent({ type: "openDirections" })
+    try fixAt(phone, start)
+    const firstRoute = try until((s) => s.trip.route !== 0 && s.trip.plan.status === "Loaded")
+    failRoutes = true
+    try sent({ type: "chooseTravel", travel: "Walk" })
+    const failedWalk = try until((s) => s.trip.plan.status === "Failed")
+    const keptRouteOnFailure = failedWalk.trip.route === firstRoute.trip.route
+    failRoutes = false
+
+    try sent({ type: "startGuidance" })
+    const speaking = try until((s) => s.trip.guidance === "Going" && s.trip.speaking === 0)
+    try eventually(() => phone.guided.some((entry) => entry.startsWith("say ")))
+    try Queue.offer(phone.fixes, { kind: "started" })
+    try Queue.offer(phone.fixes, { kind: "fix", lat: 37_790_000, lng: -122_450_000, accuracy: 8, precise: true, taken: try Clock.currentTimeMillis })
+    const afterReroute = try until((s) => s.trip.route !== firstRoute.trip.route && s.trip.plan.status === "Loaded")
+    try SubscriptionRef.set(phone.shown, false)
+    try until((s) => s.trip.away && s.trip.speaking === -1)
+    try SubscriptionRef.set(phone.shown, true)
+    const spokeAgain = try until((s) => !s.trip.away && s.trip.speaking === 0)
+
+    try sent({ type: "changeAccount", account: 2 })
+    const switched = try until((s) => s.link.account === 2 && s.trip.guidance === "Stopped" && s.recent.length === 0)
+    try checked({
+      surface: [broken.link.surface, retrying.link.plane === brokenPlane + 1, staleWasRejected],
+      copyright: [viewportAsksBefore, viewportAsksInside, infoOpened, infoClosed],
+      savedIdentity: identityOnly,
+      routeAndGuidance: [keptRouteOnFailure, speaking.trip.speaking, afterReroute.trip.route !== firstRoute.trip.route, spokeAgain.trip.speaking],
+      accountReset: [switched.trip.guidance, switched.trip.route, switched.recent.length],
+    }, {
+      surface: ["Broken", true, true],
+      copyright: [1, 1, true, false],
+      savedIdentity: true,
+      routeAndGuidance: [true, 0, true, 0],
+      accountReset: ["Stopped", 0, 0],
+    })
   }
 })
