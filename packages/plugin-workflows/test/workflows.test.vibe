@@ -708,6 +708,15 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
   try check(() => assert.deepStrictEqual(
     [(mispaired.data as { readonly code?: string } | undefined)?.code, renamed.success, first.name, second.name, second.removed],
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
+  const yesRemove = try said("Yes, remove the Evening digest workflow.", { action: "remove", workflowName: "Evening digest" })
+  const noRemove = try said("No, don't remove the Talk and Learn: Q4 workflow.", { action: "remove", workflowName: "Talk and Learn: Q4" })
+  const yesRename = try said("Yes, rename the Talk and Learn: Q4 workflow to Lunch and Learn.", { action: "rename", workflowName: "Talk and Learn: Q4", name: "Lunch and Learn" })
+  const yesPronounModify = try said("Yes, move it to 11pm", { action: "modify", workflowName: "Lunch and Learn", instruction: "Move it to 11pm" })
+  const yesNamedModify = try said("Yes, move Lunch and Learn to 11pm", { action: "modify", workflowName: "Lunch and Learn", instruction: "Move it to 11pm" })
+  const [afterYesRemove, afterNoRemove, afterYesRename] = [try rig.client.detail(other), try rig.client.detail(named), try rig.client.detail(named)]
+  try check(() => assert.deepStrictEqual(
+    [yesRemove.success, afterYesRemove.removed, (noRemove.data as { readonly code?: string } | undefined)?.code, afterNoRemove.removed, yesRename.success, afterYesRename.name, (yesPronounModify.data as { readonly code?: string } | undefined)?.code, (yesNamedModify.data as { readonly code?: string } | undefined)?.code],
+    [true, true, "WORKFLOW_CONFIRM_TARGET", false, true, "Lunch and Learn", "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_EDIT_IN_VIEW"]))
 })
 
 it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "The day summary uses the full set of matching schedules and names unread sources"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")`, effect () => {
@@ -1039,6 +1048,15 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
   try check(() => assert.deepStrictEqual([directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
     [true, "communications-recap-v1", requestingConversation]))
+  const yesMove = try act({ action: "modify", workflowName: "Daily summary", cron: "0 23 * * *" }, requestingRoom.id, "Yes, move my daily summary to 11pm")
+  const movedPrompt = prompts.find(({ displayName }) => displayName === "Daily summary")
+  const yesOff = try act({ action: "deactivate", workflowName: "Daily summary" }, requestingRoom.id, "Yes, turn off the daily summary")
+  const offPrompt = prompts.find(({ displayName }) => displayName === "Daily summary")
+  const yesPronounMove = try act({ action: "modify", workflowName: "Daily summary", cron: "0 22 * * *" }, requestingRoom.id, "Yes, move it to 11pm")
+  const timingAfterPronoun = prompts.find(({ displayName }) => displayName === "Daily summary")?.timing
+  try check(() => assert.deepStrictEqual(
+    [yesMove.success, movedPrompt?.timing, yesOff.success, offPrompt?.enabled, code(yesPronounMove), timingAfterPronoun],
+    [true, { kind: "cron", expression: "0 23 * * *" }, true, false, "WORKFLOW_CONFIRM_TARGET", { kind: "cron", expression: "0 23 * * *" }]))
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
