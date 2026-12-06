@@ -81,17 +81,20 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
     cleanup = null;
   });
 
-  it("clears confirmed submits from the active controller when reinstalled while sendMessage is in flight", async () => {
+  function startInFlightSubmit() {
     const pendingSend = Promise.withResolvers<unknown>();
     const harness = setupPageHarness(() => pendingSend.promise);
     cleanup = harness.cleanup;
-
     const expiresAt = Date.now() + 60_000;
     installManualActivity("rev-1", expiresAt);
     harness.triggerTrustedSubmit();
-
     const duringFlight = installManualActivity("rev-2", expiresAt);
     expect(duringFlight.unconfirmed).toHaveLength(1);
+    return { pendingSend, expiresAt, duringFlight };
+  }
+
+  it("clears confirmed submits from the active controller when reinstalled while sendMessage is in flight", async () => {
+    const { pendingSend, expiresAt, duringFlight } = startInFlightSubmit();
     expect(duringFlight.refused).toEqual([]);
     expect(duringFlight.captureGap).toBe(false);
 
@@ -105,16 +108,7 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
   });
 
   it("records refused submits on the active controller when reinstalled while sendMessage is in flight", async () => {
-    const pendingSend = Promise.withResolvers<unknown>();
-    const harness = setupPageHarness(() => pendingSend.promise);
-    cleanup = harness.cleanup;
-
-    const expiresAt = Date.now() + 60_000;
-    installManualActivity("rev-1", expiresAt);
-    harness.triggerTrustedSubmit();
-
-    const duringFlight = installManualActivity("rev-2", expiresAt);
-    expect(duringFlight.unconfirmed).toHaveLength(1);
+    const { pendingSend, expiresAt, duringFlight } = startInFlightSubmit();
     const [eventId] = duringFlight.unconfirmed;
 
     pendingSend.resolve({ recorded: false });

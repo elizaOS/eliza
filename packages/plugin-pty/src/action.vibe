@@ -1,9 +1,9 @@
 // spec/pty/policy.md, "PTY_SESSION drives store sessions from chat for the owner alone"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"
-import { defineAction, type IAgentRuntime, type Refused } from "@elizaos/core"
+import { defineAction, serviceOf as lookupService, type IAgentRuntime, type Refused } from "@elizaos/core"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { clampOutputChars, ptySession, validTerminalGeometry } from "../gen/pty__policy.effect.vibe"
 import { chatOwner } from "./senders.auth.vibe"
-import type { PtyService } from "./service.vibe"
+import { ptyServiceKey, type PtyService } from "./service.vibe"
 
 function given(value: MaybeInt): number | undefined {
   return value.tag === "SomeInt" ? value.given : undefined
@@ -22,8 +22,7 @@ function failed(err: unknown): Refused {
 }
 
 function serviceOf(runtime: IAgentRuntime): PtyService | undefined {
-  const service = runtime.getService("PTY_SERVICE") as PtyService | null | undefined
-  return service ?? undefined
+  return lookupService(runtime, ptyServiceKey) ?? undefined
 }
 
 const unavailable: Refused = { refused: "PTY_SERVICE is not available." }

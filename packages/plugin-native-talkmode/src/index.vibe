@@ -1,7 +1,26 @@
 // spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
-import type { TalkModePlugin } from "./native-contract.vibe"
+import {
+  browserRecognitionConstructor,
+  changedSpeechResults,
+  type EventCallback,
+  type ListenerEntry,
+  type SpeechRecognitionCtor,
+  type SpeechRecognitionResultEvent,
+  type SpeechRecognitionWindow,
+} from "@elizaos/native-plugin-shared-types"
+import { mayPublishTalkEvent, type TalkEvent, type TalkSession } from "../gen/nativeTalkmode.effect.vibe"
+import type {
+  AudioFrameOptions,
+  SpeakOptions,
+  TalkModeAudioFrameEvent,
+  TalkModeConfig,
+  TalkModePlaybackFrameEvent,
+  TalkModePlugin,
+  TalkModeTranscriptEvent,
+} from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export { mayPublishTalkEvent, type TalkEvent, type TalkSession } from "../gen/nativeTalkmode.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,35 +32,218 @@ import { native } from capacitor
 
 export const TalkMode = native
 
-import { mayPublishTalkEvent, type TalkEvent, type TalkSession } from "../gen/nativeTalkmode.effect.vibe"
+schema AudioFrame {
+  readonly pcm16: string
+  readonly sampleRate: Schema.Int
+  readonly channels: 1
+  readonly samples: Schema.Int
+  readonly rms: number
+  readonly timestamp: number
+  readonly frameIndex: Schema.Int
+}
 
-export function currentTalkListener<T>(session: () => TalkSession, conversationId: string, eventKind: TalkEvent, forward: (value: T) => void): (value: T) => void {
+schema PlaybackFrame {
+  readonly provider: "elevenlabs" | "local-inference" | "system"
+  readonly pcm16: string
+  readonly sampleRate: Schema.Int
+  readonly channels: Schema.Int
+  readonly samples: Schema.Int
+  readonly timestamp: number
+  readonly frameIndex: Schema.Int
+}
+
+schema TalkTranscriptPayload {
+  readonly transcript: string
+  readonly isFinal: boolean
+  readonly mode?: "compose" | "push-to-talk" | "hands-free" | "passive"
+  readonly source?: string
+  readonly confidence?: number
+}
+
+schema TalkStartReply {
+  readonly started: boolean
+  readonly error?: string
+}
+
+schema SpeakReply {
+  readonly completed: boolean
+  readonly interrupted: boolean
+  readonly interruptedAt?: number
+  readonly usedSystemTts: boolean
+  readonly error?: string
+}
+
+schema AudioFrameReply {
+  readonly started: boolean
+  readonly sampleRate?: Schema.Int
+  readonly frameSamples?: Schema.Int
+  readonly suspendedStt?: boolean
+  readonly error?: string
+}
+
+schema CapturingReply {
+  readonly capturing: boolean
+}
+
+export error TalkSessionRefused { conversationId: string; eventKind: TalkEvent }
+export error TalkBridgeError { method: string; cause: unknown }
+
+effect function callTalkMode<A>(method: string, shape: Schema.ConstraintDecoder<A>, invoke: () => Promise<unknown>) {
+  const raw = try tryPromise({
+    try: () => invoke(),
+    catch: (cause) => new TalkBridgeError({ method, cause }),
+  })
+  return try mapError(Schema.decodeUnknownEffect(shape)(raw), (cause) => new TalkBridgeError({ method, cause }))
+}
+
+export function currentTalkListener<T>(session: () => TalkSession, conversationId: string, eventKind: TalkEvent, forward: EventCallback<T>): EventCallback<T> {
   return (value) => {
     if (mayPublishTalkEvent(session(), conversationId, eventKind)) forward(value)
   }
 }
 
-import type { TalkModeAudioFrameEvent } from "./native-contract.vibe"
+export function talkListenerEntry<Name extends "transcript" | "audioFrame" | "playbackFrame", Payload>(
+  eventName: Name,
+  session: () => TalkSession,
+  conversationId: string,
+  eventKind: TalkEvent,
+  forward: EventCallback<Payload>,
+): ListenerEntry<Name, Payload> {
+  return {
+    eventName,
+    callback: currentTalkListener(session, conversationId, eventKind, forward),
+  }
+}
 
-const AudioFrame = Schema.Struct({
-  pcm16: Schema.String, sampleRate: Schema.Int, channels: Schema.Literal(1),
-  samples: Schema.Int, rms: Schema.Number, timestamp: Schema.Number, frameIndex: Schema.Int,
-})
+export function resolveTalkRecognizer(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
+  return browserRecognitionConstructor(browser)
+}
 
-export effect function observeTalkAudio(session: () => TalkSession, forward: (value: TalkModeAudioFrameEvent) => void, port: TalkModePlugin = TalkMode) {
+export function forwardBrowserTalkSpeech(
+  session: () => TalkSession,
+  conversationId: string,
+  event: SpeechRecognitionResultEvent,
+  forward: EventCallback<TalkModeTranscriptEvent>,
+): number {
+  const segments = changedSpeechResults(event)
+  let delivered = 0
+  for (const segment of segments) {
+    if (!mayPublishTalkEvent(session(), conversationId, "TalkTranscript")) continue
+    forward({
+      transcript: segment.transcript,
+      isFinal: segment.stability === "FinalSpeech",
+      confidence: segment.confidenceMillionths / 1000000,
+    })
+    delivered += 1
+  }
+  return delivered
+}
+
+export effect function startTalkMode(session: TalkSession, options?: { config?: TalkModeConfig }, port: TalkModePlugin = TalkMode) {
+  if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
+  }
+  return try callTalkMode("start", TalkStartReply, () => port.start(options))
+}
+
+export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin = TalkMode): TalkSession!TalkBridgeError {
+  try tryPromise({
+    try: () => port.stop(),
+    catch: (cause) => new TalkBridgeError({ method: "stop", cause }),
+  })
+  return { ...session, active: false, captureLease: false, outputFocus: false }
+}
+
+export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
+  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
+  }
+  return try callTalkMode("speak", SpeakReply, () => port.speak(options))
+}
+
+export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {
+  if (!mayPublishTalkEvent(session, session.conversationId, "TalkAudioFrame")) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
+  }
+  if (options?.sampleRate !== undefined && (!Number.isSafeInteger(options.sampleRate) || options.sampleRate < 8000 || options.sampleRate > 48000)) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
+  }
+  if (options?.frameMs !== undefined && (!Number.isSafeInteger(options.frameMs) || options.frameMs < 10 || options.frameMs > 200)) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
+  }
+  return try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))
+}
+
+export effect function stopTalkAudioFrames(port: TalkModePlugin = TalkMode) {
+  try tryPromise({
+    try: () => port.stopAudioFrames(),
+    catch: (cause) => new TalkBridgeError({ method: "stopAudioFrames", cause }),
+  })
+}
+
+export effect function isCapturingTalkAudioFrames(port: TalkModePlugin = TalkMode) {
+  return try callTalkMode("isCapturingAudioFrames", CapturingReply, () => port.isCapturingAudioFrames())
+}
+
+export effect function observeTalkTranscript(session: () => TalkSession, forward: EventCallback<TalkModeTranscriptEvent>, port: TalkModePlugin = TalkMode) {
+  const id = session().conversationId
+  if (!mayPublishTalkEvent(session(), id, "TalkTranscript")) {
+    throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkTranscript" })
+  }
+  let retired = false
+  uninterruptible {
+    return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
+      if (retired || !mayPublishTalkEvent(session(), id, "TalkTranscript")) return
+      const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(raw)
+      if (Option.isNone(parsed)) return
+      const report = parsed.value
+      if (report.transcript.trim() === "") return
+      forward({ ...report })
+    })), (listener) => effect {
+      retired = true
+      tryPromise(() => listener.remove()) catch () => undefined
+    })
+  }
+}
+
+export effect function observeTalkAudio(session: () => TalkSession, forward: EventCallback<TalkModeAudioFrameEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
   let retired = false
-  try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
-    if (retired || !mayPublishTalkEvent(session(), id, "TalkAudioFrame")) return
-    const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
-    if (Option.isNone(parsed)) return
-    const frame = parsed.value
-    if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
-        frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
-        !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
-    forward(frame)
-  })), (listener) => effect {
-    retired = true
-    tryPromise(() => listener.remove()) catch () => undefined
-  })
+  uninterruptible {
+    return try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
+      if (retired || !mayPublishTalkEvent(session(), id, "TalkAudioFrame")) return
+      const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
+      if (Option.isNone(parsed)) return
+      const frame = parsed.value
+      if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+          frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
+          !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
+      forward(frame)
+    })), (listener) => effect {
+      retired = true
+      tryPromise(() => listener.remove()) catch () => undefined
+    })
+  }
+}
+
+export effect function observeTalkPlaybackFrames(session: () => TalkSession, forward: EventCallback<TalkModePlaybackFrameEvent>, port: TalkModePlugin = TalkMode) {
+  const id = session().conversationId
+  if (!mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) {
+    throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkPlaybackFrame" })
+  }
+  let retired = false
+  uninterruptible {
+    return try acquireRelease(tryPromise(() => port.addListener("playbackFrame", (raw) => {
+      if (retired || !mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) return
+      const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
+      if (Option.isNone(parsed)) return
+      const frame = parsed.value
+      if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+          frame.channels <= 0 || frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0) return
+      forward(frame)
+    })), (listener) => effect {
+      retired = true
+      tryPromise(() => listener.remove()) catch () => undefined
+    })
+  }
 }

@@ -1,0 +1,402 @@
+// spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts"
+import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import {
+  connectionAccount,
+  googleClientSecret,
+  googleWorkspaceSealKey,
+  googleWorkspaceService,
+  initial,
+  machineOver,
+  Schemas,
+  workspaceAllowed,
+  type Event,
+  type GoogleScope,
+  type Machine,
+  type SecretGoogleClientSecret,
+  type SecretGoogleToken,
+  type WorkspaceAccount,
+  type WorkspaceConnection,
+} from "../gen/googleWorkspace.effect.vibe"
+import {
+  generateOAuthStateToken,
+  googleOAuthExchangeRequest,
+  googleOAuthRefreshRequest,
+  googleOAuthRevokeRequest,
+  sealGoogleSecret,
+  unsealGoogleSecret,
+  type SealedEnvelope,
+} from "./credentials.egress.vibe"
+
+export error WorkspaceOAuthFailed { stage: string; detail: string }
+export error WorkspaceConnectionRejected { reason: string }
+
+export interface GoogleApiEndpoints {
+  readonly oauthAuthorizeUrl: string
+  readonly oauthTokenUrl: string
+  readonly oauthRevokeUrl: string
+  readonly gmailBaseUrl: string
+  readonly calendarBaseUrl: string
+  readonly driveBaseUrl: string
+  readonly driveUploadBaseUrl: string
+  readonly meetBaseUrl: string
+  readonly peopleBaseUrl: string
+}
+
+export const DEFAULT_GOOGLE_API_ENDPOINTS: GoogleApiEndpoints = {
+  oauthAuthorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+  oauthTokenUrl: "https://oauth2.googleapis.com/token",
+  oauthRevokeUrl: "https://oauth2.googleapis.com/revoke",
+  gmailBaseUrl: "https://gmail.googleapis.com",
+  calendarBaseUrl: "https://www.googleapis.com",
+  driveBaseUrl: "https://www.googleapis.com",
+  driveUploadBaseUrl: "https://www.googleapis.com",
+  meetBaseUrl: "https://meet.googleapis.com",
+  peopleBaseUrl: "https://people.googleapis.com",
+}
+
+const SCOPE_TO_URI: Readonly<Record<GoogleScope, string>> = {
+  GmailRead: "https://www.googleapis.com/auth/gmail.readonly",
+  GmailWrite: "https://www.googleapis.com/auth/gmail.modify",
+  CalendarRead: "https://www.googleapis.com/auth/calendar.readonly",
+  CalendarWrite: "https://www.googleapis.com/auth/calendar.events",
+  DriveRead: "https://www.googleapis.com/auth/drive.readonly",
+  DriveWrite: "https://www.googleapis.com/auth/drive.file",
+  MeetRead: "https://www.googleapis.com/auth/meetings.space.readonly",
+  ContactsRead: "https://www.googleapis.com/auth/contacts.readonly",
+}
+
+const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
+  "https://www.googleapis.com/auth/gmail.readonly": ["GmailRead"],
+  "https://www.googleapis.com/auth/gmail.send": ["GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.compose": ["GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailWrite"],
+  "https://mail.google.com/": ["GmailRead", "GmailWrite"],
+  "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
+  "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
+  "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
+  "https://www.googleapis.com/auth/drive.readonly": ["DriveRead"],
+  "https://www.googleapis.com/auth/drive.file": ["DriveRead", "DriveWrite"],
+  "https://www.googleapis.com/auth/drive": ["DriveRead", "DriveWrite"],
+  "https://www.googleapis.com/auth/meetings.space.readonly": ["MeetRead"],
+  "https://www.googleapis.com/auth/contacts.readonly": ["ContactsRead"],
+  "https://www.googleapis.com/auth/contacts": ["ContactsRead"],
+}
+
+export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
+  return [...new Set(scopes.map((scope) => SCOPE_TO_URI[scope]))].join(" ")
+}
+
+export function parseGoogleScopes(scopeText: string): GoogleScope[] {
+  const result = new Set<GoogleScope>()
+  for (const part of scopeText.split(/\s+/u)) {
+    const trimmed = part.trim()
+    if (trimmed === "") continue
+    const mapped = URI_TO_SCOPES[trimmed]
+    if (mapped !== undefined) {
+      for (const scope of mapped) result.add(scope)
+    }
+  }
+  return [...result]
+}
+
+const TokenExchangeResponse = Schema.Struct({
+  access_token: Schemas.SecretGoogleToken,
+  refresh_token: Schema.optionalKey(Schemas.SecretGoogleToken),
+  expires_in: Schema.Number,
+  scope: Schema.optionalKey(Schema.String),
+  token_type: Schema.optionalKey(Schema.String),
+})
+
+export interface WorkspaceConnectionModel {
+  readonly state: () => WorkspaceConnection!!
+  readonly step: (event: Event) => (WorkspaceConnection | undefined)!!
+  readonly receive: (input: unknown) => (WorkspaceConnection | undefined)!!
+}
+
+export effect function workspaceConnectionModel(start: WorkspaceConnection = initial): WorkspaceConnectionModel!! {
+  const ref = try Ref.make(start)
+  const m: Machine.Shape = try machineOver(() => Ref.get(ref), (value) => Ref.set(ref, value))
+  const runOpt = <A>(work: A!unknown) => Effect.map(Effect.option(work), Option.getOrUndefined)
+  return {
+    state: () => m.get(),
+    step: (event) => runOpt(m.send(event)),
+    receive: (input) => runOpt(m.receive(input)),
+  }
+}
+
+interface StoredAccountEntry {
+  connection: WorkspaceConnection
+  sealedAccess: SealedEnvelope | undefined
+  sealedRefresh: SealedEnvelope | undefined
+}
+
+export interface BeginOAuthResult {
+  readonly authorizeUrl: string
+  readonly state: string
+  readonly connection: WorkspaceConnection
+}
+
+function accountKey(ownerId: string, accountId: string): string {
+  return `${ownerId.length}:${ownerId}:${accountId}`
+}
+
+function parseToken(raw: string): SecretGoogleToken | undefined {
+  const exit = Schema.decodeUnknownExit(Schemas.SecretGoogleToken)(raw)
+  return Exit.isSuccess(exit) ? exit.value : undefined
+}
+
+function makeFallbackSealKey(): Redacted.Redacted<SecretGoogleToken> {
+  const parsed = parseToken(generateOAuthStateToken())
+  return Redacted.make(parsed!)
+}
+
+const activeWorkspaceServices = new WeakMap<IAgentRuntime, GoogleWorkspaceService>()
+
+export function getGoogleWorkspaceService(runtime: IAgentRuntime): GoogleWorkspaceService | undefined {
+  return activeWorkspaceServices.get(runtime)
+}
+
+export class GoogleWorkspaceService extends Service {
+  static override serviceType = googleWorkspaceService.instance.key
+  static override allowsMultiple = false as const
+
+  override capabilityDescription = "Google Workspace OAuth2 lifecycle, sealed credentials, and API endpoints."
+
+  private readonly entries = new Map<string, StoredAccountEntry>()
+  private endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS
+  private readonly fallbackSealKey: Redacted.Redacted<SecretGoogleToken> = makeFallbackSealKey()
+
+  static override start(runtime: IAgentRuntime): Promise<Service> {
+    const svc = new GoogleWorkspaceService(runtime)
+    activeWorkspaceServices.set(runtime, svc)
+    return Promise.resolve(svc)
+  }
+
+  getEndpoints(): GoogleApiEndpoints {
+    return this.endpoints
+  }
+
+  setEndpoints(overrides: Partial<GoogleApiEndpoints>): void {
+    this.endpoints = { ...this.endpoints, ...overrides }
+  }
+
+  private sealKey(): Redacted.Redacted<SecretGoogleToken> {
+    return this.runtime.getSecret(googleWorkspaceSealKey.instance, Schemas.SecretGoogleToken) ?? this.fallbackSealKey
+  }
+
+  private clientId(): string {
+    const raw = this.runtime.getSetting("GOOGLE_CLIENT_ID")
+    return typeof raw === "string" ? raw.trim() : ""
+  }
+
+  private clientSecret(): Redacted.Redacted<SecretGoogleClientSecret> | undefined {
+    return this.runtime.getSecret(googleClientSecret.instance, Schemas.SecretGoogleClientSecret)
+  }
+
+  private entryFor(ownerId: string, accountId: string): StoredAccountEntry {
+    const key = accountKey(ownerId, accountId)
+    const found = this.entries.get(key)
+    if (found !== undefined) return found
+    const created: StoredAccountEntry = { connection: initial, sealedAccess: undefined, sealedRefresh: undefined }
+    this.entries.set(key, created)
+    return created
+  }
+
+  private stepEntry(entry: StoredAccountEntry, event: Event): Promise<WorkspaceConnection> {
+    return runPromise(effect {
+      const machine = try machineOver(
+        () => succeed(entry.connection),
+        (next) => sync(() => { entry.connection = next }),
+      )
+      return machine.send(event) catch effect () => {
+        throw new WorkspaceConnectionRejected({ reason: `Google Workspace transition ${event.type} was refused.` })
+      }
+    })
+  }
+
+  currentConnection(ownerId: string, accountId: string): WorkspaceConnection {
+    return this.entries.get(accountKey(ownerId, accountId))?.connection ?? initial
+  }
+
+  currentAccount(ownerId: string, accountId: string): WorkspaceAccount | undefined {
+    const entry = this.entries.get(accountKey(ownerId, accountId))
+    if (entry === undefined || entry.connection.accountOwner === "") return undefined
+    return connectionAccount(entry.connection)
+  }
+
+  listConnectedAccounts(ownerId: string): WorkspaceAccount[] {
+    const accounts: WorkspaceAccount[] = []
+    for (const entry of this.entries.values()) {
+      const acct = connectionAccount(entry.connection)
+      if (acct.accountOwner === ownerId && acct.connected) {
+        accounts.push(acct)
+      }
+    }
+    return accounts
+  }
+
+  async beginConnect(
+    ownerId: string,
+    accountId: string,
+    options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
+  ): Promise<BeginOAuthResult> {
+    const entry = this.entryFor(ownerId, accountId)
+    const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
+    const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
+    entry.sealedAccess = undefined
+    entry.sealedRefresh = undefined
+    const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
+    authorize.searchParams.set("client_id", this.clientId())
+    authorize.searchParams.set("redirect_uri", options.redirectUri)
+    authorize.searchParams.set("response_type", "code")
+    authorize.searchParams.set("access_type", "offline")
+    authorize.searchParams.set("prompt", "consent")
+    authorize.searchParams.set("scope", formatGoogleScopes(options.scopes))
+    authorize.searchParams.set("state", state)
+    return { authorizeUrl: authorize.toString(), state, connection }
+  }
+
+  async completeConnect(
+    ownerId: string,
+    accountId: string,
+    options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
+  ): Promise<WorkspaceConnection> {
+    const entry = this.entryFor(ownerId, accountId)
+    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
+      throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
+    }
+    const secret = this.clientSecret()
+    if (secret === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_SECRET secret." })
+    }
+    const request = googleOAuthExchangeRequest(
+      this.endpoints.oauthTokenUrl,
+      {
+        grant_type: "authorization_code",
+        code: options.code,
+        client_id: this.clientId(),
+        redirect_uri: options.redirectUri,
+      },
+      secret,
+    )
+    const exchanged = await runPromise(Effect.provide(effect {
+      const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token exchange request failed." })
+      }
+      if (response.status < 200 || response.status >= 300) {
+        throw new WorkspaceOAuthFailed({ stage: "exchange", detail: `OAuth token exchange returned HTTP ${response.status}.` })
+      }
+      const json = response.json catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token exchange returned invalid JSON." })
+      }
+      return Schema.decodeUnknownEffect(TokenExchangeResponse)(json) catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
+      }
+    }, FetchHttpClient.layer))
+    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
+    const nowSec = Math.floor(Date.now() / 1000)
+    const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
+    const next = await this.stepEntry(entry, {
+      type: "completeConnect",
+      ownerId,
+      accountId,
+      stateToken: options.state,
+      grantedScopes: parsedScopes,
+      expiresAt,
+    })
+    const key = this.sealKey()
+    entry.sealedAccess = sealGoogleSecret(Redacted.make(exchanged.access_token), key)
+    if (exchanged.refresh_token !== undefined) {
+      entry.sealedRefresh = sealGoogleSecret(Redacted.make(exchanged.refresh_token), key)
+    }
+    return next
+  }
+
+  async refreshToken(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
+    const entry = this.entryFor(ownerId, accountId)
+    if (entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
+    }
+    const secret = this.clientSecret()
+    if (secret === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_SECRET secret." })
+    }
+    const key = this.sealKey()
+    const refresh = unsealGoogleSecret(entry.sealedRefresh, key, parseToken)
+    if (refresh === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "unseal", detail: "Could not unseal stored refresh token." })
+    }
+    const request = googleOAuthRefreshRequest(this.endpoints.oauthTokenUrl, this.clientId(), refresh, secret)
+    const refreshed = await runPromise(Effect.provide(effect {
+      const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh request failed." })
+      }
+      if (response.status < 200 || response.status >= 300) {
+        throw new WorkspaceOAuthFailed({ stage: "refresh", detail: `OAuth refresh returned HTTP ${response.status}.` })
+      }
+      const json = response.json catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh returned invalid JSON." })
+      }
+      return Schema.decodeUnknownEffect(TokenExchangeResponse)(json) catch effect () => {
+        throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh response failed schema validation." })
+      }
+    }, FetchHttpClient.layer))
+    const nowSec = Math.floor(Date.now() / 1000)
+    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
+    const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
+    entry.sealedAccess = sealGoogleSecret(Redacted.make(refreshed.access_token), key)
+    if (refreshed.refresh_token !== undefined) {
+      entry.sealedRefresh = sealGoogleSecret(Redacted.make(refreshed.refresh_token), key)
+    }
+    return next
+  }
+
+  async revokeConnection(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
+    const entry = this.entryFor(ownerId, accountId)
+    const key = this.sealKey()
+    const tokenToRevoke = entry.sealedRefresh !== undefined
+      ? unsealGoogleSecret(entry.sealedRefresh, key, parseToken)
+      : entry.sealedAccess !== undefined
+        ? unsealGoogleSecret(entry.sealedAccess, key, parseToken)
+        : undefined
+    const next = await this.stepEntry(entry, { type: "revokeConnection", ownerId, accountId })
+    entry.sealedAccess = undefined
+    entry.sealedRefresh = undefined
+    if (options?.notifyProvider !== false && tokenToRevoke !== undefined) {
+      const request = googleOAuthRevokeRequest(this.endpoints.oauthRevokeUrl, tokenToRevoke)
+      await runPromise(Effect.provide(effect {
+        return timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds") catch () => undefined
+      }, FetchHttpClient.layer))
+    }
+    return next
+  }
+
+  resolveAuthorizedToken(
+    ownerId: string,
+    accountId: string,
+    seenEpoch: number,
+    permissions: readonly GoogleScope[],
+  ): { readonly account: WorkspaceAccount; readonly token: Redacted.Redacted<SecretGoogleToken> } | undefined {
+    const entry = this.entries.get(accountKey(ownerId, accountId))
+    if (entry === undefined || entry.sealedAccess === undefined) return undefined
+    const account = connectionAccount(entry.connection)
+    if (!workspaceAllowed(account, {
+      callerId: ownerId,
+      requestedAccount: accountId,
+      seenEpoch,
+      permissions: [...permissions],
+    })) return undefined
+    const token = unsealGoogleSecret(entry.sealedAccess, this.sealKey(), parseToken)
+    if (token === undefined) return undefined
+    return { account, token }
+  }
+
+  override stop(): Promise<void> {
+    this.entries.clear()
+    activeWorkspaceServices.delete(this.runtime)
+    return Promise.resolve()
+  }
+}
+
+export const googleWorkspaceServiceKey = serviceKey(googleWorkspaceService.instance, GoogleWorkspaceService)

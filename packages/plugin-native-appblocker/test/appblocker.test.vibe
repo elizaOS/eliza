@@ -1,0 +1,183 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import {
+  AppBlockSelectionRefused,
+  applyAppBlock,
+  getInstalledApps,
+  getStatus,
+  selectApps,
+  unblockApps,
+  type AppBlockerPlugin,
+  type AppBlockerStatus,
+  type InstalledApp,
+  type SelectAppsResult,
+} from "../src/index.vibe"
+
+const checkEqual = <A>(got: A, want: A) => Effect.try(() => assert.deepStrictEqual(got, want))
+
+function buildAppBlockerStatus(patch: Partial<AppBlockerStatus> = {}): AppBlockerStatus {
+  return {
+    available: true,
+    active: false,
+    status: "inactive",
+    platform: "android",
+    engine: "usage-stats-overlay",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+    blockedCount: 0,
+    blockedPackageNames: [],
+    endsAt: null,
+    permissionStatus: "granted",
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    ...patch,
+  }
+}
+
+function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { installed?: InstalledApp[]; selectResult?: SelectAppsResult }) {
+  let current = initialStatus
+  const calls: string[] = []
+  const port: AppBlockerPlugin = {
+    checkPermissions: async () => ({
+      status: current.permissionStatus,
+      canRequest: current.canRequest,
+      canOpenSettings: current.canOpenSettings,
+      settingsTarget: current.settingsTarget,
+      engine: current.engine,
+      capabilities: current.capabilities,
+    }),
+    requestPermissions: async () => ({
+      status: current.permissionStatus,
+      canRequest: current.canRequest,
+      canOpenSettings: current.canOpenSettings,
+      settingsTarget: current.settingsTarget,
+      engine: current.engine,
+      capabilities: current.capabilities,
+    }),
+    getInstalledApps: async () => {
+      calls.push("getInstalledApps")
+      return { apps: config?.installed ?? [{ packageName: "com.example.social", displayName: "Social" }, { packageName: " ", displayName: "Blank" }] }
+    },
+    selectApps: async () => {
+      calls.push("selectApps")
+      return config?.selectResult ?? { apps: [{ packageName: "com.example.social", displayName: "Social" }], cancelled: false }
+    },
+    blockApps: async (options) => {
+      calls.push(`blockApps:${(options.packageNames ?? []).join(",")}:${(options.appTokens ?? []).join(",")}:${options.durationMinutes ?? "indefinite"}`)
+      const count = (options.packageNames?.length ?? 0) + (options.appTokens?.length ?? 0)
+      current = {
+        ...current,
+        status: "active",
+        active: true,
+        blockedCount: count,
+        blockedPackageNames: [...(options.packageNames ?? [])],
+        endsAt: options.durationMinutes == null ? null : new Date(options.durationMinutes * 60000).toISOString(),
+      }
+      return { success: true, endsAt: current.endsAt, blockedCount: count }
+    },
+    unblockApps: async () => {
+      calls.push("unblockApps")
+      current = { ...current, status: "inactive", active: false, blockedCount: 0, blockedPackageNames: [], endsAt: null }
+      return { success: true }
+    },
+    getStatus: async () => {
+      calls.push("getStatus")
+      return current
+    },
+  }
+  return { port, calls, setStatus: (next: AppBlockerStatus) => { current = next } }
+}
+
+it.effect(`Android usage-overlay flow discovers installed apps, applies a timed block, reflects expiry in status, and unblocks early when allowed (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants")`, effect () => {
+  const { port, calls } = createFakeAppBlocker(buildAppBlockerStatus())
+
+  const listed = try getInstalledApps(port)
+  const selected = try selectApps(port)
+  const applied = try applyAppBlock({ packageNames: ["com.example.social", "com.example.social", "  "], durationMinutes: 5 }, port)
+  const activeStatus = try getStatus(port)
+  try TestClock.adjust("5 minutes")
+  const expiredStatus = try getStatus(port)
+  const unblocked = try unblockApps(port)
+
+  try checkEqual({
+    installedNames: listed.apps.map((app) => app.packageName),
+    selectedCount: selected.apps.length,
+    appliedSuccess: applied.success,
+    appliedCount: applied.blockedCount,
+    activeBeforeExpiry: activeStatus.active,
+    activeAfterExpiry: expiredStatus.active,
+    statusAfterExpiry: expiredStatus.status,
+    unblockedSuccess: unblocked.success,
+    hasBlockCall: calls.includes("blockApps:com.example.social::5"),
+  }, {
+    installedNames: ["com.example.social"],
+    selectedCount: 1,
+    appliedSuccess: true,
+    appliedCount: 1,
+    activeBeforeExpiry: true,
+    activeAfterExpiry: false,
+    statusAfterExpiry: "inactive",
+    unblockedSuccess: true,
+    hasBlockCall: true,
+  })
+})
+
+it.effect(`iOS Family Controls requires opaque picker tokens and refuses package names, missing grants, unavailable engines, or early unblock when disabled (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants")`, effect () => {
+  const iosStatus = buildAppBlockerStatus({
+    platform: "ios",
+    engine: "family-controls",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: true,
+      requiresUsageAccess: false,
+      requiresOverlay: false,
+    },
+  })
+  const { port } = createFakeAppBlocker(iosStatus, {
+    selectResult: {
+      apps: [{ packageName: "opaque-1", displayName: "App 1", tokenData: "tok_opaque_1" }],
+      cancelled: false,
+    },
+  })
+
+  const iosInstalledRefused = getInstalledApps(port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const wrongIdentityRefused = applyAppBlock({ packageNames: ["com.example.social"] }, port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const picked = try selectApps(port)
+  const blocked = try applyAppBlock({ appTokens: ["tok_opaque_1"] }, port)
+  const earlyUnblockRefused = unblockApps(port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const unavailable = createFakeAppBlocker(buildAppBlockerStatus({ engine: "none", available: false, status: "unavailable" }))
+  const unavailableRefused = applyAppBlock({ packageNames: ["com.example.social"] }, unavailable.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const denied = createFakeAppBlocker(buildAppBlockerStatus({ permissionStatus: "denied" }))
+  const deniedRefused = selectApps(denied.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  try checkEqual({
+    iosInstalledRefused,
+    wrongIdentityRefused,
+    pickedToken: picked.apps[0]?.tokenData,
+    blockedSuccess: blocked.success,
+    earlyUnblockRefused,
+    unavailableRefused,
+    deniedRefused,
+  }, {
+    iosInstalledRefused: "refused",
+    wrongIdentityRefused: "refused",
+    pickedToken: "tok_opaque_1",
+    blockedSuccess: true,
+    earlyUnblockRefused: "refused",
+    unavailableRefused: "refused",
+    deniedRefused: "refused",
+  })
+})

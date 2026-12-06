@@ -1,0 +1,573 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"; spec/x/threads.md, "Every posted chunk fits within the 280-unit X limit and preserves all text without re-posting partial threads"; spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes"
+import {
+  ChannelType,
+  ElizaError,
+  checkPairingAllowed,
+  createUniqueUuid,
+  logger,
+  requireConfirmedSendHandlerDelivery,
+  type Content,
+  type IAgentRuntime,
+  type Memory,
+  type SendHandlerOutcome,
+  type TargetInfo,
+} from "@elizaos/core"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  apply as applyCursor,
+  emptyXDmWrite,
+  initial as initialCursor,
+  laterXId,
+  machineOver,
+  validXId,
+  xDispatchDmPart,
+  xDmDecision,
+  xObserveDmPart,
+  xReserveDmWrite,
+  xWriteDecision,
+  type Event as XCursorEvent,
+  type XCursor,
+} from "../gen/x.effect.vibe"
+import * as From from "./senders.auth.vibe"
+import {
+  apply as applyThread,
+  initial as initialThread,
+  type Event as XThreadEvent,
+  type XThreadState,
+} from "../gen/x__threads.effect.vibe"
+import {
+  apply as applyEngagement,
+  initial as initialEngagement,
+  X_MAX_RECENT_POSTS,
+  type Event as XEngagementEvent,
+  type XEngagementState,
+} from "../gen/x__engagement.effect.vibe"
+import { XApiClient } from "./client.vibe"
+import {
+  countTwitterWeightedLength,
+  decimalDigits,
+  isDuplicateTweetText,
+  splitTweetContent,
+  splitXDirectMessageContent,
+} from "./limits-and-text.vibe"
+import { isXAuthAbortError } from "./security.vibe"
+import {
+  X_TWEET_MAX_LENGTH,
+  type DirectMessageEvent,
+  type SentTweet,
+  type TweetThreadReceipt,
+  type XAccount,
+} from "./types.vibe"
+
+export error XRequestFailed { stage: string }
+
+class KeyedMachineController<S, E, Extra = undefined> {
+  private readonly states = new Map<string, S>()
+
+  constructor(
+    private readonly initialState: S,
+    private readonly runApply: (current: S, event: E, extra: Extra) => S!unknown,
+  ) {}
+
+  getState(key: string): S {
+    return this.states.get(key) ?? this.initialState
+  }
+
+  protected stepWith(key: string, event: E, extra: Extra): { readonly accepted: boolean; readonly state: S } {
+    const current = this.getState(key)
+    const outcome = runSync(exit(this.runApply(current, event, extra)))
+    if (Exit.isSuccess(outcome)) {
+      this.states.set(key, outcome.value)
+      return { accepted: true, state: outcome.value }
+    }
+    return { accepted: false, state: current }
+  }
+
+  reset(key?: string): void {
+    if (key === undefined) {
+      this.states.clear()
+      return
+    }
+    this.states.delete(key)
+  }
+}
+
+export class XCursorController extends KeyedMachineController<XCursor, XCursorEvent, Sender<"XAdapter">> {
+  constructor() {
+    super(initialCursor, (current, event, by) => applyCursor(current, event, by))
+  }
+
+  step(key: string, event: XCursorEvent, by: Sender<"XAdapter">) {
+    return this.stepWith(key, event, by)
+  }
+}
+
+export class XThreadController extends KeyedMachineController<XThreadState, XThreadEvent> {
+  constructor() {
+    super(initialThread, (current, event) => applyThread(current, event))
+  }
+
+  step(key: string, event: XThreadEvent) {
+    return this.stepWith(key, event, undefined)
+  }
+}
+
+export class XEngagementController extends KeyedMachineController<XEngagementState, XEngagementEvent> {
+  constructor() {
+    super(initialEngagement, (current, event) => applyEngagement(current, event))
+  }
+
+  step(key: string, event: XEngagementEvent) {
+    return this.stepWith(key, event, undefined)
+  }
+}
+
+export async function sendTextAsTweetThread(
+  text: string,
+  sendChunk: (chunk: string, previousTweetId: string | undefined, index: number) => Promise<SentTweet>,
+  options: {
+    readonly maxLength?: number
+    readonly firstChunkMaxLength?: number
+    readonly isQuote?: boolean
+    readonly controller?: XThreadController
+    readonly threadKey?: string
+  } = {},
+): Promise<TweetThreadReceipt[]> {
+  const maxLength = options.maxLength ?? X_TWEET_MAX_LENGTH
+  const firstChunkMaxLength = options.firstChunkMaxLength ?? maxLength
+  const chunks = splitTweetContent(text, maxLength, firstChunkMaxLength)
+  if (chunks.length === 0) return []
+  const controller = options.controller ?? new XThreadController()
+  const key = options.threadKey ?? "default"
+  const totalWeighted = chunks.reduce((sum, c) => sum + countTwitterWeightedLength(c), 0)
+  controller.step(key, {
+    type: "startThread",
+    totalWeighted,
+    isQuote: Boolean(options.isQuote),
+  })
+
+  const receipts: TweetThreadReceipt[] = []
+  for (let index = 0; index < chunks.length; index++) {
+    const chunk = chunks[index]!
+    let sent: SentTweet
+    try {
+      sent = await sendChunk(chunk, receipts[index - 1]?.id, index)
+    } catch (error) {
+      controller.step(key, { type: "failChunk" })
+      if (receipts.length === 0 || isXAuthAbortError(error)) throw error
+      throw new ElizaError("X thread was only partly posted", {
+        code: "X_THREAD_PARTIALLY_POSTED",
+        cause: error,
+        context: { acceptedTweetIds: receipts.map((r) => r.id) },
+      })
+    }
+    if (!sent.id || sent.id.trim().length === 0) {
+      controller.step(key, { type: "failChunk" })
+      throw new ElizaError("X thread delivery returned no usable receipt", {
+        code: "X_POST_RESPONSE_INVALID",
+      })
+    }
+    controller.step(key, { type: "postChunk" })
+    receipts.push({ id: sent.id.trim(), text: chunk })
+  }
+  return receipts
+}
+
+export async function getRecentPostedTweets(
+  runtime: IAgentRuntime,
+  accountId: string,
+  profileId: string,
+): Promise<string[]> {
+  const key = `twitter/${accountId}/${profileId}/recent_posts`
+  const stored = await runtime.getCache<string[]>(key)
+  return Array.isArray(stored) ? stored.slice(0, X_MAX_RECENT_POSTS) : []
+}
+
+export async function recordRecentPostedTweet(
+  runtime: IAgentRuntime,
+  accountId: string,
+  profileId: string,
+  text: string,
+  engagement?: XEngagementController,
+): Promise<void> {
+  const key = `twitter/${accountId}/${profileId}/recent_posts`
+  const existing = await getRecentPostedTweets(runtime, accountId, profileId)
+  const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
+  await runtime.setCache(key, updated)
+  engagement?.step(`${accountId}:${profileId}`, {
+    type: "recordRecentPost",
+    textWeight: Math.max(1, countTwitterWeightedLength(text)),
+  })
+}
+
+export async function isDuplicateRecentTweet(
+  runtime: IAgentRuntime,
+  accountId: string,
+  profileId: string,
+  candidateText: string,
+): Promise<boolean> {
+  const recent = await getRecentPostedTweets(runtime, accountId, profileId)
+  return isDuplicateTweetText(candidateText, recent)
+}
+
+const ProviderDmEventSchema = Schema.Struct({
+  id: Schema.String,
+  sender_id: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  dm_conversation_id: Schema.optionalKey(Schema.String),
+  created_at: Schema.optionalKey(Schema.String),
+  event_type: Schema.optionalKey(Schema.String),
+  participant_ids: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+schema DmReceiptPayload {
+  dm_event_id: string
+}
+
+export function isGroupDmEvent(event: DirectMessageEvent): boolean {
+  return (event.participant_ids?.length ?? 0) > 2
+}
+
+effect function dispatchJournaledDm(
+  runtime: IAgentRuntime,
+  api: XApiClient,
+  config: XAccount,
+  active: Ref.Ref<boolean>,
+  target: TargetInfo,
+  content: Content,
+  runtimeKey?: string,
+): SendHandlerOutcome!XRequestFailed {
+  const text = content.text?.trim() ?? ""
+  const recipient = target.channelId
+  if (
+    xWriteDecision("XSendDm", config.policy) !== "XDoWrite" ||
+    (target.accountId !== undefined && target.accountId !== config.binding.accountId) ||
+    recipient === undefined ||
+    text === "" ||
+    !(try Ref.get(active)) ||
+    (content.attachments?.length ?? 0) > 0
+  ) {
+    return {
+      kind: "not_delivered",
+      code: "X_DM_UNAVAILABLE",
+      message: "The selected X account cannot send this direct message.",
+    }
+  }
+  const parts = splitXDirectMessageContent(text)
+  let journal = xReserveDmWrite(parts.length, emptyXDmWrite)
+  if (runtimeKey !== undefined) {
+    const settled = try tryPromise({
+      try: () => runtime.getCache<string>(runtimeKey),
+      catch: () => new XRequestFailed({ stage: "journal-read" }),
+    })
+    if (settled !== undefined && settled !== null) {
+      return { kind: "duplicate", priorDelivery: "in_flight" }
+    }
+    const saved = try tryPromise({
+      try: () => runtime.setCache(runtimeKey, "egress_started"),
+      catch: () => new XRequestFailed({ stage: "journal-save" }),
+    })
+    if (!saved) throw new XRequestFailed({ stage: "journal-save" })
+  }
+  for (const textPart of parts) {
+    journal = xDispatchDmPart(try Ref.get(active), journal)
+    if (journal.phase !== "XAwaitingPart") break
+    const outcome = try exit(
+      tryPromise(() =>
+        recipient.includes("-")
+          ? api.sendDmInConversation(recipient, textPart)
+          : api.sendDmToParticipant(recipient, textPart),
+      ),
+    )
+    if (Exit.isSuccess(outcome)) {
+      const parsed =
+        Schema.decodeUnknownEffect(DmReceiptPayload)(outcome.value) catch () => undefined
+      journal =
+        parsed === undefined
+          ? xObserveDmPart({ tag: "XDmOutcomeUnknown" }, journal)
+          : xObserveDmPart({ tag: "XDmAccepted", receiptId: parsed.dm_event_id }, journal)
+    } else {
+      const reason = Cause.findErrorOption(outcome.cause)
+      const issue =
+        Option.isSome(reason) && reason.value instanceof Cause.UnknownError
+          ? reason.value.cause
+          : undefined
+      journal = xObserveDmPart({ tag: api.classifyDmError(issue) }, journal)
+    }
+    if (journal.phase !== "XPartAccepted") break
+  }
+  if (runtimeKey !== undefined) {
+    if (journal.phase === "XNoAttempt") {
+      try tryPromise({
+        try: () => runtime.deleteCache(runtimeKey),
+        catch: () => new XRequestFailed({ stage: "journal-release" }),
+      })
+    } else {
+      try tryPromise({
+        try: () => runtime.setCache(runtimeKey, journal.phase),
+        catch: () => new XRequestFailed({ stage: "journal-settle" }),
+      })
+    }
+  }
+  const [first, ...rest] = journal.acceptedIds
+  if (first === undefined) {
+    if (journal.phase === "XIndeterminateWrite" || journal.phase === "XNoAttempt") {
+      throw new XRequestFailed({
+        stage: journal.phase === "XNoAttempt" ? "temporarily-refused" : "delivery-unknown",
+      })
+    }
+    return { kind: "not_delivered", code: "X_DM_NOT_DELIVERED", message: "X did not confirm delivery." }
+  }
+  const receipt = {
+    providerMessageIds: [first, ...rest] as [string, ...string[]],
+    acceptedAt: try Clock.currentTimeMillis,
+    persistence: { status: "not_attempted" as const, reason: "X returned provider event IDs." },
+  }
+  return journal.phase === "XAllPartsAccepted"
+    ? { kind: "delivered", receipt, memories: [] }
+    : {
+        kind: "partially_delivered",
+        code: "X_DM_PARTIAL",
+        message: "X accepted part of the message. Repeating it may duplicate delivery.",
+        receipt,
+        memories: [],
+      }
+}
+
+effect function handleInboundDmEvent(
+  runtime: IAgentRuntime,
+  config: XAccount,
+  ownId: string,
+  cache: string,
+  active: Ref.Ref<boolean>,
+  send: (target: TargetInfo, content: Content, runtimeKey?: string) => SendHandlerOutcome!XRequestFailed,
+  event: typeof ProviderDmEventSchema.Type,
+) {
+  const sender = event.sender_id
+  const text = event.text?.trim() ?? ""
+  if (
+    sender === undefined ||
+    sender === ownId ||
+    text === "" ||
+    (event.event_type !== undefined && event.event_type !== "MessageCreate")
+  ) {
+    return
+  }
+  const settledKey = `${cache}/dm_settled/${event.id}`
+  if (try tryPromise(() => runtime.getCache<string>(settledKey))) return
+  const group = (event.participant_ids?.length ?? 0) > 2
+  const conversation = event.dm_conversation_id ?? ""
+  const scope = group ? "XGroupDm" : "XOneToOne"
+  const allowlisted = config.allowedSenders.has(sender)
+  let decision = xDmDecision(scope, config.dmMode, allowlisted, false, conversation)
+  if (decision === "XPairDm") {
+    const pairing = try tryPromise(() => checkPairingAllowed(runtime, { channel: "x", senderId: sender }))
+    if (pairing.replyMessage) {
+      send({ source: "twitter", channelId: sender }, { text: pairing.replyMessage }) catch () => undefined
+    }
+    decision = xDmDecision(scope, config.dmMode, allowlisted, pairing.allowed, conversation)
+  }
+  if (decision !== "XAcceptDm" || !(try Ref.get(active))) return
+  const bound = `${cache}/${conversation || sender}`
+  const { id, roomId, worldId, entityId } = try Effect.try(() => ({
+    id: createUniqueUuid(runtime, `${bound}/event/${event.id}`),
+    roomId: createUniqueUuid(runtime, `${bound}/room`),
+    worldId: createUniqueUuid(runtime, `${cache}/world`),
+    entityId: createUniqueUuid(runtime, `${cache}/user/${sender}`),
+  }))
+  const channelType = group ? ChannelType.GROUP : ChannelType.DM
+  const channelId = group ? conversation : sender
+  const createdAt = Date.parse(event.created_at ?? "")
+  try tryPromise(() =>
+    runtime.ensureConnection({
+      entityId,
+      roomId,
+      worldId,
+      source: "twitter",
+      channelId,
+      type: channelType,
+      metadata: { accountId: config.binding.accountId },
+    }),
+  )
+  const incoming: Memory = {
+    id,
+    entityId,
+    roomId,
+    worldId,
+    agentId: runtime.agentId,
+    ...(Number.isFinite(createdAt) ? { createdAt } : {}),
+    content: { text, source: "twitter", channelType },
+  }
+  if (!runtime.messageService) {
+    try tryPromise(() => runtime.createMemory(incoming, "messages"))
+    return
+  }
+  const messageService = runtime.messageService
+  try tryPromise(() =>
+    messageService.handleMessage(runtime, incoming, async (reply) => {
+      requireConfirmedSendHandlerDelivery(
+        await runPromise(
+          send(
+            { source: "twitter", accountId: config.binding.accountId, channelId },
+            reply,
+            settledKey,
+          ),
+        ),
+      )
+      return []
+    }),
+  )
+}
+
+export effect function connectXAccount(
+  runtime: IAgentRuntime,
+  config: XAccount,
+  options: {
+    readonly allowLoopback?: boolean
+    readonly fetchImpl?: typeof globalThis.fetch
+    readonly autoStartPoller?: boolean
+  } = {},
+) {
+  const api = try Effect.try({
+    try: () =>
+      new XApiClient({
+        credentials: config.credentials,
+        apiBaseUrl: config.apiBaseUrl,
+        allowLoopback: options.allowLoopback,
+        fetchImpl: options.fetchImpl,
+      }),
+    catch: () => new XRequestFailed({ stage: "client" }),
+  })
+  const profile = try tryPromise({
+    try: () => api.me(),
+    catch: () => new XRequestFailed({ stage: "identity" }),
+  })
+  const ownId = profile.id
+  if (ownId === "") throw new XRequestFailed({ stage: "identity" })
+  const cache = `twitter/${config.binding.accountId}/${ownId}`
+  const durableCursor = try tryPromise(() => runtime.getCache<string>(`${cache}/dm_cursor`))
+  const restored = decimalDigits(durableCursor ?? "")
+  const state = try Ref.make(
+    validXId(restored)
+      ? { binding: config.binding, cursor: restored, initialized: true }
+      : initialCursor,
+  )
+  const active = try Ref.make(true)
+  const poller = try machineOver(
+    () => Ref.get(state),
+    (next) => Ref.set(state, next),
+  )
+  if (!validXId(restored)) {
+    try poller.send({ type: "bindX", binding: config.binding }, From.adapter)
+  }
+
+  const send = (target: TargetInfo, content: Content, runtimeKey?: string) =>
+    dispatchJournaledDm(runtime, api, config, active, target, content, runtimeKey)
+
+  effect function poll() {
+    const before = try poller.get()
+    const collected: DirectMessageEvent[] = []
+    let token: string | undefined = undefined
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = try tryPromise(() => api.listDmEvents(50, token))
+      collected.push(...page.events)
+      if (!before.initialized || !page.nextToken || page.events.length === 0) break
+      const oldest = page.events[page.events.length - 1]
+      if (oldest === undefined || !laterXId(decimalDigits(oldest.id), before.cursor)) break
+      if (seenTokens.has(page.nextToken)) throw new XRequestFailed({ stage: "pagination" })
+      seenTokens.add(page.nextToken)
+      token = page.nextToken
+    }
+    const events = collected
+      .filter((event) => validXId(decimalDigits(event.id)))
+      .toSorted((left, right) =>
+        left.id === right.id ? 0 : laterXId(decimalDigits(left.id), decimalDigits(right.id)) ? 1 : -1,
+      )
+    if (!(try Ref.get(active))) return
+    if (!before.initialized) {
+      const newest = events.at(-1)
+      if (newest === undefined) return
+      if (!(try tryPromise(() => runtime.setCache(`${cache}/dm_cursor`, newest.id)))) {
+        throw new XRequestFailed({ stage: "cursor-save" })
+      }
+      try poller.send(
+        { type: "seedXCursor", binding: config.binding, eventId: decimalDigits(newest.id) },
+        From.adapter,
+      )
+      return
+    }
+    for (const candidate of events) {
+      if (!(try Ref.get(active))) return
+      const eventId = decimalDigits(candidate.id)
+      if (!laterXId(eventId, (try poller.get()).cursor)) continue
+      const parsed = Schema.decodeUnknownEffect(ProviderDmEventSchema)(candidate) catch () => undefined
+      if (parsed) try handleInboundDmEvent(runtime, config, ownId, cache, active, send, parsed)
+      if (!(try Ref.get(active))) return
+      if (!(try tryPromise(() => runtime.setCache(`${cache}/dm_cursor`, candidate.id)))) {
+        throw new XRequestFailed({ stage: "cursor-save" })
+      }
+      try poller.send(
+        { type: "advanceXCursor", binding: config.binding, eventId, eventFinalized: true },
+        From.adapter,
+      )
+    }
+  }
+
+  effect function publish(content: Content) {
+    const text = content.text?.trim() ?? ""
+    if (
+      text === "" ||
+      (content.attachments?.length ?? 0) > 0 ||
+      xWriteDecision("XPublishPost", config.policy) !== "XDoWrite" ||
+      !(try Ref.get(active))
+    ) {
+      throw new XRequestFailed({ stage: "post-not-authorized" })
+    }
+    const isDup = try tryPromise(() => isDuplicateRecentTweet(runtime, config.binding.accountId, ownId, text))
+    if (isDup) throw new XRequestFailed({ stage: "duplicate-post" })
+    const receipts = try tryPromise({
+      try: () => sendTextAsTweetThread(text, (chunk, prevId) => api.sendTweet(chunk, { replyToTweetId: prevId })),
+      catch: () => new XRequestFailed({ stage: "publish" }),
+    })
+    const first = receipts[0]
+    if (!first?.id) throw new XRequestFailed({ stage: "delivery-unknown" })
+    try tryPromise(() => recordRecentPostedTweet(runtime, config.binding.accountId, ownId, text))
+    return first.id
+  }
+
+  const worker =
+    options.autoStartPoller === false
+      ? null
+      : fork.detached effect {
+          while (try Ref.get(active)) {
+            poll() catch (err) => {
+              logger.debug({ src: "plugin:x", stage: err._tag }, "X DM poll cycle failed")
+              return undefined
+            }
+            try sleep(Duration.seconds(Math.max(5, config.pollSeconds)))
+          }
+        }
+
+  try Effect.try(() =>
+    runtime.registerMessageConnector({
+      source: "twitter",
+      accountId: config.binding.accountId,
+      accountRouting: "connector",
+      label: "X",
+      sendHandler: (_runtime, target, content) => runPromise(send(target, content)),
+    }),
+  )
+
+  return {
+    api,
+    profile,
+    send,
+    publish,
+    poll,
+    effect stop() {
+      try Ref.set(active, false)
+      if (worker !== null) try Fiber.interrupt(worker)
+    },
+  }
+}

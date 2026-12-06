@@ -2,6 +2,7 @@
 import {
   defineAction,
   hasOwnerAccess,
+  serviceOf,
   type Action,
   type ActionResult,
   type HandlerCallback,
@@ -44,10 +45,14 @@ import {
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
+  backgroundShellServiceKey,
   platformShellDialect,
   resolveInputPath,
   runGitCommand,
   runShellProcessNode,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
+  shellServiceKey,
   statPathNode,
   workspaceAccess,
   type BackgroundShellService,
@@ -56,12 +61,6 @@ import {
   type SessionCwdService,
   type ShellService,
 } from "../services/services.vibe"
-import {
-  BACKGROUND_SHELL_SERVICE,
-  SANDBOX_SERVICE,
-  SESSION_CWD_SERVICE,
-  SHELL_SERVICE,
-} from "../types.vibe"
 
 const TIMEOUT_MIN_MS = 100
 const TIMEOUT_MAX_MS = 600_000
@@ -93,8 +92,8 @@ async function resolveValidatedCwd(
   conversationId: string,
   requestedCwd: string | undefined,
 ): Promise<{ readonly ok: true; readonly cwd: string; readonly root: string } | { readonly ok: false; readonly result: ActionResult }> {
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) {
     return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   }
@@ -219,11 +218,11 @@ const NO_BACKGROUND = failureToActionResult({ reason: "internal", message: "back
 const NO_HISTORY = failureToActionResult({ reason: "internal", message: "shell history service unavailable" })
 
 function backgroundOf(runtime: IAgentRuntime): BackgroundShellService | null {
-  return runtime.getService(BACKGROUND_SHELL_SERVICE) as BackgroundShellService | null
+  return serviceOf(runtime, backgroundShellServiceKey)
 }
 
 function historyOf(runtime: IAgentRuntime): ShellService | null {
-  return runtime.getService(SHELL_SERVICE) as ShellService | null
+  return serviceOf(runtime, shellServiceKey)
 }
 
 async function admitCommand(params: {
@@ -565,8 +564,8 @@ function resolveWorktreeContext(
 ): { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly session: SessionCwdService } | { readonly ok: false; readonly result: ActionResult } {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: NO_ROOM }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, conversationId, sandbox, session }
 }
