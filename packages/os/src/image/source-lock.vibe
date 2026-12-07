@@ -276,6 +276,75 @@ module node {
     }
     return apiFrom(text, /^\s*RELEASE_BOARD_API_LEVEL\s*:?=\s*([0-9]{6})\s*$/gm)
   }
+  async function boardText(root: string, path: string): Promise<string> {
+    const file = pathWithin(root, path)
+    requireInside(root, await realpath(file))
+    return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
+  }
+  function releaseParents(release: string, text: string): string[] {
+    const fields = /(?:\s+|#[^\r\n]*|(name|inherits|aconfig_value_sets|prior_stages)\s*:\s*"([a-zA-Z0-9_.-]+)"|disallow_lunch_use\s*:\s*(?:true|false)\b)/y
+    const names: string[] = []
+    const parents = new Set<string>()
+    let offset = 0
+    while (offset < text.length) {
+      const field = fields.exec(text)
+      if (field === null) throw new Error(`Unsupported AOSP release configuration: ${release}`)
+      offset = fields.lastIndex
+      if (field[1] === "name" && field[2] !== undefined) names.push(field[2])
+      if (field[1] === "inherits" && field[2] !== undefined) {
+        if (!/^[a-z0-9_]+$/.test(field[2])) throw new Error(`Invalid inherited release: ${release}`)
+        parents.add(field[2])
+      }
+    }
+    if (names.length !== 1 || names[0] !== release) throw new Error(`AOSP release name differs from its file: ${release}`)
+    return [...parents]
+  }
+  async function readBoardApi(root: string, path: string, pinnedReleaseProject: boolean): Promise<number> {
+    const selected = /^build\/release\/flag_values\/([a-z0-9_]+)\/RELEASE_BOARD_API_LEVEL\.textproto$/.exec(path)?.[1]
+    const missing = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+    if (selected === undefined) return boardApiFrom(path, await boardText(root, path))
+    const project = await realpath(pathWithin(root, "build/release"))
+    requireInside(root, project)
+    const optional = async (path: string): Promise<string | undefined> => {
+      let file = project
+      for (const part of path.split("/")) {
+        file = join(file, part)
+        const entry = await lstat(file).catch((error: unknown) => { if (!missing(error)) throw error })
+        if (entry === undefined) return undefined
+        requireInside(project, await realpath(file))
+      }
+      return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
+    }
+    const flagPath = (release: string) => `flag_values/${release}/RELEASE_BOARD_API_LEVEL.textproto`
+    const direct = await optional(flagPath(selected))
+    if (direct !== undefined) return boardApiFrom(path, direct)
+    if (!pinnedReleaseProject) throw new Error("Inherited board flags require the pinned build/release project")
+    const declaration = await boardText(project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto")
+    const workflows = [...declaration.matchAll(/^\s*workflow\s*:\s*([A-Z_]+)\s*$/gm)].map((match) => match[1])
+    if (!/^\s*name\s*:\s*"RELEASE_BOARD_API_LEVEL"\s*$/m.test(declaration) || workflows.length !== 1 || workflows[0] !== "MANUAL") throw new Error("The board flag has no supported inheritance workflow")
+    const implicitRoot = await optional("release_configs/root.textproto")
+    const resolved = new Map<string, number | undefined>()
+    const active = new Set<string>()
+    async function resolveRelease(release: string): Promise<number | undefined> {
+      if (resolved.has(release)) return resolved.get(release)
+      if (active.has(release)) throw new Error(`Cyclic release inheritance at ${release}`)
+      active.add(release)
+      const config = await boardText(project, `release_configs/${release}.textproto`)
+      const parents = releaseParents(release, config)
+      if (implicitRoot !== undefined && release !== "root") parents.unshift("root")
+      let value: number | undefined
+      for (const parent of parents) value = (await resolveRelease(parent)) ?? value
+      const local = await optional(flagPath(release))
+      if (local !== undefined) {
+        value = boardApiFrom(flagPath(release), local)
+        if (value === 0) throw new Error(`Malformed board API flag for ${release}`)
+      }
+      active.delete(release)
+      resolved.set(release, value)
+      return value
+    }
+    return (await resolveRelease(selected)) ?? 0
+  }
   export async function observeSource(input: VerifySourceOptions, signal: AbortSignal): Promise<SourceObservation> {
     const selected = await expected(input.profile)
     const root = await realpath(input.sourceRoot)
@@ -338,13 +407,10 @@ module node {
       const factory = await hashArtifact(input.factory, Number.MAX_SAFE_INTEGER)
       facts.archive = factory.sha256
       facts.archiveBytes = factory.size
-      const boardPath = pathWithin(root, input.boardConfiguration)
       const vendorPath = pathWithin(root, input.vendorManifest)
-      requireInside(root, await realpath(boardPath))
       requireInside(root, await realpath(vendorPath))
-      const board = utf8.decode((await readArtifact(boardPath, 2 * 1024 * 1024)).bytes)
       const vendor = utf8.decode((await readArtifact(vendorPath, 4 * 1024 * 1024)).bytes)
-      facts.boardApi = boardApiFrom(boardPath, board)
+      facts.boardApi = await readBoardApi(root, input.boardConfiguration, known.includes("build/release"))
       facts.vintfApi = apiFrom(vendor, /<sepolicy>\s*<version>([0-9]{6})<\/version>\s*<\/sepolicy>/g)
     }
     facts.ignored.sort((a, b) => a.project < b.project ? -1 : a.project > b.project ? 1 : 0)
