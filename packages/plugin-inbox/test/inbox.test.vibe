@@ -1,6 +1,7 @@
 // spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/drafts.md, "Story: Open a provider draft without losing my saved draft"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/failures.md, "Story: Know what happened when Gmail fails"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
 import { assert, it } from "@effect/vitest"
-import { activityLabel, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { activityLabel, parseLaunch, startAgent, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, readSecretSetting, type IAgentRuntime, type Memory, type ServiceTypeName, type State, type UUID } from "@elizaos/core"
 import { TestClock } from "effect/testing"
 import {
@@ -1029,6 +1030,25 @@ const ownerMemory = (agentId: string, source = "device", entityId = agentId, tex
   }
 }
 
+effect function openInboxRouteJourney(runtime: IAgentRuntime) {
+  const token = "inbox-triage-route-journey".repeat(3)
+  const routes = { name: "inbox-triage-route-journey", routes: inboxRoutes(() => runtime) }
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "inbox-triage-route-" })
+    const launch = try parseLaunch(JSON.stringify({
+      schema: 1, character: { name: "Eliza", system: "Help the owner." },
+      policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [routes.name] } },
+      model: { backend: "none" }, embeddings: "none", timeZone: "UTC", callerRole: "owner",
+    }), JSON.stringify({ version: 1, token, epoch: 1 }))
+    const agent = try acquireRelease(
+      startAgent({ ...launch, stateDirectory, binding: { kind: "http", port: 0 }, bundled: new Map([[routes.name, routes]]) }),
+      (agent) => Effect.promise(() => agent.stop()),
+    )
+    return { binding: agent.binding, token }
+  }
+}
+
 it.effect(`Triage cross-channel messages once, prevent double-send, and expose bounded providers and routes (${story.triage})`, effect () => {
   const agentId = "inbox-triage-journey-agent"
   const runtime = try ownerRuntime(agentId, (prompt) => {
@@ -1129,26 +1149,19 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(doubleSend?.data?.alreadySent, true)
   assert.equal(sentCount, 1)
 
-  const pluginRoutes = inboxPlugin.routes ?? inboxRoutes(() => runtime)
-  const getTriage = pluginRoutes.find((r) => r.method === "GET" && r.path === "/api/lifeops/inbox/triage")
-  const postTriage = pluginRoutes.find((r) => r.method === "POST" && r.path === "/api/lifeops/inbox/triage")
-  assert.isDefined(getTriage)
-  assert.isDefined(postTriage)
-  const routeInput = (body: unknown, parameters: ReadonlyMap<string, string> = new Map()) => ({
-    query: new Map<string, string>(),
-    parameters,
-    headers: new Map<string, string>(),
-    body,
-    signal: new AbortController().signal,
+  const { binding, token } = try openInboxRouteJourney(runtime)
+  if (binding.kind !== "http") return try Effect.die("Expected the local Inbox HTTP binding")
+  const call = (method: "GET" | "POST", path: string, body?: object) => fetch(`http://127.0.0.1:${binding.port}/api/lifeops/inbox/${path}`, {
+    method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000),
   })
-  const badPost = try promise(() => Promise.resolve(postTriage!.handler(routeInput({}))))
-  assert.equal(badPost.status, 400)
-  const badItemsPost = try promise(() => Promise.resolve(postTriage!.handler(routeInput({ messages: [null, { source: "" }] }))))
-  assert.equal(badItemsPost.status, 400)
-  const badClassGet = try promise(() => Promise.resolve(getTriage!.handler({ ...routeInput(undefined), query: new Map([["classification", "invalid"]]) })))
-  assert.equal(badClassGet.status, 400)
-  const okGet = try promise(() => Promise.resolve(getTriage!.handler(routeInput(undefined))))
-  assert.equal(okGet.status, 200)
+  const badPost = try promise(() => call("POST", "triage", {}))
+  const badItemsPost = try promise(() => call("POST", "triage", { messages: [null, { source: "" }] }))
+  const badClassGet = try promise(() => call("GET", "triage?classification=invalid"))
+  const okGet = try promise(() => call("GET", "triage?classification=urgent&limit=1&includeSnoozed=true"))
+  const duplicateApproval = try promise(() => call("POST", `${entryId}/approve`, { body: "Will pay today." }))
+  assert.deepEqual([badPost.status, badItemsPost.status, badClassGet.status, okGet.status, duplicateApproval.status, sentCount],
+    [400, 400, 400, 200, 409, 1])
 
   const repo = startedService.getRepository()
   const unsafeLinkEntry = repo.storeTriage({ source: "slack", sourceMessageId: "s-unsafe", channelName: "ops", channelType: "group", deepLink: "javascript:alert(1)", classification: "urgent", urgency: "high", confidence: 0.9, snippet: "Alert" })
@@ -1164,12 +1177,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue(repo.claimReplySend(reinserted.id, "On it"))
   assert.isTrue(repo.confirmReplySent(reinserted.id))
   const second = repo.storeTriage({ source: "slack", sourceMessageId: "s-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
-  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/snooze")!
-  const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
-  assert.equal(snoozed.status, 200)
-  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/archive")!
-  const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
-  assert.equal(archived.status, 200)
+  const draftReply = try promise(() => call("POST", `${second.id}/reply`, { body: "I will check the deployment." }))
+  const snoozed = try promise(() => call("POST", `${second.id}/snooze`, { until: "2027-01-01T00:00:00.000Z" }))
+  const archived = try promise(() => call("POST", `${second.id}/archive`, {}))
+  assert.deepEqual([draftReply.status, snoozed.status, archived.status, sentCount], [200, 200, 200, 1])
 
   const badPreamble = Effect.as(parseTriageResults("<think>unclosed [{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.5}]", 1), "ok") catch () => "rejected"
   assert.equal(badPreamble, "rejected")
@@ -1203,7 +1214,7 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
   assert.equal(new InboxRepository(agentId).getUnresolved().length, 0)
-})
+}, 30_000)
 
 it.effect(`Curate emails deterministically with VIP protection and prompt-injection safety (${story.triage})`, effect () => {
   const service = new InboxService(try ownerRuntime("curation-agent"))
