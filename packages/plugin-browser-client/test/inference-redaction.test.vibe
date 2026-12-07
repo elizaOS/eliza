@@ -1,0 +1,35 @@
+// spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results": redacts non-system text before sending.
+import { assert, describe, it } from "@effect/vitest"
+import { prepareInferenceContent } from "../src/inference.vibe"
+
+describe("prepareInferenceContent structured key redaction", () => {
+  it("redacts secret and remembered text used as object keys", () => {
+    const secretKey = "sk-1234567890abcdef"
+    const remembered = "private page phrase"
+    const result = prepareInferenceContent(
+      "user",
+      {
+        headers: { [secretKey]: "header value" },
+        page: { [remembered]: "page value" },
+      },
+      { rememberedTexts: [remembered] },
+    )
+    assert.strictEqual(result.ok, true)
+    if (result.ok) {
+      const serialized = JSON.stringify(result.value)
+      assert.strictEqual(serialized.includes(secretKey), false)
+      assert.strictEqual(serialized.includes(remembered), false)
+      assert.strictEqual(serialized.includes("[REDACTED]"), true)
+    }
+  })
+
+  it("refuses redacted object keys that collide", () => {
+    const secretKey = "sk-1234567890abcdef"
+    const result = prepareInferenceContent(
+      "user",
+      { [secretKey]: "secret value", "[REDACTED]": "literal value" },
+      {},
+    )
+    assert.strictEqual(result.ok, false)
+  })
+})
