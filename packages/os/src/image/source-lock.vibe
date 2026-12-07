@@ -284,7 +284,7 @@ module node {
   function releaseParents(release: string, text: string): string[] {
     const fields = /(?:\s+|#[^\r\n]*|(name|inherits|aconfig_value_sets|prior_stages)\s*:\s*"([a-zA-Z0-9_.-]+)"|disallow_lunch_use\s*:\s*(?:true|false)\b)/y
     const names: string[] = []
-    const parents = new Set<string>()
+    const parents: string[] = []
     let offset = 0
     while (offset < text.length) {
       const field = fields.exec(text)
@@ -293,11 +293,11 @@ module node {
       if (field[1] === "name" && field[2] !== undefined) names.push(field[2])
       if (field[1] === "inherits" && field[2] !== undefined) {
         if (!/^[a-z0-9_]+$/.test(field[2])) throw new Error(`Invalid inherited release: ${release}`)
-        parents.add(field[2])
+        parents.push(field[2])
       }
     }
     if (names.length !== 1 || names[0] !== release) throw new Error(`AOSP release name differs from its file: ${release}`)
-    return [...parents]
+    return parents
   }
   async function readBoardApi(root: string, path: string, pinnedReleaseProject: boolean): Promise<number> {
     const selected = /^build\/release\/flag_values\/([a-z0-9_]+)\/RELEASE_BOARD_API_LEVEL\.textproto$/.exec(path)?.[1]
@@ -305,18 +305,18 @@ module node {
     if (selected === undefined) return boardApiFrom(path, await boardText(root, path))
     const project = await realpath(pathWithin(root, "build/release"))
     requireInside(root, project)
-    const optional = async (path: string): Promise<string | undefined> => {
+    const optional = async (path: string, boundary = project): Promise<string | undefined> => {
       let file = project
       for (const part of path.split("/")) {
         file = join(file, part)
         const entry = await lstat(file).catch((error: unknown) => { if (!missing(error)) throw error })
         if (entry === undefined) return undefined
-        requireInside(project, await realpath(file))
+        requireInside(boundary, await realpath(file))
       }
       return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
     }
     const flagPath = (release: string) => `flag_values/${release}/RELEASE_BOARD_API_LEVEL.textproto`
-    const direct = await optional(flagPath(selected))
+    const direct = await optional(flagPath(selected), root)
     if (direct !== undefined) return boardApiFrom(path, direct)
     if (!pinnedReleaseProject) throw new Error("Inherited board flags require the pinned build/release project")
     const declaration = await boardText(project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto")
@@ -333,7 +333,7 @@ module node {
       const parents = releaseParents(release, config)
       if (implicitRoot !== undefined && release !== "root") parents.unshift("root")
       let value: number | undefined
-      for (const parent of parents) value = (await resolveRelease(parent)) ?? value
+      for (const parent of new Set(parents)) value = (await resolveRelease(parent)) ?? value
       const local = await optional(flagPath(release))
       if (local !== undefined) {
         value = boardApiFrom(flagPath(release), local)

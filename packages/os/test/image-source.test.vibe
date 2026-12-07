@@ -50,6 +50,9 @@ effect function checkout(work: string) {
     "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto": 'name: "RELEASE_BOARD_API_LEVEL"\nnamespace: "android_UNKNOWN"\nvalue: { string_value: "" }\nworkflow: MANUAL\n',
     "release_configs/cp2a.textproto": 'name: "cp2a"\n',
     "release_configs/mainline_2026_07.textproto": 'name: "mainline_2026_07"\n',
+    "release_configs/root.textproto": 'name: "root"\n',
+    "flag_values/root/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
+    "release_configs/shared_root.textproto": 'name: "shared_root"\ninherits: "cp2a"\ninherits: "root"\n',
     "release_configs/cycle.textproto": 'name: "cycle"\ninherits: "cycle"\n',
     "flag_values/cp2a/RELEASE_BOARD_API_LEVEL.textproto": board,
     "flag_values/mainline_2026_07/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
@@ -92,6 +95,8 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     const inherited = { ...options, boardConfiguration: "build/release/flag_values/cp4a/RELEASE_BOARD_API_LEVEL.textproto" }
     const december = try verifySource(inherited)
     assert.deepStrictEqual([december.state.verdict, december.state.read.boardApi, december.state.read.vintfApi, december.problems], ["Match", 202604, 202604, []])
+    const sharedRoot = try verifySource({ ...options, boardConfiguration: "build/release/flag_values/shared_root/RELEASE_BOARD_API_LEVEL.textproto" })
+    assert.deepStrictEqual([sharedRoot.state.verdict, sharedRoot.state.read.boardApi], ["Match", 202604])
     const cyclic = { ...options, boardConfiguration: "build/release/flag_values/cycle/RELEASE_BOARD_API_LEVEL.textproto" }
     assert.strictEqual((try exit(verifySource(cyclic)))._tag, "Failure")
     const directory = path.join(aosp, project)
