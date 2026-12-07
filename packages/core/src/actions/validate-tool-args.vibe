@@ -133,18 +133,27 @@ function cloneDefaultValue(value: unknown): unknown {
   return value
 }
 
+function acceptsNonEnumString(schema: JsonSchema): boolean {
+  if (schema.enum && schema.enum.length > 0) return false
+  const anyOf = schema.anyOf ?? []
+  const oneOf = schema.oneOf ?? []
+  if (anyOf.length > 0 && oneOf.length > 0) {
+    return anyOf.some(acceptsNonEnumString) && oneOf.some(acceptsNonEnumString)
+  }
+  if (anyOf.length > 0) return anyOf.some(acceptsNonEnumString)
+  if (oneOf.length > 0) return oneOf.some(acceptsNonEnumString)
+  return schema.type === "string"
+}
+
 function collectEnumChoices(
   schema: JsonSchema | undefined,
 ): Array<string | number | boolean | null> | undefined {
-  if (!schema) return undefined
+  if (!schema || acceptsNonEnumString(schema)) return undefined
   if (schema.enum && schema.enum.length > 0) return schema.enum
   const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
   if (branches.length === 0) return undefined
   const seen = new Set<string | number | boolean | null>()
   for (const branch of branches) {
-    if (branch.type === "string" && (!branch.enum || branch.enum.length === 0)) {
-      return undefined
-    }
     for (const choice of collectEnumChoices(branch) ?? []) {
       seen.add(choice)
     }

@@ -157,6 +157,63 @@ describe("validate-tool-args unions, parameter normalization, and schema default
         errors: [],
       },
     )
+
+    const nestedEnumOrFreeStringAction: Action = {
+      name: "NESTED_ENUM_OR_FREE_STRING",
+      description: "Propagate free-string guard through nested anyOf/oneOf unions while folding pure nested enum unions.",
+      parameters: [
+        {
+          name: "nestedFree",
+          description: "Outer enum branch plus nested nullable free-string union branch.",
+          required: false,
+          caseInsensitiveEnum: true,
+          schema: {
+            anyOf: [
+              {
+                anyOf: [
+                  { type: "string" },
+                  { type: "string", enum: ["WALK"] },
+                ],
+              },
+              { type: "string", enum: ["DRIVE"] },
+            ],
+          },
+        },
+        {
+          name: "nestedRestricted",
+          description: "Nested nullable union where all string branches are enum-restricted.",
+          required: false,
+          caseInsensitiveEnum: true,
+          schema: {
+            anyOf: [
+              {
+                oneOf: [
+                  { type: "string", enum: ["DRIVE"] },
+                  { type: "string", enum: ["WALK"] },
+                ],
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+    assert.deepStrictEqual(
+      validateToolArgsOrThrow(nestedEnumOrFreeStringAction, {
+        nestedFree: " drive ",
+        nestedRestricted: " walk ",
+      }),
+      {
+        valid: true,
+        args: {
+          nestedFree: " drive ",
+          nestedRestricted: "WALK",
+        },
+        errors: [],
+      },
+    )
   })
 
   it("admits legacyRequiredAlternatives when canonical key is undefined and omits valid undefined optionals from invalidParameterNames", () => {
