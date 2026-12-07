@@ -8,12 +8,14 @@ it("stripAssistantStageDirections keeps dot-prefixed names, relative paths, and 
     framework: stripAssistantStageDirections("*nods* We ship on .NET and Node.js today."),
     relpath: stripAssistantStageDirections("*smiles* Run ./script.sh from ../packages/core first."),
     decimal: stripAssistantStageDirections("_grins_ The fee is .5 USDC , paid on Base."),
+    regex: stripAssistantStageDirections("*smiles* Use the regex .* here."),
     reply: extractAssistantReplyText("{\"reply\":\"*waves* Copy .env.example to .env first.\"}"),
   }, {
     dotfile: "Open the .env file and ._config then set PORT.",
     framework: "We ship on .NET and Node.js today.",
     relpath: "Run ./script.sh from ../packages/core first.",
     decimal: "The fee is .5 USDC, paid on Base.",
+    regex: "Use the regex .* here.",
     reply: "Copy .env.example to .env first.",
   })
 })
@@ -25,6 +27,9 @@ it("stripAssistantStageDirections still closes the gap a removed stage direction
     question: stripAssistantStageDirections("Ready *grins* ?!"),
     quoted: stripAssistantStageDirections("\"Done *nods* .\""),
     parens: stripAssistantStageDirections("(Ready *nods* !)"),
+    bold: stripAssistantStageDirections("**Done *nods* .**"),
+    italic: stripAssistantStageDirections("_Ready *grins* !_ Go."),
+    strike: stripAssistantStageDirections("~~Old plan *sighs* .~~ New plan."),
     ellipsis: stripAssistantStageDirections("Well *sighs* ... fine"),
   }, {
     comma: "Hello, friend",
@@ -32,6 +37,9 @@ it("stripAssistantStageDirections still closes the gap a removed stage direction
     question: "Ready?!",
     quoted: "\"Done.\"",
     parens: "(Ready!)",
+    bold: "**Done.**",
+    italic: "_Ready!_ Go.",
+    strike: "~~Old plan.~~ New plan.",
     ellipsis: "Well... fine",
   })
 })
