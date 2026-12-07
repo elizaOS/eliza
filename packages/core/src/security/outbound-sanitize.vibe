@@ -1,5 +1,6 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { failingAs, thrown } from "../edge.vibe"
+import { parseClosedFenceSpans } from "../markdown/code.vibe"
 import {
   REASONING_TAG_ALTERNATION,
   REASONING_TAG_NAMES,
@@ -20,10 +21,9 @@ const MACHINE_SYNTAX_TAG_ALTERNATION = MACHINE_SYNTAX_TAGS.join("|")
 const SELF_CLOSING_ARTIFACTS_RE = /<(?:STOP|END|end_turn|eot_id)\s*\/?>|<\|(?:end|stop|im_end|eot_id)\|>/gi
 
 const QUICK_TAG_RE = new RegExp(
-  `<\\s*\\/?\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})(?=[\\s/>])|<\\/?(?:final|STOP|END|end_turn|eot_id)\\b|<\\|(?:end|stop|im_end|eot_id)`,
+  `<\\s*\\/?\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION}|final)(?=[\\s/>])|<\\/?(?:STOP|END|end_turn|eot_id)\\b|<\\|(?:end|stop|im_end|eot_id)`,
   "i",
 )
-const CODE_BLOCK_RE = /```[\s\S]*?```/g
 
 const CODE_SENTINEL_PREFIX = "\x00CB"
 const CODE_SENTINEL_NAMESPACE_RE = new RegExp(
@@ -31,8 +31,8 @@ const CODE_SENTINEL_NAMESPACE_RE = new RegExp(
   "g",
 )
 
-const CONTROL_TAG_RE = new RegExp(
-  `</?(?:${MACHINE_SYNTAX_TAG_ALTERNATION}|final)\\b[^>]*(?:>|$)`,
+const CONTROL_HEAD_RE = new RegExp(
+  `<\\s*\\/?\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION}|final)(?=[\\s/>])`,
   "gi",
 )
 
@@ -40,7 +40,63 @@ const STRAY_MACHINE_CLOSE_TAG_RE = new RegExp(
   `<\\s*\\/\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>`,
   "gi",
 )
-const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
+const FINAL_TAG_HEAD_RE = /<\s*\/?\s*final(?=[\s/>])/gi
+
+function findTagEnd(
+  text: string,
+  headEnd: number,
+  firstGt: number,
+): number {
+  let quote: string | undefined
+  for (let cursor = headEnd; cursor < text.length; cursor++) {
+    const ch = text[cursor] as string
+    if (ch === "<") break
+    if (quote !== undefined) {
+      if (ch === quote) quote = undefined
+    } else if (ch === ">") {
+      return cursor + 1
+    } else if (ch === "\"" || ch === "'") {
+      quote = ch
+    }
+  }
+  return firstGt + 1
+}
+
+function stripFinalTags(text: string): string {
+  FINAL_TAG_HEAD_RE.lastIndex = 0
+  let output = ""
+  let cursor = 0
+  let firstGt = -1
+  for (
+    let match = FINAL_TAG_HEAD_RE.exec(text);
+    match;
+    match = FINAL_TAG_HEAD_RE.exec(text)
+  ) {
+    const headEnd = match.index + match[0].length
+    if (firstGt < headEnd) firstGt = text.indexOf(">", headEnd)
+    if (firstGt === -1) break
+    const end = findTagEnd(text, headEnd, firstGt)
+    output += text.slice(cursor, match.index)
+    cursor = end
+    FINAL_TAG_HEAD_RE.lastIndex = end
+  }
+  return cursor === 0 ? text : output + text.slice(cursor)
+}
+
+function protectCodeBlocks(
+  input: string,
+  saveSpan: (match: string) => string,
+): string {
+  const spans = parseClosedFenceSpans(input)
+  if (spans.length === 0) return input
+  let output = ""
+  let cursor = 0
+  for (const span of spans) {
+    output += input.slice(cursor, span.start) + saveSpan(input.slice(span.start, span.end))
+    cursor = span.end
+  }
+  return output + input.slice(cursor)
+}
 
 function protectInlineCodeSpans(
   input: string,
@@ -73,6 +129,75 @@ function protectInlineCodeSpans(
   }).join("\n")
 }
 
+function collectInlineCodeRanges(
+  segment: string,
+  baseOffset: number,
+  target: OutboundLiteralSpan[],
+): void {
+  let lineOffset = 0
+  for (const line of segment.split("\n")) {
+    const runs = [...line.matchAll(/`+/g)]
+    if (runs.length >= 2) {
+      const closest = new Map<number, number>()
+      const closingRuns: (number | undefined)[] = []
+      for (let index = runs.length - 1; index >= 0; index--) {
+        const length = runs[index][0].length
+        closingRuns[index] = closest.get(length)
+        closest.set(length, index)
+      }
+      for (let index = 0; index < runs.length; index++) {
+        const close = closingRuns[index]
+        if (close === undefined) continue
+        const start = runs[index].index
+        const end = runs[close].index + runs[close][0].length
+        target.push({
+          start: baseOffset + lineOffset + start,
+          end: baseOffset + lineOffset + end,
+        })
+        index = close
+      }
+    }
+    lineOffset += line.length + 1
+  }
+}
+
+function collectRawCodeRanges(text: string): OutboundLiteralSpan[] {
+  const ranges: OutboundLiteralSpan[] = []
+  const fences = parseClosedFenceSpans(text)
+  let cursor = 0
+  for (const fence of fences) {
+    if (fence.start > cursor) {
+      collectInlineCodeRanges(text.slice(cursor, fence.start), cursor, ranges)
+    }
+    ranges.push({ start: fence.start, end: fence.end })
+    cursor = fence.end
+  }
+  if (cursor < text.length) {
+    collectInlineCodeRanges(text.slice(cursor), cursor, ranges)
+  }
+  return ranges
+}
+
+function isEnclosedByRange(
+  ranges: readonly OutboundLiteralSpan[],
+  start: number,
+  end: number,
+): boolean {
+  let lo = 0
+  let hi = ranges.length - 1
+  let candidate = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if ((ranges[mid] as OutboundLiteralSpan).start <= start) {
+      candidate = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return candidate >= 0 && end <= (ranges[candidate] as OutboundLiteralSpan).end
+}
+
 const PSEUDO_LINK_START_RE = /\[LINK:/i
 
 function isValidPseudoLinkUrl(url: string): boolean {
@@ -100,6 +225,25 @@ function findBalancedLabelEnd(text: string, start: number): number | undefined {
   return undefined
 }
 
+function hasBalancedParens(value: string): boolean {
+  let depth = 0
+  for (let index = 0; index < value.length; index++) {
+    const ch = value[index]
+    if (ch === "\\") {
+      if (index + 1 >= value.length) return false
+      index++
+      continue
+    }
+    if (ch === "(") {
+      depth++
+    } else if (ch === ")") {
+      depth--
+      if (depth < 0) return false
+    }
+  }
+  return depth === 0
+}
+
 function formatPseudoLink(url: string, label: string | undefined): string {
   if (!label?.trim()) return url
   const safeLabel = label.trim().replace(/\\|\[|\]/g, "\\$&")
@@ -111,9 +255,32 @@ function formatPseudoLink(url: string, label: string | undefined): string {
   return `[${safeLabel}](${safeDestination})`
 }
 
-function degradePseudoLinks(text: string): string {
+function degradePseudoLinks(
+  text: string,
+  sentinelPrefix: string,
+  codeSpans: readonly string[],
+  literalIndices: ReadonlyMap<number, number>,
+): string {
   let output = ""
   let cursor = 0
+  const sentinelRe = new RegExp(`${sentinelPrefix}(\\d+)${sentinelPrefix}`, "g")
+
+  const expandSentinels = (segment: string): string =>
+    segment.includes(sentinelPrefix)
+      ? segment.replace(sentinelRe, (_match, rawIndex: string) => codeSpans[Number(rawIndex)] ?? "")
+      : segment
+
+  const literalValuesIn = (segment: string): string[] => {
+    if (!segment.includes(sentinelPrefix)) return []
+    const values: string[] = []
+    for (const match of segment.matchAll(sentinelRe)) {
+      const spanIndex = Number(match[1])
+      if (literalIndices.has(spanIndex)) {
+        values.push(codeSpans[spanIndex] ?? "")
+      }
+    }
+    return values
+  }
 
   const markerRe = /\[LINK:/gi
   for (let match = markerRe.exec(text); match; match = markerRe.exec(text)) {
@@ -122,19 +289,32 @@ function degradePseudoLinks(text: string): string {
     const urlEnd = text.indexOf("]", urlStart)
     if (urlEnd < 0) break
     const url = text.slice(urlStart, urlEnd)
-    if (!isValidPseudoLinkUrl(url)) continue
+    const expandedUrl = expandSentinels(url)
+    if (expandedUrl.includes("]") || !isValidPseudoLinkUrl(expandedUrl)) continue
 
     let markerEnd = urlEnd + 1
     let label: string | undefined
     if (text[markerEnd] === "(") {
       const labelEnd = findBalancedLabelEnd(text, markerEnd + 1)
       if (labelEnd === undefined) continue
-      label = text.slice(markerEnd + 1, labelEnd)
+      const candidateLabel = text.slice(markerEnd + 1, labelEnd)
+      if (literalValuesIn(candidateLabel).some((raw) => !hasBalancedParens(raw))) continue
+      label = candidateLabel
       markerEnd = labelEnd + 1
     }
 
+    const expandedLabel = label !== undefined ? expandSentinels(label) : undefined
+    const hasVisibleLabel = Boolean(expandedLabel?.trim())
+    if (label !== undefined && !hasVisibleLabel && literalValuesIn(label).length > 0) {
+      continue
+    }
+    if (hasVisibleLabel) {
+      if (literalValuesIn(url).some((raw) => /[\\<>()]/.test(raw))) continue
+      if (label !== undefined && literalValuesIn(label).some((raw) => /[\\[\]]/.test(raw))) continue
+    }
+
     output += text.slice(cursor, markerStart)
-    output += formatPseudoLink(url, label)
+    output += formatPseudoLink(url, hasVisibleLabel ? label : undefined)
     cursor = markerEnd
     markerRe.lastIndex = markerEnd
   }
@@ -153,6 +333,19 @@ export error LiteralSplitsControlSyntax { message: string }
 /** @public */
 export error LiteralLostInCleanup { message: string }
 
+function literalSplitsSpan(
+  literalSpans: readonly OutboundLiteralSpan[],
+  start: number,
+  end: number,
+): boolean {
+  return literalSpans.some(
+    (span) =>
+      span.start < end
+      && span.end > start
+      && !(span.start <= start && span.end >= end),
+  )
+}
+
 effect function sanitizeOutboundTextWithLiterals(
   text: string,
   literalSpans: readonly OutboundLiteralSpan[],
@@ -170,18 +363,31 @@ effect function sanitizeOutboundTextWithLiterals(
     }
     previousEnd = span.end
   }
-  for (const match of text.matchAll(CONTROL_TAG_RE)) {
-    const start = match.index
-    const end = start + match[0].length
-    if (
-      literalSpans.some(
-        (span) =>
-          span.start < end
-          && span.end > start
-          && !(span.start <= start && span.end >= end),
-      )
+  if (literalSpans.length > 0 && QUICK_TAG_RE.test(text)) {
+    const codeRanges = collectRawCodeRanges(text)
+    CONTROL_HEAD_RE.lastIndex = 0
+    let firstGt = -1
+    for (
+      let match = CONTROL_HEAD_RE.exec(text);
+      match;
+      match = CONTROL_HEAD_RE.exec(text)
     ) {
-      throw new LiteralSplitsControlSyntax({ message: "Outbound literal splits control syntax" })
+      const start = match.index
+      const headEnd = start + match[0].length
+      if (firstGt < headEnd) firstGt = text.indexOf(">", headEnd)
+      const end = firstGt === -1 ? text.length : findTagEnd(text, headEnd, firstGt)
+      if (!isEnclosedByRange(codeRanges, start, end) && literalSplitsSpan(literalSpans, start, end)) {
+        throw new LiteralSplitsControlSyntax({ message: "Outbound literal splits control syntax" })
+      }
+      if (firstGt === -1) break
+      CONTROL_HEAD_RE.lastIndex = end
+    }
+    for (const match of text.matchAll(SELF_CLOSING_ARTIFACTS_RE)) {
+      const start = match.index
+      const end = start + match[0].length
+      if (!isEnclosedByRange(codeRanges, start, end) && literalSplitsSpan(literalSpans, start, end)) {
+        throw new LiteralSplitsControlSyntax({ message: "Outbound literal splits control syntax" })
+      }
     }
   }
   if (!text || (!QUICK_TAG_RE.test(text) && !PSEUDO_LINK_START_RE.test(text))) {
@@ -212,12 +418,12 @@ effect function sanitizeOutboundTextWithLiterals(
     cursor = span.end
   })
   processed += text.slice(cursor)
-  processed = processed.replace(CODE_BLOCK_RE, saveSpan)
+  processed = protectCodeBlocks(processed, saveSpan)
   processed = protectInlineCodeSpans(processed, saveSpan)
 
   processed = processed.replace(SELF_CLOSING_ARTIFACTS_RE, "")
 
-  processed = degradePseudoLinks(processed)
+  processed = degradePseudoLinks(processed, sentinelPrefix, codeSpans, literalIndices)
 
   for (const tagGroup of [REASONING_TAG_ALTERNATION, "tool_call", "function_call"]) {
     processed = stripPairedTagBlocks(processed, tagGroup)
@@ -226,7 +432,7 @@ effect function sanitizeOutboundTextWithLiterals(
 
   processed = stripSelfClosingTags(processed, MACHINE_SYNTAX_TAG_ALTERNATION)
   processed = processed.replace(STRAY_MACHINE_CLOSE_TAG_RE, "")
-  processed = processed.replace(STRAY_FINAL_TAG_RE, "")
+  processed = stripFinalTags(processed)
 
   processed = processed.replace(/\n{3,}/g, "\n\n")
 
@@ -259,6 +465,7 @@ effect function sanitizeOutboundTextWithLiterals(
       + codeSpans[index]
       + processed.slice(at + token.length)
   }
+  restoredLiterals.sort((left, right) => left.start - right.start)
   return { text: processed, literalSpans: restoredLiterals }
 }
 

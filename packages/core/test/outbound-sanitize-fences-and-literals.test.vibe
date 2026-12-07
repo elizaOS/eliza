@@ -1,0 +1,141 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  sanitizeOutboundTextOrThrow as sanitizeOutboundText,
+  sanitizeOutboundTextWithLiteralsOrThrow as sanitizeOutboundTextWithLiterals,
+} from "../src/security/outbound-sanitize.vibe"
+
+describe("outbound-sanitize fences, final tags, and literal spans", () => {
+  it("strips reasoning and tool tags between mid-line backtick spans while preserving tilde and 4-backtick fences", () => {
+    const inlineTripleBackticks = [
+      "Open with `` ``` `` on its own line.",
+      "<think>secret internal reasoning</think>",
+      "Close with `` ``` `` when done.",
+    ].join("\n")
+    assert.strictEqual(
+      sanitizeOutboundText(inlineTripleBackticks),
+      "Open with `` ``` `` on its own line.\n\nClose with `` ``` `` when done.",
+    )
+
+    const midLineBackticks = [
+      "prefix ``` one",
+      "<tool_call>{\"name\":\"exec\"}</tool_call>",
+      "suffix ``` two",
+    ].join("\n")
+    assert.strictEqual(
+      sanitizeOutboundText(midLineBackticks),
+      "prefix ``` one\n\nsuffix ``` two",
+    )
+
+    const fourBacktickFence = [
+      "````markdown",
+      "```",
+      "inner code",
+      "```",
+      "<think>documented syntax</think>",
+      "[LINK:https://example.com](Docs)",
+      "````",
+    ].join("\n")
+    assert.strictEqual(sanitizeOutboundText(fourBacktickFence), fourBacktickFence)
+
+    const tildeFence = [
+      "~~~xml",
+      "<think>documented tilde example</think>",
+      "~~~",
+    ].join("\n")
+    assert.strictEqual(sanitizeOutboundText(tildeFence), tildeFence)
+
+    assert.strictEqual(
+      sanitizeOutboundText("Inline ```<think>kept</think>``` example <think>stripped</think>"),
+      "Inline ```<think>kept</think>``` example",
+    )
+  })
+
+  it("unwraps <final> tags with quoted > attributes and interior tag whitespace", () => {
+    assert.strictEqual(
+      sanitizeOutboundText('<final hint="a > b">Hello world</final>'),
+      "Hello world",
+    )
+    assert.strictEqual(
+      sanitizeOutboundText("<final expr='x > y'>Answer</final>"),
+      "Answer",
+    )
+    assert.strictEqual(
+      sanitizeOutboundText("< final >Visible reply</ final >"),
+      "Visible reply",
+    )
+    assert.strictEqual(
+      sanitizeOutboundText("Keep <final-step>review</final-step> intact"),
+      "Keep <final-step>review</final-step> intact",
+    )
+  })
+
+  it("rejects literals splitting stop artifacts, spaced control tags, or quoted tag tails while allowing literals inside code", () => {
+    assert.throws(
+      () => sanitizeOutboundTextWithLiterals("Hello <|im_end|>", [{ start: 8, end: 14 }]),
+      /Outbound literal splits control syntax/,
+    )
+    assert.throws(
+      () => sanitizeOutboundTextWithLiterals("Done <STOP/>", [{ start: 6, end: 10 }]),
+      /Outbound literal splits control syntax/,
+    )
+    assert.throws(
+      () => sanitizeOutboundTextWithLiterals("< think>secret</think> Visible", [{ start: 0, end: 4 }]),
+      /Outbound literal splits control syntax/,
+    )
+    assert.throws(
+      () =>
+        sanitizeOutboundTextWithLiterals('<think hint="a > b">secret</think> Visible', [
+          { start: 17, end: 20 },
+        ]),
+      /Outbound literal splits control syntax/,
+    )
+
+    const codeWithLiteral = "Docs: `<think>demo</think>` <think>hidden</think> ok"
+    const codeResult = sanitizeOutboundTextWithLiterals(codeWithLiteral, [{ start: 8, end: 13 }])
+    assert.strictEqual(codeResult.text, "Docs: `<think>demo</think>`  ok")
+    assert.deepStrictEqual(codeResult.literalSpans, [{ start: 8, end: 13 }])
+    assert.strictEqual(
+      codeResult.text.slice(codeResult.literalSpans[0].start, codeResult.literalSpans[0].end),
+      "think",
+    )
+  })
+
+  it("degrades pseudo-links carrying literal spans with sorted idempotent ranges without rewriting literal bytes", () => {
+    const urlLiteralInput = "See [LINK:https://example.com/docs](Read more)"
+    const urlLiteralResult = sanitizeOutboundTextWithLiterals(urlLiteralInput, [
+      { start: 10, end: 34 },
+    ])
+    assert.strictEqual(urlLiteralResult.text, "See [Read more](https://example.com/docs)")
+    assert.deepStrictEqual(urlLiteralResult.literalSpans, [{ start: 16, end: 40 }])
+
+    const reorderedInput = "[LINK:https://example.com/item](Label)"
+    const reorderedResult = sanitizeOutboundTextWithLiterals(reorderedInput, [
+      { start: 26, end: 30 },
+      { start: 32, end: 37 },
+    ])
+    assert.strictEqual(reorderedResult.text, "[Label](https://example.com/item)")
+    assert.deepStrictEqual(reorderedResult.literalSpans, [
+      { start: 1, end: 6 },
+      { start: 28, end: 32 },
+    ])
+    assert.deepStrictEqual(
+      sanitizeOutboundTextWithLiterals(reorderedResult.text, reorderedResult.literalSpans),
+      reorderedResult,
+    )
+
+    const splitBracketInput = "[LINK:https://a.example/p]x[b]"
+    const splitBracketResult = sanitizeOutboundTextWithLiterals(splitBracketInput, [
+      { start: 25, end: 28 },
+    ])
+    assert.strictEqual(splitBracketResult.text, splitBracketInput)
+    assert.deepStrictEqual(splitBracketResult.literalSpans, [{ start: 25, end: 28 }])
+
+    const bracketLabelInput = "[LINK:https://example.com]([v1])"
+    const bracketLabelResult = sanitizeOutboundTextWithLiterals(bracketLabelInput, [
+      { start: 27, end: 31 },
+    ])
+    assert.strictEqual(bracketLabelResult.text, bracketLabelInput)
+    assert.deepStrictEqual(bracketLabelResult.literalSpans, [{ start: 27, end: 31 }])
+  })
+})
