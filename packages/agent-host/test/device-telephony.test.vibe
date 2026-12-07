@@ -158,9 +158,8 @@ module node {
     const operation = pending?.payload.operation as typeof sms | undefined
     if (pending === undefined || operation?.type !== "sms_send" || operation.body !== sms.body)
       throw new Error("The turn did not offer its SMS for review")
-    const { body, recipients, subscriptionId, type } = operation
     await applied(client, pending, pending.id, {
-      kind: "sms-send", operationId: pending.id, bindingHash: bindingHash({ body, recipients, subscriptionId, type }), subscriptionId, status: "submitted", createdAt: 1,
+      kind: "sms-send", operationId: pending.id, bindingHash: bindingHash(operation), subscriptionId: operation.subscriptionId, status: "submitted", createdAt: 1,
       parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "unknown", delivery: "unknown" }],
     })
     const notes = async (id: string) => {

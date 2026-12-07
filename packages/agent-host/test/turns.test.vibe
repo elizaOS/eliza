@@ -524,10 +524,10 @@ module node {
     const at = `/api/client-devices/proposals/${pending.id}`
     await client.call("POST", `${at}/decision`, { digest: pending.digest, decision: "approve" })
     const claimed = (await client.call("POST", `${at}/claim`, { digest: pending.digest })).json as { proposal: PhoneRequest }
-    const { body, recipients, subscriptionId, type } = pending.payload.operation as typeof sms
+    const operation = pending.payload.operation as typeof sms
     const receipt = await client.call("POST", `${at}/receipt`, {
       digest: pending.digest, attemptId: claimed.proposal.execution?.attemptId ?? "", receipt: { outcome: "applied", operationId: pending.id, result: {
-        kind: "sms-send", operationId: pending.id, bindingHash: bindingHash({ body, recipients, subscriptionId, type }), subscriptionId, status: "submitted", createdAt: 1,
+        kind: "sms-send", operationId: pending.id, bindingHash: bindingHash(operation), subscriptionId: operation.subscriptionId, status: "submitted", createdAt: 1,
         parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "unknown", delivery: "unknown" }],
       } },
     })

@@ -338,8 +338,8 @@ it("Propose only operations the device can check: only a reversible local operat
 })
 
 it("Learn exactly what the device did: a SIM send settles only on evidence that names its claim", () => {
-  const { body, recipients, subscriptionId, type } = sms
-  const bindingHash = digestOf({ body, recipients, subscriptionId, type })
+  const { subscriptionId } = sms
+  const bindingHash = digestOf(checked(sms).operation)
   const sent = { kind: "sms-send", operationId: "claim-1", subscriptionId, bindingHash, status: "sent", createdAt: 1,
     parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" }] }
   assert.strictEqual(outcome(sms, { outcome: "applied", operationId: "claim-1", result: sent }), "ReportedApplied")
@@ -352,6 +352,15 @@ it("Learn exactly what the device did: a SIM send settles only on evidence that 
   assert.strictEqual(outcome(sms, { outcome: "unknown", operationId: "claim-1" }), "ReportedUnknown")
   assert.strictEqual(outcome(sms, { outcome: "failed", code: "DEVICE_NOT_DISPATCHED" }), "ReportedNothingRan")
   assert.strictEqual(outcome(sms, { outcome: "applied", operationId: "claim-1", result: { ...sent, bindingHash: digest } }), "refused")
+  const reorderedHash = digestOf({ body: sms.body, recipients: sms.recipients, subscriptionId, type: sms.type })
+  assert.strictEqual(outcome(sms, { outcome: "applied", operationId: "claim-1", result: { ...sent, bindingHash: reorderedHash } }), "refused")
+  const mms = samples.MmsSend
+  const mmsHash = digestOf(checked(mms).operation)
+  const mmsSent = { kind: "mms-send", operationId: "claim-1", subscriptionId: 1, bindingHash: mmsHash, status: "sent", createdAt: 1 }
+  assert.strictEqual(outcome(mms, { outcome: "applied", operationId: "claim-1", result: mmsSent }), "ReportedApplied")
+  const mmsReorderedHash = digestOf({ attachments: (mms as { attachments: unknown }).attachments, body: (mms as { body: string }).body,
+    recipients: (mms as { recipients: unknown }).recipients, subscriptionId: 1, type: (mms as { type: string }).type })
+  assert.strictEqual(outcome(mms, { outcome: "applied", operationId: "claim-1", result: { ...mmsSent, bindingHash: mmsReorderedHash } }), "refused")
 })
 
 it("Learn exactly what the device did: phone results are evidence, and only a draft or SIM refusal is trusted", () => {

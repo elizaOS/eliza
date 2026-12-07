@@ -77,9 +77,9 @@ function modemOutcome(status: typeof SmsSent.Type.status): Evidence {
 }
 
 function smsEvidence(result: typeof SmsSent.Type, operation: typeof SmsSend.Type, { operationId }: ReceiptContext): Evidence | undefined {
-  const { body, recipients, subscriptionId, type } = operation
+  const { recipients, subscriptionId } = operation
   if (result.operationId !== operationId || result.subscriptionId !== subscriptionId ||
-      result.bindingHash !== bindingHash({ body, recipients, subscriptionId, type })) return undefined
+      result.bindingHash !== bindingHash(operation)) return undefined
   const counts = recipients.map(() => 0)
   let previous = 0
   for (const [index, part] of result.parts.entries()) {
@@ -100,10 +100,9 @@ function smsEvidence(result: typeof SmsSent.Type, operation: typeof SmsSend.Type
 }
 
 function mmsEvidence(result: typeof MmsSent.Type, operation: typeof MmsSend.Type, { operationId }: ReceiptContext): Evidence | undefined {
-  const { body, recipients, subscriptionId, type } = operation
-  const attachments = operation.attachments.map(({ contentType, name, sha256, size }) => ({ contentType, name, sha256, size }))
+  const { subscriptionId } = operation
   return result.operationId === operationId && result.subscriptionId === subscriptionId &&
-    result.bindingHash === bindingHash({ attachments, body, recipients, subscriptionId, type }) ? modemOutcome(result.status) : undefined
+    result.bindingHash === bindingHash(operation) ? modemOutcome(result.status) : undefined
 }
 
 schema PhoneDial {
