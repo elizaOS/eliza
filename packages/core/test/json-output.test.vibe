@@ -1,0 +1,81 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseJsonObject } from "../src/runtime/json-output.vibe"
+
+describe("json-output parseJsonObject fences and trailing-backslash string repairs", () => {
+  it("unwraps whole jsonc and json5 fences without parsing brace-bearing fence attributes", () => {
+    const attributedJsonc = [
+      "```jsonc title='{\"meta\":true}'",
+      "{\"ok\":true,\"source\":\"body\"}",
+      "```",
+    ].join("\n")
+    const attributedJson5 = [
+      "~~~JSON5 meta={\" wrapper \":1}",
+      "{\"ok\":true,\"source\":\"tilde\"}",
+      "~~~",
+    ].join("\n")
+
+    assert.deepStrictEqual(parseJsonObject(attributedJsonc), {
+      ok: true,
+      source: "body",
+    })
+    assert.deepStrictEqual(parseJsonObject(attributedJson5), {
+      ok: true,
+      source: "tilde",
+    })
+    assert.deepStrictEqual(
+      parseJsonObject("```jsonc{\"ok\":true}```"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonObject("```json5 {\"ok\":true}```"),
+      { ok: true },
+    )
+  })
+
+  it("repairs unescaped trailing backslashes on object property keys", () => {
+    const raw = "{\"C:\\\": \"system\", \"D:\\\": {\"nested\\\\\": 42}}"
+    assert.deepStrictEqual(parseJsonObject(raw), {
+      "C:\\": "system",
+      "D:\\": { "nested\\": 42 },
+    })
+  })
+
+  it("preserves valid escaped quotes followed by JSON punctuation when another field has a trailing backslash", () => {
+    const raw = [
+      "{",
+      "  \"dir\": \"C:\\\",",
+      "  \"commaQuote\": \"He said \\\"hello\\\", world\",",
+      "  \"trailingCommaSpace\": \"say \\\"hello\\\", \",",
+      "  \"jsonObj\": \"{\\\"a\\\": \\\"b\\\"}\",",
+      "  \"jsonArr\": \"[\\\"x\\\", \\\"y\\\"]\",",
+      "  \"bracedTemplate\": \"use {\\\"x\\\"} here\"",
+      "}",
+    ].join("\n")
+
+    assert.deepStrictEqual(parseJsonObject(raw), {
+      dir: "C:\\",
+      commaQuote: "He said \"hello\", world",
+      trailingCommaSpace: "say \"hello\", ",
+      jsonObj: "{\"a\": \"b\"}",
+      jsonArr: "[\"x\", \"y\"]",
+      bracedTemplate: "use {\"x\"} here",
+    })
+  })
+
+  it("repairs trailing backslashes inside arrays without breaking escaped quotes in sibling array strings", () => {
+    const raw =
+      "{\"paths\": [\"C:\\\", \"say \\\"hi\\\", friend\", \"say \\\"hi\\\", \", \"[\\\"a\\\"]\", \"D:\\\"], \"ok\": true}"
+
+    assert.deepStrictEqual(parseJsonObject(raw), {
+      paths: [
+        "C:\\",
+        "say \"hi\", friend",
+        "say \"hi\", ",
+        "[\"a\"]",
+        "D:\\",
+      ],
+      ok: true,
+    })
+  })
+})
