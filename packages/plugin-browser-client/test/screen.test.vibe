@@ -9,7 +9,7 @@ import {
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
@@ -1123,6 +1123,9 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
       normalPage.kind, privatePage.kind, readingQuestion, readingAloud.state.phase,
+      readingLabelOf("a".repeat(119) + "\u{1F600}", "https://example.com/"),
+      readingLabelOf("a".repeat(120) + "\u{1F600}", "https://example.com/"),
+      readingLabelOf(undefined, "https://example.com/"), readingLabelOf("Example", "https://example.com/"),
     ],
     [
       "NeedPage", "PeerCall", "EmbeddedPeer",
@@ -1131,6 +1134,8 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "RemoteSucceeded", "absent",
       1, true, true,
       "Normal", "Private", "WithText", "Reading",
+      "a".repeat(119) + "\u{1F600}", "a".repeat(120),
+      "https://example.com/", "Example",
     ],
   )
 })
