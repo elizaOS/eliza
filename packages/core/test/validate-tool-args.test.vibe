@@ -1,0 +1,268 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  type JsonSchema,
+  validateSchema,
+  validateToolArgsOrThrow,
+} from "../src/actions/validate-tool-args.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+describe("validate-tool-args unions, parameter normalization, and schema defaults", () => {
+  it("validates typed union sibling constraints against branch-normalized values and threads anyOf normalization into oneOf", () => {
+    const schema: JsonSchema = {
+      type: "string",
+      minLength: 4,
+      maxLength: 4,
+      pattern: "^[a-z]+$",
+      anyOf: [
+        { type: "string", enum: ["fast", "slow"] },
+        { type: "string", enum: ["auto"] },
+      ],
+      oneOf: [
+        { type: "string", pattern: "^fast$" },
+        { type: "string", pattern: "^(slow|auto)$" },
+      ],
+    }
+
+    const errors: string[] = []
+    const normalized = validateSchema(schema, " fast ", "mode", errors)
+    assert.deepStrictEqual({ normalized, errors }, {
+      normalized: "fast",
+      errors: [],
+    })
+  })
+
+  it("coerces JSON-stringified objects and folds case-insensitive enums across nullable union parameter schemas", () => {
+    const action: Action = {
+      name: "NULLABLE_UNION_PARAMS",
+      description: "Test nullable object and enum union normalization.",
+      parameters: [
+        {
+          name: "filter",
+          description: "Optional filter object or null.",
+          required: false,
+          schema: {
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  owner: { type: "string" },
+                },
+                required: ["owner"],
+              },
+              { type: "null" },
+            ],
+          },
+        },
+        {
+          name: "travelMode",
+          description: "Optional travel mode or null.",
+          required: false,
+          caseInsensitiveEnum: true,
+          schema: {
+            anyOf: [
+              { type: "string", enum: ["DRIVE", "WALK", "TRANSIT"] },
+              { type: "null" },
+            ],
+          },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+
+    const result = validateToolArgsOrThrow(action, {
+      filter: "{\"owner\":\"alice\"}",
+      travelMode: " transit ",
+    })
+    assert.deepStrictEqual(result, {
+      valid: true,
+      args: {
+        filter: { owner: "alice" },
+        travelMode: "TRANSIT",
+      },
+      errors: [],
+    })
+
+    const explicitNulls = validateToolArgsOrThrow(action, {
+      filter: null,
+      travelMode: null,
+    })
+    assert.deepStrictEqual(explicitNulls, {
+      valid: true,
+      args: {
+        filter: null,
+        travelMode: null,
+      },
+      errors: [],
+    })
+
+    const mixedStringOrObjectAction: Action = {
+      name: "MIXED_UNION_PARAMS",
+      description: "Preserve string branch when string is allowed alongside object.",
+      parameters: [
+        {
+          name: "payload",
+          description: "Object or raw JSON string.",
+          required: true,
+          schema: {
+            anyOf: [
+              { type: "string" },
+              {
+                type: "object",
+                properties: { owner: { type: "string" } },
+                required: ["owner"],
+              },
+            ],
+          },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+    const preservedString = validateToolArgsOrThrow(mixedStringOrObjectAction, {
+      payload: "{\"owner\":\"alice\"}",
+    })
+    assert.deepStrictEqual(preservedString, {
+      valid: true,
+      args: { payload: "{\"owner\":\"alice\"}" },
+      errors: [],
+    })
+
+    const enumOrFreeStringAction: Action = {
+      name: "ENUM_OR_FREE_STRING",
+      description: "Preserve free-string casing when union includes unconstrained string.",
+      parameters: [
+        {
+          name: "label",
+          description: "Preset enum or custom string.",
+          required: true,
+          caseInsensitiveEnum: true,
+          schema: {
+            anyOf: [
+              { type: "string", enum: ["DRIVE", "WALK"] },
+              { type: "string" },
+            ],
+          },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+    assert.deepStrictEqual(
+      validateToolArgsOrThrow(enumOrFreeStringAction, { label: "drive" }),
+      {
+        valid: true,
+        args: { label: "drive" },
+        errors: [],
+      },
+    )
+  })
+
+  it("admits legacyRequiredAlternatives when canonical key is undefined and omits valid undefined optionals from invalidParameterNames", () => {
+    const action: Action = {
+      name: "SEND_MESSAGE_LEGACY_ALT",
+      description: "Send message with legacy recipient alias.",
+      parameters: [
+        {
+          name: "to",
+          description: "Canonical destination.",
+          required: true,
+          legacyRequiredAlternatives: ["recipient"],
+          schema: { type: "string", minLength: 2 },
+        },
+        {
+          name: "recipient",
+          description: "Legacy destination alias.",
+          required: false,
+          schema: { type: "string", minLength: 2 },
+        },
+        {
+          name: "note",
+          description: "Optional note.",
+          required: false,
+          schema: { type: "string" },
+        },
+        {
+          name: "retries",
+          description: "Optional retry count.",
+          required: false,
+          schema: { type: "integer", minimum: 0 },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+
+    const admitted = validateToolArgsOrThrow(action, {
+      to: undefined,
+      recipient: "+15551234567",
+      note: undefined,
+    })
+    assert.deepStrictEqual(admitted, {
+      valid: true,
+      args: { recipient: "+15551234567" },
+      errors: [],
+    })
+
+    const invalidRetries = validateToolArgsOrThrow(action, {
+      to: "+15551234567",
+      note: undefined,
+      retries: "three",
+    })
+    assert.deepStrictEqual(invalidRetries, {
+      valid: false,
+      args: undefined,
+      errors: ["Argument 'retries' expected integer, got string"],
+      invalidParameterNames: ["retries"],
+    })
+  })
+
+  it("clones mutable object and array schema defaults so caller mutations do not corrupt subsequent validations", () => {
+    const action: Action = {
+      name: "MUTABLE_DEFAULTS_ACTION",
+      description: "Action with mutable container defaults.",
+      parameters: [
+        {
+          name: "tags",
+          description: "Tag list.",
+          required: false,
+          schema: {
+            type: "array",
+            items: { type: "string" },
+            default: ["general"],
+          },
+        },
+        {
+          name: "options",
+          description: "Options bag.",
+          required: false,
+          schema: {
+            type: "object",
+            properties: {
+              retries: { type: "integer" },
+            },
+            default: { retries: 2 },
+          },
+        },
+      ],
+      validate: async () => true,
+      handler: async () => ({ success: true }),
+    }
+
+    const first = validateToolArgsOrThrow(action, {})
+    assert.isTrue(first.valid)
+    ;(first.args?.tags as string[]).push("mutated")
+    ;(first.args?.options as Record<string, unknown>).retries = 99
+
+    const second = validateToolArgsOrThrow(action, {})
+    assert.deepStrictEqual(second, {
+      valid: true,
+      args: {
+        tags: ["general"],
+        options: { retries: 2 },
+      },
+      errors: [],
+    })
+  })
+})

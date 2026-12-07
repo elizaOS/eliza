@@ -119,6 +119,39 @@ function validateNumberBounds(
   }
 }
 
+function cloneDefaultValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(cloneDefaultValue)
+  }
+  if (isRecord(value)) {
+    const copy: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      defineOwnValue(copy, key, cloneDefaultValue(entry))
+    }
+    return copy
+  }
+  return value
+}
+
+function collectEnumChoices(
+  schema: JsonSchema | undefined,
+): Array<string | number | boolean | null> | undefined {
+  if (!schema) return undefined
+  if (schema.enum && schema.enum.length > 0) return schema.enum
+  const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
+  if (branches.length === 0) return undefined
+  const seen = new Set<string | number | boolean | null>()
+  for (const branch of branches) {
+    if (branch.type === "string" && (!branch.enum || branch.enum.length === 0)) {
+      return undefined
+    }
+    for (const choice of collectEnumChoices(branch) ?? []) {
+      seen.add(choice)
+    }
+  }
+  return seen.size > 0 ? [...seen] : undefined
+}
+
 function validateObject(
   schema: JsonSchema,
   value: Record<string, unknown>,
@@ -183,7 +216,7 @@ function validateObject(
       childSchema.default !== undefined
       && !(schema.required ?? []).includes(key)
     ) {
-      defineOwnValue(output, key, childSchema.default)
+      defineOwnValue(output, key, cloneDefaultValue(childSchema.default))
     }
   }
 
@@ -221,10 +254,10 @@ export function validateSchema(
 
   if (schema.oneOf && schema.oneOf.length > 0) {
     let matches = 0
-    let matched: unknown = value
+    let matched: unknown = unionValue
     for (const branch of schema.oneOf) {
       const branchErrors: string[] = []
-      const result = validateSchema(branch, value, path, branchErrors)
+      const result = validateSchema(branch, unionValue, path, branchErrors)
       if (branchErrors.length === 0) {
         matches++
         matched = result
@@ -256,11 +289,7 @@ export function validateSchema(
       }
       return unionValue
     }
-    const before = errors.length
-    const normalized = validateSchema(siblings, value, path, errors)
-    return errors.length === before && unionValue !== value
-      ? validateSchema(siblings, unionValue, path, errors)
-      : normalized
+    return validateSchema(siblings, unionValue, path, errors)
   }
 
   switch (schema.type) {
@@ -389,18 +418,18 @@ effect function normalizeModelParameters(
     const schema = parameter.schema
     let value = suppliedValue
     if (parameter.caseInsensitiveEnum && typeof suppliedValue === "string") {
-      const choices = toolSchema.properties[parameter.name]?.enum
+      const choices = collectEnumChoices(toolSchema.properties[parameter.name])
       if (choices !== undefined && !choices.includes(suppliedValue)) {
         const folded = suppliedValue.trim().toLowerCase()
         const matches = choices.filter((choice) => typeof choice === "string" && choice.trim().toLowerCase() === folded)
         if (matches.length === 1) value = matches[0]
       }
     }
+    const unionBranches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
     const requiresObject = schema.type === "object"
       || (schema.type === undefined
-        && Boolean(schema.anyOf?.length || schema.oneOf?.length)
-        && (schema.anyOf ?? []).every((branch) => branch.type === "object")
-        && (schema.oneOf ?? []).every((branch) => branch.type === "object"))
+        && unionBranches.some((branch) => branch.type === "object")
+        && unionBranches.every((branch) => branch.type === "object" || branch.type === "null"))
 
     if (requiresObject && typeof suppliedValue === "string") {
       const parsed = Effect.try(() => JSON.parse(suppliedValue) as unknown) catch () => undefined
@@ -439,7 +468,7 @@ function admitLegacyRequiredAlternatives(
   args: Record<string, unknown>,
 ): ActionParametersJsonSchema {
   const required = schema.required.filter((name) => {
-    if (Object.hasOwn(args, name)) return true
+    if (Object.hasOwn(args, name) && args[name] !== undefined) return true
     const parameter = action.parameters?.find((entry) => entry.name === name)
     const canonical = schema.properties[name]
     if (canonical?.type !== "string") return true
@@ -507,7 +536,13 @@ export effect function validateToolArgs(
     errors,
   )
   const invalidParameterNames = Object.keys(normalizedArgs).filter(
-    (name) => !Object.hasOwn(validatedArgs, name),
+    (name) =>
+      !Object.hasOwn(validatedArgs, name)
+      && (
+        normalizedArgs[name] !== undefined
+        || !Object.hasOwn(admissionSchema.properties, name)
+        || admissionSchema.required.includes(name)
+      ),
   )
 
   return {
