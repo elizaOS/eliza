@@ -166,9 +166,11 @@ function inspectString(
     }
   }
 
-  const malformedCandidates = fencedCandidates.length > 0
-    ? fencedCandidates
-    : [unwrapUnclosedJsonFence(text) ?? text]
+  const malformedCandidates = (
+    fencedCandidates.length > 0
+      ? fencedCandidates
+      : [unwrapUnclosedJsonFence(text) ?? text]
+  ).map(decodeJsonUnicodeEscapes)
   for (const candidate of malformedCandidates) {
     const malformedEnvelope = classifyMalformedControl(candidate)
     if (malformedEnvelope) {
@@ -310,6 +312,9 @@ function unwrapUnclosedJsonFence(text: string): string | undefined {
   const opening = span.openLine.slice(span.indent.length + span.marker.length).trim()
   const afterOpenLine = text.slice(text.indexOf("\n") + 1).trim()
   if (!opening) return afterOpenLine || undefined
+  if (opening.startsWith("{") || opening.startsWith("[")) {
+    return afterOpenLine ? `${opening}\n${afterOpenLine}` : opening
+  }
   const label = opening.split(/\s+/u)[0]?.toLowerCase() ?? ""
   if (JSON_FENCE_LANGUAGES.some((lang) => lang === label)) {
     const inlineStart = opening.slice(label.length).trim()
@@ -425,6 +430,48 @@ function isReplyEnvelope(record: Record<string, unknown>): boolean {
   )
 }
 
+const HEX_FOUR = /^[0-9a-fA-F]{4}$/
+
+function decodeJsonUnicodeEscapes(text: string): string {
+  if (!text.includes("\\u")) return text
+  let output = ""
+  let inString = false
+  for (let index = 0; index < text.length; index++) {
+    const ch = text[index] as string
+    if (!inString) {
+      if (ch === "\"") inString = true
+      output += ch
+      continue
+    }
+    if (ch === "\"") {
+      inString = false
+      output += ch
+      continue
+    }
+    if (ch === "\\") {
+      const next = text[index + 1]
+      if (next === undefined) {
+        output += ch
+        break
+      }
+      const hex = next === "u" ? text.slice(index + 2, index + 6) : ""
+      if (hex.length === 4 && HEX_FOUR.test(hex)) {
+        const code = Number.parseInt(hex, 16)
+        if (code === 0x22) output += "\\\""
+        else if (code === 0x5c) output += "\\\\"
+        else output += String.fromCharCode(code)
+        index += 5
+        continue
+      }
+      output += ch + next
+      index += 1
+      continue
+    }
+    output += ch
+  }
+  return output
+}
+
 function classifyMalformedControl(
   text: string,
 ): UserVisibleControlEnvelope | undefined {
@@ -462,7 +509,7 @@ function classifyMalformedControl(
   const hasPrimaryToolName = /"(?:name|toolName|tool|actionName|function)"\s*:\s*"\s*(?:functions\.)?[A-Z][A-Z0-9_.:-]*\s*"/.test(
     text,
   )
-  const hasAnyNonEmptyPrimaryName = /"(?:name|toolName|tool|actionName)"\s*:\s*"\s*[^"\s]/.test(
+  const hasAnyNonEmptyPrimaryName = /"(?:name|toolName|tool|actionName|function)"\s*:\s*"\s*[^"\s]/.test(
     text,
   )
   const hasTypeToolName = /"type"\s*:\s*"\s*(?:functions\.)?[A-Z][A-Z0-9_.:-]*\s*"/.test(

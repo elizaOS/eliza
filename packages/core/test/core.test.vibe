@@ -6352,6 +6352,9 @@ it('Sanitize user-visible model output across fenced, narrated, and truncated en
   const benignUnclosedFence = '```json\n{"users":[{"id":1'
   const aliceAdmin = '{"name":"Alice","type":"ADMIN","params":{"role":"owner"}}'
   const aliceAdminTruncated = '{"name":"Alice","type":"ADMIN","params":{"role":"ow'
+  const helperFnComplete = '{"function":"helper","type":"SEND_EMAIL","input":{"to":"alice"}}'
+  const helperFnTruncated = '{"function":"helper","type":"SEND_EMAIL","input":{"to":"alice'
+  const escapedBackslashKeyTruncated = '{"\\\\u0061ction":"SEND_EMAIL","parameters":{"to":"alice'
   const uppercaseDocTruncated = '{"name":"README","summary":"Project overview'
   const todoTruncated = '{"completed":true,"title":"Buy milk'
 
@@ -6369,6 +6372,8 @@ it('Sanitize user-visible model output across fenced, narrated, and truncated en
     attributedFenceAction: sanitizeUserVisibleModelOutput('```json title="plan.json"\n{"action":"SEND_EMAIL","parameters":{}}\n```'),
     inlineOpenerFenceAction: sanitizeUserVisibleModelOutput('```json {"action":"SEND_EMAIL",\n"parameters":{"to":"a@b.com"}}\n```'),
     unclosedFenceAction: sanitizeUserVisibleModelOutput('```json\n{"action":"SEND_EMAIL","parameters":{"to":"alice'),
+    unclosedBareAttachedAction: sanitizeUserVisibleModelOutput('```{\n"action":"SEND_EMAIL",\n"parameters":{"to":"alice'),
+    unclosedBareAttachedArrayReply: sanitizeUserVisibleModelOutput('~~~[\n{"messageToUser":"Hello'),
     unclosedTildeReply: sanitizeUserVisibleModelOutput('~~~json\n{"messageToUser":"Hello'),
     emptyNameToolCall: sanitizeUserVisibleModelOutput('{"name":"","toolName":"SEND_EMAIL","arguments":{"to":"a@b.com"}}'),
     labeledNameToolCall: sanitizeUserVisibleModelOutput('{"name":"tool_call","tool":"SEND_EMAIL","args":{"to":"a@b.com"}}'),
@@ -6376,6 +6381,12 @@ it('Sanitize user-visible model output across fenced, narrated, and truncated en
     blankNameTypeToolCall: sanitizeUserVisibleModelOutput('{"name":"  ","type":"SEND_EMAIL","arguments":{"to":"a@b.com"}}'),
     aliceAdmin: sanitizeUserVisibleModelOutput(aliceAdmin),
     aliceAdminTruncated: sanitizeUserVisibleModelOutput(aliceAdminTruncated),
+    helperFnComplete: sanitizeUserVisibleModelOutput(helperFnComplete),
+    helperFnTruncated: sanitizeUserVisibleModelOutput(helperFnTruncated),
+    blankFnTypeTruncated: sanitizeUserVisibleModelOutput('{"function":"  ","type":"SEND_EMAIL","input":{"to":"alice'),
+    unicodeEscapedActionTruncated: sanitizeUserVisibleModelOutput('{"\\u0061ction":"SEND_EMAIL","parameters":{"to":"alice'),
+    unicodeEscapedReplyTruncated: sanitizeUserVisibleModelOutput('{"\\u006dessageToUser":"Hello'),
+    escapedBackslashKeyTruncated: sanitizeUserVisibleModelOutput(escapedBackslashKeyTruncated),
     emptyDecisionFallbackRoute: looksLikeEvaluatorEnvelopeJson('{"decision":"","route":"FINISH","success":true}'),
     paddedDecision: looksLikeEvaluatorEnvelopeJson('{"decision":" next_recommended ","recommendedToolCallId":"call_1"}'),
     truncatedArrayAction: looksLikeActionEnvelopeJson('[{"action":"SEND_EMAIL","parameters":{"to":"alice'),
@@ -6402,6 +6413,8 @@ it('Sanitize user-visible model output across fenced, narrated, and truncated en
     attributedFenceAction: { kind: "control", envelope: "action", malformed: false, fieldPath: [] },
     inlineOpenerFenceAction: { kind: "control", envelope: "action", malformed: false, fieldPath: [] },
     unclosedFenceAction: { kind: "control", envelope: "action", malformed: true, fieldPath: [] },
+    unclosedBareAttachedAction: { kind: "control", envelope: "action", malformed: true, fieldPath: [] },
+    unclosedBareAttachedArrayReply: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
     unclosedTildeReply: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
     emptyNameToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
     labeledNameToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
@@ -6409,6 +6422,12 @@ it('Sanitize user-visible model output across fenced, narrated, and truncated en
     blankNameTypeToolCall: { kind: "control", envelope: "planner", malformed: false, fieldPath: [] },
     aliceAdmin: { kind: "text", text: aliceAdmin, format: "json", fieldPath: [] },
     aliceAdminTruncated: { kind: "text", text: aliceAdminTruncated, format: "plain", fieldPath: [] },
+    helperFnComplete: { kind: "text", text: helperFnComplete, format: "json", fieldPath: [] },
+    helperFnTruncated: { kind: "text", text: helperFnTruncated, format: "plain", fieldPath: [] },
+    blankFnTypeTruncated: { kind: "control", envelope: "planner", malformed: true, fieldPath: [] },
+    unicodeEscapedActionTruncated: { kind: "control", envelope: "action", malformed: true, fieldPath: [] },
+    unicodeEscapedReplyTruncated: { kind: "invalid", reason: "reply-envelope-without-text", fieldPath: [] },
+    escapedBackslashKeyTruncated: { kind: "text", text: escapedBackslashKeyTruncated, format: "plain", fieldPath: [] },
     emptyDecisionFallbackRoute: true,
     paddedDecision: true,
     truncatedArrayAction: true,
