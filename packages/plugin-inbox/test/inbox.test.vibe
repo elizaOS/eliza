@@ -1030,9 +1030,20 @@ const ownerMemory = (agentId: string, source = "device", entityId = agentId, tex
   }
 }
 
+module inboxWire {
+  export function callInbox(port: number, token: string, method: "GET" | "POST", path: string, body?: object) {
+    return fetch(`http://127.0.0.1:${port}/api/lifeops/inbox/${path}`, {
+      method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000),
+    })
+  }
+}
+
+import { callInbox } from inboxWire
+
 effect function openInboxRouteJourney(runtime: IAgentRuntime) {
   const token = "inbox-triage-route-journey".repeat(3)
-  const routes = { name: "inbox-triage-route-journey", routes: inboxRoutes(() => runtime) }
+  const routes = { name: "inbox-triage-route-journey", description: "Inbox route journey", routes: inboxRoutes(() => runtime) }
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "inbox-triage-route-" })
@@ -1151,10 +1162,7 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   const { binding, token } = try openInboxRouteJourney(runtime)
   if (binding.kind !== "http") return try Effect.die("Expected the local Inbox HTTP binding")
-  const call = (method: "GET" | "POST", path: string, body?: object) => fetch(`http://127.0.0.1:${binding.port}/api/lifeops/inbox/${path}`, {
-    method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000),
-  })
+  const call = (method: "GET" | "POST", path: string, body?: object) => callInbox(binding.port, token, method, path, body)
   const badPost = try promise(() => call("POST", "triage", {}))
   const badItemsPost = try promise(() => call("POST", "triage", { messages: [null, { source: "" }] }))
   const badClassGet = try promise(() => call("GET", "triage?classification=invalid"))
