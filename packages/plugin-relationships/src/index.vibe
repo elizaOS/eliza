@@ -59,14 +59,14 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
     effect snapshot(_tenant: string) {
       return snapshotFromGraph(state)
     },
-    mutate: (event) => lock.withPermits(1)(effect {
+    effect mutate(event: Event) {
       const next = apply(state, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
       state = next
       return state
     },
-    merge: (tenant, seenRevision, targetId, sourceIds, _edges) => lock.withPermits(1)(effect {
+    effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
       if (state.revision !== seenRevision) return false
       const next = apply(state, {
         type: "mergeGraphEntities",
@@ -77,7 +77,7 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
       if (next === undefined) return false
       state = next
       return true
-    }),
+    },
   }
 }
 
