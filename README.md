@@ -82,3 +82,7 @@ diff tidy by removing unnecessary files and dead, redundant, or superseded
 code. Prose comments in code are banned. Every PR must satisfy the
 Vibestack requirements and TypeScript conventions before merge.
 [Contributing guide](CONTRIBUTING.md#pull-requests) · [Agent procedure](AGENTS.md#pull-requests)
+
+## Related MCP server
+
+- [DefiLlama TVL and Stablecoins MCP](https://mcpstamp.com/free-servers/defillama-tvl-stablecoins-mcp/) lets AI agents query DeFi protocol TVL and stablecoin market data with zero API keys.
