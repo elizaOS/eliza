@@ -33,6 +33,7 @@ export {
   type ProposalGrounding, type ProposalText, type ReadContinuation, type SwappedValue,
 } from "./device-actions/proposal/registry.vibe"
 export { deviceTurnFor, deviceTurnPort } from "./device-actions/proposal/turn.vibe"
+export { exactScreenIntentOf, type ExactScreenIntent } from "./device-actions/proposal/families/screen.vibe"
 export { photosViewGuidance, shownPhoto, type ShownPhoto } from "./device-actions/photos-view.vibe"
 export { negotiatedOwnerTurn, type OwnerTurnFields } from "./device-actions/test-turn.vibe"
 export { deviceOwner } from "./device-actions/device-owner.auth.vibe"

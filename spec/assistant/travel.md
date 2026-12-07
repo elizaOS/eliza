@@ -9,7 +9,7 @@ While a tick falls within the trip the owner is travelling
 ([time zone](./timezone.md)); a trip told in conversation names no
 destination zone, so the owner's clock stays on the zone they stated.
 
-After each owner message a model reads whether the owner says they
+For an eligible owner message a model reads whether the owner says they
 themselves are away now, are back, or neither: someone else's trip, a trip
 only planned and a question are neither, and the words are never matched
 against a pattern. With "away" it writes the return the owner named as a
@@ -98,10 +98,13 @@ pure def lawAPassedDayWithItsYearIsNotKept(r: StatedReturn, today: int, now: int
 > As an owner, I want to tell the assistant my time zone and my trips as I
 > would tell a person, and have each turn know which clock I am on.
 
-### After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused
+### The model reads eligible owner messages for a zone or trip, and refuses answers of any other shape
 
 The assistant checks that the message comes from its owner before asking
-the model and again before keeping a fact. The model answers the trip as a
+the model and again before keeping a fact. An exact typed screen question
+or instruction with a valid current screen stays in the screen interaction.
+The owner can still state a zone or trip while their screen is shared.
+Screen permissions and reviews keep their own checks. The model answers the trip as a
 word, `away`, `back` or `none`, and the
 return day as written, empty when none was named; and the zone as written,
 empty when the message states none. An answer with another field, a word
@@ -113,6 +116,8 @@ the effect outside it.
 
 ```quint
 import agent.* from "../kinds/agent"
+pure def readsOwnerFacts(canonicalOwner: bool, exactScreenIntent: bool): bool =
+  canonicalOwner and not(exactScreenIntent)
 type TravelWord = Away | Back | None
 type OwnerTravelEvaluatorInput = ReadsTravel({ signal: TravelWord, until: str })
 type OwnerTimezoneEvaluatorInput = ReadsZone({ zone: str })
