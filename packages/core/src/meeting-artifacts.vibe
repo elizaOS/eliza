@@ -359,6 +359,12 @@ function validateTranscriptSpans({
     if (!isObjectRecord(row)) return
     requireTimeRange(row, `transcriptSpans[${index}]`, errors)
     if (
+      row.confidence !== undefined
+      && (!isNumber(row.confidence) || row.confidence < 0 || row.confidence > 1)
+    ) {
+      errors.push(`transcriptSpans[${index}].confidence must be in [0,1]`)
+    }
+    if (
       !isNonEmptyString(row.sourceStreamId)
       || !streamIds.has(row.sourceStreamId)
     ) {
@@ -397,6 +403,14 @@ function validateTranscriptSpans({
       if (!isNonEmptyString(word.text)) {
         errors.push(
           `transcriptSpans[${index}].words[${wordIndex}].text is required`,
+        )
+      }
+      if (
+        word.confidence !== undefined
+        && (!isNumber(word.confidence) || word.confidence < 0 || word.confidence > 1)
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].confidence must be in [0,1]`,
         )
       }
       requireTimeRange(
@@ -496,6 +510,12 @@ export function validateMeetingArtifact(
     if (!isNonEmptyString(row.mimeType)) {
       errors.push(`media[${index}].mimeType is required`)
     }
+    if (
+      row.durationMs !== undefined
+      && (!isNumber(row.durationMs) || row.durationMs < 0)
+    ) {
+      errors.push(`media[${index}].durationMs must be a non-negative number`)
+    }
   })
 
   streams.forEach((row, index) => {
@@ -567,6 +587,21 @@ export function validateMeetingArtifact(
             `diarizedSpeakers[${index}].name.confidence must be in [0,1]`,
           )
         }
+        if (name.evidenceSpanIds !== undefined) {
+          if (!Array.isArray(name.evidenceSpanIds)) {
+            errors.push(
+              `diarizedSpeakers[${index}].name.evidenceSpanIds must be an array`,
+            )
+          } else {
+            name.evidenceSpanIds.forEach((spanId, spanIndex) => {
+              if (!isNonEmptyString(spanId) || !spanIds.has(spanId)) {
+                errors.push(
+                  `diarizedSpeakers[${index}].name.evidenceSpanIds[${spanIndex}] references missing id: ${String(spanId)}`,
+                )
+              }
+            })
+          }
+        }
       }
     }
   })
@@ -604,6 +639,12 @@ export function validateMeetingArtifact(
     const rows = Array.isArray(value[key]) ? value[key] : []
     rows.forEach((row, index) => {
       if (!isObjectRecord(row)) return
+      if (
+        row.confidence !== undefined
+        && (!isNumber(row.confidence) || row.confidence < 0 || row.confidence > 1)
+      ) {
+        errors.push(`${key}[${index}].confidence must be in [0,1]`)
+      }
       requireRefs(
         row.transcriptSpanIds,
         spanIds,
