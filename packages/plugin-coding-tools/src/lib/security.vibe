@@ -237,7 +237,7 @@ const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp 
   { name: "github_token", regex: /\bghp_[A-Za-z0-9]{36}\b/ },
   { name: "github_oauth", regex: /\bgho_[A-Za-z0-9]{36}\b/ },
   { name: "github_app", regex: /\b(?:ghu|ghs)_[A-Za-z0-9]{36}\b/ },
-  { name: "github_refresh", regex: /\bghr_[A-Za-z0-9]{36}\b/ },
+  { name: "github_refresh", regex: /\bghr_[A-Za-z0-9]{36,}\b/ },
   { name: "github_fine_grained_pat", regex: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
   { name: "openai_key", regex: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/ },
   { name: "anthropic_key", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/ },
