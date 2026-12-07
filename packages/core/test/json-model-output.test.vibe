@@ -1,0 +1,184 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  parseJsonModelArray,
+  parseJsonModelOutput,
+  parseJsonModelRecord,
+} from "../src/actions/json-model-output.vibe"
+import {
+  REASONING_TAG_ALTERNATION,
+  stripPairedTagBlocks,
+} from "../src/utils/reasoning-tags.vibe"
+
+describe("json-model-output reasoning preambles and jsonc fences", () => {
+  it("strips nested, cross-alias, and interleaved reasoning preambles before JSON", () => {
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>outer <analysis>inner</analysis> still outer</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>outer <think>inner</think> still outer</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput(
+        "<thinking>a <reasoning>b <reflection>c</reflection> d</reasoning> e</thinking>\n[1, 2, 3]",
+      ),
+      [1, 2, 3],
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>outer <analysis>inner</thought> still outer</thinking>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>outer <analysis>inner</analysis> still outer</thinking>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>one <analysis>two</think> three</analysis>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>one</analysis> two</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>mentions unclosed <thought> token</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+  })
+
+  it("strips consecutive reasoning blocks and self-closing preamble tags", () => {
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>step 1</think>\n<think>step 2</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>step 1</think><analysis>step 2</analysis><antthinking>step 3</antthinking>{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think/>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think />\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<thinking mode=\"fast\" hint=\"a > b\" />\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think/>\n<think>step <thought/> done</think>\n<analysis/>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think hint=\"a /> b\">not self-closing</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think a=\"x</think>\">quoted close</think>\n{\"ok\":true}"),
+      { ok: true },
+    )
+  })
+
+  it("unwraps whole jsonc code fences alongside json and json5", () => {
+    assert.deepStrictEqual(
+      parseJsonModelOutput("```jsonc\n{\"ok\": true}\n```"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("~~~JSONC\n[1, 2]\n~~~"),
+      [1, 2],
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("```jsonc title=\"payload.jsonc\"\n{\"ok\": true}\n```"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("```jsonc{\"ok\":true}```"),
+      { ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("```jsonc {\"ok\":true} ```"),
+      { ok: true },
+    )
+    assert.strictEqual(parseJsonModelOutput("```jsonctrue\n```"), true)
+    assert.strictEqual(parseJsonModelOutput("```jsonc-12```"), -12)
+    assert.deepStrictEqual(
+      parseJsonModelRecord(
+        "<think>outer <analysis>inner</analysis></think>\n```jsonc\n{\"action\":\"send\",\"confidence\":0.9}\n```",
+      ),
+      { action: "send", confidence: 0.9 },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelArray(
+        "<think/>\n<think>step 2</think>\n~~~jsonc\n[{\"id\":1}]\n~~~",
+      ),
+      [{ id: 1 }],
+    )
+  })
+
+  it("preserves reasoning tags inside JSON string values and rejects unclosed preambles or surrounding prose", () => {
+    assert.deepStrictEqual(
+      parseJsonModelOutput("{\"text\":\"<think>keep me</think>\",\"ok\":true}"),
+      { text: "<think>keep me</think>", ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("{\"a\":\"<think>open\",\"b\":\"close</think>\"}"),
+      { a: "<think>open", b: "close</think>" },
+    )
+    assert.strictEqual(
+      parseJsonModelOutput("\"<think>top-level string</think>\""),
+      "<think>top-level string</think>",
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput(
+        "<think>preamble</think>\n{\"paired\":\"<think>keep</think>\",\"self\":\"<think/>\",\"unclosed\":\"<analysis>x\"}",
+      ),
+      { paired: "<think>keep</think>", self: "<think/>", unclosed: "<analysis>x" },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput("<think>step 1</thinking>\n{\"tag\":\"</think>\",\"ok\":true}"),
+      { tag: "</think>", ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput(
+        "<think>step 1</thinking>\n<analysis>step 2</analysis>\n{\"tag\":\"</think>\",\"ok\":true}",
+      ),
+      { tag: "</think>", ok: true },
+    )
+    assert.deepStrictEqual(
+      parseJsonModelOutput(
+        "<think>mentions <analysis> tag</think>\n{\"tag\":\"</analysis>\",\"ok\":true}",
+      ),
+      { tag: "</analysis>", ok: true },
+    )
+
+    assert.isNull(parseJsonModelOutput("<think>unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>closed</think>\n<think>unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think/> <think>unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>outer <analysis>inner</analysis> unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>outer <think>inner</think> unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>outer <analysis>inner</thinking> unclosed {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("</think>\n{\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>only reasoning</think>"))
+    assert.isNull(parseJsonModelOutput("<think/>"))
+    assert.isNull(parseJsonModelOutput("Sure! <think>step</think> {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>step 1</think> prose <think>step 2</think> {\"ok\":true}"))
+    assert.isNull(parseJsonModelOutput("<think>step</think>\n{\"ok\":true}\n<think>trailing</think>"))
+    assert.isNull(parseJsonModelOutput("```jsonl\n{\"ok\":true}\n```"))
+    assert.isNull(parseJsonModelOutput("```jsonctrue\n{\"ok\":true}\n```"))
+    assert.isNull(parseJsonModelRecord("<think/>\n[1, 2]"))
+    assert.isNull(parseJsonModelArray("<think/>\n{\"id\": 1}"))
+    assert.isNull(parseJsonModelOutput("<think>none</think>\nnull"))
+    assert.strictEqual(
+      stripPairedTagBlocks(
+        "Use <think> tags like <think>x</think> and then </analysis> text",
+        REASONING_TAG_ALTERNATION,
+      ),
+      "Use <think> tags like  and then </analysis> text",
+    )
+  })
+})

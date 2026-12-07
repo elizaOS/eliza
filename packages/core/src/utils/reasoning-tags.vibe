@@ -179,9 +179,14 @@ interface TagBlock {
   aliasEnd?: number
 }
 
-function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
+function tagBlocks(
+  text: string,
+  tagAlternation: string,
+  nestedAlias = false,
+): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
+  const aliasStack: TagBlock[] = []
   let previousOpen: TagBlock | undefined
   let open = findNextOpenTagNamed(text, 0, tagAlternation)
   let close = findNextCloseTagNamed(text, 0, tagAlternation)
@@ -189,7 +194,8 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
     if (open !== null && open.start < close.start) {
       const block: TagBlock = { start: open.start }
       blocks.push(block)
-      previousOpen = block
+      if (nestedAlias) aliasStack.push(block)
+      else previousOpen = block
       const stack = pending.get(open.name) ?? []
       stack.push(block)
       pending.set(open.name, stack)
@@ -199,12 +205,104 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
       continue
     }
     const exact = pending.get(close.name)?.pop()
-    if (exact !== undefined) exact.exactEnd = close.end
-    else if (previousOpen !== undefined) previousOpen.aliasEnd = close.end
+    if (exact !== undefined) {
+      exact.exactEnd = close.end
+      if (nestedAlias) {
+        const aliasIdx = aliasStack.lastIndexOf(exact)
+        if (aliasIdx >= 0) aliasStack.length = aliasIdx
+      }
+    } else if (nestedAlias) {
+      const alias = aliasStack.pop()
+      if (alias !== undefined) alias.aliasEnd = close.end
+    } else if (previousOpen !== undefined) {
+      previousOpen.aliasEnd = close.end
+    }
     previousOpen = undefined
     close = findNextCloseTagNamed(text, close.end, tagAlternation)
   }
   return blocks
+}
+
+function firstBlockFrom(blocks: readonly TagBlock[], minStart: number): number {
+  let lo = 0
+  let hi = blocks.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if ((blocks[mid] as TagBlock).start < minStart) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function interleavedBlockEnd(
+  blocks: readonly TagBlock[],
+  fromIndex: number,
+  initialEnd: number,
+): number {
+  let end = initialEnd
+  for (let i = fromIndex + 1; i < blocks.length; i++) {
+    const inner = blocks[i] as TagBlock
+    if (inner.start >= end) break
+    const innerEnd = inner.exactEnd ?? inner.aliasEnd
+    if (innerEnd !== undefined && innerEnd > end) end = innerEnd
+  }
+  return end
+}
+
+export function stripLeadingTagPreambles(
+  text: string,
+  tagAlternation: string,
+): readonly string[] {
+  if (!text.startsWith("<")) return [text]
+  const blocks = tagBlocks(text, tagAlternation, true)
+  const candidates: string[] = []
+  const visited = new Set<number>([0])
+  const queue: number[] = [0]
+
+  for (let head = 0; head < queue.length; head++) {
+    const initial = queue[head] as number
+    let cursor = initial
+    while (text[cursor] === "<") {
+      const tag = nextOpenTag(text, cursor, tagAlternation)
+      if (tag?.start !== cursor || !tag.selfClosing) break
+      cursor = skipWhitespace(text, tag.end)
+    }
+    if (cursor !== initial) {
+      if (visited.has(cursor)) continue
+      visited.add(cursor)
+    }
+    if (cursor > 0 && cursor < text.length && text[cursor] !== "<") {
+      candidates.push(text.slice(cursor))
+      continue
+    }
+    if (cursor >= text.length) continue
+
+    const blockIndex = firstBlockFrom(blocks, cursor)
+    const block = blocks[blockIndex]
+    if (!block || block.start !== cursor) continue
+
+    const primaryEnd = block.exactEnd ?? block.aliasEnd
+    if (primaryEnd === undefined) continue
+
+    const ends = [primaryEnd]
+    const extendedPrimary = interleavedBlockEnd(blocks, blockIndex, primaryEnd)
+    if (extendedPrimary > primaryEnd) ends.push(extendedPrimary)
+    if (block.aliasEnd !== undefined && block.exactEnd !== undefined) {
+      ends.push(block.aliasEnd)
+      const extendedAlias = interleavedBlockEnd(blocks, blockIndex, block.aliasEnd)
+      if (extendedAlias > block.aliasEnd) ends.push(extendedAlias)
+    }
+
+    for (const end of ends) {
+      const next = skipWhitespace(text, end)
+      if (!visited.has(next)) {
+        visited.add(next)
+        queue.push(next)
+      }
+    }
+  }
+
+  return candidates.length > 0 ? candidates : [text]
 }
 
 function lastCloseTagEnd(text: string, tagAlternation: string): number {
