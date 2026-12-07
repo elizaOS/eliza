@@ -680,14 +680,12 @@ export function validateMeetingArtifact(
     : []
   evidenceRows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
-    if (row.kind !== undefined) {
-      requireEnum(
-        row.kind,
-        ["media", "log", "metrics", "screenshot", "video", "benchmark_report"],
-        `evidenceArtifacts[${index}].kind`,
-        errors,
-      )
-    }
+    requireEnum(
+      row.kind,
+      ["media", "log", "metrics", "screenshot", "video", "benchmark_report"],
+      `evidenceArtifacts[${index}].kind`,
+      errors,
+    )
     if (
       row.mediaRefId !== undefined
       && (!isNonEmptyString(row.mediaRefId) || !mediaIds.has(row.mediaRefId))

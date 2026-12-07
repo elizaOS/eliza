@@ -79,6 +79,12 @@ it("validateMeetingArtifact rejects out-of-enum closed-union values and dangling
     },
     {
       artifact: mutatedArtifact((artifact) => {
+        delete (artifact.evidenceArtifacts as Record<string, unknown>[])[0].kind
+      }),
+      errors: ["evidenceArtifacts[0].kind must be one of: media, log, metrics, screenshot, video, benchmark_report"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
         (artifact.actionItems as Record<string, unknown>[])[0].status = "archived"
       }),
       errors: ["actionItems[0].status must be one of: open, done, dismissed"],
