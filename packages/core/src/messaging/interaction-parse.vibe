@@ -11,6 +11,7 @@ import type {
   InteractionOption,
   TaskInteraction,
 } from "../types/interactions.vibe"
+import { parseFenceSpans } from "../markdown/code.vibe"
 import type { Content } from "../types/primitives.vibe"
 import { truncateWellFormed } from "../utils/unicode.vibe"
 import { stripDashboardOnlyMarkers } from "./interaction-dashboard-markers.vibe"
@@ -455,25 +456,26 @@ interface SourceLine {
 }
 
 function sourceLines(text: string): SourceLine[] {
+  const spans = parseFenceSpans(text)
   const lines: SourceLine[] = []
-  let fence: "`" | "~" | null = null
+  let spanIndex = 0
   let start = 0
   while (start < text.length) {
     const newline = text.indexOf("\n", start)
     const end = newline < 0 ? text.length : newline + 1
     const line = text.slice(start, newline < 0 ? text.length : newline)
-    const fenceMatch = line.match(/^[ \t]*(`{3,}|~{3,})/)
-    const marker = fenceMatch?.[1]?.[0] as "`" | "~" | undefined
-    const inFence = fence !== null || marker !== undefined
+    while (spanIndex < spans.length && spans[spanIndex].end <= start) {
+      spanIndex += 1
+    }
+    const activeSpan = spans[spanIndex]
+    const inFence =
+      activeSpan !== undefined && activeSpan.start <= start && start < activeSpan.end
     lines.push({
       start,
       end,
       text: line,
       inFence,
     })
-    if (marker !== undefined) {
-      fence = fence === null ? marker : fence === marker ? null : fence
-    }
     start = end
   }
   return lines
