@@ -39,6 +39,7 @@ import {
   isForbiddenCommand,
   parseKeylessSearchResponse,
   readAction,
+  redactShellText,
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
@@ -1455,6 +1456,19 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(compressedSchemaChars < 8_500, true)
         assert.equal(piCoreChars < 4_000, true)
         assert.equal(detectSecrets("ghp_123456789012345678901234567890123456").length, 1)
+        const githubPatToken = ["github_pat_11ABCDEFGH_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdefghij"].join("")
+        const githubRefreshToken = `ghr_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const npmToken = `npm_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const awsSessionKey = `ASIA${"ABCDEFGHIJKLMNOP"}`
+        const stripeWebhookSecret = `whsec_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ01234567"}`
+        assert.equal(detectSecrets(`token ${githubPatToken}`).some((match) => match.name === "github_fine_grained_pat"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(detectSecrets(`token ${npmToken}`).some((match) => match.name === "npm_token"), true)
+        assert.equal(detectSecrets(`key ${awsSessionKey}`).some((match) => match.name === "aws_access_key"), true)
+        assert.equal(detectSecrets(`secret ${stripeWebhookSecret}`).some((match) => match.name === "stripe_webhook"), true)
+        assert.equal(redactShellText(undefined, `token ${githubPatToken}`).includes(githubPatToken), false)
+        assert.equal(detectSecrets("plain word npm").length, 0)
+        assert.equal(detectSecrets("plain word ASIA").length, 0)
         assert.equal(classifyDestructiveCommand("git reset --hard HEAD").destructive, true)
         assert.equal(isForbiddenCommand("rm -rf /") !== undefined, true)
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
