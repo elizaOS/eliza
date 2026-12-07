@@ -1,0 +1,119 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1", platformParticipantId: "participant-1" }],
+    platformParticipants: [{ id: "participant-1" }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      platformParticipantIds: ["participant-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      platformParticipantId: "participant-1",
+      startMs: 0,
+      endMs: 1000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+    }],
+    notes: [{ id: "note-1", transcriptSpanIds: ["span-1"] }],
+    actionItems: [{ id: "action-1", transcriptSpanIds: ["span-1"] }],
+    decisions: [{ id: "decision-1", transcriptSpanIds: ["span-1"] }],
+    evidenceArtifacts: [{ id: "evidence-1", kind: "media", mediaRefId: "media-1", transcriptSpanIds: ["span-1"] }],
+  }
+}
+
+function mutatedArtifact(mutate: (artifact: Record<string, unknown>) => void): Record<string, unknown> {
+  const artifact = validArtifact()
+  mutate(artifact)
+  return artifact
+}
+
+it("validateMeetingArtifact rejects out-of-enum closed-union values and dangling word references (spec/core/protocols.md, \"A store holds only values of the version it declares\")", () => {
+  assert.deepStrictEqual(validateMeetingArtifact(validArtifact()), { valid: true, errors: [] })
+
+  const cases: Array<{ artifact: Record<string, unknown>; errors: string[] }> = [
+    {
+      artifact: mutatedArtifact((artifact) => {
+        (artifact.meeting as Record<string, unknown>).platform = "skype"
+      }),
+      errors: ["meeting.platform must be one of: google_meet, teams, zoom, discord, local, imported_corpus, unknown"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        const meeting = artifact.meeting as Record<string, unknown>
+        (meeting.retentionPolicy as Record<string, unknown>).scope = "everyone"
+      }),
+      errors: ["meeting.retentionPolicy.scope must be one of: owner-private, user-private, agent-private, global"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        (artifact.evidenceArtifacts as Record<string, unknown>[])[0].kind = "carrier-pigeon"
+      }),
+      errors: ["evidenceArtifacts[0].kind must be one of: media, log, metrics, screenshot, video, benchmark_report"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        (artifact.actionItems as Record<string, unknown>[])[0].status = "archived"
+      }),
+      errors: ["actionItems[0].status must be one of: open, done, dismissed"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        (artifact.diarizedSpeakers as Record<string, unknown>[])[0].status = "revoked"
+      }),
+      errors: ["diarizedSpeakers[0].status must be one of: active, unknown, merged, split, deleted"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        const spans = artifact.transcriptSpans as Record<string, unknown>[]
+        spans[0].correctionHistory = [{ atMs: 0, reason: "rewrite" }]
+      }),
+      errors: ["transcriptSpans[0].correctionHistory[0].reason must be one of: rename, merge, split, delete, text_edit"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        const spans = artifact.transcriptSpans as Record<string, unknown>[]
+        const words = spans[0].words as Record<string, unknown>[]
+        words[0].speakerId = "ghost-speaker"
+      }),
+      errors: ["transcriptSpans[0].words[0].speakerId references missing speaker"],
+    },
+    {
+      artifact: mutatedArtifact((artifact) => {
+        const spans = artifact.transcriptSpans as Record<string, unknown>[]
+        const words = spans[0].words as Record<string, unknown>[]
+        words[0].sourceStreamId = "ghost-stream"
+      }),
+      errors: ["transcriptSpans[0].words[0].sourceStreamId references missing stream"],
+    },
+  ]
+  for (const { artifact, errors } of cases) {
+    assert.deepStrictEqual(validateMeetingArtifact(artifact), { valid: false, errors })
+  }
+})

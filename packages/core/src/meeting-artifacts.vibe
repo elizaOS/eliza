@@ -312,9 +312,12 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
       "meeting.captureMode",
       errors,
     )
-    if (!isNonEmptyString(meeting.platform)) {
-      errors.push("meeting.platform is required")
-    }
+    requireEnum(
+      meeting.platform,
+      ["google_meet", "teams", "zoom", "discord", "local", "imported_corpus", "unknown"],
+      "meeting.platform",
+      errors,
+    )
     const consent = meeting.consent
     if (!isObjectRecord(consent)) {
       errors.push("meeting.consent must be an object")
@@ -336,6 +339,12 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
       if (typeof retentionPolicy.retainTranscript !== "boolean") {
         errors.push("meeting.retentionPolicy.retainTranscript must be boolean")
       }
+      requireEnum(
+        retentionPolicy.scope,
+        ["owner-private", "user-private", "agent-private", "global"],
+        "meeting.retentionPolicy.scope",
+        errors,
+      )
     }
   }
 }
@@ -404,7 +413,44 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        word.speakerId !== undefined
+        && (!isNonEmptyString(word.speakerId) || !speakerIds.has(word.speakerId))
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].speakerId references missing speaker`,
+        )
+      }
+      if (
+        word.sourceStreamId !== undefined
+        && (!isNonEmptyString(word.sourceStreamId) || !streamIds.has(word.sourceStreamId))
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].sourceStreamId references missing stream`,
+        )
+      }
     })
+    const corrections = row.correctionHistory
+    if (corrections !== undefined) {
+      if (!Array.isArray(corrections)) {
+        errors.push(`transcriptSpans[${index}].correctionHistory must be an array`)
+      } else {
+        corrections.forEach((correction, correctionIndex) => {
+          if (!isObjectRecord(correction)) {
+            errors.push(
+              `transcriptSpans[${index}].correctionHistory[${correctionIndex}] must be an object`,
+            )
+            return
+          }
+          requireEnum(
+            correction.reason,
+            ["rename", "merge", "split", "delete", "text_edit"],
+            `transcriptSpans[${index}].correctionHistory[${correctionIndex}].reason`,
+            errors,
+          )
+        })
+      }
+    }
   })
 }
 
@@ -547,6 +593,14 @@ export function validateMeetingArtifact(
         `diarizedSpeakers[${index}].entityBindingId references missing binding`,
       )
     }
+    if (row.status !== undefined) {
+      requireEnum(
+        row.status,
+        ["active", "unknown", "merged", "split", "deleted"],
+        `diarizedSpeakers[${index}].status`,
+        errors,
+      )
+    }
     const name = row.name
     if (name !== undefined) {
       if (!isObjectRecord(name)) {
@@ -610,6 +664,14 @@ export function validateMeetingArtifact(
         `${key}[${index}].transcriptSpanIds`,
         errors,
       )
+      if (key === "actionItems" && row.status !== undefined) {
+        requireEnum(
+          row.status,
+          ["open", "done", "dismissed"],
+          `${key}[${index}].status`,
+          errors,
+        )
+      }
     })
   }
 
@@ -618,6 +680,14 @@ export function validateMeetingArtifact(
     : []
   evidenceRows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
+    if (row.kind !== undefined) {
+      requireEnum(
+        row.kind,
+        ["media", "log", "metrics", "screenshot", "video", "benchmark_report"],
+        `evidenceArtifacts[${index}].kind`,
+        errors,
+      )
+    }
     if (
       row.mediaRefId !== undefined
       && (!isNonEmptyString(row.mediaRefId) || !mediaIds.has(row.mediaRefId))
