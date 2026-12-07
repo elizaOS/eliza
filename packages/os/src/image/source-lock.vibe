@@ -276,33 +276,37 @@ module node {
     }
     return apiFrom(text, /^\s*RELEASE_BOARD_API_LEVEL\s*:?=\s*([0-9]{6})\s*$/gm)
   }
-  async function boardText(root: string, path: string): Promise<string> {
-    const file = pathWithin(root, path)
+  async function boardText(root: string, file: string): Promise<string> {
     requireInside(root, await realpath(file))
+    if (!(await lstat(file)).isFile()) throw new Error(`Expected a regular release input: ${file}`)
     return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
   }
-  function releaseParents(release: string, text: string): string[] {
-    const fields = /(?:\s+|#[^\r\n]*|(name|inherits|aconfig_value_sets|prior_stages)\s*:\s*"([a-zA-Z0-9_.-]+)"|disallow_lunch_use\s*:\s*(?:true|false)\b)/y
-    const names: string[] = []
-    const parents: string[] = []
-    let offset = 0
-    while (offset < text.length) {
-      const field = fields.exec(text)
-      if (field === null) throw new Error(`Unsupported AOSP release configuration: ${release}`)
-      offset = fields.lastIndex
-      if (field[1] === "name" && field[2] !== undefined) names.push(field[2])
-      if (field[1] === "inherits" && field[2] !== undefined) {
-        if (!/^[a-z0-9_]+$/.test(field[2])) throw new Error(`Invalid inherited release: ${release}`)
-        parents.push(field[2])
-      }
+  function releaseFields(text: string, allowed: Readonly<Record<string, RegExp>>, repeated: readonly string[]): Map<string, string[]> {
+    const tokens = /(?:\s+|#[^\r\n]*|([a-z_]+)(?:\s*:\s*("(?:[^"\\\x00-\x1f]|\\["\\])*"|[a-zA-Z_]+)|\s*:?\s*(\{\s*string_value\s*:\s*""\s*\})))/y
+    const fields = new Map<string, string[]>()
+    while (tokens.lastIndex < text.length) {
+      const token = tokens.exec(text)
+      if (token === null) throw new Error("Unsupported AOSP release configuration syntax")
+      const key = token[1]
+      if (key === undefined) continue
+      const value = token[2] ?? token[3] ?? ""
+      if (!Object.hasOwn(allowed, key) || !allowed[key]?.test(value) || (fields.has(key) && !repeated.includes(key))) throw new Error(`Unsupported or repeated release field: ${key}`)
+      const previous = fields.get(key)
+      if (previous === undefined) fields.set(key, [value])
+      else previous.push(value)
     }
-    if (names.length !== 1 || names[0] !== release) throw new Error(`AOSP release name differs from its file: ${release}`)
-    return parents
+    return fields
+  }
+  function releaseParents(release: string, text: string): string[] {
+    const identifier = /^"[a-z0-9_]+"$/
+    const fields = releaseFields(text, { name: identifier, inherits: identifier, aconfig_value_sets: /^"[A-Za-z0-9_.-]+"$/, prior_stages: identifier, disallow_lunch_use: /^(?:true|false)$/ }, ["inherits", "prior_stages", "aconfig_value_sets"])
+    if (fields.get("name")?.[0] !== JSON.stringify(release)) throw new Error(`AOSP release name differs from its file: ${release}`)
+    return (fields.get("inherits") ?? []).map((parent) => parent.slice(1, -1))
   }
   async function readBoardApi(root: string, path: string, pinnedReleaseProject: boolean): Promise<number> {
     const selected = /^build\/release\/flag_values\/([a-z0-9_]+)\/RELEASE_BOARD_API_LEVEL\.textproto$/.exec(path)?.[1]
     const missing = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
-    if (selected === undefined) return boardApiFrom(path, await boardText(root, path))
+    if (selected === undefined) return boardApiFrom(path, await boardText(root, pathWithin(root, path)))
     const project = await realpath(pathWithin(root, "build/release"))
     requireInside(root, project)
     const optional = async (path: string, boundary = project): Promise<string | undefined> => {
@@ -313,15 +317,15 @@ module node {
         if (entry === undefined) return undefined
         requireInside(boundary, await realpath(file))
       }
-      return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
+      return boardText(boundary, file)
     }
     const flagPath = (release: string) => `flag_values/${release}/RELEASE_BOARD_API_LEVEL.textproto`
     const direct = await optional(flagPath(selected), root)
     if (direct !== undefined) return boardApiFrom(path, direct)
     if (!pinnedReleaseProject) throw new Error("Inherited board flags require the pinned build/release project")
-    const declaration = await boardText(project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto")
-    const workflows = [...declaration.matchAll(/^\s*workflow\s*:\s*([A-Z_]+)\s*$/gm)].map((match) => match[1])
-    if (!/^\s*name\s*:\s*"RELEASE_BOARD_API_LEVEL"\s*$/m.test(declaration) || workflows.length !== 1 || workflows[0] !== "MANUAL") throw new Error("The board flag has no supported inheritance workflow")
+    const declaration = await boardText(project, pathWithin(project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto"))
+    const fields = releaseFields(declaration, { name: /^"RELEASE_BOARD_API_LEVEL"$/, namespace: /^"[a-zA-Z0-9_.-]+"$/, description: /^"/, containers: /^"(?:product|system|system_ext|vendor)"$/, workflow: /^MANUAL$/, value: /^\{/ }, ["containers"])
+    if (!["name", "namespace", "workflow", "value"].every((key) => fields.has(key))) throw new Error("The board flag has no supported manual declaration")
     const implicitRoot = await optional("release_configs/root.textproto")
     const resolved = new Map<string, number | undefined>()
     const active = new Set<string>()
@@ -329,7 +333,7 @@ module node {
       if (resolved.has(release)) return resolved.get(release)
       if (active.has(release)) throw new Error(`Cyclic release inheritance at ${release}`)
       active.add(release)
-      const config = await boardText(project, `release_configs/${release}.textproto`)
+      const config = await boardText(project, pathWithin(project, `release_configs/${release}.textproto`))
       const parents = releaseParents(release, config)
       if (implicitRoot !== undefined && release !== "root") parents.unshift("root")
       let value: number | undefined

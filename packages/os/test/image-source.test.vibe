@@ -53,6 +53,7 @@ effect function checkout(work: string) {
     "release_configs/root.textproto": 'name: "root"\n',
     "flag_values/root/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
     "release_configs/shared_root.textproto": 'name: "shared_root"\ninherits: "cp2a"\ninherits: "root"\n',
+    "release_configs/repeated_field.textproto": 'name: "repeated_field"\ninherits: "cp2a"\ndisallow_lunch_use: false\ndisallow_lunch_use: true\n',
     "release_configs/cycle.textproto": 'name: "cycle"\ninherits: "cycle"\n',
     "flag_values/cp2a/RELEASE_BOARD_API_LEVEL.textproto": board,
     "flag_values/mainline_2026_07/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
@@ -99,6 +100,13 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     assert.deepStrictEqual([sharedRoot.state.verdict, sharedRoot.state.read.boardApi], ["Match", 202604])
     const cyclic = { ...options, boardConfiguration: "build/release/flag_values/cycle/RELEASE_BOARD_API_LEVEL.textproto" }
     assert.strictEqual((try exit(verifySource(cyclic)))._tag, "Failure")
+    const repeated = { ...options, boardConfiguration: "build/release/flag_values/repeated_field/RELEASE_BOARD_API_LEVEL.textproto" }
+    assert.strictEqual((try exit(verifySource(repeated)))._tag, "Failure")
+    const declaration = path.join(aosp, project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto")
+    const reviewed = try files.readFileString(declaration)
+    try files.writeFileString(declaration, reviewed + 'name: "RELEASE_BOARD_API_LEVEL"\n')
+    assert.strictEqual((try exit(verifySource(inherited)))._tag, "Failure")
+    try files.writeFileString(declaration, reviewed)
     const directory = path.join(aosp, project)
     const changed = { tag: "ChangedFile", file: { project, path: trackedPath, digest: sha256("changed\n") } }
     try writeTree(directory, { [trackedPath]: "changed\n" })
