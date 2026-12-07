@@ -11,6 +11,12 @@ it.effect("sanitizeSpeechText drops markdown image markup without speaking a lea
     altWithTitle: sanitizeSpeechText(
       "See ![diagram](https://x.io/a.png \"Diagram\") below.",
     ),
+    parenthesizedUrl: sanitizeSpeechText(
+      "See ![diagram](https://x.io/a_(1).png) below.",
+    ),
+    parenthesizedUrlWithTitle: sanitizeSpeechText(
+      "See ![diagram](https://x.io/a_(1).png \"Diagram\") below.",
+    ),
     adjacentAlt: sanitizeSpeechText("Wow![x](https://x.io/a.png) ok."),
     emptyAlt: sanitizeSpeechText("See ![](https://x.io/a.png) below."),
     adjacentEmptyAlt: sanitizeSpeechText("Hello![](https://x.io/a.png)world."),
@@ -25,6 +31,8 @@ it.effect("sanitizeSpeechText drops markdown image markup without speaking a lea
     altWord: "See diagram below.",
     altPhrase: "Here is the chart sales chart you asked for.",
     altWithTitle: "See diagram below.",
+    parenthesizedUrl: "See diagram below.",
+    parenthesizedUrlWithTitle: "See diagram below.",
     adjacentAlt: "Wow x ok.",
     emptyAlt: "See below.",
     adjacentEmptyAlt: "Hello world.",
