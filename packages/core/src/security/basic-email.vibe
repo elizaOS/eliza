@@ -23,6 +23,19 @@ export function basicEmailValid(value: string): boolean {
   return isValidEmailDomain(domain)
 }
 
+function isUrlPathAt(text: string, at: number): boolean {
+  let tokenStart = at
+  while (tokenStart > 0) {
+    const code = text.charCodeAt(tokenStart - 1)
+    if (code === 32 || code === 9 || code === 10 || code === 11 || code === 12 || code === 13) break
+    tokenStart -= 1
+  }
+  const scheme = text.indexOf("://", tokenStart)
+  if (scheme === -1 || scheme + 3 >= at) return false
+  const slash = text.indexOf("/", scheme + 3)
+  return slash !== -1 && slash < at
+}
+
 export function findBasicEmailSpans(
   text: string,
 ): ReadonlyArray<{ value: string; start: number; end: number }> {
@@ -51,7 +64,7 @@ export function findBasicEmailSpans(
 
     if (start < at && end > at + 1) {
       const value = text.slice(start, end)
-      if (basicEmailValid(value)) {
+      if (basicEmailValid(value) && !isUrlPathAt(text, at)) {
         spans.push({ value, start, end })
       }
     }

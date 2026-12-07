@@ -35,5 +35,17 @@ describe("basic-email domain and local-part validation", () => {
       findBasicEmailSpans("Visit https://alice@example.com/profile").map((span) => span.value),
       ["alice@example.com"],
     )
+    assert.deepStrictEqual(
+      findBasicEmailSpans("See https://example.com/path/user@x.com for details"),
+      [],
+    )
+    assert.strictEqual(
+      redactBasicEmails("See https://example.com/path/user@x.com for details"),
+      "See https://example.com/path/user@x.com for details",
+    )
+    assert.deepStrictEqual(
+      findBasicEmailSpans("mail bob@example.com or visit https://example.com/path/user@x.com").map((span) => span.value),
+      ["bob@example.com"],
+    )
   })
 })
