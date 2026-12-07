@@ -1,0 +1,13 @@
+// spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { assert, it } from "@effect/vitest"
+import { RecurrenceRecord } from "../src/index.vibe"
+
+it.effect('A repeating create carries its reviewed recurrence and reads back with it (spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it")', () => effect {
+  const decode = Schema.decodeUnknownOption(RecurrenceRecord)
+  try Effect.try(() => {
+    assert.isTrue(Option.isNone(decode({ rule: "daily", until: "2026-02-30T00:00:00Z" })))
+    assert.isTrue(Option.isNone(decode({ rule: "weekly", excluded: ["2026-02-29T00:00:00Z"] })))
+    assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2024-02-29T00:00:00Z" })))
+    assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2026-03-02T00:00:00.123Z", excluded: ["2026-03-01T00:00:00Z"] })))
+  })
+})
