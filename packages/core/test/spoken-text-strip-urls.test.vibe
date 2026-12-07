@@ -1,0 +1,59 @@
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText strips bare www, ftp/ftps, and mailto addresses without swallowing trailing sentence punctuation or non-URL prose (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    bareWww: sanitizeSpeechText("Visit www.example.com for details."),
+    wwwWordSpacing: sanitizeSpeechText("see www.x.com now"),
+    wwwPathAndQuery: sanitizeSpeechText(
+      "Open www.example.co.uk/docs/v2?tab=api#top today.",
+    ),
+    wwwTrailingPeriod: sanitizeSpeechText("Visit www.x.com. Next sentence."),
+    wwwTrailingComma: sanitizeSpeechText("Check www.x.com, then continue."),
+    wwwTrailingQuestion: sanitizeSpeechText("Did you check www.x.com?"),
+    wwwBalancedParens: sanitizeSpeechText("See www.x.com/page_(1). Next."),
+    wwwEmphasized: sanitizeSpeechText("Visit **www.x.com** and **read** on."),
+    ftpUrl: sanitizeSpeechText("Check ftp://files.example.com/pub now."),
+    ftpsTrailingPeriod: sanitizeSpeechText(
+      "Fetch ftps://mirror.example.org/pub/v1.tar.gz. Done.",
+    ),
+    mailtoUrl: sanitizeSpeechText("Email me at mailto:a@b.co today."),
+    mailtoQueryBang: sanitizeSpeechText(
+      "Write to mailto:help+tts@example.com?subject=Hi!",
+    ),
+    httpsTrailingPeriod: sanitizeSpeechText(
+      "See https://example.com/docs. Next sentence.",
+    ),
+    httpsUrl: sanitizeSpeechText("See https://example.com/docs for more."),
+    markdownLinkToMailto: sanitizeSpeechText(
+      "Email [support](mailto:a@b.co) today.",
+    ),
+    plainEmail: sanitizeSpeechText("Contact support@example.com today."),
+    wwwDomainEmail: sanitizeSpeechText("Contact admin@www.example.com today."),
+    versionNumber: sanitizeSpeechText("Upgrade to version 1.2.3 today."),
+    abbreviationEg: sanitizeSpeechText("Use a browser, e.g. Firefox, today."),
+    fileNames: sanitizeSpeechText("Edit index.ts and www.ts."),
+  }, {
+    bareWww: "Visit for details.",
+    wwwWordSpacing: "see now",
+    wwwPathAndQuery: "Open today.",
+    wwwTrailingPeriod: "Visit. Next sentence.",
+    wwwTrailingComma: "Check, then continue.",
+    wwwTrailingQuestion: "Did you check?",
+    wwwBalancedParens: "See. Next.",
+    wwwEmphasized: "Visit and read on.",
+    ftpUrl: "Check now.",
+    ftpsTrailingPeriod: "Fetch. Done.",
+    mailtoUrl: "Email me at today.",
+    mailtoQueryBang: "Write to!",
+    httpsTrailingPeriod: "See. Next sentence.",
+    httpsUrl: "See for more.",
+    markdownLinkToMailto: "Email support today.",
+    plainEmail: "Contact support example. com today.",
+    wwwDomainEmail: "Contact admin www. example. com today.",
+    versionNumber: "Upgrade to version 1.2.3 today.",
+    abbreviationEg: "Use a browser, e. g. Firefox, today.",
+    fileNames: "Edit index. ts and www. ts.",
+  })
+})
