@@ -1,0 +1,230 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  resolveActionArgs,
+  type SubactionsMap,
+} from "../src/actions/resolve-action-args.vibe"
+import type { HandlerOptions } from "../src/types/components.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+function makeMessage(text: string): Memory {
+  return {
+    content: { text },
+  } as unknown as Memory
+}
+
+function makeMockRuntime(
+  responder: (prompt: string) => string,
+): { runtime: IAgentRuntime; prompts: string[] } {
+  const prompts: string[] = []
+  const runtime = {
+    useModel: (_modelType: unknown, params: { prompt: string }) => {
+      prompts.push(params.prompt)
+      return Promise.resolve(responder(params.prompt))
+    },
+    logger: {
+      warn: () => {},
+      info: () => {},
+      debug: () => {},
+      error: () => {},
+    },
+    reportError: () => {},
+  } as unknown as IAgentRuntime
+  return { runtime, prompts }
+}
+
+type MailSubaction = "send" | "draft"
+
+const MAIL_SUBACTIONS: SubactionsMap<MailSubaction> = {
+  send: {
+    description: "Send an email immediately",
+    descriptionCompressed: "send email",
+    required: ["to", "subject"],
+    optional: ["cc"],
+  },
+  draft: {
+    description: "Save an email draft",
+    descriptionCompressed: "draft email",
+    required: ["subject"],
+    optional: ["to", "draftNote"],
+  },
+}
+
+describe("resolve-action-args planner merge, subaction discriminators, and pinned extraction", () => {
+  it.effect("merges partial planner args without false missing errors from extractor missing list and strips extractor-flagged placeholders", effect () => {
+    const { runtime } = makeMockRuntime(() =>
+      JSON.stringify({
+        action: "send",
+        params: { to: null, subject: "Quarterly Update" },
+        missing: ["to"],
+        confidence: 0.95,
+      })
+    )
+
+    const merged = try resolveActionArgs<MailSubaction>({
+      runtime,
+      message: makeMessage("Send it with subject Quarterly Update"),
+      options: {
+        parameters: {
+          action: "send",
+          to: "alice@example.com",
+        },
+      } as unknown as HandlerOptions,
+      actionName: "MAIL",
+      subactions: MAIL_SUBACTIONS,
+    })
+
+    assert.deepStrictEqual(merged, {
+      ok: true,
+      subaction: "send",
+      params: {
+        to: "alice@example.com",
+        subject: "Quarterly Update",
+      },
+    })
+
+    const { runtime: placeholderRuntime } = makeMockRuntime(() =>
+      JSON.stringify({
+        action: "send",
+        params: { to: "<unknown>", subject: null },
+        missing: ["to", "subject"],
+        confidence: 0.9,
+      })
+    )
+
+    const unmerged = try resolveActionArgs<MailSubaction>({
+      runtime: placeholderRuntime,
+      message: makeMessage("Send an email"),
+      actionName: "MAIL",
+      subactions: MAIL_SUBACTIONS,
+    })
+
+    assert.deepStrictEqual(unmerged, {
+      ok: false,
+      missing: ["to", "subject"],
+      clarification: "To MAIL (send) I still need: to, subject.",
+      partial: {},
+    })
+  })
+
+  it.effect("resolves subactions when domain params declare 'action' and normalizes formatted discriminator values", effect () => {
+    type FirewallSubaction = "create_rule" | "delete_rule"
+    const firewallSubactions: SubactionsMap<FirewallSubaction> = {
+      create_rule: {
+        description: "Create a firewall rule",
+        descriptionCompressed: "create firewall rule",
+        required: ["action", "port"],
+        optional: ["protocol"],
+      },
+      delete_rule: {
+        description: "Delete a firewall rule",
+        descriptionCompressed: "delete firewall rule",
+        required: ["ruleId"],
+      },
+    }
+
+    const { runtime: unusedRuntime, prompts } = makeMockRuntime(() => "{}")
+
+    const fromPlannerSubaction = try resolveActionArgs<FirewallSubaction>({
+      runtime: unusedRuntime,
+      message: makeMessage("Allow port 443"),
+      options: {
+        parameters: {
+          subaction: " Create-Rule ",
+          action: "allow",
+          port: 443,
+        },
+      } as unknown as HandlerOptions,
+      actionName: "FIREWALL",
+      subactions: firewallSubactions,
+    })
+
+    assert.strictEqual(prompts.length, 0)
+    assert.deepStrictEqual(fromPlannerSubaction, {
+      ok: true,
+      subaction: "create_rule",
+      params: {
+        subaction: " Create-Rule ",
+        action: "allow",
+        port: 443,
+      },
+    })
+
+    const { runtime: extractRuntime } = makeMockRuntime(() =>
+      JSON.stringify({
+        subaction: " CREATE-RULE ",
+        params: { action: "deny", port: 22, protocol: "tcp" },
+        missing: [],
+        confidence: 0.92,
+      })
+    )
+
+    const fromExtractor = try resolveActionArgs<FirewallSubaction>({
+      runtime: extractRuntime,
+      message: makeMessage("Block TCP port 22"),
+      actionName: "FIREWALL",
+      subactions: firewallSubactions,
+    })
+
+    assert.deepStrictEqual(fromExtractor, {
+      ok: true,
+      subaction: "create_rule",
+      params: {
+        action: "deny",
+        port: 22,
+        protocol: "tcp",
+      },
+    })
+  })
+
+  it.effect("keeps extracted params and succeeds when plannerSubaction is pinned even if model guesses another subaction with low confidence", effect () => {
+    const { runtime, prompts } = makeMockRuntime(() =>
+      JSON.stringify({
+        action: "draft",
+        params: {
+          subject: "Launch Plan",
+          draftNote: "should-be-filtered-out",
+        },
+        missing: [],
+        confidence: 0.35,
+      })
+    )
+
+    const pinnedResult = try resolveActionArgs<MailSubaction>({
+      runtime,
+      message: makeMessage("Subject is Launch Plan"),
+      options: {
+        parameters: {
+          action: "send",
+          to: "alice@example.com",
+        },
+      } as unknown as HandlerOptions,
+      actionName: "MAIL",
+      subactions: MAIL_SUBACTIONS,
+    })
+
+    assert.strictEqual(prompts.length, 1)
+    assert.include(prompts[0] ?? "", "\"send\"")
+    assert.deepStrictEqual(pinnedResult, {
+      ok: true,
+      subaction: "send",
+      params: {
+        to: "alice@example.com",
+        subject: "Launch Plan",
+      },
+    })
+
+    const unpinnedResult = try resolveActionArgs<MailSubaction>({
+      runtime,
+      message: makeMessage("Subject is Launch Plan"),
+      actionName: "MAIL",
+      subactions: MAIL_SUBACTIONS,
+    })
+
+    assert.strictEqual(unpinnedResult.ok, false)
+    if (!unpinnedResult.ok) {
+      assert.deepStrictEqual(unpinnedResult.missing, ["subaction"])
+    }
+  })
+})
