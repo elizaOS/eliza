@@ -115,7 +115,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
-    ? document.notes.find((note) => note.format === undefined && note.title === parts.title && note.body === parts.body && note.color === color)
+    ? document.notes.find((note) => (note.format === undefined || note.format.kind === "text") && note.title === parts.title && note.body === parts.body && note.color === color)
     : undefined
   const replay = {
     creationKnown: createdId !== undefined,
