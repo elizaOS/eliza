@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { decrypt, generate, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
+import { properties } from "../src/image/signing-archive.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
 import { pinnedCheckout, scratch, writeTree } from "./support/scratch.vibe"
 
@@ -282,3 +283,45 @@ it.live("passes bounded default --threads for key-files and 1 for managed signin
     })
   }
 }, 120_000)
+
+it.live("accepts identical repeated properties in VENDOR/build.prop while refusing conflicting duplicates or malformed lines (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const path = try Path.Path
+      const root = try scratch("signing-properties")
+      const identicalArchive = try tryPromise(() => packArchive(path.join(root, "stage-identical"), path.join(root, "identical.zip"), [
+        ["VENDOR/build.prop", [
+          "# stock vendor build properties",
+          "ro.product.vendor.device=stallion",
+          "ro.build.expect.baseband=g5400i-260604-260807-B-16035863",
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.baseband=g5400i-260604-260807-B-16035863",
+        ].join("\n") + "\n"],
+      ]))
+      const parsed = try properties(identicalArchive.file, "VENDOR/build.prop")
+      assert.deepStrictEqual(parsed, {
+        "ro.product.vendor.device": "stallion",
+        "ro.build.expect.baseband": "g5400i-260604-260807-B-16035863",
+        "ro.build.expect.bootloader": "stallion-17.0-15819938",
+      })
+
+      const conflictingArchive = try tryPromise(() => packArchive(path.join(root, "stage-conflict"), path.join(root, "conflict.zip"), [
+        ["VENDOR/build.prop", [
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.bootloader=stallion-17.0-99999999",
+        ].join("\n") + "\n"],
+      ]))
+      const conflictFailure = (properties(conflictingArchive.file, "VENDOR/build.prop") |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.strictEqual(conflictFailure, "Invalid or duplicate property in VENDOR/build.prop")
+
+      const malformedArchive = try tryPromise(() => packArchive(path.join(root, "stage-malformed"), path.join(root, "malformed.zip"), [
+        ["VENDOR/build.prop", "ro.build.expect.bootloader=stallion-17.0-15819938\nnot-a-valid-property-line\n"],
+      ]))
+      const malformedFailure = (properties(malformedArchive.file, "VENDOR/build.prop") |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.strictEqual(malformedFailure, "Invalid or duplicate property in VENDOR/build.prop")
+    })
+  }
+}, 60_000)
