@@ -51,13 +51,17 @@ describe("outbound-sanitize fences, final tags, and literal spans", () => {
     )
   })
 
-  it("unwraps <final> tags with quoted > attributes and interior tag whitespace", () => {
+  it("unwraps <final> tags with quoted > and < attributes and interior tag whitespace", () => {
     assert.strictEqual(
       sanitizeOutboundText('<final hint="a > b">Hello world</final>'),
       "Hello world",
     )
     assert.strictEqual(
-      sanitizeOutboundText("<final expr='x > y'>Answer</final>"),
+      sanitizeOutboundText('<final hint="a > < b">Hello</final>'),
+      "Hello",
+    )
+    assert.strictEqual(
+      sanitizeOutboundText("<final expr='x > < y'>Answer</final>"),
       "Answer",
     )
     assert.strictEqual(
@@ -70,7 +74,7 @@ describe("outbound-sanitize fences, final tags, and literal spans", () => {
     )
   })
 
-  it("rejects literals splitting stop artifacts, spaced control tags, or quoted tag tails while allowing literals inside code", () => {
+  it("rejects literals splitting stop artifacts, spaced control tags, or quoted tag tails while preserving code spans when literals cover code delimiters", () => {
     assert.throws(
       () => sanitizeOutboundTextWithLiterals("Hello <|im_end|>", [{ start: 8, end: 14 }]),
       /Outbound literal splits control syntax/,
@@ -90,6 +94,13 @@ describe("outbound-sanitize fences, final tags, and literal spans", () => {
         ]),
       /Outbound literal splits control syntax/,
     )
+    assert.throws(
+      () =>
+        sanitizeOutboundTextWithLiterals('<final hint="a > < b">Visible</final>', [
+          { start: 18, end: 22 },
+        ]),
+      /Outbound literal splits control syntax/,
+    )
 
     const codeWithLiteral = "Docs: `<think>demo</think>` <think>hidden</think> ok"
     const codeResult = sanitizeOutboundTextWithLiterals(codeWithLiteral, [{ start: 8, end: 13 }])
@@ -99,6 +110,28 @@ describe("outbound-sanitize fences, final tags, and literal spans", () => {
       codeResult.text.slice(codeResult.literalSpans[0].start, codeResult.literalSpans[0].end),
       "think",
     )
+
+    const openTickResult = sanitizeOutboundTextWithLiterals(codeWithLiteral, [{ start: 6, end: 7 }])
+    assert.strictEqual(openTickResult.text, "Docs: `<think>demo</think>`  ok")
+    assert.deepStrictEqual(openTickResult.literalSpans, [{ start: 6, end: 7 }])
+    assert.strictEqual(
+      openTickResult.text.slice(openTickResult.literalSpans[0].start, openTickResult.literalSpans[0].end),
+      "`",
+    )
+
+    const closeTickResult = sanitizeOutboundTextWithLiterals(codeWithLiteral, [{ start: 26, end: 27 }])
+    assert.strictEqual(closeTickResult.text, "Docs: `<think>demo</think>`  ok")
+    assert.deepStrictEqual(closeTickResult.literalSpans, [{ start: 26, end: 27 }])
+
+    const fencedWithOpenLiteral = "```xml\n<think>demo</think>\n```\n<think>hidden</think>"
+    const fencedResult = sanitizeOutboundTextWithLiterals(fencedWithOpenLiteral, [{ start: 0, end: 3 }])
+    assert.strictEqual(fencedResult.text, "```xml\n<think>demo</think>\n```")
+    assert.deepStrictEqual(fencedResult.literalSpans, [{ start: 0, end: 3 }])
+
+    const unmatchedTickInput = "Docs: ` `<think>hidden</think>` ok"
+    const unmatchedTickResult = sanitizeOutboundTextWithLiterals(unmatchedTickInput, [{ start: 6, end: 7 }])
+    assert.strictEqual(unmatchedTickResult.text, "Docs: ` `` ok")
+    assert.deepStrictEqual(unmatchedTickResult.literalSpans, [{ start: 6, end: 7 }])
   })
 
   it("degrades pseudo-links carrying literal spans with sorted idempotent ranges without rewriting literal bytes", () => {

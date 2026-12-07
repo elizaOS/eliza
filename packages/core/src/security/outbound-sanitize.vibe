@@ -50,9 +50,10 @@ function findTagEnd(
   let quote: string | undefined
   for (let cursor = headEnd; cursor < text.length; cursor++) {
     const ch = text[cursor] as string
-    if (ch === "<") break
     if (quote !== undefined) {
       if (ch === quote) quote = undefined
+    } else if (ch === "<") {
+      break
     } else if (ch === ">") {
       return cursor + 1
     } else if (ch === "\"" || ch === "'") {
@@ -81,52 +82,6 @@ function stripFinalTags(text: string): string {
     FINAL_TAG_HEAD_RE.lastIndex = end
   }
   return cursor === 0 ? text : output + text.slice(cursor)
-}
-
-function protectCodeBlocks(
-  input: string,
-  saveSpan: (match: string) => string,
-): string {
-  const spans = parseClosedFenceSpans(input)
-  if (spans.length === 0) return input
-  let output = ""
-  let cursor = 0
-  for (const span of spans) {
-    output += input.slice(cursor, span.start) + saveSpan(input.slice(span.start, span.end))
-    cursor = span.end
-  }
-  return output + input.slice(cursor)
-}
-
-function protectInlineCodeSpans(
-  input: string,
-  saveSpan: (match: string) => string,
-): string {
-  return input.split("\n").map((line) => {
-    const runs = [...line.matchAll(/`+/g)]
-    if (runs.length < 2) return line
-
-    const closest = new Map<number, number>()
-    const closingRuns: (number | undefined)[] = []
-    for (let index = runs.length - 1; index >= 0; index--) {
-      const length = runs[index][0].length
-      closingRuns[index] = closest.get(length)
-      closest.set(length, index)
-    }
-
-    let output = ""
-    let offset = 0
-    for (let index = 0; index < runs.length; index++) {
-      const close = closingRuns[index]
-      if (close === undefined) continue
-      const start = runs[index].index
-      const end = runs[close].index + runs[close][0].length
-      output += line.slice(offset, start) + saveSpan(line.slice(start, end))
-      offset = end
-      index = close
-    }
-    return output + line.slice(offset)
-  }).join("\n")
 }
 
 function collectInlineCodeRanges(
@@ -265,20 +220,34 @@ function degradePseudoLinks(
   let cursor = 0
   const sentinelRe = new RegExp(`${sentinelPrefix}(\\d+)${sentinelPrefix}`, "g")
 
-  const expandSentinels = (segment: string): string =>
-    segment.includes(sentinelPrefix)
-      ? segment.replace(sentinelRe, (_match, rawIndex: string) => codeSpans[Number(rawIndex)] ?? "")
-      : segment
+  const expandSentinels = (segment: string): string => {
+    let current = segment
+    while (current.includes(sentinelPrefix)) {
+      const next = current.replace(
+        sentinelRe,
+        (_match, rawIndex: string) => codeSpans[Number(rawIndex)] ?? "",
+      )
+      if (next === current) break
+      current = next
+    }
+    return current
+  }
 
   const literalValuesIn = (segment: string): string[] => {
     if (!segment.includes(sentinelPrefix)) return []
     const values: string[] = []
-    for (const match of segment.matchAll(sentinelRe)) {
-      const spanIndex = Number(match[1])
-      if (literalIndices.has(spanIndex)) {
-        values.push(codeSpans[spanIndex] ?? "")
+    const collect = (part: string): void => {
+      for (const match of part.matchAll(sentinelRe)) {
+        const spanIndex = Number(match[1])
+        if (literalIndices.has(spanIndex)) {
+          values.push(codeSpans[spanIndex] ?? "")
+        } else {
+          const nested = codeSpans[spanIndex]
+          if (nested?.includes(sentinelPrefix)) collect(nested)
+        }
       }
     }
+    collect(segment)
     return values
   }
 
@@ -346,6 +315,85 @@ function literalSplitsSpan(
   )
 }
 
+function protectLiteralsAndCodeRanges(
+  text: string,
+  literalSpans: readonly OutboundLiteralSpan[],
+  codeRanges: readonly OutboundLiteralSpan[],
+  saveSpan: (match: string) => string,
+  literalIndices: Map<number, number>,
+  nextSpanIndex: () => number,
+): string {
+  const saveLiteral = (literalIndex: number, start: number, end: number): string => {
+    literalIndices.set(nextSpanIndex(), literalIndex)
+    return saveSpan(text.slice(start, end))
+  }
+
+  let output = ""
+  let cursor = 0
+  let litIdx = 0
+  let codeIdx = 0
+
+  while (litIdx < literalSpans.length || codeIdx < codeRanges.length) {
+    while (codeIdx < codeRanges.length && (codeRanges[codeIdx] as OutboundLiteralSpan).end <= cursor) {
+      codeIdx++
+    }
+    const lit = literalSpans[litIdx]
+    const code = codeRanges[codeIdx]
+    const codeStart = code !== undefined ? Math.max(code.start, cursor) : Infinity
+
+    if (lit !== undefined && lit.end <= codeStart) {
+      output += text.slice(cursor, lit.start) + saveLiteral(litIdx, lit.start, lit.end)
+      cursor = lit.end
+      litIdx++
+      continue
+    }
+
+    if (code !== undefined && (lit === undefined || code.end <= lit.start)) {
+      output += text.slice(cursor, codeStart) + saveSpan(text.slice(codeStart, code.end))
+      cursor = code.end
+      codeIdx++
+      continue
+    }
+
+    if (lit === undefined || code === undefined) break
+
+    if (lit.start < codeStart) {
+      output += text.slice(cursor, lit.start) + saveLiteral(litIdx, lit.start, lit.end)
+      cursor = lit.end
+      litIdx++
+      continue
+    }
+
+    output += text.slice(cursor, codeStart)
+    let codeChunk = ""
+    let inner = codeStart
+    let straddledRight = false
+    while (litIdx < literalSpans.length && (literalSpans[litIdx] as OutboundLiteralSpan).start < code.end) {
+      const innerLit = literalSpans[litIdx] as OutboundLiteralSpan
+      if (innerLit.end <= code.end) {
+        codeChunk += text.slice(inner, innerLit.start) + saveLiteral(litIdx, innerLit.start, innerLit.end)
+        inner = innerLit.end
+        litIdx++
+      } else {
+        codeChunk += text.slice(inner, innerLit.start)
+        if (codeChunk.length > 0) output += saveSpan(codeChunk)
+        cursor = innerLit.start
+        codeIdx++
+        straddledRight = true
+        break
+      }
+    }
+    if (!straddledRight) {
+      codeChunk += text.slice(inner, code.end)
+      output += saveSpan(codeChunk)
+      cursor = code.end
+      codeIdx++
+    }
+  }
+
+  return output + text.slice(cursor)
+}
+
 effect function sanitizeOutboundTextWithLiterals(
   text: string,
   literalSpans: readonly OutboundLiteralSpan[],
@@ -363,8 +411,13 @@ effect function sanitizeOutboundTextWithLiterals(
     }
     previousEnd = span.end
   }
-  if (literalSpans.length > 0 && QUICK_TAG_RE.test(text)) {
-    const codeRanges = collectRawCodeRanges(text)
+  const hasQuickTag = Boolean(text) && QUICK_TAG_RE.test(text)
+  const hasPseudoLink = Boolean(text) && PSEUDO_LINK_START_RE.test(text)
+  if (!text || (!hasQuickTag && !hasPseudoLink)) {
+    return { text, literalSpans: literalSpans.map((span) => ({ ...span })) }
+  }
+  const codeRanges = collectRawCodeRanges(text)
+  if (literalSpans.length > 0 && hasQuickTag) {
     CONTROL_HEAD_RE.lastIndex = 0
     let firstGt = -1
     for (
@@ -390,9 +443,6 @@ effect function sanitizeOutboundTextWithLiterals(
       }
     }
   }
-  if (!text || (!QUICK_TAG_RE.test(text) && !PSEUDO_LINK_START_RE.test(text))) {
-    return { text, literalSpans: literalSpans.map((span) => ({ ...span })) }
-  }
 
   const namespaces = new Set(
     [...text.matchAll(CODE_SENTINEL_NAMESPACE_RE)].map((match) => match[1]),
@@ -409,17 +459,14 @@ effect function sanitizeOutboundTextWithLiterals(
     return `${sentinelPrefix}${index}${sentinelPrefix}`
   }
 
-  let processed = ""
-  let cursor = 0
-  literalSpans.forEach((span, index) => {
-    literalIndices.set(codeSpans.length, index)
-    processed += text.slice(cursor, span.start)
-      + saveSpan(text.slice(span.start, span.end))
-    cursor = span.end
-  })
-  processed += text.slice(cursor)
-  processed = protectCodeBlocks(processed, saveSpan)
-  processed = protectInlineCodeSpans(processed, saveSpan)
+  let processed = protectLiteralsAndCodeRanges(
+    text,
+    literalSpans,
+    codeRanges,
+    saveSpan,
+    literalIndices,
+    () => codeSpans.length,
+  )
 
   processed = processed.replace(SELF_CLOSING_ARTIFACTS_RE, "")
 
