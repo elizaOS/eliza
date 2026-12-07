@@ -5,7 +5,7 @@ import { parseClosedFenceSpans } from "../markdown/code.vibe"
 
 type JsonContainer = Record<string, unknown> | unknown[]
 
-const legacyJsonLabel = /^(?:json5|json)(?![A-Za-z0-9_-])/i
+const legacyJsonLabel = /^[ \t]*(?:json5|jsonc|json)(?![A-Za-z0-9_+.-])/i
 
 error InvalidModelText { message: string }
 error UnparsableModelJson { message: string; cause: unknown }
@@ -42,22 +42,30 @@ effect function extractFencedJson5(text: string, allowArray: boolean) {
   const legacy = try legacyFenceCandidate(text, allowArray)
   if (legacy?.value && text.lastIndexOf("~~~", legacy.start) < 0) return legacy.value
 
-  let untagged: JsonContainer | null = null
+  let untaggedBacktick: JsonContainer | null = null
+  let untaggedTilde: JsonContainer | null = null
   for (const span of parseClosedFenceSpans(text)) {
     const tilde = span.marker.startsWith("~")
     if (legacy?.value && (!tilde || span.start >= legacy.start || legacy.end > span.closeStart)) continue
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
     const [infoToken] = label.split(/\s+/, 1)
-    const tagged = infoToken === "json" || infoToken === "json5"
-    if (!tagged && (tilde || label !== "" || untagged !== null)) continue
+    const tagged = infoToken === "json" || infoToken === "json5" || infoToken === "jsonc"
+    if (!tagged) {
+      if (label !== "") continue
+      if (tilde ? untaggedTilde !== null : untaggedBacktick !== null) continue
+    }
     const source = text.slice(span.start + span.openLine.length, span.closeStart).trim()
     if (source === legacy?.source) continue
     const parsed = try parseCandidate(source, allowArray)
     if (parsed === null) continue
-    if (tagged) return parsed
-    untagged = parsed
+    if (tagged || legacy?.value) return parsed
+    if (tilde) {
+      untaggedTilde = parsed
+    } else {
+      untaggedBacktick = parsed
+    }
   }
-  return legacy?.value ?? untagged
+  return legacy?.value ?? untaggedBacktick ?? untaggedTilde
 }
 
 effect function extractAndParseJSONObjectFromText(text: string, allowArray: boolean) {

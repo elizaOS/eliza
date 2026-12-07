@@ -214,3 +214,127 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJSONObjectFromText and extractAndParseJSONObjectFromTextOrThrow parse jsonc fenced blocks while rejecting non-JSON prefix labels (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const backtickJsonc = [
+    "Here is the configuration:",
+    "```jsonc",
+    "{",
+    "  // line comment",
+    '  "title": "Config",',
+    "  /* block comment */",
+    '  "enabled": true,',
+    "}",
+    "```",
+  ].join("\n")
+  const tildeAttrJsonc = [
+    '~~~~JSONC title="response.jsonc"',
+    '{ "title": "Attributed JSONC", /* comment */ "count": 3 }',
+    "~~~~",
+  ].join("\n")
+  const spacedJsonc = [
+    "``` jsonc",
+    '{"title": "Spaced JSONC"}',
+    "```",
+  ].join("\n")
+  const inlineJsonc = 'Result: ```jsonc /* meta */ { "title": "Inline JSONC" } ```.'
+  const jsoncArrayThenObject = [
+    "```jsonc",
+    "[/* item */ 1, 2]",
+    "```",
+    "````JSONC",
+    '{ "title": "After Array" }',
+    "````",
+  ].join("\n")
+
+  assert.deepStrictEqual({
+    backtickObj: parseJSONObjectFromText(backtickJsonc),
+    backtickAny: extractAndParseJSONObjectFromTextOrThrow(backtickJsonc),
+    tildeAttr: parseJSONObjectFromText(tildeAttrJsonc),
+    spaced: parseJSONObjectFromText(spacedJsonc),
+    inline: parseJSONObjectFromText(inlineJsonc),
+    genericArrayFirst: extractAndParseJSONObjectFromTextOrThrow(jsoncArrayThenObject),
+    objectSkipsArray: parseJSONObjectFromText(jsoncArrayThenObject),
+    rejectedJsonl: parseJSONObjectFromText('```jsonl\n{"title": "Ignored"}\n```'),
+    rejectedJsonc2: parseJSONObjectFromText('```jsonc2\n{"title": "Ignored"}\n```'),
+    rejectedJsonSchema: parseJSONObjectFromText('```json-schema\n{"title": "Ignored"}\n```'),
+    rejectedJsonLd: parseJSONObjectFromText('```json+ld\n{"title": "Ignored"}\n```'),
+  }, {
+    backtickObj: { title: "Config", enabled: true },
+    backtickAny: { title: "Config", enabled: true },
+    tildeAttr: { title: "Attributed JSONC", count: 3 },
+    spaced: { title: "Spaced JSONC" },
+    inline: { title: "Inline JSONC" },
+    genericArrayFirst: [1, 2],
+    objectSkipsArray: { title: "After Array" },
+    rejectedJsonl: null,
+    rejectedJsonc2: null,
+    rejectedJsonSchema: null,
+    rejectedJsonLd: null,
+  })
+})
+
+it.effect("parseJSONObjectFromText and extractAndParseJSONObjectFromTextOrThrow fall back to standalone untagged tilde fences while preserving backtick and tagged precedence (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const standaloneTilde = [
+    "Summary payload:",
+    "~~~",
+    "{",
+    "  // JSON5 inside untagged tilde fence",
+    "  title: 'Standalone Tilde',",
+    "}",
+    "~~~",
+  ].join("\n")
+  const standaloneTildeArray = ["~~~", '["alpha", "beta"]', "~~~"].join("\n")
+  const tildeAfterProseAndArray = [
+    "~~~",
+    "step 1: inspect inputs",
+    "~~~",
+    "~~~",
+    "[1, 2]",
+    "~~~",
+    "~~~~",
+    '{"title": "Recovered Object"}',
+    "~~~~",
+  ].join("\n")
+  const backtickBeforeUnlabeledTilde = [
+    "````",
+    '{"title": "Backtick Wins"}',
+    "````",
+    "~~~",
+    '{"title": "Tilde Loses"}',
+    "~~~",
+  ].join("\n")
+  const taggedTildeAfterUnlabeledTilde = [
+    "~~~",
+    '{"title": "Draft"}',
+    "~~~",
+    "~~~jsonc",
+    '{"title": "Tagged Final"}',
+    "~~~",
+  ].join("\n")
+  const unlabeledTildeWithInnerBackticks = [
+    "~~~~",
+    JSON.stringify({ title: "Outer Tilde", example: "```json { count: 2 } ```" }),
+    "~~~~",
+  ].join("\n")
+
+  assert.deepStrictEqual({
+    standaloneObj: parseJSONObjectFromText(standaloneTilde),
+    standaloneAny: extractAndParseJSONObjectFromTextOrThrow(standaloneTilde),
+    tildeArrayGeneric: extractAndParseJSONObjectFromTextOrThrow(standaloneTildeArray),
+    tildeArrayObj: parseJSONObjectFromText(standaloneTildeArray),
+    skippedNonObjectTildes: parseJSONObjectFromText(tildeAfterProseAndArray),
+    backtickBeforeTilde: parseJSONObjectFromText(backtickBeforeUnlabeledTilde),
+    taggedAfterUnlabeledTilde: parseJSONObjectFromText(taggedTildeAfterUnlabeledTilde),
+    unlabeledTildeEnclosingBackticks: parseJSONObjectFromText(unlabeledTildeWithInnerBackticks),
+  }, {
+    standaloneObj: { title: "Standalone Tilde" },
+    standaloneAny: { title: "Standalone Tilde" },
+    tildeArrayGeneric: ["alpha", "beta"],
+    tildeArrayObj: null,
+    skippedNonObjectTildes: { title: "Recovered Object" },
+    backtickBeforeTilde: { title: "Backtick Wins" },
+    taggedAfterUnlabeledTilde: { title: "Tagged Final" },
+    unlabeledTildeEnclosingBackticks: { title: "Outer Tilde", example: "```json { count: 2 } ```" },
+  })
+})
