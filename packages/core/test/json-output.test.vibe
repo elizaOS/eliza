@@ -78,4 +78,22 @@ describe("json-output parseJsonObject fences and trailing-backslash string repai
       ok: true,
     })
   })
+
+  it.live("repairs large payloads with repeated escaped-quote brace/bracket sequences in linear time", effect () => {
+    const repeats = 40_000
+    const repeatedBrace = "\\\"}x ".repeat(repeats)
+    const repeatedBracket = "\\\"]x ".repeat(repeats)
+    const raw = `{"a":"${repeatedBrace}","arr":["${repeatedBracket}","D:\\\\"],"b":"C:\\"}`
+
+    const startNanos = try Clock.monotonicTimeNanos
+    const parsed = parseJsonObject(raw)
+    const elapsedMs = Number((try Clock.monotonicTimeNanos) - startNanos) / 1e6
+
+    assert.deepStrictEqual(parsed, {
+      a: "\"}x ".repeat(repeats),
+      arr: ["\"]x ".repeat(repeats), "D:\\"],
+      b: "C:\\",
+    })
+    assert.isBelow(elapsedMs, 400, `expected linear repair scan (<400ms), took ${elapsedMs.toFixed(1)}ms`)
+  })
 })

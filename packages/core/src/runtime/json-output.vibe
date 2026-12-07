@@ -200,6 +200,7 @@ function repairJsonStringEscapes(
   let escaped = false
   const containers: JsonContainerKind[] = []
   let expectingKey = false
+  let scanMemo: RepairScanMemo | undefined
 
   for (let index = 0; index < raw.length; index++) {
     const char = raw[index] ?? ""
@@ -231,7 +232,13 @@ function repairJsonStringEscapes(
       if (
         trailingBackslashQuotes
         && char === "\""
-        && looksLikeJsonDelimiterAfterString(raw, index + 1, containers, expectingKey)
+        && looksLikeJsonDelimiterAfterString(
+          raw,
+          index + 1,
+          containers,
+          expectingKey,
+          (scanMemo ??= createRepairScanMemo(raw.length)),
+        )
       ) {
         output += "\\\\\""
         inString = false
@@ -302,26 +309,69 @@ function isJsonValueTokenAt(raw: string, index: number): boolean {
   return false
 }
 
-function hasOuterStringCloseAfterDelimiter(raw: string, from: number): boolean {
+interface RepairScanMemo {
+  readonly nextQuote: Int32Array
+  readonly outerCloseAtQuote: Int8Array
+}
+
+function createRepairScanMemo(length: number): RepairScanMemo {
+  return {
+    nextQuote: new Int32Array(length).fill(-2),
+    outerCloseAtQuote: new Int8Array(length),
+  }
+}
+
+function resolveNextUnescapedQuote(
+  raw: string,
+  from: number,
+  memo: RepairScanMemo,
+): number {
+  const UNRESOLVED = -2
+  const UNCLOSED = -1
+  if (from >= raw.length) return UNCLOSED
+  const visited: number[] = []
+  let end = UNCLOSED
   for (let cursor = from; cursor < raw.length; cursor++) {
-    const char = raw[cursor]
-    if (char === "\\") {
-      cursor++
-      continue
+    const known = memo.nextQuote[cursor] as number
+    if (known !== UNRESOLVED) {
+      end = known
+      break
     }
-    if (char === "\"") {
-      const afterQuote = nextNonWhitespaceIndex(raw, cursor + 1)
-      const next = afterQuote >= 0 ? raw[afterQuote] : undefined
-      return next === "," || next === "}" || next === "]"
+    visited.push(cursor)
+    if (raw[cursor] === "\\") {
+      cursor++
+    } else if (raw[cursor] === "\"") {
+      end = cursor
+      break
     }
   }
-  return false
+  for (const pos of visited) {
+    memo.nextQuote[pos] = end
+  }
+  return end
+}
+
+function hasOuterStringCloseAfterDelimiter(
+  raw: string,
+  from: number,
+  memo: RepairScanMemo,
+): boolean {
+  const quoteIndex = resolveNextUnescapedQuote(raw, from, memo)
+  if (quoteIndex < 0) return false
+  const cached = memo.outerCloseAtQuote[quoteIndex] ?? 0
+  if (cached !== 0) return cached > 0
+  const afterQuote = nextNonWhitespaceIndex(raw, quoteIndex + 1)
+  const next = afterQuote >= 0 ? raw[afterQuote] : undefined
+  const closes = next === "," || next === "}" || next === "]"
+  memo.outerCloseAtQuote[quoteIndex] = closes ? 1 : -1
+  return closes
 }
 
 function scanQuotedTokenEnd(
   raw: string,
   openQuoteIndex: number,
   expectedDelimiters: readonly string[],
+  memo: RepairScanMemo,
 ): number {
   for (let cursor = openQuoteIndex + 1; cursor < raw.length; cursor++) {
     const char = raw[cursor]
@@ -331,7 +381,7 @@ function scanQuotedTokenEnd(
         const delim = afterEscapedQuote >= 0 ? raw[afterEscapedQuote] : undefined
         if (delim !== undefined && expectedDelimiters.includes(delim)) {
           const validTrailingClose = delim === "]" || delim === "}"
-            ? !hasOuterStringCloseAfterDelimiter(raw, afterEscapedQuote + 1)
+            ? !hasOuterStringCloseAfterDelimiter(raw, afterEscapedQuote + 1, memo)
             : isJsonValueTokenAt(raw, nextNonWhitespaceIndex(raw, afterEscapedQuote + 1))
           if (validTrailingClose) {
             return cursor + 2
@@ -352,6 +402,7 @@ function looksLikeContainerFollower(
   raw: string,
   closeIndex: number,
   containers: readonly JsonContainerKind[],
+  memo: RepairScanMemo,
 ): boolean {
   const parent = containers.at(-2)
   const afterClose = nextNonWhitespaceIndex(raw, closeIndex + 1)
@@ -359,7 +410,7 @@ function looksLikeContainerFollower(
     if (afterClose < 0) return true
     const next = raw[afterClose]
     if (next === "\"" || next === "\\") return false
-    return !hasOuterStringCloseAfterDelimiter(raw, closeIndex + 1)
+    return !hasOuterStringCloseAfterDelimiter(raw, closeIndex + 1, memo)
   }
   if (afterClose < 0) return false
   const next = raw[afterClose]
@@ -368,7 +419,7 @@ function looksLikeContainerFollower(
     if (next !== ",") return false
     const nextKey = nextNonWhitespaceIndex(raw, afterClose + 1)
     if (nextKey < 0 || raw[nextKey] !== "\"") return false
-    const keyEnd = scanQuotedTokenEnd(raw, nextKey, [":"])
+    const keyEnd = scanQuotedTokenEnd(raw, nextKey, [":"], memo)
     const afterKey = keyEnd >= 0 ? nextNonWhitespaceIndex(raw, keyEnd) : -1
     return afterKey >= 0 && raw[afterKey] === ":"
   }
@@ -377,7 +428,7 @@ function looksLikeContainerFollower(
   const nextElem = nextNonWhitespaceIndex(raw, afterClose + 1)
   if (nextElem < 0 || !isJsonValueTokenAt(raw, nextElem)) return false
   if (raw[nextElem] !== "\"") return true
-  const elemEnd = scanQuotedTokenEnd(raw, nextElem, [",", "]"])
+  const elemEnd = scanQuotedTokenEnd(raw, nextElem, [",", "]"], memo)
   const afterElem = elemEnd >= 0 ? nextNonWhitespaceIndex(raw, elemEnd) : -1
   return afterElem >= 0 && (raw[afterElem] === "," || raw[afterElem] === "]")
 }
@@ -387,6 +438,7 @@ function looksLikeJsonDelimiterAfterString(
   index: number,
   containers: readonly JsonContainerKind[],
   expectingKey: boolean,
+  memo: RepairScanMemo,
 ): boolean {
   const delimIndex = nextNonWhitespaceIndex(raw, index)
   const container = containers.at(-1)
@@ -401,24 +453,24 @@ function looksLikeJsonDelimiterAfterString(
   }
   if (container === "{") {
     if (delim === "}") {
-      return looksLikeContainerFollower(raw, delimIndex, containers)
+      return looksLikeContainerFollower(raw, delimIndex, containers, memo)
     }
     if (delim !== ",") return false
     const nextKey = nextNonWhitespaceIndex(raw, delimIndex + 1)
     if (nextKey < 0 || raw[nextKey] !== "\"") return false
-    const keyEnd = scanQuotedTokenEnd(raw, nextKey, [":"])
+    const keyEnd = scanQuotedTokenEnd(raw, nextKey, [":"], memo)
     const afterKey = keyEnd >= 0 ? nextNonWhitespaceIndex(raw, keyEnd) : -1
     return afterKey >= 0 && raw[afterKey] === ":"
   }
   if (container === "[") {
     if (delim === "]") {
-      return looksLikeContainerFollower(raw, delimIndex, containers)
+      return looksLikeContainerFollower(raw, delimIndex, containers, memo)
     }
     if (delim !== ",") return false
     const nextElem = nextNonWhitespaceIndex(raw, delimIndex + 1)
     if (nextElem < 0 || !isJsonValueTokenAt(raw, nextElem)) return false
     if (raw[nextElem] !== "\"") return true
-    const elemEnd = scanQuotedTokenEnd(raw, nextElem, [",", "]"])
+    const elemEnd = scanQuotedTokenEnd(raw, nextElem, [",", "]"], memo)
     const afterElem = elemEnd >= 0 ? nextNonWhitespaceIndex(raw, elemEnd) : -1
     return afterElem >= 0 && (raw[afterElem] === "," || raw[afterElem] === "]")
   }
