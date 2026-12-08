@@ -426,6 +426,11 @@ describe("Route Discord messages and commands through the account that received 
       try Effect.try(() => assert.isTrue(multilineOk))
       try Effect.try(() => assert.strictEqual(editCalls, 2))
       try Effect.try(() => assert.strictEqual(content, multiline))
+      const trailingNewline = "x".repeat(2000) + "\n"
+      const trailingRefused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", trailingNewline))
+      try Effect.try(() => assert.isFalse(trailingRefused))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
     },
   )
 })
