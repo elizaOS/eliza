@@ -237,7 +237,9 @@ effect function verifyCode<A, E, R>(request: VerifyRequest, finish: (tx: Tx, con
 effect function signIn(request: VerifyRequest) {
   return try verifyCode(request, effect (tx: Tx) => {
     const verifiedEmail = request.method === "EmailSignIn" ? request.destination : undefined
-    const landed = try landAccount(tx, { method: request.method, subject: request.destination }, verifiedEmail, request.now)
+    const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+    const landed = try landAccount(tx, { method: request.method, subject: request.destination }, verifiedEmail, request.now, undefined,
+      domain === undefined ? undefined : { emailDomain: domain })
     const answer = try afterFirstFactor(tx, landed, request.clientId, request.now)
     const factorOutcome: FirstFactorOutcome = answer.status === "mfa_required" ? "SecondFactorRequired" : "SessionStarts"
     return { value: answer, factorOutcome }

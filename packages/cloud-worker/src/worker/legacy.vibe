@@ -21,6 +21,7 @@ export type DeploymentExtension<E extends LegacyBindings> = (request: Request, e
 export interface WorkerPorts<E extends LegacyBindings> {
   readonly extension: DeploymentExtension<E> | undefined
   readonly providerFetch: typeof fetch
+  readonly lifetimeProEmailDomain?: (env: E) => string | undefined
 }
 
 interface WorkerOnlyRoute<E extends LegacyBindings> {
@@ -189,7 +190,7 @@ function workerOnlyRoutes<E extends LegacyBindings>(): ReadonlyArray<WorkerOnlyR
   return [
     { owns: (path) => path === "/health", serve: health },
     { owns: ownsPasswordBackupPath, serve: (request, env, db) => identityRequest(request, env, db) },
-    { owns: (path) => path.startsWith("/api/auth/"), serve: (request, env, db) => bounded(request, 8192, (body) => identityRequest(body, env, db)) },
+    { owns: (path) => path.startsWith("/api/auth/"), serve: (request, env, db, ports) => bounded(request, 8192, (body) => identityRequest(body, env, db, undefined, ports.lifetimeProEmailDomain?.(env))) },
     { owns: (path) => path === selectedAttachmentPath, serve: selectedAttachment },
     { owns: (path) => path === deviceAttachmentPath, serve: attachment },
     { owns: (path) => path === remindersPath, serve: reminders },
