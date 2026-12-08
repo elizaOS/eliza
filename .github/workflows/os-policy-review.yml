@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: cb138f16880cd10121cfea29c4209abfafdc640c
+      SOURCE: 5813eefda964d6aa511a2c2ce1759a4f60d84a60
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
       VITEST_MAX_WORKERS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: cb138f16880cd10121cfea29c4209abfafdc640c
+          ref: 5813eefda964d6aa511a2c2ce1759a4f60d84a60
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
