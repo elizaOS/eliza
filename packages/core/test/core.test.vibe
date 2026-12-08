@@ -6363,7 +6363,7 @@ it.effect('A later send handler keeps the message connector it shares a source w
   try host(() => runtime.editMessageOnTarget({ source: "x", channelId: "c1" }, "m1", { text: "fixed", agentVoiced: true }))
   try host(() => runtime.sendTypingOnTarget({ source: "x", channelId: "c1" }))
   try Effect.try(() => assert.deepStrictEqual(
-    [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, sent, edited, typed],
-    [["send_message", "edit_message"], "function", "function", ["late:hello"], ["edited"], ["typing"]],
+    [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
+    [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
   ))
 })
