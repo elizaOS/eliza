@@ -25,3 +25,11 @@ lemma lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain_ensures(installed: b
   assert bootChainAdmitted("historical", avbAlgorithm, chainedBootPartitions);
   assert recordedChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions, installed) == installed;
 }
+
+lemma lawATestCertificateInMacPermissionsStopsTheUpdatePackage_ensures(macFiles: seq<MacPermissions>, macSigner: MacSigner)
+  ensures (lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles, macSigner) == true)
+{
+  var file := MacPermissions([macSigner], true);
+  assert file in macFiles + [file];
+  assert macSigner in file.signers;
+}
