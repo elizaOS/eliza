@@ -1421,6 +1421,29 @@ describe("Cold Slack conversation order (spec/slack/activity.md, \"Story: See wh
       assert.deepEqual(found.map((conversation) => conversation.id), ["COLD-A", "CDESIGN", "CGENERAL", "COLD-B", "DBOB"])
     })
   }))
+  it.live("falls back to the list order when the detail read of a channel is refused (spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const run = <A, E>(work: A!E) => Effect.runPromise(work)
+    try promise(async () => {
+      slack.addChannel({ id: "COLD-A", name: "old-active", kind: "channel", members: [slack.owner, "UBOB"], created: 1672531200, lastRead: { [slack.owner]: "1700000450.000000" }, messages: [] })
+      slack.addChannel({ id: "COLD-B", name: "new-quiet", kind: "channel", members: [slack.owner, "UBOB"], created: 1700000000, lastRead: { [slack.owner]: "0" }, messages: [] })
+      slack.refuseIn("conversations.info", "COLD-A", "channel_not_found")
+      const accounts = await run(slackUserAccounts({
+        web: { api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer },
+        file: `${slackStateDir()}/slack/accounts.json`,
+        signInRedirects: new Map<string, string>(),
+        settings: () => ({ clientId: "1111.2222", redirectUri: "app.example://slack/oauth/callback" }),
+        changed: () => Effect.void,
+      }))
+      const started = await run(accounts.startSignIn())
+      const authorize = new URL(started.authorizeUrl)
+      const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", authorize.searchParams.get("redirect_uri") ?? "")
+      const account = await run(accounts.finishSignIn(code, started.state))
+      const workspaces = slackWorkspaces({ api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer }, accounts)
+      const found = await run(workspaces.recent(account.accountId, 10))
+      assert.deepEqual(found.map((conversation) => conversation.id), ["CDESIGN", "CGENERAL", "COLD-B", "DBOB", "COLD-A"])
+    })
+  }))
 })
 
 describe('Slack security hardening for webhooks and inbound file downloads (spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads")', () => {

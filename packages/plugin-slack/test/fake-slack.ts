@@ -187,14 +187,15 @@ const compare = (a: string, b: string) => Number(a) - Number(b);
 
 const neverRead = "0000000000.000000";
 
-function view(channel: FakeChannel, user: string) {
+function view(channel: FakeChannel, user: string, detail = false) {
   return {
     id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
     is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
     ...(channel.topic === undefined ? {} : { topic: { value: channel.topic } }),
     ...(channel.purpose === undefined ? {} : { purpose: { value: channel.purpose } }),
     ...(channel.numMembers === undefined ? {} : { num_members: channel.numMembers }),
-    last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: channel.updated ?? 1_699_000_000_000,
+    ...(detail ? { last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead } : {}),
+    updated: channel.updated ?? 1_699_000_000_000,
     ...(channel.created === undefined ? {} : { created: channel.created }),
   };
 }
@@ -338,7 +339,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           return answer({ revoked: true });
         }
         case "users.conversations": return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
-        case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
+        case "conversations.info": return member ? answer({ channel: view(channel, user, true) }) : reply(response, { ok: false, error: "channel_not_found" });
         case "conversations.history": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
           if (fields.oldest === neverRead) return reply(response, { ok: false, error: "invalid_ts_oldest" });

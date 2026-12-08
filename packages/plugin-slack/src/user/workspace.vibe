@@ -587,8 +587,19 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const inventory = try accounts.withToken(accountId, effect (account) => {
       const pages = try everyPage((cursor) => Effect.map(
         call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
-        (answer) => ({ items: answer.channels.map(conversationOf), next: answer.response_metadata?.next_cursor ?? undefined })))
-      return { at, userId: account.userId, complete: pages.complete, value: pages.items }
+        (answer) => ({ items: answer.channels, next: answer.response_metadata?.next_cursor ?? undefined })))
+      const value: SlackConversation[] = []
+      for (const channel of pages.items) {
+        const read = channel.last_read
+        if ((read !== undefined && read !== null && read !== "") || cache.counts.get(channel.id) !== undefined) {
+          value.push(conversationOf(channel))
+          continue
+        }
+        const info = call(account, "conversations.info", { channel: channel.id }, ChannelInfo) catch () => undefined
+        const detail = info?.channel.last_read
+        value.push(detail === undefined || detail === null || detail === "" ? conversationOf(channel) : conversationOf({ ...channel, last_read: detail }))
+      }
+      return { at, userId: account.userId, complete: pages.complete, value }
     })
     cache.conversations = inventory
     return inventory
