@@ -195,6 +195,13 @@ effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential
   }
 }
 
+export effect function authenticateIn(tx: Tx, authorization: string | undefined, routeClass: RouteAuth): Caller!(Refused | StoreFailure) {
+  if (routeClass === "SessionFamily" || routeClass === "Public" || routeClass === "ProviderSignature") return { kind: "anonymous" }
+  const credential = inferenceCredential(authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return try authenticateCredentialIn(tx, credential, routeClass)
+}
+
 effect function readCaller(authorization: string | undefined, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
   if (routeClass === "Public" || routeClass === "ProviderSignature") return { kind: "anonymous" }
   const credential = inferenceCredential(authorization)
