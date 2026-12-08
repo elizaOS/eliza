@@ -230,8 +230,8 @@ describe("WP1 Identity: second factor", () => {
     try tryPromise(() => db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [browserDigest]))
     const mailed: Array<string> = []
     const bindings = browserBindings(databaseUrl, mailed)
-    const profile = try parseProfile(JSON.parse(bindings.CLOUD_PROFILE))
-    const billing = testProfile("https://fakes.example.test").environments.staging.billing
+    const profile = try parseProfile(try Effect.try(() => JSON.parse(bindings.CLOUD_PROFILE)))
+    const billing = (try Effect.try(() => testProfile("https://fakes.example.test"))).environments.staging.billing
     const env = { ...bindings, CLOUD_PROFILE: JSON.stringify({ ...profile, environments: { ...profile.environments,
       staging: { ...profile.environments.staging, billing: { ...billing, lifetimeProEmailDomain: "alphacompute.ai" } }
     } }) }
