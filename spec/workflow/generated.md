@@ -22,8 +22,8 @@ binds each run to the exact reviewed version and
 ### Activation needs a passing check and a review of the current source digest
 
 The check refuses imports other than the engine's types, dynamic module
-loading, reference and suppression directives, host globals and type
-errors, and never runs the draft. A save records the compiler revision
+loading, reference and suppression directives, host globals, context calls
+whose id is not a literal, and type errors, and never runs the draft. A save records the compiler revision
 and the digests of the source and of the compiled module. An edit clears
 the review and turns the definition off. The owner reviews one source
 digest at one version; turning a definition on needs that review to name

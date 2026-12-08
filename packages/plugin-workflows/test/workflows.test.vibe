@@ -1478,6 +1478,23 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const refusedImport = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Leaky", source: `import { readFileSync } from "node:fs"\n${generatedSource}`, mutationId: "33333333-3333-4333-8333-333333333333" }))
   const refusedGlobal = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Exit", source: generatedSource.replace("return { text, signal }", "process.exit(0)"), mutationId: "33333333-3333-4333-8333-333333333334" }))
   try check(() => assert.deepStrictEqual([refusedImport._tag === "WorkflowHttpError" ? refusedImport.status : 0, refusedGlobal._tag === "WorkflowHttpError" ? refusedGlobal.status : 0], [422, 422]))
+  const dynamicId = try Effect.flip(rig.request("/api/workflow/workflows", { name: "DynamicId", source: generatedSource.replace('"draft"', '"draft-" + String(count)'), mutationId: "77777777-7777-4777-8777-777777777771" }))
+  try check(() => assert.equal(dynamicId._tag === "WorkflowHttpError" ? dynamicId.status : 0, 422))
+  const destructuredSource = `import type { WorkflowContext } from "eliza-workflow"\nexport default async function ({ generate }: WorkflowContext) {\n  return await generate("draft", { prompt: "hi" })\n}\n`
+  const destructured = try rig.request("/api/workflow/workflows", { name: "Destructured", source: destructuredSource, mutationId: "77777777-7777-4777-8777-777777777772" })
+  const destructuredId = (destructured as { readonly receipt: { readonly workflowId: string } }).receipt.workflowId
+  const destructuredDetail = try rig.client.detail(destructuredId)
+  const aliasedSource = `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  const c = ctx\n  return await c.generate("draft", { prompt: "hi" })\n}\n`
+  const aliased = try rig.request("/api/workflow/workflows", { name: "Aliased", source: aliasedSource, mutationId: "77777777-7777-4777-8777-777777777773" })
+  const aliasedId = (aliased as { readonly receipt: { readonly workflowId: string } }).receipt.workflowId
+  const aliasedDetail = try rig.client.detail(aliasedId)
+  const phantomSource = generatedSource.replace("return { text, signal }", "const bag = { step: (id: string, fn: () => number) => fn() }\n  const n = bag.step(\"phantom\", () => 1)\n  return { text, signal, n }")
+  const phantom = try rig.request("/api/workflow/workflows", { name: "Phantom", source: phantomSource, mutationId: "77777777-7777-4777-8777-777777777774" })
+  const phantomId = (phantom as { readonly receipt: { readonly workflowId: string } }).receipt.workflowId
+  const phantomDetail = try rig.client.detail(phantomId)
+  try check(() => assert.deepStrictEqual(
+    [destructuredDetail.steps.map((step) => step.label), aliasedDetail.steps.map((step) => step.label), phantomDetail.steps.map((step) => step.label)],
+    [["generate: draft"], ["generate: draft"], ["step: count", "approval: review", "generate: draft", "signal: ready", "sleep: pause"]]))
   const bypassConst = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassConst", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; const obj = ({} as any)[key] as any; const fnMaker = obj[key] as any; return String((fnMaker(\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999991" }))
   const bypassLiteral = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassLiteral", source: generatedSource.replace("return { text, signal }", "const obj = ({} as any)[\"constructor\"] as any; return String((obj[\"constructor\"](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999992" }))
   const bypassContext = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassContext", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; return String(((ctx.compact as any)[key](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999993" }))

@@ -10,7 +10,7 @@ const GENERATED_CONTEXT_METHODS: readonly string[] = ["step", "generate", "gener
 export error CompilerUnavailable { reason: string }
 
 module node {
-  import type { CompilerOptions, Node as SyntaxNode } from "typescript"
+  import type { ArrowFunction, CompilerOptions, FunctionDeclaration, FunctionExpression, Node as SyntaxNode, ParameterDeclaration } from "typescript"
   export interface GeneratedCall { readonly id: string; readonly method: string }
   export interface GeneratedCheck {
     readonly ok: boolean
@@ -39,11 +39,62 @@ module node {
     if (parsed.referencedFiles.length > 0 || parsed.typeReferenceDirectives.length > 0 || parsed.libReferenceDirectives.length > 0 || parsed.hasNoDefaultLib) rejected.push("Source reference directives are not supported")
     const reflectiveNames = new Set(["constructor", "__proto__", "prototype"])
     const reflectiveKeys = new Set<string>()
+    const declarations: SyntaxNode[] = []
     const collect = (node: SyntaxNode): void => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined && ts.isStringLiteral(node.initializer) && reflectiveNames.has(node.initializer.text)) reflectiveKeys.add(node.name.text)
+      if (ts.isVariableDeclaration(node)) {
+        if (ts.isIdentifier(node.name) && node.initializer !== undefined && ts.isStringLiteral(node.initializer) && reflectiveNames.has(node.initializer.text)) reflectiveKeys.add(node.name.text)
+        declarations.push(node)
+      }
       ts.forEachChild(node, collect)
     }
     collect(parsed)
+    const contextNames = new Set<string>()
+    const contextMethods = new Map<string, string>()
+    const readParameter = (param: ParameterDeclaration | undefined): void => {
+      if (param === undefined) return
+      if (ts.isIdentifier(param.name)) contextNames.add(param.name.text)
+      else if (ts.isObjectBindingPattern(param.name)) {
+        for (const element of param.name.elements) {
+          if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue
+          const method = element.propertyName !== undefined && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
+          if (methods.includes(method)) contextMethods.set(element.name.text, method)
+        }
+      }
+    }
+    const readProgram = (fn: FunctionDeclaration | FunctionExpression | ArrowFunction): void => readParameter(fn.parameters[0])
+    for (const statement of parsed.statements) {
+      if (ts.isFunctionDeclaration(statement) && (ts.getModifiers(statement) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) readProgram(statement)
+      else if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
+        if (ts.isFunctionExpression(statement.expression) || ts.isArrowFunction(statement.expression)) readProgram(statement.expression)
+        else if (ts.isIdentifier(statement.expression)) {
+          const exported = statement.expression.text
+          for (const declaration of declarations) {
+            if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.name.text === exported && declaration.initializer !== undefined && (ts.isFunctionExpression(declaration.initializer) || ts.isArrowFunction(declaration.initializer))) readProgram(declaration.initializer)
+          }
+        }
+      }
+    }
+    let grown = true
+    while (grown) {
+      grown = false
+      for (const declaration of declarations) {
+        if (!ts.isVariableDeclaration(declaration) || declaration.initializer === undefined || !ts.isIdentifier(declaration.initializer) || !contextNames.has(declaration.initializer.text)) continue
+        if (ts.isIdentifier(declaration.name) && !contextNames.has(declaration.name.text)) {
+          contextNames.add(declaration.name.text)
+          grown = true
+        } else if (ts.isObjectBindingPattern(declaration.name)) {
+          for (const element of declaration.name.elements) {
+            if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue
+            const method = element.propertyName !== undefined && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
+            if (methods.includes(method) && !contextMethods.has(element.name.text)) {
+              contextMethods.set(element.name.text, method)
+              grown = true
+            }
+          }
+        }
+      }
+    }
+    const contextResolved = contextNames.size > 0 || contextMethods.size > 0
     const visit = (node: SyntaxNode): void => {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
         const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly === true : node.isTypeOnly
@@ -57,9 +108,23 @@ module node {
         || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
         rejected.push("Reflective property access is not supported")
       }
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {
-        const first = node.arguments[0]
-        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) calls.push({ id: first.text, method: node.expression.name.text })
+      if (ts.isCallExpression(node)) {
+        const recordCall = (method: string): void => {
+          const first = node.arguments[0]
+          if (first === undefined) return
+          if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) calls.push({ id: first.text, method })
+          else rejected.push("Workflow context calls need a literal id")
+        }
+        if (contextResolved) {
+          if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && contextNames.has(node.expression.expression.text) && methods.includes(node.expression.name.text)) recordCall(node.expression.name.text)
+          else if (ts.isIdentifier(node.expression)) {
+            const method = contextMethods.get(node.expression.text)
+            if (method !== undefined) recordCall(method)
+          }
+        } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {
+          const first = node.arguments[0]
+          if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) calls.push({ id: first.text, method: node.expression.name.text })
+        }
       }
       ts.forEachChild(node, visit)
     }
