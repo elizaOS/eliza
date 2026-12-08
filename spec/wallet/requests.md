@@ -135,7 +135,7 @@ pure val walletAction: Action = { name: "WALLET", contexts: Set(C::Wallet, C::Fi
 
 ### A request amount is a canonical decimal string
 
-Normative. A `TransferRequest.amount` is bound to its **exact bound string** — the canonical decimal string at ask time. The canonical grammar is `[0-9]+(\.[0-9]+)?`: no sign, no exponent, no separators, at most one decimal point. `ask` rejects anything else (fail-closed), and checks the asset's on-chain decimals bound plus a per-desk configurable per-request ceiling. `custody` prose and the Dafny proofs bind approval to the request id; this section additionally binds approval to the bound string, because a review UI rendering the string is not otherwise tied to the value a chain adapter later parses.
+Normative. A `TransferRequest.amount` is bound to its **exact bound string** — the canonical decimal string at ask time. The canonical grammar is `^[0-9]+(\.[0-9]+)?$`: no sign, no exponent, no separators, at most one decimal point. `ask` rejects anything else (fail-closed), and checks the asset's on-chain decimals bound plus a per-desk configurable per-request ceiling. `custody` prose and the Dafny proofs bind approval to the request id; this section additionally binds approval to the bound string, because a review UI rendering the string is not otherwise tied to the value a chain adapter later parses.
 
 Binding semantics (normative choice, documented): approval compares the exact bound string, not the parsed numeric value. Two quotes that differ only in representation (`1.5` vs `1.50`) are different quotes; approving against a mismatched bound string fails. Value-based binding would require a canonical-form-plus-decimals tuple; this spec chooses exact-string binding as the simpler fail-closed option.
 
@@ -188,7 +188,7 @@ Verification anchor: vectors MUST cover `1.5` vs `1.50`, 18-digit zero-padded va
 
 #### Concurrent approvals
 
-1. Idempotency: concurrent duplicate approves of one requestId return the first terminal result (idempotent success) or `ERR_DUPLICATE_APPROVAL`; a second execution MUST never fire.
+1. Idempotency: concurrent duplicate approves of one requestId return the first terminal result (idempotent success). A second approve MUST NOT return an error and MUST NOT fire a second execution; a `mode: strict` parameterized duplicate-error variant may be added in future but is out of default behavior.
 2. Desk-level ceiling: two individually valid asks whose amounts exceed the desk limit -> the second is rejected at submission with `ERR_DESK_LIMIT_EXCEEDED`; accounting granularity is the desk, not the request.
 3. Quote expiry: approval payloads carry a TTL; expired execution returns `ERR_QUOTE_EXPIRED`; silently re-quoting at a new price is prohibited.
 4. Terminal states do not resurrect: approved/declined/expired records cannot re-enter the execution queue; the state machine is one-directional.
