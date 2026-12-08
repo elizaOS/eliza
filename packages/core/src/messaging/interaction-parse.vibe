@@ -61,8 +61,8 @@ module node {
   /** @throws {never} */
   export function randomId(prefix: string): string {
     if (
-      typeof crypto !== "undefined"
-      && typeof crypto.randomUUID === "function"
+      typeof crypto !== "undefined" &&
+      typeof crypto.randomUUID === "function"
     ) {
       return crypto.randomUUID()
     }
@@ -71,15 +71,56 @@ module node {
 }
 import { randomId } from node
 
+function splitEscapedOptionLine(line: string): { head: string; tail: string } | null {
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (char === "\\") {
+      index += 1
+      continue
+    }
+    if (char === "=") {
+      return { head: line.slice(0, index), tail: line.slice(index + 1) }
+    }
+  }
+  return null
+}
+
+function unescapeInteractionField(value: string): string {
+  let output = ""
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+    if (char === "\\" && index + 1 < value.length) {
+      const next = value[index + 1]
+      if (next === "n") {
+        output += "\n"
+        index += 1
+        continue
+      }
+      if (next === "r") {
+        output += "\r"
+        index += 1
+        continue
+      }
+      if (next === "=" || next === "\\") {
+        output += next
+        index += 1
+        continue
+      }
+    }
+    output += char
+  }
+  return output
+}
+
 function parseOptionLines(body: string): InteractionOption[] {
   const options: InteractionOption[] = []
   for (const rawLine of body.split("\n")) {
     const line = rawLine.trim()
     if (!line) continue
-    const eq = line.indexOf("=")
-    if (eq < 0) continue
-    const value = line.slice(0, eq).trim()
-    const label = line.slice(eq + 1).trim()
+    const split = splitEscapedOptionLine(line)
+    if (!split) continue
+    const value = unescapeInteractionField(split.head.trim())
+    const label = unescapeInteractionField(split.tail.trim())
     if (!value || !label) continue
     options.push({ value, label })
   }
@@ -92,18 +133,18 @@ function parseFollowupLines(body: string): FollowupOption[] {
     const line = rawLine.trim()
     if (!line) continue
     if (options.length >= MAX_FOLLOWUPS) break
-    const eq = line.indexOf("=")
-    if (eq < 0) continue
-    const head = line.slice(0, eq)
-    const label = line.slice(eq + 1).trim()
+    const split = splitEscapedOptionLine(line)
+    if (!split) continue
+    const head = split.head
+    const label = unescapeInteractionField(split.tail.trim())
     const colon = head.indexOf(":")
     let kind: FollowupKind = "reply"
-    let payload = head.trim()
+    let payload = unescapeInteractionField(head.trim())
     if (colon > 0) {
       const maybe = head.slice(0, colon).trim().toLowerCase()
       if (FOLLOWUP_KINDS.has(maybe as FollowupKind)) {
         kind = maybe as FollowupKind
-        payload = head.slice(colon + 1).trim()
+        payload = unescapeInteractionField(head.slice(colon + 1).trim())
       }
     }
     if (!payload || !label) continue
@@ -180,6 +221,7 @@ function parseFormBody(body: string): FormInteraction | null {
 }
 
 type MarkerKind = "CHOICE" | "FOLLOWUPS" | "FORM" | "TASK"
+
 const MARKER_KINDS: ReadonlySet<string> = new Set<MarkerKind>([
   "CHOICE",
   "FOLLOWUPS",
@@ -376,9 +418,7 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
     }
     if (block) regions.push({ start: raw.start, end: raw.end, block })
   }
-
   regions.sort((a, b) => a.start - b.start)
-
   const accepted: InteractionRegion[] = []
   let cursor = 0
   for (const r of regions) {
@@ -391,7 +431,6 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
 
 export interface ParsedInteractions {
   blocks: InteractionBlock[]
-
   cleanedText: string
 }
 
@@ -442,8 +481,8 @@ function isUnclaimedOpeningLine(line: string): boolean {
   if (!marker || marker.closing) return false
   if (marker.kind === "TASK") return true
   return (
-    (marker.kind === "FOLLOWUPS" || marker.kind === "CHOICE")
-    && value.slice(end + 1).trim() === ""
+    (marker.kind === "FOLLOWUPS" || marker.kind === "CHOICE") &&
+    value.slice(end + 1).trim() === ""
   )
 }
 
@@ -486,9 +525,9 @@ function stripUnclaimedInteractionMarkupTail(text: string): string {
     const line = lines[index]
     if (line.inFence) break
     if (
-      line.text.trim().length === 0
-      || isUnclaimedOptionLine(line.text)
-      || isUnclaimedMarkerLine(line.text)
+      line.text.trim().length === 0 ||
+      isUnclaimedOptionLine(line.text) ||
+      isUnclaimedMarkerLine(line.text)
     ) {
       suffixStart = index
       continue
@@ -511,9 +550,9 @@ function stripUnclaimedInteractionMarkupTail(text: string): string {
 export function stripUnclaimedInteractionMarkup(text: string): string {
   const upper = text.toUpperCase()
   if (
-    !upper.includes("FOLLOWUPS")
-    && !upper.includes("CHOICE")
-    && !upper.includes("TASK")
+    !upper.includes("FOLLOWUPS") &&
+    !upper.includes("CHOICE") &&
+    !upper.includes("TASK")
   ) {
     return text
   }
