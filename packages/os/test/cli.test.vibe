@@ -648,7 +648,7 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
   assert.include(refusedFallback.stderr, "Fallback is not done")
 }), 120_000)
 
-it.live("Fall back to the original slot from an unconfirmed update by cable (spec/os/update/operator.md, \"Story: Get back if the update fails\")", () => journey(effect {
+it.live('Fall back to the original slot from an unconfirmed update by cable (spec/os/update/operator.md, "Story: Get back if the update fails")', () => journey(effect {
   const root = try scratch("cli-ota-fallback")
   const files = try FileSystem.FileSystem
   const serial = "FAKE0002"
@@ -739,7 +739,7 @@ it.live("Refuse a malformed signing request and judge the release gates by their
   assert.deepStrictEqual(consistent.gates, ["sourceAdmission", "apkVariants", "cuttlefishBoot", "physicalDevice", "signedUpdateRecovery", "userAcceptance"])
 }))
 
-it.live("Record full and incremental OTA identity and report where a failed apply can resume (spec/os/update/operator.md, \"Story: Get back if the update fails\"; spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\"; spec/os/update/operator.md, \"Story: Update a device by cable\")", () => journey(effect {
+it.live('Record full and incremental OTA identity and report where a failed apply can resume (spec/os/update/operator.md, "Story: Get back if the update fails"; spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"; spec/os/update/operator.md, "Story: Update a device by cable")', () => journey(effect {
   const root = try scratch("cli-release-fingerprint")
   const files = try FileSystem.FileSystem
   const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
