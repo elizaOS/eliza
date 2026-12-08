@@ -182,7 +182,7 @@ effect function signingFixture() {
 <policy>
   <signer signature="${platformHex}"><seinfo value="platform" /></signer>
   <signer signature="${vendorHex}"><package name="com.example.one"><seinfo value="vendor_one" /></package><package name="com.example.two"><seinfo value="vendor_two" /></package></signer>
-  <signer signature="${partnerHex}"><seinfo value="partner_label" /></signer>
+  <signer signature="${vendorHex}"><seinfo value="vendor_default" /></signer>
   <signer signature="${partnerHex}"><cert signature="${platformHex}" /><seinfo value="shared_label" /></signer>
 </policy>\n`
   const policyTarget = (name: string, policy: string) => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
