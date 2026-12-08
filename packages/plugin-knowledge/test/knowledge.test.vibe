@@ -54,8 +54,7 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
     try Effect.try(() => {
       assert.strictEqual(chunks.length >= 3, true)
       assert.strictEqual(chunks[0].chunkId, "doc-consensus#0")
-      assert.strictEqual(chunkText("empty", "   
-	  ").length, 0)
+      assert.strictEqual(chunkText("empty", "   \n\t  ").length, 0)
       assert.deepStrictEqual(tokenizeText("Café résumé"), ["café", "résumé"])
       assert.strictEqual(chunkText("doc-russian", "Распределённый консенсус координирует состояние.").length, 1)
       assert.strictEqual(chunkText("doc-chinese", "分布式共识协议协调状态转换。").length, 1)
