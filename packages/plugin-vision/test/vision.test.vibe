@@ -151,12 +151,13 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
         controlTable: [
           "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
           "5\t1\t1\t1\t1\t1\t3000\t1000\t400\t100\t95\tSubmit",
+          "5\t1\t1\t1\t1\t2\t4001\t2201\t95\t103\t95\tEdge",
         ].join("\n"),
       }),
     })
     try {
       const screenRead = await service.observe("ScreenSource", "ReadControls", false)
-      assert.deepStrictEqual(screenRead.elements, [{ left: 1500, top: 500, width: 200, height: 50, text: "Submit" }])
+      assert.deepStrictEqual(screenRead.elements, [{ left: 1500, top: 500, width: 200, height: 50, text: "Submit" }, { left: 2001, top: 1101, width: 47, height: 51, text: "Edge" }])
     } finally {
       await service.stop()
       await runtime.stop()
