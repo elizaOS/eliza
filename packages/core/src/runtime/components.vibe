@@ -15,7 +15,7 @@ import { SearchCategoryRegistryError, type SearchCategoryEnumerationOptions, typ
 import type { TaskWorker } from "../types/task.vibe"
 import { RuntimeConnectorRegistry } from "./connector-registry.vibe"
 import { Host } from "./host.vibe"
-import { declareSettings } from "./agent-settings.vibe"
+import { declareSettings, restoreSealedKeys, sealedKeys } from "./agent-settings.vibe"
 import type { RuntimeKernel } from "./kernel.vibe"
 import * as lifecycle from "./lifecycle.vibe"
 import type { Lifecycle } from "./lifecycle.vibe"
@@ -294,14 +294,20 @@ effect function registerPluginContributions<T extends Plugin>(plugin: T): void!C
   }
   runtime.plugins.push(plugin)
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin added")
-  if (plugin.settings) try declareSettings(plugin.settings)
-  if (plugin.init) try initializePlugin(runtime, plugin)
-  if (plugin.adapter) {
-    runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin declares adapter factory (handled pre-construction)")
+  const sealedBefore = try sealedKeys()
+  return effect {
+    if (plugin.settings) try declareSettings(plugin.settings)
+    if (plugin.init) try initializePlugin(runtime, plugin)
+    if (plugin.adapter) {
+      runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin declares adapter factory (handled pre-construction)")
+    }
+    try Effect.try({ try: () => registerComponents(runtime, plugin), catch: (cause) => new Foreign({ cause }) })
+    if (plugin.services) try services.registerPluginServices(plugin.name, plugin.services)
+    if (plugin.adapter) try registerPluginAdapter(runtime, plugin)
+  } catch effect (error) => {
+    if (plugin.settings) try restoreSealedKeys(sealedBefore, plugin.settings)
+    throw error
   }
-  try Effect.try({ try: () => registerComponents(runtime, plugin), catch: (cause) => new Foreign({ cause }) })
-  if (plugin.services) try services.registerPluginServices(plugin.name, plugin.services)
-  if (plugin.adapter) try registerPluginAdapter(runtime, plugin)
 }
 
 export effect function registerPlugin<T extends Plugin>(plugin: T): void!ComponentsFailure!RuntimeKernel {
