@@ -258,10 +258,32 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
   const exact = chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
   if (exact.length === 1) return { kind: "found", chat: exact[0] }
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
+  const scanned = try scanDialogsForExact(account, asked)
+  if (scanned.length === 1) return { kind: "found", chat: scanned[0] }
+  if (scanned.length > 1) return { kind: "several", titles: scanned.map((chat) => chat.title) }
   if (chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
   if (!addressed.test(name)) return { kind: "none" }
   const person = try account.resolve(name)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
+}
+
+const scanDialogPages = 10
+
+effect function scanDialogsForExact(account: TelegramAccount, asked: string): readonly TelegramChat[]!TelegramAccountRefused {
+  const found: TelegramChat[] = []
+  for (const filter of ["all", "archived"] as const) {
+    let cursor = ""
+    for (let page = 0; page < scanDialogPages; page += 1) {
+      const listed = try account.chats({ filter, folderId: 0, query: "", cursor, limit: 50 })
+      for (const chat of listed.chats) {
+        if (chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked) found.push(chat)
+      }
+      if (found.length > 1 || listed.cursor === "") break
+      cursor = listed.cursor
+    }
+    if (found.length > 1) break
+  }
+  return found
 }
 
 function unavailableText(code: string): string {

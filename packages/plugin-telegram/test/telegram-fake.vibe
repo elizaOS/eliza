@@ -649,8 +649,11 @@ module fake {
           }
           const offsetKey = keyOfInput(request.offsetPeer)
           const offset = chatOf(offsetKey)
+          const listed = ordered().filter((chat) => (request.folderId === undefined || chat.archived === (request.folderId === 1)) && !(request.excludePinned === true && chat.pinned))
+          const offsetChatKey = offset?.key
+          const offsetIndex = offsetChatKey === undefined ? -1 : listed.findIndex((chat) => chat.key === offsetChatKey)
           const after = (chat: Chat) => offset === undefined || ((top(chat)?.date ?? 0) < request.offsetDate || ((top(chat)?.date ?? 0) === request.offsetDate && (top(chat)?.id ?? 0) < request.offsetId))
-          const list = ordered().filter((chat) => (request.folderId === undefined || chat.archived === (request.folderId === 1)) && !(request.excludePinned === true && chat.pinned) && after(chat)).slice(0, request.limit)
+          const list = (offsetIndex === -1 ? listed.filter(after) : listed.slice(offsetIndex + 1)).slice(0, request.limit)
           return { _: "messages.dialogsSlice", count: chats.length, ...dialogs(list) }
         }
         case "messages.getPeerDialogs": {
