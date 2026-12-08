@@ -1,5 +1,5 @@
 // spec/cloud/identity/accounts.md, "Story: Get one account on first sign-in"; spec/cloud/identity/accounts.md, "Story: Read my account"; spec/cloud/identity/accounts.md, "A deployment may grant lifetime Pro after proof of an email at its configured domain"; spec/cloud/identity/accounts.md, "Story: Attribute a referral without paying for it"
-import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, eligibleForDomainPro, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
+import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, eligibleForDomainPro, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountEffect, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
 import { issueDomainPro } from "../billing/grant-codes.vibe"
 import { fundsRows } from "../billing/funds.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
