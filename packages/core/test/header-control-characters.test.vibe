@@ -1,0 +1,65 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { Effect } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  validateHeaderRecord,
+  validateHeaderSafeString,
+  validateRouteQueryRecord,
+} from "../src/capabilities/decoder.vibe"
+import { CapabilityError } from "../src/capabilities/protocol.vibe"
+
+const STORY = 'spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"'
+
+function assertDecodeFailed(run: () => unknown, message: string): void {
+  try {
+    run()
+  } catch (error) {
+    if (!(error instanceof CapabilityError)) {
+      assert.fail("expected a CapabilityError")
+    }
+    assert.strictEqual(error.code, "CAPABILITY_DECODE_FAILED")
+    assert.isTrue(error.message.includes(message))
+    return
+  }
+  assert.fail("expected a CAPABILITY_DECODE_FAILED error")
+}
+
+describe(`header-safe validation rejects every control character (${STORY})`, () => {
+  it(`rejects a header value containing SOH (${STORY})`, () => {
+    assertDecodeFailed(() =>
+      Effect.runSync(validateHeaderRecord({ "x-test": "va\x01l" }, "headers", "plugin.route.call")), "must not contain control characters")
+  })
+
+  it(`rejects a header value containing ESC (${STORY})`, () => {
+    assertDecodeFailed(() =>
+      Effect.runSync(validateHeaderRecord({ "x-test": "va\x1bl" }, "headers", "plugin.route.call")), "must not contain control characters")
+  })
+
+  it(`rejects a header value containing DEL (${STORY})`, () => {
+    assertDecodeFailed(() =>
+      Effect.runSync(validateHeaderRecord({ "x-test": "va\x7fl" }, "headers", "plugin.route.call")), "must not contain control characters")
+  })
+
+  it(`rejects a header-safe string containing a vertical tab (${STORY})`, () => {
+    assertDecodeFailed(() =>
+      Effect.runSync(validateHeaderSafeString("va\x0bl", "contentType", "plugin.asset.get")), "must not contain control characters")
+  })
+
+  it(`rejects a route query value containing SOH (${STORY})`, () => {
+    assertDecodeFailed(() =>
+      Effect.runSync(validateRouteQueryRecord({ q: "va\x01l" }, "query", "plugin.route.call")), "must contain valid query values")
+  })
+
+  it(`still rejects CR, LF, and NUL header values (${STORY})`, () => {
+    for (const control of ["\r", "\n", "\0"]) {
+      assertDecodeFailed(() =>
+        Effect.runSync(validateHeaderRecord({ "x-test": `va${control}l` }, "headers", "plugin.route.call")), "must not contain control characters")
+    }
+  })
+
+  it(`still accepts plain values and a horizontal tab (${STORY})`, () => {
+    Effect.runSync(validateHeaderRecord({ "x-test": "plain value", "x-tab": "va\tl" }, "headers", "plugin.route.call"))
+    Effect.runSync(validateHeaderSafeString("text/plain; charset=utf-8", "contentType", "plugin.asset.get"))
+    Effect.runSync(validateRouteQueryRecord({ q: "plain" }, "query", "plugin.route.call"))
+  })
+})

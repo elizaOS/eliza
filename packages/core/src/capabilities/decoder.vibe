@@ -1509,7 +1509,8 @@ export effect function validateHeaderSafeString(
 }
 
 function isControlSafeString(value: string): boolean {
-  return !/[\r\n\0]/.test(value)
+  // eslint-disable-next-line no-control-regex -- Header values exclude the C0 control range except tab, plus DEL, per RFC 9110 field-value.
+  return !/[\x00-\x08\x0A-\x1F\x7F]/.test(value)
 }
 
 export effect function validateHeaderRecord(
