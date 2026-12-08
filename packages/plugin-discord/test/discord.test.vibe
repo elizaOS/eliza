@@ -4,6 +4,7 @@ import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, st
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
 import {
+  addCommand,
   applyDiscordStalenessGuard,
   AttachmentManager,
   AudioMonitor,
@@ -63,6 +64,7 @@ import {
   readDiscordAccountPolicy,
   readDiscordConnection,
   reconcileStrandedStatusReactions,
+  removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
@@ -696,6 +698,78 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(userSetupReply?.content, "Not authorized to run commands here.")
       assert.include(pairedDmReply?.content ?? "", "ElizaDiscordTest")
       assert.include(unpairedDmReply?.content ?? "", "PAIR-9999")
+    })
+  })
+
+  it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    addCommand({
+      name: "astralcap",
+      description: "Test astral cap",
+      minRole: "GUEST",
+      execute: async () => "x".repeat(1999) + "\u{1F600}",
+    })
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const discordSvc = new DiscordService(runtime)
+    const astralRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: discordSvc,
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const astralConfig = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const astralReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const astralAdmission = try createDiscordAdmissionMachine()
+    const astralStep = try astralAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    try dispatchDiscordInteraction(
+      astralRuntime,
+      astralConfig,
+      astralAdmission,
+      astralStep.state.epoch,
+      {
+        id: "int-astral-cap",
+        commandName: "astralcap",
+        guildId: "900000000000000001",
+        channelId: "222222222222222222",
+        user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+        options: { data: [] },
+        replied: false,
+        deferred: false,
+        isChatInputCommand: () => true,
+        reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+        followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+      } as never,
+    )
+    removeCommand("astralcap")
+    try Effect.try(() => {
+      const reply = astralReplies.find((r) => r.id === "int-astral-cap")
+      assert.strictEqual(reply?.content, "x".repeat(1999))
+      assert.strictEqual(reply?.content.length, 1999)
+      assert.strictEqual(reply?.content, reply?.content.toWellFormed())
     })
   })
 
