@@ -443,7 +443,7 @@ module node {
         const expected = readDurableConversationChatMarker(saved.content.chatIdempotency)
         if (saved.roomId !== roomId || saved.entityId !== owner.user || expected?.scope !== scope || expected.clientMessageId !== supersededId) return
         const reply = await runtime.getMemoryById(stringToUuid(`conversation-reply:${supersededInputId}`))
-        if (reply !== null && storedFailure(reply.content) === undefined) return
+        if (reply !== null && storedFailure(reply.content)?.kind !== "aborted") return
         await runtime.deleteMemory(supersededInputId)
         if (reply !== null && reply.id !== undefined) await runtime.deleteMemory(reply.id)
       }

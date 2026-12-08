@@ -762,6 +762,18 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     assert.deepStrictEqual({ replaced: !userTexts.includes("Cut short."), joined: userTexts.includes("Cut short, joined."), cutReplyLeft: cutReplyLeft.length },
       { replaced: true, joined: true, cutReplyLeft: 0 })
   })
+  // spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+  try Effect.sync(() => cloud.script(text("Kept answer.")))
+  const keptFailed = try send(second, id, { text: "Keep the failed one.", clientMessageId: "m-keep-failed", supersedes: "m-5" })
+  const afterKeptFailed = try host("messages after a non-aborted supersede", () => roomMessages(second.agent.runtime, roomId))
+  try Effect.try(() => {
+    assert.deepStrictEqual({ status: keptFailed.status, text: replyOf(keptFailed).text, failureKind: replyOf(keptFailed).failureKind },
+      { status: 200, text: "Kept answer.", failureKind: undefined })
+    const keptUserTexts = afterKeptFailed.filter((memory: Memory) => memory.entityId !== second.agent.runtime.agentId).map((memory: Memory) => memory.content.text)
+    const failedReplyLeft = afterKeptFailed.filter((memory: Memory) => memory.content.inReplyTo === replyOf(unnamed).userMessageId)
+    assert.deepStrictEqual({ kept: keptUserTexts.includes("Say something."), joined: keptUserTexts.includes("Keep the failed one."), failedReplyLeft: failedReplyLeft.length },
+      { kept: true, joined: true, failedReplyLeft: 1 })
+  })
 }, 240_000)
 
 it.live('The boundary refuses a malformed body, client id or voice view context, and a launch without a text backend answers 503 and stores nothing (spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"; spec/agent/conversation/turnContext.md, "A voice view context is accepted only when every stated field has an allowed value and direct requests have completed-action delivery and a routing identity")', effect () => {
