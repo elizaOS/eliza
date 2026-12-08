@@ -161,6 +161,9 @@ Verification evidence: harness contract `run(vectors) -> per-vector {id, result,
 
 ### Canonical amount: normative error codes and binding contract
 
+Formal model: core invariants (no-resurrect, single execution, drift-fails, desk ceiling, stale-quote rejection) are mirrored as Quint rules in `quint/wallet_amount.qnt` (refs #41795).
+
+
 Normative. The following refine the canonical amount and conformance sections above. Each requirement carries a required error code and a verification anchor; CI must run the corresponding vectors.
 
 #### Boundary amounts
