@@ -25333,7 +25333,7 @@
       ],
       "Story: Install a verified update once / A journal that is not idle binds two different builds and a digest, and an apply or restart phase binds a boot": [
         "0c67b2688e9f",
-        "a854904c24eb"
+        "7059bfa53d2e"
       ],
       "Story: Install a verified update once / A candidate is admitted only for the same product and device, with a newer build and no lower patch levels": [
         "48305b0ecb48",
@@ -25346,7 +25346,7 @@
       "Story: Install a verified update once / A download starts only from a settled journal and never replays the previous target": [
         "cb610bc3f571",
         "984755741585",
-        "ba6fec8ad796"
+        "ef3f54004f7e"
       ],
       "Story: Install a verified update once / A download publishes only bytes that hash to the candidate, and resets a wrong file": [
         "411e673b57eb",
@@ -25356,37 +25356,37 @@
       "Story: Install a verified update once / A candidate is verified only for the installed build, candidate and digest its download recorded": [
         "49b62417bb76",
         "0a3a8f7dac34",
-        "8494950b2a12"
+        "9a1e47224573"
       ],
       "Story: Install a verified update once / An apply intent is persisted before the one apply call, and only for a verified candidate the offer still matches": [
         "ce9c9aff2785",
         "e367da6670e9",
-        "1cea5601b0b4"
+        "b8f148a7aa20"
       ],
       "Story: Install a verified update once / Only the attempt's own result ends an apply, and a stopped job never cancels it": [
         "e111a6bad648",
         "5dbcc472e0b8",
-        "10ac5d1a06da"
+        "ce5de3b25a5e"
       ],
       "Story: Install a verified update once / A restart is requested only while the phone, the offer and the engine all allow it": [
         "c50648c23b42",
         "1601856eac5b",
-        "da8ddf6c75cf"
+        "ca1a8560df5d"
       ],
       "Story: Install a verified update once / An owner decision can recover a withdrawn applied candidate or finish a superseded one": [
-        "a60ba536d19e",
-        "df6d92119715",
-        "78935f207d55"
+        "68f7e2eb0f08",
+        "915604eb153c",
+        "c1878a3a5419"
       ],
       "Story: Install a verified update once / After a restart the journal follows the booted build, and an unknown outcome is never replayed": [
         "475801489287",
         "62528eaccc5e",
-        "10ac5d1a06da"
+        "ce5de3b25a5e"
       ],
       "Story: Install a verified update once / Only an unapplied candidate, or one refused before its apply, can be withdrawn": [
         "78b10734a6bd",
         "b7238bae63e2",
-        "10ac5d1a06da"
+        "ce5de3b25a5e"
       ]
     },
     "spec/os/update/operator.md": {
