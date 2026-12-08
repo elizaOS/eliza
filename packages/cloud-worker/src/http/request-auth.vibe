@@ -187,7 +187,7 @@ export effect function authenticateCredential(credential: InferenceCredential, r
   }
 }
 
-export effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential, routeClass: RouteClass) {
+effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential, routeClass: RouteClass) {
   switch (credential.kind) {
     case "deviceKey": return try deviceKeyCallerIn(tx, credential.digest, routeClass)
     case "lease": return try leaseCallerIn(tx, credential.digest, routeClass)
