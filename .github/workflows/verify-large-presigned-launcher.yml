@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: 46ef7bd19c2183b3c521be1a767080e760b42b1c
+      SOURCE: 6c917bc1d0c24135b440c6ac42ae01f057f37037
       VITEST_MAX_WORKERS: "1"
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 46ef7bd19c2183b3c521be1a767080e760b42b1c
+          ref: 6c917bc1d0c24135b440c6ac42ae01f057f37037
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -39,3 +39,9 @@ jobs:
             ${{ runner.temp }}/os-dist.sha256
           retention-days: 14
           if-no-files-found: error
+      - name: Verify the exact reviewed source
+        run: |
+          set -euo pipefail
+          cpus=$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))')
+          taskset --cpu-list "$cpus" pnpm verify --concurrency=1
+          git diff --exit-code HEAD
