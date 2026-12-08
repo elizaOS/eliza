@@ -297,8 +297,9 @@ rechecks the receipt, recovers at once, or finishes when idle.
 type OwnerAction = FinishSuperseded | RecoverWithdrawn
 type OwnerProof = { decision: OwnerAction, source: str, target: str, digest: str, boot: str, nonce: str, signature: bool, currentDevice: bool, fresh: bool, unused: bool }
 pure val ownerRecoveryProof: OwnerProof = { decision: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", nonce: "n1", signature: true, currentDevice: true, fresh: true, unused: true }
+pure val ownerFinishProof: OwnerProof = { ...ownerRecoveryProof, decision: FinishSuperseded }
 pure val proofValues = Set(
-  ownerRecoveryProof, { ...ownerRecoveryProof, decision: FinishSuperseded }, { ...ownerRecoveryProof, signature: false })
+  ownerRecoveryProof, ownerFinishProof, { ...ownerRecoveryProof, signature: false })
 pure def ownerMatches(proof: OwnerProof, boot: str, s: SystemUpdate): bool =
   proof.signature and proof.currentDevice and proof.fresh and proof.unused and proof.source == s.source and proof.target == s.target and proof.digest == s.digest and proof.boot == boot and boot == s.intentBoot
 pure def canOwnerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): bool =
@@ -334,11 +335,19 @@ pure def stepRecoveryExcludesExactCandidate(before: SystemUpdate, via: str, afte
   (via == "download" implies not(candidateRecovered(before, after.source, after.target, after.digest))) and
   ((not(recoverySettled(before, after)) and (via != "reconcile" or after.phase != Complete)) implies before.recovered == after.recovered)
 pure def sometimesOwnerRecoveryRequested(s: SystemUpdate): bool = s.phase == RecoveryIntent
+pure def sometimesFinishSpentAfterRestart(s: SystemUpdate): bool = s.phase == RebootReady and s.spentFinishNonce == ownerFinishProof.nonce
 pure def sometimesRecoveryRetriedInALaterBoot(s: SystemUpdate): bool = s.phase == SourceRetained and s.withdrawn and s.intentBoot == "boot1" and s.recovered.length() > 0
 pure val ownerTarget = { ...installedRelease, fingerprint: "b2", buildDate: 20260201 }
 pure val ownerTargetOffer = Offered({ fingerprint: "b2", digest: "d1" })
 pure val ownerSuccessor = { ...installedRelease, fingerprint: "b3", buildDate: 20260301 }
 pure val ownerSuccessorOffer = Offered({ fingerprint: "b3", digest: "d2" })
+pure val eval_witness_sometimesFinishSpentAfterRestart = (
+  ("download", installedRelease, ownerTarget, "d1", goodManifest, idlePhone),
+  ("verify", installedRelease, ownerTarget, "d1"),
+  ("applyIntent", "boot1", EngineIdle, idlePhone, ownerTargetOffer),
+  ("applyAccepted", "boot1"), ("completedApply", "boot1", 0),
+  ("ownerRebootIntent", idlePhone, ownerSuccessorOffer, EngineNeedsReboot, "boot1", ownerFinishProof, true),
+  ("reconcile", "b1", "boot1"))
 pure val eval_witness_sometimesOwnerRecoveryRequested = (
   ("download", installedRelease, ownerTarget, "d1", goodManifest, idlePhone),
   ("verify", installedRelease, ownerTarget, "d1"),
