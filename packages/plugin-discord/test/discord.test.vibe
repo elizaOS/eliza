@@ -287,6 +287,18 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
     })
   })
+
+  it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
+    try Effect.try(() => {
+      assert.strictEqual(rendered.blocks.length, 1)
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, "x".repeat(99))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, "x".repeat(79))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, rendered.blocks[0]?.choices[0]?.value?.toWellFormed())
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, rendered.blocks[0]?.choices[0]?.label?.toWellFormed())
+      assert.strictEqual(rendered.components.length, 1)
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
