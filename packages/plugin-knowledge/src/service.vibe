@@ -325,8 +325,11 @@ export class KnowledgeService extends Service {
     return try this.serial(effect {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
+      const current = try machine.get()
+      if (current.doc.documentState === "IndexingDocument") {
+        try this.writePayload(docId, payload.content, chunks)
+      }
       const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
-      try this.writePayload(docId, payload.content, chunks)
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
     })
   }
