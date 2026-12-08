@@ -548,6 +548,7 @@ export function isConnectorAccountStorage(
     && typeof candidate.deleteAccount === "function"
     && typeof candidate.createOAuthFlow === "function"
     && typeof candidate.getOAuthFlow === "function"
+    && typeof candidate.consumeOAuthFlow === "function"
     && typeof candidate.updateOAuthFlow === "function"
     && typeof candidate.deleteOAuthFlow === "function"
   )
