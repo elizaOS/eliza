@@ -389,9 +389,12 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
       assert.strictEqual(try signed({ loseMacSelector: true }, "out-selector"),
         `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
       assert.strictEqual(try calls, 4)
+      assert.strictEqual(try signed({ conflictingVendorLabel: true }, "out-conflict"),
+        "Conflicting SELinux mac_permissions assignments in VENDOR/etc/selinux/vendor_mac_permissions.xml")
+      assert.strictEqual(try calls, 5)
       try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
       assert.strictEqual(try signed({}, "out-missing"), "Release source changed or does not match its lock")
-      assert.strictEqual(try calls, 4)
+      assert.strictEqual(try calls, 5)
     })
   }
 }, 120_000)

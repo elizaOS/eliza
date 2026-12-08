@@ -26,10 +26,10 @@ lemma lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain_ensures(installed: b
   assert recordedChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions, installed) == installed;
 }
 
-lemma lawAChangedPolicyAssignmentStopsTheUpdatePackage_ensures(macFiles: seq<MacPermissions>, f: MacPermissions)
-  ensures (lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles, f) == true)
+lemma lawAChangedPolicyAssignmentStopsTheUpdatePackage_ensures(macFiles: seq<MacPermissions>, macPolicy: MacPermissions)
+  ensures (lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles, macPolicy) == true)
 {
-  assert f in macFiles + [f];
+  assert macPolicy in macFiles + [macPolicy];
 }
 
 lemma lawATestCertificateInMacPermissionsStopsTheUpdatePackage_ensures(macFiles: seq<MacPermissions>, macSigner: MacSigner)

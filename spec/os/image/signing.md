@@ -257,7 +257,9 @@ type MacDirective = { selectors: List[str], assignments: List[MacAssignment] }
 type MacPermissions = { signers: List[MacSigner], expected: List[MacDirective], observed: List[MacDirective] }
 pure val platformDirective: MacDirective = { selectors: List("release"), assignments: List({ scope: "", seinfo: "platform" }) }
 pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
-pure def macPermissionsMatch(f: MacPermissions): bool = f.expected == f.observed
+pure val macPolicyValues = Set({ signers: List({ sourceCertificate: false, platform: true, releasePlatform: true }), expected: List(platformDirective), observed: List(platformDirective) },
+  { signers: List({ sourceCertificate: false, platform: true, releasePlatform: true }), expected: List(platformDirective), observed: List() })
+pure def macPermissionsMatch(macPolicy: MacPermissions): bool = macPolicy.expected == macPolicy.observed
 pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
   macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
     macFiles.some(f => f.signers.some(s => s.platform))
@@ -268,8 +270,8 @@ pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner
 pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }),
   List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List({ ...platformDirective, assignments: List({ scope: "", seinfo: "other" }) }) }),
   List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }, { signers: List(), expected: List(platformDirective), observed: List(platformDirective) }))
-pure def lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles: List[MacPermissions], f: MacPermissions): bool =
-  not(macPermissionsMatch(f)) implies not(macPermissionsAdmitted(macFiles.append(f)))
+pure def lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles: List[MacPermissions], macPolicy: MacPermissions): bool =
+  not(macPermissionsMatch(macPolicy)) implies not(macPermissionsAdmitted(macFiles.append(macPolicy)))
 pure def lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles: List[MacPermissions], macSigner: MacSigner): bool =
   (macSigner.sourceCertificate or (macSigner.platform and not(macSigner.releasePlatform))) implies
     not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), expected: List(platformDirective), observed: List(platformDirective) })))

@@ -114,6 +114,8 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
             data = replace_certs(data.decode()).encode()
             if cfg.get('swapMacLabels'):
                 data = data.replace(b'vendor_one', b'TEMP').replace(b'vendor_two', b'vendor_one').replace(b'TEMP', b'vendor_two')
+            if cfg.get('conflictingVendorLabel') and name.startswith('VENDOR/'):
+                data = data.replace(b'vendor_two', b'conflicting_label')
             if cfg.get('loseMacSelector'):
                 data = re.sub(br'<cert signature="[0-9a-f]+" />(<seinfo value="shared_label")', br'\1', data)
         elif name.endswith('.apk') and base not in cfg.get('skip', []) and base in certs and key_for(certs[base]['certificate']):
