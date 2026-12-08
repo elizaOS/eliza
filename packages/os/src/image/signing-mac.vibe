@@ -75,9 +75,8 @@ module node {
       const keys = selectors.map((cert) => replacements.has(cert) ? replacements.get(cert) ?? invalid() : cert).sort()
       if (new Set(keys).size !== keys.length) return invalid()
       const grants = [...assignments].sort((a, b) => a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0)
-      const directive = { selectors: keys, assignments: grants }
-      return { order: JSON.stringify(directive), directive }
-    }).sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0).map((item) => item.directive)
+      return { selectors: keys, assignments: grants }
+    }).sort((a, b) => Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === ""))
   }
 }
 export { macDirectives, canonicalDirectives } from node

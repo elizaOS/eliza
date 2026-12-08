@@ -182,6 +182,7 @@ effect function signingFixture() {
 <policy>
   <signer signature="${platformHex}"><seinfo value="platform" /></signer>
   <signer signature="${vendorHex}"><package name="com.example.one"><seinfo value="vendor_one" /></package><package name="com.example.two"><seinfo value="vendor_two" /></package></signer>
+  <signer signature="${partnerHex}"><seinfo value="partner_label" /></signer>
   <signer signature="${partnerHex}"><cert signature="${platformHex}" /><seinfo value="shared_label" /></signer>
 </policy>\n`
   const policyTarget = (name: string, policy: string) => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
@@ -401,9 +402,13 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
       assert.strictEqual(try signed({}, "out-conflicting-source-key", undefined, fixture.platformCertSha256),
         `Source certificate differs from its reviewed APK signer: ${PLATFORM_SOURCE}`)
       assert.strictEqual(try calls, 6)
+      assert.match(try signed({ macSignerOrder: "packageFirst" }, "out-equivalent-order"), /^vbmeta refused/)
+      assert.strictEqual(try signed({ macSignerOrder: "reverse" }, "out-changed-precedence"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 8)
       try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
       assert.strictEqual(try signed({}, "out-missing"), "Release source changed or does not match its lock")
-      assert.strictEqual(try calls, 6)
+      assert.strictEqual(try calls, 8)
     })
   }
 }, 120_000)

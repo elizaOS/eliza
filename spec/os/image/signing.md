@@ -238,16 +238,19 @@ they cannot find without a word. So signing runs from the verified source
 root, and refuses before either release tool runs when a mapped APK source
 has no certificate there. The shell checks the certificate against its
 pinned source project and any reviewed signer fingerprint of the unsigned
-APK before deriving the expected assignments. After signing, no signer of a mac_permissions file may
-still be a mapped source certificate, each source certificate the unsigned
-file trusted maps to its enrolled release certificate on the same signer,
-with the same complete certificate selector set, global label or named-package
-labels. Every unmapped vendor certificate and assignment stays intact. File
-order, XML formatting and signer order do not change these assignments.
-Unsupported or ambiguous policy refuses signing, and
-every signer with the `platform` seinfo is the release platform
-certificate. At least one such signer grants the platform label globally, so
-a grant restricted to an individual package cannot stand in for the system default. Otherwise system apps get the
+APK before deriving the expected assignments. After signing, each source
+certificate the unsigned file trusted maps to its enrolled release certificate
+on the same signer, with the same complete certificate selector set, global
+label or named-package labels. Every unmapped vendor certificate and assignment
+stays intact. Android tries package-specific signers first. Within each of
+the two groups the signed file must keep the source order, since a package's
+signing history can match more than one signer and Android uses the first
+matching label. XML formatting, the order of certificates within a signer and
+the order of its named packages do not affect these assignments. An unsupported
+or ambiguous policy refuses signing. No mapped source certificate remains.
+Every signer with the `platform` seinfo is the release platform certificate.
+At least one such signer grants the platform label globally, so a grant
+restricted to an individual package cannot stand in for the system default. Otherwise system apps get the
 default seinfo and the device cannot boot, or a key anyone holds keeps a
 system domain; no update package is built. A successful signing record names
 every checked target-files policy entry and its signed SHA-256 so the product

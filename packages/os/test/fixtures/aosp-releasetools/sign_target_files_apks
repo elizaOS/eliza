@@ -20,6 +20,7 @@ import os
 import re
 import struct
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -112,6 +113,13 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
             data = ('\n'.join(out) + '\n').encode()
         elif name.endswith('_mac_permissions.xml') and not cfg.get('keepMacCertificates'):
             data = replace_certs(data.decode()).encode()
+            if cfg.get('macSignerOrder'):
+                policy = ET.fromstring(data)
+                if cfg['macSignerOrder'] == 'packageFirst':
+                    policy[:] = sorted(policy, key=lambda signer: signer.find('package') is None)
+                else:
+                    policy[:] = list(policy)[::-1]
+                data = ET.tostring(policy)
             if cfg.get('swapMacLabels'):
                 data = data.replace(b'vendor_one', b'TEMP').replace(b'vendor_two', b'vendor_one').replace(b'TEMP', b'vendor_two')
             if cfg.get('conflictingVendorLabel') and name.startswith('VENDOR/'):
