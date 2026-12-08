@@ -28,7 +28,7 @@ export interface RetrievalScoringOptions {
   readonly semanticWeight?: number
 }
 
-const tokenPattern = /[a-z0-9]+/gu
+const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
 export function tokenizeText(text: string): string[] {
   const matches = text.toLowerCase().match(tokenPattern)
