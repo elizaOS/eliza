@@ -1,0 +1,59 @@
+// spec/os/update/operator.md, "Story: Update a device by cable"; spec/os/update/operator.md, "A fallback to the original slot needs a transferred update, the updated slot current and unconfirmed, the original slot bootable and no merge, and on Virtual A/B a snapshotted update"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { fallbackAdmitted } from "../gen/os__update__operator.effect.vibe"
+import { deviceTools, observeDevice } from "../src/image/ota-device.vibe"
+import { device, fakeAdb } from "./support/fake-adb.ts"
+
+error Failed { message: string }
+
+const fingerprint = "example/example_device:16/BP2A.251201.001/1:user/release-keys"
+const props = {
+  "sys.boot_completed": "1",
+  "ro.product.device": "example_device",
+  "ro.build.fingerprint": fingerprint,
+  "ro.boot.slot_suffix": "_a",
+  "ro.boot.verifiedbootstate": "green",
+  "ro.boot.flash.locked": "1",
+  "ro.build.version.security_patch": "2025-12-05",
+} as const
+
+it.layer(NodeServices.layer)("ota-device virtualAb", (it) => {
+  it.effect('A booted device without ro.virtual_ab.enabled reads as not Virtual A/B (spec/os/update/operator.md, "A fallback to the original slot needs a transferred update, the updated slot current and unconfirmed, the original slot bootable and no merge, and on Virtual A/B a snapshotted update")', () => effect {
+    const files = try FileSystem.FileSystem
+    const root = try files.makeTempDirectoryScoped({ prefix: "eliza-virtualab-" })
+    const serial = "FAKE0001"
+    const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, { mode: "device", image: { selinux: "Enforcing", props } })), catch: (cause) => new Failed({ message: `start the fake adb: ${cause}` }) })
+    const tools = try deviceTools(serial, phone.adb, phone.fastboot)
+    const observed = try observeDevice(tools)
+    try Effect.try(() => {
+      assert.strictEqual(observed.tag, "OnAndroid")
+      const virtualAb = observed.tag === "OnAndroid" ? observed.virtualAb : false
+      assert.strictEqual(virtualAb, false, "a device without ro.virtual_ab.enabled is not Virtual A/B")
+      const admitted = fallbackAdmitted(
+        { device: "example_device", installedBuild: fingerprint, candidateBuild: "example/example_device:16/BP2A.260101.001/2:user/release-keys", candidatePatch: 20260105, originalSlot: "SlotA", originalBoot: "Green", wasLocked: true, virtualAb },
+        { currentSlot: "SlotB", updatedUnconfirmed: true, originalBootable: true, snapshot: "NoSnapshot" },
+      )
+      assert.strictEqual(admitted, true, "a fallback on a plain A/B device must not need a snapshot")
+    })
+  })
+
+  it.effect('A booted device with ro.virtual_ab.enabled=true reads as Virtual A/B (spec/os/update/operator.md, "A fallback to the original slot needs a transferred update, the updated slot current and unconfirmed, the original slot bootable and no merge, and on Virtual A/B a snapshotted update")', () => effect {
+    const files = try FileSystem.FileSystem
+    const root = try files.makeTempDirectoryScoped({ prefix: "eliza-virtualab-" })
+    const serial = "FAKE0002"
+    const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, { mode: "device", image: { selinux: "Enforcing", props: { ...props, "ro.virtual_ab.enabled": "true" } } })), catch: (cause) => new Failed({ message: `start the fake adb: ${cause}` }) })
+    const tools = try deviceTools(serial, phone.adb, phone.fastboot)
+    const observed = try observeDevice(tools)
+    try Effect.try(() => {
+      assert.strictEqual(observed.tag, "OnAndroid")
+      const virtualAb = observed.tag === "OnAndroid" ? observed.virtualAb : true
+      assert.strictEqual(virtualAb, true, "a device with ro.virtual_ab.enabled=true is Virtual A/B")
+      const admitted = fallbackAdmitted(
+        { device: "example_device", installedBuild: fingerprint, candidateBuild: "example/example_device:16/BP2A.260101.001/2:user/release-keys", candidatePatch: 20260105, originalSlot: "SlotA", originalBoot: "Green", wasLocked: true, virtualAb },
+        { currentSlot: "SlotB", updatedUnconfirmed: true, originalBootable: true, snapshot: "NoSnapshot" },
+      )
+      assert.strictEqual(admitted, false, "a Virtual A/B fallback without a snapshot is refused")
+    })
+  })
+})
