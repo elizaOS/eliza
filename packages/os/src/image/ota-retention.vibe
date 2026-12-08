@@ -69,7 +69,7 @@ export effect function retainKnownGood(options: RetainKnownGoodOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const archive = path.resolve(options.archiveDir)
-  if (try files.exists(archive)) throw new OtaRefused({ reason: "Choose a new recovery directory; an existing archive is never replaced" })
+  if (try files.exists(archive)) throw new OtaRefused({ reason: "Retain known-good bytes in a new directory" })
   const { model: channel } = try releaseChannel((try readSigningJson(options.channel)).value)
   const source = try inspect(channel, options.record, options.signedTargetFiles, options.signedImage)
   const expected = [source.record, source.signedTargetFiles, source.signedImage]
@@ -106,7 +106,7 @@ export effect function knownGoodRecoveryPlan(channelFile: string, archiveDir: st
   const files = try FileSystem.FileSystem
   const archive = try files.realPath(archiveDir)
   const directory = try files.stat(archive)
-  if (directory.type !== "Directory" || (directory.mode & 0o222) !== 0) throw new OtaRefused({ reason: "Recovery requires a completed read-only archive; retain the signed inputs in a new directory" })
+  if (directory.type !== "Directory" || (directory.mode & 0o222) !== 0) throw new OtaRefused({ reason: "Retain the signed inputs in a new read-only directory before planning recovery" })
   const manifest = try decodeManifest((try readSigningJson(path.join(archive, manifestFile))).value)
   const locate = (file: string) => path.join(archive, file)
   const source = try inspect(channel, locate(manifest.record.file), locate(manifest.signedTargetFiles.file), locate(manifest.signedImage.file))
