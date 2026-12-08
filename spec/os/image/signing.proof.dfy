@@ -35,7 +35,7 @@ lemma lawAChangedPolicyAssignmentStopsTheUpdatePackage_ensures(macFiles: seq<Mac
 lemma lawATestCertificateInMacPermissionsStopsTheUpdatePackage_ensures(macFiles: seq<MacPermissions>, macSigner: MacSigner)
   ensures (lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles, macSigner) == true)
 {
-  var file := MacPermissions([macSigner], [platformDirective()], [platformDirective()]);
+  var file := MacPermissions([macSigner], [platformDirective], [platformDirective]);
   assert file in macFiles + [file];
   assert macSigner in file.signers;
 }

@@ -330,7 +330,7 @@ effect function sourceReplacements(sourceRoot: string, projects: readonly Projec
       throw new SigningRefused({ reason: `Source certificate differs from the admitted project: ${source}` })
     }
     const pem = try publicFile(actual)
-    if (sha256(pem) !== blob.sha256) throw new SigningRefused({ reason: `Source certificate changed during signing admission: ${source}` })
+    if ((try Effect.try({ try: () => sha256(pem), catch: refused })) !== blob.sha256) throw new SigningRefused({ reason: `Source certificate changed during signing admission: ${source}` })
     const cert = (try Effect.try({ try: () => certificate(pem), catch: refused })).sha256
     const row = keys.get(key)
     const known = certificates.get(key) ?? (row?.kind === "x509-pk8" ? row.certificateSha256 : undefined)
@@ -352,8 +352,7 @@ effect function certificateOf(file: string) {
 
 effect function macPermissionsSigners(zip: string, entry: string) {
   const bytes = try archiveEntry(zip, entry)
-  const directives = try Effect.try({ try: () => macDirectives(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), catch: refused })
-  return { directives, digest: sha256(bytes) }
+  return try Effect.try({ try: () => ({ directives: macDirectives(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), digest: sha256(bytes) }), catch: refused })
 }
 
 effect function trustedMacPermissions(unsigned: string, signed: string, replacements: ReadonlyMap<string, string | undefined>, platform: string) {
