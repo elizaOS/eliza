@@ -187,12 +187,19 @@ export effect function authenticateCredential(credential: InferenceCredential, r
   }
 }
 
-effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential, routeClass: RouteClass) {
+export effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential, routeClass: RouteClass) {
   switch (credential.kind) {
     case "deviceKey": return try deviceKeyCallerIn(tx, credential.digest, routeClass)
     case "lease": return try leaseCallerIn(tx, credential.digest, routeClass)
     case "session": return try sessionCallerIn(tx, credential.digest, routeClass, try Clock.currentTimeMillis)
   }
+}
+
+export effect function authenticateIn(tx: Tx, authorization: string | undefined, routeClass: RouteAuth): Caller!(Refused | StoreFailure) {
+  if (routeClass === "SessionFamily" || routeClass === "Public" || routeClass === "ProviderSignature") return { kind: "anonymous" }
+  const credential = inferenceCredential(authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return try authenticateCredentialIn(tx, credential, routeClass)
 }
 
 effect function readCaller(authorization: string | undefined, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {

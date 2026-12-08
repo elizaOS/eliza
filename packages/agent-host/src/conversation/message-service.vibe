@@ -461,7 +461,13 @@ async function respond(
       const onStreamChunk = options?.onStreamChunk
       try {
         signal.throwIfAborted()
-        const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" })
+        const actions = offeredActions(runtime, message, actionGate)
+        const [recent, rawAttachments, quote, composedState] = await Promise.all([
+          runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" }),
+          Promise.all((message.content.attachments ?? []).map((media) => readAttachment(runtime, media))),
+          options?.replyTarget === undefined ? Promise.resolve(undefined) : replyQuote(runtime, options.replyTarget),
+          runtime.composeState(message, [], true, true),
+        ])
         const sources = (await Promise.all(recent.slice().reverse().map(async (previous, position) => {
           const content = previous.id === message.id ? "" : await spoken(runtime, previous)
           return content ? [{ id: previous.id ?? "", fromUser: previous.entityId !== runtime.agentId, text: content, position, storedAt: storedAtOf(previous) }] : []
@@ -477,15 +483,14 @@ async function respond(
           const read = unanswered.has(id) ? `${unansweredMark} ${text}` : text
           return [{ role: "user", content: stampedForTheModel(fromUser, storedAt) ? stampedMessage(read, storedAt, clock.zone, clockYear) : read }]
         })
-        const actions = offeredActions(runtime, message, actionGate)
-        const attachments = attachmentParts(await Promise.all((message.content.attachments ?? []).map((media) => readAttachment(runtime, media))))
+        const attachments = attachmentParts(rawAttachments)
         const hostNotes = hostNotesOf([
-          options?.replyTarget === undefined ? undefined : await replyQuote(runtime, options.replyTarget),
+          quote,
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           contextNote(message), spokenNote(message), clock.line, options?.deviceContext, ...actionNotes(runtime, message, actions), options?.taskContext,
           window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && window.deferred.length > 0 ? { kind: "restoreContext" } : undefined) : undefined,
         ])
-        state = await runtime.composeState(message, [], true, true)
+        state = composedState
         const recapOptions = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
         const recap = recapOptions === undefined ? undefined : await readCommunicationsRecap(runtime, {
           message, state, userRoles: roles, activeContexts: ["general", "slack", "telegram", "inbox"],
