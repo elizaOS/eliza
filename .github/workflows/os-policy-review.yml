@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: 53220ec891973143ea8eb7857eaa63f405a13054
+      SOURCE: 07ed73eecbec47df258337467949e3377445fe36
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
       VITEST_MAX_WORKERS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 53220ec891973143ea8eb7857eaa63f405a13054
+          ref: 07ed73eecbec47df258337467949e3377445fe36
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -31,6 +31,8 @@ jobs:
       - name: Run repository conformance for review
         run: |
           set -euo pipefail
+          pnpm all build
+          git diff --exit-code HEAD
           cpus=$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:2])))')
           taskset --cpu-list "$cpus" pnpm check | tee "$RUNNER_TEMP/selinux-check.log"
       - uses: actions/upload-artifact@v7
