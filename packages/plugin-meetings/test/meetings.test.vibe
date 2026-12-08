@@ -314,6 +314,45 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(confirmed.length, 2))
       manager.removeAll()
 
+      const deferred = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 30,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => nowMs,
+      })
+      const deferredReady: Array<{ purpose: string; gen: number; len: number }> = []
+      const deferredConfirmed: string[] = []
+      deferred.onSegmentReady = (_key, _name, audio, purpose, gen) => {
+        deferredReady.push({ purpose, gen, len: audio.length })
+      }
+      deferred.onSegmentConfirmed = (ev) => {
+        deferredConfirmed.push(ev.text)
+      }
+      deferred.addSpeaker("s1", "Alice")
+      deferred.feedAudio("s1", new Float32Array(2500))
+      deferred.tickSpeaker("s1")
+      try Effect.try(() => assert.strictEqual(deferredReady.length, 1))
+      try Effect.try(() => assert.strictEqual(deferredReady[0]?.purpose, "interim"))
+      try Effect.tryPromise(() => deferred.flushSpeaker("s1"))
+      try Effect.try(() => assert.strictEqual(deferredReady.length, 1))
+      try Effect.try(() => assert.strictEqual(deferredConfirmed.length, 0))
+      deferred.handleTranscriptionResult("s1", "Hello world this is Alice speaking")
+      try Effect.try(() => assert.deepStrictEqual(deferredConfirmed, ["Hello world this is Alice speaking"]))
+      try Effect.try(() => assert.strictEqual(deferredReady.length, 1))
+      deferred.feedAudio("s1", new Float32Array(2500))
+      deferred.tickSpeaker("s1")
+      try Effect.try(() => assert.strictEqual(deferredReady.length, 2))
+      try Effect.try(() => assert.strictEqual(deferredReady[1]?.purpose, "interim"))
+      try Effect.tryPromise(() => deferred.flushSpeaker("s1"))
+      deferred.handleTranscriptionResult("s1", "")
+      try Effect.try(() => assert.strictEqual(deferredReady.length, 3))
+      try Effect.try(() => assert.strictEqual(deferredReady[2]?.purpose, "final"))
+      try Effect.try(() => assert.strictEqual(deferredConfirmed.length, 1))
+      deferred.handleTranscriptionResult("s1", "Second hello from Alice")
+      try Effect.try(() => assert.deepStrictEqual(deferredConfirmed, ["Hello world this is Alice speaking", "Second hello from Alice"]))
+      deferred.removeAll()
+
       const repeated: Array<{ text: string; startMs: number }> = []
       let repeatNowMs = 1000
       const repeatManager = new SpeakerStreamManager({
