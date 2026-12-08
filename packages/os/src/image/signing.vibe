@@ -258,34 +258,34 @@ effect function matchingPackages(unsigned: string, signed: string, packages: rea
     const checks: PackageCheck[] = []
     const declared = new Map((try sourcePackages(signed, options, keysDir)).map((pkg) => [pkg.entry, pkg]))
     for (const [index, pkg] of packages.entries()) {
+      const info = declared.get(pkg.entry)
+      const packagePath = path.join(work, `package-${index}.${pkg.entry.endsWith(".apk") ? "apk" : "apex"}`)
+      let kind: PackageCheck["kind"] = { tag: "ApkPackage" }
       if (pkg.kind === "Presigned") {
         const before = try archiveDigest(unsigned, pkg.entry)
-        const after = try archiveDigest(signed, pkg.entry)
-        if (before.sha256 !== after.sha256) throw new SigningRefused({ reason: `Signing changed presigned package ${pkg.name}` })
-        if (pkg.entry !== application.entry) continue
+        const launcher = pkg.entry === application.entry
+        const after = try archiveDigest(signed, pkg.entry, launcher ? { file: packagePath, sizeBytes: before.sizeBytes } : undefined)
+        if (before.sizeBytes !== after.sizeBytes || before.sha256 !== after.sha256) throw new SigningRefused({ reason: `Signing changed presigned package ${pkg.name}` })
+        if (!launcher) continue
+        if (info?.kind !== "Presigned") throw new SigningRefused({ reason: "Signed target metadata no longer preserves the launcher certificate" })
+      } else {
+        const artifact = try packageBytes(signed, pkg.entry)
+        try files.writeFile(packagePath, artifact, { flag: "wx", mode: 0o600 })
+        if (pkg.kind === "Apex") {
+          try matchingEmbeddedApks(pkg.entry, pkg.apks, info?.kind === "Apex" ? info.apks : undefined, options.keyMap, certificates)
+          const [actual] = try readAndroidArtifactEntryBuffers(packagePath, ["apex_pubkey"], { artifactBytes: artifact, label: "APEX payload key" })
+          const expected = payloads.get(pkg.name)
+          kind = { tag: "ApexPackage", payloadKeyMatches: actual !== undefined && expected !== undefined && actual.length === expected.length &&
+            actual.every((byte, offset) => byte === expected[offset]) }
+        }
       }
-      const mapping = pkg.kind === "Apk" ? options.keyMap[pkg.certificate] : pkg.kind === "Apex" ? options.apexKeys?.[pkg.name]?.container : undefined
-      const info = declared.get(pkg.entry)
-      const artifact = try packageBytes(signed, pkg.entry)
-      const packagePath = path.join(work, `package-${index}.${pkg.entry.endsWith(".apk") ? "apk" : "apex"}`)
-      try files.writeFile(packagePath, artifact, { flag: "wx", mode: 0o600 })
       const signer = try readApkSigner(packagePath, { ...(options.apksigner === undefined ? {} : { apksigner: options.apksigner }), ...(options.env === undefined ? {} : { env: options.env }) })
       if (pkg.entry === application.entry && (signer.tag !== "OneSigner" || signer.certificate.tag !== "Sha256" || signer.certificate.hex !== application.certificate)) {
         throw new SigningRefused({ reason: "Staged application certificate differs from the reviewed release descriptor" })
       }
-      if (pkg.kind === "Presigned") {
-        if (info?.kind !== "Presigned") throw new SigningRefused({ reason: "Signed target metadata no longer preserves the launcher certificate" })
-        continue
-      }
+      if (pkg.kind === "Presigned") continue
+      const mapping = pkg.kind === "Apk" ? options.keyMap[pkg.certificate] : options.apexKeys?.[pkg.name]?.container
       const certificate = mapping === undefined ? undefined : certificates.get(mapping)
-      let kind: PackageCheck["kind"] = { tag: "ApkPackage" }
-      if (pkg.kind === "Apex") {
-        try matchingEmbeddedApks(pkg.entry, pkg.apks, info?.kind === "Apex" ? info.apks : undefined, options.keyMap, certificates)
-        const [actual] = try readAndroidArtifactEntryBuffers(packagePath, ["apex_pubkey"], { artifactBytes: artifact, label: "APEX payload key" })
-        const expected = payloads.get(pkg.name)
-        kind = { tag: "ApexPackage", payloadKeyMatches: actual !== undefined && expected !== undefined && actual.length === expected.length &&
-          actual.every((byte, offset) => byte === expected[offset]) }
-      }
       checks.push({ presigned: false, listed: info !== undefined && info.kind !== "Presigned", verified: signer.tag === "OneSigner",
         releaseSigned: signer.tag === "OneSigner" && signer.certificate.tag === "Sha256" && signer.certificate.hex === certificate, kind })
     }
