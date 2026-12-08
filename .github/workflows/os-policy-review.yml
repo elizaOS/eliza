@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: 07ed73eecbec47df258337467949e3377445fe36
+      SOURCE: cb138f16880cd10121cfea29c4209abfafdc640c
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
       VITEST_MAX_WORKERS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 07ed73eecbec47df258337467949e3377445fe36
+          ref: cb138f16880cd10121cfea29c4209abfafdc640c
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -28,16 +28,44 @@ jobs:
           git diff --exit-code HEAD
           pnpm gen
           pnpm --filter @elizaos/os exec vitest run test/image-signing.test.vibe
-      - name: Run repository conformance for review
+      - name: Record the one reviewed signing rule
         run: |
           set -euo pipefail
-          pnpm all build
+          pnpm all build --concurrency=2
           git diff --exit-code HEAD
+          node --input-type=module <<'JS'
+          import { readSpecs, isStd } from "./vibestack/parse.ts";
+          import { pending, pendingSpecs, pendingContracts, citationLookup, readReviewLock } from "./vibestack/review.ts";
+          const root = process.cwd();
+          const specs = readSpecs(root);
+          const lock = readReviewLock(root);
+          const locks = new Map(specs.map(spec => [spec.file, lock.specs[spec.file] ?? {}]));
+          const cited = citationLookup(root);
+          const entries = [...specs.filter(s => !isStd(s.file)).flatMap(s => pending(root,s,specs,locks,cited)),...pendingSpecs(root,specs,lock),...pendingContracts(root)];
+          const heading = "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages";
+          if (entries.length !== 1 || entries[0].rule?.key !== "Story: Sign a release only with keys I enrolled / " + heading || !entries[0].where.startsWith("spec/os/image/signing.md:")) throw Error("Review inventory changed");
+          process.stdout.write(JSON.stringify(entries,null,2) + "\n");
+          JS
           cpus=$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:2])))')
-          taskset --cpu-list "$cpus" pnpm check | tee "$RUNNER_TEMP/selinux-check.log"
+          taskset --cpu-list "$cpus" pnpm accept 2>&1 | tee "$RUNNER_TEMP/selinux-check.log"
+          test "$(git diff --name-only)" = "spec/lock.json"
+          python3 - <<'PY3'
+          import json, pathlib, subprocess
+          old=json.loads(subprocess.check_output(["git","show","HEAD:spec/lock.json"]))
+          new=json.loads(pathlib.Path("spec/lock.json").read_bytes())
+          path="spec/os/image/signing.md"
+          rule="Story: Sign a release only with keys I enrolled / A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+          assert rule not in old["specs"][path] and rule in new["specs"][path]
+          added=new["specs"][path].pop(rule)
+          assert len(added) == 3 and old == new
+          PY3
+          git diff --check
+          git diff --binary -- spec/lock.json > "$RUNNER_TEMP/lock.patch"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: exact-source-conformance
-          path: ${{ runner.temp }}/selinux-check.log
+          path: |
+            ${{ runner.temp }}/selinux-check.log
+            ${{ runner.temp }}/lock.patch
           if-no-files-found: ignore
