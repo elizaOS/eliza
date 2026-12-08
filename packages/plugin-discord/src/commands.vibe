@@ -1,9 +1,10 @@
-// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   ChannelType,
   createUniqueUuid,
   ModelType,
   Service,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Memory,
@@ -111,11 +112,11 @@ const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number
 export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
   return {
     name: command.name.toLowerCase(),
-    description: command.description.slice(0, 100),
+    description: truncateWellFormed(command.description, 100),
     dm_permission: command.guildOnly !== true,
     options: (command.options ?? []).map((opt) => ({
       name: opt.name.toLowerCase(),
-      description: opt.description.slice(0, 100),
+      description: truncateWellFormed(opt.description, 100),
       type: OPTION_TYPE_TO_DISCORD[opt.type],
       required: opt.required === true,
       ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
