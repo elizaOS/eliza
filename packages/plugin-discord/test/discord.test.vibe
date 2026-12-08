@@ -384,6 +384,43 @@ describe("Route Discord messages and commands through the account that received 
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
     })
   })
+
+  it.effect("Clips history and search previews at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const service = new DiscordService()
+    try Effect.try(() => {
+      service.fetchConnectorMessages = (async () => [{
+        id: "111111111111111111",
+        channelId: "123456789012345678",
+        authorId: "999",
+        authorName: "Ada",
+        content: "x".repeat(239) + "😀" + "y".repeat(50),
+        createdTimestamp: 0,
+        attachments: [],
+      }]) as never
+      service.searchConnectorMessages = (async (params: { query: string }) => [{
+        id: "111111111111111111",
+        channelId: "123456789012345678",
+        authorId: "999",
+        authorName: "Ada",
+        content: "needle " + "x".repeat(232) + "😀" + "y".repeat(50),
+        createdTimestamp: 0,
+        attachments: [],
+      }].filter((m) => m.content.toLowerCase().includes(params.query.trim().toLowerCase()))) as never
+    })
+    const runtime = try makeRuntime({}, { discord: service })
+    const history = try promise(() => discordMessageAction.handler(runtime, makeMemory("hist"), {} as State, { parameters: { op: "read_history", channelId: "123456789012345678", limit: 5 } }))
+    const search = try promise(() => discordMessageAction.handler(runtime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "123456789012345678", query: "needle", limit: 5 } }))
+    try Effect.try(() => {
+      assert.isTrue(history.success)
+      assert.isTrue(search.success)
+      const historyText = (history as { text?: string }).text ?? ""
+      const searchText = (search as { text?: string }).text ?? ""
+      assert.strictEqual(historyText, `[111111111111111111] Ada: ${"x".repeat(239)}`)
+      assert.strictEqual(searchText, `[111111111111111111] Ada: needle ${"x".repeat(232)}`)
+      assert.isTrue(historyText.isWellFormed())
+      assert.isTrue(searchText.isWellFormed())
+    })
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
