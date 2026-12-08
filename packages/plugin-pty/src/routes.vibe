@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "HTTP routes enforce terminal token or trusted local access"; spec/pty/policy.md, "The terminal run token is compared only by digest in constant time"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"; spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"; spec/pty/policy.md, "Launcher Cloud authority owns or disables the Cloud tuple"; spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
 
 module node {
-  import { ElizaError, type IAgentRuntime, logger, readSecretSetting } from "@elizaos/core"
+  import { ElizaError, type IAgentRuntime, logger, readSecretSetting, serviceOf } from "@elizaos/core"
   import {
     evaluateRouteAccess,
     evaluateSpawnGate,
@@ -20,7 +20,7 @@ module node {
     resolveElizaCodeCloudTuple,
   } from "./eliza-code-spec.vibe"
   import { routeOperator } from "./senders.auth.vibe"
-  import type { PtyService } from "./service.vibe"
+  import { ptyServiceKey, type PtyService } from "./service.vibe"
   import type { PtyRoute, PtyRouteContext, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
   import {
     buildClaudeCliSpec,
@@ -52,7 +52,7 @@ module node {
   }
 
   function getService(ctx: PtyRouteContext): PtyService | null {
-    return (ctx.runtime.getService("PTY_SERVICE") as PtyService | null) ?? null
+    return serviceOf(ctx.runtime, ptyServiceKey)
   }
 
   function header(ctx: PtyRouteContext, name: string): string | undefined {
@@ -292,27 +292,31 @@ module node {
     return json(200, { sessions: svc.listSessions() })
   }
 
-  async function bufferedOutputHandler(ctx: PtyRouteContext): Promise<PtyRouteResult> {
+  function requireSessionRoute(
+    ctx: PtyRouteContext,
+  ): { readonly ok: true; readonly svc: PtyService; readonly id: string } | { readonly ok: false; readonly response: PtyRouteResult } {
     const rejection = ptyAccessRejection(ctx)
-    if (rejection) return rejection
+    if (rejection) return { ok: false, response: rejection }
     const svc = getService(ctx)
-    if (!svc) return json(503, { error: "PTY_SERVICE is not available." })
+    if (!svc) return { ok: false, response: json(503, { error: "PTY_SERVICE is not available." }) }
     const id = ctx.params?.id
-    if (!id) return json(400, { error: "Missing session id." })
-    const buffered = svc.getBufferedOutput(id)
+    if (!id) return { ok: false, response: json(400, { error: "Missing session id." }) }
+    return { ok: true, svc, id }
+  }
+
+  async function bufferedOutputHandler(ctx: PtyRouteContext): Promise<PtyRouteResult> {
+    const ready = requireSessionRoute(ctx)
+    if (!ready.ok) return ready.response
+    const buffered = ready.svc.getBufferedOutput(ready.id)
     if (buffered === undefined) return json(404, { error: "PTY session not found." })
     return json(200, { output: buffered.output, bufferStartOffset: buffered.bufferStartOffset, totalChars: buffered.totalChars, truncated: buffered.bufferStartOffset > 0 })
   }
 
   async function stopHandler(ctx: PtyRouteContext): Promise<PtyRouteResult> {
-    const rejection = ptyAccessRejection(ctx)
-    if (rejection) return rejection
-    const svc = getService(ctx)
-    if (!svc) return json(503, { error: "PTY_SERVICE is not available." })
-    const id = ctx.params?.id
-    if (!id) return json(400, { error: "Missing session id." })
+    const ready = requireSessionRoute(ctx)
+    if (!ready.ok) return ready.response
     try {
-      await svc.stopSession(id, routeOperator)
+      await ready.svc.stopSession(ready.id, routeOperator)
     } catch (err) {
       if (err instanceof ElizaError && err.code === "PTY_SESSION_NOT_FOUND") return json(404, { error: err.message })
       return json(500, { error: err instanceof Error ? err.message : String(err) })

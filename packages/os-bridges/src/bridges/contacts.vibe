@@ -480,6 +480,21 @@ effect function edit(book: Book, plugin: AddressBookNativePlugin, contact: Addre
   return try handoff(book, "edit", () => plugin.edit({ id, lookup, revision }))
 }
 
+effect function admitWrite(
+  book: Book,
+  type: "dispatchWrite" | "stageRemoval",
+  install: ContactsInstall,
+  facts: ReturnType<typeof reportedFacts>,
+) {
+  book.send({ type, install, facts }) catch effect (refused) => {
+    throw new ContactWriteRefused({
+      viewOpen: refused.state.viewOpen,
+      gate: refused.state.gate,
+      admission: writeAdmission(install, refused.state.grants, facts),
+    })
+  }
+}
+
 effect function write<A>(
   book: Book,
   plugin: AddressBookNativePlugin,
@@ -489,13 +504,7 @@ effect function write<A>(
 ) {
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
   uninterruptible {
-    book.send({ type: "dispatchWrite", install, facts }) catch effect (refused) => {
-      throw new ContactWriteRefused({
-        viewOpen: refused.state.viewOpen,
-        gate: refused.state.gate,
-        admission: writeAdmission(install, refused.state.grants, facts),
-      })
-    }
+    try admitWrite(book, "dispatchWrite", install, facts)
     const result = try answer()
     try orDie(book.send({ type: "settleWrite", reply: classify(result) }))
     return result
@@ -519,13 +528,7 @@ effect function remove(book: Book, plugin: AddressBookNativePlugin, install: Con
   const problem = reviewProblem(reviewed)
   if (problem !== null) throw new InvalidContactRequest({ problem })
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
-  book.send({ type: "stageRemoval", install, facts }) catch effect (refused) => {
-    throw new ContactWriteRefused({
-      viewOpen: refused.state.viewOpen,
-      gate: refused.state.gate,
-      admission: writeAdmission(install, refused.state.grants, facts),
-    })
-  }
+  try admitWrite(book, "stageRemoval", install, facts)
   return try parseContactRemove(try called("remove", () => plugin.remove({ id: reviewed.id, version: reviewed.version })))
 }
 

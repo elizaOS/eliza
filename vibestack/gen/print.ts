@@ -549,7 +549,7 @@ class ExprPrinter {
         const method = LIST_HELPERS[which]?.method;
         const inner = a[2].expr?.args?.[1];
         const elemType = resolve(this.typeOf(a[0].id)).elem;
-        const src = () => this.withSlot(undefined, () => this.ex(a[0], ATOM));
+        const src = () => this.withSlot(undefined, () => recv());
         if (which === "every") return [`!${src()}.some(${this.arrow([item], inner, true, [elemType])})`, UNARY, false];
         const mapped = () => (proof && method === "map" && holdsLiteral(a[0]) ? this.ascribe(src(), tsType(this.typeOf(a[0].id))) : src());
         if (method && !(proof && this.constant && method === "map")) {

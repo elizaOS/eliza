@@ -1,20 +1,9 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { Foreign, promised } from "../edge.vibe"
 
-module node {
-  import { Effect } from "effect"
-
-  /** @throws {never} */
-  export function unrefSleep(ms: number): Effect.Effect<void> {
-    return Effect.callback<void>((resume) => {
-      const timer = setTimeout(() => resume(Effect.void), ms)
-      timer.unref?.()
-      return Effect.sync(() => clearTimeout(timer))
-    })
-  }
+export function unrefSleep(ms: number) {
+  return Effect.sleep(timerDelay(ms))
 }
-import { unrefSleep } from node
-export { unrefSleep }
 
 export function timerDelay(ms: unknown): number {
   const delay = Number(ms)

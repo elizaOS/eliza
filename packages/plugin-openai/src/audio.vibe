@@ -115,6 +115,7 @@ module node {
   }
 }
 import { buildTranscriptionFormData, isBlobInstance, makeAudioBlob } from node
+export { isBlobInstance } from node
 
 function matchBytes(buffer: Uint8Array, offset: number, expected: readonly number[]): boolean {
   for (let i = 0; i < expected.length; i++) {

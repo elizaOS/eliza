@@ -37,6 +37,7 @@ pure def decline(s: SlackReviewedSend): SlackReviewedSend = { ...s, phase: Slack
 pure def alwaysSlackDraftPostsAtMostOnce(s: SlackReviewedSend): bool = s.posts <= 1 and ((s.phase == SlackDraftOpen or s.phase == SlackDeclined) iff s.posts == 0) and (s.posts == 0 implies s.approved == 0) and (s.posts == 1 implies s.approved == s.revision) and s.revision >= 1
 pure def stepSlackPostsOnlyTheApprovedRevision(before: SlackReviewedSend, after: SlackReviewedSend, out: List[SlackSendEffect]): bool = out.every(e => match e { | PostSlackDraft(p) => before.phase == SlackDraftOpen and p.revision == before.revision and after.approved == before.revision | ReadBackSlackDraft(r) => before.phase == SlackPosting and r.revision == before.approved })
 pure def sometimesSlackDeclined(s: SlackReviewedSend): bool = s.phase == SlackDeclined
+pure val eval_witness_sometimesSlackDeclined = ("decline")
 ```
 
 ### A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again
@@ -61,6 +62,9 @@ pure def stepSlackSettledSendsStaySettled(before: SlackReviewedSend, after: Slac
 pure def sometimesSlackSent(s: SlackReviewedSend): bool = s.phase == SlackSent
 pure def sometimesSlackUnconfirmed(s: SlackReviewedSend): bool = s.phase == SlackUnconfirmed
 pure def sometimesSlackNotSent(s: SlackReviewedSend): bool = s.phase == SlackNotSent
+pure val eval_witness_sometimesSlackSent = (("approve", 1), "posted")
+pure val eval_witness_sometimesSlackUnconfirmed = (("approve", 1), "lost")
+pure val eval_witness_sometimesSlackNotSent = (("approve", 1), "refused")
 ```
 
 ### SLACK_SEND_MESSAGE writes a draft and posts nothing

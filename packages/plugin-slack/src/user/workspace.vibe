@@ -27,7 +27,9 @@ const Channel = Schema.Struct({
 })
 const Next = Schema.optionalKey(Schema.Struct({ next_cursor: OptString }))
 const ChannelsPage = Schema.Struct({ channels: Schema.Array(Channel), response_metadata: Next })
-const ChannelInfo = Schema.Struct({ channel: Channel })
+schema ChannelInfo {
+  readonly channel: Channel
+}
 const BotProfile = Schema.Struct({
   name: OptString,
   icons: Schema.optionalKey(Schema.NullOr(Schema.Struct({ image_72: OptString, image_48: OptString, image_36: OptString }))),
@@ -52,7 +54,9 @@ const User = Schema.Struct({
   }))),
 })
 const UsersPage = Schema.Struct({ members: Schema.Array(User), response_metadata: Next })
-const UserInfo = Schema.Struct({ user: User })
+schema UserInfo {
+  readonly user: User
+}
 schema Posted {
   readonly ts: string
 }

@@ -359,6 +359,13 @@ export function withPreload(env: NodeJS.ProcessEnv, preload: string): NodeJS.Pro
   return { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(" ") };
 }
 
+/** Removes the scheduler import appended by withPreload before the task launches its children. */
+export function withoutPreload(options: string | undefined, preload: string): string | undefined {
+  const own = `--import=${preload}`;
+  if (options === own) return undefined;
+  return options?.endsWith(` ${own}`) ? options.slice(0, -own.length - 1) : options;
+}
+
 /** Pure. The name a turbo task's memory is learned under: its package and script, as `pnpm run <script>` in its directory runs it. */
 export function taskKey(cwd: string, argv: readonly string[], readFile = (file: string) => fs.readFileSync(file, "utf8")): string {
   let name = path.basename(cwd);

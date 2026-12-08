@@ -172,8 +172,9 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
     try read.step({ type: "beginRead", kind, grant: { tag: "NoReadableGrant" } })
     return { kind: "refused", reason: refusalOf[kind] }
   }
-  const before = observeReadableGrants(client) catch (error) => error
-  if ("_tag" in before) return failed(before)
+  const beforeResult = try Effect.result(observeReadableGrants(client))
+  if (Result.isFailure(beforeResult)) return failed(beforeResult.failure)
+  const before = beforeResult.success
   const beforeIds = before.grants.map((account) => account.connectionId)
   if (before.grants.length === 0) {
     const read = try managedReadSession()
@@ -202,19 +203,20 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
     const session = try managedReadSession()
     const admission = try session.step({ type: "beginRead", kind, grant: chooseManagedReadGrant(beforeIds, grant.connectionId) })
     if (admission?.phase !== "ReadPending") return { kind: "refused", reason: "not-connected" }
-    const page = client.gmailSearch(admission.pendingGrant, search, size) catch (error) => error
-    if ("_tag" in page) {
+    const pageResult = try Effect.result(client.gmailSearch(admission.pendingGrant, search, size))
+    if (Result.isFailure(pageResult)) {
       try session.step({ type: "sourceFails" })
-      return failed(page)
+      return failed(pageResult.failure)
     }
-    searched.push({ grant, session, page })
+    searched.push({ grant, session, page: pageResult.success })
   }
 
-  const after = observeReadableGrants(client) catch (error) => error
-  if ("_tag" in after) {
+  const afterResult = try Effect.result(observeReadableGrants(client))
+  if (Result.isFailure(afterResult)) {
     for (const { session } of searched) try session.step({ type: "sourceFails" })
-    return failed(after)
+    return failed(afterResult.failure)
   }
+  const after = afterResult.success
   const afterIds = after.grants.map((account) => account.connectionId)
   for (const { grant, session } of searched) {
     const afterGrant = chooseManagedReadGrant(afterIds, grant.connectionId)

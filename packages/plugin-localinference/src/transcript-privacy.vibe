@@ -1,0 +1,180 @@
+// spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"; spec/localInference/transcriptPrivacy.md, "Capture consent is recorded once and never changes afterwards"; spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"; spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required"; spec/localInference/transcriptPrivacy.md, "The full transcript is shared only by an admin; the redacted one by its owner or an admin"; spec/localInference/transcriptPrivacy.md, "Only an admin shares with the whole meeting, and only the redacted transcript"
+import {
+  Machine, decodeState, initial, machine,
+  type CaptureConsent, type RedactedVariant, type Rejected, type Requester, type ShareMode, type TranscriptGrant, type TranscriptPrivacy,
+} from "../gen/localInference__transcriptPrivacy.effect.vibe"
+
+export type { CaptureConsent, RedactedVariant, Requester, ShareMode, TranscriptGrant, TranscriptPrivacy }
+
+export error TranscriptPrivacyRefused { reason: "variant-target" | "rejected" }
+
+export interface TextRedaction {
+  readonly text: string
+  readonly detailsFound: boolean
+}
+
+export interface AudioRedaction {
+  readonly audio: Uint8Array | undefined
+  readonly verified: boolean
+}
+
+export interface TranscriptRedactionPorts {
+  redactText(text: string): TextRedaction!!
+  redactAudio?(audio: Uint8Array, text: string): AudioRedaction!!
+}
+
+export interface OriginalTranscript {
+  readonly id: string
+  readonly text: string
+  readonly audio?: Uint8Array
+}
+
+export interface RedactedTranscriptVariant {
+  readonly id: string
+  readonly originalId: string
+  readonly kind: Exclude<RedactedVariant, "NoVariant">
+  readonly text: string
+  readonly audio?: Uint8Array
+}
+
+export interface DisclosedTranscript {
+  readonly mode: ShareMode
+  readonly text: string
+  readonly audio?: Uint8Array
+}
+
+export interface TranscriptPrivacyApi {
+  readonly original: OriginalTranscript
+  state(): TranscriptPrivacy!!
+  variant(): (RedactedTranscriptVariant | undefined)!!
+  recordConsent(consent: CaptureConsent): TranscriptPrivacy!TranscriptPrivacyRefused
+  redact(requester: Requester, targetId?: string): TranscriptPrivacy!TranscriptPrivacyRefused
+  share(requester: Requester, grantee: string, mode: ShareMode, targetId?: string): { readonly state: TranscriptPrivacy; readonly disclosed: DisclosedTranscript }!TranscriptPrivacyRefused
+  redactForAll(requester: Requester, targetId?: string): TranscriptPrivacy!TranscriptPrivacyRefused
+  disclosedTo(grantee: string): (DisclosedTranscript | undefined)!!
+}
+
+const personalDetailPatterns = [
+  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
+  /\b\d{3}-\d{2}-\d{4}\b/g,
+]
+
+export function defaultTranscriptRedactor(text: string): TextRedaction {
+  let redacted = text
+  for (const pattern of personalDetailPatterns) redacted = redacted.replace(pattern, "[REDACTED]")
+  return { text: redacted, detailsFound: redacted !== text }
+}
+
+const defaultPorts: TranscriptRedactionPorts = {
+  redactText: (text) => sync(() => defaultTranscriptRedactor(text)),
+}
+
+effect function machineFor(hasAudio: boolean) {
+  const start = hasAudio ? initial : try orDie(decodeState({ ...initial, hasAudio: false }))
+  provide machine(start) {
+    return try Machine
+  }
+}
+
+export effect function openTranscriptPrivacy(original: OriginalTranscript, ports: TranscriptRedactionPorts = defaultPorts): TranscriptPrivacyApi!! {
+  const frozen: OriginalTranscript = {
+    id: original.id,
+    text: original.text,
+    ...(original.audio === undefined ? {} : { audio: new Uint8Array(original.audio) }),
+  }
+  const privacy = try machineFor(frozen.audio !== undefined)
+  const lock = Semaphore.makeUnsafe(1)
+  let linkedVariant: RedactedTranscriptVariant | undefined = undefined
+
+  effect function ensureOriginal(targetId: string | undefined): void!TranscriptPrivacyRefused {
+    if (targetId !== undefined && targetId !== frozen.id) throw new TranscriptPrivacyRefused({ reason: "variant-target" })
+  }
+
+  effect function evaluateRedaction() {
+    const textResult = try ports.redactText(frozen.text)
+    if (frozen.audio === undefined || !textResult.detailsFound || ports.redactAudio === undefined) {
+      return { text: textResult.text, detailsFound: textResult.detailsFound, audioVerified: false, redactedAudio: undefined as Uint8Array | undefined }
+    }
+    const audioResult = try ports.redactAudio(new Uint8Array(frozen.audio), frozen.text)
+    const audioVerified = audioResult.verified && audioResult.audio !== undefined
+    return {
+      text: textResult.text,
+      detailsFound: textResult.detailsFound,
+      audioVerified,
+      redactedAudio: audioVerified && audioResult.audio !== undefined ? new Uint8Array(audioResult.audio) : undefined,
+    }
+  }
+
+  function updateVariant(kind: RedactedVariant, text: string, audio: Uint8Array | undefined): void {
+    if (kind === "NoVariant") return
+    linkedVariant = {
+      id: `${frozen.id}:redacted`,
+      originalId: frozen.id,
+      kind,
+      text,
+      ...(kind === "AudioVariant" && audio !== undefined ? { audio: new Uint8Array(audio) } : {}),
+    }
+  }
+
+  function payloadFor(mode: ShareMode): DisclosedTranscript {
+    if (mode === "FullShare") {
+      return { mode, text: frozen.text, ...(frozen.audio === undefined ? {} : { audio: new Uint8Array(frozen.audio) }) }
+    }
+    const current = linkedVariant
+    return {
+      mode,
+      text: current?.text ?? "",
+      ...(current?.audio === undefined ? {} : { audio: new Uint8Array(current.audio) }),
+    }
+  }
+
+  const send = <E extends Parameters<typeof privacy.send>[0]>(event: E) =>
+    Effect.mapError(privacy.send(event), (_rejected: Rejected) => new TranscriptPrivacyRefused({ reason: "rejected" }))
+
+  return {
+    original: frozen,
+    state: () => privacy.get(),
+    variant: () => sync(() => linkedVariant === undefined ? undefined : {
+      ...linkedVariant,
+      ...(linkedVariant.audio === undefined ? {} : { audio: new Uint8Array(linkedVariant.audio) }),
+    }),
+    recordConsent: (consent) => lock.withPermits(1)(send({ type: "recordConsent", consent })),
+    redact: (requester, targetId) => lock.withPermits(1)(effect {
+      try ensureOriginal(targetId)
+      const evaluated = try evaluateRedaction()
+      const next = try send({ type: "redactTranscript", requester, detailsFound: evaluated.detailsFound, audioVerified: evaluated.audioVerified })
+      updateVariant(next.variant, evaluated.text, evaluated.redactedAudio)
+      return next
+    }),
+    share: (requester, grantee, mode, targetId) => lock.withPermits(1)(effect {
+      try ensureOriginal(targetId)
+      const evaluated = mode === "RedactedShare"
+        ? try evaluateRedaction()
+        : { text: frozen.text, detailsFound: false, audioVerified: false, redactedAudio: undefined }
+      const next = try send({
+        type: "shareTranscript",
+        requester,
+        grantee,
+        mode,
+        detailsFound: evaluated.detailsFound,
+        audioVerified: evaluated.audioVerified,
+      })
+      if (mode === "RedactedShare") updateVariant(next.variant, evaluated.text, evaluated.redactedAudio)
+      return { state: next, disclosed: payloadFor(mode) }
+    }),
+    redactForAll: (requester, targetId) => lock.withPermits(1)(effect {
+      try ensureOriginal(targetId)
+      const evaluated = try evaluateRedaction()
+      const next = try send({ type: "redactForAll", requester, detailsFound: evaluated.detailsFound, audioVerified: evaluated.audioVerified })
+      updateVariant(next.variant, evaluated.text, evaluated.redactedAudio)
+      return next
+    }),
+    effect disclosedTo(grantee) {
+      const state = try privacy.get()
+      const matching = state.grants.filter((grant) => grant.grantee === grantee)
+      if (matching.length === 0) return undefined
+      return payloadFor(matching.some((grant) => grant.mode === "FullShare") ? "FullShare" : "RedactedShare")
+    },
+  } satisfies TranscriptPrivacyApi
+}

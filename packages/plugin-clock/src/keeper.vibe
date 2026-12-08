@@ -118,6 +118,12 @@ effect function machinesAt(directory: string, earlierFile: string | undefined, t
   return { alarms: try alarmsOver(alarms.load, alarms.keep), timers: try timersOver(timers.load, timers.keep), world: try worldOver(world.load, world.keep), notified }
 }
 
+export effect function openClockStores(directory: string, now: number) {
+  const touched = try Ref.make(false)
+  const { alarms, timers, world } = try machinesAt(directory, undefined, touched, { now, zone: "UTC" })
+  return { alarms, timers, world }
+}
+
 export effect function openClockKeeper(options: ClockKeeperOptions) {
   const zoneOf = options.zone ?? deviceZone
   effect function moment() {

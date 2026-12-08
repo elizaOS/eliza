@@ -1,6 +1,6 @@
 // spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/readClock.md, "Story: See and create times in the zone I am asking about"
 import { assert, it } from "@effect/vitest"
-import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { AgentRuntime, type IAgentRuntime, type UUID } from "@elizaos/core"
 import { negotiation, readOperation, validate } from "@elizaos/agent"
 import type { DeviceTurn } from "@elizaos/agent-host"
 import { calendarProposalFamily } from "../src/plugin/device-proposals.vibe"
@@ -131,15 +131,7 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
     { kind: "zone", zone: "America/New_York" },
     { kind: "zone", zone: "UTC" },
     { kind: "zone", zone: "America/New_York" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
-    { kind: "none" },
+    ...Array.from({ length: 9 }, () => ({ kind: "none" as const })),
     { kind: "unknown" },
     { kind: "unknown" },
     { kind: "unknown" },
@@ -201,18 +193,22 @@ it.effect(`Read the year of a stated date from the owner's words (spec/calendar/
 const phoneCapabilities = ["calendar.local-event.v1", "calendar.draft.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
 const turnStarted = Date.UTC(2026, 10, 22, 15, 0)
 
-function phoneModel(replies: readonly string[] = []) {
+effect function phoneModel(replies: readonly string[] = []) {
   const waiting = [...replies]
   const asked: string[] = []
-  const runtime = {
-    actions: [{ name: "CALENDAR" }],
-    useModel: async (_type: unknown, params: { readonly system?: string; readonly messages?: readonly { readonly content: string }[] }) => {
-      asked.push(`${params.messages?.[0]?.content ?? ""}\n${params.system ?? ""}`)
-      const reply = waiting.shift()
-      if (reply === undefined) throw new Error("No model reply")
-      return { text: reply, toolCalls: [] }
-    },
-  } as unknown as IAgentRuntime
+  const runtime = try orDie(Effect.try(() => new AgentRuntime({ character: { name: "CalendarPhone", bio: [] } })))
+  runtime.actions.push({
+    name: "CALENDAR",
+    description: "Calendar action",
+    validate: async () => true,
+    handler: async () => ({ success: true }),
+  })
+  runtime.useModel = (async (_type: unknown, params: { readonly system?: string; readonly messages?: readonly { readonly content: string }[] }) => {
+    asked.push(`${params.messages?.[0]?.content ?? ""}\n${params.system ?? ""}`)
+    const reply = waiting.shift()
+    if (reply === undefined) throw new Error("No model reply")
+    return { text: reply, toolCalls: [] }
+  }) as IAgentRuntime["useModel"]
   return { runtime, asked, family: calendarProposalFamily(runtime) }
 }
 
@@ -233,16 +229,26 @@ const onHome = { view: "home", revision: 1, sensitive: false, timeZone: "Europe/
 const target = { sourceId: "device-home", sourceRevision: "a".repeat(64), eventId: "evt-1", revision: "b".repeat(64) }
 const proposedFields = { title: "Lunch with Sam", description: "", location: "", start: "2026-11-23T11:00:00.000Z", end: "2026-11-23T12:00:00.000Z", timeZone: "Europe/Berlin" }
 
-it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/reviewedReads.md, "A phone Calendar proposal is offered only where its record may be proposed"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner's request, on the phone's clock"; spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another")`, effect () => {
-  const { runtime, family, asked } = phoneModel()
-  const turn = (words: string, observation: DeviceTurn["observation"] = onHome, completesReads = true) => phoneTurn(runtime, words, observation, completesReads)
-  const grounded = effect (operation: unknown, at: DeviceTurn) => {
-    const checked = readOperation(family.prepare?.(operation) ?? operation)
+type PhoneFamily = Effect.Success<ReturnType<typeof phoneModel>>["family"]
+
+function groundedFor(family: PhoneFamily, prepare = true) {
+  return effect (operation: unknown, at: DeviceTurn) => {
+    const checked = readOperation(prepare ? (family.prepare?.(operation) ?? operation) : operation)
     if (checked === undefined) return "DEVICE_OPERATION_INVALID"
     const result = try family.ground(checked, at)
     return result.kind === "Grounded" ? result.operation : result.code
   }
-  const offered = (at: DeviceTurn) => family.forms.filter((form) => form.offered(at) && (form.now?.available(at) ?? true)).map(({ schema }) => JSON.stringify(schema.properties?.action?.enum ?? schema.properties?.type?.enum))
+}
+
+function offeredFor(family: PhoneFamily) {
+  return (at: DeviceTurn) => family.forms.filter((form) => form.offered(at) && (form.now?.available(at) ?? true)).map(({ schema }) => JSON.stringify(schema.properties?.action?.enum ?? schema.properties?.type?.enum))
+}
+
+it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/reviewedReads.md, "A phone Calendar proposal is offered only where its record may be proposed"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner's request, on the phone's clock"; spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another")`, effect () => {
+  const { runtime, family, asked } = try phoneModel()
+  const turn = (words: string, observation: DeviceTurn["observation"] = onHome, completesReads = true) => phoneTurn(runtime, words, observation, completesReads)
+  const grounded = groundedFor(family)
+  const offered = offeredFor(family)
   assert.deepStrictEqual(offered(turn("delete this", onCalendar)), [
     '["calendar_read_next"]', '["calendar_create_local"]', '["calendar_read_selected"]', '["calendar_delete"]', '["read"]', '["delete"]', '["calendar_availability"]',
   ])
@@ -364,18 +370,13 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
 })
 
 it.effect(`Read the days I asked about, offer to delete the one event I pointed at by its time, and open the event I pointed at with my change (spec/calendar/reviewedReads.md, "The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words"; spec/calendar/reviewedReads.md, "An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone"; spec/calendar/reviewedReads.md, "A deletion of an event the owner pointed at by its time follows the read of its day, as a review of that one event"; spec/calendar/reviewedReads.md, "A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock")`, effect () => {
-  const { runtime, family, asked } = phoneModel()
+  const { runtime, family, asked } = try phoneModel()
   const declared = [...phoneCapabilities, "calendar.day-read.v1", "calendar.edit-draft.v1"]
   const negotiated = negotiation(true, declared.join(","))
   const turn = (words: string, observation: DeviceTurn["observation"] = onHome): DeviceTurn =>
     ({ ...phoneTurn(runtime, words, observation), capabilities: declared, negotiation: negotiated, admit: (operation) => validate(operation, negotiated, "NoBinding") })
-  const grounded = effect (operation: unknown, at: DeviceTurn) => {
-    const checked = readOperation(operation)
-    if (checked === undefined) return "DEVICE_OPERATION_INVALID"
-    const result = try family.ground(checked, at)
-    return result.kind === "Grounded" ? result.operation : result.code
-  }
-  const offered = (at: DeviceTurn) => family.forms.filter((form) => form.offered(at) && (form.now?.available(at) ?? true)).map(({ schema }) => JSON.stringify(schema.properties?.action?.enum ?? schema.properties?.type?.enum))
+  const grounded = groundedFor(family, false)
+  const offered = offeredFor(family)
   assert.deepStrictEqual(offered(turn("what's on my calendar today?", { ...onHome, view: "notes" })),
     ['["calendar_read_next"]', '["calendar_create_local"]', '["calendar_read_day"]', '["calendar_edit_local"]'])
   const today = { type: "calendar_read_day", date: "2026-11-22" }
@@ -445,7 +446,7 @@ it.effect(`Read the days I asked about, offer to delete the one event I pointed 
   const dinner = { title: "Team dinner", start: "2026-11-22T17:00:00.000Z", end: "2026-11-22T18:30:00.000Z", allDay: false }
   const call = { ...dinner, title: "Call mom" }
   const deleting = effect (words: string, events: readonly unknown[], answer: string) => {
-    const model = phoneModel([answer])
+    const model = try phoneModel([answer])
     const continued = try (model.family.continueAfterRead?.(earlier(today, { ...dayResult, events }), turn(words)) ?? succeed(undefined))
     return { continued, asked: model.asked.length }
   }
@@ -482,7 +483,7 @@ it.effect(`A change after a shared read is the edit the model read (spec/calenda
     requiresInput: question !== undefined, question: question ?? null, title: null, location: null, description: null, start: null, end: null, timeZone: null, ...change,
   })
   const after = effect (words: string, answer: string | undefined, earlier: typeof read | typeof byName | typeof unmatched = read, observation: DeviceTurn["observation"] = onCalendar) => {
-    const model = phoneModel(answer === undefined ? [] : [answer])
+    const model = try phoneModel(answer === undefined ? [] : [answer])
     const continued = try (model.family.continueAfterRead?.(earlier, phoneTurn(model.runtime, words, observation)) ?? succeed(undefined))
     return { continued, asked: model.asked.length }
   }
@@ -653,11 +654,7 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 1, minute: 0 } },
     { kind: "one", start: { hour: 9, minute: 0 }, end: { hour: 17, minute: 0 } },
     { kind: "one", start: { hour: 8, minute: 0 }, end: { hour: 11, minute: 0 } },
-    { kind: "one", start: { hour: 9, minute: 0 } },
-    { kind: "one", start: { hour: 9, minute: 0 } },
-    { kind: "one", start: { hour: 9, minute: 0 } },
-    { kind: "one", start: { hour: 9, minute: 0 } },
-    { kind: "one", start: { hour: 9, minute: 0 } },
+    ...Array.from({ length: 5 }, () => ({ kind: "one" as const, start: { hour: 9, minute: 0 } })),
     { kind: "several" },
     { kind: "none" },
     { kind: "none" },

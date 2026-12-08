@@ -18,14 +18,14 @@ lemma swapDone_ensures(c: Console, name: string, verdict: agent__plugins__profil
   ConsoleLogged(c.log, SwapDone(name, verdict, ms, handles));
 }
 
-lemma notLoaded_ensures(c: Console, name: string, cause: LoadFailure)
-  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysTheLogKeepsAtMostFifty(notLoaded(c, name, cause)))
-  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysFailuresStayWithinTheLimit(notLoaded(c, name, cause)))
-  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysServingHasNoFailures(notLoaded(c, name, cause)))
-  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysDownOnlyAfterTheLimit(notLoaded(c, name, cause)))
-  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysBelowTheLimitUntilDown(notLoaded(c, name, cause)))
+lemma notLoaded_ensures(c: Console, name: string, loadCause: LoadFailure)
+  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysTheLogKeepsAtMostFifty(notLoaded(c, name, loadCause)))
+  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysFailuresStayWithinTheLimit(notLoaded(c, name, loadCause)))
+  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysServingHasNoFailures(notLoaded(c, name, loadCause)))
+  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysDownOnlyAfterTheLimit(notLoaded(c, name, loadCause)))
+  ensures (inv(c) ==> canNotLoaded(c, name) ==> alwaysBelowTheLimitUntilDown(notLoaded(c, name, loadCause)))
 {
-  ConsoleLogged(c.log, NotLoaded(name, cause));
+  ConsoleLogged(c.log, NotLoaded(name, loadCause));
 }
 
 lemma restartAgent_ensures(c: Console, cause: RestartCause)

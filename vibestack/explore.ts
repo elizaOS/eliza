@@ -179,9 +179,54 @@ function isVitePublicBase(from: string, literal: RegExpMatchArray): boolean {
  * A page that runs one of these tools may run any of them, as Studio's does, and reads the code of them all, as the
  * stages do (cache.ts). An unbounded enclosing directory has no reusable fingerprint.
  */
-function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: string): { fingerprint: string; runsTools: boolean } | undefined {
+function reachableScriptBodies(
+  scripts: Readonly<Record<string, string>>,
+  launch?: { readonly script?: "start" | "dev"; readonly command?: string },
+): string[] {
+  if (!launch || (!launch.script && !launch.command)) return Object.values(scripts).map(String);
+  const seen = new Set<string>();
+  const bodies: string[] = [];
+  const queue: string[] = [];
+  const enqueue = (name: string) => {
+    if (seen.has(name) || !Object.hasOwn(scripts, name)) return;
+    seen.add(name);
+    const body = String(scripts[name]);
+    bodies.push(body);
+    queue.push(body);
+    for (const hook of [`pre${name}`, `post${name}`]) {
+      if (!seen.has(hook) && Object.hasOwn(scripts, hook)) enqueue(hook);
+    }
+  };
+  if (launch.script) {
+    enqueue(launch.script);
+  } else if (launch.command) {
+    bodies.push(launch.command);
+    queue.push(launch.command);
+  }
+  const scriptNames = Object.keys(scripts);
+  while (queue.length > 0) {
+    const body = queue.pop()!;
+    for (const name of scriptNames) {
+      if (seen.has(name)) continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(?:^|[\\s'"\`/(=,;])(?:run\\s+(?:-\\w+\\s+)*)?${escaped}(?:$|[\\s'"\`),;&|])`).test(body)) {
+        enqueue(name);
+      }
+    }
+  }
+  return bodies;
+}
+
+function pageInputsInfo(
+  root: string,
+  mode: TestProfile = "normal",
+  project?: string,
+  launch?: { readonly script?: "start" | "dev"; readonly command?: string },
+): { fingerprint: string; runsTools: boolean } | undefined {
   const memo = currentCheckMemo();
-  const memoKey = memo ? `${path.resolve(root)}\0${mode}\0${project === undefined ? "" : path.resolve(project)}` : undefined;
+  const memoKey = memo
+    ? `${path.resolve(root)}\0${mode}\0${project === undefined ? "" : path.resolve(project)}\0${launch?.script ?? ""}\0${launch?.command ?? ""}`
+    : undefined;
   if (memoKey && memo!.pageInputs.has(memoKey)) return memo!.pageInputs.get(memoKey);
   const realCache = new Map<string, string>();
   const realPath = (target: string): string => {
@@ -299,7 +344,7 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
   };
   for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"))) read(path.join(base, file), true);
   const own = manifest(base);
-  const words = new Set(Object.values(own.scripts ?? {}).flatMap((script) => String(script).split(/\s+/)));
+  const words = new Set(reachableScriptBodies(own.scripts ?? {}, launch).flatMap((script) => script.split(/\s+/)));
   for (const word of words) if (word.startsWith("./") || word.startsWith("../")) follow(path.join(base, "package.json"), word);
   for (const name of Object.keys({ ...own.dependencies, ...own.devDependencies })) {
     const dir = workspacePackage(path.join(base, "package.json"), name);
@@ -451,11 +496,41 @@ export function resolveExplorePlan(
   };
 }
 
+function nonTsSourceDigest(ownerDir: string, backend: ReturnType<typeof getTarget>): string | undefined {
+  if (!backend) return undefined;
+  const ignoreDirs = new Set<string>([...backend.ignoreDirs, "test", "tests", ".git", "node_modules"]);
+  const found = new Set<string>();
+  for (const name of [...backend.manifestFiles, ...backend.lockFiles]) {
+    if (isFile(path.join(ownerDir, name))) found.add(name);
+  }
+  const stack = [""];
+  while (stack.length > 0) {
+    const relDir = stack.pop()!;
+    const absDir = relDir ? path.join(ownerDir, relDir) : ownerDir;
+    let dirents: fs.Dirent[];
+    try { dirents = fs.readdirSync(absDir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of dirents) {
+      const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!ignoreDirs.has(entry.name) && !entry.name.startsWith(".")) stack.push(childRel);
+      } else if (entry.isFile() && backend.extensions.some((ext) => entry.name.endsWith(ext))) {
+        found.add(childRel);
+      }
+    }
+  }
+  if (!found.size) return undefined;
+  const h = createHash("sha256").update(`non-ts-explore-src-v1:${backend.id}\0`);
+  for (const rel of [...found].sort()) {
+    h.update(`${rel}\0${fileDigest(path.join(ownerDir, rel))}\0`);
+  }
+  return h.digest("hex");
+}
+
 function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfile): string | undefined {
   const backend = getTarget(plan.owner.lang);
-  const backendFp = backend?.inputFingerprint?.(ownerDir, "tests", mode);
+  const backendFp = nonTsSourceDigest(ownerDir, backend) ?? backend?.inputFingerprint?.(ownerDir, "tests", mode);
   const hash = createHash("sha256").update(JSON.stringify([
-    "explore-polyglot-v1",
+    "explore-polyglot-v2",
     plan.owner.lang,
     process.platform,
     process.arch,
@@ -474,7 +549,17 @@ function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfi
   }
   if (plan.page && !/^https?:\/\//.test(plan.page) && !plan.page.startsWith("/")) {
     const absPage = path.join(ownerDir, plan.page);
-    if (isFile(absPage)) extraFiles.add(absPage);
+    if (isFile(absPage)) {
+      extraFiles.add(absPage);
+      const pageDir = path.dirname(absPage);
+      const relPageDir = path.relative(ownerDir, pageDir).split(path.sep).join("/");
+      if (relPageDir && relPageDir !== "." && !relPageDir.startsWith("..")) {
+        for (const rel of filesUnder(ownerDir, relPageDir)) {
+          const abs = path.join(ownerDir, rel);
+          if (isFile(abs)) extraFiles.add(abs);
+        }
+      }
+    }
   }
   for (const sub of ["static", "templates", "public", "web"]) {
     const subDir = path.join(ownerDir, sub);
@@ -754,13 +839,13 @@ export async function explore(
   const runRemembered = async (existingOrigin?: string): Promise<Reported<"explore">> => {
     const explorer = installedPackages(bombadilExe, "@antithesishq/bombadil");
     if (plan.isTsLike) {
-      const info = pageInputsInfo(root, mode, resolved);
+      const info = pageInputsInfo(root, mode, resolved, { script: plan.script, command: plan.command });
       if (info === undefined) return runFresh(existingOrigin);
       return withExploreTools(info.runsTools, () => remember(JSON.stringify([info.fingerprint, explorer, commandLabel, specFile, plan.url, plan.readyPath]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));
     }
     const fingerprint = nonTsExploreInputs(root, plan, mode);
     if (fingerprint === undefined) return runFresh(existingOrigin);
-    return remember(JSON.stringify([fingerprint, explorer, commandLabel]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted);
+    return withExploreTools(false, () => remember(JSON.stringify([fingerprint, explorer, commandLabel]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));
   };
   try {
     if (fs.existsSync(saved)) {

@@ -1,11 +1,12 @@
-// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   atomicOf, shownUnits,
   type WalletAccount, type WalletDecided, type WalletDecision, type WalletFamilyName, type WalletHolding, type WalletHoldings, type WalletOperation,
   type WalletKeyAddress,
   type WalletNativeExport, type WalletNativeExported, type WalletNativeImportFinish, type WalletNativeImportFinished,
-  type WalletNativeImportPreview, type WalletNativeImportPreviewed, type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
+  type WalletNativeImportPreview, type WalletNativeImportPreviewed, type WalletQuote, type WalletRequestRow, type WalletReview,
+  type WalletSpendRoom, type WalletStatus,
 } from "@elizaos/plugin-wallet-client"
 import {
   heldAccountsMatch, Machine as CustodyMachine, mayOpenNativeImportPreview, nativeExportAllowed, nativeImportAllowed,
@@ -13,13 +14,20 @@ import {
   useNativeImportPreview, walletAccountHeld, walletServes, type Custody, type ImportPreview,
 } from "../gen/wallet__custody.effect.vibe"
 import { Machine as DeskMachine, requestAccount, requestChainMatches, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
-import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
+import {
+  Machine, atMostAtomic, autonomousWalletTradeAllowed, machine, parseState, validAtomicAmount, walletObservationMatches, walletPaymentFits,
+  type RemainingSpendRoom, type WalletFamily, type WalletIntent, type WalletRun,
+} from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
 import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
 import { OperationOutcome, OperationReservation, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
 import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./keystore.vibe"
 import * as From from "./senders.auth.vibe"
-import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
+import { allowedRecipients, familyNames, largestAtomic, networkPlan, spendCaps, type NetworkPlan, type Setting } from "./networks.vibe"
+import {
+  buildWalletIntent, prepareWalletOperationRun,
+  type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
+} from "./operations.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
 module node {
@@ -42,6 +50,8 @@ export interface WalletHost {
   readonly authorizeExport?: (claim: WalletNativeExport, now: number) => boolean
   readonly authorizeImportPreview?: (claim: Omit<WalletNativeImportPreview, "privateKey">, now: number) => boolean
   readonly authorizeImportFinish?: (claim: WalletNativeImportFinish, now: number) => boolean
+  readonly remoteSigner?: RemoteSignerBackend
+  readonly venues?: readonly WalletVenueAdapter[]
 }
 
 export interface WalletTransferInput {
@@ -50,6 +60,16 @@ export interface WalletTransferInput {
   readonly token: string
   readonly recipient: string
   readonly amount: string
+  readonly service?: string
+}
+
+export interface AutonomousTradeAdmission {
+  readonly family: WalletFamily
+  readonly asset: string
+  readonly service?: string
+  readonly atomicUnits: string
+  readonly policyAllows: boolean
+  readonly quoteObservedAt: number
 }
 
 export interface WalletContext {
@@ -76,13 +96,22 @@ interface OpenReview {
   readonly terms: Terms
   readonly quoted: TransferQuote
   readonly run: WalletRun
+  readonly service: string
+}
+
+interface OpenOperationReview {
+  readonly net: NetworkPlan
+  readonly terms: WalletOperationTerms
+  readonly quoted: TransferQuote
+  readonly run: WalletRun
+  readonly service: string
 }
 
 type HeldAccount =
   | { readonly kind: "primary"; readonly address: string }
   | { readonly kind: "imported"; readonly address: string; readonly privateKey: Redacted.Redacted<string> }
 
-type HeldOperation = WalletOperation & { readonly account: string }
+type HeldOperation = WalletOperation & { readonly account: string; readonly autonomous?: boolean }
 
 interface HoldingsScope {
   readonly family: WalletFamily
@@ -91,14 +120,29 @@ interface HoldingsScope {
 
 const reviewTtlMs = 60000
 const holdingsTtlMs = 30000
+const dayMs = 86_400_000
 const decodeReservation = Schema.decodeUnknownOption(OperationReservation, { onExcessProperty: "error" })
 const families: readonly WalletFamily[] = ["EvmWallet", "SolanaWallet"]
-const largest: Record<WalletFamily, string> = {
-  EvmWallet: "115792089237316195423570985008687907853269984665640564039457584007913129639935",
-  SolanaWallet: "18446744073709551615",
-}
+const largest: Record<WalletFamily, string> = largestAtomic
 const closedReview = "This decision no longer matches an open review for the authenticated owner."
 const walletOff = "The wallet is off."
+const defaultService = "default"
+
+function startOfUtcDay(now: number): number {
+  return Math.floor(now / dayMs) * dayMs
+}
+
+effect function parseAtomic(value: string, reason: string): bigint!WalletRefused {
+  return try Effect.try({
+    try: () => BigInt(value),
+    catch: () => new WalletRefused({ reason }),
+  })
+}
+
+effect function subtractAtomic(cap: string, used: bigint): string!WalletRefused {
+  const limit = try parseAtomic(cap, "A spend limit could not be read exactly.")
+  return limit > used ? (limit - used).toString() : "0"
+}
 
 function digits(amount: string): number[] {
   return [...amount].map((digit) => digit.charCodeAt(0) - 48)
@@ -141,6 +185,8 @@ function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], c
     recipient: terms.recipient, maximumFee: terms.maximumFee, reservedAt: terms.reservedAt,
     status: settled ? outcome.receipt : sent ? "pending" : "notSent",
     operationRef: sent ? submitted.operationRef : "",
+    ...(terms.service === undefined ? {} : { service: terms.service }),
+    ...(terms.autonomous === undefined ? {} : { autonomous: terms.autonomous }),
   }]
 }
 
@@ -202,6 +248,8 @@ effect function walletCustody(host: WalletHost) {
   const { custody, desk } = try machinesAt(`${directory}/state`)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const reviews = new Map<number, OpenReview>()
+  const requestServices = new Map<number, string>()
+  const operationReviews = new Map<string, OpenOperationReview>()
   const read = { at: 0, holdings: undefined as WalletHoldings | undefined }
 
   effect function present() {
@@ -325,7 +373,7 @@ effect function walletCustody(host: WalletHost) {
     }, sync(() => { keys.solanaSeed.fill(0) }))
   }
 
-  return { host, journal, keystore, custody, desk, turn, reviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer, openedKeys, heldAccount }
+  return { host, journal, keystore, custody, desk, turn, reviews, requestServices, operationReviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer, openedKeys, heldAccount }
 }
 
 type WalletCustody = Effect.Success<ReturnType<typeof walletCustody>>
@@ -516,8 +564,237 @@ function walletTerms(host: WalletHost) {
   return { termsOf, policyAllows, quoteOf, priced }
 }
 
+effect function readJournaledOperations(base: WalletCustody, state: Custody) {
+  const { journal, keystore } = base
+  const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
+  const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
+  const rows = try reach(() => listJournal(journal))
+  return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
+}
+
+function remainingSpendLimits(room: WalletSpendRoom): RemainingSpendRoom {
+  return {
+    globalRequest: digits(room.remaining.globalRequest),
+    serviceRequest: digits(room.remaining.serviceRequest),
+    globalDay: digits(room.remaining.globalDay),
+    serviceDay: digits(room.remaining.serviceDay),
+  }
+}
+
+effect function broadcastSubmitted(
+  operation: { readonly send: (event: { readonly type: "markWalletUncertain"; readonly operationRef: string }) => unknown!unknown },
+  signed: { readonly operationRef: string; readonly broadcast: () => Promise<void> },
+): WalletDecided!WalletRefused {
+  const broadcast = effect {
+    try reach(() => signed.broadcast())
+    return true
+  } catch () => false
+  if (!broadcast) try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
+  return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef } satisfies WalletDecided
+}
+
+function walletSpend(base: WalletCustody) {
+  const { host, serving, planOf } = base
+
+  // spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+  effect function computeSpendRoom(state: Custody, net: NetworkPlan, asset: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+    const caps = spendCaps(host.setting, net.family, service)
+    if (caps === undefined) throw new WalletRefused({ reason: "The wallet spend limits are malformed." })
+    const dayStart = startOfUtcDay(now)
+    const rows = try readJournaledOperations(base, state)
+    let globalUsed = 0n
+    let serviceUsed = 0n
+    let spentToday = 0n
+    let reservedToday = 0n
+    let autonomousTradesToday = 0
+    for (const row of rows) {
+      if (row.reservedAt < dayStart) continue
+      if (row.autonomous === true) autonomousTradesToday += 1
+      if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || row.status === "failed") continue
+      const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")
+      globalUsed += amount
+      if ((row.service ?? defaultService) === service) {
+        serviceUsed += amount
+        if (row.status === "confirmed") spentToday += amount
+        else reservedToday += amount
+      }
+    }
+    return {
+      service,
+      family: net.name,
+      chainId: net.chainId,
+      asset,
+      spentToday: spentToday.toString(),
+      reservedToday: reservedToday.toString(),
+      remaining: {
+        globalRequest: caps.globalRequest,
+        serviceRequest: caps.serviceRequest,
+        globalDay: try subtractAtomic(caps.globalDay, globalUsed),
+        serviceDay: try subtractAtomic(caps.serviceDay, serviceUsed),
+      },
+      autonomousTradesToday,
+    } satisfies WalletSpendRoom
+  }
+
+  effect function ensureSpendFits(state: Custody, net: NetworkPlan, asset: string, atomicUnits: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+    const room = try computeSpendRoom(state, net, asset, service, now)
+    if (!walletPaymentFits(digits(atomicUnits), remainingSpendLimits(room))) {
+      throw new WalletRefused({ reason: "The payment exceeds this wallet's per-request or daily spend limits." })
+    }
+    return room
+  }
+
+  effect function spendRoom(input: { readonly family: WalletFamily; readonly asset?: string; readonly service?: string }): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+    const state = try serving()
+    const net = try planOf(input.family)
+    return try computeSpendRoom(state, net, input.asset ?? "native", input.service ?? defaultService, try Clock.currentTimeMillis)
+  }
+
+  effect function admitAutonomousTrade(input: AutonomousTradeAdmission): boolean!(WalletRefused | WalletUnreachable) {
+    const state = try serving()
+    const net = try planOf(input.family)
+    const now = try Clock.currentTimeMillis
+    const service = input.service ?? defaultService
+    const room = try computeSpendRoom(state, net, input.asset, service, now)
+    return autonomousWalletTradeAllowed(room.autonomousTradesToday, input.policyAllows, input.quoteObservedAt, now) &&
+      walletPaymentFits(digits(input.atomicUnits), remainingSpendLimits(room))
+  }
+
+  return { ensureSpendFits, spendRoom, admitAutonomousTrade }
+}
+
+function walletOperations(
+  base: WalletCustody,
+  ensureSpendFits: ReturnType<typeof walletSpend>["ensureSpendFits"],
+  submit: (open: OpenReview, chain: ChainSigner) => WalletDecided!(WalletRefused | WalletUnreachable),
+) {
+  const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
+
+  effect function previewOperation(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
+    const state = try serving()
+    const net = try planOf(terms.family)
+    if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
+    if (terms.intentMode === "WalletExecution") throw new WalletRefused({ reason: "Use openOperationReview to prepare an execution operation." })
+    const now = try Clock.currentTimeMillis
+    const service = terms.service ?? defaultService
+    if (terms.atomicUnits !== "0") try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
+    const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.intentMode, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
+    const intent = buildWalletIntent(intentId, terms)
+    const venue = (host.venues ?? []).find((candidate) => (terms.venueId === undefined || candidate.venueId === terms.venueId) && candidate.operations.includes(terms.operation))
+    const venueQuoted = venue !== undefined
+      ? try reach(() => venue.quote(intent, terms))
+      : terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
+        ? { venueId: "remote-signer", observedAt: now, maximumFee: (try reach(() => host.remoteSigner!.quote(intent, terms))).maximumFee, simulationOk: true }
+        : { venueId: "chain", observedAt: now, maximumFee: net.feeCap, simulationOk: true }
+    const marketQuote = { quotedIntent: intent, venueId: venueQuoted.venueId, observedAt: venueQuoted.observedAt }
+    const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
+    const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
+    if (prepared === undefined) throw new WalletRefused({ reason: "The operation quote is stale or does not match the requested intent." })
+    return { run: prepared.run, terms, quote: marketQuote, maximumFee: venueQuoted.maximumFee, simulationOk: venueQuoted.simulationOk, requiresReview: prepared.requiresReview }
+  }
+
+  effect function openOperationReview(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const state = try serving()
+      const net = try planOf(terms.family)
+      if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
+      if (terms.intentMode !== "WalletExecution") throw new WalletRefused({ reason: "Only execution operations require an owner review." })
+      if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
+        throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+      }
+      const now = try Clock.currentTimeMillis
+      const service = terms.service ?? defaultService
+      try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
+      const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.backend, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
+      const intent = buildWalletIntent(intentId, terms)
+      const quoted = terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
+        ? try reach(() => host.remoteSigner!.quote(intent, terms))
+        : { maximumFee: net.feeCap }
+      if (!atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap))) {
+        throw new WalletRefused({ reason: "The operation network fee exceeds this wallet's fee cap." })
+      }
+      const marketQuote = { quotedIntent: intent, venueId: terms.venueId ?? (terms.backend === "RemoteSigner" ? "remote-signer" : "chain"), observedAt: now }
+      const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
+      const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
+      if (prepared === undefined) throw new WalletRefused({ reason: "The operation review could not be opened." })
+      operationReviews.set(intent.intentId, { net, terms, quoted, run: prepared.run, service })
+      return { run: prepared.run, terms, quote: marketQuote, maximumFee: quoted.maximumFee, simulationOk: true, requiresReview: prepared.requiresReview }
+    })
+  }
+
+  effect function decideOperation(intentId: string, input: WalletDecision): WalletDecided!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const state = try serving()
+      const open = operationReviews.get(intentId)
+      if (open === undefined) throw new WalletRefused({ reason: closedReview })
+      if (input.decision === "decline") {
+        operationReviews.delete(intentId)
+        provide machine(open.run) {
+          try allowed((try Machine).send({ type: "declineWallet" }), closedReview)
+        }
+        return { status: "declined" } satisfies WalletDecided
+      }
+      if (input.intentId !== open.run.intent.intentId || input.commitment !== open.run.intent.commitment) {
+        throw new WalletRefused({ reason: closedReview })
+      }
+      operationReviews.delete(intentId)
+      const intent = open.run.intent
+      if (intent.backend === "RemoteSigner") {
+        const remote = host.remoteSigner
+        if (remote === undefined) throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+        provide machine(open.run) {
+          const operation = try Machine
+          const now = try Clock.currentTimeMillis
+          try allowed(operation.send({ type: "approveWallet", intentId: intent.intentId, commitment: intent.commitment, wallTime: now, ownerConfirmed: true }), "This wallet review expired.")
+          try ensureSpendFits(state, open.net, open.terms.asset, open.terms.atomicUnits, open.service, now)
+          const preflight = try reach(() => remote.preflight(intent, open.terms))
+          if (!preflight.allowed) throw new WalletRefused({ reason: preflight.reason ?? "The remote signer preflight refused this operation." })
+          try reach(() => openJournal(journal))
+          try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
+            intentId: intent.intentId, asset: open.terms.asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals,
+            atomicUnits: open.terms.atomicUnits, recipient: open.terms.recipient, maximumFee: open.quoted.maximumFee, reservedAt: now,
+            ...(open.service === defaultService ? {} : { service: open.service }),
+          } satisfies OperationTerms))
+          const reservation = try allowed(operation.send({ type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis }), "This wallet review expired.")
+          const ownershipSeal = try checked(() => keystore.sealOperation(intent), "The wallet operation could not be bound to its owner.")
+          if (!(try reach(() => reserveWalletSigning(journal, reservation, ownershipSeal)))) {
+            throw new WalletRefused({ reason: "Another attempt already reserved this wallet operation." })
+          }
+          const signed = try reach(() => remote.sign(intent, open.terms, open.quoted))
+          const dispatch = try allowed(operation.send({
+            type: "dispatchWallet", intentId: intent.intentId, commitment: intent.commitment, operationRef: signed.operationRef,
+            wallTime: try Clock.currentTimeMillis, policyAllows: preflight.allowed,
+          }), "This wallet review expired.")
+          if (!(try reach(() => claimDispatch(journal, dispatch)))) {
+            throw new WalletRefused({ reason: "The wallet submission claim disappeared." })
+          }
+          return try broadcastSubmitted(operation, signed)
+        }
+      }
+      if (open.terms.operation !== "AssetTransfer" && open.terms.operation !== "PayForService") {
+        throw new WalletRefused({ reason: `Local signing supports AssetTransfer and PayForService; configure a remoteSigner for ${open.terms.operation}.` })
+      }
+      const chain = try signer(open.net, intent.account)
+      return try ensuring(effect {
+        const asset: WalletAsset = open.terms.asset === "native" ? { kind: "native" } : { kind: "token", address: open.terms.asset }
+        const terms: Terms = {
+          facts: { asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals },
+          transfer: { asset, recipient: open.terms.recipient, atomicUnits: open.terms.atomicUnits },
+          amount: shownUnits(open.terms.atomicUnits, open.net.nativeDecimals),
+        }
+        return try submit({ net: open.net, terms, quoted: open.quoted, run: open.run, service: open.service }, chain)
+      }, sync(() => chain.close()))
+    })
+  }
+
+  return { previewOperation, openOperationReview, decideOperation }
+}
+
 function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, priced }: ReturnType<typeof walletTerms>) {
-  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
+  const { host, journal, desk, turn, reviews, requestServices, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
+  const { ensureSpendFits, spendRoom, admitAutonomousTrade } = walletSpend(base)
 
   effect function quote(input: WalletTransferInput) {
     const state = try serving()
@@ -526,6 +803,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     const chain = try reader(net, address)
     return try ensuring(effect {
       const terms = try termsOf(net, chain, input.token, input.recipient, input.amount)
+      try ensureSpendFits(state, net, assetId(terms.facts.asset), terms.transfer.atomicUnits, input.service ?? defaultService, try Clock.currentTimeMillis)
       return quoteOf(net, chain.account, terms, try priced(net, chain, terms))
     }, sync(() => chain.close()))
   }
@@ -542,6 +820,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
+    if (input.service !== undefined && input.service.trim() !== "") requestServices.set(kept.id, input.service.trim())
     return { request: rowOf(kept, state), accepted: after }
   }
 
@@ -585,9 +864,11 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: "That request was already decided." })
       }
       const chain = try signer(net, requestAccount(request.sender, accountOf(state, net.family)))
+      const service = requestServices.get(id) ?? defaultService
       return try ensuring(effect {
         if (!chain.supportsSigning) throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
         const terms = try termsOf(net, chain, request.assetId, request.recipient, request.amount)
+        try ensureSpendFits(state, net, assetId(terms.facts.asset), terms.transfer.atomicUnits, service, try Clock.currentTimeMillis)
         const quoted = try priced(net, chain, terms)
         const commitment = try checked(() => walletDigest([
           net.family, net.chainId, chain.account, assetId(terms.facts.asset), terms.transfer.recipient, terms.transfer.atomicUnits,
@@ -595,12 +876,12 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         ]), "The review could not be bound to its terms.")
         const intent: WalletIntent = {
           intentId, commitment, account: chain.account, chainId: net.chainId, family: net.family,
-          backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+          backend: "LocalSigner", operation: service === defaultService ? "AssetTransfer" : "PayForService", intentMode: "WalletExecution",
         }
         const expiresAt = (try Clock.currentTimeMillis) + reviewTtlMs
         provide machine() {
           const run = try allowed((try Machine).send({ type: "prepareWallet", intent, quoteUntil: expiresAt }), "The review could not be opened.")
-          reviews.set(id, { net, terms, quoted, run })
+          reviews.set(id, { net, terms, quoted, run, service })
         }
         return { ...quoteOf(net, chain.account, terms, quoted), requestId: id, intentId, commitment, expiresAt } satisfies WalletReview
       }, sync(() => chain.close()))
@@ -632,9 +913,12 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       if (!(try authorized())) throw new WalletRefused({ reason: "The transfer authority changed before signing." })
       try reach(() => openJournal(journal))
       const reservedAt = try Clock.currentTimeMillis
+      const currentState = try serving()
+      try ensureSpendFits(currentState, open.net, assetId(open.terms.facts.asset), transfer.atomicUnits, open.service, reservedAt)
       try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
         intentId: intent.intentId, asset: assetId(open.terms.facts.asset), symbol: open.terms.facts.symbol, decimals: open.terms.facts.decimals,
         atomicUnits: transfer.atomicUnits, recipient: transfer.recipient, maximumFee: open.quoted.maximumFee, reservedAt,
+        ...(open.service === defaultService ? {} : { service: open.service }),
       } satisfies OperationTerms))
       const reservation = try allowed(operation.send({
         type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis,
@@ -660,12 +944,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
         throw new WalletRefused({ reason: "The transfer authority changed before broadcast." })
       }
-      const broadcast = effect {
-        try reach(() => signed.broadcast())
-        return true
-      } catch () => false
-      if (!broadcast) try allowed(operation.send({ type: "markWalletUncertain", operationRef: signed.operationRef }), closedReview)
-      return { status: broadcast ? "submitted" : "unresolved", operationRef: signed.operationRef }
+      return try broadcastSubmitted(operation, signed)
     }
   }
 
@@ -677,6 +956,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       if (input.decision === "decline") {
         try waiting(id)
         reviews.delete(id)
+        requestServices.delete(id)
         try leave(id)
         return { status: "declined" } satisfies WalletDecided
       }
@@ -684,6 +964,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: closedReview })
       }
       reviews.delete(id)
+      requestServices.delete(id)
       const chain = try signer(open.net, open.run.intent.account)
       read.holdings = undefined
       const leaveOnceReserved = ignore(effect { if (try reserved(open.run.intent.intentId)) try leave(id) })
@@ -691,11 +972,12 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     })
   }
 
-  return { quote, ask, requests, review, decide, journalEntry }
+  const operations = walletOperations(base, ensureSpendFits, submit)
+  return { quote, ask, requests, review, decide, journalEntry, spendRoom, admitAutonomousTrade, ...operations }
 }
 
 function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof walletDesk>["journalEntry"]) {
-  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf, keystore } = base
+  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf } = base
 
   effect function settle(operation: HeldOperation): HeldOperation!(WalletRefused | WalletUnreachable) {
     const family = families.find((candidate) => familyNames[candidate] === operation.family)
@@ -715,16 +997,9 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     return { ...operation, status: receipt }
   }
 
-  effect function journaled(state: Custody) {
-    const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
-    const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
-    const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
-  }
-
   effect function activity() {
     const state = try serving()
-    const operations = try journaled(state)
+    const operations = try readJournaledOperations(base, state)
     return try Effect.forEach(operations, effect (operation, index) => {
       if (operation.status !== "pending" || index >= 12) return operation
       return settle(operation) catch () => operation
@@ -733,7 +1008,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
 
   effect function reconcile(intentId: string) {
     const state = try serving()
-    const operation = (try journaled(state)).find((held) => held.intentId === intentId)
+    const operation = (try readJournaledOperations(base, state)).find((held) => held.intentId === intentId)
     if (operation === undefined) throw new WalletRefused({ reason: "There is no matching operation in this wallet's journal." })
     return operation.status === "pending" ? try settle(operation) : operation
   }
@@ -784,7 +1059,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       status: try statusOf(state),
       holdings: holdings() catch (): WalletHoldings | undefined => undefined,
       requests: (try desk.get()).waiting.map((request) => rowOf(request, state)),
-      operations: (journaled(state) catch (): WalletOperation[] => []).slice(0, 5),
+      operations: (readJournaledOperations(base, state) catch (): WalletOperation[] => []).slice(0, 5),
     } satisfies WalletContext
   }
 

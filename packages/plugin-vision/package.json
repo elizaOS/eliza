@@ -1,10 +1,13 @@
 {
+  "name": "@elizaos/plugin-vision",
+  "description": "Owner-authorized camera and desktop vision with OCR, grounded text coordinates, and scene tracking.",
   "private": true,
   "version": "4.0.0-alpha.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
+    "test": "vitest run",
     "typecheck": "vibelang --noEmit -p ."
   },
   "dependencies": {
@@ -14,9 +17,12 @@
     "sharp": "^0.35.3"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {
@@ -25,6 +31,5 @@
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
     }
-  },
-  "name": "@elizaos/plugin-vision"
+  }
 }

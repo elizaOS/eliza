@@ -5,7 +5,7 @@ lemma WithdrawnBridge(gone: seq<PageRequest>)
 
 lemma StepWithdrawnBridge(before: PageRequests, via: string, after: PageRequests, out: seq<PageNotice>)
   ensures stepEndedPermissionsAreWithdrawnBeforeTheStart(before, via, after, out) ==
-    (var local_4 := ProofLib.Filter((r: PageRequest) => ((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status)))), after.requests);
+    (var local_4 := ProofLib.Filter((r: PageRequest) => ((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status)))), after.requests);
      var local_5 := (if ((0 <= (|out| - 1)) && ((|out| - 1) < |out|)) then out[(|out| - 1)] else Asked("", 0, RequestKind.Dialog));
      ((ProofLib.Filter((n: PageNotice) => isWithdrawal(n), out) == (if (via == "androidAnswered") then [] else withdrawn(local_4))) && (!((via == "pageStarted")) || ((|out| > 0) && isStarted(local_5)))))
 {}
@@ -123,13 +123,13 @@ lemma WithdrawnFilterSeqEq(p1: PageRequest -> bool, p2: PageRequest -> bool, xs:
 lemma NoEndedPermissions(before: PageRequests, via: string, after: PageRequests, out: seq<PageNotice>)
   requires via != "pageStarted" && via != "androidAnswered"
   requires forall n :: n in out ==> !isWithdrawal(n)
-  requires forall r :: r in after.requests ==> !((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status))))
+  requires forall r :: r in after.requests ==> !((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status))))
   ensures stepEndedPermissionsAreWithdrawnBeforeTheStart(before, via, after, out)
 {
   hide *;
   StepWithdrawnBridge(before, via, after, out);
   NoWithdrawals(out);
-  var endedPred := (r: PageRequest) => ((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status))));
+  var endedPred := (r: PageRequest) => ((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in before.requests && ((b.id == r.id) && active(b.status))));
   ProofLib.FilterNone(endedPred, after.requests);
   var empty: seq<PageRequest> := [];
   WithdrawnBridge(empty);
@@ -142,14 +142,14 @@ lemma EndUnheldWithdrawn(host: os__browser__surface__lifecycle_SurfaceHost, s: P
   ensures stepEndedPermissionsAreWithdrawnBeforeTheStart(s, via, endUnheld(host, s).state, endUnheld(host, s).out)
 {
   hide *;
-  reveal inv, alwaysRequestIdsAreIssuedOnce, active, ended, endsOn, saveStops, isWithdrawal, typed0_os__browser__surface__pageRequests;
+  reveal inv, alwaysRequestIdsAreIssuedOnce, active, ended, endsOn, saveStops, isWithdrawal;
   EndUnheldBridge(host, s);
   var after := endUnheld(host, s);
   StepWithdrawnBridge(s, via, after.state, after.out);
   WithdrawnBridge(ProofLib.Filter((r: PageRequest) => endsOn(host, r), s.requests));
   AllWithdrawalsKept(after.out);
   var p1 := (r: PageRequest) => endsOn(host, r);
-  var p2 := (r: PageRequest) => ((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
+  var p2 := (r: PageRequest) => ((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
   forall i | 0 <= i < |s.requests|
     ensures (p1(s.requests[i]) && s.requests[i].kind.SitePermission?) == (p2(after.state.requests[i]) && after.state.requests[i].kind.SitePermission?)
   {
@@ -181,7 +181,7 @@ lemma EndUnheldPreserves(host: os__browser__surface__lifecycle_SurfaceHost, s: P
     stepGrantFollowsMyGrantAndAndroid(s, via, after.state)
 {
   hide *;
-  reveal inv, active, ended, endsOn, saveStops, fitsKind, shownOnly, oneAtATime, typed0_os__browser__surface__pageRequests, typed1_os__browser__surface__pageRequests, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, active, ended, endsOn, saveStops, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
   EndUnheldWithdrawn(host, s, via);
   EndUnheldBridge(host, s);
   var after := endUnheld(host, s);
@@ -194,12 +194,12 @@ lemma PageStartedWithdrawn(s: PageRequests, id: string, href: string)
   ensures stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "pageStarted", pageStarted(s, id, href).state, pageStarted(s, id, href).out)
 {
   hide *;
-  reveal inv, alwaysRequestIdsAreIssuedOnce, active, ended, isWithdrawal, isStarted, onPage, typed0_os__browser__surface__pageRequests;
+  reveal inv, alwaysRequestIdsAreIssuedOnce, active, ended, isWithdrawal, isStarted, onPage;
   PageStartedBridge(s, id, href);
   var after := pageStarted(s, id, href);
   StepWithdrawnBridge(s, "pageStarted", after.state, after.out);
   var p1 := (r: PageRequest) => onPage(s.host, id, r);
-  var p2 := (r: PageRequest) => ((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
+  var p2 := (r: PageRequest) => ((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
   var w := withdrawn(ProofLib.Filter(p1, s.requests));
   WithdrawnBridge(ProofLib.Filter(p1, s.requests));
   ProofLib.FilterAppend((n: PageNotice) => isWithdrawal(n), w, Started(id, href));
@@ -232,7 +232,7 @@ lemma pageAsks_ensures(s: PageRequests, id: string, kind: RequestKind)
   ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepGrantFollowsMyGrantAndAndroid(s, "pageAsks", pageAsks(s, id, kind).state))
 {
   hide *;
-  reveal inv, canPageAsks, pageAsks, active, ended, allowedOn, mayHold, fitsKind, shownOnly, oneAtATime, isWithdrawal, typed0_os__browser__surface__pageRequests, typed1_os__browser__surface__pageRequests, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPageAsks, pageAsks, active, ended, allowedOn, mayHold, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
   if inv(s) && canPageAsks(s, id, kind) {
     var after := pageAsks(s, id, kind);
     RequestsNeverForgotten(s, after.state);
@@ -274,7 +274,7 @@ lemma pageStarted_ensures(s: PageRequests, id: string, href: string)
   ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepGrantFollowsMyGrantAndAndroid(s, "pageStarted", pageStarted(s, id, href).state))
 {
   hide *;
-  reveal inv, canPageStarted, os__browser__surface__lifecycle_pageStarted, active, ended, allowedOn, mayHold, onPage, fitsKind, shownOnly, oneAtATime, typed0_os__browser__surface__pageRequests, typed1_os__browser__surface__pageRequests, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPageStarted, os__browser__surface__lifecycle_pageStarted, active, ended, allowedOn, mayHold, onPage, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
   if inv(s) && canPageStarted(s, id, href) {
     PageStartedWithdrawn(s, id, href);
     PageStartedBridge(s, id, href);
@@ -309,7 +309,7 @@ lemma withdrawSitePermission_ensures(s: PageRequests, request: int)
     RequestsNeverForgotten(s, after.state);
     StepWithdrawnBridge(s, "withdrawSitePermission", after.state, after.out);
     var p1 := (r: PageRequest) => (r.id == request);
-    var p2 := (r: PageRequest) => ((r.status == typed0_os__browser__surface__pageRequests(PermissionAnswered(PermissionAnswer.Ended))) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
+    var p2 := (r: PageRequest) => ((r.status == PermissionAnswered(PermissionAnswer.Ended)) && (exists b :: b in s.requests && ((b.id == r.id) && active(b.status))));
     WithdrawnBridge(ProofLib.Filter(p1, s.requests));
     AllWithdrawalsKept(after.out);
     forall i | 0 <= i < |s.requests|
@@ -532,7 +532,7 @@ lemma pickerReturned_ensures(s: PageRequests, picked: bool)
   ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepGrantFollowsMyGrantAndAndroid(s, "pickerReturned", pickerReturned(s, picked)))
 {
   hide *;
-  reveal inv, canPickerReturned, pickerReturned, pickerRequest, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, typed0_os__browser__surface__pageRequests, typed1_os__browser__surface__pageRequests, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPickerReturned, pickerReturned, pickerRequest, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
   if inv(s) && canPickerReturned(s, picked) {
     var after := pickerReturned(s, picked);
     RequestsNeverForgotten(s, after);
@@ -574,7 +574,7 @@ lemma downloadFinished_ensures(s: PageRequests, request: int, published: bool)
   ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepGrantFollowsMyGrantAndAndroid(s, "downloadFinished", downloadFinished(s, request, published).state))
 {
   hide *;
-  reveal inv, canDownloadFinished, setStatus, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, typed0_os__browser__surface__pageRequests, typed1_os__browser__surface__pageRequests, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canDownloadFinished, setStatus, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
   if inv(s) && canDownloadFinished(s, request, published) {
     DownloadFinishedBridge(s, request, published);
     var after := downloadFinished(s, request, published);

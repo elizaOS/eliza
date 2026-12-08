@@ -1,7 +1,7 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"
 import { CLEF_DECISIONS_PATH } from "@elizaos/cloud"
 import { cachedClefRequest } from "./clef-worker.vibe"
-import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
+import { workerFetch, type WorkerLifetime } from "./worker-platform.vibe"
 import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerLifetimeProEmailDomain, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
 import { answerOf, matchRelay, ownsComputePath } from "./worker/routes.vibe"

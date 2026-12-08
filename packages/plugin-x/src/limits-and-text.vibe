@@ -1,0 +1,289 @@
+// spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text"; spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"; spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { xChunkLimit, xClampMaxResults, xJaccardAtLeast90 } from "../gen/x__threads.effect.vibe"
+import { validXId } from "../gen/x.effect.vibe"
+import {
+  X_MAX_DM_LENGTH,
+  X_MAX_RESULTS_PER_PAGE,
+  X_QUOTE_LINK_WEIGHT,
+  X_TWEET_MAX_LENGTH,
+  type ActionResponse,
+} from "./types.vibe"
+
+const URL_PATTERN = /https?:\/\/[^\s<>"']+/giu
+const URL_WEIGHT = 23
+
+function isSingleWeightCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x0000 && cp <= 0x10ff) ||
+    (cp >= 0x2000 && cp <= 0x200d) ||
+    (cp >= 0x2010 && cp <= 0x201f) ||
+    (cp >= 0x2032 && cp <= 0x2037)
+  )
+}
+
+function codePointWeight(cp: number): number {
+  return isSingleWeightCodePoint(cp) ? 1 : 2
+}
+
+export function countTwitterWeightedLength(text: string): number {
+  if (text.length === 0) return 0
+  let total = 0
+  let cursor = 0
+  URL_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const start = match.index ?? 0
+    if (start > cursor) {
+      for (const ch of text.slice(cursor, start)) {
+        const cp = ch.codePointAt(0)
+        if (cp !== undefined) total += codePointWeight(cp)
+      }
+    }
+    total += URL_WEIGHT
+    cursor = start + match[0].length
+  }
+  if (cursor < text.length) {
+    for (const ch of text.slice(cursor)) {
+      const cp = ch.codePointAt(0)
+      if (cp !== undefined) total += codePointWeight(cp)
+    }
+  }
+  return total
+}
+
+export function quoteTweetText(text: string, quotedTweetId: string): string {
+  return `${text} https://twitter.com/i/status/${quotedTweetId}`
+}
+
+export function quoteThreadFirstChunkMaxLength(
+  quotedTweetId: string,
+  maxLength: number = X_TWEET_MAX_LENGTH,
+): number {
+  const linkOverhead = countTwitterWeightedLength(quoteTweetText("", quotedTweetId))
+  const reserved = Math.max(X_QUOTE_LINK_WEIGHT, linkOverhead)
+  if (maxLength === X_TWEET_MAX_LENGTH && reserved === X_QUOTE_LINK_WEIGHT) {
+    return xChunkLimit(true, 0)
+  }
+  return Math.max(1, maxLength - reserved)
+}
+
+export function maxResultsFor(limit: number | undefined, min: number): number {
+  if (limit === undefined) return X_MAX_RESULTS_PER_PAGE
+  const normalized = Number.isFinite(limit) ? Math.floor(limit) : 0
+  return xClampMaxResults(normalized, min)
+}
+
+function splitTokenToBudget(token: string, limit: number): string[] {
+  const parts: string[] = []
+  let current = ""
+  let weight = 0
+  for (const ch of token) {
+    const cp = ch.codePointAt(0)
+    const chWeight = cp === undefined ? 1 : codePointWeight(cp)
+    if (weight + chWeight > limit && current.length > 0) {
+      parts.push(current)
+      current = ""
+      weight = 0
+    }
+    current += ch
+    weight += chWeight
+  }
+  if (current.length > 0) parts.push(current)
+  return parts
+}
+
+export function splitTweetContent(
+  text: string,
+  maxLength: number = X_TWEET_MAX_LENGTH,
+  firstChunkMaxLength: number = maxLength,
+): string[] {
+  const normalized = text.trim()
+  if (normalized.length === 0) return []
+  const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
+  if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
+
+  const tokens = normalized.split(/(\s+)/u).filter((t) => t.length > 0)
+  const chunks: string[] = []
+  let current = ""
+
+  const currentLimit = () => (chunks.length === 0 ? firstBudget : maxLength)
+  const flush = () => {
+    const trimmed = current.trim()
+    if (trimmed.length > 0) chunks.push(trimmed)
+    current = ""
+  }
+
+  for (const token of tokens) {
+    const isSpace = /^\s+$/u.test(token)
+    if (isSpace && current.length === 0) continue
+    const candidate = current.length === 0 ? token : `${current}${token}`
+    if (countTwitterWeightedLength(candidate) <= currentLimit()) {
+      current = candidate
+      continue
+    }
+    if (isSpace) {
+      flush()
+      continue
+    }
+    if (current.length > 0) flush()
+    const limit = currentLimit()
+    if (countTwitterWeightedLength(token) <= limit) {
+      current = token
+    } else if (/^https?:\/\//iu.test(token) && URL_WEIGHT <= limit) {
+      current = token
+    } else {
+      const pieces = splitTokenToBudget(token, limit)
+      for (let i = 0; i < pieces.length - 1; i++) {
+        chunks.push(pieces[i]!)
+      }
+      current = pieces[pieces.length - 1] ?? ""
+    }
+  }
+  flush()
+  return chunks
+}
+
+module node {
+  const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
+  export function segmentGraphemes(text: string): string[] {
+    const out: string[] = []
+    for (const item of segmenter.segment(text)) {
+      out.push(item.segment)
+    }
+    return out
+  }
+}
+import { segmentGraphemes } from node
+
+export function splitXDirectMessageContent(text: string): string[] {
+  const chunks: string[] = []
+  let chunk = ""
+  let chunkLength = 0
+  const flush = () => {
+    if (chunk.length > 0) {
+      chunks.push(chunk)
+      chunk = ""
+      chunkLength = 0
+    }
+  }
+  for (const segment of segmentGraphemes(text)) {
+    const scalars = Array.from(segment)
+    const segmentLength = scalars.length
+    if (segmentLength > X_MAX_DM_LENGTH) {
+      flush()
+      for (let index = 0; index < scalars.length; index += X_MAX_DM_LENGTH) {
+        chunks.push(scalars.slice(index, index + X_MAX_DM_LENGTH).join(""))
+      }
+      continue
+    }
+    if (chunkLength + segmentLength > X_MAX_DM_LENGTH) flush()
+    chunk += segment
+    chunkLength += segmentLength
+  }
+  flush()
+  return chunks
+}
+
+export function normalizeTweetWords(text: string): string[] {
+  const withoutUrls = text.replace(URL_PATTERN, " ")
+  const cleaned = withoutUrls.toLowerCase().replace(/[^\p{L}\p{N}#@\s]+/gu, " ")
+  return cleaned.split(/\s+/u).filter((w) => w.length > 0)
+}
+
+function containsWordSubsequence(whole: readonly string[], part: readonly string[]): boolean {
+  if (part.length === 0 || part.length > whole.length) return false
+  for (let start = 0; start <= whole.length - part.length; start++) {
+    let matched = true
+    for (let i = 0; i < part.length; i++) {
+      if (whole[start + i] !== part[i]) {
+        matched = false
+        break
+      }
+    }
+    if (matched) return true
+  }
+  return false
+}
+
+export function isDuplicateTweetText(candidate: string, recentPosts: readonly string[]): boolean {
+  const trimmed = candidate.trim()
+  const candidateWords = normalizeTweetWords(trimmed)
+  const candidateSet = new Set(candidateWords)
+
+  for (const earlier of recentPosts) {
+    const earlierTrimmed = earlier.trim()
+    if (trimmed === earlierTrimmed) return true
+    const earlierWords = normalizeTweetWords(earlierTrimmed)
+    if (candidateWords.length === 0 || earlierWords.length === 0) continue
+    if (
+      containsWordSubsequence(candidateWords, earlierWords) ||
+      containsWordSubsequence(earlierWords, candidateWords)
+    ) {
+      return true
+    }
+    const earlierSet = new Set(earlierWords)
+    let shared = 0
+    for (const word of candidateSet) {
+      if (earlierSet.has(word)) shared += 1
+    }
+    const unionCount = candidateSet.size + earlierSet.size - shared
+    if (xJaccardAtLeast90(shared, unionCount)) return true
+  }
+  return false
+}
+
+export function parseActionResponseFromText(text: string): ActionResponse {
+  const upper = text.toUpperCase()
+  return {
+    like: upper.includes("[LIKE]"),
+    retweet: upper.includes("[RETWEET]") || upper.includes("[REPOST]"),
+    quote: upper.includes("[QUOTE]"),
+    reply: upper.includes("[REPLY]"),
+  }
+}
+
+export function getEpochMs(ts: number | undefined): number | undefined {
+  if (ts === undefined || ts === 0) return Date.now()
+  if (!Number.isFinite(ts) || ts < 0) return undefined
+  const digits = Math.floor(Math.log10(ts)) + 1
+  if (digits <= 12) return Math.floor(ts * 1000)
+  if (digits === 13) return Math.floor(ts)
+  if (digits === 16) return Math.floor(ts / 1000)
+  let scaled = ts
+  while (scaled > 9_999_999_999_999) {
+    scaled = Math.floor(scaled / 1000)
+  }
+  return Math.floor(scaled)
+}
+
+export function parseIsoTimestampSec(createdAt: string | undefined): number | undefined {
+  if (createdAt === undefined) return undefined
+  const parsed = Date.parse(createdAt)
+  if (!Number.isFinite(parsed)) return Number.NaN
+  return parsed / 1000
+}
+
+export function decimalDigits(value: string): number[] {
+  const trimmed = value.trim()
+  if (!/^\d+$/u.test(trimmed)) return []
+  const out = Array.from(trimmed, (ch) => Number(ch))
+  return validXId(out) ? out : []
+}
+
+export function extractAnswer(text: string): string {
+  const cleaned = text.trim()
+  const jsonStart = cleaned.indexOf("{")
+  const jsonEnd = cleaned.lastIndexOf("}")
+  if (jsonStart >= 0 && jsonEnd > jsonStart) {
+    try {
+      const parsed: unknown = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1))
+      if (parsed && typeof parsed === "object" && "post" in parsed) {
+        const post = (parsed as { post?: unknown }).post
+        if (typeof post === "string" && post.trim().length > 0) return post.trim()
+      }
+    } catch {
+      return cleaned
+    }
+  }
+  return cleaned
+}

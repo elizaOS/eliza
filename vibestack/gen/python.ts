@@ -2112,6 +2112,11 @@ export function pythonReplayTest(models: readonly Model[]): string {
     '            for trace in record["traces"]:',
     "                _replay_trace(spec_name, trace, roundtrip)",
     "",
+    "",
+    'if __name__ == "__main__":',
+    "    test_initial_invariants()",
+    "    test_replay_traces()",
+    "",
   ].join("\n");
 }
 

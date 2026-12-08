@@ -25,7 +25,12 @@ const caller = Schema.Union([
   Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: Schema.NonEmptyString, grantKey: Schema.NonEmptyString, expiresAt: nonnegative }),
   Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: Schema.NonEmptyString, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
 ])
-const price = Schema.Struct({ modelId: Schema.NonEmptyString, inputPer1K: nonnegative, cachedInputPer1K: nonnegative, outputPer1K: nonnegative })
+schema price {
+  readonly modelId: Schema.NonEmptyString
+  readonly inputPer1K: nonnegative
+  readonly cachedInputPer1K: nonnegative
+  readonly outputPer1K: nonnegative
+}
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
   caller, prices: Schema.Array(price), planKey: Schemas.PlanKey,
@@ -116,13 +121,14 @@ export effect function loadInferenceGrant(authorization: string | undefined, rea
   return credential === undefined ? unknownCredential() : try loadInferenceGrantFor(credential, readOnly)
 }
 
-const cachedDenial = Schema.Struct({
-  kind: Schema.Literal("denied"),
-  refusal: Schema.Union([
-    Schema.Struct({ code: Schema.Literal("AuthenticationRequired"), reason: Schema.Literals(["CredentialExpired", "CredentialUnknown", "CredentialRevoked"]), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
-    Schema.Struct({ code: Schema.Literal("AccessDenied"), reason: Schema.Literal("NoReason"), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
-  ]),
-})
+const cachedDenialRefusal = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("AuthenticationRequired"), reason: Schema.Literals(["CredentialExpired", "CredentialUnknown", "CredentialRevoked"]), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
+  Schema.Struct({ code: Schema.Literal("AccessDenied"), reason: Schema.Literal("NoReason"), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
+])
+schema cachedDenial {
+  readonly kind: "denied"
+  readonly refusal: cachedDenialRefusal
+}
 const cached = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   checkedAt: nonnegative, digest: Schema.NonEmptyString,
   decision: Schema.Union([Schema.Struct({ kind: Schema.Literal("allowed"), grant: grantSchema }), cachedDenial]),

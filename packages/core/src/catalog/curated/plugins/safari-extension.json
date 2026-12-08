@@ -1,0 +1,26 @@
+{
+  "id": "safari-extension",
+  "name": "Safari Extension",
+  "description": "Bridges the iOS and macOS Safari Web Extension with the local on-device Memory Graph and owner-approved browser actions.",
+  "npmName": "@elizaos/capacitor-safari-extension",
+  "shortIds": ["safari-extension", "safariExtension"],
+  "version": "4.0.0-alpha.0",
+  "source": "bundled",
+  "tags": ["device", "safari", "browser", "extension"],
+  "config": {},
+  "render": {
+    "visible": false,
+    "pinTo": ["os-shell"],
+    "style": "card",
+    "icon": "Compass",
+    "group": "system",
+    "actions": ["enable"]
+  },
+  "resources": {
+    "homepage": "https://elizaos.ai",
+    "repository": "https://github.com/elizaos/eliza"
+  },
+  "dependsOn": [],
+  "kind": "plugin",
+  "subtype": "feature"
+}

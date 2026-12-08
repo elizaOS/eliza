@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
 import { Long, type tl } from "@mtcute/core"
-import { readSecretSetting, type IAgentRuntime } from "@elizaos/core"
+import { AgentRuntime, readSecretSetting, type UUID } from "@elizaos/core"
 import { admitRoute, type LocalRoute, type ModuleContext } from "@elizaos/agent-host"
 import {
   HttpsUrlWire, MessageEntityTypeWire, telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
@@ -30,8 +30,12 @@ module harness {
   export async function readReply(reply: Awaited<ReturnType<LocalRoute["handler"]>>): Promise<{ readonly status: number; readonly body: unknown }> {
     return { status: reply.status, body: reply instanceof Response ? await reply.json() : reply.body }
   }
+  /** @throws {never} */
+  export function unusedModelBinding(): never {
+    throw new Error("unused")
+  }
 }
-import { cleanDir, readReply, tempDir } from harness
+import { cleanDir, readReply, tempDir, unusedModelBinding } from harness
 
 interface FullClientHost {
   readonly phone: TelegramAccountClient
@@ -55,21 +59,22 @@ function routeTable(routes: readonly LocalRoute[]) {
 
 async function openHost(dir: string, fake: FakeTelegram): Promise<FullClientHost> {
   const events: AccountEvent[] = []
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000002",
-    getSetting: () => undefined,
-    getService: () => null,
-    registerMessageConnector: () => undefined,
-    unregisterMessageConnector: () => undefined,
-    contexts: { tryRegister: () => undefined },
-  } as unknown as IAgentRuntime
-  const context = {
+  const agentId: UUID = "00000000-0000-4000-8000-000000000002"
+  const runtime = new AgentRuntime({ agentId, character: { name: "TelegramClient", bio: [] }, logLevel: "fatal" })
+  runtime.registerMessageConnector = () => undefined
+  runtime.unregisterMessageConnector = () => false
+  const context: ModuleContext = {
     runtime,
+    launch: { schema: 1, character: { name: "TelegramClient", system: "Telegram client test" }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } }, model: { backend: "none" }, embeddings: "none", callerRole: "owner" },
     stateDirectory: dir,
+    timeZone: "UTC",
+    epoch: 1,
+    ownerEntityId: agentId,
+    binding: unusedModelBinding,
     publishEvent: (stream: string, payload: unknown) => {
       if (stream === telegramAccountEvent) events.push(payload as AccountEvent)
     },
-  } as unknown as ModuleContext
+  }
   const apiHash = readSecretSetting(AccountSchemas.SecretTelegramApiHash, "0123456789abcdef0123456789abcdef") ?? assert.fail("API hash reads as secret")
   const api = mtcuteTelegram({
     apiId: 1,

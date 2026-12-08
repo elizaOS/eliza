@@ -1,0 +1,264 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType } from "@elizaos/core"
+import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
+
+module node {
+  interface PdfFixtureSpec {
+    readonly pages: readonly (readonly string[])[]
+    readonly metadata?: {
+      readonly title?: string
+      readonly author?: string
+      readonly subject?: string
+      readonly keywords?: string
+      readonly creator?: string
+      readonly producer?: string
+    }
+  }
+
+  function escapePdfString(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  }
+
+  /** @throws {never} */
+  export function buildMinimalPdf(spec: PdfFixtureSpec): Uint8Array {
+    const objects: string[] = []
+    const pageCount = spec.pages.length
+    const firstPageObj = 5
+    const pageIds: string[] = []
+    for (let i = 0; i < pageCount; i++) {
+      pageIds.push(`${firstPageObj + i * 2} 0 R`)
+    }
+    objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.join(" ")}] /Count ${pageCount} >>\nendobj\n`)
+    objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    const metaEntries: string[] = []
+    if (spec.metadata?.title) metaEntries.push(`/Title (${escapePdfString(spec.metadata.title)})`)
+    if (spec.metadata?.author) metaEntries.push(`/Author (${escapePdfString(spec.metadata.author)})`)
+    if (spec.metadata?.subject) metaEntries.push(`/Subject (${escapePdfString(spec.metadata.subject)})`)
+    if (spec.metadata?.keywords) metaEntries.push(`/Keywords (${escapePdfString(spec.metadata.keywords)})`)
+    if (spec.metadata?.creator) metaEntries.push(`/Creator (${escapePdfString(spec.metadata.creator)})`)
+    if (spec.metadata?.producer) metaEntries.push(`/Producer (${escapePdfString(spec.metadata.producer)})`)
+    objects.push(`4 0 obj\n<< ${metaEntries.join(" ")} >>\nendobj\n`)
+
+    for (let i = 0; i < pageCount; i++) {
+      const pageObjNum = firstPageObj + i * 2
+      const contentObjNum = pageObjNum + 1
+      const lines = spec.pages[i] ?? []
+      const commands = lines.length === 0
+        ? ""
+        : [
+            "BT",
+            "/F1 12 Tf",
+            "72 720 Td",
+            ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
+            "ET",
+          ].join("\n")
+      const streamLength = Buffer.byteLength(commands, "utf8")
+      objects.push(
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+      )
+      objects.push(
+        `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
+      )
+    }
+
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets: number[] = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xrefOffset = offset
+    const xrefLines = [`xref\n0 ${offsets.length}\n`, "0000000000 65535 f \n"]
+    for (let i = 1; i < offsets.length; i++) {
+      xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`)
+    }
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xrefLines.join("") + trailer, "utf8"))
+  }
+
+  /** @throws {never} */
+  export function utf8Bytes(value: string): Uint8Array {
+    return Uint8Array.from(Buffer.from(value, "utf8"))
+  }
+}
+import { buildMinimalPdf, utf8Bytes } from node
+
+describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', () => {
+  it('extracts native text, normalized metadata, and clamps page ranges to document bounds (spec/pdf/index.md, "A text query selects a range and preserves native run order")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [
+        ["Page One Alpha", "Page One Beta"],
+        ["Page Two Gamma"],
+        ["Page Three Delta"],
+      ],
+      metadata: {
+        title: "Quarterly Field Guide",
+        author: "Ada Lovelace",
+        subject: "PDF Verification",
+        keywords: "pdf,text,metadata",
+        creator: "Eliza Fixture",
+        producer: "Eliza PDF Builder",
+      },
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    const service = await PdfService.start(runtime)
+    try {
+      const full = await service.extractText(pdf)
+      assert.strictEqual(plugin.name, "@elizaos/plugin-pdf")
+      assert.strictEqual(full.pageCount, 3)
+      assert.strictEqual(full.pages.length, 3)
+      assert.strictEqual(full.pages[0]?.method, "native")
+      assert.strictEqual(full.pages[0]?.hasVisualContent, false)
+      assert.strictEqual(full.pages[0]?.width, 612)
+      assert.strictEqual(full.pages[0]?.height, 792)
+      assert.ok(full.pages[0]?.nativeText.includes("Page One Alpha"))
+      assert.ok(full.pages[0]?.nativeText.includes("Page One Beta"))
+      assert.strictEqual(full.metadata.title, "Quarterly Field Guide")
+      assert.strictEqual(full.metadata.author, "Ada Lovelace")
+      assert.strictEqual(full.metadata.subject, "PDF Verification")
+      assert.strictEqual(full.metadata.keywords, "pdf,text,metadata")
+      assert.strictEqual(full.metadata.creator, "Eliza Fixture")
+      assert.strictEqual(full.metadata.producer, "Eliza PDF Builder")
+      assert.strictEqual(full.metadata.pdfFormatVersion, "1.4")
+
+      const clamped = await service.extractText(pdf, { startPage: 2, endPage: 99 })
+      assert.strictEqual(clamped.pageCount, 3)
+      assert.deepStrictEqual(
+        clamped.pages.map((page) => page.pageNumber),
+        [2, 3],
+      )
+      assert.ok(clamped.text.includes("Page Two Gamma"))
+      assert.ok(clamped.text.includes("Page Three Delta"))
+      assert.ok(!clamped.text.includes("Page One Alpha"))
+
+      const plainText = await service.convertPdfToText(pdf)
+      assert.strictEqual(plainText, full.text)
+
+      const refused = await service.extractText(utf8Bytes("not a pdf document")).catch((err: unknown) => err)
+      assert.ok(refused instanceof PdfExtractionFailed)
+      assert.strictEqual(refused.reason, "The input is not a PDF.")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
+
+describe('Extract a complete document while active (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', () => {
+  it('renders every page with OCR and vision transcription, and publishes complete state (spec/pdf/index.md, "Complete extraction visits every selected page in order"; spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [["Invoice 101"], ["Total 42 USD"]],
+      metadata: { title: "Receipt" },
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async (_runtime, params) => {
+        const prompt = typeof params.prompt === "string" ? params.prompt : ""
+        return {
+          title: "Page",
+          description: prompt.includes("page 1") ? "Visual Invoice 101" : "Visual Total 42 USD",
+        }
+      },
+      "pdf-test",
+    )
+    const service = await PdfService.start(runtime)
+    const session = new PdfReadSession()
+    const delivered: PdfReadPage[] = []
+    const ocrPages: number[] = []
+    try {
+      const extracted = await service.extractCompleteDocument(pdf, {
+        session,
+        renderScale: 1,
+        ocrPage: async ({ pageNumber, pngBytes }) => {
+          ocrPages.push(pageNumber)
+          assert.ok(pngBytes.byteLength > 8)
+          return `OCR page ${pageNumber}`
+        },
+        onPageComplete: (page) => {
+          delivered.push(page)
+        },
+      })
+      assert.deepStrictEqual(ocrPages, [1, 2])
+      assert.strictEqual(delivered.length, 2)
+      assert.strictEqual(extracted.metadata.title, "Receipt")
+      assert.strictEqual(extracted.pages[0]?.method, "native+vision")
+      assert.strictEqual(extracted.pages[0]?.ocrText, "OCR page 1")
+      assert.strictEqual(extracted.pages[0]?.visionText, "Visual Invoice 101")
+      assert.strictEqual(extracted.pages[1]?.visionText, "Visual Total 42 USD")
+      const finalState = await session.state()
+      assert.deepStrictEqual(finalState, {
+        phase: "PdfReady",
+        kind: "CompleteDocument",
+        document: "active",
+        first: 1,
+        lastPage: 2,
+        nextPage: 3,
+      })
+    } finally {
+      await session.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('transitions machine to PdfCancelled on abort and PdfRefused on authority or visual failure (spec/pdf/index.md, "Complete extraction visits every selected page in order"; spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [["First"], ["Second"]],
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Empty", description: "" }),
+      "pdf-fail-test",
+    )
+    const service = await PdfService.start(runtime)
+    const cancelSession = new PdfReadSession()
+    const failSession = new PdfReadSession()
+    const authFailSession = new PdfReadSession()
+    try {
+      const controller = new AbortController()
+      const cancelled = await service
+        .extractText(pdf, {
+          session: cancelSession,
+          signal: controller.signal,
+          onPageComplete: () => {
+            controller.abort()
+          },
+        })
+        .catch((err: unknown) => err)
+      assert.ok(cancelled instanceof Error)
+      assert.strictEqual((await cancelSession.state()).phase, "PdfCancelled")
+
+      const visualFailed = await service
+        .extractCompleteDocument(pdf, { session: failSession, renderScale: 1 })
+        .catch((err: unknown) => err)
+      assert.ok(visualFailed instanceof PdfExtractionFailed)
+      assert.strictEqual((await failSession.state()).phase, "PdfRefused")
+
+      let checks = 0
+      const expired = await service
+        .extractText(pdf, {
+          session: authFailSession,
+          assertActive: async () => {
+            checks += 1
+            if (checks > 2) throw new Error("revoked")
+          },
+        })
+        .catch((err: unknown) => err)
+      assert.ok(expired instanceof PdfExtractionFailed)
+      assert.strictEqual((await authFailSession.state()).phase, "PdfRefused")
+    } finally {
+      await cancelSession.dispose()
+      await failSession.dispose()
+      await authFailSession.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})

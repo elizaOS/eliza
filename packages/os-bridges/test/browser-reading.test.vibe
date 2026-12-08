@@ -15,6 +15,7 @@ module node {
   import { createServer, type Server } from "node:http"
   import type { AddressInfo } from "node:net"
   import { Window } from "happy-dom"
+  import type { PageSourceFragment } from "../src/bridges/page-source.vibe"
 
   export interface Site {
     readonly server: Server
@@ -57,10 +58,10 @@ module node {
   const window = new Window()
 
   /** @throws {never} */
-  export function parseHtml(html: string): DocumentFragment {
+  export function parseHtml(html: string): PageSourceFragment {
     const template = window.document.createElement("template")
     template.innerHTML = html
-    return template.content as unknown as DocumentFragment
+    return template.content
   }
 
   /** @throws {never} */

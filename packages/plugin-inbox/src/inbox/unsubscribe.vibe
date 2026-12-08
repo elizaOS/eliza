@@ -1,0 +1,457 @@
+// spec/inbox/unsubscribe.md, "RFC 8058 one-click POST requires HTTPS and an exact one-click header, and cleartext HTTP downgrades to GET"; spec/inbox/unsubscribe.md, "Unsubscribe execution requires explicit user authorization and SSRF-safe targets on every hop"
+import { isBlockedHostname, isPrivateIpAddress, resolvePinnedHostnameWithPolicy, type LookupFn, type PinnedHostname, type SsrfPolicy } from "@elizaos/core"
+import { sanitizeHeaderValue } from "@elizaos/plugin-inbox-client"
+import { chooseUnsubscribeMethod, maxUnsubRedirects, unsubscribeAuthorized, unsubscribeHopAllowed, type UnsubMethod } from "../../gen/inbox__unsubscribe.effect.vibe"
+import { extractAsciiEmailAddress, isSafeHeaderEmailAddress } from "./email-address.vibe"
+import type {
+  EmailSubscriptionScanResult, EmailSubscriptionSender, EmailUnsubscribeMethod, EmailUnsubscribeRecord, EmailUnsubscribeRequest,
+} from "./types.vibe"
+
+module node {
+  import type { PinnedLookup } from "@elizaos/core"
+  import { lookup as dnsLookup } from "node:dns/promises"
+  import * as http from "node:http"
+  import * as https from "node:https"
+  import type { LookupFunction } from "node:net"
+
+  export interface PinnedNodeResponse {
+    readonly ok: boolean
+    readonly status: number
+    readonly headers: { get(name: string): string | null }
+    readonly body: { cancel(): Promise<unknown> }
+  }
+
+  /** @throws {unknown} */
+  export async function defaultNodeLookup(hostname: string): Promise<Array<{ address: string; family: number }>> {
+    const entries = await dnsLookup(hostname, { all: true, verbatim: true })
+    return entries.map((entry) => ({ address: entry.address, family: entry.family }))
+  }
+
+  /** @throws {unknown} */
+  export function nodePinnedUnsubscribeRequest(
+    url: URL,
+    method: "GET" | "POST",
+    body: string | undefined,
+    pinnedLookup: PinnedLookup,
+  ): Promise<PinnedNodeResponse> {
+    return new Promise((resolve, reject) => {
+      const headers: Record<string, string> = body !== undefined
+        ? { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": String(Buffer.byteLength(body)) }
+        : {}
+      const lookup: LookupFunction = (hostname, opts, cb) => {
+        pinnedLookup(hostname, opts as Parameters<PinnedLookup>[1], cb as Parameters<PinnedLookup>[2])
+      }
+      const options = {
+        method,
+        headers,
+        lookup,
+        timeout: 15_000,
+        ...(url.protocol === "https:" ? { servername: url.hostname } : {}),
+      }
+      const client = url.protocol === "https:" ? https : http
+      const req = client.request(url, options, (res) => {
+        const status = res.statusCode ?? 0
+        resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          headers: {
+            get(name: string): string | null {
+              const raw = res.headers[name.toLowerCase()]
+              if (Array.isArray(raw)) return raw.join(", ")
+              return typeof raw === "string" ? raw : null
+            },
+          },
+          body: {
+            cancel: async () => {
+              res.destroy()
+            },
+          },
+        })
+      })
+      req.on("timeout", () => {
+        req.destroy(new Error("Unsubscribe HTTP request timed out"))
+      })
+      req.on("error", reject)
+      if (body !== undefined) req.write(body)
+      req.end()
+    })
+  }
+}
+import { defaultNodeLookup, nodePinnedUnsubscribeRequest } from node
+
+export error UnsubscribeRefused { readonly status: number; readonly reason: string }
+
+export interface UnsubscribeMessageInput {
+  readonly id: string
+  readonly threadId: string
+  readonly from: string
+  readonly fromEmail?: string | null
+  readonly subject: string
+  readonly receivedAt: string
+  readonly headers?: Readonly<Record<string, unknown>>
+}
+
+export interface UnsubscribeHttpResponse {
+  readonly ok: boolean
+  readonly status: number
+  readonly headers: { get(name: string): string | null }
+  readonly body?: { cancel(): Promise<unknown> } | null
+}
+
+export type UnsubscribeFetch = (url: string, init: RequestInit) => Promise<UnsubscribeHttpResponse>
+
+export interface UnsubscribeHttpTransport {
+  readonly fetchImpl?: UnsubscribeFetch
+  readonly lookupFn?: LookupFn
+  readonly policy?: SsrfPolicy
+}
+
+export interface UnsubscribeMailGateway {
+  listPromotionalMessages(query: string, maxMessages: number): Promise<readonly UnsubscribeMessageInput[]>
+  sendMailtoUnsubscribe?(args: { readonly to: string; readonly subject: string; readonly body: string }): Promise<void>
+  createBlockFilter?(senderEmail: string): Promise<string | null>
+  trashThreads?(threadIds: readonly string[]): Promise<number>
+}
+
+const methodNames = {
+  HttpOneClick: "http_one_click",
+  HttpGet: "http_get",
+  MailtoUnsub: "mailto",
+  ManualOnly: "manual_only",
+} as const satisfies Record<UnsubMethod, EmailUnsubscribeMethod>
+
+function headerValue(headers: Readonly<Record<string, unknown>> | undefined, key: string): string | null {
+  if (!headers) return null
+  const exact = headers[key]
+  if (typeof exact === "string" && exact.trim() !== "") return exact.trim()
+  const lower = key.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower && typeof v === "string" && v.trim() !== "") return v.trim()
+  }
+  return null
+}
+
+export function isOneClickPostHeader(value: string | null): boolean {
+  if (!value) return false
+  const pair = value.trim()
+  const eq = pair.indexOf("=")
+  if (eq < 0) return false
+  const key = pair.slice(0, eq).trim()
+  const val = pair.slice(eq + 1).trim()
+  return /^List-Unsubscribe$/i.test(key) && /^One-Click$/i.test(val)
+}
+
+export function parseListUnsubscribeTargets(value: string | null): { readonly httpUrl: string | null; readonly mailto: string | null } {
+  if (!value) return { httpUrl: null, mailto: null }
+  const bracketed = [...value.matchAll(/<([^>]+)>/g)].map((m) => (m[1] ?? "").trim()).filter(Boolean)
+  const entries = bracketed.length > 0
+    ? bracketed
+    : value.split(",").map((entry) => entry.trim().replace(/^<|>$/g, "")).filter(Boolean)
+  let httpsUrl: string | null = null
+  let httpUrl: string | null = null
+  let mailto: string | null = null
+  for (const entry of entries) {
+    if (httpsUrl === null && /^https:\/\//i.test(entry)) httpsUrl = entry
+    else if (httpUrl === null && /^http:\/\//i.test(entry)) httpUrl = entry
+    else if (mailto === null && /^mailto:/i.test(entry)) mailto = entry
+  }
+  return { httpUrl: httpsUrl ?? httpUrl, mailto }
+}
+
+export function classifyUnsubscribeMethod(listUnsubscribe: string | null, listUnsubscribePost: string | null): EmailUnsubscribeMethod {
+  const targets = parseListUnsubscribeTargets(listUnsubscribe)
+  const modelled = chooseUnsubscribeMethod({
+    hasHttpUrl: targets.httpUrl !== null,
+    isHttps: targets.httpUrl !== null && /^https:\/\//i.test(targets.httpUrl),
+    exactOneClickHeader: isOneClickPostHeader(listUnsubscribePost),
+    hasMailto: targets.mailto !== null,
+  })
+  return methodNames[modelled]
+}
+
+export function parseMailtoUnsubscribe(value: string): { readonly recipient: string; readonly subject: string | null; readonly body: string | null } | null {
+  const trimmed = value.trim().replace(/^<|>$/g, "")
+  if (!/^mailto:/i.test(trimmed)) return null
+  const rest = trimmed.slice("mailto:".length)
+  const qIndex = rest.indexOf("?")
+  const addressPart = qIndex >= 0 ? rest.slice(0, qIndex) : rest
+  const queryPart = qIndex >= 0 ? rest.slice(qIndex + 1) : ""
+  let recipient: string
+  try {
+    recipient = decodeURIComponent(addressPart.trim())
+  } catch {
+    return null
+  }
+  if (!recipient || !isSafeHeaderEmailAddress(recipient)) return null
+  const normalizedRecipient = recipient.trim().toLowerCase()
+  const params = new URLSearchParams(queryPart.replaceAll("+", "%2B"))
+  let subject: string | null = null
+  let body: string | null = null
+  for (const [fieldName, fieldValue] of params) {
+    const lower = fieldName.toLowerCase()
+    if (lower === "subject" && fieldValue !== "") {
+      const safeSubject = sanitizeHeaderValue(fieldValue)
+      if (safeSubject === null) return null
+      if (safeSubject !== "") subject = safeSubject
+    }
+    if (lower === "body" && fieldValue.trim() !== "") {
+      if (fieldValue.includes("\0")) return null
+      body = fieldValue
+    }
+  }
+  return { recipient: normalizedRecipient, subject, body }
+}
+
+effect function validateUnsubscribeHop(
+  rawUrl: string,
+  redirects: number,
+  transport?: UnsubscribeHttpTransport,
+): { readonly parsed: URL; readonly pinned: PinnedHostname | null }!UnsubscribeRefused {
+  const parsed = URL.parse(rawUrl)
+  if (parsed === null) throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe URL is not a valid absolute URL." })
+  const webScheme = parsed.protocol === "https:" || parsed.protocol === "http:"
+  const hostname = parsed.hostname
+  const allowPrivate = transport?.policy?.allowPrivateNetwork === true
+  const blockedHost = hostname === "" || (!allowPrivate && isBlockedHostname(hostname))
+  const privateIp = !allowPrivate && isPrivateIpAddress(hostname)
+  const allowed = unsubscribeHopAllowed({
+    webScheme,
+    hasHost: hostname !== "",
+    hasCredentials: parsed.username !== "" || parsed.password !== "",
+    blockedHost,
+    privateIp,
+    redirects,
+  })
+  if (!allowed) throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe URL blocked by SSRF or redirect policy." })
+  if (!transport?.fetchImpl || transport.lookupFn) {
+    const pinned = try tryPromise({
+      try: () => resolvePinnedHostnameWithPolicy(hostname, {
+        lookupFn: transport?.lookupFn ?? (defaultNodeLookup as LookupFn),
+        ...(transport?.policy ? { policy: transport.policy } : {}),
+      }),
+      catch: () => new UnsubscribeRefused({ status: 400, reason: "Unsubscribe target resolved to a blocked address." }),
+    })
+    return { parsed, pinned }
+  }
+  return { parsed, pinned: null }
+}
+
+export effect function performSsrfGuardedUnsubscribe(args: {
+  readonly url: string
+  readonly oneClick: boolean
+  readonly transport?: UnsubscribeHttpTransport
+}): { readonly ok: boolean; readonly status: number; readonly finalUrl: string; readonly method: "http_one_click" | "http_get" }!UnsubscribeRefused {
+  const fetchFn = args.transport?.fetchImpl
+  let currentUrl = args.url
+  let method: "http_one_click" | "http_get" = args.oneClick && /^https:\/\//i.test(args.url) ? "http_one_click" : "http_get"
+
+  for (let hop = 0; hop <= maxUnsubRedirects; hop += 1) {
+    const { parsed, pinned } = try validateUnsubscribeHop(currentUrl, hop, args.transport)
+    if (parsed.protocol !== "https:") method = "http_get"
+    const httpMethod: "GET" | "POST" = method === "http_one_click" ? "POST" : "GET"
+    const requestBody = method === "http_one_click" ? "List-Unsubscribe=One-Click" : undefined
+    const response = try tryPromise({
+      try: () => {
+        if (fetchFn) {
+          const init: RequestInit = {
+            method: httpMethod,
+            ...(requestBody !== undefined ? { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: requestBody } : {}),
+            redirect: "manual",
+          }
+          return fetchFn(parsed.toString(), init)
+        }
+        return nodePinnedUnsubscribeRequest(parsed, httpMethod, requestBody, pinned!.lookup)
+      },
+      catch: () => new UnsubscribeRefused({ status: 502, reason: "Unsubscribe HTTP request failed." }),
+    })
+    const location = response.headers.get("location")
+    const isRedirect = response.status >= 300 && response.status < 400 && location !== null && location.trim() !== ""
+    try Effect.ignore(tryPromise({ try: () => Promise.resolve(response.body?.cancel()), catch: () => undefined }))
+    if (isRedirect) {
+      const nextParsed = URL.parse(location, parsed)
+      if (nextParsed === null) throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe redirect URL is invalid." })
+      if (hop >= maxUnsubRedirects) throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe exceeded maximum redirects." })
+      currentUrl = nextParsed.toString()
+      if (response.status === 301 || response.status === 302 || response.status === 303) method = "http_get"
+      continue
+    }
+    return { ok: response.ok, status: response.status, finalUrl: parsed.toString(), method }
+  }
+  throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe exceeded maximum redirects." })
+}
+
+export class InboxUnsubscribeService {
+  private readonly records: EmailUnsubscribeRecord[] = []
+  private readonly scannedSenders = new Map<string, EmailSubscriptionSender>()
+
+  constructor(
+    private readonly agentId: string,
+    private readonly gateway: UnsubscribeMailGateway,
+    private readonly httpTransport?: UnsubscribeHttpTransport,
+  ) {}
+
+  effect scan(query = "unsubscribe", maxMessages = 100): EmailSubscriptionScanResult!UnsubscribeRefused {
+    const clamped = Math.max(1, Math.min(250, Math.floor(maxMessages)))
+    const messages = try tryPromise({
+      try: () => this.gateway.listPromotionalMessages(query, clamped),
+      catch: () => new UnsubscribeRefused({ status: 502, reason: "Failed to scan promotional messages." }),
+    })
+    const bySender = new Map<string, {
+      senderEmail: string; senderDisplay: string; senderDomain: string | null; listId: string | null
+      messageCount: number; firstSeenAt: string; latestSeenAt: string
+      unsubscribeMethod: EmailUnsubscribeMethod; unsubscribeHttpUrl: string | null; unsubscribeMailto: string | null; listUnsubscribePost: string | null
+      sampleSubjects: string[]; latestMessageId: string; latestThreadId: string; allMessageIds: string[]; allThreadIds: string[]
+    }>()
+
+    for (const msg of messages) {
+      const email = extractAsciiEmailAddress(msg.fromEmail ?? msg.from)
+      if (!email) continue
+      const listUnsub = headerValue(msg.headers, "List-Unsubscribe")
+      const listUnsubPost = headerValue(msg.headers, "List-Unsubscribe-Post")
+      const listId = headerValue(msg.headers, "List-Id")
+      const targets = parseListUnsubscribeTargets(listUnsub)
+      const method = classifyUnsubscribeMethod(listUnsub, listUnsubPost)
+      const domain = email.includes("@") ? email.slice(email.lastIndexOf("@") + 1).toLowerCase() : null
+      const existing = bySender.get(email)
+      if (!existing) {
+        bySender.set(email, {
+          senderEmail: email, senderDisplay: msg.from || email, senderDomain: domain, listId,
+          messageCount: 1, firstSeenAt: msg.receivedAt, latestSeenAt: msg.receivedAt,
+          unsubscribeMethod: method, unsubscribeHttpUrl: targets.httpUrl, unsubscribeMailto: targets.mailto, listUnsubscribePost: listUnsubPost,
+          sampleSubjects: msg.subject ? [msg.subject] : [], latestMessageId: msg.id, latestThreadId: msg.threadId,
+          allMessageIds: [msg.id], allThreadIds: [msg.threadId],
+        })
+      } else {
+        existing.messageCount += 1
+        if (msg.receivedAt < existing.firstSeenAt) existing.firstSeenAt = msg.receivedAt
+        if (msg.receivedAt >= existing.latestSeenAt) {
+          existing.latestSeenAt = msg.receivedAt
+          existing.latestMessageId = msg.id
+          existing.latestThreadId = msg.threadId
+        }
+        if (msg.subject && existing.sampleSubjects.length < 3 && !existing.sampleSubjects.includes(msg.subject)) {
+          existing.sampleSubjects.push(msg.subject)
+        }
+        if (!existing.allMessageIds.includes(msg.id)) existing.allMessageIds.push(msg.id)
+        if (!existing.allThreadIds.includes(msg.threadId)) existing.allThreadIds.push(msg.threadId)
+      }
+    }
+
+    this.scannedSenders.clear()
+    const senders: EmailSubscriptionSender[] = []
+    for (const row of bySender.values()) {
+      this.scannedSenders.set(row.senderEmail, row)
+      senders.push(row)
+    }
+
+    return {
+      syncedAt: new Date().toISOString(),
+      query,
+      summary: {
+        scannedMessageCount: messages.length,
+        uniqueSenderCount: senders.length,
+        oneClickEligibleCount: senders.filter((s) => s.unsubscribeMethod === "http_one_click").length,
+        mailtoOnlyCount: senders.filter((s) => s.unsubscribeMethod === "mailto").length,
+        manualOnlyCount: senders.filter((s) => s.unsubscribeMethod === "manual_only").length,
+      },
+      senders,
+    }
+  }
+
+  effect unsubscribeEmailSender(request: EmailUnsubscribeRequest): EmailUnsubscribeRecord!UnsubscribeRefused {
+    const authorized = unsubscribeAuthorized({
+      userAuthorization: request.userAuthorization === true,
+      llmConfirmed: request.confirmed === true,
+    })
+    if (!authorized) throw new UnsubscribeRefused({ status: 403, reason: "Explicit owner authorization is required to unsubscribe." })
+
+    const senderEmail = extractAsciiEmailAddress(request.senderEmail)
+    if (!senderEmail) throw new UnsubscribeRefused({ status: 400, reason: "A valid senderEmail is required." })
+    const sender = this.scannedSenders.get(senderEmail)
+    const now = new Date().toISOString()
+    const domain = senderEmail.slice(senderEmail.lastIndexOf("@") + 1).toLowerCase()
+
+    let method: EmailUnsubscribeMethod = sender?.unsubscribeMethod ?? "manual_only"
+    let status: EmailUnsubscribeRecord["status"] = "manual_required"
+    let httpStatusCode: number | null = null
+    let httpFinalUrl: string | null = null
+    let errorMessage: string | null = null
+
+    if (sender?.unsubscribeHttpUrl) {
+      const outcome = Effect.map(
+        performSsrfGuardedUnsubscribe({
+          url: sender.unsubscribeHttpUrl,
+          oneClick: method === "http_one_click",
+          transport: this.httpTransport,
+        }),
+        (res) => ({ failed: false as const, res }),
+      ) catch (err) => ({ failed: true as const, reason: err.reason })
+      if (outcome.failed) {
+        status = "failed"
+        errorMessage = outcome.reason
+      } else {
+        method = outcome.res.method
+        httpStatusCode = outcome.res.status
+        httpFinalUrl = outcome.res.finalUrl
+        status = outcome.res.ok ? "succeeded" : "failed"
+        if (!outcome.res.ok) errorMessage = `HTTP ${outcome.res.status}`
+      }
+    } else if (sender?.unsubscribeMailto && this.gateway.sendMailtoUnsubscribe) {
+      const parsed = parseMailtoUnsubscribe(sender.unsubscribeMailto)
+      if (!parsed) {
+        status = "blocked_no_mechanism"
+        errorMessage = "Malformed mailto unsubscribe target."
+      } else {
+        const sent = Effect.as(
+          tryPromise({
+            try: () => this.gateway.sendMailtoUnsubscribe!({ to: parsed.recipient, subject: parsed.subject ?? "Unsubscribe", body: parsed.body ?? "Unsubscribe" }),
+            catch: (cause) => String(cause),
+          }),
+          true,
+        ) catch () => false
+        method = "mailto"
+        status = sent ? "succeeded" : "failed"
+        if (!sent) errorMessage = "Failed to send mailto unsubscribe."
+      }
+    } else if (!sender) {
+      status = "blocked_no_mechanism"
+      errorMessage = "Sender not found in scanned subscriptions."
+    }
+
+    let filterId: string | null = null
+    if (request.blockAfter === true && this.gateway.createBlockFilter) {
+      filterId = tryPromise({ try: () => this.gateway.createBlockFilter!(senderEmail), catch: () => null }) catch () => null
+    }
+    let threadsTrashed = 0
+    if (request.trashExisting === true && this.gateway.trashThreads && sender && sender.allThreadIds.length > 0) {
+      threadsTrashed = tryPromise({ try: () => this.gateway.trashThreads!(sender.allThreadIds), catch: () => 0 }) catch () => 0
+    }
+
+    const record: EmailUnsubscribeRecord = {
+      id: `unsub-${this.records.length + 1}`,
+      agentId: this.agentId,
+      senderEmail,
+      senderDisplay: sender?.senderDisplay ?? senderEmail,
+      senderDomain: domain,
+      listId: request.listId ?? sender?.listId ?? null,
+      method,
+      status,
+      httpStatusCode,
+      httpFinalUrl,
+      filterCreated: filterId !== null,
+      filterId,
+      threadsTrashed,
+      errorMessage,
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.records.push(record)
+    if (this.records.length > 500) this.records.splice(0, this.records.length - 500)
+    return record
+  }
+
+  listRecords(): readonly EmailUnsubscribeRecord[] {
+    return [...this.records]
+  }
+}

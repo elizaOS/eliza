@@ -520,19 +520,21 @@ it("built", () => expect([kit.transformed, shell.transformed, shell.state === st
         type: "module",
         scripts: { test: `node -e "process.stdout.write('last stdout line'); process.stderr.write('✖ failing tests:\\n  boom\\n'); process.exit(1)"` },
       }));
+      const storyTitle = "Story: Go";
+      const storyCitation = `// spec/index.md, ${JSON.stringify(storyTitle)}`;
       fs.writeFileSync(path.join(dir, "test/imports.test.ts"), [
-        '// spec/index.md, "Story: Go"',
+        storyCitation,
         'import { it } from "vitest";',
         'import { from } from "../src/helper.ts";',
         'import { State } from "../gen/index.ts";',
         'it("uses helper", () => { void from; void State; });',
       ].join("\n"));
       fs.writeFileSync(path.join(dir, "test/unclosed.test.tsx"), [
-        '// spec/index.md, "Story: Go"',
+        storyCitation,
         'import { it } from "vitest";',
         'export const view = <div>{it}(',
       ].join("\n"));
-      const specs = [{ file: "spec/index.md", name: "index", stories: [{ title: "Story: Go", text: "" }], rules: [] }] as unknown as Parameters<typeof checkTests>[2];
+      const specs = [{ file: "spec/index.md", name: "index", stories: [{ title: storyTitle, text: "" }], rules: [] }] as unknown as Parameters<typeof checkTests>[2];
       const remember: Parameters<typeof checkTests>[3] = async (_k, run) => run();
       const results = await checkTests(dir, "", specs, remember, "normal", true, false);
       expect(results.some(([ok, , msg]) => !ok && msg.includes("touch only generated code"))).toBe(false);

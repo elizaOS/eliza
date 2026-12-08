@@ -108,3 +108,17 @@ pure val textUnitsValues = Set(0, 10, 11, 64001)
 pure def lawInsertNeverCutsText(target: InsertTarget, textUnits: int): bool =
   insertAnswer(target, textUnits) == InsertWhole implies textUnits <= target.room and textUnits <= insertMaximum
 ```
+
+### INBOX_COMPOSE_EMAIL opens a new email draft on the phone without sending it
+
+`INBOX_COMPOSE_EMAIL` is offered to the owner alone in the general context.
+It takes optional recipient addresses, optional contact names, an optional
+subject, and an optional body, and hands the local draft to the phone's
+composer without sending or creating a provider draft.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type InboxComposeInput = ComposeEmail({ to: AI::MaybeTexts, toContacts: AI::MaybeTexts, subject: AI::MaybeText, body: AI::MaybeText })
+pure val inboxCompose: Action = { name: "INBOX_COMPOSE_EMAIL", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```

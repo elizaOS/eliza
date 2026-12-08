@@ -7,7 +7,6 @@ module node {
   import { type RequestOptions as HttpRequestOptions, type IncomingMessage, request as requestHttp } from "node:http"
   import { request as requestHttps } from "node:https"
   import { isIP, type LookupFunction } from "node:net"
-  import { Readable } from "node:stream"
   import { usesSni, type TransportHost } from "../../gen/core__media.effect.vibe"
   import type { PinnedLookupFetchParams } from "./fetch-guard.vibe"
   import type { LookupFn } from "@elizaos/core"
@@ -27,6 +26,7 @@ module node {
   export async function prepareRequest(init: RequestInit): Promise<PreparedRequest> {
     const method = (init.method ?? "GET").toUpperCase()
     const headers = new Headers(init.headers)
+    headers.delete("host")
     if (init.body === undefined || init.body === null) return { method, headers, body: undefined }
     const serialized = new Response(init.body)
     const contentType = serialized.headers.get("content-type")
@@ -75,9 +75,46 @@ module node {
       cleanup()
       return new Response(null, init)
     }
-    response.once("close", cleanup)
-    response.once("end", cleanup)
-    return new Response(Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>, init)
+    let finished = false
+    let onData: ((chunk: Buffer | Uint8Array | string) => void) | undefined
+    let onEnd: (() => void) | undefined
+    let onError: ((error: Error) => void) | undefined
+    const detach = () => {
+      if (onData) response.off("data", onData)
+      if (onEnd) response.off("end", onEnd)
+      if (onError) response.off("error", onError)
+      cleanup()
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        onData = (chunk: Buffer | Uint8Array | string) => {
+          if (finished) return
+          controller.enqueue(typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+        }
+        onEnd = () => {
+          if (finished) return
+          finished = true
+          detach()
+          controller.close()
+        }
+        onError = (error: Error) => {
+          if (finished) return
+          finished = true
+          detach()
+          controller.error(error)
+        }
+        response.on("data", onData)
+        response.once("end", onEnd)
+        response.once("error", onError)
+      },
+      cancel() {
+        if (finished) return
+        finished = true
+        detach()
+        response.destroy()
+      },
+    })
+    return new Response(body, init)
   }
 
   function abortReason(signal: AbortSignal | null | undefined): unknown {

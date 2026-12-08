@@ -8,8 +8,10 @@ import { scheduledProductPlugin } from "./support/product-plugin/index.ts"
 import { launchDocument, launchFrame, type Scratch } from "./support/scratch.ts"
 
 module node {
-  import { setTimeout as sleep } from "node:timers/promises"
+  import { Effect } from "effect"
   import type { TaskService } from "@elizaos/core"
+
+  const sleep = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import { vi } from "vitest"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { scheduledTasksTick } from "../src/schedule/scheduled-tasks.vibe"

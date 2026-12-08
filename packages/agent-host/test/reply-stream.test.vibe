@@ -1,7 +1,8 @@
 // spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
 import { assert, describe, it } from "@effect/vitest"
+import { drainPostDeliveryTasks, pendingPostDeliveryTaskCount, pendingRoomPostDeliveryTaskCount } from "@elizaos/core"
 import { held, insufficientCredits, partial, text, toolCalls } from "./support/cloud-fake.ts"
-import { call, cloudFake, deviceKey, host, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { call, host, startCloudOwner, stream, type InProcess } from "./support/kernel.vibe"
 import { conversation, streamingConversation } from "./support/streaming.vibe"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
@@ -95,8 +96,40 @@ module node {
       return save(memory, unique)
     }
   }
+
+  export interface HeldEvaluator {
+    readonly started: Promise<void>
+    readonly release: () => void
+    readonly completed: () => number
+  }
+
+  /** @throws {never} */
+  export function registerHeldEvaluator(runtime: AgentRuntime, firstPrompt: string): HeldEvaluator {
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    let settled = 0
+    runtime.registerEvaluator({
+      name: "HELD_TURN_EVALUATOR",
+      description: "Holds the first turn evaluator until released.",
+      schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+      shouldRun: async ({ message }) => message.content.text === firstPrompt,
+      resolveOutputWhen: () => true,
+      resolveOutput: () => ({ ok: true }),
+      prompt: () => firstPrompt,
+      processors: [{
+        name: "hold-once",
+        process: async () => {
+          entered.resolve()
+          await gate.promise
+          settled += 1
+          return undefined
+        },
+      }],
+    })
+    return { started: entered.promise, release: () => gate.resolve(), completed: () => settled }
+  }
 }
-import { delayReplyWrite, settledReader, slowReader } from node
+import { delayReplyWrite, registerHeldEvaluator, settledReader, slowReader } from node
 
 const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
@@ -266,14 +299,10 @@ for (const transport of ["socket", "http"] as const) {
 }
 
 it.live('A turn writes the reply it decided once without the mark, after its tools and its reply check and before reply_ready, and nothing before it is unmarked (spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")', effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+    { modules: builtinModuleFactories },
+  )
   const { id } = try conversation(agent)
   const turn = effect (words: string) => settledOrder(framesOf(try send(agent, id, { text: words })))
 
@@ -298,3 +327,36 @@ it.live('A turn writes the reply it decided once without the mark, after its too
     declared: { settled: ["I couldn't add two plus two."], done: "I couldn't add two plus two.", markedBefore: true, after: ["reply_ready", "done"], toolsBefore: true, shownReport: false },
   }))
 }, 120_000)
+
+it.live('A held post-turn evaluator never blocks a later streamed turn in the same room (spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/core/postDelivery.md, "Story: Track detached work under runtime and room ownership")', effect () => {
+  const { cloud, agent } = try startCloudOwner()
+  const { id, roomId } = try conversation(agent)
+  const gate = try acquireRelease(
+    Effect.sync(() => registerHeldEvaluator(agent.agent.runtime, "First turn.")),
+    (heldGate) => Effect.sync(() => heldGate.release()),
+  )
+  try Effect.sync(() => cloud.script(text("First reply."), text("Second reply.")))
+  const first = framesOf(try send(agent, id, { text: "First turn." }))
+  try host("first turn evaluator started", () => gate.started)
+  const whileHeld = [
+    pendingRoomPostDeliveryTaskCount(agent.agent.runtime, roomId),
+    pendingPostDeliveryTaskCount(agent.agent.runtime) > 0,
+  ]
+  const second = framesOf(try send(agent, id, { text: "Second turn." }))
+  const completedBeforeRelease = try Effect.try(() => gate.completed())
+  try Effect.sync(() => gate.release())
+  try host("post-delivery tasks drained", () => drainPostDeliveryTasks(agent.agent.runtime))
+  try Effect.try(() => assert.deepStrictEqual({
+    first: [first.at(-2)?.type, first.at(-1)?.type, first.at(-1)?.fullText],
+    whileHeld,
+    second: [second.at(-2)?.type, second.at(-1)?.type, second.at(-1)?.fullText],
+    completedBeforeRelease,
+    afterRelease: [gate.completed(), pendingPostDeliveryTaskCount(agent.agent.runtime)],
+  }, {
+    first: ["reply_ready", "done", "First reply."],
+    whileHeld: [0, true],
+    second: ["reply_ready", "done", "Second reply."],
+    completedBeforeRelease: 0,
+    afterRelease: [1, 0],
+  }))
+}, 60_000)

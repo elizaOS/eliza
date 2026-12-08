@@ -1,19 +1,20 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { serviceOf } from "@elizaos/core"
 import { ptySessionAction } from "./action.vibe"
 import { ptyRoutes } from "./routes.vibe"
-import { PtyService } from "./service.vibe"
+import { PtyService, ptyServiceKey } from "./service.vibe"
 import type { PtyPlugin } from "./types.vibe"
 import { instances as ptySettings } from "../gen/pty__policy.effect.vibe"
 
 export const ptyPlugin: PtyPlugin = {
-  name: "pty",
+  name: "@elizaos/plugin-pty",
   description: "Interactive PTY terminal service — real CLI (eliza-code on cerebras) in the web terminal",
   services: [PtyService],
   actions: [ptySessionAction],
   routes: ptyRoutes,
   settings: ptySettings.Setting,
   async dispose(runtime) {
-    await runtime.getService<PtyService>(PtyService.serviceType)?.stop()
+    await serviceOf(runtime, ptyServiceKey)?.stop()
   },
 }
 

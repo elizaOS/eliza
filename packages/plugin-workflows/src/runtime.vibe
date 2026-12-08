@@ -1,5 +1,5 @@
 // spec/agent/plugins/profile.md, "The worker never receives the credential, the launch token or the storage key"; spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"; spec/core/occurrenceWindow.md, "An occurrence more than thirty minutes past its scheduled instant is missed, and stays missed"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped"
-import { agentProcessStartedAtMs, computeNextCronRunAtMs, ModelType, MODEL_USAGE_RESULT, modelOutputIncompleteEvidence, NotificationService, type GenerateTextResult, type IAgentRuntime, type Task, type UUID } from "@elizaos/core"
+import { agentProcessStartedAtMs, computeNextCronRunAtMs, ModelType, MODEL_USAGE_RESULT, modelOutputIncompleteEvidence, notificationServiceKey, serviceContractKey, serviceOf, type GenerateTextResult, type IAgentRuntime, type Task, type UUID } from "@elizaos/core"
 import { cloudServiceType, type CloudLinkService } from "@elizaos/agent-host"
 import { createCloudClient } from "@elizaos/cloud"
 import { workerLineLimitBytes } from "../gen/workflow__execution.effect.vibe"
@@ -112,7 +112,7 @@ module node {
     return typeof value === "object" && value !== null && "spawnWorker" in value && typeof value.spawnWorker === "function" ? value as WorkerHostService : undefined
   }
 }
-import { adapterSql, linkFetch, openChild, workerHostOf } from node
+import { adapterSql, linkFetch, openChild, workerHostOf, type WorkerHostService } from node
 
 function managedGoogle(runtime: IAgentRuntime): ManagedGoogleReads | undefined {
   const link = serviceWith<CloudLinkService>(runtime, cloudServiceType, ["request"])
@@ -129,13 +129,20 @@ interface WorkflowNativeDigestService {
   read(selection: HostedNativeSelection, at: number, window: DigestTemplate): Promise<string>
 }
 
-function serviceWith<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
-  const found: unknown = runtime.getService(name)
-  return typeof found === "object" && found !== null && methods.every((method) => method in found && typeof Reflect.get(found, method) === "function") ? found as A : undefined
+export function serviceWith<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
+  const key = serviceContractKey(name, (found): found is A =>
+    typeof found === "object" && found !== null && methods.every((method) => method in found && typeof Reflect.get(found, method) === "function"),
+  )
+  return serviceOf(runtime, key) ?? undefined
 }
 
+const workerHostKey = serviceContractKey(
+  WORKFLOW_WORKER_SERVICE,
+  (found): found is WorkerHostService => workerHostOf(found) !== undefined,
+)
+
 function workerPort(runtime: IAgentRuntime): WorkflowWorkerPort | undefined {
-  const service = workerHostOf(runtime.getService(WORKFLOW_WORKER_SERVICE))
+  const service = serviceOf(runtime, workerHostKey) ?? undefined
   if (service === undefined) return undefined
   return {
     effect open(runId) {
@@ -225,8 +232,8 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
     get google() { return managedGoogle(runtime) },
     get nativeDigests() { return nativeDigestPort(runtime) },
     effect notify(notice: WorkflowNotice) {
-      const found = runtime.getService(NotificationService.serviceType)
-      if (!(found instanceof NotificationService)) return
+      const found = serviceOf(runtime, notificationServiceKey)
+      if (found === null) return
       void (tryPromise(() => found.notify({
         title: notice.title, body: notice.body, category: "workflow", source: "workflow", deepLink: notice.deepLink, groupKey: notice.groupKey,
         data: { kind: notice.kind, ...notice.route },

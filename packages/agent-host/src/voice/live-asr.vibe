@@ -1,9 +1,9 @@
 // spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"; spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"; spec/agent/voice/clientAudio.md, "A live session recognises the newest three seconds of its open segment on request, at most every 250 ms, without ending it"; spec/agent/conversation/events.md, "Only the voice-transcript stream is open to plugins"
 import { Base64 } from "effect/encoding"
-import { type AgentRuntime, logger, ModelType } from "@elizaos/core"
+import { type AgentRuntime, logger, ModelType, serviceOf } from "@elizaos/core"
 import { admitsSession, keptAfter, liveSessionExpired, maxLiveSessions, soFarAdmitted, soFarGapMs, soFarSamples, soFarWindowSamples } from "../../gen/agent__voice__clientAudio.ts"
 import type { LocalRoute } from "@elizaos/agent"
-import { publishEventServiceType, type PublishEventService } from "../conversation/events.vibe"
+import { publishEventServiceKey } from "../conversation/events.vibe"
 import { encodeMonoPcm16BytesWav } from "@elizaos/agent"
 import { VOICE_TRANSCRIPT_STREAM } from "@elizaos/agent"
 
@@ -56,7 +56,13 @@ interface SoFar extends Heard {
   readonly heardMs: number
 }
 
-const FrameSchema = Schema.Struct({ pcm16: Schema.String, sampleRate: Schema.Number, channels: Schema.Number, samples: Schema.Number, timestamp: Schema.Number })
+schema FrameSchema {
+  readonly pcm16: string
+  readonly sampleRate: number
+  readonly channels: number
+  readonly samples: number
+  readonly timestamp: number
+}
 const EdgeSchema = Schema.Struct({ type: Schema.Literals(["speech-start", "speech-end"]), timestampMs: Schema.optionalKey(Schema.Number) })
 const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
   sessionId: Schema.String,
@@ -134,7 +140,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
   let turns = 0
 
   const publish = (sessionId: string, payload: Record<string, unknown>) => {
-    const publisher = runtime.getService<PublishEventService>(publishEventServiceType)
+    const publisher = serviceOf(runtime, publishEventServiceKey)
     if (publisher?.publish(VOICE_TRANSCRIPT_STREAM, { type: VOICE_TRANSCRIPT_STREAM, sessionId, ...payload }) !== true)
       logger.debug({ src: "agent", sessionId, phase: payload.phase }, "A voice transcript event was not published")
   }

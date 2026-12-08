@@ -13,6 +13,10 @@ import { emitRustOwner } from "../../gen/rust.ts";
 import { parseIrJson } from "../../gen/types.ts";
 import { readSpecs, type Spec } from "../../parse.ts";
 
+export function fixtureCitation(spec: string, heading: string): string {
+  return `${spec}, ${JSON.stringify(heading)}`;
+}
+
 export function writeTestFiles(root: string, files: Record<string, string>): void {
   for (const [rel, content] of Object.entries(files)) {
     const dest = path.join(root, rel);
@@ -224,3 +228,5 @@ export function emitAndRunPythonScript(
   }
   return r.stdout;
 }
+
+export const HAS_FORGE = spawnSync("forge", ["--version"], { stdio: "ignore" }).status === 0;

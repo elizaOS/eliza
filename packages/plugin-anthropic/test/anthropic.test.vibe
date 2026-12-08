@@ -12,7 +12,6 @@ import {
   modelOutputIncompleteEvidence,
   modelProviderErrorDetail,
   setAnthropicAccountPoolBridge,
-  type GenerateTextResult,
   type IAgentRuntime,
   type TextStreamResult,
   readSecretSetting,
@@ -29,6 +28,7 @@ import {
   AnthropicFailed,
   AnthropicVisionProvider,
   clearTokenCache,
+  createAnthropicSession,
   handleActionPlanner,
   handleImageDescription,
   handleTextLarge,
@@ -38,11 +38,24 @@ import {
 } from "../src/index.vibe"
 
 module node {
-  import { once } from "node:events"
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { tmpdir } from "node:os"
   import { delimiter, join } from "node:path"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    const character = { name: "Ada", bio: [] as string[] }
+    return new CoreAgentRuntime({ character, logLevel: "fatal" })
+  }
+
+  /** @throws {never} */
+  export function createSignalLatch(): { readonly promise: Promise<void>; readonly trigger: () => void } {
+    let trigger: () => void = () => undefined
+    const promise = new Promise<void>((resolve) => { trigger = resolve })
+    return { promise, trigger }
+  }
 
   async function scopeEnv(prefix: string, keys: string[]): Promise<{ directory: string; restore: () => Promise<void> }> {
     const directory = await mkdtemp(join(tmpdir(), prefix))
@@ -135,11 +148,11 @@ void run()
   ): Promise<CapturedAnthropicServer> {
     const requests: CapturedRequest[] = []
     const modelRequests: CapturedRequest[] = []
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+    const srv = createServer((req, res) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
       req.on("end", () => {
-        const raw = Buffer.concat(chunks)
+        const raw = Buffer.concat(parts)
         let json: Record<string, unknown> | undefined
         if (raw.length > 0) {
           try {
@@ -172,19 +185,18 @@ void run()
         respond(entry, req, res)
       })
     })
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    const addr = server.address()
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    await new Promise<void>((ready) => { srv.listen(0, "127.0.0.1", ready) })
+    const bound = srv.address()
+    const listenPort = bound && typeof bound === "object" ? bound.port : 0
     return {
-      baseUrl: `http://127.0.0.1:${port}/v1`,
+      baseUrl: `http://127.0.0.1:${listenPort}/v1`,
       requests,
       modelRequests,
-      close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+      close: () => new Promise<void>((done) => { srv.close(() => done()) }),
     }
   }
 }
-import { isolateClaudeCredentials, startAnthropicServer, withClaudeFixture } from node
+import { createSignalLatch, isolateClaudeCredentials, makeBaseRuntime, startAnthropicServer, withClaudeFixture } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -199,15 +211,18 @@ function makeRuntime(
     ANTHROPIC_BASE_URL: baseUrl,
     ...extra,
   }
-  return {
-    character: { name: "Ada", bio: [] },
-    getSetting: (key: string) => settings[key] ?? null,
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
-    emitEvent: async (type: string, payload: unknown) => {
-      events?.push({ type, payload })
-    },
-    reportError: () => undefined,
-  } as unknown as IAgentRuntime
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async (type: string | string[], payload: unknown) => {
+    const names = Array.isArray(type) ? type : [type]
+    for (const name of names) {
+      events?.push({ type: name, payload })
+    }
+  }
+  runtime.reportError = () => undefined
+  return runtime
 }
 
 function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: unknown) => unknown) {
@@ -238,9 +253,9 @@ it('Return only complete reported Anthropic workflow usage from the same respons
   try {
     const runtime = makeRuntime(server.baseUrl)
     const ordinary = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37 })
-    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
     complete = false
-    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
     assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
       "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
       "Done.", undefined, 3,
@@ -262,14 +277,14 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
       }))
     })
     try {
-      const result = (await handleTextLarge(makeRuntime(server.baseUrl, {}, events), {
+      const result = await handleTextLarge(makeRuntime(server.baseUrl, {}, events), {
         system: "You are a deterministic coding assistant.",
         prompt: "List workspace files.",
         tools: [
           { name: "READ", description: "Read file.", parameters: { type: "object", properties: { path: { type: "string" } } } },
           { name: "SHELL", description: "Run shell.", parameters: { type: "object", properties: { command: { type: "string" } } } },
         ],
-      })) as unknown as GenerateTextResult
+      })
       const sent = server.requests[0]?.json
       assert.deepStrictEqual(sent?.system, [
         { type: "text", text: "You are a deterministic coding assistant.", cache_control: { type: "ephemeral" } },
@@ -1090,6 +1105,73 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         await restoreCredentials()
       }
     } finally {
+      await server.close()
+    }
+  })
+
+  it('cancels an aborted Anthropic request before or during flight without completing (spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
+    const inFlightResponses: Array<() => void> = []
+    const connected = createSignalLatch()
+    const server = await startAnthropicServer((_captured, req, res) => {
+      connected.trigger()
+      req.on("close", () => {
+        if (!res.writableEnded) res.end()
+      })
+      inFlightResponses.push(() => {
+        if (!res.writableEnded) res.end()
+      })
+    })
+    try {
+      const runtime = makeRuntime(server.baseUrl)
+      const preAborted = new AbortController()
+      preAborted.abort(new Error("caller cancelled"))
+      const preErr = await handleTextSmall(runtime, {
+        prompt: "should cancel before wire",
+        maxTokens: 32,
+        signal: preAborted.signal,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.ok(preErr instanceof Error)
+      assert.strictEqual(server.requests.length, 0)
+
+      const liveAbort = new AbortController()
+      const pending = handleTextSmall(runtime, {
+        prompt: "hang until aborted",
+        maxTokens: 32,
+        signal: liveAbort.signal,
+      })
+      await connected.promise
+      liveAbort.abort(new Error("aborted in flight"))
+      const liveErr = await pending.then(() => undefined, (error: unknown) => error)
+      assert.ok(liveErr instanceof Error)
+
+      const session = createAnthropicSession()
+      try {
+        const begun = await session.dispatch({
+          type: "beginAnthropic",
+          auth: "AnthropicApi",
+          input: { hasNativeMessages: false, hasTools: false, hasToolChoice: false, hasSchema: false, wantsStream: false, streamingAllowed: true },
+          capacity: 64,
+          cap: { tag: "AutoCap" },
+        })
+        const cancelled = await session.dispatch({ type: "cancelAnthropic" })
+        const finishAfterCancel = await session.dispatch({
+          type: "finishAnthropic",
+          reason: "EndTurn",
+          nativeShapeValid: false,
+          usageAvailable: true,
+        })
+        const finalState = await session.observe()
+        assert.deepStrictEqual([begun, cancelled, finishAfterCancel, finalState.phase], [
+          "accepted",
+          "accepted",
+          "refused",
+          "AnthropicCancelled",
+        ])
+      } finally {
+        await session.dispose()
+      }
+    } finally {
+      for (const close of inFlightResponses) close()
       await server.close()
     }
   })

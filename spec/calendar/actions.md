@@ -969,3 +969,85 @@ pure def lawDeleteNamesItsTarget(targetVersioned: bool, changedVersioned: bool):
 pure def lawUnversionedTargetHasNoReceipt(op: ChangeOp, changedVersioned: bool): bool =
   receiptVersion(op, false, changedVersioned) == NoVersion
 ```
+
+### CALENDAR reads and changes the owner's calendar in calendar, automation and general contexts
+
+The owner's agent offers `CALENDAR` to the owner alone in the calendar,
+automation and general contexts, disclosed only where the owner alone hears
+the turn. Its read operations (`search_events`, `next_event`, `trip_window`,
+`check_availability`, `propose_times`) change nothing. Its write operations
+(`create_event`, `update_event`, `delete_event`) either queue an owner
+approval or commit immediately through the calendar mutation ledger, filing
+a durable receipt for each applied change. Because the mutation ledger runs
+in its own machine and returns a durable receipt rather than a proof of this
+spec, each write effect is filed as a debt here.
+
+```quint
+import actionInput as AI from "../core/actionInput"
+type CalendarScope = Instance | ThisAndFollowing | Series
+type MaybeScope = NoScope | SomeScope({ given: CalendarScope })
+type CalendarStatedClock = Start | Range | None
+type MaybeStatedClock = NoStatedClock | SomeStatedClock({ given: CalendarStatedClock })
+type CalendarOwnerAnswer = Yes | No
+type MaybeOwnerAnswer = NoOwnerAnswer | SomeOwnerAnswer({ given: CalendarOwnerAnswer })
+type CalendarActionInput = SearchEvents({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    date: AI::MaybeText, endDate: AI::MaybeText, calendarId: AI::MaybeText,
+    account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | NextEvent({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | TripWindow({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | CheckAvailability({
+    timeMin: AI::MaybeText, timeMax: AI::MaybeText, calendarId: AI::MaybeText,
+    account: AI::MaybeText, timeZone: AI::MaybeText, statedClock: MaybeStatedClock,
+    morningOnly: AI::MaybeFlag, afternoonOnly: AI::MaybeFlag
+  })
+  | ProposeTimes({
+    timeMin: AI::MaybeText, timeMax: AI::MaybeText, durationMinutes: AI::MaybeInt,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText,
+    statedClock: MaybeStatedClock, morningOnly: AI::MaybeFlag, afternoonOnly: AI::MaybeFlag
+  })
+  | CreateEvent({
+    calendarId: AI::MaybeText, account: AI::MaybeText, title: AI::MaybeText,
+    description: AI::MaybeText, location: AI::MaybeText, startAt: AI::MaybeText,
+    endAt: AI::MaybeText, isAllDay: AI::MaybeFlag, timeZone: AI::MaybeText,
+    durationMinutes: AI::MaybeInt, confirmedPastStart: AI::MaybeFlag,
+    reviewBeforeCreate: AI::MaybeFlag, reviewBeforeSaving: AI::MaybeFlag,
+    repeat: AI::MaybeText, repeatUntil: AI::MaybeText, skipStarts: AI::MaybeTexts,
+    attendees: AI::MaybeTexts, statedClock: MaybeStatedClock, phoneCalendar: AI::MaybeFlag
+  })
+  | UpdateEvent({
+    eventId: AI::MaybeText, query: AI::MaybeText, timeMin: AI::MaybeText,
+    timeMax: AI::MaybeText, calendarId: AI::MaybeText, account: AI::MaybeText,
+    title: AI::MaybeText, description: AI::MaybeText, location: AI::MaybeText,
+    startAt: AI::MaybeText, endAt: AI::MaybeText, isAllDay: AI::MaybeFlag,
+    timeZone: AI::MaybeText, addGuests: AI::MaybeTexts, removeGuests: AI::MaybeTexts,
+    notifyAttendees: AI::MaybeFlag, recurrenceScope: MaybeScope, statedClock: MaybeStatedClock
+  })
+  | Delete_event({
+    eventId: AI::MaybeText, query: AI::MaybeText, timeMin: AI::MaybeText,
+    timeMax: AI::MaybeText, calendarId: AI::MaybeText, account: AI::MaybeText,
+    timeZone: AI::MaybeText, notifyAttendees: AI::MaybeFlag,
+    recurrenceScope: MaybeScope, ownerAnswer: MaybeOwnerAnswer
+  })
+pure val ledgerKeepsReceipt = "the calendar mutation ledger commits the change in its own machine and returns its durable receipt rather than a proof of this spec"
+pure val calendarAction: Action = {
+  name: "CALENDAR",
+  contexts: Set(C::Calendar, C::Automation, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [
+    { name: "calendar.event.create", on: "CreateEvent", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable },
+    { name: "calendar.event.update", on: "UpdateEvent", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable },
+    { name: "calendar.event.delete", on: "Delete_event", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable }
+  ]
+}
+```

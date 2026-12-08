@@ -235,6 +235,9 @@ pure def lawIssuingMessageCannotConfirm(s: ShellSession, digest: str, cwd: str, 
 pure def stepBgCursorMonotone(before: ShellSession, via: str, after: ShellSession): bool =
   via == "pollBackground" implies after.bgStdoutCursor >= before.bgStdoutCursor
 pure def sometimesDestructiveConfirmed(s: ShellSession): bool = s.destructiveRuns > 0
+pure val eval_witness_sometimesDestructiveConfirmed = (("issueChallenge", "d1", "/work", "owner", "m1"), ("consumeChallenge", "d1", "/work", "owner", "m2"))
 pure def sometimesBgPolledAndKilled(s: ShellSession): bool = s.bgStatus == BgKilled and s.bgStdoutCursor > 0
+pure val eval_witness_sometimesBgPolledAndKilled = ("startBackground", ("appendBgOutput", 10), ("pollBackground", 0), "killBackground")
 pure def sometimesArtifactPaged(s: ShellSession): bool = s.artifactReads > 0
+pure val eval_witness_sometimesArtifactPaged = (("createArtifact", 100), ("readArtifactPage", 0, 50))
 ```

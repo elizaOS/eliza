@@ -325,6 +325,7 @@ export function computeNextCronRunAtMs(
   const cutoff = Math.min(start + CRON_SCAN_WINDOW_MS, MAX_REPRESENTABLE_MS)
 
   const formatter = timezone && timezone !== "UTC" ? buildTzFormatter(timezone) : null
+  if (timezone && timezone !== "UTC" && !formatter) return null
   let checkedDay = Number.NaN
   let dayCanMatch = false
 

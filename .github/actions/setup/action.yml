@@ -459,6 +459,10 @@ runs:
       with:
         java-version: "21"
         distribution: temurin
+        cache: gradle
+        cache-dependency-path: |
+          packages/os/android/**/*.gradle
+          packages/os/android/host-templates/toolchain.json
     - name: Set up Android SDK
       if: steps.flags.outputs.android == 'true'
       uses: android-actions/setup-android@v4

@@ -907,7 +907,7 @@ export {
 } from "./security/secret-swap.vibe"
 export { ownerReplyText, restoreOwnerReplyText, withOwnerReplyScope } from "./security/owner-reply.vibe"
 export { privacyPlugin, type PrivacyMode } from "./security/privacy-plugin.vibe"
-export { AgentEventService, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
+export { AgentEventService, agentEventServiceKey, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
 export {
   bridgeActionCompletedToStreams,
   bridgeActionStartedToStreams,
@@ -937,6 +937,7 @@ export {
 export {
   NotificationNativeError,
   NotificationService,
+  notificationServiceKey,
   type NotificationServiceAvailability,
   type NotificationServiceLifecycleRuntime,
   type NotificationServiceRecovery,
@@ -1194,12 +1195,17 @@ export {
 } from "./kinds/setting.vibe"
 export {
   loadService,
+  serviceContractKey,
   serviceKey,
   ServiceNotLoaded,
   serviceOf,
+  servicesOf,
   type ServiceClassFor,
   type ServiceInstance,
   type ServiceKey,
+  type ServiceListRuntime,
+  type ServiceLoadRuntime,
+  type ServiceLookupRuntime,
 } from "./kinds/service.vibe"
 export {
   type OptimizationRootDirResolver,
@@ -1207,7 +1213,6 @@ export {
 } from "./runtime/agent-settings.vibe"
 export { getAmbientSingleton } from "./ambient-context.vibe"
 export { own } from "./owned.vibe"
-export { errorText } from "./utils/errors.vibe"
 export { failWhenAborted, timerDelay } from "./utils/retry.vibe"
 export { processEnv, rawEnv } from "./utils/environment.vibe"
 export { parseJSONObjectFromText } from "./utils/json5-model-output.vibe"

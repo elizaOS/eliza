@@ -1,11 +1,25 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"; spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
-import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
+import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type Memory, type TargetInfo } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { SlackAccountsWire, SlackDraftWire, slackAgent, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
-import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackUserScopes, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import {
+  SlackWebhookReplayGuard,
+  computeSlackV0Signature,
+  createSlackInbound,
+  decodeSlackText,
+  fetchSlackFileBytes,
+  isTrustedSlackFileUrl,
+  slackConversationOf,
+  slackModuleWith,
+  slackUserScopes,
+  slackWriteRetries,
+  verifySlackWebhookRequest,
+  type SlackChannelRecord,
+  type SlackConnection,
+} from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
@@ -14,6 +28,8 @@ module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
   import { Redacted, Schema } from "effect"
+  import { AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import type { FetchLike } from "@elizaos/core-node"
   import { Schemas, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
   export type FirstAnswer = "502" | "reset" | "429"
@@ -63,28 +79,67 @@ module node {
   export function slackToken(value: string): Redacted.Redacted<SecretSlackToken> {
     return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretSlackToken)(value))
   }
+
+  /** @throws {never} */
+  export function makeMockFileFetch(
+    mode: "ok" | "html" | "redirect-login" | "forbidden" | "oversized",
+    authHeaders: (string | null)[],
+  ): FetchLike {
+    return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers)
+      authHeaders.push(headers.get("authorization"))
+      if (mode === "ok") {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "image/png; charset=binary" },
+        })
+      }
+      if (mode === "html") {
+        return new Response("<html><body>Sign in to Slack</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        })
+      }
+      if (mode === "redirect-login") {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (target.startsWith("https://files.slack.com/")) {
+          return new Response(null, { status: 302, headers: { location: "https://slack.com/signin" } })
+        }
+        return new Response("ok", { status: 200, headers: { "content-type": "application/octet-stream" } })
+      }
+      if (mode === "forbidden") {
+        return new Response("forbidden", { status: 403 })
+      }
+      return new Response(new Uint8Array(64), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      })
+    }
+  }
+  /** @throws {never} */
+  export function slackRuntime(handled: Memory[]): IAgentRuntime {
+    const memories = new Map<string, Memory>()
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "SlackTest", bio: [] }, logLevel: "fatal" })
+    runtime.ensureConnection = async () => undefined
+    runtime.createMemory = async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) }
+    runtime.getMemoryById = async (id: UUID) => memories.get(id) ?? null
+    runtime.messageService = {
+      handleMessage: async (_rt, memory, callback) => {
+        handled.push(memory)
+        if (callback) await callback({ text: `ack:${memory.content.text ?? ""}` })
+        return { outcome: { status: "completed", effects: [] }, didRespond: true, responseContent: null, responseMessages: [], mode: "simple" }
+      },
+      shouldRespond: () => ({ shouldRespond: true, skipEvaluation: true, reason: "test" }),
+      deleteMessage: async () => undefined,
+      clearChannel: async () => undefined,
+    }
+    return runtime
+  }
 }
-import { noteBytes, outcome, slackApi, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
-
-function slackRuntime(handled: Memory[]): IAgentRuntime {
-  const memories = new Map<string, Memory>()
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
-    ensureConnection: async () => undefined,
-    createMemory: async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) },
-    getMemoryById: async (id: UUID) => memories.get(id) ?? null,
-    messageService: {
-      handleMessage: async (_rt: IAgentRuntime, memory: Memory, callback: (reply: Content) => Promise<Memory[]>) => {
-        handled.push(memory)
-        await callback({ text: `ack:${memory.content.text ?? ""}` })
-      },
-    },
-  }
-  return runtime as unknown as IAgentRuntime
-}
 
 function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
   return {
@@ -201,7 +256,7 @@ const openServedAgent = (routes: Parameters<typeof serve>[0]) => effect {
 }
 
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
-  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
+  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\"; spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\"; spec/slack/reviewedSend.md, \"Story: Send what I approved to Slack, once, and tell me what happened\"; spec/slack/activity.md, \"Story: Be told when someone needs me on Slack\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const defaultRedirect = "app.example://slack/oauth/callback"
@@ -1331,5 +1386,105 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         slack.close()
       }
     })
+  })
+})
+
+describe('Slack security hardening for webhooks and inbound file downloads (spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads")', () => {
+  it('verifies Slack v0 HMAC-SHA256 signatures, enforces timestamp freshness, and evicts bounded replay keys (spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection")', () => {
+    const secret = "test-slack-signing-secret"
+    const body = JSON.stringify({ type: "event_callback", event_id: "Ev1" })
+    const nowSec = 1_700_000_000
+    const tsHeader = String(nowSec - 10)
+    const validSig = computeSlackV0Signature(secret, tsHeader, body)
+    const guard = new SlackWebhookReplayGuard()
+
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: "", rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, nowSec }, guard),
+      { verified: false, reason: "missing_headers" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: "not-a-ts", signatureHeader: validSig, nowSec }, guard),
+      { verified: false, reason: "invalid_timestamp" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: String(nowSec - 600), signatureHeader: computeSlackV0Signature(secret, String(nowSec - 600), body), eventId: "EvStale", nowSec }, guard),
+      { verified: false, reason: "stale_timestamp", replayKey: "EvStale" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: "v0=0000", eventId: "EvBadSig", nowSec }, guard),
+      { verified: false, reason: "invalid_signature", replayKey: "EvBadSig" },
+    )
+    assert.deepStrictEqual(guard.getState().seenKeys, [])
+
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
+      { verified: true, replayKey: "ev1" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
+      { verified: false, reason: "replayed", replayKey: "ev1" },
+    )
+
+    for (const eventId of ["ev2", "ev3", "ev4"]) {
+      assert.deepStrictEqual(
+        verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId, nowSec }, guard),
+        { verified: true, replayKey: eventId },
+      )
+    }
+    assert.deepStrictEqual(guard.getState(), {
+      maxWindowSec: 300,
+      maxSeen: 3,
+      seenKeys: ["ev2", "ev3", "ev4"],
+      acceptedCount: 4,
+      rejectedCount: 3,
+    })
+
+    guard.reset()
+    assert.deepStrictEqual(guard.getState().seenKeys, [])
+  })
+
+  it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
+    assert.deepStrictEqual(
+      [
+        isTrustedSlackFileUrl("https://files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://files.slack-gov.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("http://files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://evil.example/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("not-a-url"),
+      ],
+      [true, true, false, false, false, false],
+    )
+
+    const authHeaders: (string | null)[] = []
+    const downloaded = try fetchSlackFileBytes(
+      "https://files.slack.com/files-pri/T1-F1/report.png",
+      Redacted.make("xoxb-secret-token"),
+      { maxBytes: 1024, fetchImpl: makeMockFileFetch("ok", authHeaders) },
+    )
+    assert.deepStrictEqual(
+      [Array.from(downloaded.buffer), downloaded.contentType, authHeaders],
+      [[1, 2, 3, 4], "image/png", ["Bearer xoxb-secret-token"]],
+    )
+
+    const failureCode = (url: string, mode?: "ok" | "html" | "redirect-login" | "forbidden" | "oversized", maxBytes = 1024, expectedMimeType?: string) =>
+      Effect.match(
+        fetchSlackFileBytes(url, "xoxb-test", {
+          maxBytes,
+          ...(mode === undefined ? {} : { fetchImpl: makeMockFileFetch(mode, []) }),
+          ...(expectedMimeType === undefined ? {} : { expectedMimeType }),
+        }),
+        { onFailure: (error) => error.code, onSuccess: () => "OK" as const },
+      )
+
+    assert.strictEqual(try failureCode("not-a-url"), "SLACK_FILE_URL_INVALID")
+    assert.strictEqual(try failureCode("http://files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://evil.example/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html"), "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html"), "OK")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
   })
 })

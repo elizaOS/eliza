@@ -97,7 +97,11 @@ const FilesTrash = Schema.Union([
   Schema.Struct({ type: Schema.Literal("files_trash"), shown: Shown }),
 ])
 const namesShown = (operation: object) => "shown" in operation
-const FilesFolderCreate = Schema.Struct({ type: Schema.Literal("files_folder_create"), parent: FolderPath, name: FileName })
+schema FilesFolderCreate {
+  readonly type: "files_folder_create"
+  readonly parent: FolderPath
+  readonly name: FileName
+}
 
 function absoluteUtc(value: string): boolean {
   const time = Date.parse(value)
@@ -141,7 +145,10 @@ const ReviewInstant = Schema.String.check(Schema.isMaxLength(30), Schema.makeFil
 const ReviewDay = Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\d$/), Schema.makeFilter(realDate))
 const ReviewZone = Schema.String.check(Schema.isMaxLength(100), Schema.makeFilter(knownZone))
 const CalendarId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/))
-const NoteSelection = Schema.Struct({ id: operationId, revision: Revision })
+schema NoteSelection {
+  readonly id: operationId
+  readonly revision: Revision
+}
 const SelectedNotes = Schema.Struct({
   type: Schema.Literal("read_selected_notes"),
   notes: Schema.Array(NoteSelection).check(
@@ -271,7 +278,10 @@ const LibrarySearch = Schema.Struct({
   type: Schema.Literal("photo_library_search"), kind: Schema.optionalKey(Schema.Literals(["image", "video", "all"])),
   ...mediaDates, favorites: Schema.optionalKey(Schema.Boolean), limit: Schema.optionalKey(bounded(1, librarySearchMostItems))
 }).check(Schema.makeFilter(orderedMediaDates))
-const LibraryInspect = Schema.Struct({ type: Schema.Literal("photo_library_inspect"), id: MediaId })
+schema LibraryInspect {
+  readonly type: "photo_library_inspect"
+  readonly id: MediaId
+}
 const LibrarySelect = Schema.Struct({ type: Schema.Literal("photo_library_select"), ids: MediaIds(reviewedMostItems) })
 const LibraryReview = Schema.Struct({
   type: Schema.Literal("photo_library_review"), action: MediaAction,
@@ -292,7 +302,10 @@ const LibrarySearchResult = Schema.Struct({
   kind: Schema.Literal("photo_library_search"), scope: Schema.Literals(["full", "partial", "selected"]),
   items: Schema.Array(MediaSummary).check(Schema.isMaxLength(librarySearchMostItems)), more: Schema.Boolean
 })
-const LibraryInspectResult = Schema.Struct({ kind: Schema.Literal("photo_library_inspect"), item: MediaSummary })
+schema LibraryInspectResult {
+  readonly kind: "photo_library_inspect"
+  readonly item: MediaSummary
+}
 const LibrarySelectResult = Schema.Struct({
   kind: Schema.Literal("photo_library_select"), selected: bounded(0, reviewedMostItems), missing: bounded(0, reviewedMostItems)
 })
@@ -330,8 +343,15 @@ const openItem = (operation: PhotoReview) => "selected" in operation && operatio
 const targetsOf = (operation: PhotoReview) =>
   photoTargets(openItem(operation), operation.ids?.length ?? 0)
 
-const PhotosFilterResult = Schema.Struct({ kind: Schema.Literal("photos_filter"), shown: MediaCount, more: Schema.Boolean })
-const PhotosOpenResult = Schema.Struct({ kind: Schema.Literal("photos_open"), opened: Schema.Boolean })
+schema PhotosFilterResult {
+  readonly kind: "photos_filter"
+  readonly shown: MediaCount
+  readonly more: boolean
+}
+schema PhotosOpenResult {
+  readonly kind: "photos_open"
+  readonly opened: boolean
+}
 const photosReviewResult = <K extends string>(kind: K, maximum: number) => Schema.Struct({
   kind: Schema.Literal(kind), status: Schema.Literal("review_opened"), count: bounded(1, maximum), missing: bounded(0, maximum)
 })

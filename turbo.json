@@ -10,7 +10,7 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
-    ".cache/toolchain.json"
+    ".cache/toolchain-runtime.json"
   ],
   "tasks": {
     "gen": {
@@ -252,6 +252,7 @@
         "^build"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "*",
         "!.git",
         "!*.md",
@@ -269,6 +270,7 @@
         ".cache/test-result-*.json"
       ],
       "env": [
+        "RUSTUP_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -281,6 +283,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -317,6 +320,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
@@ -352,6 +356,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -388,6 +393,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         ".gitignore",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -432,6 +438,7 @@
     },
     "//#selftest:examples": {
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
@@ -456,6 +463,8 @@
         "//#typecheck",
         "//#test",
         "vibestack-studio#test",
+        "@repo/console#typecheck",
+        "@repo/console#test",
         "@elizaos/core#build",
         "@elizaos/core#typecheck",
         "@elizaos/core#test",
@@ -582,35 +591,49 @@
         "@elizaos/plugin-meetings#typecheck",
         "@elizaos/capacitor-action-journal#build",
         "@elizaos/capacitor-action-journal#typecheck",
+        "@elizaos/capacitor-action-journal#test",
         "@elizaos/native-activity-tracker#build",
         "@elizaos/native-activity-tracker#typecheck",
         "@elizaos/native-activity-tracker#test",
         "@elizaos/capacitor-appblocker#build",
         "@elizaos/capacitor-appblocker#typecheck",
+        "@elizaos/capacitor-appblocker#test",
         "@elizaos/capacitor-canvas#build",
         "@elizaos/capacitor-canvas#typecheck",
+        "@elizaos/capacitor-canvas#test",
         "@elizaos/plugin-native-contacts#build",
         "@elizaos/plugin-native-contacts#typecheck",
+        "@elizaos/plugin-native-contacts#test",
         "@elizaos/capacitor-eliza-tasks#build",
         "@elizaos/capacitor-eliza-tasks#typecheck",
+        "@elizaos/capacitor-eliza-tasks#test",
         "@elizaos/plugin-native-filesystem#build",
         "@elizaos/plugin-native-filesystem#typecheck",
+        "@elizaos/plugin-native-filesystem#test",
         "@elizaos/capacitor-gateway#build",
         "@elizaos/capacitor-gateway#typecheck",
+        "@elizaos/capacitor-gateway#test",
         "@elizaos/capacitor-location#build",
         "@elizaos/capacitor-location#typecheck",
+        "@elizaos/capacitor-location#test",
         "@elizaos/capacitor-owned-media#build",
         "@elizaos/capacitor-owned-media#typecheck",
+        "@elizaos/capacitor-owned-media#test",
         "@elizaos/plugin-native-messages#build",
         "@elizaos/plugin-native-messages#typecheck",
+        "@elizaos/plugin-native-messages#test",
         "@elizaos/capacitor-mobile-signals#build",
         "@elizaos/capacitor-mobile-signals#typecheck",
+        "@elizaos/capacitor-mobile-signals#test",
         "@elizaos/capacitor-notification-mirror#build",
         "@elizaos/capacitor-notification-mirror#typecheck",
+        "@elizaos/capacitor-notification-mirror#test",
         "@elizaos/capacitor-passwords#build",
         "@elizaos/capacitor-passwords#typecheck",
+        "@elizaos/capacitor-passwords#test",
         "@elizaos/plugin-native-phone#build",
         "@elizaos/plugin-native-phone#typecheck",
+        "@elizaos/plugin-native-phone#test",
         "@elizaos/capacitor-photo-graph#build",
         "@elizaos/capacitor-photo-graph#typecheck",
         "@elizaos/capacitor-photo-graph#test",
@@ -619,18 +642,25 @@
         "@elizaos/capacitor-safari-extension#test",
         "@elizaos/plugin-native-settings#build",
         "@elizaos/plugin-native-settings#typecheck",
+        "@elizaos/plugin-native-settings#test",
         "@elizaos/native-plugin-shared-types#build",
         "@elizaos/native-plugin-shared-types#typecheck",
+        "@elizaos/native-plugin-shared-types#test",
         "@elizaos/capacitor-swabble#build",
         "@elizaos/capacitor-swabble#typecheck",
+        "@elizaos/capacitor-swabble#test",
         "@elizaos/capacitor-system#build",
         "@elizaos/capacitor-system#typecheck",
+        "@elizaos/capacitor-system#test",
         "@elizaos/capacitor-talkmode#build",
         "@elizaos/capacitor-talkmode#typecheck",
+        "@elizaos/capacitor-talkmode#test",
         "@elizaos/capacitor-websiteblocker#build",
         "@elizaos/capacitor-websiteblocker#typecheck",
+        "@elizaos/capacitor-websiteblocker#test",
         "@elizaos/plugin-native-wifi#build",
         "@elizaos/plugin-native-wifi#typecheck",
+        "@elizaos/plugin-native-wifi#test",
         "@elizaos/plugin-network#build",
         "@elizaos/plugin-network#typecheck",
         "@elizaos/plugin-network#test",
@@ -970,6 +1000,7 @@
         "build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/.cache/toolchain.json",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vibestack/fixtures/**",
         "$TURBO_ROOT$/vibestack/proof/lib.dfy",

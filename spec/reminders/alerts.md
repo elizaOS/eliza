@@ -305,10 +305,14 @@ pure val fair_calendarSnoozeSaved = "weak"
 
 ```quint
 pure def sometimesCompletedFromBanner(s: Alerts): bool = s.entries.some(e => e.phase == Completed and e.attempt.outcome == A::Confirmed)
+pure val eval_witness_sometimesCompletedFromBanner = (("schedule", 1, 100, 1, 50), ("fire", 1, 100), ("completeFromBanner", 1, 1), ("syncAnswered", 1, 1, true, true))
 
 pure def sometimesSnoozedFromBanner(s: Alerts): bool = s.entries.some(e => e.phase == Snoozed and e.snoozedUntil > 0)
+pure val eval_witness_sometimesSnoozedFromBanner = (("schedule", 1, 100, 1, 50), ("fire", 1, 100), ("snoozeFromBanner", 1, 1, 200, 100))
 
 pure def sometimesDismissedFromBanner(s: Alerts): bool = s.entries.some(e => e.phase == Dismissed)
+pure val eval_witness_sometimesDismissedFromBanner = (("schedule", 1, 100, 1, 50), ("fire", 1, 100), ("dismissFromBanner", 1, 1))
 
 pure def sometimesSnoozedFiresAgain(s: Alerts): bool = s.entries.some(e => e.phase == Ringing and e.snoozedUntil > 0)
+pure val eval_witness_sometimesSnoozedFiresAgain = (("schedule", 1, 100, 1, 50), ("fire", 1, 100), ("snoozeFromBanner", 1, 1, 200, 100), ("fire", 1, 200))
 ```

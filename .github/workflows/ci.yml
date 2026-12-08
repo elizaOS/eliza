@@ -54,7 +54,7 @@ jobs:
   prepare-gen:
     name: Prepare shared spec generation cache
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       key: ${{ steps.gen-key.outputs.key }}
     env: &cache-env
@@ -701,7 +701,7 @@ jobs:
     needs: [prepare-gen, vibestack-precompute-simulations, build-typecheck, test-heavy, test-plugins]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

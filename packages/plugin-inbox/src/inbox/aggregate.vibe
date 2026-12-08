@@ -1,0 +1,243 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import type { IAgentRuntime, Memory } from "@elizaos/core"
+import { sha256Hex } from "@elizaos/plugin-inbox-client"
+import { cleanEmptyClaimAllowed } from "../../gen/inbox__triage.effect.vibe"
+import { INBOX_PLATFORMS, type InboxDegradedPlatform, type InboxItem, type InboxPlatform, type InboxSummaryEntry } from "./types.vibe"
+
+export type InboxFetcher = (args: {
+  readonly runtime: IAgentRuntime
+  readonly requester?: Memory
+  readonly since?: string
+  readonly limit?: number
+  readonly query?: string
+}) => Promise<readonly InboxItem[]>
+
+export type InboxFetchers = Record<InboxPlatform, InboxFetcher>
+
+export type InboxReplyDispatcher = (args: {
+  readonly runtime: IAgentRuntime
+  readonly source: string
+  readonly sourceMessageId: string
+  readonly body: string
+}) => Promise<{ readonly ok: boolean; readonly externalId?: string; readonly reason?: string }>
+
+export type InboxArchiveDispatcher = (args: {
+  readonly runtime: IAgentRuntime
+  readonly source: string
+  readonly sourceMessageId: string
+}) => Promise<{ readonly ok: boolean; readonly reason?: string }>
+
+function createUnavailableFetcher(platform: InboxPlatform): InboxFetcher {
+  return async () => {
+    throw new Error(`no inbox source registered for ${platform}`)
+  }
+}
+
+const defaultFetchers: InboxFetchers = {
+  gmail: createUnavailableFetcher("gmail"),
+  slack: createUnavailableFetcher("slack"),
+  discord: createUnavailableFetcher("discord"),
+  telegram: createUnavailableFetcher("telegram"),
+  imessage: createUnavailableFetcher("imessage"),
+  whatsapp: createUnavailableFetcher("whatsapp"),
+}
+
+interface InboxChannelBindings {
+  fetchers: InboxFetchers
+  reply: InboxReplyDispatcher | null
+  archive: InboxArchiveDispatcher | null
+}
+
+const runtimeBindings = new WeakMap<IAgentRuntime, InboxChannelBindings>()
+
+function bindingsFor(runtime: IAgentRuntime): InboxChannelBindings {
+  const existing = runtimeBindings.get(runtime)
+  if (existing !== undefined) return existing
+  const created: InboxChannelBindings = { fetchers: { ...defaultFetchers }, reply: null, archive: null }
+  runtimeBindings.set(runtime, created)
+  return created
+}
+
+export function setInboxFetchers(runtime: IAgentRuntime, next: Partial<InboxFetchers>): void {
+  const bindings = bindingsFor(runtime)
+  bindings.fetchers = { ...bindings.fetchers, ...next }
+}
+
+export function setInboxDispatchers(
+  runtime: IAgentRuntime,
+  next: {
+    readonly reply?: InboxReplyDispatcher | null
+    readonly archive?: InboxArchiveDispatcher | null
+  },
+): void {
+  const bindings = bindingsFor(runtime)
+  if ("reply" in next) bindings.reply = next.reply ?? null
+  if ("archive" in next) bindings.archive = next.archive ?? null
+}
+
+export function getInboxDispatchers(runtime: IAgentRuntime): { readonly reply: InboxReplyDispatcher | null; readonly archive: InboxArchiveDispatcher | null } {
+  const bindings = bindingsFor(runtime)
+  return { reply: bindings.reply, archive: bindings.archive }
+}
+
+export function clearInboxChannelBindings(runtime: IAgentRuntime): void {
+  runtimeBindings.delete(runtime)
+}
+
+export function normalizeInboxPlatform(value: unknown): InboxPlatform | null {
+  if (typeof value !== "string") return null
+  const lower = value.trim().toLowerCase()
+  return (INBOX_PLATFORMS as readonly string[]).includes(lower) ? (lower as InboxPlatform) : null
+}
+
+export function resolveInboxPlatforms(input: readonly string[] | undefined): readonly InboxPlatform[] {
+  if (!input || input.length === 0) return [...INBOX_PLATFORMS]
+  const seen = new Set<InboxPlatform>()
+  for (const raw of input) {
+    const norm = normalizeInboxPlatform(raw)
+    if (norm) seen.add(norm)
+  }
+  return [...seen]
+}
+
+export function stripSubjectReplyPrefixes(value: string): string {
+  let cursor = 0
+  while (cursor < value.length) {
+    let prefixStart = cursor
+    while (prefixStart < value.length && value[prefixStart]?.trim() === "") prefixStart += 1
+    const colon = value.indexOf(":", prefixStart)
+    if (colon < 0) break
+    const marker = value.slice(prefixStart, colon).trim().toLowerCase()
+    if (marker !== "re" && marker !== "fw" && marker !== "fwd") break
+    cursor = colon + 1
+    while (cursor < value.length && value[cursor]?.trim() === "") cursor += 1
+  }
+  return value.slice(cursor)
+}
+
+export function compareInboxItemsByReceivedAt(a: InboxItem, b: InboxItem): number {
+  const aTime = Date.parse(a.receivedAt)
+  const bTime = Date.parse(b.receivedAt)
+  if (Number.isNaN(aTime) && Number.isNaN(bTime)) return a.id.localeCompare(b.id)
+  if (Number.isNaN(aTime)) return 1
+  if (Number.isNaN(bTime)) return -1
+  if (bTime !== aTime) return bTime - aTime
+  return a.id.localeCompare(b.id)
+}
+
+function dedupeKey(item: InboxItem): string {
+  return item.threadKey ? `thread:${item.platform}::${item.threadKey}` : `id:${item.platform}::${item.id}`
+}
+
+export function dedupeInboxItems(items: readonly InboxItem[]): readonly InboxItem[] {
+  const ordered = [...items].sort(compareInboxItemsByReceivedAt)
+  const seen = new Set<string>()
+  const out: InboxItem[] = []
+  for (const item of ordered) {
+    const key = dedupeKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
+export function buildInboxSummary(items: readonly InboxItem[], platforms: readonly InboxPlatform[]): readonly InboxSummaryEntry[] {
+  return platforms.map((platform) => {
+    const matched = items.filter((item) => item.platform === platform)
+    let latestAt: string | null = null
+    for (const item of matched) {
+      if (!latestAt || Date.parse(item.receivedAt) > Date.parse(latestAt)) latestAt = item.receivedAt
+    }
+    return { platform, count: matched.length, latestAt }
+  })
+}
+
+export function canClaimCleanEmptyInbox(messageCount: number, degradedCount: number): boolean {
+  return cleanEmptyClaimAllowed(messageCount, degradedCount)
+}
+
+export effect function fetchInboxItems(args: {
+  readonly runtime: IAgentRuntime
+  readonly requester?: Memory
+  readonly platforms: readonly InboxPlatform[]
+  readonly since?: string
+  readonly limit?: number
+  readonly query?: string
+}): {
+  readonly merged: readonly InboxItem[]
+  readonly totalBeforeDedupe: number
+  readonly degraded: readonly InboxDegradedPlatform[]
+  readonly capped: readonly InboxPlatform[]
+}!! {
+  const sinceMs = args.since ? Date.parse(args.since) : Number.NaN
+  const probeLimit = args.limit !== undefined ? args.limit + 1 : undefined
+
+  const settled = try Effect.forEach(args.platforms, (platform) => effect {
+    const fetcher = bindingsFor(args.runtime).fetchers[platform]
+    const fetched = tryPromise({
+      try: () => fetcher({
+        runtime: args.runtime,
+        ...(args.requester ? { requester: args.requester } : {}),
+        ...(args.since ? { since: args.since } : {}),
+        ...(probeLimit !== undefined ? { limit: probeLimit } : {}),
+        ...(args.query ? { query: args.query } : {}),
+      }),
+      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+    }) catch (error) => ({ failed: true as const, error })
+    if ("failed" in fetched) return { platform, ok: false as const, error: fetched.error }
+    const filtered = Number.isFinite(sinceMs)
+      ? fetched.filter((item) => {
+          const ts = Date.parse(item.receivedAt)
+          return !Number.isFinite(ts) || ts >= sinceMs
+        })
+      : [...fetched]
+    const wasCapped = args.limit !== undefined && filtered.length > args.limit
+    const items = wasCapped && args.limit !== undefined ? filtered.slice(0, args.limit) : filtered
+    return { platform, ok: true as const, items, wasCapped }
+  }, { concurrency: "unbounded" })
+
+  const allItems: InboxItem[] = []
+  const degraded: InboxDegradedPlatform[] = []
+  const capped: InboxPlatform[] = []
+  for (const row of settled) {
+    if (!row.ok) degraded.push({ platform: row.platform, error: row.error })
+    else {
+      allItems.push(...row.items)
+      if (row.wasCapped) capped.push(row.platform)
+    }
+  }
+  const merged = dedupeInboxItems(allItems)
+  return { merged, totalBeforeDedupe: allItems.length, degraded, capped }
+}
+
+export function normalizeGeneratedGmailReplyDraftBody(value: string): string | null {
+  const lower = value.toLowerCase()
+  const fragments: string[] = []
+  let cursor = 0
+  while (cursor < value.length) {
+    const opener = lower.indexOf("<think>", cursor)
+    if (opener < 0) break
+    const closer = lower.indexOf("</think>", opener + 7)
+    if (closer < 0) break
+    fragments.push(value.slice(cursor, opener), " ")
+    cursor = closer + 8
+  }
+  fragments.push(value.slice(cursor))
+  const withoutThink = fragments.join("").trim()
+  if (!withoutThink) return null
+  const withoutFences = withoutThink.replace(/^```[a-z0-9_-]*\s*/i, "").replace(/\s*```$/i, "").trim()
+  const withoutSubject = withoutFences.replace(/^subject:\s*.+\n+/i, "")
+  const normalized = withoutSubject.replace(/\r\n/g, "\n").replace(/^["'`]+|["'`]+$/g, "").replace(/\n{3,}/g, "\n\n").trim()
+  return normalized.length > 0 ? normalized : null
+}
+
+export function buildGmailReplyPreviewLines(bodyText: string): string[] {
+  const lines = bodyText.split("\n").map((line) => line.trim()).filter((line) => line.length > 0).slice(0, 3)
+  return lines.length > 0 ? lines : [bodyText.trim()].filter(Boolean)
+}
+
+export effect function createGmailMessageId(agentId: string, side: string, grantId: string, externalMessageId: string): string!! {
+  const digest = try sha256Hex(`${agentId}:google:${side}:gmail:${grantId}:${externalMessageId}`)
+  return `life-gmail-${digest.slice(0, 32)}`
+}

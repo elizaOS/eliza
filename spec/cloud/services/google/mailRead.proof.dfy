@@ -28,7 +28,7 @@ lemma lawAReadNeedsTheCapabilityTheStatusReports_ensures(surface: MailSurface, s
 
 lemma GmailTriageReasonsFilter(signals: TriageSignals)
   ensures triageReasons(signals) ==
-    ProofLib.Filter((r: TriageReason) => reasonApplies(signals, r), [typed1_cloud__services__google__mailRead(TriageReason.TriageUnread), typed1_cloud__services__google__mailRead(TriageReason.TriageImportantLabel), typed1_cloud__services__google__mailRead(TriageReason.TriageAddressed), typed1_cloud__services__google__mailRead(TriageReason.TriageNeedsReply), typed1_cloud__services__google__mailRead(TriageReason.TriageAutomated), typed1_cloud__services__google__mailRead(TriageReason.TriageSentBySelf)])
+    ProofLib.Filter((r: TriageReason) => reasonApplies(signals, r), [TriageReason.TriageUnread, TriageReason.TriageImportantLabel, TriageReason.TriageAddressed, TriageReason.TriageNeedsReply, TriageReason.TriageAutomated, TriageReason.TriageSentBySelf])
 {
 }
 
@@ -37,7 +37,7 @@ lemma lawAScoreIsWithinItsRange_ensures(signals: TriageSignals)
 {
   assert 0 <= triageScore(signals) <= 110;
   if triageReasons(signals) == [] {
-    var reasons := [typed1_cloud__services__google__mailRead(TriageReason.TriageUnread), typed1_cloud__services__google__mailRead(TriageReason.TriageImportantLabel), typed1_cloud__services__google__mailRead(TriageReason.TriageAddressed), typed1_cloud__services__google__mailRead(TriageReason.TriageNeedsReply), typed1_cloud__services__google__mailRead(TriageReason.TriageAutomated), typed1_cloud__services__google__mailRead(TriageReason.TriageSentBySelf)];
+    var reasons := [TriageReason.TriageUnread, TriageReason.TriageImportantLabel, TriageReason.TriageAddressed, TriageReason.TriageNeedsReply, TriageReason.TriageAutomated, TriageReason.TriageSentBySelf];
     var applies := (r: TriageReason) => reasonApplies(signals, r);
     GmailTriageReasonsFilter(signals);
     ProofLib.FilterNone(applies, reasons);

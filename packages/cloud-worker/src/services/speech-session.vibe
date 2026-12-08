@@ -1,7 +1,7 @@
 // spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Speech requires consent and the applicable daily allowance"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
-import { providerUseOf, settlementOf } from "../../gen/cloud__services__speechSession.effect.vibe"
+import { apply as applySpeechLifecycle, decodeState as decodeSpeechLifecycle, initial as initialSpeechLifecycle, providerUseOf, settlementOf, type Event as SpeechLifecycleEvent, type NotAState as SpeechLifecycleNotAState, type Rejected as SpeechLifecycleRejected, type Session as SpeechLifecycleSession, type SessionPhase as SpeechLifecyclePhase } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
 import { refused, Refused, wireName } from "../http/refusal.vibe"
@@ -10,7 +10,7 @@ import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../ht
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { hasAccountCompute } from "../billing/policy.vibe"
-import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settle, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -325,19 +325,22 @@ export effect function settleWindow(id: string, window: number, usage: WindowUsa
   const store = try Store
   const now = try Clock.currentTimeMillis
   const rates = try speechRates()
-  const holds = try store.transaction((tx) => windowHolds(tx, id, window))
-  if (holds === undefined) throw refused("NotFound")
-  if (!holds.settled) {
-    const current = try store.transaction((tx) => readSession(tx, id, false))
-    if (!canSettleWindow(current.state, window)) throw refused("SessionClosed")
-    for (const direction of directions) {
-      const key = holdOf(holds, direction)
-      const hold = (try store.transaction((tx) => loadRow(tx, holdRows, key, false))).state
-      try settle(key, settlementFor(direction, hold.phase === "Dispatched", usage, rates))
-    }
-  }
   return try store.transaction(effect (tx: Tx) => {
-    try readSession(tx, id, true)
+    const holds = try windowHolds(tx, id, window)
+    if (holds === undefined) throw refused("NotFound")
+    if (!holds.settled) {
+      const organization = try tx.query("SELECT o.id FROM organizations o JOIN speech_sessions s ON s.organization_id = o.id WHERE s.key = $1 FOR UPDATE OF o", [id])
+      if (organization.length !== 1) throw refused("NotFound")
+      const current = try readSession(tx, id, true)
+      if (!canSettleWindow(current.state, window)) throw refused("SessionClosed")
+      for (const direction of directions) {
+        const key = holdOf(holds, direction)
+        const hold = (try loadRow(tx, holdRows, key, false)).state
+        try settleIn(tx, key, settlementFor(direction, hold.phase === "Dispatched", usage, rates), now)
+      }
+    } else {
+      try readSession(tx, id, true)
+    }
     const marked = try tx.query("UPDATE speech_windows SET settled_at = $3 WHERE session_id = $1 AND number = $2 AND settled_at IS NULL RETURNING number", [id, window, now])
     if (marked.length === 1) try stepSession(tx, id, { type: "settleWindow", window }, now)
     return try closeIfSettled(tx, id, now)
@@ -501,12 +504,19 @@ effect function recordConsent(tx: Tx, { caller, nonce, now, spent }: {
   return expiresAt
 }
 
-const SpeechTicket = Schema.Struct({
-  userId: Schema.NonEmptyString, organizationId: Schema.NonEmptyString,
-  credential: Schema.Struct({ kind: Schema.Literals(["deviceKey", "session"]), digest: Schema.NonEmptyString }),
-  tokenDigest: Schema.NonEmptyString, expiresAt: Schema.Int, credentialExpiresAt: Schema.Int, mintedAt: Schema.Int,
-})
-type SpeechTicket = typeof SpeechTicket.Type
+schema SpeechTicketCredential {
+  readonly kind: "deviceKey" | "session"
+  readonly digest: Schema.NonEmptyString
+}
+schema SpeechTicket {
+  readonly userId: Schema.NonEmptyString
+  readonly organizationId: Schema.NonEmptyString
+  readonly credential: SpeechTicketCredential
+  readonly tokenDigest: Schema.NonEmptyString
+  readonly expiresAt: Schema.Int
+  readonly credentialExpiresAt: Schema.Int
+  readonly mintedAt: Schema.Int
+}
 const decodeTicket = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechTicket))
 
 const createConsent = `
@@ -959,14 +969,14 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const known = windows.get(window)
       if (!known) return
       complete(window)
-      const closed = try Effect.all(directions.map((direction) => Effect.result(effect {
+      const closed = try forEach(directions, (direction) => Effect.result(effect {
         const outcome = settlementFor(direction, known.dispatched, usage, known.rates)
         if (known.receipt.kind === "reserved") try finishInference(known.access, holdOf(known.receipt.holds, direction), outcome)
         else {
           const finish = known.receipt.finishes.get(direction)
           if (finish) try finish(outcome)
         }
-      })))
+      }))
       const failed = closed.find(Result.isFailure)
       if (failed !== undefined) throw failed.failure
       state = try apply(state, { type: "settleWindow", window })
@@ -1118,4 +1128,52 @@ export const relaySession: RelaySession = {
   settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
   retire: (id) => Effect.asVoid(retire(id, "Stopped")),
   ended: sessionEnding
+}
+
+function speechPhaseColumn(phase: SpeechLifecyclePhase): string {
+  switch (phase.tag) {
+    case "Consented": return "consented"
+    case "Minted": return "minted"
+    case "Starting": return "starting"
+    case "Active": return "active"
+    case "Retiring": return "retiring"
+    case "Closed": return "closed"
+    case "AwaitingConsent": return "consented"
+  }
+}
+
+const speechLifecycleRows = machineRows<SpeechLifecycleSession, SpeechLifecycleEvent, SpeechLifecycleRejected, SpeechLifecycleNotAState>("speech_sessions", {
+  initial: initialSpeechLifecycle,
+  decodeState: decodeSpeechLifecycle,
+  apply: applySpeechLifecycle
+})
+
+export effect function readSpeechSessionLifecycle(tx: Tx, key: string) {
+  return (try loadRow(tx, speechLifecycleRows, key, false)).state
+}
+
+export effect function stepSpeechSessionLifecycle(tx: Tx, key: string, event: SpeechLifecycleEvent) {
+  const current = (try loadRow(tx, speechLifecycleRows, key)).state
+  const next = try applySpeechLifecycle(current, event)
+  const organizationId = `org-${next.account}`
+  if (event.type === "consent") {
+    try tx.query(
+      "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, consumed_at, created_at) VALUES ($1, $2, $3, 'session', $4, $5, NULL, $6)",
+      [key, next.account, organizationId, next.credential, next.consentExpiresAt, event.now]
+    )
+  } else if (event.type === "mint") {
+    try tx.query("UPDATE speech_consents SET consumed_at = $2 WHERE nonce = $1", [key, event.now])
+  }
+  return (try stepRow(tx, speechLifecycleRows, key, event, (session) => ({
+    consent_nonce: key,
+    user_id: session.account,
+    organization_id: `org-${session.account}`,
+    credential_kind: "session",
+    credential_ref: session.credential,
+    credential_expires_at: session.credentialExpiresAt,
+    phase: speechPhaseColumn(session.phase),
+    expires_at: session.expiresAt,
+    created_at: 0,
+    updated_at: 0
+  }))).state
 }

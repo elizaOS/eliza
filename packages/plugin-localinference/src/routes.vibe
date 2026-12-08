@@ -1,6 +1,6 @@
 // spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
 import { EndpointRefused, localRead, localRoute, type LocalRoute } from "@elizaos/agent-host"
-import { activateRoute, cancelDownloadRoute, deactivateRoute, downloadRoute, instances, modelsRoute, repairRoute, uninstallRoute } from "../gen/localInference__models.effect.vibe"
+import { activateRoute, assignRoute, cancelDownloadRoute, deactivateRoute, downloadRoute, instances, modelsRoute, repairRoute, uninstallRoute } from "../gen/localInference__models.effect.vibe"
 import { modelNamed, type Catalog } from "./catalog.vibe"
 import type { InferenceEngine } from "./engine.vibe"
 import { slotNamed, type LocalModelsApi } from "./models.vibe"
@@ -51,23 +51,19 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
         return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => cancelDownloadRoute.receipt("answered", cancelled))) }
       },
     }),
-    {
-      method: "POST", path: "/api/local-inference/assignments", maxBodyBytes: 4096,
-      handler: ({ body, signal }) => {
-        const choice = Option.getOrUndefined(decodeSlotChoice(body))
+    localRoute(instances.Endpoint, assignRoute, {
+      maxBodyBytes: 4096,
+      handle: effect (input) => {
+        const choice = Option.getOrUndefined(decodeSlotChoice(input.body))
         const slot = choice === undefined ? undefined : slotNamed(choice.slot)
-        if (choice === undefined || slot === undefined) return refused(400, "unknown-slot")
+        if (choice === undefined || slot === undefined) throw new EndpointRefused({ status: 400, code: "unknown-slot" })
         const name = choice.modelId ?? undefined
         const model = name === undefined ? undefined : modelNamed(name, models.catalog)
-        if (name !== undefined && model === undefined) return refused(404, "unknown-model")
-        return runPromise(effect {
-          return (effect {
-            try models.assign(slot, model?.id)
-            return { status: 200, body: try models.view() } satisfies Answer
-          } catch () => refused(409, "not-allowed"))
-        }, { signal })
+        if (name !== undefined && model === undefined) throw new EndpointRefused({ status: 404, code: "unknown-model" })
+        const assigned = try refusing(models.assign(slot, model?.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => assignRoute.receipt("answered", assigned))) }
       },
-    },
+    }),
     localRoute(instances.Endpoint, repairRoute, {
       handle: effect () => {
         const repaired = try refusing(models.repairAssignments())

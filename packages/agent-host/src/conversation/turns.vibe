@@ -629,4 +629,11 @@ module node {
     ]
   }
 }
+import { Machine, machine } from "../../gen/agent__conversation__turns.effect.vibe"
 export { conversationRoutes, processTurn, type TurnOptions, type TurnReply } from node
+
+export effect function openTurnLifecycle() {
+  provide machine() {
+    return try Machine
+  }
+}

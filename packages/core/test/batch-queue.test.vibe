@@ -1,4 +1,4 @@
-// spec/core/batchQueue.md, "Story: Schedule one drain at a time"; spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
+// spec/core/batchQueue.md, "Story: Schedule one drain at a time"; spec/core/batchQueue.md, "Story: Dispose the queue and optionally flush urgent work"; spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
 import { assert, it } from "@effect/vitest"
 import { BatchQueue, PriorityQueue } from "../src/index.vibe"
 

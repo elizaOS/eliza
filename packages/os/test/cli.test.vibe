@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { beforeAll } from "vitest"
 import { buildApk, testSigner, type AndroidTools } from "./support/android-tools.ts"
 import { device, fakeAdb } from "./support/fake-adb.ts"
+import { embeddedApks, matchingEmbeddedApks } from "../src/image/signing-apex.vibe"
 import { scratch, scratchRepo, writeTree, type Tree } from "./support/scratch.vibe"
 
 module node {
@@ -95,7 +96,7 @@ module node {
   export function extensionAssets(packageDir: string): Promise<readonly string[]> {
     return import(path.join(packageDir, "browser/chromium/component/chromium-component.mjs")).then((component: { assetNames: readonly string[] }) => component.assetNames)
   }
-  async function zip(root: string, name: string, entries: Readonly<Record<string, string | Uint8Array>>) {
+  export async function zip(root: string, name: string, entries: Readonly<Record<string, string | Uint8Array>>) {
     const work = await mkdtemp(path.join(root, "files-"))
     const output = path.join(root, name)
     for (const [entry, bytes] of Object.entries(entries)) {
@@ -285,7 +286,7 @@ module node {
     }))
   }
 }
-import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, type CompiledCli, type Run } from node
+import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, zip, type CompiledCli, type Run } from node
 import { qualificationGateProblems } from "../src/image/index.vibe"
 
 export error ChildFailed { step: string; cause: unknown }
@@ -426,6 +427,46 @@ it.live("Generate test release keys and decrypt them again (spec/os/image/signin
   assert.notStrictEqual(again.status, 0)
   assert.notStrictEqual(again.status, 2)
   assert.strictEqual(again.stdout, "")
+}))
+
+it.live.skipIf(TOOLS.kind === "missing")("Verify the APK inside a compressed module before building the OTA (spec/os/image/signing.md, \"The update package is built only after every re-signed APK and APEX verifies with a release certificate\")", () => journey(effect {
+  if (TOOLS.kind !== "present") return
+  const tools = TOOLS
+  const root = try scratch("embedded-release")
+  const files = try FileSystem.FileSystem
+  const cert = try Effect.try({ try: () => testSigner(tools, root, "module"), catch: failed("make the module signer") })
+  const built = try Effect.try({ try: () => buildApk(tools, { directory: `${root}/app`, manifest: '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.module"><application android:hasCode="false"/></manifest>',
+    signer: cert, name: "module" }), catch: failed("build the embedded APK") })
+  const member = "priv-app/Module/Module.apk"
+  const bytes = try files.readFile(built.apk)
+  const pack = (name: string, entries: Readonly<Record<string, Uint8Array>>) => tryPromise({ try: () => zip(root, name, entries), catch: failed("pack the module") })
+  const apex = try pack("module.apex", { [member]: bytes })
+  const capex = try pack("module.capex", { original_apex: try files.readFile(apex.file) })
+  const entry = "SYSTEM/apex/module.capex"
+  const target = try pack("target-files.zip", { [entry]: try files.readFile(capex.file) })
+  try writeTree(root, { deapexer: { kind: "executable", content: '#!/bin/sh\nset -eu\ntest "$5" = extract\nmkdir "$7"\nunzip -qq "$6" -d "$7"\n' } })
+  const source = "packages/modules/Module/cert"
+  const rows = new Map([["Module.apk", { certificate: `${source}.x509.pem`, private_key: `${source}.pk8` }]])
+  const options = { apksigner: tools.apksigner, releasetools: root, apkSourceCertificateSha256: { [source]: cert.certificateSha256 } }
+  const input = try embeddedApks(target.file, entry, rows, options)
+  assert.deepStrictEqual([...input.keys()], [member])
+  const keyMap = { [source]: "module" }
+  try matchingEmbeddedApks(entry, input, input, keyMap, new Map([["module", cert.certificateSha256]]))
+  const changed = try Effect.try({ try: () => buildApk(tools, { directory: `${root}/changed`, manifest: '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.module"><application android:hasCode="false"/></manifest>',
+    signer: cert, name: "module", assets: { "new-content": "changed application data" } }), catch: failed("build the substituted APK") })
+  const changedPayload = try pack("changed.apex", { [member]: try files.readFile(changed.apk) })
+  const changedEntry = "SYSTEM/apex/module.apex"
+  const changedTarget = try pack("changed-target.zip", { [changedEntry]: try files.readFile(changedPayload.file) })
+  const substitute = try embeddedApks(changedTarget.file, changedEntry, rows, options)
+  const changedOutput = (matchingEmbeddedApks(entry, input, substitute, keyMap, new Map([["module", cert.certificateSha256]]))
+    |> map(%, () => "")) catch (error) => error.reason
+  assert.include(changedOutput, "changed or incorrectly signed APK")
+  const wrongInput = (embeddedApks(target.file, entry, rows, { ...options, apkSourceCertificateSha256: { [source]: CERTIFICATE } })
+    |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+  assert.include(wrongInput, "differs from its reviewed source certificate")
+  const wrongOutput = (matchingEmbeddedApks(entry, input, input, keyMap, new Map([["module", CERTIFICATE]]))
+    |> map(%, () => "")) catch (error) => error.reason
+  assert.include(wrongOutput, "incorrectly signed APK")
 }))
 
 effect function admission(tools: Extract<AndroidTools, { kind: "present" }>) {

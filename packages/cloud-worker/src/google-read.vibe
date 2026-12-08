@@ -272,7 +272,6 @@ export effect function scanMailParts(root: MailPart | undefined, order: "breadth
   let firstGroup = 0
   const depthFirst = order === "depth-first"
   const decodePart = Schema.decodeUnknownOption(MailPart)
-  // The provider JSON byte envelope bounds the traversal. Queue groups keep their original arrays.
   while (firstGroup < pending.length) {
     const frame = pending[depthFirst ? pending.length - 1 : firstGroup]
     if (frame.next === frame.parts.length) {

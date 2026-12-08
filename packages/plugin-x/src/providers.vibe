@@ -1,0 +1,127 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/engagement.md, "The X action and providers are offered to the owner in social, connectors, messaging and x contexts"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import {
+  defineProvider,
+  serviceOf,
+  truncateWellFormed,
+  type IAgentRuntime,
+  type Memory,
+  type Provider,
+  type ProviderResult,
+  type State,
+} from "@elizaos/core"
+import {
+  xBoundedWindowCount,
+  xContextProvider as xContextProviderInstance,
+  xIdentityProvider as xIdentityProviderInstance,
+} from "../gen/x__engagement.effect.vibe"
+import { xServiceKey } from "./service.vibe"
+
+const STATIC_X_IDENTITY = {
+  channel: "x",
+  authModes: ["env", "oauth2", "broker"],
+  limits: {
+    maxPostWeightedChars: 280,
+    maxQuoteFirstChunkChars: 256,
+    maxDmChunkChars: 10_000,
+    maxReadItems: 25,
+    maxContextDms: 8,
+  },
+  ops: ["post", "reply", "quote", "dm", "engage", "read", "status"],
+  readKinds: ["timeline", "mentions", "search", "post", "profile", "dms"],
+  engageVerbs: ["like", "unlike", "repost", "unrepost", "delete", "follow"],
+} as const
+
+const STATIC_X_IDENTITY_TEXT = `\`\`\`json\n${JSON.stringify(STATIC_X_IDENTITY)}\n\`\`\``
+const STATIC_X_IDENTITY_DISCOVERY =
+  "X(capabilities): ops=post|reply|quote|dm|engage|read|status, maxPost=280, maxQuoteFirst=256, maxDm=10000"
+
+export const xIdentityProvider: Provider = defineProvider(xIdentityProviderInstance, {
+  description:
+    "Static X (Twitter) connector capabilities, auth modes, weighted length limits, and supported operations.",
+  descriptionCompressed: "Static X capabilities and limits.",
+  cacheStable: true,
+  cacheScope: "agent",
+  get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, xServiceKey)
+    if (!service) return { text: "" }
+    return {
+      text: STATIC_X_IDENTITY_TEXT,
+      discoveryText: STATIC_X_IDENTITY_DISCOVERY,
+      referenceBodyDeferred: true,
+      data: { ...STATIC_X_IDENTITY },
+    }
+  },
+})
+
+export const xContextProvider: Provider = defineProvider(xContextProviderInstance, {
+  description:
+    "Bounded live X account statuses, handles, rate-limit backoff, and deduplicated recent direct messages for the active turn.",
+  descriptionCompressed: "Bounded live X accounts and recent DMs.",
+  cacheStable: false,
+  cacheScope: "turn",
+  dynamic: true,
+  get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, xServiceKey)
+    if (!service) return { text: "" }
+    const accountIds = service.listConfiguredAccountIds()
+    const statuses = await Promise.all(accountIds.map((id) => service.getAccountStatus(id)))
+    const compactAccounts = statuses.map((s) => ({
+      id: s.accountId,
+      mode: s.authMode,
+      ok: s.configured,
+      connected: s.connected,
+      ...(s.profile ? { handle: `@${s.profile.username}`, userId: s.profile.id } : {}),
+      dryRun: s.dryRun,
+      dm: s.dmPolicy,
+      backoff: s.rateLimitBackoffSec,
+      caps: s.capabilities.filter((c) => c.available).map((c) => c.capability),
+    }))
+    const status = statuses[0] ?? (await service.getAccountStatus())
+    if (!status.configured) return { text: "" }
+
+    const maxItems = xBoundedWindowCount(8, 8)
+    let dmRows: Array<{ readonly id: string; readonly from: string; readonly t: string }>
+    try {
+      const dms = await service.fetchDirectMessagesForAccount(status.accountId, { limit: maxItems })
+      const seen = new Set<string>()
+      dmRows = dms
+        .flatMap((m) => {
+          const meta = (m.content.metadata ?? {}) as Record<string, unknown>
+          const id = typeof meta.dmEventId === "string" ? meta.dmEventId : String(m.id ?? "")
+          if (!id || seen.has(id)) return []
+          seen.add(id)
+          return [
+            {
+              id,
+              from: typeof meta.senderId === "string" ? meta.senderId : "unknown",
+              t: truncateWellFormed((m.content.text ?? "").replace(/\s+/gu, " ").trim(), 140),
+            },
+          ]
+        })
+        .slice(0, maxItems)
+    } catch {
+      dmRows = []
+    }
+
+    const primary = compactAccounts[0]
+    const payload = {
+      accountId: status.accountId,
+      connected: status.connected,
+      dryRun: status.dryRun,
+      rateLimitBackoffSec: status.rateLimitBackoffSec,
+      accounts: compactAccounts,
+      recentDms: dmRows,
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``,
+      discoveryText: `XContext(${primary?.handle ?? status.accountId}): accounts=${compactAccounts.length}, recentDms=${dmRows.length}, backoff=${status.rateLimitBackoffSec}s`,
+      referenceBodyDeferred: true,
+      values: {
+        twitterAccountCount: compactAccounts.length,
+        twitterPrimaryAccountId: primary?.id ?? status.accountId,
+        twitterUsername: primary?.handle?.replace(/^@/u, "") ?? "",
+      },
+      data: payload,
+    }
+  },
+})

@@ -703,6 +703,31 @@ function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<str
   return callRunOf(work.length, allRead) === "RunTogether"
 }
 
+function partitionToolBatch(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): readonly (readonly ToolCall[])[] {
+  const segments: (readonly ToolCall[])[] = []
+  let reads: ToolCall[] = []
+  let readIdentities = new Set<string>()
+  const flushReads = () => {
+    if (reads.length === 0) return
+    segments.push(reads)
+    reads = []
+    readIdentities = new Set<string>()
+  }
+  for (const call of work) {
+    const params = paramsOf(call)
+    const identity = `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(params)}`
+    if (isSafeParallelReadCall(named.get(call.name), params) && !readIdentities.has(identity)) {
+      reads.push(call)
+      readIdentities.add(identity)
+    } else {
+      flushReads()
+      segments.push([call])
+    }
+  }
+  flushReads()
+  return segments
+}
+
 type PlannedCall =
   | { readonly kind: "done"; readonly call: ToolCall; readonly result: ActionResult }
   | { readonly kind: "run"; readonly call: ToolCall; readonly params: Record<string, unknown>; readonly identity: string; readonly label: string }
@@ -859,26 +884,29 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
     seen.clear()
     const recorded: RecordedCall[] = []
     const batch = (): RecordedCall => ({ cutOff: recorded.some(({ cutOff }) => cutOff), coached: recorded.every(({ coached }) => coached) })
-    if (!canRunBatchInParallel(work, named)) {
-      for (const call of work) {
-        const item = await admit(call)
-        const one = await record(item, await perform(item, steps.map(({ result }) => result), beforeWork), response)
-        recorded.push(one)
-        if (one.cutOff) break
+    for (const segment of partitionToolBatch(work, named)) {
+      if (canRunBatchInParallel(segment, named)) {
+        const admitted: PlannedCall[] = []
+        for (const call of segment) admitted.push(await admit(call))
+        const previousResults = steps.map(({ result }) => result)
+        let predecessor: Promise<void> | undefined
+        const ran = await Promise.all(admitted.map(async (item) => {
+          const after = predecessor
+          const { promise: dispatched, resolve: release } = Promise.withResolvers<void>()
+          predecessor = after === undefined ? dispatched : after.then(() => dispatched)
+          return { item, run: await perform(item, previousResults, beforeWork, { after, release }) }
+        }))
+        for (const { item, run } of ran) recorded.push(await record(item, run, response))
+        if (recorded.some(({ cutOff }) => cutOff)) break
+      } else {
+        for (const call of segment) {
+          const item = await admit(call)
+          const one = await record(item, await perform(item, steps.map(({ result }) => result), beforeWork), response)
+          recorded.push(one)
+          if (one.cutOff) return batch()
+        }
       }
-      return batch()
     }
-    const admitted: PlannedCall[] = []
-    for (const call of work) admitted.push(await admit(call))
-    const previousResults = steps.map(({ result }) => result)
-    let predecessor: Promise<void> | undefined
-    const ran = await Promise.all(admitted.map(async (item) => {
-      const after = predecessor
-      const { promise: dispatched, resolve: release } = Promise.withResolvers<void>()
-      predecessor = after === undefined ? dispatched : after.then(() => dispatched)
-      return { item, run: await perform(item, previousResults, beforeWork, { after, release }) }
-    }))
-    for (const { item, run } of ran) recorded.push(await record(item, run, response))
     return batch()
   }
 }

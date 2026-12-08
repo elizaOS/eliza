@@ -2123,19 +2123,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(JSON.stringify(redComplete.extractedFacts)).not.toContain("sk_live_1234567890abcdef");
     expect(JSON.stringify(redComplete.extractedFacts)).toContain("CHS-20261003-831633");
 
+    const staticTransport = (url: string, title: string, text: string) => ({
+      snapshot: () => Promise.resolve({ url, title, domRevision: 1, text, blockers: [], elements: [] }),
+      execute: () => Promise.resolve({ dispatched: true }),
+    });
     const redactBlockEngine = createWalkthroughEngine({
       goal: { instruction: "Attempt restricted step" },
-      transport: {
-        snapshot: () => Promise.resolve({
-          url: "https://acct.test/restricted",
-          title: "Restricted",
-          domRevision: 1,
-          text: "Restricted",
-          blockers: [],
-          elements: [],
-        }),
-        execute: () => Promise.resolve({ dispatched: true }),
-      },
+      transport: staticTransport("https://acct.test/restricted", "Restricted", "Restricted"),
       planner: {
         plan: () => Promise.resolve({
           action: {
@@ -4323,14 +4317,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       goal: { instruction: "Upload doc", maxSteps: 4 },
       options: { redactSecrets: ["TopSecret-55!"] },
       transport: {
-        snapshot: () => Promise.resolve({
-          url: "https://portal.example/upload",
-          title: "Upload",
-          domRevision: 1,
-          text: "Upload",
-          blockers: [],
-          elements: [],
-        }),
+        snapshot: () => Promise.resolve({ url: "https://portal.example/upload", title: "Upload", domRevision: 1, text: "Upload", blockers: [], elements: [] }),
         execute: () => Promise.resolve({ dispatched: true }),
       },
       planner: {
@@ -4387,37 +4374,23 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
       textExcerpt: "Book",
     };
-    await reusableClef.plan({
-      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
-      stepIndex: 0,
-      maxSteps: 10,
-      observation: reuseObs,
-      history: [],
-      warnings: [],
-      userAnswers: [],
-    });
-    const midRo = await reusableClef.plan({
-      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
-      stepIndex: 1,
-      maxSteps: 10,
-      observation: reuseObs,
-      history: [{ stepIndex: 0, action: "select", target: "Facility", outcome: "dispatched", urlChanged: false, domChanged: true }],
-      warnings: [],
-      userAnswers: [],
-    });
+    const planReuse = (stepIndex: number, history: unknown[]) =>
+      reusableClef.plan({
+        goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
+        stepIndex,
+        maxSteps: 10,
+        observation: reuseObs,
+        history,
+        warnings: [],
+        userAnswers: [],
+      });
+    await planReuse(0, []);
+    const midRo = await planReuse(1, [{ stepIndex: 0, action: "select", target: "Facility", outcome: "dispatched", urlChanged: false, domChanged: true }]);
     expect(roDateOutCriteria.select_e0).toBeUndefined();
     expect(roDateOutCriteria.fill_e2).toBeUndefined();
     expect(midRo.action).toMatchObject({ kind: "select", ref: "e1", text: "2026-10-20" });
     run2SawSelect = false;
-    await reusableClef.plan({
-      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
-      stepIndex: 0,
-      maxSteps: 10,
-      observation: reuseObs,
-      history: [],
-      warnings: [],
-      userAnswers: [],
-    });
+    await planReuse(0, []);
     expect(run2SawSelect).toBe(true);
 
     let seenHudGoalSummary = "";

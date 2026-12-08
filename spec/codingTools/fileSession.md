@@ -152,8 +152,11 @@ pure def stepMutationRequiresFreshRead(before: FileSession, via: str, after: Fil
     after.currentRev == before.currentRev + 1 and not(after.refBound)
   )
 pure def sometimesEdited(s: FileSession): bool = s.editsApplied > 0
+pure val eval_witness_sometimesEdited = ("readFile", ("editFile", false, 1, false))
 pure def sometimesWrittenAndExists(s: FileSession): bool = s.writesApplied > 0 and s.fileExists
+pure val eval_witness_sometimesWrittenAndExists = ("readFile", ("writeExistingFile", true, false))
 pure def sometimesStaleAfterExternalChange(s: FileSession): bool = s.hasRead and s.lastReadRev < s.currentRev
+pure val eval_witness_sometimesStaleAfterExternalChange = ("readFile", "externalModify")
 ```
 
 ### READ, WRITE, EDIT and FILE work on workspace files for an admin

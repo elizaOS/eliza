@@ -62,11 +62,24 @@ export default {
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
-    "packages/plugin-workflows/src/index.vibe": ["duplicates"]
+    "packages/plugin-workflows/src/index.vibe": ["duplicates"],
+    "packages/plugin-form/src/index.vibe": ["duplicates"],
+    "packages/plugin-goals/src/index.vibe": ["duplicates"],
+    "packages/plugin-google-workspace/src/index.vibe": ["duplicates"],
+    "packages/plugin-health/src/index.vibe": ["duplicates"],
+    "packages/plugin-knowledge/src/index.vibe": ["duplicates"],
+    "packages/plugin-blocker/src/index.vibe": ["duplicates"],
+    "packages/plugin-meetings/src/index.vibe": ["duplicates"],
+    "packages/plugin-sqlite/src/index.vibe": ["duplicates"],
+    "packages/plugin-sql/src/index.vibe": ["duplicates"],
+    "packages/plugin-trajectory-logger/src/index.vibe": ["duplicates"],
+    "packages/plugin-relationships/src/index.vibe": ["duplicates"],
+    "packages/plugin-scheduling/src/index.vibe": ["duplicates"],
+    "packages/plugin-todos/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {
-      "ignoreBinaries": ["boat", "ruff", "semgrep", "systemd-run", "xz"],
+      "ignoreBinaries": ["boat", "forge", "ruff", "semgrep", "systemd-run", "xz"],
       "entry": [
         "alchemy.run.ts",
         "vibestack/design/cli.ts",
@@ -150,9 +163,6 @@ export default {
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
-      ],
-      "ignoreDependencies": [
-        "@biomejs/biome"
       ]
     },
     "packages/core-node": {
@@ -164,6 +174,7 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ],
       "ignoreDependencies": [
+        "@biomejs/biome",
         "@effect/platform-node-shared"
       ]
     },

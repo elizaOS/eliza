@@ -1,12 +1,13 @@
-// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"; spec/calendar/mutationLedger.md, "Other packages reach the calendar host and event facts through the calendar service"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { cloudServiceType, ownerApprovals } from "@elizaos/agent-host"
-import { Service, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { loadService, Service, serviceContractKey, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent, type LocalDate } from "@elizaos/plugin-calendar-client"
+import { calendarService } from "../../gen/calendar__mutationLedger.effect.vibe"
 import { allDayDates, dayMs } from "./free-time.vibe"
 import { calendarHost, type CalendarApprovalRecord, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
 import { eventInWindow, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 
-export const calendarServiceType = "calendar"
+export const calendarServiceType = calendarService.instance.key
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
 
 function approvalsOf(runtime: IAgentRuntime): CalendarApprovals | undefined {
@@ -16,6 +17,8 @@ function approvalsOf(runtime: IAgentRuntime): CalendarApprovals | undefined {
 function isCloudLink(value: unknown): value is CloudCalendarLink {
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
 }
+
+const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudCalendarLink>(cloudServiceType, isCloudLink)
 
 interface CivilDays {
   readonly first: string
@@ -74,7 +77,8 @@ function windowFacts(event: CalendarEvent, window: CalendarFactsWindow): Calenda
 }
 
 export class CalendarService extends Service {
-  static override serviceType = calendarServiceType
+  static override readonly serviceType = calendarService.instance.key
+  static override readonly allowsMultiple = calendarService.instance.allowsMultiple
   override capabilityDescription = "The owner's calendars: the resident calendar, the managed Google calendar when the agent holds the owner's cloud link, reads and ledgered changes"
   readonly host: CalendarHost | undefined
 
@@ -84,9 +88,15 @@ export class CalendarService extends Service {
   }
 
   static override async start(runtime: IAgentRuntime): Promise<CalendarService> {
-    const link: unknown = runtime.hasService(cloudServiceType) ? await runtime.getServiceLoadPromise(cloudServiceType) : undefined
-    const host = await runPromise(calendarHost({ cache: runtime, agentId: runtime.agentId, approvals: () => approvalsOf(runtime), ...(isCloudLink(link) ? { managed: cloudCalendar(link) } : {}) }))
+    const link = runtime.hasService(cloudServiceType)
+      ? await runPromise(effect { return loadService(runtime, cloudLinkKey) catch () => undefined })
+      : undefined
+    const host = await runPromise(calendarHost({ cache: runtime, agentId: runtime.agentId, approvals: () => approvalsOf(runtime), ...(link !== undefined ? { managed: cloudCalendar(link) } : {}) }))
     return new CalendarService(runtime, host)
+  }
+
+  currentHost(): CalendarHost | undefined {
+    return this.host
   }
 
   async #readyHost(): Promise<CalendarHost> {
@@ -121,6 +131,8 @@ export class CalendarService extends Service {
   }
 }
 
+export const calendarServiceKey = serviceKey(calendarService.instance, CalendarService)
+
 export class CalendarApprovalExecutorService extends Service {
   static override serviceType = calendarApprovalExecutorServiceType
   override capabilityDescription = "Runs an owner-approved calendar change once through the calendar mutation ledger"
@@ -130,8 +142,10 @@ export class CalendarApprovalExecutorService extends Service {
   }
 
   async execute(record: CalendarApprovalRecord): Promise<CalendarLedgerOutcome> {
-    const calendar = await this.runtime.getServiceLoadPromise(calendarServiceType)
-    const host = calendar instanceof CalendarService ? calendar.host : undefined
+    const host = await runPromise(effect {
+      const calendar = loadService(this.runtime, calendarServiceKey) catch () => undefined
+      return calendar?.currentHost()
+    })
     if (host === undefined) {
       return { result: "ChangeRetryable", text: "The calendar is not running yet.", failure: { code: "CALENDAR_SERVICE_UNAVAILABLE", retryable: true, acceptance: "not_accepted" } }
     }

@@ -1,7 +1,7 @@
 // spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"; spec/agent/schedule/scheduledTasks.md, "An occurrence is delivered at most once"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails"; spec/agent/schedule/scheduledTasks.md, "An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/schedule/scheduledTasks.md, "Each verb does only what it names, and only to a row it applies to"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"
 import {
-  agentProcessStartedAtMs, computeNextCronRunAtMs, parseCronExpression,
-  type IAgentRuntime, type IDatabaseAdapter, NotificationService, type TaskWorker,
+  agentProcessStartedAtMs, computeNextCronRunAtMs, notificationServiceKey, parseCronExpression, serviceOf,
+  type IAgentRuntime, type IDatabaseAdapter, type TaskWorker,
 } from "@elizaos/core"
 import {
   canFire, claimOutcome, dueInstant, fireReply, fireable, initial, isReplay, keyUsed, machineOver, ownerFireEnded, verbReply,
@@ -176,7 +176,7 @@ function undeliverable(cause: unknown): DeliveryResult {
 
 function notificationDelivery(runtime: IAgentRuntime): DeliveryPort {
   return async (task) => {
-    const notifications = NotificationService.registered(runtime)
+    const notifications = serviceOf(runtime, notificationServiceKey)
     if (notifications === null) return { kind: "undeliverable", error: "No notification service is registered" }
     await notifications.notify({
       title: task.promptInstructions, category: "reminder", source: "scheduled-task", groupKey: task.taskId,

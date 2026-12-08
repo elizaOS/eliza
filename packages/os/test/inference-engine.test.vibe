@@ -1,13 +1,12 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"
 import { assert, it } from "@effect/vitest"
 import { androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel } from "../src/inference/index.vibe"
+import { bgeModel as bge } from "./support/inference-host.ts"
 
 module host {
   import { Buffer } from "node:buffer"
-  import { mkdtempSync, rmSync } from "node:fs"
-  import { createServer, type Server, type Socket } from "node:net"
-  import { tmpdir } from "node:os"
-  import { join } from "node:path"
+  import type { Socket } from "node:net"
+  import { encodeFrame, listenInferenceSocket } from "./support/inference-host.ts"
 
   export interface Host {
     readonly path: string
@@ -16,48 +15,28 @@ module host {
   }
 
   /** @throws {never} */
-  function frame(value: unknown): Buffer {
-    const body = Buffer.from(JSON.stringify(value), "utf8")
-    const head = Buffer.alloc(4)
-    head.writeInt32BE(body.length)
-    return Buffer.concat([head, body])
-  }
-
-  /** @throws {never} */
   export async function startHost(): Promise<Host> {
-    const dir = mkdtempSync(join(tmpdir(), "eliza-inference-engine-"))
-    const path = join(dir, "host.sock")
-    const state: Host = {
-      path,
-      reply: () => ({ ok: true, embedding: [0.6, 0.8] }),
-      close: () => new Promise((resolve) => server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve() })),
-    }
+    let reply: Host["reply"] = () => ({ ok: true, embedding: [0.6, 0.8] })
     const serve = (socket: Socket) => {
       let pending = Buffer.alloc(0)
       socket.on("data", (chunk: Buffer) => {
         pending = Buffer.concat([pending, chunk])
         if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
         const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
-        socket.write(frame(state.reply(request)))
+        socket.write(encodeFrame(reply(request)))
       })
       socket.on("error", () => undefined)
     }
-    const server: Server = createServer(serve)
-    await new Promise<void>((resolve) => server.listen(path, () => resolve()))
-    return state
+    const listener = await listenInferenceSocket("eliza-inference-engine-", serve)
+    return {
+      path: listener.path,
+      get reply() { return reply },
+      set reply(next) { reply = next },
+      close: listener.close,
+    }
   }
 }
 import { startHost } from host
-
-const bge: InstalledModel = {
-  model: {
-    name: "bge-small-en-v1.5",
-    source: { kind: "pinned", files: [{ path: "bge-small-en-v1.5-f16.gguf", sha256: "f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999" }] },
-    embedding: { space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 2, pooling: "ClsPooling" } },
-  },
-  directory: "/data/models/model2",
-  files: ["/data/models/model2/bge-small-en-v1.5-f16.gguf"],
-}
 
 effect function outcome<A>(program: A!(EngineUnavailable | EngineFailed)) {
   return map(program, (value) => ({ ok: true as const, value })) catch (failure) => ({ ok: false as const, tag: failure._tag, reason: failure.reason })

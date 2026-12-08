@@ -10,8 +10,9 @@ import { launchDocument, launchFrame, messagesReviewTestKey, type Scratch } from
 import type { CloudFake } from "./support/cloud-fake.ts"
 
 module node {
-  import { setTimeout as delay } from "node:timers/promises"
   import { Effect, Redacted } from "effect"
+
+  const delay = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import { vi } from "vitest"
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, ServiceType, stringToUuid, validateUuid, type NotificationService, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
@@ -612,7 +613,7 @@ effect function agent(
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
 it.effect(`A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")`, effect () => {
-  const state = try scratch("scheduled-communications-recap")
+  const state = try scratch("sched-recap")
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
   const { reader, windows } = try Effect.sync(fixturePhoneMessages)

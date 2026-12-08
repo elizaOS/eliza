@@ -62,8 +62,8 @@ pure def canSwapDone(c: Console, name: str): bool = isServing(c.link)
 pure def swapDone(c: Console, name: str, verdict: P::SwapOutcome, ms: int, handles: int): Console =
   { ...c, log: logged(c.log, SwapDone({ name: name, outcome: verdict, ms: ms, handles: handles })) }
 pure def canNotLoaded(c: Console, name: str): bool = isServing(c.link)
-pure def notLoaded(c: Console, name: str, cause: LoadFailure): Console =
-  { ...c, log: logged(c.log, NotLoaded({ name: name, cause: cause })) }
+pure def notLoaded(c: Console, name: str, loadCause: LoadFailure): Console =
+  { ...c, log: logged(c.log, NotLoaded({ name: name, cause: loadCause })) }
 pure def canFocusOn(c: Console, name: str): bool = servedPlugins(c.link).includes(name)
 pure def focusOn(c: Console, name: str): Console = { ...c, focus: name }
 pure def alwaysTheLogKeepsAtMostFifty(c: Console): bool = c.log.length() <= logLimit

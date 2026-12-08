@@ -3,7 +3,7 @@ import type { ActionParameterSchema } from "@elizaos/core"
 import { namedPressMatches } from "../../../../gen/agent__conversation__planning.ts"
 import { meets } from "../../../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { operationNeed, screenRequestRun, type ScreenRequest } from "../../../../gen/agent__deviceActions__operations.effect.vibe"
-import { chooseScreenControl, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl, type ScreenDescription } from "@elizaos/agent"
+import { chooseScreenControl, literalScreenFill, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl, type ScreenDescription } from "@elizaos/agent"
 import type { DeviceProposalFamily, DeviceTurn, Grounding, MessageAvailability, NegotiatedDevice, ProposalForm, ReplyBefore } from "../family.vibe"
 import type { ReadFirst } from "../../../conversation/planning.vibe"
 
@@ -107,6 +107,17 @@ function commandOf(text: string): string {
   return text.trim().replace(/^(?:please[ ,]+|(?:can|could|would) you (?:please )?)/iu, "")
 }
 
+type OwnerScreenWords =
+  | { readonly kind: "Command"; readonly command: string }
+  | { readonly kind: "Multiline"; readonly literal: ReturnType<typeof literalScreenFill> }
+
+function requestWords(turn: Hearing, screen: ScreenDescription): OwnerScreenWords {
+  const raw = turn.message.content.text
+  return typeof raw === "string" && raw.includes("\n") && /^(?:fill|set) /iu.test(raw) && raw.trim() === turn.ownerText
+    ? { kind: "Multiline", literal: literalScreenFill(screen.controls, raw) }
+    : { kind: "Command", command: commandOf(turn.ownerText) }
+}
+
 function quotedValue(words: string): string | undefined {
   const quoted = /^(?:"([^"]*)"|“([^”]*)”)[.!?]*$/u.exec(words)
   return quoted?.[1] ?? quoted?.[2]
@@ -137,9 +148,13 @@ function inboxComposer(screen: ScreenDescription): boolean {
   return screen.view === "inbox" && fields.length === 2 && new Set(fields.map((field) => normalized(field.label))).size === 2 && fields.every((field) => field.disabled !== true)
 }
 
-function filledWith(command: string, screen: ScreenDescription, control: ScreenControl): readonly string[] {
+function filledWith(request: OwnerScreenWords, screen: ScreenDescription, control: ScreenControl): readonly string[] {
+  if (request.kind === "Multiline") {
+    const { literal } = request
+    return literal !== undefined && literal.label === control.label ? [literal.value] : []
+  }
   return fillShapes.flatMap(({ shape, field, value: at }) => {
-    const parts = shape.exec(command)
+    const parts = shape.exec(request.command)
     const phrase = parts?.[field]
     const words = parts?.[at]
     if (phrase === undefined || words === undefined) return []
@@ -176,7 +191,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   const said = unpunctuated(normalized(command)).replace(politeEnd, "")
   if (said === "" || command.includes("?") || blockedClause.test(said) || hedged.test(said) || backOutWord.test(said)) return "ScreenNotAsked"
   const layer = screen.layer ?? ""
-  const plural = wordsOf(layer.replace(quotedText, " ")).some((word) => word === "all" || Number(word) > 1)
+  const plural = wordsOf(layer.replace(quotedText, " ")).some((word) => word === "all" || word === "both" || Number(word) > 1)
   const spokenOnce = turn.message.content.channelType === "VOICE_DM" && wordsOf(said).length < 2
   if (spokenOnce || (plural && wordsOf(said).some((word) => singularWords.has(word)))) return "ScreenUnclear"
   const unaffirmed = said.replace(affirmations, "")
@@ -242,47 +257,49 @@ function pressRequest(press: string, reply: ReplyBefore | undefined, screen: Scr
   return affirmative(press) ? "ScreenUnclear" : "ScreenNotAsked"
 }
 
-function ownerRequest(turn: Hearing, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
-  const command = commandOf(turn.ownerText)
+function ownerRequest(turn: Hearing, words: OwnerScreenWords, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
+  const command = words.kind === "Command" ? words.command : ""
   const press = unpunctuated(normalized(command)).replace(politeEnd, "")
   if (operation.type === "screen_fill") {
     if (inboxRewrite.test(command)) return rewriteRequest(screen, control, operation.value)
-    if (filledWith(command, screen, control).includes(operation.value)) return "ScreenExplicit"
+    if (filledWith(words, screen, control).includes(operation.value)) return "ScreenExplicit"
     return affirmative(press) ? "ScreenUnclear" : "ScreenNotAsked"
   }
   const label = normalized(control.label)
   if ((callViews.has(screen.view) && /^(?:call|dial|place call|voice call|video call)\b/u.test(label))
     || (sendViews.has(screen.view) && /^(?:send|resend)\b/u.test(label))
     || (control.answers === true && (dedicatedLabel.test(label) || dedicatedLabel.test(normalized(screen.layer ?? ""))))) return "ScreenDedicated"
+  if (words.kind === "Multiline") return "ScreenNotAsked"
   return control.answers === true ? answerRequest(turn, screen, control) : pressRequest(press, turn.replyBefore, screen, control)
 }
 
-function askedOf(turn: Hearing, screen: ScreenDescription): readonly string[] {
-  const command = commandOf(turn.ownerText)
+function askedOf(turn: Hearing, words: OwnerScreenWords, screen: ScreenDescription): readonly string[] {
   return screen.controls.flatMap((control) => control.role === "field"
-    ? filledWith(command, screen, control).map((value) => `screen_fill of ${JSON.stringify(control.label)} with ${JSON.stringify(value)}`)
-    : ownerRequest(turn, screen, control, { type: "screen_press", label: control.label }) === "ScreenExplicit" ? [`screen_press of ${JSON.stringify(control.label)}`] : [])
+    ? filledWith(words, screen, control).map((value) => `screen_fill of ${JSON.stringify(control.label)} with ${JSON.stringify(value)}`)
+    : ownerRequest(turn, words, screen, control, { type: "screen_press", label: control.label }) === "ScreenExplicit" ? [`screen_press of ${JSON.stringify(control.label)}`] : [])
 }
 
-function touchesQuestion(ownerText: string, screen: ScreenDescription): boolean {
+function touchesQuestion(command: string, screen: ScreenDescription): boolean {
   const near = new Set([...questionWords(screen.layer ?? ""), ...screen.controls.flatMap(({ label: name }) => keptWords(wordsOf(name)))])
-  const said = wordsOf(commandOf(ownerText))
+  const said = wordsOf(command)
   return said.some((word) => screenWords.has(word)) || keptWords(said).some((word) => near.has(word))
 }
 
-function questionNote(turn: Hearing, screen: ScreenDescription, chosen: boolean): string {
+function questionNote(command: string, screen: ScreenDescription, chosen: boolean): string {
   const answers = answersOf(screen)
   if (answers.length === 0) return ""
   const held = ` ${JSON.stringify(screen.layer ?? "")} is a question in front of the owner, answered by ${answers.map(({ label: name }) => JSON.stringify(name)).join(", ")}: never say it was answered or done, and press no answer the owner's words do not choose.`
-  return chosen || !touchesQuestion(turn.ownerText, screen) ? held : `${held} Their words choose none: press nothing, tell them what it asks and its choices (${choicesOf(screen)}), and wait for their answer.`
+  return chosen || !touchesQuestion(command, screen) ? held : `${held} Their words choose none: press nothing, tell them what it asks and its choices (${choicesOf(screen)}), and wait for their answer.`
 }
 
 function screenNote(turn: DeviceTurn): string | undefined {
   const screen = screenOf(turn)
   if (!offered(turn) || screen === undefined) return undefined
-  const asked = [...new Set(askedOf(turn, screen))]
+  const words = requestWords(turn, screen)
+  const asked = [...new Set(askedOf(turn, words, screen))]
   const lead = asked.length === 1 ? `${screenNow} The owner's words ask for ${asked[0]}: propose exactly that now, not a reply telling them to tap it.` : screenNow
-  return `${lead}${questionNote(turn, screen, asked.length > 0)}`
+  const question = words.kind === "Command" ? questionNote(words.command, screen, asked.length > 0) : questionNote("", screen, false)
+  return `${lead}${question}`
 }
 
 function named(controls: readonly ScreenControl[]): string {
@@ -313,7 +330,7 @@ function ground(operation: ScreenOperation, turn: DeviceTurn): Grounding {
     case "one": {
       const exact = { ...operation, label: choice.control.label }
       const available = screenControlRun(choice.control, false)
-      const request = ownerRequest(turn, screen, choice.control, operation)
+      const request = ownerRequest(turn, requestWords(turn, screen), screen, choice.control, operation)
       if (request === "InboxDraftIncomplete") return {
         kind: "Refused", code: "SCREEN_INBOX_DRAFT_INCOMPLETE",
         forModel: "The current body of the Inbox draft is empty or not visible in full. Ask the owner for the full draft text before rewriting it. No device proposal was created, and no draft changed.",
@@ -380,8 +397,10 @@ const tapShape = /^(?:press|tap(?: on)?|click(?: on)?|hit|push) /u
 export function pressOwed(turn: DeviceTurn, tool: string): readonly ReadFirst[] {
   const screen = screenOf(turn)
   if (!offered(turn) || screen === undefined) return []
-  const tapped = tapShape.test(unpunctuated(normalized(commandOf(turn.ownerText))))
-  const asked = screen.controls.filter((control) => control.role !== "field" && (tapped || control.answers === true) && ownerRequest(turn, screen, control, { type: "screen_press", label: control.label }) === "ScreenExplicit")
+  const words = requestWords(turn, screen)
+  if (words.kind === "Multiline") return []
+  const tapped = tapShape.test(unpunctuated(normalized(words.command)))
+  const asked = screen.controls.filter((control) => control.role !== "field" && (tapped || control.answers === true) && ownerRequest(turn, words, screen, control, { type: "screen_press", label: control.label }) === "ScreenExplicit")
   if (asked.length !== 1) return []
   const named = asked[0].label
   return [{

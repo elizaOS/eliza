@@ -421,7 +421,18 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
   const warmed = try host("warm up", () => phone.call("POST", "/api/turns/warm"))
   for (let waited = 0; waited < 5_000 && sentModelCalls(cloud).length === 0; waited += 20) try Effect.sleep(20)
   const answered = try host("first turn", () => firstTurn(phone, "Hi"))
-  const [warm, turn] = sentModelCalls(cloud) as unknown as readonly { messages: readonly unknown[]; tools?: readonly { function: { name: string } }[]; prompt_cache_key?: string; max_tokens?: number; max_completion_tokens?: number }[]
+  interface SentModelCall {
+    readonly messages: readonly unknown[]
+    readonly tools?: readonly { readonly function: { readonly name: string } }[]
+    readonly prompt_cache_key?: string
+    readonly max_tokens?: number
+    readonly max_completion_tokens?: number
+  }
+  const asModelCall = (call: unknown): SentModelCall | undefined =>
+    typeof call === "object" && call !== null && "messages" in call && Array.isArray(call.messages) ? call as SentModelCall : undefined
+  const calls = sentModelCalls(cloud)
+  const warm = asModelCall(calls[0])
+  const turn = asModelCall(calls[1])
   try Effect.try(() => assert.deepStrictEqual({
     warmed: warmed.status, answered,
     sameSystem: JSON.stringify(warm?.messages[0]) === JSON.stringify(turn?.messages[0]),
@@ -433,7 +444,12 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
 }, 120_000)
 
 it(`A Browser open or control grounded as asked carries the owner's message only on a phone that negotiated opening it at once, a tab close never, and that capability binds no other family, while a Photos filter or opened item carries it whatever the mode (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
-  const message = (metadata: unknown) => ({ id: "00000000-0000-4000-8000-000000000021" as UUID, content: { text: "Open https://www.acme.ai/ in Browser.", metadata } }) as unknown as Memory & { readonly id: UUID }
+  const message = (metadata: NonNullable<Memory["content"]["metadata"]>): Memory & { readonly id: UUID } => ({
+    id: "00000000-0000-4000-8000-000000000021" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000001" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000002" as UUID,
+    content: { text: "Open https://www.acme.ai/ in Browser.", metadata },
+  })
   const opens = negotiation(true, "files.browser.v1,browser.open-direct.v1")
   const reviews = negotiation(true, "files.browser.v1")
   const plain = message({})

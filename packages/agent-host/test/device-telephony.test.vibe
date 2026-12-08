@@ -1,5 +1,5 @@
 // spec/agent/deviceActions/telephony.md, "The model asks which of alternative SMS recipients is meant, in its own words, before any lookup"
-// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"
+// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the calls on my phone"
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
@@ -9,9 +9,11 @@ import { telephonyFamily } from "../src/device-actions/proposal/families/telepho
 import { deviceJourney } from "./support/device-agent.vibe"
 
 module node {
-  import { setTimeout as wait } from "node:timers/promises"
+  import { Effect } from "effect"
   import type { AgentRuntime } from "@elizaos/core"
   import { held, text as modelText, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
+
+  const wait = (ms: number) => Effect.runPromise(Effect.sleep(ms))
 
   const reply = (words: string) => modelText(`[answer] ${words}`)
   import { deviceClient, type DeviceClient } from "./support/device.ts"

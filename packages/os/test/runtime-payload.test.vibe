@@ -19,6 +19,17 @@ module node {
   /** @throws {never} */
   export const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex")
 
+  function finishZip(locals: Buffer[], centrals: Buffer[], count: number, offset: number): Uint8Array {
+    const directory = Buffer.concat(centrals)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(count, 8)
+    end.writeUInt16LE(count, 10)
+    end.writeUInt32LE(directory.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return new Uint8Array(Buffer.concat([...locals, directory, end]))
+  }
+
   /** @throws {never} */
   export function storedZip(entries: Readonly<Record<string, Uint8Array>>): Uint8Array {
     const locals: Buffer[] = []
@@ -46,14 +57,7 @@ module node {
       centrals.push(central, nameBytes)
       offset += 30 + nameBytes.length + data.length
     }
-    const directory = Buffer.concat(centrals)
-    const end = Buffer.alloc(22)
-    end.writeUInt32LE(0x06054b50, 0)
-    end.writeUInt16LE(Object.keys(entries).length, 8)
-    end.writeUInt16LE(Object.keys(entries).length, 10)
-    end.writeUInt32LE(directory.length, 12)
-    end.writeUInt32LE(offset, 16)
-    return new Uint8Array(Buffer.concat([...locals, directory, end]))
+    return finishZip(locals, centrals, Object.keys(entries).length, offset)
   }
 
   /** @throws {never} */
@@ -115,14 +119,7 @@ module node {
       centrals.push(central, nameBytes)
       offset += 30 + nameBytes.length + compressed.length
     }
-    const directory = Buffer.concat(centrals)
-    const end = Buffer.alloc(22)
-    end.writeUInt32LE(0x06054b50, 0)
-    end.writeUInt16LE(Object.keys(entries).length, 8)
-    end.writeUInt16LE(Object.keys(entries).length, 10)
-    end.writeUInt32LE(directory.length, 12)
-    end.writeUInt32LE(offset, 16)
-    return new Uint8Array(Buffer.concat([...locals, directory, end]))
+    return finishZip(locals, centrals, Object.keys(entries).length, offset)
   }
 
   export interface Release {

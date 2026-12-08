@@ -1,5 +1,5 @@
 // spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Only the resolve route moves a request out of an open phase"; spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it"; spec/agent/approvals.md, "The list shows at most 500 requests of the asked phase, newest first, and changes nothing"
-import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { runSquashed } from "../models/run-squashed.vibe"
 import {
   canLapse, decodeState, initial, machineOver, ownerApprovalQueue, rowAt, verdict,
@@ -38,7 +38,10 @@ const requestFields = {
 }
 const NewApproval = Schema.Struct(requestFields)
 const Details = Schema.Struct({ ...requestFields, createdAt: Schema.String, updatedAt: Schema.String })
-const Kept = Schema.Struct({ queue: Schema.Unknown, details: Schema.Array(Details) })
+schema Kept {
+  readonly queue: Schema.Unknown
+  readonly details: readonly Details[]
+}
 const ResolveFailure = Schema.Struct({ code: Schema.String, retryable: Schema.Boolean, acceptance: Schema.Literals(["not_accepted", "unknown"]) })
 const LedgerOutcome = Schema.Struct({
   result: Schemas.LedgerResult,
@@ -305,14 +308,13 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
   }
 }
 
+const calendarApprovalExecutorKey = serviceContractKey(calendarApprovalExecutorServiceType, isExecutor)
+
 function runtimeApprovalsHost(runtime: IAgentRuntime): ApprovalsHost {
   return {
     getCache: (key) => runtime.getCache(key),
     setCache: (key, value) => runtime.setCache(key, value),
-    executor: () => {
-      const found: unknown = runtime.getService(calendarApprovalExecutorServiceType)
-      return isExecutor(found) ? found : undefined
-    },
+    executor: () => serviceOf(runtime, calendarApprovalExecutorKey) ?? undefined,
     logger: runtime.logger,
     now: Clock.currentTimeMillis,
   }

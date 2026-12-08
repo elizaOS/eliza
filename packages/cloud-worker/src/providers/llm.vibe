@@ -3,7 +3,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { noFault, passedFault, providerTimeout, readsFault, type ProviderFault } from "../../gen/cloud__services__inference.effect.vibe"
 import type { Millis } from "../../gen/cloud__shared__types.ts"
 import { type InferenceSettings, Deployment } from "@elizaos/cloud"
-import { WorkerResponse } from "../worker-platform.ts"
+import { WorkerResponse } from "../worker-platform.vibe"
 import { boundedText } from "./bounded-body.vibe"
 
 export type LlmProvider = (typeof InferenceSettings.Type)["providers"][number]

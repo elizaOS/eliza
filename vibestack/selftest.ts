@@ -46,6 +46,8 @@ import { buildTokenProject } from "./design/project.ts";
 import { GITIGNORE_ENTRIES } from "./upgrade.ts";
 import { designTokens, vibelangHmrGuard } from "./vite.ts";
 
+process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter);
+
 const project = path.join(import.meta.dirname, "..");
 isolatedInstalls();
 const harnessSkillPaths = [".claude/skills", ".codex/skills", ".cursor/skills", ".droid/skills", ".factory/skills", ".gemini/skills", ".grok/skills", ".grokbot/skills", ".muse/skills", ".t3/skills"];
@@ -7842,25 +7844,48 @@ await win.close();
       "  export function readWhitespace() {}",
       "}",
     ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
+      'runtime["getSetting"]("FOO_API_KEY");',
+      "runtime.getSetting(`BAR_TOKEN`);",
+      'runtime[`getSetting`]("QUX_API_KEY");',
+      'runtime[getSetting]("BAZ_API_KEY");',
+      'core["defineAction"]({});',
+    ]), ["1 code/secret-settings", "2 code/secret-settings", "3 code/secret-settings", "5 code/kinds"]);
     const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "../gen/_machine.ts";']];
     assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
     assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
     const consoleLines = (count: number) => Array.from({ length: count }, () => 'console.warn("seen");');
-    const logger = "packages/core/src/logger.vibe";
-    assert.deepEqual(await found(logger, consoleLines(3)), []);
-    assert.deepEqual(await found(logger, consoleLines(4)), ["1 code/console", "2 code/console", "3 code/console", "4 code/console"]);
-    const message = async (file: string) => (await eslint.lintText(consoleLines(4).join("\n"), { filePath: path.join(project, file) }))[0]!.messages
-      .filter((m) => m.ruleId === "no-console" || m.ruleId === "code/console").map((m) => m.message);
-    assert.deepEqual(await message(logger), await message("apps/app/src/probe.vibe"));
     const { default: config } = await import(path.join(project, "eslint.config.js"));
-    const [file, left] = Object.entries(config.find((block: { rules?: Record<string, unknown> }) => block.rules?.["code/comments"]).rules["code/comments"][1].left as Record<string, number>).find(([file]) => file.endsWith(".vibe"))!;
+    const codeBlock = config.find((block: { rules?: Record<string, unknown> }) => block.rules?.["code/comments"]);
+    const syntheticLogger = "apps/app/src/console-ratchet.vibe";
+    const syntheticCommented = "apps/app/src/comment-ratchet.vibe";
+    const ratchetLint = new ESLint({
+      cwd: project,
+      overrideConfigFile: true,
+      overrideConfig: [
+        ...config.map((block: { files?: unknown; rules?: Record<string, unknown> }) =>
+          block === codeBlock
+            ? { ...block, rules: { ...block.rules, "code/comments": ["error", { left: { [syntheticCommented]: 2 } }] } }
+            : block),
+        { files: [syntheticLogger], plugins: codeBlock.plugins, rules: { "no-console": "off", "code/console": ["error", { left: { [syntheticLogger]: 3 } }] } },
+      ] as never,
+    });
+    const ratchetFound = async (file: string, lines: readonly string[]) => {
+      const [res] = await ratchetLint.lintText(lines.join("\n"), { filePath: path.join(project, file) });
+      return res!.messages.map((m) => `${m.line} ${m.ruleId ?? "parse"}`);
+    };
+    assert.deepEqual(await ratchetFound(syntheticLogger, consoleLines(3)), []);
+    assert.deepEqual(await ratchetFound(syntheticLogger, consoleLines(4)), ["1 code/console", "2 code/console", "3 code/console", "4 code/console"]);
+    const message = async (linter: ESLint, file: string) => (await linter.lintText(consoleLines(4).join("\n"), { filePath: path.join(project, file) }))[0]!.messages
+      .filter((m) => m.ruleId === "no-console" || m.ruleId === "code/console").map((m) => m.message);
+    assert.deepEqual(await message(ratchetLint, syntheticLogger), await message(eslint, "apps/app/src/probe.vibe"));
     const notes = (n: number) => Array.from({ length: n }, () => "// a note");
     assert.deepEqual([
-      (await found(file, notes(left))).length,
-      (await found(file, notes(left + 1))).length,
-      (await found(file, notes(left - 1))).length,
-      (await found(file, notes(0))).length,
-    ], [0, left + 1, 1, 1]);
+      (await ratchetFound(syntheticCommented, notes(2))).length,
+      (await ratchetFound(syntheticCommented, notes(3))).length,
+      (await ratchetFound(syntheticCommented, notes(1))).length,
+      (await ratchetFound(syntheticCommented, notes(0))).length,
+    ], [0, 3, 1, 1]);
 
     const { default: js } = await import("@eslint/js");
     const { default: tseslint } = await import("typescript-eslint");

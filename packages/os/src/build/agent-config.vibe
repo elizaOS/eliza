@@ -12,7 +12,7 @@ import {
 } from "../../gen/os__agentService__config.effect.vibe"
 import { characterAdmitted, policyAdmitted, type Backend, type EnvEntry, type UrlShape } from "../../gen/agent__host__launch.effect.vibe"
 import { validList, type RouteList as ModelRouteList } from "../../gen/agent__access__routes.effect.vibe"
-import { RouteList, modelList } from "@elizaos/agent"
+import { LaunchCharacterExtraFields, LaunchViewSchema, RouteList, modelList } from "@elizaos/agent"
 
 export const AGENT_ASSETS = { host: "agent/host.json", character: "agent/character.json", policy: "agent/policy.json" } as const
 export type AgentFile = keyof typeof AGENT_ASSETS
@@ -38,14 +38,8 @@ const Model = Schema.Union([
   Schema.Struct({ backend: Schema.Literal("own-key"), ownKeyBaseUrl: Schema.String, ownKeySmall: Nonblank, ownKeyLarge: Nonblank }),
   Schema.Struct({ backend: Schema.Literal("none") }),
 ])
-const View = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
-  label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80), Schema.isTrimmed(), Schema.isPattern(/^[^\p{Cc}]*$/u)),
-  path: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/)),
-  aliases: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?$/))).check(Schema.isMinLength(1), Schema.isMaxLength(4))),
-})
-const viewNames = (view: typeof View.Type) => new Set([view.id, view.label, ...(view.aliases ?? [])].map((name) => name.toLowerCase()))
-const Views = Schema.Array(View).check(
+const viewNames = (view: typeof LaunchViewSchema.Type) => new Set([view.id, view.label, ...(view.aliases ?? [])].map((name) => name.toLowerCase()))
+const Views = Schema.Array(LaunchViewSchema).check(
   Schema.isMaxLength(48),
   Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384),
   Schema.makeFilter((views) => {
@@ -78,21 +72,10 @@ const HostFileCodec = Schema.Struct({
   environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).check(Schema.makeFilter((host) => (host.model === undefined) !== (host.cloud === undefined)))
 
-const Examples = Schema.Array(Schema.Struct({
-  name: Nonblank,
-  content: Schema.Struct({ text: Schema.optionalKey(Schema.String), actions: Schema.optionalKey(Schema.Array(Nonblank)) }),
-}))
 const CharacterFile = Schema.Struct({
   name: Schema.String.check(Schema.isTrimmed()),
   system: Schema.String,
-  bio: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-  adjectives: Schema.optionalKey(Schema.Array(Schema.String)),
-  style: Schema.optionalKey(Schema.Struct({
-    all: Schema.optionalKey(Schema.Array(Schema.String)),
-    chat: Schema.optionalKey(Schema.Array(Schema.String)),
-    post: Schema.optionalKey(Schema.Array(Schema.String)),
-  })),
-  messageExamples: Schema.optionalKey(Schema.Array(Schema.Union([Schema.Struct({ examples: Examples }), Examples]))),
+  ...LaunchCharacterExtraFields,
 })
 
 const PolicyFileCodec = Schema.Struct({

@@ -2,3 +2,4 @@
 import { type Sender, authenticated } from "../gen/_machine.ts"
 
 export const gateway: Sender<"DiscordGateway"> = authenticated("DiscordGateway")
+export const external: Sender<"DiscordExternal"> = authenticated("DiscordExternal")

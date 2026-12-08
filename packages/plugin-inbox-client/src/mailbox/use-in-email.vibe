@@ -1,0 +1,84 @@
+// spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"
+import { insertAnswer, insertMaximum } from "../../gen/inbox__handoff.effect.vibe"
+
+export type SuggestionTarget =
+  | { readonly ready: false; readonly reason: string; readonly token: string }
+  | {
+      readonly ready: true
+      readonly kind: "draft" | "reply" | "new"
+      readonly append: boolean
+      readonly reply: boolean
+      readonly subject: string
+      readonly to: readonly string[]
+      readonly from?: string
+      readonly aside?: boolean
+      readonly elsewhere?: boolean
+      readonly room: number
+      readonly token: string
+    }
+
+export type ReviewedEmailTarget = SuggestionTarget & {
+  readonly accountId?: string
+  readonly account?: string
+}
+
+export const USE_IN_EMAIL_ATTACHMENT_POLICY =
+  "Only this text is added. Files and photos are not attached; use Attach in the email to choose them."
+
+export interface EmailTargetDescription {
+  readonly account: string
+  readonly destination: string
+  readonly effect: string
+  readonly confirmLabel: string
+  readonly blocked: boolean
+}
+
+export function describeEmailTarget(target: ReviewedEmailTarget): EmailTargetDescription {
+  if (!target.ready) {
+    return {
+      account: target.account ? `From ${target.account}` : "",
+      destination: "No email draft can take this suggestion yet.",
+      effect: target.reason,
+      confirmLabel: "Insert into draft",
+      blocked: true,
+    }
+  }
+  const to = target.to.length > 0 ? target.to.join(", ") : "no recipients yet"
+  const subject = target.subject.trim() || "(no subject)"
+  const destination = target.kind === "reply"
+    ? target.to.length > 0
+      ? `New reply to ${to}${target.from ? ` (${target.from})` : ""} · ${subject}`
+      : `New reply · ${subject} · no recipients yet`
+    : target.kind === "draft"
+      ? `Your ${target.aside ? "unfinished" : "open"} ${target.reply ? "reply" : "email"} draft${target.aside ? " (not on screen)" : ""} · ${subject} · to ${to}`
+      : "A new email. You add the recipients and subject."
+  const baseEffect = target.append
+    ? "This draft already has text. The suggestion is added below it; nothing is replaced."
+    : target.kind === "draft"
+      ? "The draft has no message text yet. The suggestion becomes its text."
+      : "A local draft opens with this text for you to edit."
+  return {
+    account: `From ${target.account || "the selected Gmail account"}`,
+    destination,
+    effect: target.kind === "draft" && target.elsewhere
+      ? `This is not a reply to the message on screen. ${baseEffect}`
+      : baseEffect,
+    confirmLabel: target.append ? "Add below existing text" : "Insert into draft",
+    blocked: false,
+  }
+}
+
+export function fitEmailTarget(found: ReviewedEmailTarget, text: string): ReviewedEmailTarget {
+  if (!found.ready) return found
+  if (insertAnswer({ ready: true, room: found.room }, text.length) === "InsertWhole") return found
+  const reason = text.length > insertMaximum
+    ? "This reply is longer than an email draft can hold. Copy the part you need instead."
+    : "The open draft does not have room for this whole reply. Copy the part you need instead. Nothing was added."
+  return {
+    ready: false,
+    reason,
+    token: found.token,
+    ...(found.accountId === undefined ? {} : { accountId: found.accountId }),
+    ...(found.account === undefined ? {} : { account: found.account }),
+  }
+}

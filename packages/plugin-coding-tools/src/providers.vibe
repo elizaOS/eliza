@@ -1,9 +1,8 @@
 // spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/index.md, "The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
-import { defineProvider, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
+import { defineProvider, serviceOf, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
 import { availableToolsProvider as toolsInstance, shellHistoryProvider as historyInstance } from "../gen/codingTools.effect.vibe"
-import type { ShellService } from "./services/services.vibe"
+import { shellServiceKey } from "./services/services.vibe"
 import { codingWebSearchAvailable, webSearchAction } from "./actions/web-ops.vibe"
-import { SHELL_SERVICE } from "./types.vibe"
 
 const TOOL_NAMES = [
   "EDIT",
@@ -45,7 +44,7 @@ export const shellHistoryProvider = defineProvider(historyInstance, {
   get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
     const conversationId = message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
     if (!conversationId) return { text: "", discoveryText: "Shell history: 0 commands", referenceBodyDeferred: true }
-    const shellSvc = runtime.getService(SHELL_SERVICE) as ShellService | null
+    const shellSvc = serviceOf(runtime, shellServiceKey)
     if (!shellSvc) return { text: "", discoveryText: "Shell history: unavailable", referenceBodyDeferred: true }
     const recent = shellSvc.getHistory(conversationId, 10)
     if (recent.length === 0) {

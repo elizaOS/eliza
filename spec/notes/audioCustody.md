@@ -312,3 +312,25 @@ pure def lawRepeatedCommitAnswersUnchanged(pending: PendingRecording, isOwner: b
   commitAnswer(pending, isOwner, canonical, committedNote) == CommitAlreadyApplied implies
     commitPending(pending, isOwner, canonical) == pending
 ```
+
+### Notes exposes its collection and recording cleanup verifier as named services
+
+The Notes plugin registers its collection service under `"notes"` and looks up an optional host cleanup verifier under `"notes-recording-cleanup-verifier"`.
+
+```quint
+import service.* from "../kinds/service"
+pure val notesService: Service = {
+  key: "notes",
+  allowsMultiple: false,
+  drives: Map(),
+  reads: Set("snapshot", "matchesSavedEditor", "canVerifyRecordingCleanup", "acknowledgeTrashRecordingCleanup", "sourceReference", "assertSourceReference"),
+  machine: reflected,
+}
+pure val notesRecordingCleanupVerifierService: Service = {
+  key: "notes-recording-cleanup-verifier",
+  allowsMultiple: false,
+  drives: Map(),
+  reads: Set("verifyRecordingCleanup"),
+  machine: reflected,
+}
+```

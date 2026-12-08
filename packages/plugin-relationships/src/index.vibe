@@ -1,5 +1,29 @@
-// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"
-import { findIdentity, graphFor, mayMergeEntities, redirectMergedEdge, type GraphEdge, type GraphEntity, type GraphIdentity } from "../gen/relationships.effect.vibe"
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import {
+  defineAction,
+  defineProvider,
+  Service,
+  ServiceType,
+  type IAgentRuntime,
+  type IDatabaseAdapter,
+  type Plugin,
+} from "@elizaos/core"
+import {
+  apply,
+  cleanMergedEdges,
+  findIdentity,
+  graphFor,
+  initial,
+  mayMergeEntities,
+  relationshipsAction as relationshipsActionInstance,
+  relationshipsContextProvider as relationshipsContextProviderInstance,
+  Schemas,
+  type Event,
+  type GraphEdge,
+  type GraphEntity,
+  type GraphIdentity,
+  type RelationshipGraph,
+} from "../gen/relationships.effect.vibe"
 
 export error RelationshipStoreFailure { reason: string }
 export error InvalidEntityMerge { tenant: string; targetId: string }
@@ -13,7 +37,108 @@ export interface GraphSnapshot {
 
 export service GraphStore {
   snapshot(tenant: string): GraphSnapshot!RelationshipStoreFailure
+  mutate(event: Event): RelationshipGraph!RelationshipStoreFailure
   merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], edges: readonly GraphEdge[]): boolean!RelationshipStoreFailure
+}
+
+const GRAPH_CACHE_KEY = "eliza:relationships:graph"
+const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
+
+function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
+  return {
+    entities: [...graph.entities],
+    edges: [...graph.edges],
+    identities: [...graph.identities],
+    revision: graph.revision,
+  }
+}
+
+export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphStore.Shape {
+  let state: RelationshipGraph = start
+  return {
+    effect snapshot(_tenant: string) {
+      return snapshotFromGraph(state)
+    },
+    effect mutate(event: Event) {
+      const next = apply(state, event) catch effect () => {
+        throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
+      }
+      state = next
+      return state
+    },
+    effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
+      if (state.revision !== seenRevision) return false
+      const next = apply(state, {
+        type: "mergeGraphEntities",
+        tenant,
+        targetId,
+        sourceIds: [...new Set(sourceIds)],
+      }) catch () => undefined
+      if (next === undefined) return false
+      state = next
+      return true
+    },
+  }
+}
+
+export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
+  return Layer.succeed(GraphStore, makeMemoryGraphStore(start))
+}
+
+export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
+
+export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+  const load = effect {
+    const map = try tryPromise({
+      try: () => adapter.getCaches<unknown>([cacheKey]),
+      catch: () => new RelationshipStoreFailure({ reason: "Failed to read relationship graph from database cache" }),
+    })
+    const raw = map.get(cacheKey)
+    if (raw === undefined) return initial
+    const decoded = decodeGraph(raw)
+    if (Option.isNone(decoded)) {
+      throw new RelationshipStoreFailure({ reason: "Stored relationship graph failed schema validation" })
+    }
+    return decoded.value
+  }
+
+  const persist = effect (next: RelationshipGraph) => {
+    try tryPromise({
+      try: () => adapter.setCaches([{ key: cacheKey, value: next }]),
+      catch: () => new RelationshipStoreFailure({ reason: "Failed to persist relationship graph to database cache" }),
+    })
+  }
+
+  return {
+    effect snapshot(_tenant: string) {
+      return snapshotFromGraph(try load)
+    },
+    effect mutate(event: Event) {
+      const current = try load
+      const next = apply(current, event) catch effect () => {
+        throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
+      }
+      try persist(next)
+      return next
+    },
+    effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
+      const current = try load
+      if (current.revision !== seenRevision) return false
+      const next = apply(current, {
+        type: "mergeGraphEntities",
+        tenant,
+        targetId,
+        sourceIds: [...new Set(sourceIds)],
+      }) catch () => undefined
+      if (next === undefined) return false
+      try persist(next)
+      return true
+    },
+  }
+}
+
+export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY) {
+  return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
@@ -29,13 +154,207 @@ export effect function readRelationships(tenant: string) {
   return graphFor(graph.edges, graph.entities, tenant)
 }
 
+export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
+  const store = try GraphStore
+  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+}
+
+export effect function addGraphRelationship(edge: GraphEdge) {
+  const store = try GraphStore
+  return try store.mutate({ type: "addRelationship", edge })
+}
+
+export effect function recordGraphIdentity(claim: GraphIdentity) {
+  const store = try GraphStore
+  return try store.mutate({ type: "recordIdentity", claim })
+}
+
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
   const store = try GraphStore
   const graph = try store.snapshot(tenant)
   const sources = [...new Set(sourceIds)]
   if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
-  const affected = graph.edges
-    .filter((edge) => edge.edgeSpace === tenant && (sources.includes(edge.fromId) || sources.includes(edge.toId)))
-    .map((edge) => redirectMergedEdge(edge, tenant, targetId, sources))
-  return try store.merge(tenant, graph.revision, targetId, sources, affected)
+  const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
+  return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
 }
+
+const runtimeServices = new WeakMap<IAgentRuntime, RelationshipsService>()
+
+export class RelationshipsService extends Service {
+  static override serviceType = ServiceType.RELATIONSHIPS
+  capabilityDescription = "Tenant-scoped entity, relationship, and identity knowledge graph with atomic merge deduplication"
+
+  private readonly store: GraphStore.Shape
+
+  constructor(runtime?: IAgentRuntime, store?: GraphStore.Shape) {
+    super(runtime)
+    const adapter = runtime?.adapter
+    this.store = store ?? (adapter ? makeDatabaseGraphStore(adapter) : makeMemoryGraphStore())
+    if (runtime) runtimeServices.set(runtime, this)
+  }
+
+  static override start(runtime: IAgentRuntime): Promise<RelationshipsService> {
+    const existing = runtimeServices.get(runtime)
+    if (existing) return Promise.resolve(existing)
+    return Promise.resolve(new RelationshipsService(runtime))
+  }
+
+  override stop(): Promise<void> {
+    if (this.runtime) runtimeServices.delete(this.runtime)
+    return Promise.resolve()
+  }
+
+  getStore(): GraphStore.Shape {
+    return this.store
+  }
+
+  effect step(event: Event): RelationshipGraph!RelationshipStoreFailure {
+    return try this.store.mutate(event)
+  }
+
+  effect getGraph(tenant = ""): RelationshipGraph!RelationshipStoreFailure {
+    const snap = try this.store.snapshot(tenant)
+    return {
+      revision: snap.revision,
+      entities: snap.entities,
+      edges: snap.edges,
+      identities: snap.identities,
+    }
+  }
+
+  addEntity(tenant: string, entityId: string, entityName: string): Promise<RelationshipGraph> {
+    return runPromise(Effect.provideService(addGraphEntity(tenant, entityId, entityName), GraphStore, this.store))
+  }
+
+  addRelationship(edge: GraphEdge): Promise<RelationshipGraph> {
+    return runPromise(Effect.provideService(addGraphRelationship(edge), GraphStore, this.store))
+  }
+
+  recordIdentity(claim: GraphIdentity): Promise<RelationshipGraph> {
+    return runPromise(Effect.provideService(recordGraphIdentity(claim), GraphStore, this.store))
+  }
+
+  resolveIdentity(tenant: string, source: string, identity: string): Promise<string | undefined> {
+    return runPromise(Effect.provideService(resolveIdentity(tenant, source, identity), GraphStore, this.store))
+  }
+
+  listRelationships(tenant: string): Promise<GraphEdge[]> {
+    return runPromise(Effect.provideService(readRelationships(tenant), GraphStore, this.store))
+  }
+
+  mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]): Promise<boolean> {
+    return runPromise(Effect.provideService(mergeEntities(tenant, targetId, sourceIds), GraphStore, this.store))
+  }
+}
+
+function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
+  return runtimeServices.get(runtime)
+}
+
+function tenantOf(runtime: IAgentRuntime): string {
+  const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
+  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+}
+
+async function withTenantGraph<R>(
+  runtime: IAgentRuntime,
+  run: (service: RelationshipsService, tenant: string) => Promise<R>,
+): Promise<R | { readonly refused: string }> {
+  const service = getService(runtime)
+  if (!service) return { refused: "Relationships service is unavailable." }
+  return run(service, tenantOf(runtime))
+}
+
+export const relationshipsAction = defineAction(relationshipsActionInstance, {
+  description: "Manage non-identity entities and relationships inside the active tenant's relationship graph.",
+  similes: ["MANAGE_RELATIONSHIPS", "GRAPH_RELATIONS", "ADD_RELATIONSHIP"],
+  describe: {
+    action: "Graph operation to perform.",
+    entityId: "Entity identifier within the active tenant.",
+    entityName: "Display name for the entity.",
+    fromId: "Source entity identifier.",
+    toId: "Target entity identifier.",
+    relation: "Relationship label between the two entities.",
+    identitySource: "Identity namespace (for example email or slack).",
+    identityValue: "Canonical identity value within the namespace.",
+  },
+  handle: {
+    AddEntity: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        try {
+          const graph = await service.addEntity(tenant, input.entityId, input.entityName)
+          return {
+            filed: [] as const,
+            text: `Added entity "${input.entityName}" (${input.entityId}).`,
+            data: { revision: graph.revision, entityId: input.entityId },
+          }
+        } catch {
+          return { refused: `Entity "${input.entityId}" could not be added.` }
+        }
+      }),
+    AddRelationship: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        try {
+          const graph = await service.addRelationship({
+            edgeSpace: tenant,
+            fromId: input.fromId,
+            toId: input.toId,
+            relation: input.relation,
+          })
+          return {
+            filed: [] as const,
+            text: `Recorded relationship ${input.fromId} -[${input.relation}]-> ${input.toId}.`,
+            data: { revision: graph.revision },
+          }
+        } catch {
+          return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
+        }
+      }),
+    ListRelationships: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        const edges = await service.listRelationships(tenant)
+        const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
+        const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
+        const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
+        return {
+          filed: [] as const,
+          text: lines.length === 0 ? "No relationships recorded." : lines.join("\n"),
+          data: { count: filtered.length },
+        }
+      }),
+    ResolveIdentity: (input, tools) =>
+      withTenantGraph(tools.runtime, async (service, tenant) => {
+        const resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
+        return {
+          filed: [] as const,
+          text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
+          data: { entityId: resolved ?? null },
+        }
+      }),
+  },
+})
+
+export const relationshipsContextProvider = defineProvider(relationshipsContextProviderInstance, {
+  description: "Summarizes the active tenant's entity relationships for turn planning.",
+  dynamic: true,
+  get: async (runtime) => {
+    const service = getService(runtime)
+    if (!service) return { text: "", data: { relationships: [] } }
+    const tenant = tenantOf(runtime)
+    const edges = await service.listRelationships(tenant)
+    const text = edges.length === 0
+      ? ""
+      : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
+    return { text, data: { count: edges.length } }
+  },
+})
+
+export const relationshipsPlugin: Plugin = {
+  name: "@elizaos/plugin-relationships",
+  description: "Entity and relationship knowledge graph with tenant isolation and deterministic identity merge deduplication",
+  services: [RelationshipsService],
+  actions: [relationshipsAction],
+  providers: [relationshipsContextProvider],
+}
+
+export default relationshipsPlugin

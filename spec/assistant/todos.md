@@ -206,5 +206,32 @@ offered to guests, and a turn reads it only when it asks for it by name.
 
 ```quint
 import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
 pure val currentTodosProvider: Provider = { name: "CURRENT_TODOS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
+### OWNER_TODOS manages the owner's to-do list for the owner alone
+
+The owner's agent offers `OWNER_TODOS` to the owner alone, in the tasks and general contexts, to create, start, complete, cancel, reopen, rename, delete, list or clear to-dos.
+
+```quint
+type OwnerTodosActionInput =
+  | Create({ content: AI::MaybeText })
+  | Start({ target: AI::MaybeText })
+  | Complete({ target: AI::MaybeText })
+  | Cancel({ target: AI::MaybeText })
+  | Reopen({ target: AI::MaybeText })
+  | Rename({ target: AI::MaybeText, content: AI::MaybeText })
+  | Delete({ target: AI::MaybeText })
+  | ListTodos
+  | Clear
+pure val ownerTodosAction: Action = {
+  name: "OWNER_TODOS",
+  contexts: Set(C::Tasks, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
 ```

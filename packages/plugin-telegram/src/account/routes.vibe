@@ -24,7 +24,7 @@ const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/)) })
 const CodeBody = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[0-9]{3,8}$/)) })
 const PasswordBody = Schema.Struct({ password: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) })
-const Empty = Schema.Struct({})
+const Empty = Schema.Struct({}).annotate({ title: "Empty" })
 const SendBody = Schema.Struct({ chat: Chat, text: Text, key: Key, replyTo: Schema.optionalKey(Positive) })
 const SendMediaBody = Schema.Struct({
   chat: Chat,
@@ -37,7 +37,7 @@ const SendMediaBody = Schema.Struct({
   duration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(86_400))),
   key: Schema.optionalKey(Key),
 })
-const EditBody = Schema.Struct({ chat: Chat, message: Positive, text: Text })
+schema EditBody { readonly chat: Chat; readonly message: Positive; readonly text: Text }
 const DeleteBody = Schema.Struct({ chat: Chat, messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)) })
 const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
 const ForwardBody = Schema.Struct({
@@ -54,11 +54,12 @@ const PinBody = Schema.Struct({
   silent: Schema.optionalKey(Schema.Boolean),
   bothSides: Schema.optionalKey(Schema.Boolean),
 })
-const BotCallbackBody = Schema.Struct({
-  chat: Chat,
-  message: Positive,
-  data: BotCallbackDataWire,
-})
+const CallbackData = BotCallbackDataWire
+schema BotCallbackBody {
+  readonly chat: Chat
+  readonly message: Positive
+  readonly data: CallbackData
+}
 const WebAppBody = Schema.Struct({
   chat: Chat,
   bot: Schema.optionalKey(Chat),
@@ -72,11 +73,12 @@ const UpdateMeProfileBody = Schema.Struct({
   photo: Schema.optionalKey(ProfilePhotoUploadWire),
   clearPhoto: Schema.optionalKey(Schema.Boolean),
 })
-const ReadBody = Schema.Struct({ chat: Chat, upTo: Positive })
-const MuteBody = Schema.Struct({ chat: Chat, muted: Schema.Boolean })
-const FrontBody = Schema.Struct({ chat: Schema.Union([Chat, Schema.Literal("")]) })
-const ApproveBody = Schema.Struct({ id: Positive, revision: Positive })
-const DeclineBody = Schema.Struct({ id: Positive })
+const FrontChat = Schema.Union([Chat, Schema.Literal("")])
+schema ReadBody { readonly chat: Chat; readonly upTo: Positive }
+schema MuteBody { readonly chat: Chat; readonly muted: boolean }
+schema FrontBody { readonly chat: FrontChat }
+schema ApproveBody { readonly id: Positive; readonly revision: Positive }
+schema DeclineBody { readonly id: Positive }
 
 error RouteRefused { status: number; code: string; message: string }
 
@@ -378,7 +380,8 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "POST", path: `${telegramAccountRoot}/proposals/approve`, maxBodyBytes: 256,
       handler: (input) => answer(effect {
         const body = try bodyOf(ApproveBody, input, "approve")
-        return try agent.approve(body.id, body.revision)
+        const decision = try agent.approve(body.id, body.revision)
+        return decision.told === "Unsure" ? (agent.readBack() catch () => decision) : decision
       }),
     },
     {

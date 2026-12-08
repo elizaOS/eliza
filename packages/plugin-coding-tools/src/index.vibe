@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
 import { offeredOnlyWhere } from "@elizaos/agent-host"
-import type { IAgentRuntime, Plugin } from "@elizaos/core"
+import { serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import type { WorkspaceAccess } from "../gen/codingTools.effect.vibe"
 import {
   editAction,
@@ -104,10 +104,17 @@ import {
   SandboxService,
   SessionCwdService,
   ShellService,
+  backgroundShellServiceKey,
   detectTerminalSupported,
+  execApprovalServiceKey,
   fileRevision,
+  fileStateServiceKey,
   resolveInputPath,
+  ripgrepServiceKey,
   runGitCommand,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
+  shellServiceKey,
   type BackgroundShellPollResult,
   type BackgroundShellSessionSnapshot,
   type CommandHistoryEntry,
@@ -344,18 +351,17 @@ export const codingToolsPlugin: Plugin = {
   ],
   init: async (_config, _runtime: IAgentRuntime) => {},
   dispose: async (runtime: IAgentRuntime) => {
-    const types = [
-      SHELL_SERVICE,
-      EXEC_APPROVAL_SERVICE,
-      BACKGROUND_SHELL_SERVICE,
-      SANDBOX_SERVICE,
-      FILE_STATE_SERVICE,
-      SESSION_CWD_SERVICE,
-      RIPGREP_SERVICE,
+    const services = [
+      serviceOf(runtime, shellServiceKey),
+      serviceOf(runtime, execApprovalServiceKey),
+      serviceOf(runtime, backgroundShellServiceKey),
+      serviceOf(runtime, sandboxServiceKey),
+      serviceOf(runtime, fileStateServiceKey),
+      serviceOf(runtime, sessionCwdServiceKey),
+      serviceOf(runtime, ripgrepServiceKey),
     ]
-    for (const serviceType of types) {
-      const svc = runtime.getService(serviceType) as { stop?: () => Promise<void> } | null
-      if (svc && typeof svc.stop === "function") await svc.stop()
+    for (const svc of services) {
+      if (svc) await svc.stop()
     }
   },
   autoEnable: {

@@ -184,6 +184,7 @@ export function detectOwnerLang(dir: string): TargetLang | undefined {
   if (fs.existsSync(path.join(dir, "foundry.toml"))) return "solidity";
   if (fs.existsSync(path.join(dir, "Cargo.toml"))) return "rust";
   if (fs.existsSync(path.join(dir, "pyproject.toml"))) return "python";
+  if (fs.existsSync(path.join(dir, "package.json")) && fs.existsSync(path.join(dir, "tsconfig.json"))) return undefined;
   if (fs.existsSync(path.join(dir, "Package.swift"))) return "swift";
   if (fs.existsSync(path.join(dir, "build.gradle.kts")) || fs.existsSync(path.join(dir, "build.gradle"))) return "kotlin";
   return undefined;

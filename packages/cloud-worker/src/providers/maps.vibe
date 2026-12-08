@@ -31,7 +31,7 @@ export interface MapsProvider {
   routes(request: RoutesRequest): MapsReply<MapsRoutesResponse>!!MapsContext
   tile?(address: TileAddress): MapsReply<MapsTile>!!MapsContext
   viewport?(request: ViewportRequest): MapsReply<MapsViewportResponse>!!MapsContext
-  prepareTiles?(): Effect.Effect<Effect.Effect<void>, never, MapsContext>
+  prepareTiles?(): (void!!)!!MapsContext
 }
 
 export const providerKindOf: Readonly<Record<MapsSettings["provider"], ProviderKind>> = { google: "GoogleMaps", osm: "OsmMaps", none: "NoMaps" }

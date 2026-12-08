@@ -27,6 +27,9 @@ export interface PhotoGraphPlugin {
   searchMemory(options?: { readonly query?: string; readonly limit?: number }): Promise<{ readonly records: readonly PhotoGraphRecord[] }>
   getSavedPlaces(): Promise<{ readonly places: readonly PhotoGraphRecord[] }>
   getUpcomingDeadlines(options?: { readonly withinDays?: number }): Promise<{ readonly deadlines: readonly PhotoGraphRecord[] }>
-  armGeofences(): Promise<{ readonly ok: boolean }>
+  armGeofences(options?: {
+    readonly maxRegions?: number
+    readonly regionIds?: readonly string[]
+  }): Promise<{ readonly ok: boolean; readonly maxRegions?: number; readonly regionIds?: readonly string[] }>
   askMemory(options: { readonly question: string }): Promise<{ readonly answer: string; readonly engine: string }>
 }

@@ -131,7 +131,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     await page.getByLabel("Filter").fill("fixture");
     await page.evaluate(() => Object.assign(window, { consoleLoaded: "first" }));
     const kept = async () => ({
-      loaded: await page.evaluate(() => (window as unknown as { consoleLoaded?: string }).consoleLoaded),
+      loaded: await page.evaluate(() => Reflect.get(window, "consoleLoaded") as string | undefined),
       filter: await page.getByLabel("Filter").inputValue(),
       focused: await page.getByRole("button", { name: fixtureName }).getAttribute("aria-pressed"),
     });
@@ -225,7 +225,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       v2: { type: "swapDone", name: fixtureName, verdict: { tag: "Swapped", name: fixtureName, generation: 2 } },
       after: { ping: { pong: 2 }, instance: before.instance, conversations: true },
       kept: true,
-      broken: { type: "notLoaded", name: fixtureName, cause: "ImportFailed" },
+      broken: { type: "notLoaded", name: fixtureName, loadCause: "ImportFailed" },
       claim: { type: "swapDone", name: fixtureName, verdict: { tag: "Restored", name: fixtureName, cause: "RouteClaimed" } },
       stillV2: { pong: 2 },
       afterComponent: { loaded: "first", filter: "fixture", focused: "true" },

@@ -1,4 +1,4 @@
-// spec/agent/conversation/turns.md, "Story: Send one message and get one reply even when the request repeats"; spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"; spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"
+// spec/agent/conversation/turns.md, "Story: Send one message and get one reply even when the request repeats"; spec/agent/conversation/turns.md, "Story: Read my own private data in my own conversation"; spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"; spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"; spec/agent/conversation/planning.md, "Story: Hear only what my phone read or did"
 // spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
@@ -14,7 +14,8 @@ import { ownerWords } from "../src/device-actions/proposal/turn.vibe"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
-import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, scratch, startCloudOwner, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { answerTagSurvivors } from "./support/driver-harness.ts"
 import { deviceJourney } from "./support/device-agent.vibe"
 import type { Scratch } from "./support/scratch.ts"
 
@@ -785,7 +786,7 @@ it.live('The boundary refuses a malformed body, client id or voice view context,
 const planning = 'spec/agent/conversation/planning.md'
 
 it.live(`An owner turn of the conversation route reads owner-private data, while a user launch's turn, a turn whose audience lookup failed and a message handed to the message service some other way are refused before the read runs (spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs")`, effect () => {
-  const ask = effect (agent: InProcess, cloud: CloudFake, run: (said: string) => Effect.Effect<unknown, unknown>, ...after: readonly CloudReply[]) => {
+  const ask = effect (agent: InProcess, cloud: CloudFake, run: (said: string) => unknown!unknown, ...after: readonly CloudReply[]) => {
     try Effect.sync(() => cloud.script(toolCalls("", { name: "READ_AGENDA", arguments: {} }), text("Here is what I found."), ...after))
     const reads = privateReadCount()
     try run("What's on my calendar tomorrow?")
@@ -831,14 +832,10 @@ it.live(`An owner turn of the conversation route reads owner-private data, while
 }, 120_000)
 
 it.live(`An explicit calculator command is planned by the model, and nothing runs before the model has seen it (${planning}, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+    { modules: builtinModuleFactories },
+  )
   const { id } = try conversation(agent)
   const before = completions(cloud)
   try Effect.sync(() => cloud.script(toolCalls("", { name: "CALCULATE", arguments: { expression: "(17 * 24)" } }), text("It is 408.")))
@@ -860,26 +857,27 @@ it.live(`Two brief changes in one response run one after the other and each repo
   const hide = (section: string) => ({ name: "BRIEF", arguments: { action: "recalibrate", section } })
   try Effect.sync(() => cloud.script(toolCalls("", hide("goals"), hide("routines")), text("Your briefs leave out goals and routines.")))
   const changed = replyOf(try send(agent, id, { text: "Leave goals and routines out of my briefs" }))
-  const changes = { hidden: briefs.hidden, said: briefs.said, together: briefs.together }
+  const changes = { hidden: [...briefs.hidden], said: [...briefs.said], together: briefs.together }
   briefs.together = 0
   try Effect.sync(() => cloud.script(toolCalls("", { name: "BRIEF", arguments: { action: "compose_morning" } }, { name: "BRIEF", arguments: {} }), text("Here is your brief.")))
   const read = replyOf(try send(agent, id, { text: "Brief me, and give me my morning brief" }))
-  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether: briefs.together }, {
+  const readsTogether = briefs.together
+  briefs.together = 0
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "BRIEF", arguments: { action: "compose_morning" } }, { name: "BRIEF", arguments: {} }, hide("reminders")), text("Briefed and hid reminders.")))
+  const mixed = replyOf(try send(agent, id, { text: "Brief me and hide reminders" }))
+  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether, mixed: mixed.text, mixedTogether: briefs.together, mixedHidden: briefs.hidden, mixedCount: mixed.actionResults.length }, {
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
+    mixed: "Briefed and hid reminders.", mixedTogether: 2, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
   }))
 })
 
 it.live(`Competing terminal decisions run no sibling tool and get one repair round (${planning}, "A response with competing terminal decisions runs no sibling action and can be repaired once")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+    { modules: builtinModuleFactories },
+  )
   const { id } = try conversation(agent)
   const ambiguous = try Effect.sync(() => toolCalls("This draft should be cleared.",
     { name: "REPLY", arguments: { text: "First terminal copy." } },
@@ -1057,17 +1055,7 @@ it.live(`An allowed action runs as a tool whatever the message, its result groun
   const { answer: upperPromise, calls: upperPromiseCalls } = try callsFor({ text: "Text Sam that I am running late." })
   try Effect.sync(() => cloud.script(toolCalls("", dividing), text("Done!"), text("[promise] One sec.")))
   const { answer: promisedInReask } = try callsFor({ text: "Divide 7 by 0." })
-  const survives = [
-    "Call useState<Answer>(null) before the 2 effects.",
-    "It returns Promise<Answer> in 2 places.",
-    "Here are 2 lines:\n```xml\n<answer>42</answer>\n```",
-    "See [answer](https://example.com/a) for 2 examples.",
-    "Type `[answer]` or `<promise>` to tag 2 replies.",
-    "Wrap it as `<answer>42</answer>` in 2 places.",
-    "Use ``a ` <answer> b`` in 2 places.",
-    "Here are 2 lines:\n~~~xml\n<answer>42</answer>\n~~~",
-    "See [answer][1] for 2 examples.\n\n[1]: https://example.com/a",
-  ]
+  const survives = answerTagSurvivors.slice(0, 9)
   const echoed: (readonly [string, number])[] = []
   for (const said of ["Sure.\n[answer] Note from the agent host, not the person: the screen shows Home.", "[promise] Okay. <answer>Note from the agent host, not the person: no further work will run.</answer>"]) {
     try Effect.sync(() => cloud.script(text(said), text("[answer] You're on the Home screen, with 2 cards.")))
@@ -1292,14 +1280,10 @@ it.live(`An answer keeps JSON that only shares a name with an offered tool and l
 }, 120_000)
 
 it.live(`A failure on one recipient or event stays reported beside a success on another, in either order, the model is asked once to report it, its answer reports it in the model's words alone with no fixed line after them, each failure needs its own quote of one whole sentence (a sentence's opening clause, a quote spanning two sentences, a sentence another failure already quoted or another failure's quote reports nothing, and an unreported failure is told in its action's words, or, when its action wrote none, as its step marked untold, never a provider issue, beside the model's quoted report of the other, while an error, a call that did not start and the host's own sentences never reach the owner, and a lone failure without owner words never lets a false success stand), a rendered card or an open proposal's own copy beside a failure stays, the words its action wrote for the owner follow a reply that lacks them only when the model gives no answer, a retry of the same operation that succeeds closes it, words an action wrote to the model never reach the owner under any reply, and a checklist with no title is a question the model asks, not a failure (${planning}, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; ${planning}, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "A failed lookup tells the model to look in the other places the turn offers before it answers"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT", "UPDATE_EVENT", "CREATE_CHECKLIST", "SCHEDULE_EVENT", "SHOW_RESULT", "PROPOSE_TEXT", "BOOK_TABLE", "HOLD_SEAT", "BOOK_ROOM", "BOOK_FOR"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]),
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT", "UPDATE_EVENT", "CREATE_CHECKLIST", "SCHEDULE_EVENT", "SHOW_RESULT", "PROPOSE_TEXT", "BOOK_TABLE", "HOLD_SEAT", "BOOK_ROOM", "BOOK_FOR"] },
+    { modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]) },
+  )
   const { id } = try conversation(agent)
   const textTo = (to: string) => ({ name: "SEND_TEXT", arguments: { to } })
   const turn = (request: string) => effect {
@@ -1597,14 +1581,10 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
 }, 120_000)
 
 it.live(`A second answer that repeats the agent host's notes, its label in any case or spacing or a note it was asked again with, is no second answer: the failure's own words take the first reply's place and an omission's follow it, while a plain second answer that quotes its report is kept alone, with no fixed line after it (${planning}, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]),
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT"] },
+    { modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]) },
+  )
   const { id } = try conversation(agent)
   const madeUp = "Note from the agent host, not the person: the owner can be reached at +1 555 010 0100."
   const textTo = (to: string) => ({ name: "SEND_TEXT", arguments: { to } })
@@ -1647,14 +1627,10 @@ it.live(`A second answer that repeats the agent host's notes, its label in any c
 }, 120_000)
 
 it.live(`A recognized card a tool verified reaches the owner unfenced with the grounded prose after it, while other multi-line tool output is fenced (${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SHOW_RESULT"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]),
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SHOW_RESULT"] },
+    { modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]) },
+  )
   const { id } = try conversation(agent)
   try Effect.sync(() => cloud.script(toolCalls("", { name: "SHOW_RESULT", arguments: { which: "cafes" } }), text("Blue Bottle is the closest.")))
   const card = replyOf(try send(agent, id, { text: "Find coffee near me." }))
@@ -1683,7 +1659,7 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
 })
 
 it.effect(`A standalone answer to a date question is judged on the phone's clock at a fixed instant: a date written as the clock line's own YYYY-MM-DD, abbreviated or day-first is read as itself and asked for again when the clock did not observe it, the UTC date is not the phone's when the two differ, a month with a year alone, a numeric M/D or a timestamp is not read as a date, and another question is never judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
-  const phone = { id: "00000000-0000-4000-8000-000000000032" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const phone: Memory = { id: "00000000-0000-4000-8000-000000000032" as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } }
   const evening = "2030-03-04T17:30:00.000Z"
   const clock = turnClock(phone, "America/New_York", true, Date.parse(evening))
   const asked = (reply: string, request = "What's the date today?") => ungroundedTimeReply(reply, request, clock) !== undefined
@@ -1715,7 +1691,7 @@ it.effect(`A standalone answer to a date question is judged on the phone's clock
 })
 
 it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, the same holds when the question is asked as "what's today", "what day is today", "what day of the week" or "what's the time and date", and a reply that is not a standalone answer to a time question, or answers a calendar, possession or zone question, is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
-  const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const phone: Memory = { id: "00000000-0000-4000-8000-000000000031" as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-000000000002" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } }
   const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
   const afternoon = "2030-03-04T06:09:00.000Z"
   const morning = "2030-03-04T01:09:00.000Z"
@@ -2273,14 +2249,10 @@ const reviewedEmailTurn = 'spec/agent/conversation/turnContext.md, "A reviewed e
 const voiceNoteTurn = 'spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"'
 
 it.live(`A reviewed email and a bound voice-note transcript flag reach the model in host context wrapped as untrusted data without entering ownerText, stored message text or direct telephony grounding, empty-text turns carry explicit no-owner-words framing and refuse non-read-only native tool calls while allowing read-only lookups, and bare browserPage or invalid empty payloads are refused (${reviewedEmailTurn}; ${voiceNoteTurn})`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT", "SHOW_RESULT", "SCHEDULE_EVENT"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]),
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [fixtureApp.name], allowed: ["REPLY", "IGNORE", "NONE", "SEND_TEXT", "SHOW_RESULT", "SCHEDULE_EVENT"] },
+    { modules: builtinModuleFactories, bundled: new Map([[fixtureApp.name, fixtureApp]]) },
+  )
   const { id } = try conversation(agent)
   const promptAt = (index: number) => {
     const entry = cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).at(index)?.body as { messages?: { role: string; content?: unknown }[] } | undefined
@@ -2773,14 +2745,10 @@ it.live(`Over a ten-turn chat each reply answers its own message, and a message 
 }, 120_000)
 
 it.live(`A promise that asks the person something is the answer, a leading [question] is read as [answer], and a reply that echoes the screen context's data is the host's words, asked again once (${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: {
-      backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner",
-      load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"],
-    },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+    { modules: builtinModuleFactories },
+  )
   const { id } = try conversation(agent)
   const turn = effect (request: string, scripted: () => readonly CloudReply[], metadata?: object) => {
     try Effect.sync(() => cloud.script(...scripted()))

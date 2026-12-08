@@ -579,6 +579,10 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "", sealed 
    * type reached by two routes (imported directly and through another spec), or an alias of it, is not two types.
    */
   const named = (t: Json, kind?: string): Json | undefined => {
+    if (t.kind === "const") {
+      const direct = typedef(t.name);
+      if (direct && (!kind || resolve(direct.type).kind === kind)) return direct;
+    }
     const want = shape(t);
     const cacheKey = `${kind ?? ""}\0${want}`;
     if (namedCache.has(cacheKey)) return namedCache.get(cacheKey);

@@ -1,0 +1,74 @@
+// spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"; spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
+import {
+  canIssue,
+  initial,
+  machineOver,
+  presentationMatches,
+  presentationTrusted,
+  type Event as ReminderPresentationEvent,
+  type ReminderAuthority,
+  type ReminderPresentation as IssuedReminderPresentation,
+} from "../gen/assistant__reminderPresentation.effect.vibe"
+
+export type { IssuedReminderPresentation, ReminderAuthority, ReminderPresentationEvent }
+
+export error ReminderPresentationInvalid { reason: string }
+
+export interface ReminderPresentationAuthority {
+  state(): ReminderAuthority!!
+  step(event: ReminderPresentationEvent): (ReminderAuthority | undefined)!!
+  issue(identity: string, body: string, chatText: string, title: string): IssuedReminderPresentation!ReminderPresentationInvalid
+  isTrusted(identity: string): boolean!!
+  matches(identity: string, chatText: string): boolean!!
+}
+
+export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
+  return body.trim() !== "" && title.trim() !== "" && chatText.startsWith(body)
+}
+
+export effect function reminderPresentationAuthority(): ReminderPresentationAuthority!! {
+  const held = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
+
+  effect function step(event: ReminderPresentationEvent): (ReminderAuthority | undefined)!! {
+    const next = machine.send(event) catch () => undefined
+    return next
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    issue: (identity, body, chatText, title) => effect {
+      const bodyPresent = body.trim() !== ""
+      const titlePresent = title.trim() !== ""
+      const startsWithBody = chatText.startsWith(body)
+      const current = try machine.get()
+      if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+        throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
+      }
+      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
+      return Object.freeze({ identity, body, chatText, title })
+    },
+    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+  }
+}
+
+module shared {
+  const sharedKey = Symbol.for("elizaos.assistant.reminderPresentationAuthority")
+  /** @throws {never} */
+  export function getOrCreateShared<A>(create: () => A): A {
+    const box = globalThis as Record<symbol, A | undefined>
+    const existing = box[sharedKey]
+    if (existing !== undefined) return existing
+    const created = create()
+    box[sharedKey] = created
+    return created
+  }
+}
+import { getOrCreateShared } from shared
+
+export function sharedReminderPresentationAuthority(): ReminderPresentationAuthority {
+  return getOrCreateShared(() => Effect.runSync(reminderPresentationAuthority()))
+}

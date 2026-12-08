@@ -368,16 +368,24 @@ function minuteNames(minute: number): readonly string[] {
   return minute < 10 ? [`oh ${unitNames[minute]}`, `o ${unitNames[minute]}`] : [countName(minute)]
 }
 
-function plainSpellings(clock: StatedClockTime): readonly string[] {
+function clockParts(clock: StatedClockTime) {
   const { hour, minute } = clock
-  const twelve = hour % 12 === 0 ? 12 : hour % 12
-  const name = hourNames[hour % 12] ?? ""
-  const padded = String(hour).padStart(2, "0")
+  return {
+    hour,
+    minute,
+    twelve: hour % 12 === 0 ? 12 : hour % 12,
+    name: hourNames[hour % 12] ?? "",
+    padded: String(hour).padStart(2, "0"),
+    mm: String(minute).padStart(2, "0"),
+  }
+}
+
+function plainSpellings(clock: StatedClockTime): readonly string[] {
+  const { hour, minute, twelve, name, padded, mm } = clockParts(clock)
   if (minute === 0) {
     return [String(twelve), `${twelve}:00`, `${hour}:00`, `${padded}:00`, String(hour), name, `${name} oclock`, `${twelve} oclock`,
       ...(hour === 12 ? ["noon", "midday"] : hour === 0 ? ["midnight"] : [])]
   }
-  const mm = String(minute).padStart(2, "0")
   const next = hourNames[(hour + 1) % 12] ?? ""
   return [`${twelve}:${mm}`, `${hour}:${mm}`, `${padded}:${mm}`, `${twelve}.${mm}`, `${twelve} ${mm}`, ...minuteNames(minute).map((words) => `${name} ${words}`),
     ...(minute === 30 ? [`half past ${name}`, `half past ${twelve}`] : minute === 15 ? [`quarter past ${name}`, `quarter past ${twelve}`]
@@ -396,11 +404,7 @@ function plainWords(text: string): string {
 const toWords = ["to", "of", "till", "til", "before"]
 
 function clockSpellings(clock: StatedClockTime): readonly string[] {
-  const { hour, minute } = clock
-  const twelve = hour % 12 === 0 ? 12 : hour % 12
-  const name = hourNames[hour % 12] ?? ""
-  const padded = String(hour).padStart(2, "0")
-  const mm = String(minute).padStart(2, "0")
+  const { hour, minute, twelve, name, padded, mm } = clockParts(clock)
   const hours = [name, String(twelve)]
   const digits = [...new Set([`${twelve}:${mm}`, `${hour}:${mm}`, `${padded}:${mm}`, `${twelve}.${mm}`, `${hour}.${mm}`, `${padded}.${mm}`, `${padded}${mm}`, ...(hour >= 13 || hour < 10 ? [`${padded} h${mm}`] : [])])]
   if (minute === 0) {

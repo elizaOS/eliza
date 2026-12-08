@@ -81,6 +81,18 @@ const TWO_LABEL_SUFFIXES = new Set([
 ]);
 const THREE_LABEL_SUFFIXES = new Set(["s3.amazonaws.com"]);
 
+function normalizeTokenUsage(rawUsage) {
+  if (!rawUsage || typeof rawUsage !== "object") return null;
+  return {
+    promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
+    completionTokens: rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
+    totalTokens:
+      rawUsage.total_tokens ??
+      rawUsage.totalTokens ??
+      (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
+  };
+}
+
 const SECRET_QUERY_KEY =
   /^(?:token|access_token|id_token|refresh_token|api_key|apikey|key|secret|password|passwd|pwd|pass|code|otp|auth|session|sid|ssn|cvv|cvc|pin)$/i;
 
@@ -1539,19 +1551,7 @@ const extractProviderPayload = (data, defaultModel) => {
     } else if (rawContent && typeof rawContent === "object") {
       rawContent = JSON.stringify(rawContent);
     }
-    const rawUsage = data.usage;
-    const usage =
-      rawUsage && typeof rawUsage === "object"
-        ? {
-            promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
-            completionTokens:
-              rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
-            totalTokens:
-              rawUsage.total_tokens ??
-              rawUsage.totalTokens ??
-              (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
-          }
-        : null;
+    const usage = normalizeTokenUsage(data.usage);
     return {
       rawContent: typeof rawContent === "string" ? rawContent : String(rawContent ?? ""),
       usage,
@@ -1566,19 +1566,7 @@ const extractProviderPayload = (data, defaultModel) => {
     if (rawContent && typeof rawContent === "object") {
       rawContent = JSON.stringify(rawContent);
     }
-    const rawUsage = res.usage ?? data.usage;
-    const usage =
-      rawUsage && typeof rawUsage === "object"
-        ? {
-            promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
-            completionTokens:
-              rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
-            totalTokens:
-              rawUsage.total_tokens ??
-              rawUsage.totalTokens ??
-              (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
-          }
-        : null;
+    const usage = normalizeTokenUsage(res.usage ?? data.usage);
     return {
       rawContent: typeof rawContent === "string" ? rawContent : String(rawContent ?? ""),
       usage,
@@ -3993,6 +3981,19 @@ export function createWalkthroughEngine({
           },
         );
       }
+      const finishRefusal = async (gateVerdict) => {
+        const telemetryEvent = await emitTelemetry({
+          plannerActionKind: actionKind,
+          targetLabel: targetElement?.label ?? null,
+          consequenceClass,
+          gateVerdict,
+          latencyMs: plannerLatencyMs + (Date.now() - execStart),
+          tokenUsage,
+          detail: `${kind}: ${reason}`,
+        });
+        stepIndex++;
+        return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+      };
       if (kind === "STALE_REF") {
         if (attemptKey) {
           const prev = actionAttempts.get(attemptKey) ?? 0;
@@ -4007,17 +4008,7 @@ export function createWalkthroughEngine({
           target: redact(targetElement?.label || ""),
           outcome: "stale_ref",
         });
-        const telemetryEvent = await emitTelemetry({
-          plannerActionKind: actionKind,
-          targetLabel: targetElement?.label ?? null,
-          consequenceClass,
-          gateVerdict: "stale_ref",
-          latencyMs: plannerLatencyMs + (Date.now() - execStart),
-          tokenUsage,
-          detail: `${kind}: ${reason}`,
-        });
-        stepIndex++;
-        return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+        return finishRefusal("stale_ref");
       }
       warnings.push(`Browser refused ${actionKind} (${kind}): ${reason}`);
       history.push({
@@ -4028,17 +4019,7 @@ export function createWalkthroughEngine({
         urlChanged: false,
         domChanged: false,
       });
-      const telemetryEvent = await emitTelemetry({
-        plannerActionKind: actionKind,
-        targetLabel: targetElement?.label ?? null,
-        consequenceClass,
-        gateVerdict: "blocked_policy",
-        latencyMs: plannerLatencyMs + (Date.now() - execStart),
-        tokenUsage,
-        detail: `${kind}: ${reason}`,
-      });
-      stepIndex++;
-      return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+      return finishRefusal("blocked_policy");
     }
 
     // Post-action verification: fresh snapshot + readback checks
@@ -4221,8 +4202,11 @@ export function createWalkthroughEngine({
       tokenUsage,
       narration: actionNarration,
     });
-    stepIndex++;
+    return finishStepProgress(telemetryEvent, phase);
+  };
 
+  function finishStepProgress(telemetryEvent, continuePhase) {
+    stepIndex++;
     if (stagnantSteps >= maxStagnantSteps) {
       phase = "blocked";
       return {
@@ -4234,15 +4218,8 @@ export function createWalkthroughEngine({
         state: getState(),
       };
     }
-
-    return {
-      status: "continue",
-      phase,
-      stepIndex,
-      telemetryEvent,
-      state: getState(),
-    };
-  };
+    return { status: "continue", phase: continuePhase, stepIndex, telemetryEvent, state: getState() };
+  }
 
   async function resume(resolution = {}) {
     if (phase !== "paused_handoff" || !pendingHandoff) {
@@ -5086,19 +5063,7 @@ export function createWalkthroughEngine({
         tokenUsage,
         narration: goBackNarration,
       });
-      stepIndex++;
-      if (stagnantSteps >= maxStagnantSteps) {
-        phase = "blocked";
-        return {
-          status: "blocked",
-          phase,
-          stepIndex,
-          reason: `Walkthrough stalled after ${stagnantSteps} consecutive actions with no page change.`,
-          telemetryEvent,
-          state: getState(),
-        };
-      }
-      return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+      return finishStepProgress(telemetryEvent, "verifying");
     }
 
     if (action.kind === "dismiss_blocker") {
@@ -6229,6 +6194,30 @@ export function createPlaywrightWalkthroughTransport(
   };
 
   const maxNavRetries = Math.max(0, Number.isInteger(navigationRetries) ? navigationRetries : 2);
+  const retryNavigation = async (perform) => {
+    let lastErr;
+    for (let attempt = 0; attempt <= maxNavRetries; attempt++) {
+      isolatedWorld = null;
+      lastMainDocFailure = null;
+      const activityBefore = networkActivitySeq;
+      try {
+        const response = await perform();
+        const status =
+          typeof response?.status === "function" ? response.status() : 200;
+        if (TRANSIENT_NAV_STATUSES.has(status) && attempt < maxNavRetries) {
+          await pauseMs(250 * (attempt + 1));
+          continue;
+        }
+        await waitLoaded(true, activityBefore);
+        return;
+      } catch (error) {
+        lastErr = error;
+        if (!isTransientNavError(error) || attempt >= maxNavRetries) throw error;
+        await pauseMs(250 * (attempt + 1));
+      }
+    }
+    if (lastErr) throw lastErr;
+  };
 
   return {
     async snapshot(options = {}) {
@@ -6376,53 +6365,11 @@ export function createPlaywrightWalkthroughTransport(
         if (listenDownload) page.off("download", onDownload);
       }
     },
-    async navigate(url) {
-      let lastErr;
-      for (let attempt = 0; attempt <= maxNavRetries; attempt++) {
-        isolatedWorld = null;
-        lastMainDocFailure = null;
-        const activityBefore = networkActivitySeq;
-        try {
-          const response = await page.goto(url, { waitUntil: "domcontentloaded" });
-          const status =
-            typeof response?.status === "function" ? response.status() : 200;
-          if (TRANSIENT_NAV_STATUSES.has(status) && attempt < maxNavRetries) {
-            await pauseMs(250 * (attempt + 1));
-            continue;
-          }
-          await waitLoaded(true, activityBefore);
-          return;
-        } catch (error) {
-          lastErr = error;
-          if (!isTransientNavError(error) || attempt >= maxNavRetries) throw error;
-          await pauseMs(250 * (attempt + 1));
-        }
-      }
-      if (lastErr) throw lastErr;
+    navigate(url) {
+      return retryNavigation(() => page.goto(url, { waitUntil: "domcontentloaded" }));
     },
-    async goBack() {
-      let lastErr;
-      for (let attempt = 0; attempt <= maxNavRetries; attempt++) {
-        isolatedWorld = null;
-        lastMainDocFailure = null;
-        const activityBefore = networkActivitySeq;
-        try {
-          const response = await page.goBack({ waitUntil: "domcontentloaded" });
-          const status =
-            typeof response?.status === "function" ? response.status() : 200;
-          if (TRANSIENT_NAV_STATUSES.has(status) && attempt < maxNavRetries) {
-            await pauseMs(250 * (attempt + 1));
-            continue;
-          }
-          await waitLoaded(true, activityBefore);
-          return;
-        } catch (error) {
-          lastErr = error;
-          if (!isTransientNavError(error) || attempt >= maxNavRetries) throw error;
-          await pauseMs(250 * (attempt + 1));
-        }
-      }
-      if (lastErr) throw lastErr;
+    goBack() {
+      return retryNavigation(() => page.goBack({ waitUntil: "domcontentloaded" }));
     },
     ...(vg.enabled
       ? {

@@ -1,7 +1,7 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { sha256Hex } from "../shared/credential-crypto.vibe"
 import { refused } from "../http/refusal.vibe"
-import { cacheDeadline, workerFetch } from "../worker-platform.ts"
+import { cacheDeadline, workerFetch } from "../worker-platform.vibe"
 
 export interface InferenceCache {
   readonly prefix: string

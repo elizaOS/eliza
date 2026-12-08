@@ -4,6 +4,7 @@ import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { cloudFake, deviceKey, host, startInProcess, type InProcess } from "./support/kernel.vibe"
 
 module node {
+  import { Effect } from "effect"
   import { createRuntimeJsonClient, RuntimeRequestError, TurnController, type RuntimeJsonBridge, type RuntimeStreamFrame, type TurnResult } from "@elizaos/agent"
   import { answering, held, text, toolCalls, type CloudFake, type Completion } from "./support/cloud-fake.ts"
 
@@ -74,7 +75,7 @@ module node {
   const completions = (cloud: CloudFake) => cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).length
 
   async function modelCalled(cloud: CloudFake, count: number) {
-    while (completions(cloud) < count) await new Promise((resolve) => setTimeout(resolve, 20))
+    while (completions(cloud) < count) await Effect.runPromise(Effect.sleep("20 millis"))
   }
 
   const shown = (result: TurnResult) => {
@@ -205,7 +206,7 @@ module node {
     cloud.script(held(gate.promise, text("Back again.")))
     net.dropStreams = 1
     const sending = controller.send({ text: "Tell me something." }, { stream: {}, headers: { "X-ElizaOS-Client-Id": "screen-1" } })
-    while (net.sent.filter(({ path }) => path.endsWith("/messages")).length === 0) await new Promise((resolve) => setTimeout(resolve, 20))
+    while (net.sent.filter(({ path }) => path.endsWith("/messages")).length === 0) await Effect.runPromise(Effect.sleep("20 millis"))
     gate.resolve()
     const resent = await sending
     const posts = net.sent.filter(({ path }) => path.includes("/messages"))

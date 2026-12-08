@@ -1,0 +1,130 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
+import { assert, it } from "@effect/vitest"
+import type { ActionJournalPlugin } from "@elizaos/os-bridges"
+import {
+  NativeContactsUnavailable,
+  createAddressBookClient,
+  createNativeContact,
+  readNativeContacts,
+  type AddressBookNativePlugin,
+  type AddressBookStatus,
+  type ContactDraft,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const contactsJournal: ActionJournalPlugin = {
+  reserve: async () => ({ status: "reserved" }),
+  markApplying: async () => ({ status: "applying" }),
+  finish: async () => ({ status: "finished" }),
+  get: async () => ({ entry: null }),
+  list: async () => ({ entries: [] }),
+  pending: async () => ({ pending: [], deletedNoteOrigins: [] }),
+  undo: async () => ({ status: "not-kept" }),
+  dismiss: async () => ({ status: "dismissed" }),
+}
+
+const VALID_VERSION = "a".repeat(64)
+
+function createFakeContactsBridge(status: AddressBookStatus) {
+  const calls = { list: 0, save: 0 }
+
+  const plugin: AddressBookNativePlugin = {
+    status: async () => status,
+    requestPermissions: async () => status,
+    list: async (options) => {
+      calls.list += 1
+      return {
+        contacts: [
+          {
+            id: "101",
+            lookup: "lookup-101",
+            name: "Ada Lovelace",
+            revision: "rev-1",
+            starred: false,
+            phones: ["+14155550101"],
+            emails: ["ada@example.com"],
+          },
+        ],
+        more: options.limit === 1,
+        ...(options.limit === 1 ? { next: `v1.1.101.${options.query}` } : {}),
+      }
+    },
+    create: async () => ({ outcome: "Opened" }),
+    edit: async () => ({ outcome: "Opened" }),
+    get: async () => ({}),
+    save: async () => {
+      calls.save += 1
+      return { status: "saved", id: "202", version: VALID_VERSION }
+    },
+    remove: async () => ({ status: "not-found" }),
+    resolveNames: async () => ({ names: [] }),
+  }
+
+  const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
+  return { client, calls }
+}
+
+const sampleDraft: ContactDraft = {
+  displayName: "Grace Hopper",
+  phoneNumbers: [{ number: "+14155550199", type: "mobile" }],
+  emailAddresses: [{ address: "grace@example.com", type: "work" }],
+}
+
+it.effect('Contacts client reads bounded pages with continuation and creates contacts when read and write grants are held (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const { client, calls } = createFakeContactsBridge({ available: true, readable: true, writable: true })
+  try tryPromise(() => client.open())
+
+  const page = try readNativeContacts(client, { query: "", limit: 1 })
+  const saved = try createNativeContact(client, sampleDraft)
+
+  try equal({
+    rowCount: page.contacts.length,
+    hasNext: page.next !== null,
+    savedStatus: saved.status,
+    savedId: saved.status === "saved" ? saved.id : null,
+    calls,
+  }, {
+    rowCount: 1,
+    hasNext: true,
+    savedStatus: "saved",
+    savedId: "202",
+    calls: { list: 1, save: 1 },
+  })
+})
+
+it.effect('Read-only grants refuse contact creation and write-only or unavailable grants refuse browsing without invoking native calls (spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant")', effect () => {
+  const readOnly = createFakeContactsBridge({ available: true, readable: true, writable: false })
+  try tryPromise(() => readOnly.client.open())
+
+  const browsed = try readNativeContacts(readOnly.client, { query: "", limit: 10 })
+  const createRefused = createNativeContact(readOnly.client, sampleDraft) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  const noGrants = createFakeContactsBridge({ available: true, readable: false, writable: false })
+  try tryPromise(() => noGrants.client.open())
+  const readRefused = readNativeContacts(noGrants.client, { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  const unavailable = createFakeContactsBridge({ available: false, readable: false, writable: false })
+  const createUnavailable = createNativeContact(unavailable.client, sampleDraft) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  try equal({
+    browsedCount: browsed.contacts.length,
+    createRefused,
+    readRefused,
+    createUnavailable,
+    readOnlyCalls: readOnly.calls,
+    noGrantsCalls: noGrants.calls,
+    unavailableCalls: unavailable.calls,
+  }, {
+    browsedCount: 1,
+    createRefused: "unavailable",
+    readRefused: "unavailable",
+    createUnavailable: "unavailable",
+    readOnlyCalls: { list: 1, save: 0 },
+    noGrantsCalls: { list: 0, save: 0 },
+    unavailableCalls: { list: 0, save: 0 },
+  })
+})

@@ -1,5 +1,5 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/index.md, "An @-mention of a subagent addresses only the subagents it mentions"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
-import type { ContextDefinition, IAgentRuntime, Plugin } from "@elizaos/core"
+import { serviceContractKey, serviceOf, type ContextDefinition, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import {
   AcpService,
   ACP_SUBPROCESS_SERVICE_TYPE,
@@ -293,20 +293,23 @@ export function createAgentOrchestratorPlugin(opts?: {
       const auditPath = typeof runtime.getSetting === "function"
         ? (typeof runtime.getSetting("ACP_AUDIT_LOG_PATH") === "string" ? String(runtime.getSetting("ACP_AUDIT_LOG_PATH")) : defaultAuditLogPath())
         : defaultAuditLogPath()
-      const rtEvents = runtime as unknown as {
-        registerEvent?: (event: string, handler: (payload: unknown) => Promise<void>) => void
-      }
-      if (typeof rtEvents.registerEvent === "function") {
-        rtEvents.registerEvent(TASK_AUDIT_EVENT, async (payload: unknown) => {
-          const rec = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {}
+      if (typeof runtime.registerEvent === "function") {
+        const readStringField = (source: object, key: string): string | undefined => {
+          for (const [entryKey, entryValue] of Object.entries(source)) {
+            if (entryKey === key && typeof entryValue === "string") return entryValue
+          }
+          return undefined
+        }
+        runtime.registerEvent(TASK_AUDIT_EVENT, async (payload) => {
+          const rec: object = typeof payload === "object" && payload !== null ? payload : {}
           await runPromise(effect {
             return appendAuditLine(auditPath, {
-              action: typeof rec.action === "string" ? rec.action : "audit",
-              taskId: typeof rec.taskId === "string" ? rec.taskId : undefined,
-              sessionId: typeof rec.sessionId === "string" ? rec.sessionId : undefined,
-              actor: typeof rec.actor === "string" ? rec.actor : undefined,
-              outcome: typeof rec.outcome === "string" ? rec.outcome : "ok",
-              timestamp: typeof rec.timestamp === "string" ? rec.timestamp : new Date().toISOString(),
+              action: readStringField(rec, "action") ?? "audit",
+              taskId: readStringField(rec, "taskId"),
+              sessionId: readStringField(rec, "sessionId"),
+              actor: readStringField(rec, "actor"),
+              outcome: readStringField(rec, "outcome") ?? "ok",
+              timestamp: readStringField(rec, "timestamp") ?? new Date().toISOString(),
             }) catch (failure) => runtime.reportError("agentOrchestrator.audit", failure, { filePath: failure.filePath })
           })
         })
@@ -316,7 +319,7 @@ export function createAgentOrchestratorPlugin(opts?: {
     dispose: async (runtime: IAgentRuntime) => {
       for (const fn of runtimeCleanups.get(runtime) ?? []) fn()
       runtimeCleanups.delete(runtime)
-      const serviceTypes = [
+      const stoppableKeys = [
         ACP_SUBPROCESS_SERVICE_TYPE,
         ORCHESTRATOR_TASK_SERVICE_TYPE,
         SUB_AGENT_ROUTER_SERVICE_TYPE,
@@ -325,10 +328,16 @@ export function createAgentOrchestratorPlugin(opts?: {
         TASK_WATCHDOG_SERVICE_TYPE,
         WAVE_SUPERVISOR_SERVICE_TYPE,
         SWARM_COORDINATOR_SERVICE_TYPE,
-      ]
-      for (const serviceType of serviceTypes) {
-        const svc = runtime.getService(serviceType) as { stop?: () => Promise<void> } | null | undefined
-        if (svc && typeof svc.stop === "function") await svc.stop()
+      ].map((serviceType) =>
+        serviceContractKey(
+          serviceType,
+          (svc: unknown): svc is { readonly stop: () => Promise<void> } =>
+            typeof svc === "object" && svc !== null && typeof (svc as { readonly stop?: unknown }).stop === "function",
+        ),
+      )
+      for (const key of stoppableKeys) {
+        const svc = serviceOf(runtime, key)
+        if (svc) await svc.stop()
       }
     },
     autoEnable: {

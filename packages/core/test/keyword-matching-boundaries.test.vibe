@@ -1,4 +1,4 @@
-// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
 import { assert, describe, it } from "@effect/vitest"
 import {
   findKeywordTermMatch,

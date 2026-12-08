@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing"; spec/agent/schedule/triggers.md, "A run that stored a reply leaves the owner one notice that opens its conversation"
 module node {
   import { firstOfLocalDay, knownZone } from "@elizaos/agent"
-  import { MESSAGE_SOURCE_TRIGGER_PROMPT, MISSED_SCHEDULED_OCCURRENCE_TEXT, type AgentRuntime, type Memory, type MessageProcessingResult, NotificationService } from "@elizaos/core"
+  import { MESSAGE_SOURCE_TRIGGER_PROMPT, MISSED_SCHEDULED_OCCURRENCE_TEXT, notificationServiceKey, serviceOf, type AgentRuntime, type Memory, type MessageProcessingResult } from "@elizaos/core"
   import { announcedReplies, runNoticed, type RunOutcome, type ScheduledMessagesOccurrence } from "../../gen/agent__schedule__triggers.ts"
   import { conversationStore, type ConversationOwner, type ConversationRecord } from "../conversation/conversations.vibe"
   import { messageView } from "../conversation/history.vibe"
@@ -103,7 +103,7 @@ module node {
 
     async function notice({ id: conversationId }: ConversationRecord, replies: readonly Memory[], displayName: string, triggerId: string): Promise<void> {
       const [first] = replies
-      const notifications = NotificationService.registered(runtime)
+      const notifications = serviceOf(runtime, notificationServiceKey)
       if (first === undefined || !runNoticed(true, replies.length) || notifications === null) return
       const text = (first.content.text ?? "").trim()
       await notifications.notify({

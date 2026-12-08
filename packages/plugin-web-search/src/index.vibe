@@ -59,6 +59,8 @@ export {
   searchAuthorizedBrowser,
   searchAuthorizedBrowserEffect,
   searchBrowserFirstWeb,
+  WebSearchSession,
+  type BrowserFirstSearchOptions,
 } from "./browser-search.vibe"
 
 export type {

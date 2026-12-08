@@ -1,15 +1,38 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { Schema } from "effect"
-import { Machine, mediaReadAllowed, compactVideoDateValid, machine, requestedDownloadLimit, selectManualCaptionTrack, selectVideoCaption, type ManualCaptionTrack, type PinnedCaption, type VideoInputKind } from "../gen/video.effect.vibe"
+import {
+  Machine,
+  compactVideoDateValid,
+  machine,
+  mediaReadAllowed,
+  requestedDownloadLimit,
+  selectManualCaptionTrack,
+  selectVideoCaption,
+  type ManualCaptionTrack,
+  type PinnedCaption,
+  type VideoInputKind,
+  type VideoJob,
+  type VideoRun,
+} from "../gen/video.effect.vibe"
+
+export type MediaFormat = "wav" | "mp3" | "mp4" | "ogg"
+
+export interface VideoServiceOptions {
+  readonly cacheDir?: string
+  readonly allowedLocalRoot?: string
+}
 
 module node {
   import { execFile } from "node:child_process"
-  import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+  import { createHash, randomUUID } from "node:crypto"
+  import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
-  import { join } from "node:path"
+  import { isAbsolute, join, relative, resolve } from "node:path"
+  import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
+  import type { MediaFormat } from "./index.vibe"
 
   const run = promisify(execFile)
   const convertedAudioMaxBytes = 24 * 1024 * 1024
@@ -19,6 +42,80 @@ module node {
     const url = URL.parse(raw)
     if (!url || url.protocol !== "https:" || url.username || url.password) return undefined
     return url
+  }
+
+  /** @throws {never} */
+  export function parseLocalVideoPath(raw: string): string | undefined {
+    const trimmed = raw.trim()
+    if (trimmed === "") return undefined
+    if (trimmed.startsWith("file://")) {
+      try {
+        return fileURLToPath(trimmed)
+      } catch {
+        return undefined
+      }
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return undefined
+    return resolve(trimmed)
+  }
+
+  export async function readLocalFileChecked(
+    candidatePath: string,
+    maxBytes: number,
+    allowedRoot?: string,
+  ): Promise<{ readonly sourceRef: string; readonly bytes: Uint8Array }> {
+    const resolved = await realpath(candidatePath)
+    if (allowedRoot !== undefined) {
+      const root = await realpath(allowedRoot)
+      const rel = relative(root, resolved)
+      if (rel.startsWith("..") || isAbsolute(rel)) {
+        throw new Error("Local video path is outside the allowed directory.")
+      }
+    }
+    const info = await stat(resolved)
+    if (!info.isFile()) throw new Error("Local video source must be a regular file.")
+    if (info.size > maxBytes) throw new Error("Local video exceeds its byte budget.")
+    const bytes = Uint8Array.from(await readFile(resolved))
+    if (bytes.byteLength > maxBytes) throw new Error("Local video exceeds its byte budget.")
+    return { sourceRef: resolved, bytes }
+  }
+
+  /** @throws {never} */
+  export function artifactCacheKey(sourceRef: string, job: string, formatName: string): string {
+    return createHash("sha256").update(JSON.stringify([sourceRef, job, formatName])).digest("hex")
+  }
+
+  export async function createTempCacheDir(): Promise<string> {
+    return mkdtemp(join(tmpdir(), "eliza-video-cache-"))
+  }
+
+  export async function ensureDir(directory: string): Promise<void> {
+    await mkdir(directory, { recursive: true })
+  }
+
+  export async function removePath(target: string): Promise<void> {
+    await rm(target, { recursive: true, force: true })
+  }
+
+  export async function readCachedBytes(cacheDir: string, key: string): Promise<Uint8Array | undefined> {
+    try {
+      return Uint8Array.from(await readFile(join(cacheDir, key)))
+    } catch {
+      return undefined
+    }
+  }
+
+  export async function writeAndPromoteArtifact(cacheDir: string, key: string, bytes: Uint8Array): Promise<void> {
+    await mkdir(cacheDir, { recursive: true })
+    const tmpPath = join(cacheDir, `${key}.tmp-${randomUUID()}`)
+    const finalPath = join(cacheDir, key)
+    try {
+      await writeFile(tmpPath, bytes)
+      await rename(tmpPath, finalPath)
+    } catch (error) {
+      await rm(tmpPath, { force: true }).catch(() => undefined)
+      throw error
+    }
   }
 
   export async function inspect(url: URL, signal: AbortSignal): Promise<unknown> {
@@ -32,27 +129,56 @@ module node {
     return Uint8Array.from((await fetchRemoteMedia({ url, maxBytes: limit, signal })).buffer)
   }
 
-  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
+  export async function convertMediaBytes(
+    bytes: Uint8Array,
+    format: MediaFormat,
+    maxBytes: number,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | undefined> {
     const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
     try {
       const source = join(directory, "source")
-      const output = join(directory, "transcription.wav")
+      const output = join(directory, `converted.${format}`)
       await writeFile(source, bytes)
-      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(convertedAudioMaxBytes + 1), output], {
-        maxBuffer: 1048576, signal, timeout: 120000,
-      })
-      if ((await stat(output)).size > convertedAudioMaxBytes) return undefined
+      const cap = format === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
+      const args = format === "wav"
+        ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(cap + 1), output]
+        : format === "mp4"
+          ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-movflags", "+faststart", "-fs", String(cap + 1), output]
+          : ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-fs", String(cap + 1), output]
+      await run("ffmpeg", args, { maxBuffer: 1048576, signal, timeout: 120000 })
+      const outputStat = await stat(output)
+      if (outputStat.size === 0 || outputStat.size > cap) return undefined
       return Uint8Array.from(await readFile(output))
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
   }
+
+  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
+    return convertMediaBytes(bytes, "wav", convertedAudioMaxBytes, signal)
+  }
 }
-import { approvedVideoSource, audioFromVideo, inspect, remoteMedia } from node
+import {
+  approvedVideoSource,
+  artifactCacheKey,
+  audioFromVideo,
+  convertMediaBytes,
+  createTempCacheDir,
+  ensureDir,
+  inspect,
+  parseLocalVideoPath,
+  readCachedBytes,
+  readLocalFileChecked,
+  remoteMedia,
+  removePath,
+  writeAndPromoteArtifact,
+} from node
 
 export error VideoFailure { reason: string; cause?: unknown }
 
-const captionVariant = Schema.Array(Schema.Struct({ url: Schema.String, ext: Schema.optionalKey(Schema.String) }))
+schema CaptionEntry { url: string; ext?: string }
+const captionVariant = Schema.Array(CaptionEntry)
 const captionTracks = Schema.Record(Schema.String, captionVariant)
 const videoMetadata = Schema.Struct({
   id: Schema.String,
@@ -70,6 +196,8 @@ const autoCaptions = Schema.Struct({
 })
 schema OfferedFormats { formats: readonly Schema.Unknown[] }
 schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: string }
+
+export type VideoInfo = typeof videoMetadata.Type & { readonly uploaded: string | undefined }
 
 function captionUrl(offered: readonly { readonly url: string; readonly ext?: string }[], type?: string): string {
   return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
@@ -108,7 +236,7 @@ effect function inspectVideoPage(url: URL) {
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
-  return { metadata: { ...info, uploaded }, audio: directAudio(raw) }
+  return { metadata: { ...info, uploaded } as VideoInfo, audio: directAudio(raw) }
 }
 
 export effect function probeVideo(source: string) {
@@ -117,7 +245,7 @@ export effect function probeVideo(source: string) {
   return (try inspectVideoPage(url)).metadata
 }
 
-effect function readVideo(source: string, kind: VideoInputKind) {
+effect function readRemoteVideo(source: string, kind: VideoInputKind) {
   const url = approvedVideoSource(source)
   if (url === undefined) throw new VideoFailure({ reason: "A media source must be an HTTPS URL." })
   const bytes = try tryPromise({
@@ -128,10 +256,24 @@ effect function readVideo(source: string, kind: VideoInputKind) {
   return bytes
 }
 
+effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
+  const localPath = parseLocalVideoPath(source)
+  if (localPath === undefined) throw new VideoFailure({ reason: "A local video source must be a valid file path." })
+  const limit = requestedDownloadLimit("LocalVideo")
+  const loaded = try tryPromise({
+    try: () => readLocalFileChecked(localPath, limit, allowedLocalRoot),
+    catch: (cause) => new VideoFailure({ reason: "Local video file could not be read.", cause }),
+  })
+  if (!mediaReadAllowed({ sourceRef: loaded.sourceRef, kind: "LocalVideo", sourceAllowed: true }, loaded.bytes.byteLength)) {
+    throw new VideoFailure({ reason: "Local video exceeds its byte budget." })
+  }
+  return loaded
+}
+
 effect function extractCaption(metadata: typeof videoMetadata.Type) {
   const selected = pinVideoCaption(metadata)
   if (selected.formatKind === "ExtractAudio") return ""
-  const bytes = try readVideo(selected.sourceUrl, "SubtitleDownload")
+  const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
@@ -153,57 +295,324 @@ effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
   })
 }
 
-export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
-  const url = approvedVideoSource(source)
-  if (url === undefined) throw new VideoFailure({ reason: "A video URL must use HTTPS." })
-  provide machine() {
-    const run = try Machine
-    try run.send({ type: "beginVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
-    let text: string
-    if (supportedVideoPage(url)) {
-      const { metadata, audio } = try inspectVideoPage(url)
-      text = (extractCaption(metadata)) catch () => ""
-      if (text === "") {
-        if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
-        text = try transcribeMedia(runtime, try readVideo(audio.href, "VideoPage"))
-      }
-    } else {
-      text = try transcribeMedia(runtime, try readVideo(source, "DirectVideo"))
+effect function transcribeResolvedSource(
+  runtime: IAgentRuntime,
+  url: URL | undefined,
+  source: string,
+  allowedLocalRoot?: string,
+) {
+  let text: string
+  if (url !== undefined && supportedVideoPage(url)) {
+    const { metadata, audio } = try inspectVideoPage(url)
+    text = (extractCaption(metadata)) catch () => ""
+    if (text === "") {
+      if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+      text = try transcribeMedia(runtime, try readRemoteVideo(audio.href, "VideoPage"))
     }
-    if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
-    try run.send({ type: "publishVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", artifactRef: "transcript", verified: true })
-    return text
+  } else if (url !== undefined) {
+    text = try transcribeMedia(runtime, try readRemoteVideo(url.href, "DirectVideo"))
+  } else {
+    const local = try readLocalVideo(source, allowedLocalRoot)
+    text = try transcribeMedia(runtime, local.bytes)
   }
+  if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
+  return text
+}
+
+effect function withVideoFailureCleanup<A, E>(work: A!E!Machine) {
+  const run = try Machine
+  return try onExit(work, (outcome) => effect {
+    if (Exit.isSuccess(outcome)) return
+    const current = try run.get()
+    if (current.phase === "ProcessingVideo") {
+      (run.send({ type: "failVideo" })) catch () => undefined
+    }
+  })
+}
+
+effect function transcribeOnMachine(runtime: IAgentRuntime, source: string, allowedLocalRoot?: string) {
+  const url = approvedVideoSource(source)
+  const localPath = url === undefined ? parseLocalVideoPath(source) : undefined
+  if (url === undefined && localPath === undefined) throw new VideoFailure({ reason: "A video URL must use HTTPS." })
+  const sourceRef = url !== undefined ? url.href : localPath!
+  const run = try Machine
+  try run.send({ type: "beginVideo", sourceRef, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
+  return try withVideoFailureCleanup(effect {
+    const text = try transcribeResolvedSource(runtime, url, source, allowedLocalRoot)
+    try run.send({ type: "publishVideo", sourceRef, job: "BuildTranscript", formatName: "text", artifactRef: artifactCacheKey(sourceRef, "BuildTranscript", "text"), verified: true })
+    return text
+  })
+}
+
+export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
+  provide machine() {
+    return try transcribeOnMachine(runtime, source)
+  }
+}
+
+export class VideoRunSession {
+  readonly #runtime = ManagedRuntime.make(machine())
+
+  state(): Promise<VideoRun> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.get()
+    })
+  }
+
+  begin(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly sourceAllowed: boolean }): Promise<VideoRun> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "beginVideo", ...input })
+    })
+  }
+
+  publish(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly artifactRef: string; readonly verified: boolean }): Promise<VideoRun> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "publishVideo", ...input })
+    })
+  }
+
+  fail(): Promise<VideoRun> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.send({ type: "failVideo" })
+    })
+  }
+
+  receive(raw: unknown): Promise<VideoRun> {
+    return this.#runtime.runPromise(effect {
+      const run = try Machine
+      return try run.receive(raw)
+    })
+  }
+
+  runEffect<A, E>(program: A!E!Machine, signal?: AbortSignal): Promise<A> {
+    return this.#runtime.runPromise(program, { signal })
+  }
+
+  dispose(): Promise<void> {
+    return this.#runtime.dispose()
+  }
+}
+
+function canonicalSourceKey(source: string): string {
+  const url = approvedVideoSource(source)
+  if (url !== undefined) return url.href
+  const localPath = parseLocalVideoPath(source)
+  if (localPath !== undefined) return localPath
+  return source
 }
 
 export class VideoService extends Service {
   static override serviceType = ServiceType.VIDEO
-  override capabilityDescription = "Read video metadata and extract captions or transcribe video audio."
+  override capabilityDescription = "Read video metadata, download, convert, and extract captions or transcribe video audio with content-addressed caching."
 
-  static override start(runtime: IAgentRuntime): Promise<VideoService> {
-    return Promise.resolve(new VideoService(runtime))
+  readonly #configuredCacheDir: string | undefined
+  readonly #allowedLocalRoot: string | undefined
+  #ephemeralCacheDir: string | undefined
+  readonly #committedBytes = new Map<string, Uint8Array>()
+  readonly #inFlight = new Map<string, Promise<Uint8Array>>()
+  readonly #sessions = new Map<string, VideoRunSession>()
+
+  constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
+    super(runtime)
+    this.#configuredCacheDir = options.cacheDir
+    this.#allowedLocalRoot = options.allowedLocalRoot
   }
 
-  getVideoInfo(source: string, signal?: AbortSignal) {
-    return runPromise(probeVideo(source), { signal })
+  static override start(runtime: IAgentRuntime, options?: VideoServiceOptions): Promise<VideoService> {
+    return Promise.resolve(new VideoService(runtime, options))
   }
 
-  downloadVideo(source: string, signal?: AbortSignal) {
-    return runPromise(readVideo(source, "DirectVideo"), { signal })
+  async #resolveCacheDir(): Promise<string> {
+    if (this.#configuredCacheDir !== undefined) {
+      await ensureDir(this.#configuredCacheDir)
+      return this.#configuredCacheDir
+    }
+    if (this.#ephemeralCacheDir === undefined) {
+      this.#ephemeralCacheDir = await createTempCacheDir()
+    }
+    return this.#ephemeralCacheDir
   }
 
-  transcribe(source: string, signal?: AbortSignal): Promise<string> {
-    return runPromise(transcribeVideo(this.runtime, source), { signal })
+  async #runCachedBytes(
+    sourceRef: string,
+    job: VideoJob,
+    formatName: string,
+    produce: () => Uint8Array!unknown!never,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    const key = artifactCacheKey(sourceRef, job, formatName)
+    const inMemory = this.#committedBytes.get(key)
+    if (inMemory !== undefined) return Uint8Array.from(inMemory)
+
+    const cacheDir = await this.#resolveCacheDir()
+    const onDisk = await readCachedBytes(cacheDir, key)
+    if (onDisk !== undefined && onDisk.byteLength > 0) {
+      const existing = this.#sessions.get(key)
+      if (existing === undefined) {
+        const recovered = new VideoRunSession()
+        await recovered.begin({ sourceRef, job, formatName, sourceAllowed: true })
+        await recovered.publish({ sourceRef, job, formatName, artifactRef: key, verified: true })
+        this.#sessions.set(key, recovered)
+      }
+      this.#committedBytes.set(key, onDisk)
+      return Uint8Array.from(onDisk)
+    }
+
+    const pending = this.#inFlight.get(key)
+    if (pending !== undefined) return Uint8Array.from(await pending)
+
+    const previous = this.#sessions.get(key)
+    if (previous !== undefined) {
+      await previous.dispose()
+      this.#sessions.delete(key)
+    }
+    const session = new VideoRunSession()
+    this.#sessions.set(key, session)
+
+    const execution = session.runEffect(
+      effect {
+        const run = try Machine
+        try run.send({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
+        return try withVideoFailureCleanup(effect {
+          const produced = try produce()
+          if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
+          try tryPromise({
+            try: () => writeAndPromoteArtifact(cacheDir, key, produced),
+            catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
+          })
+          try run.send({ type: "publishVideo", sourceRef, job, formatName, artifactRef: key, verified: true })
+          return produced
+        })
+      },
+      signal,
+    )
+
+    this.#inFlight.set(key, execution)
+    try {
+      const committed = await execution
+      this.#committedBytes.set(key, committed)
+      return Uint8Array.from(committed)
+    } finally {
+      this.#inFlight.delete(key)
+    }
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  async getVideoInfo(source: string, signal?: AbortSignal): Promise<VideoInfo> {
+    const url = approvedVideoSource(source)
+    if (url === undefined || !supportedVideoPage(url)) {
+      throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
+    }
+    const bytes = await this.#runCachedBytes(
+      url.href,
+      "InspectMetadata",
+      "json",
+      () => effect {
+        const info = try probeVideo(url.href)
+        return new TextEncoder().encode(JSON.stringify(info))
+      },
+      signal,
+    )
+    return JSON.parse(new TextDecoder().decode(bytes)) as VideoInfo
+  }
+
+  async downloadVideo(source: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const url = approvedVideoSource(source)
+    if (url !== undefined) {
+      return this.#runCachedBytes(
+        url.href,
+        "DownloadOriginal",
+        "binary",
+        () => readRemoteVideo(url.href, "DirectVideo"),
+        signal,
+      )
+    }
+    const localPath = parseLocalVideoPath(source)
+    if (localPath === undefined) {
+      throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
+    }
+    return this.#runCachedBytes(
+      localPath,
+      "DownloadOriginal",
+      "binary",
+      () => map(readLocalVideo(source, this.#allowedLocalRoot), (loaded) => loaded.bytes),
+      signal,
+    )
+  }
+
+  async convertMedia(source: string, format: MediaFormat = "wav", signal?: AbortSignal): Promise<Uint8Array> {
+    const url = approvedVideoSource(source)
+    const localPath = url === undefined ? parseLocalVideoPath(source) : undefined
+    if (url === undefined && localPath === undefined) {
+      throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
+    }
+    const sourceRef = url !== undefined ? url.href : localPath!
+    const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
+    return this.#runCachedBytes(
+      sourceRef,
+      "ConvertMedia",
+      format,
+      () => effect {
+        const rawBytes = url !== undefined
+          ? try readRemoteVideo(url.href, "DirectVideo")
+          : (try readLocalVideo(source, this.#allowedLocalRoot)).bytes
+        const converted = try tryPromise({
+          try: (innerSignal) => convertMediaBytes(rawBytes, format, limit, innerSignal),
+          catch: (cause) => new VideoFailure({ reason: "The media could not be converted.", cause }),
+        })
+        if (converted === undefined) throw new VideoFailure({ reason: "The converted media exceeds its byte budget." })
+        return converted
+      },
+      signal,
+    )
+  }
+
+  async transcribe(source: string, signal?: AbortSignal): Promise<string> {
+    const url = approvedVideoSource(source)
+    const localPath = url === undefined ? parseLocalVideoPath(source) : undefined
+    if (url === undefined && localPath === undefined) {
+      throw new VideoFailure({ reason: "A video URL must use HTTPS." })
+    }
+    const sourceRef = url !== undefined ? url.href : localPath!
+    const bytes = await this.#runCachedBytes(
+      sourceRef,
+      "BuildTranscript",
+      "text",
+      () => effect {
+        const text = try transcribeResolvedSource(this.runtime, url, source, this.#allowedLocalRoot)
+        return new TextEncoder().encode(text)
+      },
+      signal,
+    )
+    return new TextDecoder().decode(bytes)
+  }
+
+  async getRunState(source: string, job: VideoJob, formatName: string): Promise<VideoRun | undefined> {
+    const key = artifactCacheKey(canonicalSourceKey(source), job, formatName)
+    const session = this.#sessions.get(key)
+    return session === undefined ? undefined : session.state()
+  }
+
+  override async stop(): Promise<void> {
+    for (const session of this.#sessions.values()) {
+      await session.dispose()
+    }
+    this.#sessions.clear()
+    this.#committedBytes.clear()
+    this.#inFlight.clear()
+    if (this.#ephemeralCacheDir !== undefined) {
+      await removePath(this.#ephemeralCacheDir)
+      this.#ephemeralCacheDir = undefined
+    }
   }
 }
 
 export const plugin: Plugin = {
   name: "@elizaos/plugin-video",
-  description: "Video metadata, bounded downloads, caption selection and audio transcription.",
+  description: "Video metadata, bounded downloads, caption selection, content-addressed caching, conversion, and audio transcription.",
   services: [VideoService],
 }
 export default plugin

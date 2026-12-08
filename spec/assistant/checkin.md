@@ -185,3 +185,33 @@ pure def lawAWeeklyBriefCoversTheWeek(kind: BriefKind): bool =
   briefPeriod(kind, PeriodUnstated) == (if (kind == WeeklyBrief) PeriodThisWeek else PeriodToday)
 pure def lawOnlyTheEveningBriefRecapsTheDay(kind: BriefKind): bool = recapsTheDay(kind) iff kind == EveningBrief
 ```
+
+### BRIEF composes owner briefs, recalibrates sections and schedules check-ins for the owner
+
+The owner's agent offers `BRIEF` to the owner alone, in the general context, to compose a morning, evening or weekly brief, hide or restore brief sections, or set check-in times on the owner's clock.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type BriefActionPeriod = Today | Tomorrow | ThisWeek
+type MaybeBriefActionPeriod = NoBriefActionPeriod | SomeBriefActionPeriod({ given: BriefActionPeriod })
+type BriefActionSection = Calendar | Todos | Goals | Routines | Reminders
+type MaybeBriefActionSection = NoBriefActionSection | SomeBriefActionSection({ given: BriefActionSection })
+type OwnerBriefActionInput =
+  | ComposeDefault({ period: MaybeBriefActionPeriod })
+  | ComposeMorning({ period: MaybeBriefActionPeriod })
+  | ComposeEvening({ period: MaybeBriefActionPeriod })
+  | ComposeWeekly({ period: MaybeBriefActionPeriod })
+  | Recalibrate({ section: MaybeBriefActionSection })
+  | ResetRecalibration
+  | ScheduleCheckins({ morning: AI::MaybeText, night: AI::MaybeText })
+pure val ownerBriefAction: Action = {
+  name: "BRIEF",
+  contexts: Set(C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
+```

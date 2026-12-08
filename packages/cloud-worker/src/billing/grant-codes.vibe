@@ -41,7 +41,7 @@ interface SelectedGrant {
 error InvalidGrantCodeRequest { problem: string }
 error GrantRevocationMoved {}
 
-const codes = outputRows("grant_codes", Codes)
+export const codes = outputRows("grant_codes", Codes)
 const RedeemBody = Schema.Struct({
   code: Schema.String,
   idempotencyKey: Schema.optionalKey(Schema.String),
@@ -84,7 +84,7 @@ function columnsAt(now: number) {
   })
 }
 
-effect function codeKey(canonical: string) {
+export effect function codeKey(canonical: string) {
   return try keyedDigest(`subscription-grant:${canonical}`)
 }
 
@@ -241,7 +241,7 @@ effect function lockOrganization(tx: Tx, organizationId: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
 }
 
-effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
+export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
   const { userId, organizationId } = caller
   try lockOrganization(tx, organizationId)
   const account = (try tx.query("SELECT status, email FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [userId, organizationId]))[0]

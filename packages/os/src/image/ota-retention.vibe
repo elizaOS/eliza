@@ -19,7 +19,7 @@ const manifestFile = "known-good.json"
 const label = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/))
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
-const file = Schema.Struct({ file: label, sha256: digest, sizeBytes: count })
+schema file { readonly file: label; readonly sha256: digest; readonly sizeBytes: count }
 const retained = Schema.Struct({
   schema: Schema.Literal(1),
   kind: Schema.Literal("aosp-known-good-retention"),

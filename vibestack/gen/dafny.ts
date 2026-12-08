@@ -196,10 +196,10 @@ function buildEmitContext(ir: ModuleIR, options: DafnyEmitOptions): EmitCtx {
   const dafnyType = (t: Json): string => {
     const r = resolve(t);
     if (PRIMITIVE[r.kind]) return PRIMITIVE[r.kind];
+    if (r.kind === "list") return `seq<${dafnyType(r.elem)}>`;
+    if (r.kind === "set") return `seq<${dafnyType(setElem(r))}>`;
+    if (r.kind === "fun") return `map<${dafnyType(keyOf(r))}, ${dafnyType(r.res)}>`;
     if (t.kind === "const") return dafnyTypeName(typedef(t.name));
-    if (t.kind === "list") return `seq<${dafnyType(t.elem)}>`;
-    if (t.kind === "set") return `seq<${dafnyType(setElem(t))}>`;
-    if (t.kind === "fun") return `map<${dafnyType(keyOf(t))}, ${dafnyType(t.res)}>`;
     const d = named(t);
     return d ? dafnyTypeName(d) : fail(`unsupported Dafny type kind ${t.kind}`);
   };
@@ -442,7 +442,8 @@ function emitVariantExpr(ctx: EmitCtx, st: ExprState, emitExpr: (e: Json) => str
 function emitMatchVariantExpr(ctx: EmitCtx, st: ExprState, emitExpr: (e: Json) => string, a: Json[]): string {
   if (a[0].kind !== "name") fail("`match` must be on a name; bind the value with `val` first");
   const subject = emitExpr(a[0]);
-  const sumDecl = ctx.ir.types.named(ctx.ir.typeOf(a[0].id), "sum");
+  const subjectType = ctx.ir.typeOf(a[0].id);
+  const sumDecl = ctx.ir.types.tagged(ctx.ir.types.resolve(subjectType)) ? ctx.ir.types.named(subjectType, "sum") : undefined;
   const ownerName = sumDecl ? ctx.dafnyTypeName(sumDecl) : "";
   const arms: { test?: string; body: string }[] = [];
   for (let i = 1; i < a.length; i += 2) {
@@ -459,7 +460,11 @@ function emitMatchVariantExpr(ctx: EmitCtx, st: ExprState, emitExpr: (e: Json) =
     arms.push({ test: tagVal === "_" ? undefined : `${subject}.${dafnyCtorName(tagVal)}?`, body });
   }
   const last = arms.pop()!;
-  return arms.reduceRight((rest, arm) => `(if ${arm.test} then ${arm.body} else ${rest})`, last.body);
+  return arms.reduceRight((rest, arm) => {
+    if (arm.body === "true" && rest === "false") return arm.test!;
+    if (arm.body === "false" && rest === "true") return `(!${arm.test!})`;
+    return `(if ${arm.test} then ${arm.body} else ${rest})`;
+  }, last.body);
 }
 
 function createExprEmitter(ctx: EmitCtx) {
@@ -606,12 +611,12 @@ function createExprEmitter(ctx: EmitCtx) {
     if (BINARY_OP[op]) {
       const compares = op === "eq" || op === "neq";
       if (compares) {
-        comparable(a[0]);
         const bareIdx = a.findIndex(isBareNullaryVariant);
         if (bareIdx >= 0) {
           const pred = `${emitExpr(a[1 - bareIdx])}.${dafnyCtorName(a[bareIdx].name.split("::").pop()!)}?`;
           return op === "neq" ? `(!${pred})` : pred;
         }
+        comparable(a[0]);
       }
       return `(${emitExpr(a[0])} ${BINARY_OP[op]} ${emitExpr(a[1])})`;
     }
@@ -700,10 +705,27 @@ function emitDatatypes(ctx: EmitCtx): string[] {
   }
 
   if (stateType) {
+    const paramTypes = new Map<string, Set<string>>();
+    for (const t of transitions) {
+      for (const p of t.params) {
+        if (p.name === SENDER) continue;
+        const name = escapeDafny(p.name);
+        const seen = paramTypes.get(name) ?? new Set<string>();
+        seen.add(dafnyType(p.type));
+        paramTypes.set(name, seen);
+      }
+    }
     const ctors = transitions.map((t) => {
       const ps = t.params.filter((p) => p.name !== SENDER);
       const c = dafnyCtorName(t.name);
-      return ps.length ? `${c}(${ps.map((p) => `${escapeDafny(p.name)}: ${dafnyType(p.type)}`).join(", ")})` : c;
+      return ps.length
+        ? `${c}(${ps.map((p) => {
+            const base = escapeDafny(p.name);
+            const dt = dafnyType(p.type);
+            const field = (paramTypes.get(base)?.size ?? 0) > 1 ? escapeDafny(`${t.name}_${p.name}`) : base;
+            return `${field}: ${dt}`;
+          }).join(", ")})`
+        : c;
     }).join(" | ");
     datatypes.push(`datatype ${local("Event")} = ${ctors}`);
   }

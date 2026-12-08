@@ -1,0 +1,153 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"
+import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import type { IAgentRuntime } from "@elizaos/core"
+import { InboxService } from "../inbox/service.vibe"
+import type { InboundMessage, TriageClassification } from "../inbox/types.vibe"
+import { executeInboxQueueOperation, type InboxActionParameters } from "./inbox-action.vibe"
+
+export type InboxRouteRuntimeTarget = () => IAgentRuntime | undefined
+
+type InboxRouteOperation = "reply" | "snooze" | "archive" | "approve"
+
+const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
+const MAX_TRIAGE_ROUTE_MESSAGES = 200
+
+function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_TRIAGE_ROUTE_MESSAGES) return null
+  const out: InboundMessage[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null
+    const rec = item as Readonly<Record<string, unknown>>
+    const source = typeof rec.source === "string" ? rec.source.trim() : ""
+    const text = typeof rec.text === "string" ? rec.text : ""
+    if (source === "" || text.trim() === "") return null
+    const channelName = typeof rec.channelName === "string" && rec.channelName.trim() !== ""
+      ? rec.channelName.trim()
+      : typeof rec.channelId === "string" && rec.channelId.trim() !== ""
+        ? rec.channelId.trim()
+        : source
+    const channelType = rec.channelType === "group" ? "group" : "dm"
+    out.push({
+      id: typeof rec.id === "string" && rec.id.trim() !== "" ? rec.id.trim() : `route-${out.length + 1}`,
+      source,
+      senderName: typeof rec.senderName === "string" && rec.senderName.trim() !== "" ? rec.senderName.trim() : "Unknown",
+      channelName,
+      channelType,
+      text,
+      snippet: typeof rec.snippet === "string" && rec.snippet.trim() !== "" ? rec.snippet.trim() : text.slice(0, 180),
+      timestamp: typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp) ? rec.timestamp : Date.now(),
+      ...(typeof rec.roomId === "string" ? { roomId: rec.roomId } : {}),
+      ...(typeof rec.entityId === "string" ? { entityId: rec.entityId } : {}),
+      ...(typeof rec.senderEmail === "string" ? { senderEmail: rec.senderEmail } : {}),
+      ...(typeof rec.deepLink === "string" ? { deepLink: rec.deepLink } : {}),
+      ...(typeof rec.threadId === "string" ? { threadId: rec.threadId } : {}),
+    })
+  }
+  return out
+}
+
+function bodyRecord(body: unknown): Record<string, unknown> {
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
+}
+
+function queryBool(value: unknown): boolean {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return false
+  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase())
+}
+
+function queryInt(value: string | null, fallback: number): number {
+  if (!value) return fallback
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(200, Math.floor(parsed)) : fallback
+}
+
+function parseExampleLimit(value: unknown): { readonly ok: true; readonly value?: number } | { readonly ok: false } {
+  if (value === undefined) return { ok: true }
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return { ok: false }
+  return { ok: true, value: Math.floor(value) }
+}
+
+async function runQueueOp(runtime: IAgentRuntime, operation: InboxRouteOperation, input: RouteInput) {
+  const body = bodyRecord(input.body)
+  const idParam = input.parameters.get("id")
+  const params: InboxActionParameters = {
+    ...body,
+    entryId: idParam ?? (typeof body.entryId === "string" ? body.entryId : typeof body.id === "string" ? body.id : undefined),
+    action: operation,
+  }
+  const outcome = await runPromise(Effect.result(executeInboxQueueOperation({
+    runtime,
+    subaction: operation,
+    params,
+    authorization: { kind: "route", send: operation === "approve" || queryBool(body.confirmed) },
+  })))
+  if (Result.isFailure(outcome)) {
+    return { status: outcome.failure.status, body: { ok: false, error: outcome.failure.message } }
+  }
+  return {
+    status: outcome.success.success ? 200 : 409,
+    body: { ok: outcome.success.success, text: outcome.success.text, ...outcome.success.data },
+  }
+}
+
+function withRuntime(target: InboxRouteRuntimeTarget) {
+  return (
+    method: "GET" | "POST",
+    path: string,
+    handle: (input: RouteInput, runtime: IAgentRuntime) => Promise<{ readonly status: number; readonly body: object }> | { readonly status: number; readonly body: object },
+  ): LocalRoute => ({
+    method,
+    path,
+    handler: async (input) => {
+      const runtime = target()
+      if (!runtime) return { status: 503, body: { ok: false, error: "Inbox runtime unavailable" } }
+      return handle(input, runtime)
+    },
+  })
+}
+
+export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
+  const route = withRuntime(target)
+  return [
+    route("GET", "/api/lifeops/inbox/triage", (input, runtime) => {
+      const service = new InboxService(runtime)
+      const classification = input.query.get("classification")
+      const limit = queryInt(input.query.get("limit") ?? null, 50)
+      const includeSnoozed = queryBool(input.query.get("includeSnoozed"))
+      const trimmed = classification?.trim()
+      if (trimmed && !TRIAGE_CLASSIFICATIONS.has(trimmed as TriageClassification)) {
+        return { status: 400, body: { ok: false, error: "invalid classification filter" } }
+      }
+      const entries = trimmed
+        ? service.getRepository().getByClassification(trimmed as TriageClassification, { limit, includeSnoozed })
+        : service.getRepository().getUnresolved({ limit, includeSnoozed })
+      return { status: 200, body: { ok: true, entries } }
+    }),
+    route("POST", "/api/lifeops/inbox/triage", async (input, runtime) => {
+      const body = bodyRecord(input.body)
+      const messages = parseInboundMessages(body.messages)
+      if (messages === null) {
+        return { status: 400, body: { ok: false, error: "messages must be an array of up to 200 valid inbound messages" } }
+      }
+      const exampleLimit = parseExampleLimit(body.exampleLimit)
+      if (!exampleLimit.ok) {
+        return { status: 400, body: { ok: false, error: "exampleLimit must be a positive number" } }
+      }
+      const service = new InboxService(runtime)
+      const outcome = await runPromise(Effect.result(service.triage(messages, {
+        classifyOnly: body.classifyOnly === true,
+        ...(typeof body.ownerContext === "string" ? { ownerContext: body.ownerContext } : {}),
+        ...(exampleLimit.value !== undefined ? { exampleLimit: exampleLimit.value } : {}),
+      })))
+      if (Result.isFailure(outcome)) {
+        return { status: 500, body: { ok: false, error: outcome.failure.message } }
+      }
+      return { status: 200, body: { ok: true, ...outcome.success } }
+    }),
+    route("POST", "/api/lifeops/inbox/:id/reply", (input, runtime) => runQueueOp(runtime, "reply", input)),
+    route("POST", "/api/lifeops/inbox/:id/snooze", (input, runtime) => runQueueOp(runtime, "snooze", input)),
+    route("POST", "/api/lifeops/inbox/:id/archive", (input, runtime) => runQueueOp(runtime, "archive", input)),
+    route("POST", "/api/lifeops/inbox/:id/approve", (input, runtime) => runQueueOp(runtime, "approve", input)),
+  ]
+}

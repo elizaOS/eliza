@@ -61,7 +61,14 @@ const Usage = Schema.Struct({
   completion_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reasoning_tokens: Schema.optionalKey(Schema.NullOr(Schema.Number)) }))),
 })
 type WireUsage = typeof Usage.Type
-const WireToolCall = Schema.Struct({ id: Schema.String, function: Schema.Struct({ name: Schema.String, arguments: Schema.String }) })
+schema WireToolCallFunction {
+  readonly name: string
+  readonly arguments: string
+}
+schema WireToolCall {
+  readonly id: string
+  readonly function: WireToolCallFunction
+}
 const Completion = Schema.Struct({
   choices: Schema.Array(Schema.Struct({
     message: Schema.Struct({

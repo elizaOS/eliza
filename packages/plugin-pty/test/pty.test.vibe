@@ -1,6 +1,6 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
-import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
+import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
   PtyConsoleBridge,
@@ -24,7 +24,31 @@ import { Schemas } from "../gen/pty__policy.effect.vibe"
 import { routeOperator } from "../src/senders.auth.vibe"
 
 module node {
+  import { AgentRuntime, type IAgentRuntime, type Service, type ServiceTypeName, type UUID } from "@elizaos/core"
   import { routeOperator } from "../src/senders.auth.vibe"
+
+  /** @throws {never} */
+  export function makeTestRuntime(opts: {
+    agentId?: UUID
+    settings?: Record<string, string | number | boolean | null>
+    ptyService?: Service | null
+  }): IAgentRuntime {
+    const runtime = new AgentRuntime({
+      agentId: opts.agentId,
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: Object.fromEntries(
+        Object.entries(opts.settings ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== null),
+      ),
+    })
+    if (opts.settings) {
+      const table = opts.settings
+      runtime.getSetting = (k: string) => (Object.prototype.hasOwnProperty.call(table, k) ? table[k] : null)
+    }
+    runtime.getRoom = () => Promise.resolve(null)
+    if (opts.ptyService) runtime.services.set("PTY_SERVICE" as ServiceTypeName, [opts.ptyService])
+    return runtime
+  }
   import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import path from "node:path"
@@ -247,6 +271,7 @@ import {
   createFakeClock,
   fsTools,
   makeFakeSpawn,
+  makeTestRuntime,
   routeHandlerOf,
   runRealPtyProbe,
 } from node
@@ -281,21 +306,18 @@ const makeSpec = (over: Partial<PtySpawnSpec> = {}): PtySpawnSpec => ({
 
 const routeByName = (name: string) => routeHandlerOf(ptyRoutes, name)
 
-const AGENT_ID = "00000000-0000-4000-8000-00000000a6e7"
+const AGENT_ID = "00000000-0000-4000-8000-00000000a6e7" as UUID
 const owner = { entityId: AGENT_ID } as Memory
 const stranger = { entityId: "00000000-0000-4000-8000-0000000057a2", roomId: "00000000-0000-4000-8000-00000000500e", content: { text: "stop it" } } as Memory
 
 function makeHarness(opts?: { settings?: Record<string, string>; noService?: boolean }) {
   const fake = makeFakeSpawn()
   const svc = opts?.noService ? null : new PtyService(undefined, fake.resolver, { allowedRoot: fsTools.cwd() })
-  const settings = opts?.settings ?? {}
-  const runtime = {
+  const runtime = makeTestRuntime({
     agentId: AGENT_ID,
-    getSetting: (k: string) => settings[k],
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
-    getService: (t: string) => (t === "PTY_SERVICE" ? svc : null),
-    getRoom: () => Promise.resolve(null),
-  } as unknown as IAgentRuntime
+    settings: opts?.settings ?? {},
+    ptyService: svc,
+  })
   return { runtime, svc, calls: fake.calls, fake }
 }
 
@@ -335,7 +357,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     savedEnv.clear()
   })
 
-  it("spawns with minimal allowed env, isolates secrets, and forwards vendor credentials", async () => {
+  it('spawns with minimal allowed env, isolates secrets, and forwards vendor credentials (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
     setEnv("AWS_SECRET_ACCESS_KEY", "aws-secret")
     setEnv("DATABASE_URL", "postgres://secret")
     setEnv("ELIZA_API_TOKEN", "api-secret")
@@ -376,7 +398,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("streams, buffers, isolates sessions, and routes bridge writeRaw and resize", async () => {
+  it('streams, buffers, isolates sessions, and routes bridge writeRaw and resize (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, bridge, fake } = makeStore({ idleTimeoutMs: 0 })
     const events: SessionOutputEvent[] = []
     bridge.on("session_output", (e) => events.push(e as SessionOutputEvent))
@@ -420,7 +442,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("holds capacity cap across concurrent start races", async () => {
+  it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([
       store.start(makeSpec({ label: "a" })),
@@ -434,7 +456,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("confines cwd, blocks symlink escapes, and rechecks after lazy spawn resolver", async () => {
+  it('confines cwd, blocks symlink escapes, and rechecks after lazy spawn resolver (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const root = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-jail-"))
     const outside = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-outside-"))
     const inside = fsTools.path.join(root, "repo", "sub")
@@ -474,7 +496,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     }
   })
 
-  it("keeps live session observable on failed stop and retries idle stop cleanly", async () => {
+  it('keeps live session observable on failed stop and retries idle stop cleanly (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const unhandled: unknown[] = []
     const detach = fsTools.onUnhandled((reason) => unhandled.push(reason))
     try {
@@ -548,9 +570,9 @@ describe("PtyService idle-timeout configuration and routes", () => {
     resetDevCloudEnvAuthorityForTests()
   })
 
-  it("validates PTY_IDLE_TIMEOUT_MS runtime and env settings", async () => {
-    const rt = (value: string | number | boolean | null) =>
-      ({ getSetting: (k: string) => (k === "PTY_IDLE_TIMEOUT_MS" ? value : null) }) as unknown as IAgentRuntime
+  it('validates PTY_IDLE_TIMEOUT_MS runtime and env settings (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const rt = (value: string | number | boolean | null): IAgentRuntime =>
+      makeTestRuntime({ settings: { PTY_IDLE_TIMEOUT_MS: value } })
     expect(resolveIdleTimeoutMs(rt(null))).toBeUndefined()
     for (const [input, expected] of [["0", 0], [0, 0], [" 900000 ", 900_000], [2_147_483_647, 2_147_483_647]] as const) {
       expect(resolveIdleTimeoutMs(rt(input))).toBe(expected)
@@ -558,7 +580,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
       await svc.stop()
     }
     for (const bad of ["1.5", 1.5, "-1", -1, "2147483648", 2_147_483_648, "900000oops", "1e3", true]) {
-      await expect(PtyService.start(rt(bad as unknown as string))).rejects.toMatchObject({
+      await expect(PtyService.start(rt(bad))).rejects.toMatchObject({
         code: "PTY_IDLE_TIMEOUT_INVALID",
         severity: "fatal",
       } satisfies Partial<ElizaError>)
@@ -571,7 +593,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect(resolveIdleTimeoutMs(rt(" 900000 "))).toBe(900_000)
   })
 
-  it("enforces terminal token auth, interactive/vendor gates, Cloud authority, and route lifecycle", async () => {
+  it('enforces terminal token auth, interactive/vendor gates, Cloud authority, and route lifecycle (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
     const noTok = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk-cloud" } })
     expect((await routeByName("pty-spawn-session")(makeCtx(noTok.runtime, { cwd: fsTools.cwd() }, undefined, { inProcess: false }))).status).toBe(403)
 
@@ -688,7 +710,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
 })
 
 describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY", () => {
-  it("batches send_wait, tracks incremental cursors, bounds tail output, and exposes cache-stable action", async () => {
+  it('batches send_wait, tracks incremental cursors, bounds tail output, and exposes cache-stable action (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const h = makeHarness({ settings: {} })
     const info = await h.svc!.startSession(makeSpec({ cwd: fsTools.cwd() }))
     const huge = "a".repeat(20_000) + "TAIL_MARKER"
@@ -734,6 +756,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(ptySessionAction.contexts).toEqual(["code", "terminal"])
     expect(ptySessionAction.contextGate).toEqual({ anyOf: ["code", "terminal"] })
     expect(ptySessionAction.summarize?.(sendRes, { action: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
+    expect(ptyPlugin.name).toBe("@elizaos/plugin-pty")
     expect(ptyPlugin.actions).toEqual([ptySessionAction])
 
     const badRegex = await ptySessionAction.handler(h.runtime, owner, undefined, {
@@ -781,7 +804,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     await h.svc!.stop()
   })
 
-  it("resolves sendAndWait immediately on synchronous pattern output and matches full delta on synchronous exit", async () => {
+  it('resolves sendAndWait immediately on synchronous pattern output and matches full delta on synchronous exit (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const fake = makeFakeSpawn()
     const clock = createFakeClock()
     const bridge = new PtyConsoleBridge()
@@ -839,7 +862,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     await store.stopAll()
   })
 
-  it.live("runs a real OS PTY end-to-end through the session store", effect () => {
+  it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {
     const bridge = new PtyConsoleBridge()
     const store = new PtySessionStore(bridge, defaultSpawnResolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
     const probe = try tryPromise(() => runRealPtyProbe(bridge, store))

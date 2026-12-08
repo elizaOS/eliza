@@ -1,18 +1,25 @@
 // spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/nativeSafariExtension/index.md, "The Safari actions search, analyze and propose for the owner"; spec/nativeSafariExtension/index.md, "The active tab and recent Safari memories are offered to the owner alone, and only where the owner alone hears them"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
-import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { ManagedRuntime } from "effect"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { safariAnalyzeTab, safariMemoryProvider, safariMemorySearch, safariPropose, type ProposedKind } from "../gen/nativeSafariExtension.effect.vibe"
+import { safariAnalyzeTab, safariMemoryProvider, safariMemorySearch, safariPropose, type Machine, type ProposedKind } from "../gen/nativeSafariExtension.effect.vibe"
 import {
   SafariActionRefused,
   SafariExtension,
   analyzeActiveSafariTab,
-  proposeSafariAction,
+  proposeManagedSafariAction,
   readSafariStatus,
+  safariExtensionMachine,
   searchSafariMemory,
 } from "./bridge.vibe"
 import type { SafariActionPayload, SafariExtensionPlugin } from "./native-contract.vibe"
 
+export type SafariActionRuntime = ManagedRuntime.ManagedRuntime<Machine, never>
+
 type Answered = Handled<readonly []> | Refused
+
+const answered = (text: string, data: NonNullable<ActionResult["data"]>): Answered => ({ text, data, filed: [] })
+const refused = (message: string, data: NonNullable<ActionResult["data"]>): Answered => ({ refused: message, data })
 
 const proposedKind: Readonly<Record<ProposedKind, SafariActionPayload["kind"]>> = {
   Navigate: "navigate",
@@ -70,7 +77,10 @@ function given(value: MaybeText): string | undefined {
   return value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined
 }
 
-export function createSafariExtensionActions(port: SafariExtensionPlugin = SafariExtension): Action[] {
+export function createSafariExtensionActions(
+  port: SafariExtensionPlugin = SafariExtension,
+  actionRuntime: SafariActionRuntime = ManagedRuntime.make(safariExtensionMachine()),
+): Action[] {
   const searchAction = defineAction(safariMemorySearch, {
     similes: ["SEARCH_SAFARI_MEMORY", "FIND_BROWSED_PAGES"],
     description: "Search pages previously captured from mobile Safari in the owner's private on-device SQLite FTS5 memory graph.",
@@ -93,12 +103,14 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
                 `Found ${result.pages.length} captured Safari page${result.pages.length === 1 ? "" : "s"}:`,
                 ...result.pages.map((page) => `- ${page.title} (${page.domain}${page.amountText !== null ? ` · ${page.amountText}` : ""}): ${page.summary}`),
               ]
-          return {
-            text: lines.join("\n"),
-            data: { actionName: "SAFARI_MEMORY_SEARCH", readOnlyOperation: true, query, count: result.pages.length, pages: [...result.pages] },
-            filed: [],
-          } as Answered
-        }) catch (error) => ({ refused: failureMessage(error), data: { actionName: "SAFARI_MEMORY_SEARCH", code: "SAFARI_BRIDGE_UNAVAILABLE" } }) as Answered
+          return answered(lines.join("\n"), {
+            actionName: "SAFARI_MEMORY_SEARCH",
+            readOnlyOperation: true,
+            query,
+            count: result.pages.length,
+            pages: [...result.pages],
+          })
+        }) catch (error) => refused(failureMessage(error), { actionName: "SAFARI_MEMORY_SEARCH", code: "SAFARI_BRIDGE_UNAVAILABLE" })
       }),
     },
   })
@@ -115,8 +127,8 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
         return (effect {
           const analysis = try analyzeActiveSafariTab(given(asked.question), port)
           const data = { actionName: "SAFARI_ANALYZE_ACTIVE_TAB", readOnlyOperation: true, engine: analysis.engine, ok: analysis.ok, answer: analysis.answer }
-          return (analysis.ok ? { text: analysis.answer, data, filed: [] } : { refused: analysis.answer, data }) as Answered
-        }) catch (error) => ({ refused: failureMessage(error), data: { actionName: "SAFARI_ANALYZE_ACTIVE_TAB", code: "SAFARI_BRIDGE_UNAVAILABLE" } }) as Answered
+          return analysis.ok ? answered(analysis.answer, data) : refused(analysis.answer, data)
+        }) catch (error) => refused(failureMessage(error), { actionName: "SAFARI_ANALYZE_ACTIVE_TAB", code: "SAFARI_BRIDGE_UNAVAILABLE" })
       }),
     },
   })
@@ -135,18 +147,21 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
     },
     bounds: { targetDomain: { maxLength: 255 }, reason: { maxLength: 500 }, selector: { maxLength: 300 }, value: { maxLength: 1000 }, url: { maxLength: 2000 } },
     handle: {
-      Propose: (proposed) => runPromise(effect {
+      Propose: (proposed) => actionRuntime.runPromise(effect {
         const kind = proposedKind[proposed.kind]
         const targetDomain = proposed.targetDomain.trim()
         const reason = proposed.reason.trim()
         if (targetDomain === "" || reason === "") {
-          return { refused: "Provide a valid kind, targetDomain, and reason to propose a Safari action.", data: { actionName: "SAFARI_PROPOSE_ACTION", code: "SAFARI_ACTION_INVALID" } } as Answered
+          return refused("Provide a valid kind, targetDomain, and reason to propose a Safari action.", {
+            actionName: "SAFARI_PROPOSE_ACTION",
+            code: "SAFARI_ACTION_INVALID",
+          })
         }
         const selector = given(proposed.selector)
         const value = given(proposed.value)
         const url = given(proposed.url)
         return (effect {
-          const queued = try proposeSafariAction({
+          const queued = try proposeManagedSafariAction({
             kind,
             targetDomain,
             reason,
@@ -157,11 +172,11 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
           }, port)
           const data = { actionName: "SAFARI_PROPOSE_ACTION", id: queued.id, targetDomain: queued.targetDomain, approvedByOwner: false, awaitingOwnerApproval: true }
           const text = `Proposed Safari ${kind} action on ${queued.targetDomain} (${queued.id}) for owner approval. It will not run until approved.`
-          return (queued.ok ? { text, data, filed: [] } : { refused: text, data }) as Answered
-        }) catch (error) => ({
-          refused: failureMessage(error),
-          data: { actionName: "SAFARI_PROPOSE_ACTION", code: error instanceof SafariActionRefused ? "SAFARI_ACTION_REFUSED" : "SAFARI_BRIDGE_UNAVAILABLE" },
-        }) as Answered
+          return queued.ok ? answered(text, data) : refused(text, data)
+        }) catch (error) => refused(failureMessage(error), {
+          actionName: "SAFARI_PROPOSE_ACTION",
+          code: error instanceof SafariActionRefused ? "SAFARI_ACTION_REFUSED" : "SAFARI_BRIDGE_UNAVAILABLE",
+        })
       }),
     },
   })
@@ -169,11 +184,14 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
   return [searchAction, analyzeTabAction, proposeAction]
 }
 
-export function createSafariExtensionPlugin(port: SafariExtensionPlugin = SafariExtension): Plugin {
+export function createSafariExtensionPlugin(
+  port: SafariExtensionPlugin = SafariExtension,
+  actionRuntime: SafariActionRuntime = ManagedRuntime.make(safariExtensionMachine()),
+): Plugin {
   return {
     name: "@elizaos/capacitor-safari-extension",
     description: "On-device Safari Web Extension memory graph, active-tab BS/fee analyzer, and owner-approved browser action proposals.",
-    actions: createSafariExtensionActions(port),
+    actions: createSafariExtensionActions(port, actionRuntime),
     providers: [createSafariMemoryProvider(port)],
   }
 }

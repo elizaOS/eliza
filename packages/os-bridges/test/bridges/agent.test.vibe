@@ -1,6 +1,6 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { assert, it } from "@effect/vitest"
-import { BridgeUnavailable, MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
+import { rejectionCode } from "../../src/bridges/bridge.vibe"
 import { agentClient } from "../../src/bridges/agent.vibe"
 
 module android {
@@ -105,13 +105,11 @@ module android {
     }
   }
 }
+import { refusalOf } from "../support/refusal.vibe"
 import { androidAgent, device, emit } from android
 
 effect function refusal(call: () => Promise<unknown>) {
-  const { cause } = try flip(tryPromise(() => call()))
-  if (cause instanceof MalformedReply) return `malformed ${cause.method}`
-  if (cause instanceof BridgeUnavailable) return `unavailable ${cause.method}`
-  return `rejected ${rejectionCode(cause)}`
+  return try refusalOf(call, (cause) => `rejected ${rejectionCode(cause)}`, false)
 }
 
 effect function settle() {

@@ -1,0 +1,116 @@
+// spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"
+import {
+  audioRestoreWindowMs,
+  extractedWindow,
+  initial,
+  longTranscriptUnits,
+  machineOver,
+  mayPublishSilence,
+  mayUploadWindow,
+  priorReceipt,
+  retainPlan,
+  retentionResult,
+  temporaryAfterClose,
+  temporaryAfterExtraction,
+  windowAllowed,
+  windowEnd,
+  type AudioCustody,
+  type AudioReceipt,
+  type Event as AudioCustodyEvent,
+  type Extraction,
+  type RecordKind,
+  type RetainFacts,
+  type RetainPlan,
+  type RetainResult,
+  type WindowFile,
+  type WindowInput,
+  type WindowResult,
+} from "../gen/notes__audioCustody.effect.vibe"
+
+export type {
+  AudioCustody,
+  AudioCustodyEvent,
+  AudioReceipt,
+  Extraction,
+  RecordKind,
+  RetainFacts,
+  RetainPlan,
+  RetainResult,
+  WindowFile,
+  WindowInput,
+  WindowResult,
+}
+
+export {
+  audioRestoreWindowMs,
+  extractedWindow,
+  longTranscriptUnits,
+  mayPublishSilence,
+  mayUploadWindow,
+  priorReceipt,
+  retainPlan,
+  retentionResult,
+  temporaryAfterClose,
+  temporaryAfterExtraction,
+  windowAllowed,
+  windowEnd,
+}
+
+export interface AudioCustodySession {
+  state(): AudioCustody!!
+  step(event: AudioCustodyEvent): (AudioCustody | undefined)!!
+  trash(noteOwner: number, operation: number, metadataConfirmed: boolean): (AudioCustody | undefined)!!
+  restore(noteOwner: number, operation: number, metadataConfirmed: boolean): (AudioCustody | undefined)!!
+  purge(noteOwner: number, operation: number, bytesGone: boolean, metadataConfirmed: boolean): (AudioCustody | undefined)!!
+  advanceClock(wall: number): (AudioCustody | undefined)!!
+}
+
+export effect function notesAudioCustodySession(): AudioCustodySession!! {
+  const held = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
+
+  effect function step(event: AudioCustodyEvent): (AudioCustody | undefined)!! {
+    const next = machine.send(event) catch () => undefined
+    return next
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    trash: (noteOwner, operation, metadataConfirmed) => step({ type: "trashAudio", noteOwner, operation, metadataConfirmed }),
+    restore: (noteOwner, operation, metadataConfirmed) => step({ type: "restoreAudio", noteOwner, operation, metadataConfirmed }),
+    purge: (noteOwner, operation, bytesGone, metadataConfirmed) => step({ type: "purgeAudio", noteOwner, operation, bytesGone, metadataConfirmed }),
+    advanceClock: (wall) => step({ type: "advanceAudioClock", wall }),
+  }
+}
+
+export function planAudioRetention(kind: RecordKind, facts: RetainFacts): RetainPlan {
+  return retainPlan(kind, facts)
+}
+
+export function settleAudioRetention(plan: RetainPlan, bytesInstalled: boolean, exactEncryptedReadback: boolean): RetainResult {
+  return retentionResult(plan, bytesInstalled, exactEncryptedReadback)
+}
+
+export function clipLongTranscript(transcript: string): string {
+  const cut = longTranscriptUnits(
+    transcript.length,
+    transcript.length > 150_000 && transcript.charCodeAt(149_999) >= 0xd800 && transcript.charCodeAt(149_999) <= 0xdbff,
+  )
+  return transcript.slice(0, cut)
+}
+
+export function evaluateTranscriptionWindow(input: {
+  readonly window: WindowInput
+  readonly decoded: Extraction
+  readonly supportedTrack: boolean
+  readonly sampledSafely: boolean
+  readonly exactAfter: boolean
+  readonly cancelled: boolean
+  readonly allocated: boolean
+}): { readonly result: WindowResult; readonly end: number; readonly file: WindowFile } {
+  const result = extractedWindow(input.window, input.decoded, input.supportedTrack, input.sampledSafely, input.exactAfter, input.cancelled)
+  const end = windowAllowed(input.window) ? windowEnd(input.window.offset, input.window.duration) : input.window.offset
+  const file = temporaryAfterExtraction(result, input.allocated)
+  return { result, end, file }
+}

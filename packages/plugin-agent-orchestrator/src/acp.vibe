@@ -154,6 +154,7 @@ module node {
   }
 }
 import { AcpStdioClient, makeId, openAcpSession, promptAcpSession } from node
+import { Duration, Option } from "effect"
 import { Service, normalizeKeywordMatchText, textIncludesKeywordTerm, type IAgentRuntime } from "@elizaos/core"
 import {
   evaluateTask,
@@ -664,7 +665,7 @@ export class AcpService extends Service {
     return runPromise(this.spawnSessionEffect(opts))
   }
 
-  effect sendPromptEffect(sessionId: string, input: string, _opts?: SendOptions): PromptResult!SessionCapError {
+  effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions): PromptResult!SessionCapError {
     const existing = this.store.get(sessionId)
     if (!existing || !isSessionPromptable(existing.status)) {
       throw new SessionCapError({
@@ -675,14 +676,28 @@ export class AcpService extends Service {
     }
     const startedAt = Date.now()
     this.store.update(sessionId, { status: "busy", lastActivityAt: startedAt })
-    const result = tryPromise({
+    const rawPrompt = tryPromise({
       try: () => this.transport.prompt(existing, input),
       catch: (cause) => new SessionCapError({
         activeWorkers: this.poolState.activeWorkers,
         maxWorkers: this.poolState.maxWorkers,
         reason: `Prompt failed for session ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`,
       }),
-    }) catch effect (failure) => {
+    })
+    const timeoutMs = opts?.timeoutMs
+    const boundedPrompt = timeoutMs !== undefined && timeoutMs > 0
+      ? effect {
+        const timed = try Effect.timeoutOption(rawPrompt, Duration.millis(timeoutMs))
+        if (Option.isSome(timed)) return timed.value
+        try Effect.ignore(tryPromise(() => this.transport.close(existing)))
+        throw new SessionCapError({
+          activeWorkers: this.poolState.activeWorkers,
+          maxWorkers: this.poolState.maxWorkers,
+          reason: `Prompt timed out after ${timeoutMs}ms for session ${sessionId}`,
+        })
+      }
+      : rawPrompt
+    const result = boundedPrompt catch effect (failure) => {
       const current = this.store.get(sessionId)
       if (!current || !isSessionTerminal(current.status)) {
         this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })

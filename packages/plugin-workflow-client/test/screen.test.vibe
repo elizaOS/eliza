@@ -1,4 +1,4 @@
-// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
+// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/list.md, "Story: Keep the list to its owner"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/index.md, "Story: Keep a workflow to its owner and through a restart"; spec/workflow/screen/runs.md, "Story: See how a workflow ran"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart"; spec/workflow/screen/request.md, "Story: Ask the agent once"; spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"; spec/workflow/screen/builder.md, "Story: Write a workflow step by step"; spec/workflow/screen/builder.md, "Story: Keep the draft on the phone"; spec/workflow/screen/builder.md, "Story: Keep the workflow draft I was writing before this version"; spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"; spec/workflow/screen/clock.md, "Story: Review, then hand over to Clock"; spec/workflow/screen/clock.md, "Story: Know what happened"; spec/workflow/screen/generate.md, "Story: Have the agent draft a workflow"; spec/workflow/screen/schedule.md, "Story: Say when it runs"; spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/sheet.md, "Story: Read a run's sheet"; spec/workflow/screen/sheet.md, "Story: Keep the sheet to its owner"; spec/workflow/screen/sheet.md, "Story: Open a finished workflow from its notification"; spec/workflow/screen/steps.md, "Story: Describe a step"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Accepted } from "../gen/_machine.ts"
@@ -7,11 +7,12 @@ import {
   type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,
 } from "../src/index.vibe"
 import {
-  type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
+  type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsClock, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
   PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
+  WorkflowsBuilder, WorkflowsGenerate, WorkflowsRequest, WorkflowsDraftDevice, DraftWords, draftWords, builderJob, generateJob, describeDraft, adoptGeneratedDraft, followAdding, backDraft, renameDraft,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -748,4 +749,185 @@ it.effect(`A schedule with an impossible clock field is shown as written, not as
     ["99 9 * * *", "30 9 * * 8", "30 9 * * 1 extra"].map((expression) => nextClock(expression, "UTC", now)),
     [undefined, undefined, undefined],
   ))
+})
+
+it.effect(`Choose when a workflow runs, adopt a generated draft on its baseline, close the prompt, and keep the builder to its owner across a restart (spec/workflow/screen/builder.md, "Story: Choose when a workflow runs"; spec/workflow/screen/builder.md, "Story: Use a draft the agent wrote"; spec/workflow/screen/builder.md, "Story: Keep the builder to its owner and through a restart"; spec/workflow/screen/generate.md, "Story: Close the prompt")`, effect () => {
+  const generatedSpec = {
+    version: 1,
+    name: "Daily summary",
+    description: "Read text and compose a short summary",
+    trigger: { kind: "manual" },
+    steps: [
+      { id: "input", kind: "Read", operation: "supplied_text", text: "Notes" },
+      { id: "draft", kind: "Write", operation: "compose_draft", source: "input", prefix: "Summary: ", suffix: "" },
+    ],
+  }
+  const catalogResponse = {
+    specVersion: 1,
+    generationProtocol: 1,
+    catalogRevision: "cat-builder-1",
+    compilerRevision: "comp-builder-1",
+    maximumSteps: 32,
+    maximumSpecBytes: 65536,
+    triggers: [
+      { kind: "manual", available: true },
+      { kind: "time", available: true },
+    ],
+    palette: [
+      { kind: "Read", operations: [{ id: "supplied_text", label: "Text", available: true }] },
+      { kind: "Write", operations: [{ id: "compose_draft", label: "Compose", available: true }] },
+    ],
+  }
+  let currentOwner = "owner-one"
+  const hostLayer = Layer.succeed(WorkflowsScreenHost, {
+    owner: () => sync(() => currentOwner),
+    verifiedOwner: (key) => succeed(key),
+    request: (path, body) => effect {
+      if (path === "/api/workflow/status") {
+        return {
+          engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1, metadataMutationProtocol: 1,
+          lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1, hostedDigestProtocol: 1,
+        }
+      }
+      if (path === "/api/workflow/phone/catalog") return catalogResponse
+      if (path === "/api/workflow/phone/generate") {
+        return {
+          spec: generatedSpec,
+          specDigest: try workflowSha(generatedSpec),
+          catalogRevision: catalogResponse.catalogRevision,
+          compilerRevision: catalogResponse.compilerRevision,
+          active: false,
+        }
+      }
+      if (path === "/api/workflow/phone/workflows" && body !== undefined) {
+        const req = body as { readonly mutationId: string; readonly spec: unknown }
+        return {
+          workflow: { id: "wf-new", name: "Daily summary", description: "", active: false, removed: false, versionId: "v1", steps: [] },
+          receipt: {
+            mutationId: req.mutationId, workflowId: "wf-new", operation: "create", previousVersionId: null, versionId: "v1",
+            specDigest: try workflowSha(req.spec), compilerRevision: catalogResponse.compilerRevision, appliedAt: startedAt,
+          },
+        }
+      }
+      throw workflowHttpError(404, { error: "not found" })
+    },
+    call: () => fail(workflowHttpError(404, { error: "not found" })),
+    keyPrefix: "builder-test",
+    attemptKey: (id) => succeed(`attempt-${id}`),
+    refresh: () => Effect.void,
+    showing: () => succeed(true),
+    uncovered: () => succeed(true),
+    tappedRun: () => succeed(undefined),
+  })
+  const deviceLayer = Layer.succeed(WorkflowsDraftDevice, {
+    device: () => succeed(undefined),
+    notes: () => succeed([]),
+    calendars: () => succeed({ status: "ready", calendars: [] }),
+    calendarAccess: () => succeed("Denied"),
+    openSettings: () => Effect.void,
+    earlierDraft: () => succeed(undefined),
+  })
+
+  provide Layer.mergeAll(
+    hostLayer, deviceLayer, workflowRows, workflowDefinitions,
+    WorkflowsBuilder.machine(), WorkflowsGenerate.machine(), draftWords, KeyValueStore.layerMemory,
+  ) {
+    const build = try WorkflowsBuilder.Machine
+    const generate = try WorkflowsGenerate.Machine
+    const rows = try WorkflowRows
+    const words = try DraftWords
+
+    const ownerOne = try rows.owner("owner-one", "owner-one")
+    try followAdding(ownerOne, true)
+    const opened = try build.send({ type: "openBuilder", workflow: 0, version: 0, unfinished: false })
+    for (const fx of opened.out) {
+      const job = builderJob(fx)
+      if (job.kind === "answer") try ignore(build.send(try job.answered))
+    }
+
+    try build.send({ type: "setPreset", preset: "Custom" })
+    try build.send({ type: "toggleDay", day: 3 })
+    try build.send({ type: "setTime", hour: 9, minute: 30 })
+    try build.send({ type: "setZone", zone: 2 })
+    const scheduledState = try build.get()
+
+    const canOpenGenerate = WorkflowsGenerate.canDescribe(try generate.get(), WorkflowsBuilder.unlocked(scheduledState), scheduledState.generates)
+    try generate.send({ type: "describe", unlocked: true, generates: scheduledState.generates })
+    try describeDraft("Summarize my notes")
+    const genAsked = try generate.get()
+    const genJob = generateJob({ tag: "AskForDraft", ticket: genAsked.generation.ticket, chars: genAsked.chars })
+    if (genJob.kind === "answer") try ignore(generate.send(try genJob.answered))
+
+    try renameDraft("Edited meanwhile")
+    const staleBlocked = !WorkflowsGenerate.canUseGenerated(try generate.get(), (try build.get()).draft.edits)
+
+    try generate.send({ type: "discardGenerated" })
+    try describeDraft("Summarize my notes again")
+    const secondAsk = try generate.get()
+    const secondJob = generateJob({ tag: "AskForDraft", ticket: secondAsk.generation.ticket, chars: secondAsk.chars })
+    if (secondJob.kind === "answer") try ignore(generate.send(try secondJob.answered))
+    try adoptGeneratedDraft()
+    const afterAdopt = try build.get()
+    const afterAdoptGen = try generate.get()
+    const adoptedSteps = (try words.view()).steps.length
+
+    try generate.send({ type: "describe", unlocked: true, generates: true })
+    try describeDraft("Another draft")
+    const inFlightTicket = (try generate.get()).generation.ticket
+    const backClosedPrompt = try backDraft()
+    const lateRefused = !WorkflowsGenerate.canDraftGenerated(try generate.get(), inFlightTicket)
+
+    const kept = try build.send({ type: "keepDraft" })
+    for (const fx of kept.out) {
+      const job = builderJob(fx)
+      if (job.kind === "answer") try ignore(build.send(try job.answered))
+    }
+    try build.send({ type: "reviewSave", unfinished: false })
+    try build.send({ type: "confirmSave", unfinished: false })
+    try build.send({ type: "restart" })
+    try generate.send({ type: "restart" })
+    const afterRestart = try build.get()
+    const genAfterRestart = try generate.get()
+
+    currentOwner = "owner-two"
+    const ownerTwo = try rows.owner("owner-two", "owner-two")
+    try followAdding(ownerTwo, false)
+    const afterOwnerSwitch = try build.get()
+    const genAfterOwnerSwitch = try generate.get()
+
+    try Effect.try(() => assert.deepStrictEqual({
+      schedule: [scheduledState.when.preset, [...scheduledState.when.days].sort(), scheduledState.when.hour, scheduledState.when.minute, scheduledState.when.zone],
+      generated: [canOpenGenerate, staleBlocked, afterAdopt.steps.length, adoptedSteps, afterAdopt.when.preset, afterAdoptGen.ending, afterAdoptGen.describing],
+      promptClosed: [backClosedPrompt, lateRefused],
+      restart: [afterRestart.open, afterRestart.steps.length, WorkflowsRequest.kept(afterRestart.save), genAfterRestart.describing],
+      ownerSwitch: [afterOwnerSwitch.owner === ownerTwo, afterOwnerSwitch.steps.length, WorkflowsRequest.kept(afterOwnerSwitch.save), genAfterOwnerSwitch.describing],
+    }, {
+      schedule: ["Custom", [1, 3], 9, 30, 2],
+      generated: [true, true, 2, 2, "Custom", "Used", false],
+      promptClosed: [true, true],
+      restart: [false, 2, true, false],
+      ownerSwitch: [true, 0, false, false],
+    }))
+  }
+})
+
+it.effect('Describe an alarm, review and hand it over to Clock, and record what happened (spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"; spec/workflow/screen/clock.md, "Story: Review, then hand over to Clock"; spec/workflow/screen/clock.md, "Story: Know what happened")', effect () => {
+  provide Layer.provide(WorkflowsClock.stored("clock-journey"), KeyValueStore.layerMemory) {
+    const clock = try WorkflowsClock.Machine
+    try clock.send({ type: "openClock", available: true })
+    const ticket = (try clock.get()).history.ticket
+    try clock.send({ type: "historyRead", ticket, ok: true, repeats: true, lastKind: "SetAlarm", lastReceipt: "NoReceipt" })
+    try clock.send({ type: "pick", wanted: "Snooze" })
+    try clock.send({ type: "pick", wanted: "SetAlarm" })
+    try clock.send({ type: "setTime", hour: 7, minute: 30 })
+    try clock.send({ type: "prepare" })
+    try clock.send({ type: "confirm" })
+    const handoffId = (try clock.get()).handoff.id
+    try clock.send({ type: "handoffKept", id: handoffId, ok: true })
+    try clock.send({ type: "clockAnswered", id: handoffId, answer: "ClockOpened" })
+    const finalState = try clock.get()
+    assert.equal(finalState.receipt, "ClockOpened")
+    assert.equal(finalState.hour, 7)
+    assert.equal(finalState.minute, 30)
+  }
 })

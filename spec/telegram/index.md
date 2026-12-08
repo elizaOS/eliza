@@ -110,3 +110,94 @@ pure val roleValues = Set({ isOwner: false, isAdmin: false }, { isOwner: true, i
 pure def lawTelegramPassiveOrdinaryDoesNotReply(inbound: TelegramInbound, policy: TelegramChatPolicy, role: TelegramRole): bool = inbound.command == TelegramOrdinary implies telegramMessageDisposition(inbound, policy, role, true, true) != TelegramReply
 pure def lawTelegramReplyKeepsAccountAndChat(inbound: TelegramInbound): bool = telegramReplyAddress(inbound).accountId == inbound.eventAccount and telegramReplyAddress(inbound).chatId == inbound.eventChat
 ```
+
+## Story: Verify Bot API webhooks, deduplicate updates, and respect rate limits during graceful drain
+
+> As a Telegram bot operator, I want webhook requests rejected when the secret token is missing or invalid, duplicate or stale update offsets ignored, outbound 429 retry-after cooldowns respected, and shutdown to drain in-flight sends cleanly.
+
+### Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically
+
+When a webhook secret is configured, an incoming webhook update is accepted only when the shell verifies a constant-time match against the configured secret. Every accepted update must carry an update id strictly greater than the high-water offset so stale or replayed updates are ignored.
+
+```quint
+type TelegramWebhookGuardState = { configured: bool, requireSecret: bool, lastUpdateId: int }
+pure val initialWebhookGuard: TelegramWebhookGuardState = { configured: false, requireSecret: true, lastUpdateId: 0 }
+pure def telegramWebhookAccepts(webhook: TelegramWebhookGuardState, updateId: int, secretMatched: bool): bool =
+  webhook.configured and updateId > webhook.lastUpdateId and (not(webhook.requireSecret) or secretMatched)
+pure def telegramWebhookAdvance(webhook: TelegramWebhookGuardState, updateId: int, secretMatched: bool): TelegramWebhookGuardState =
+  if (telegramWebhookAccepts(webhook, updateId, secretMatched)) { ...webhook, lastUpdateId: updateId } else webhook
+pure val webhookValues = Set(
+  { configured: false, requireSecret: true, lastUpdateId: 0 },
+  { configured: true, requireSecret: true, lastUpdateId: 0 },
+  { configured: true, requireSecret: true, lastUpdateId: 5 },
+  { configured: true, requireSecret: false, lastUpdateId: 5 },
+)
+pure val updateIdValues = Set(-1, 0, 1, 5, 6)
+pure def lawWebhookRejectsMissingSecret(webhook: TelegramWebhookGuardState, updateId: int): bool =
+  webhook.requireSecret implies not(telegramWebhookAccepts(webhook, updateId, false))
+pure def lawWebhookRejectsNonIncreasingOffset(webhook: TelegramWebhookGuardState, updateId: int, secretMatched: bool): bool =
+  updateId <= webhook.lastUpdateId implies not(telegramWebhookAccepts(webhook, updateId, secretMatched))
+pure def lawWebhookOffsetNeverRegresses(webhook: TelegramWebhookGuardState, updateId: int, secretMatched: bool): bool =
+  telegramWebhookAdvance(webhook, updateId, secretMatched).lastUpdateId >= webhook.lastUpdateId
+pure def lawWebhookAcceptsStrictlyHigherOffsetOnce(webhook: TelegramWebhookGuardState, updateId: int, secretMatched: bool): bool = {
+  val advanced = telegramWebhookAdvance(webhook, updateId, secretMatched)
+  telegramWebhookAccepts(webhook, updateId, secretMatched) implies not(telegramWebhookAccepts(advanced, updateId, secretMatched))
+}
+```
+
+### Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping
+
+Retry delays from Telegram 429 `retry_after` responses clamp into `[1000, 120000]` milliseconds. New outbound sends are refused during an active cooldown or while draining. Shutdown finishes only once every in-flight send settles.
+
+```quint
+pure val TELEGRAM_MIN_RETRY_MS = 1000
+pure val TELEGRAM_MAX_RETRY_MS = 120000
+type TelegramDeliveryPhase = DeliveryActive | DeliveryDraining | DeliveryStopped
+type TelegramDeliveryState = { phase: TelegramDeliveryPhase, inFlight: int, cooldownUntilMs: int, rateLimitHits: int }
+pure val initialDeliveryState: TelegramDeliveryState = { phase: DeliveryActive, inFlight: 0, cooldownUntilMs: 0, rateLimitHits: 0 }
+pure def computeTelegramRetryDelayMs(retryAfterSec: int): int = {
+  val rawDelayMs = retryAfterSec * 1000
+  if (rawDelayMs < TELEGRAM_MIN_RETRY_MS) TELEGRAM_MIN_RETRY_MS else if (rawDelayMs > TELEGRAM_MAX_RETRY_MS) TELEGRAM_MAX_RETRY_MS else rawDelayMs
+}
+pure def telegramOutboundAllowed(delivery: TelegramDeliveryState, nowMs: int): bool =
+  delivery.phase == DeliveryActive and delivery.inFlight >= 0 and nowMs >= delivery.cooldownUntilMs
+pure def beginTelegramOutbound(delivery: TelegramDeliveryState): TelegramDeliveryState =
+  { ...delivery, inFlight: delivery.inFlight + 1 }
+pure def completeTelegramOutbound(delivery: TelegramDeliveryState): TelegramDeliveryState =
+  if (delivery.inFlight > 0) { ...delivery, inFlight: delivery.inFlight - 1 } else delivery
+pure def recordTelegramRateLimit(delivery: TelegramDeliveryState, nowMs: int, retryAfterSec: int): TelegramDeliveryState = {
+  val target = nowMs + computeTelegramRetryDelayMs(retryAfterSec)
+  {
+    ...delivery,
+    inFlight: if (delivery.inFlight > 0) delivery.inFlight - 1 else 0,
+    cooldownUntilMs: if (target > delivery.cooldownUntilMs) target else delivery.cooldownUntilMs,
+    rateLimitHits: delivery.rateLimitHits + 1,
+  }
+}
+pure def beginTelegramDrain(delivery: TelegramDeliveryState): TelegramDeliveryState =
+  if (delivery.phase == DeliveryActive) { ...delivery, phase: DeliveryDraining } else delivery
+pure def telegramDrainReady(delivery: TelegramDeliveryState): bool =
+  delivery.phase == DeliveryDraining and delivery.inFlight == 0
+pure def finishTelegramDrain(delivery: TelegramDeliveryState): TelegramDeliveryState =
+  if (telegramDrainReady(delivery)) { ...delivery, phase: DeliveryStopped } else delivery
+pure val deliveryValues = Set(
+  initialDeliveryState,
+  { phase: DeliveryActive, inFlight: 1, cooldownUntilMs: 0, rateLimitHits: 0 },
+  { phase: DeliveryDraining, inFlight: 1, cooldownUntilMs: 0, rateLimitHits: 0 },
+  { phase: DeliveryDraining, inFlight: 0, cooldownUntilMs: 5000, rateLimitHits: 1 },
+)
+pure val nowMsValues = Set(0, 1000, 5000, 10000)
+pure val retryAfterSecValues = Set(-1, 0, 2, 30, 300)
+pure def lawRetryDelayBounded(retryAfterSec: int): bool = {
+  val delay = computeTelegramRetryDelayMs(retryAfterSec)
+  delay >= TELEGRAM_MIN_RETRY_MS and delay <= TELEGRAM_MAX_RETRY_MS
+}
+pure def lawRateLimitEnforcesCooldown(delivery: TelegramDeliveryState, nowMs: int, retryAfterSec: int): bool = {
+  val after = recordTelegramRateLimit(delivery, nowMs, retryAfterSec)
+  nowMs >= 0 implies (not(telegramOutboundAllowed(after, nowMs)) and after.cooldownUntilMs >= nowMs + TELEGRAM_MIN_RETRY_MS)
+}
+pure def lawDrainBlocksNewOutboundAndWaitsForInFlight(delivery: TelegramDeliveryState, nowMs: int): bool = {
+  val draining = beginTelegramDrain(delivery)
+  (delivery.phase == DeliveryActive and delivery.inFlight > 0) implies (not(telegramOutboundAllowed(draining, nowMs)) and not(telegramDrainReady(draining)))
+}
+```

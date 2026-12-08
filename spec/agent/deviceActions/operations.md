@@ -48,24 +48,7 @@ type OperationType =
 type Family = CalendarFamily | ReminderFamily | ReminderCreateFamily | CameraFamily | FilesFamily | ReviewFamily | MapsFamily | NotesFamily
   | NotesOrganizeFamily | NotesQueryFamily | PhotoLibraryFamily | PhotosViewFamily | TelephonyFamily | ClockFamily | WorkflowFamily | BaseFamily
   | BrowserFamily | ScreenFamily | SystemFamily
-pure def wireType(t: OperationType): str = match t {
-  | CalendarCreateLocal => "calendar_create_local" | CalendarEditLocal => "calendar_edit_local" | CalendarReadDay => "calendar_read_day"
-  | CalendarReadNext => "calendar_read_next" | CalendarCreate => "calendar_create"
-  | CalendarReadSelected => "calendar_read_selected" | CalendarUpdate => "calendar_update" | CalendarDelete => "calendar_delete"
-  | ReminderReadSelected => "reminder_read_selected" | ReminderUpdate => "reminder_update" | ReminderComplete => "reminder_complete"
-  | ReminderSnooze => "reminder_snooze" | ReminderCancel => "reminder_cancel" | ReminderCreate => "reminder_create"
-  | CameraCapturePhoto => "camera_capture_photo" | FilesFilter => "files_filter" | FilesOpen => "files_open" | FilesShare => "files_share"
-  | FilesMove => "files_move" | FilesTrash => "files_trash" | FilesFolderCreate => "files_folder_create"
-  | CalendarAvailability => "calendar_availability" | NotesSearch => "notes_search" | NotesNamed => "notes_named"
-  | CalendarNamedRead => "calendar_named" | CalendarNamedEdit => "calendar_named" | ReminderNamed => "reminder_named"
-  | MapsReadSelected => "maps_read_selected" | NotesReadSelected => "notes_read_selected" | NotesUpdate => "notes_update" | NotesDelete => "notes_delete"
-  | NotesFilter => "notes_filter" | NotesListFilter => "notes_list_filter" | NotesMove => "notes_move" | NotesFolderCreate => "notes_folder_create"
-  | NotesRestore => "notes_restore" | NotesRecord => "notes_record" | NotesQuery => "notes_query"
-  | PhotoLibrarySearch => "photo_library_search" | PhotoLibraryInspect => "photo_library_inspect" | PhotoLibrarySelect => "photo_library_select"
-  | PhotoLibraryReview => "photo_library_review" | PhotosFilter => "photos_filter" | PhotosOpen => "photos_open"
-  | PhotosAlbumCreate => "photos_album_create" | PhotosShare => "photos_share"
-  | SmsSend => "sms_send" | MmsSend => "mms_send" | PhoneDial => "phone_dial" | PhoneCall => "phone_call" | ContactCreate => "contact_create"
-  | ContactUpdate => "contact_update" | ContactDelete => "contact_delete" | SmsCompose => "sms_compose" | SmsReplySelected => "sms_reply_selected"
+pure def wireTypeTail(t: OperationType): str = match t {
   | MessagesReadSelected => "messages_read_selected" | VoicemailReadSelected => "voicemail_read_selected"
   | VoicemailDeleteSelected => "voicemail_delete_selected" | SmsLatestSender => "sms_latest_sender" | ClockHandoff => "clock_handoff"
   | SmsDraft => "sms_compose" | PhoneKeypad => "phone_keypad" | ContactShow => "contact_show" | ContactReadSelected => "contact_read_selected"
@@ -76,6 +59,55 @@ pure def wireType(t: OperationType): str = match t {
   | BrowserSearch => "browser_search" | BrowserTabNew => "browser_tab_new" | BrowserTabSwitch => "browser_tab_switch"
   | BrowserTabClose => "browser_tab_close" | BrowserTabsShow => "browser_tabs_show" | BrowserFind => "browser_find" | BrowserHistory => "browser_history"
   | ScreenPress => "screen_press" | ScreenFill => "screen_fill" | SystemVolume => "system_volume" | SystemAppearance => "system_appearance" | SystemTextSize => "system_text_size"
+  | _ => ""
+}
+pure def wireTypeMid(t: OperationType): str = match t {
+  | MapsReadSelected => "maps_read_selected" | NotesReadSelected => "notes_read_selected" | NotesUpdate => "notes_update" | NotesDelete => "notes_delete"
+  | NotesFilter => "notes_filter" | NotesListFilter => "notes_list_filter" | NotesMove => "notes_move" | NotesFolderCreate => "notes_folder_create"
+  | NotesRestore => "notes_restore" | NotesRecord => "notes_record" | NotesQuery => "notes_query"
+  | PhotoLibrarySearch => "photo_library_search" | PhotoLibraryInspect => "photo_library_inspect" | PhotoLibrarySelect => "photo_library_select"
+  | PhotoLibraryReview => "photo_library_review" | PhotosFilter => "photos_filter" | PhotosOpen => "photos_open"
+  | PhotosAlbumCreate => "photos_album_create" | PhotosShare => "photos_share"
+  | SmsSend => "sms_send" | MmsSend => "mms_send" | PhoneDial => "phone_dial" | PhoneCall => "phone_call" | ContactCreate => "contact_create"
+  | ContactUpdate => "contact_update" | ContactDelete => "contact_delete" | SmsCompose => "sms_compose" | SmsReplySelected => "sms_reply_selected"
+  | _ => wireTypeTail(t)
+}
+pure def wireType(t: OperationType): str = match t {
+  | CalendarCreateLocal => "calendar_create_local" | CalendarEditLocal => "calendar_edit_local" | CalendarReadDay => "calendar_read_day"
+  | CalendarReadNext => "calendar_read_next" | CalendarCreate => "calendar_create"
+  | CalendarReadSelected => "calendar_read_selected" | CalendarUpdate => "calendar_update" | CalendarDelete => "calendar_delete"
+  | ReminderReadSelected => "reminder_read_selected" | ReminderUpdate => "reminder_update" | ReminderComplete => "reminder_complete"
+  | ReminderSnooze => "reminder_snooze" | ReminderCancel => "reminder_cancel" | ReminderCreate => "reminder_create"
+  | CameraCapturePhoto => "camera_capture_photo" | FilesFilter => "files_filter" | FilesOpen => "files_open" | FilesShare => "files_share"
+  | FilesMove => "files_move" | FilesTrash => "files_trash" | FilesFolderCreate => "files_folder_create"
+  | CalendarAvailability => "calendar_availability" | NotesSearch => "notes_search" | NotesNamed => "notes_named"
+  | CalendarNamedRead => "calendar_named" | CalendarNamedEdit => "calendar_named" | ReminderNamed => "reminder_named"
+  | _ => wireTypeMid(t)
+}
+pure def familyTail(t: OperationType): Family = match t {
+  | MessagesReadSelected => TelephonyFamily | VoicemailReadSelected => TelephonyFamily
+  | VoicemailDeleteSelected => TelephonyFamily | SmsLatestSender => TelephonyFamily | ClockHandoff => ClockFamily
+  | SmsDraft => TelephonyFamily | PhoneKeypad => TelephonyFamily | ContactShow => TelephonyFamily | ContactReadSelected => TelephonyFamily
+  | MessagesReadRecent => TelephonyFamily | CallsReadRecent => TelephonyFamily
+  | ReadSelectedNotes => WorkflowFamily | ReadCalendarRange => WorkflowFamily | ReadSelectedReminders => WorkflowFamily
+  | PostNotification => WorkflowFamily | SpeakText => WorkflowFamily
+  | CreateNote => BaseFamily | CreateReminder => BaseFamily | OpenView => BaseFamily | BrowserNavigate => BaseFamily
+  | BrowserSearch => BrowserFamily | BrowserTabNew => BrowserFamily | BrowserTabSwitch => BrowserFamily
+  | BrowserTabClose => BrowserFamily | BrowserTabsShow => BrowserFamily | BrowserFind => BrowserFamily | BrowserHistory => BrowserFamily
+  | ScreenPress => ScreenFamily | ScreenFill => ScreenFamily | SystemVolume => SystemFamily | SystemAppearance => SystemFamily | SystemTextSize => SystemFamily
+  | _ => SystemFamily
+}
+pure def familyMid(t: OperationType): Family = match t {
+  | MapsReadSelected => MapsFamily | NotesReadSelected => NotesFamily | NotesUpdate => NotesFamily | NotesDelete => NotesFamily
+  | NotesFilter => NotesOrganizeFamily | NotesListFilter => NotesOrganizeFamily | NotesMove => NotesOrganizeFamily
+  | NotesFolderCreate => NotesOrganizeFamily | NotesRestore => NotesOrganizeFamily | NotesRecord => NotesOrganizeFamily | NotesQuery => NotesQueryFamily
+  | PhotoLibrarySearch => PhotoLibraryFamily | PhotoLibraryInspect => PhotoLibraryFamily | PhotoLibrarySelect => PhotoLibraryFamily
+  | PhotoLibraryReview => PhotoLibraryFamily | PhotosFilter => PhotosViewFamily | PhotosOpen => PhotosViewFamily
+  | PhotosAlbumCreate => PhotosViewFamily | PhotosShare => PhotosViewFamily
+  | SmsSend => TelephonyFamily | MmsSend => TelephonyFamily | PhoneDial => TelephonyFamily | PhoneCall => TelephonyFamily
+  | ContactCreate => TelephonyFamily | ContactUpdate => TelephonyFamily | ContactDelete => TelephonyFamily | SmsCompose => TelephonyFamily
+  | SmsReplySelected => TelephonyFamily
+  | _ => familyTail(t)
 }
 pure def family(t: OperationType): Family = match t {
   | CalendarCreateLocal => CalendarFamily | CalendarEditLocal => CalendarFamily | CalendarReadDay => CalendarFamily
@@ -87,24 +119,7 @@ pure def family(t: OperationType): Family = match t {
   | FilesMove => FilesFamily | FilesTrash => FilesFamily | FilesFolderCreate => FilesFamily
   | CalendarAvailability => ReviewFamily | NotesSearch => ReviewFamily | NotesNamed => ReviewFamily
   | CalendarNamedRead => ReviewFamily | CalendarNamedEdit => ReviewFamily | ReminderNamed => ReviewFamily
-  | MapsReadSelected => MapsFamily | NotesReadSelected => NotesFamily | NotesUpdate => NotesFamily | NotesDelete => NotesFamily
-  | NotesFilter => NotesOrganizeFamily | NotesListFilter => NotesOrganizeFamily | NotesMove => NotesOrganizeFamily
-  | NotesFolderCreate => NotesOrganizeFamily | NotesRestore => NotesOrganizeFamily | NotesRecord => NotesOrganizeFamily | NotesQuery => NotesQueryFamily
-  | PhotoLibrarySearch => PhotoLibraryFamily | PhotoLibraryInspect => PhotoLibraryFamily | PhotoLibrarySelect => PhotoLibraryFamily
-  | PhotoLibraryReview => PhotoLibraryFamily | PhotosFilter => PhotosViewFamily | PhotosOpen => PhotosViewFamily
-  | PhotosAlbumCreate => PhotosViewFamily | PhotosShare => PhotosViewFamily
-  | SmsSend => TelephonyFamily | MmsSend => TelephonyFamily | PhoneDial => TelephonyFamily | PhoneCall => TelephonyFamily
-  | ContactCreate => TelephonyFamily | ContactUpdate => TelephonyFamily | ContactDelete => TelephonyFamily | SmsCompose => TelephonyFamily
-  | SmsReplySelected => TelephonyFamily | MessagesReadSelected => TelephonyFamily | VoicemailReadSelected => TelephonyFamily
-  | VoicemailDeleteSelected => TelephonyFamily | SmsLatestSender => TelephonyFamily | ClockHandoff => ClockFamily
-  | SmsDraft => TelephonyFamily | PhoneKeypad => TelephonyFamily | ContactShow => TelephonyFamily | ContactReadSelected => TelephonyFamily
-  | MessagesReadRecent => TelephonyFamily | CallsReadRecent => TelephonyFamily
-  | ReadSelectedNotes => WorkflowFamily | ReadCalendarRange => WorkflowFamily | ReadSelectedReminders => WorkflowFamily
-  | PostNotification => WorkflowFamily | SpeakText => WorkflowFamily
-  | CreateNote => BaseFamily | CreateReminder => BaseFamily | OpenView => BaseFamily | BrowserNavigate => BaseFamily
-  | BrowserSearch => BrowserFamily | BrowserTabNew => BrowserFamily | BrowserTabSwitch => BrowserFamily
-  | BrowserTabClose => BrowserFamily | BrowserTabsShow => BrowserFamily | BrowserFind => BrowserFamily | BrowserHistory => BrowserFamily
-  | ScreenPress => ScreenFamily | ScreenFill => ScreenFamily | SystemVolume => SystemFamily | SystemAppearance => SystemFamily | SystemTextSize => SystemFamily
+  | _ => familyMid(t)
 }
 pure def lawOneWireTypeIsOneOperation(a: OperationType, b: OperationType): bool =
   wireType(a) == wireType(b) implies
@@ -166,21 +181,46 @@ that advertised only the Clock handoff never receives them.
 pure def needAll(a: Capability, b: Capability): Need = { required: Set(a).union(Set(b)), oneOf: Set() }
 pure val anyButClock: Need = { required: Set(), oneOf: allCapabilities.exclude(Set(ClockHandoffV1, ClockHandoffV2)) }
 pure def operationNeed(t: OperationType, versionTwo: bool): Need = familyNeed(family(t), t, versionTwo)
+pure def calendarFamilyNeed(t: OperationType): Need =
+  if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarEditLocal) needOne(CalendarEditDraftV1)
+  else if (t == CalendarReadDay) needOne(CalendarDayReadV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1)
+  else needOne(CalendarLocalEventV1)
+pure def reviewFamilyNeed(t: OperationType, versionTwo: bool): Need =
+  if (t == CalendarAvailability) needOne(CalendarAvailabilityReadV1)
+  else if (t == NotesSearch) needAll(NotesSearchV1, NotesLocalRecordV1)
+  else if (t == NotesNamed) needAll(NamedTargetV1, NotesLocalRecordV1)
+  else if (t == CalendarNamedRead) needAll(CalendarNamedReadV1, CalendarLocalEventV1)
+  else if (t == CalendarNamedEdit) needAll(NamedTargetV1, CalendarLocalEventV1)
+  else if (versionTwo) needAll(NamedTargetV1, RemindersLocalRecordV2)
+  else { required: Set(NamedTargetV1), oneOf: Set(RemindersLocalRecordV1, RemindersLocalRecordV2) }
+pure def telephonyCallOrSmsNeed(t: OperationType, versionTwo: bool): Need =
+  if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(versionTwo)
+  else if (t == PhoneCall) needOne(PhoneCallV1) else if (t == SmsCompose) smsComposeNeed(versionTwo, false)
+  else if (t == SmsDraft) smsComposeNeed(true, versionTwo) else if (t == SmsReplySelected) needOne(SmsComposeV1)
+  else if (t == MessagesReadSelected) needOne(MessagesReadV1) else needOne(MessagesRecentReadV1)
+pure def telephonyContactOrVoicemailNeed(t: OperationType, versionTwo: bool): Need =
+  if (t == CallsReadRecent) needOne(CallsRecentReadV1)
+  else if (t == VoicemailReadSelected) needOne(VoicemailReadV1)
+  else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(versionTwo)
+  else if (t == PhoneKeypad) needOne(PhoneKeypadV1) else if (t == ContactShow) needOne(ContactsShowV1)
+  else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(versionTwo)
+  else if (t == ContactCreate) needOne(ContactsDraftV1) else needOne(ContactsWriteV1)
+pure def telephonyFamilyNeed(t: OperationType, versionTwo: bool): Need =
+  if (t == SmsSend or t == MmsSend or t == PhoneDial or t == PhoneCall or t == SmsCompose or t == SmsDraft or t == SmsReplySelected or t == MessagesReadSelected or t == MessagesReadRecent)
+    telephonyCallOrSmsNeed(t, versionTwo)
+  else telephonyContactOrVoicemailNeed(t, versionTwo)
+pure def browserFamilyNeed(t: OperationType, versionTwo: bool): Need =
+  if (t == BrowserSearch) needOne(BrowserSearchV1) else if (t == BrowserFind) needOne(BrowserFindV1)
+  else if (t == BrowserHistory) needOne(BrowserHistoryV1) else if (t == BrowserTabClose and versionTwo) needAll(BrowserTabsV1, BrowserTabsCloseAllV1)
+  else if (t == BrowserTabsShow) needOne(BrowserTabsShowV1)
+  else needOne(BrowserTabsV1)
 pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match f {
-  | CalendarFamily => if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarEditLocal) needOne(CalendarEditDraftV1)
-      else if (t == CalendarReadDay) needOne(CalendarDayReadV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1) else needOne(CalendarLocalEventV1)
+  | CalendarFamily => calendarFamilyNeed(t)
   | ReminderFamily => reminderRecordNeed(versionTwo)
   | ReminderCreateFamily => needOne(RemindersCreateV1)
   | CameraFamily => needOne(CameraCapturePhotoV1)
   | FilesFamily => if (versionTwo) needAll(FilesBrowserV1, FilesShownTargetV1) else needOne(FilesBrowserV1)
-  | ReviewFamily =>
-      if (t == CalendarAvailability) needOne(CalendarAvailabilityReadV1)
-      else if (t == NotesSearch) needAll(NotesSearchV1, NotesLocalRecordV1)
-      else if (t == NotesNamed) needAll(NamedTargetV1, NotesLocalRecordV1)
-      else if (t == CalendarNamedRead) needAll(CalendarNamedReadV1, CalendarLocalEventV1)
-      else if (t == CalendarNamedEdit) needAll(NamedTargetV1, CalendarLocalEventV1)
-      else if (versionTwo) needAll(NamedTargetV1, RemindersLocalRecordV2)
-      else { required: Set(NamedTargetV1), oneOf: Set(RemindersLocalRecordV1, RemindersLocalRecordV2) }
+  | ReviewFamily => reviewFamilyNeed(t, versionTwo)
   | MapsFamily => needOne(MapsSelectedReadV1)
   | NotesFamily => needOne(NotesLocalRecordV1)
   | NotesOrganizeFamily =>
@@ -193,27 +233,13 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
       if (versionTwo and (t == PhotosAlbumCreate or t == PhotosShare)) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewSelectedV1)), oneOf: Set() }
       else if (versionTwo and t == PhotosOpen) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewNewestV1)), oneOf: Set() }
       else needAll(PhotosLibraryV1, PhotosViewV1)
-  | TelephonyFamily =>
-      if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(versionTwo)
-      else if (t == PhoneCall) needOne(PhoneCallV1) else if (t == SmsCompose) smsComposeNeed(versionTwo, false)
-      else if (t == SmsDraft) smsComposeNeed(true, versionTwo) else if (t == SmsReplySelected) needOne(SmsComposeV1)
-      else if (t == MessagesReadSelected) needOne(MessagesReadV1) else if (t == MessagesReadRecent) needOne(MessagesRecentReadV1)
-      else if (t == CallsReadRecent) needOne(CallsRecentReadV1)
-      else if (t == VoicemailReadSelected) needOne(VoicemailReadV1)
-      else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(versionTwo)
-      else if (t == PhoneKeypad) needOne(PhoneKeypadV1) else if (t == ContactShow) needOne(ContactsShowV1)
-      else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(versionTwo)
-      else if (t == ContactCreate) needOne(ContactsDraftV1) else needOne(ContactsWriteV1)
+  | TelephonyFamily => telephonyFamilyNeed(t, versionTwo)
   | ClockFamily => clockHandoffNeed(versionTwo)
   | WorkflowFamily => anyButClock
   | BaseFamily =>
       if (t == BrowserNavigate and versionTwo) needOne(BrowserOpenNewTabV1)
       else if (t == OpenView and versionTwo) needOne(TelephonyViewsV1) else anyButClock
-  | BrowserFamily =>
-      if (t == BrowserSearch) needOne(BrowserSearchV1) else if (t == BrowserFind) needOne(BrowserFindV1)
-      else if (t == BrowserHistory) needOne(BrowserHistoryV1) else if (t == BrowserTabClose and versionTwo) needAll(BrowserTabsV1, BrowserTabsCloseAllV1)
-      else if (t == BrowserTabsShow) needOne(BrowserTabsShowV1)
-      else needOne(BrowserTabsV1)
+  | BrowserFamily => browserFamilyNeed(t, versionTwo)
   | ScreenFamily => needOne(ScreenControlV1)
   | SystemFamily => needOne(SystemControlsV1)
 }
@@ -484,9 +510,9 @@ line, role then quoted label (`tab "Voicemail"`), which names that quoted
 label among the controls of that role only. When the whole supplied text
 is itself a listed label, it is matched as that literal label. A line
 whose role is absent from the screen is also matched as plain text.
-A label, quoted or not, is 1 to
-120 characters and the value at most 4,000, neither holding a control
-character other than a fill's line breaks.
+A label, quoted or not, is 1 to 120 characters, and the value is at most
+4,000. Neither holds a control character except for tabs and line feeds
+in the value of a fill.
 A label names a control by matching exactly; else alone when letter case is
 ignored; else as the only label it begins. A label that names no control,
 or several, changes nothing: the agent is told which labels come closest
@@ -536,7 +562,16 @@ same field and gives the value to write as the owner's own words, quoted
 or not, copied exactly, in a type, enter or put request ("type QA in the
 first name field"), a fill, set, change or edit request ("fill in the
 first name with Test") or a tap followed by typing ("tap the search bar
-and type coffee"). In an Inbox draft showing both editable Subject and
+and type coffee"). A literal multiline fill starts with “Fill”, the
+whole field label as listed, and “with”. It keeps all spaces, tabs and
+line feeds in the received message after the following space. To end the
+value with a line feed, use “Set”, the whole field label as listed, and
+“to” followed by the value between paired straight or curly double
+quotes. The opening and final quote delimit the value. Interior quotes
+and backslashes are literal. In both forms the label must name exactly
+one field, and the value is only text to type into that field. A button
+that answers a question needs its own choice from the owner.
+In an Inbox draft showing both editable Subject and
 Message fields, the email title or subject names Subject and the email
 text or body names Message, also as "draft email text". An affirmative
 request to rewrite that email draft more professionally can propose
@@ -607,10 +642,11 @@ nothing. Words in quotes in a question, such as a list's or a file's name,
 are not words of the question, and a question that is only quoted, or
 starts with a quote, lends none. All, both and a number choose only as
 words of the question or the label, and it, this or that never chooses an
-answer of a question that holds all or a number above one ("delete it"
-under "Delete all?" chooses nothing). A spoken message of one word, not
-counting a closing please, thanks or thank you, never chooses an answer,
-since a recognizer can turn noise, or the phone's own voice, into one. When
+answer of a question that holds all, both or a number above one ("delete
+it" under "Delete all?" or "Delete both?" chooses nothing). A spoken
+message of one word, not counting a closing please, thanks or thank you,
+never chooses an answer, since a recognizer can turn noise, or the phone's
+own voice, into one. When
 the answer's label or the question's title begins with send, resend, call,
 dial, place call, voice call or video call, the answer is never pressed in
 any view: that action goes only through its own operation. On a question,
@@ -777,8 +813,9 @@ event of them, so its review would guard nothing the owner's own question
 has not already let through. Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
-[execution](./execution.md)'s rule, and a Browser control's typed words are
-the [Browser](../../browser/control.md)'s.
+[execution](./execution.md)'s rule, how many one message may run is
+[direct runs](./direct.md)', where a Browser open or search opens a web page,
+and a Browser control's typed words are the [Browser](../../browser/control.md)'s.
 
 ```quint
 pure def directEligible(t: OperationType): bool =
@@ -792,6 +829,7 @@ pure def directEligible(t: OperationType): bool =
   or t == SystemVolume or t == SystemAppearance or t == SystemTextSize
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
+pure def opensWebPage(t: OperationType): bool = t == BrowserNavigate or t == BrowserSearch
 pure def sendsSharesOrDeletes(t: OperationType): bool =
   (family(t) == TelephonyFamily and t != SmsReplySelected and t != MessagesReadSelected and t != VoicemailReadSelected and t != SmsLatestSender
     and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected and t != ContactCreate

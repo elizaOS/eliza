@@ -10,11 +10,13 @@ export error OtaRefused { reason: string }
 const slug = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]+$/))
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
-const factorySchema = Schema.Struct({
-  schema: Schema.Literal(1),
-  device: Schema.Struct({ codename: slug, androidRelease: slug }),
-  factory: Schema.Struct({ filename: slug, sha256: digest, sizeBytes: positive, buildId: slug }),
-})
+schema FactoryDevice { readonly codename: slug; readonly androidRelease: slug }
+schema FactoryImage { readonly filename: slug; readonly sha256: digest; readonly sizeBytes: positive; readonly buildId: slug }
+schema factorySchema {
+  readonly schema: 1
+  readonly device: FactoryDevice
+  readonly factory: FactoryImage
+}
 const decodeFactory = Schema.decodeUnknownEffect(factorySchema)
 
 function exactNumber(value: string): number {

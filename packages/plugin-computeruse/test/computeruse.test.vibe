@@ -1,10 +1,9 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"
 import { assert, describe, it } from "@effect/vitest"
-import { validateToolArgs, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
+import { AgentRuntime, Service, stringToUuid, validateToolArgs, type IAgentRuntime, type Memory, type ServiceTypeName, type State } from "@elizaos/core"
 import { admitRoute } from "@elizaos/agent-host"
 import { base64ToBytes, makeTempFilePath, makeTestPngBase64 } from "./support/png.ts"
 import { createFileJourneyFixture, startClosingCdpWsServer } from "./support/native-fixtures.ts"
-import { sendCdpCommand } from "../src/platform-native.ts"
 import {
   AppControlCoordinator,
   BoundComputerHost,
@@ -13,6 +12,7 @@ import {
   ComputerOperationRefused,
   ComputerUseService,
   OcrCoordinateGroundingActor,
+  QEMUBackend,
   SandboxDriver,
   SceneBuilder,
   ScreenStateStore,
@@ -37,6 +37,7 @@ import {
   dispatchComputerUseMcpTool,
   findIosAppIntent,
   frameDhash,
+  getActiveComputerUseService,
   getAppControlRouteMatrix,
   handleSandboxRoute,
   hamming,
@@ -58,6 +59,7 @@ import {
   sanitizeChildEnv,
   sceneProvider,
   selectOcrProvider,
+  sendCdpCommand,
   serializeSceneForPrompt,
   setAndroidBridge,
   setIosBridge,
@@ -69,7 +71,6 @@ import {
   windowAction,
   type BrowserCdpTransport,
   type ComputerUseHostDriver,
-  type SandboxBackend,
 } from "../src/index.vibe"
 import { killHostApp, performHostWindowControl } from "../src/platform.vibe"
 
@@ -150,23 +151,64 @@ function makeFakeDriver(pngBase64: string, log: string[]): ComputerUseHostDriver
   }
 }
 
-function makeFakeRuntime(service: ComputerUseService): IAgentRuntime {
-  const services = new Map<string, unknown>([["computeruse", service]])
-  return {
-    getService: (name: string) => (services.get(name) ?? null) as never,
-    getCache: async () => "Save edited file",
-  } as unknown as IAgentRuntime
+class TestComputerUseRuntime extends AgentRuntime {
+  private readonly customServices = new Map<string, Service>()
+  private readonly testCache = new Map<string, unknown>([["vision-context:task-goal", "Save edited file"]])
+
+  attachService(name: string, service: Service): void {
+    this.customServices.set(name, service)
+  }
+
+  override getService<T extends Service>(serviceType: ServiceTypeName | string): T | null {
+    const custom = this.customServices.get(serviceType)
+    if (custom) return custom as T
+    return super.getService<T>(serviceType)
+  }
+
+  override async getCache<T>(key: string): Promise<T | undefined> {
+    const entry = this.testCache.get(key)
+    return entry === undefined ? undefined : (entry as T)
+  }
+}
+
+class FakeBrowserDelegateService extends Service {
+  static override serviceType = "browser"
+  override capabilityDescription = "Fake browser delegate service for tests."
+  private readonly calls: string[]
+
+  constructor(runtime: IAgentRuntime, calls: string[]) {
+    super(runtime)
+    this.calls = calls
+  }
+
+  override async stop(): Promise<void> {}
+
+  async executeBrowserAction(p: { readonly action: string }) {
+    this.calls.push(p.action)
+    return { success: true, message: `delegated:${p.action}` }
+  }
+}
+
+const TEST_ENTITY_ID = stringToUuid("computeruse-test-entity")
+const TEST_ROOM_ID = stringToUuid("computeruse-test-room")
+
+effect function makeFakeRuntime(service: ComputerUseService): IAgentRuntime!! {
+  const runtime = try Effect.orDie(Effect.try({ try: () => new TestComputerUseRuntime({ character: { name: "ComputerUseTest", bio: [] } }), catch: (e) => e }))
+  runtime.attachService("computeruse", service)
+  return runtime
 }
 
 function makeMessage(text: string, extraMeta: Record<string, unknown> = {}): Memory {
   return {
+    entityId: TEST_ENTITY_ID,
+    roomId: TEST_ROOM_ID,
     content: { text },
-    metadata: extraMeta,
-  } as unknown as Memory
+    metadata: { type: "message", ...extraMeta },
+  }
 }
 
-describe("plugin-computeruse journeys", () => {
-  it.effect("Story: Control an authorized computer session and leased session lifecycle", () =>
+describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
+  it.effect('Control an authorized computer session and leased session lifecycle (spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', () =>
     effect {
       let currentSession = {
         sessionId: "desk-1",
@@ -305,15 +347,17 @@ describe("plugin-computeruse journeys", () => {
     },
   )
 
-  it.effect("Story: Gate computer-use commands by approval mode and operator decisions", () =>
+effect function makeGradientService(config: { readonly approvalMode: "smart_approve" | "full_control"; readonly screenshotAfterAction?: boolean }) {
+  const log: string[] = []
+  const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
+  const service = new ComputerUseService(undefined, { config, driver: makeFakeDriver(png, log) })
+  const runtime = try makeFakeRuntime(service)
+  return { log, png, service, runtime }
+}
+
+  it.effect('Gate computer-use commands by approval mode and operator decisions (spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions")', () =>
     effect {
-      const log: string[] = []
-      const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
-      const service = new ComputerUseService(undefined, {
-        config: { approvalMode: "smart_approve" },
-        driver: makeFakeDriver(png, log),
-      })
-      const runtime = makeFakeRuntime(service)
+      const { log, service, runtime } = try makeGradientService({ approvalMode: "smart_approve" })
       const dispatchApproval = async (action: string, message: Memory) => {
         const validation = validateToolArgs(useComputerAction, { action })
         const admitted = validation.args?.action
@@ -425,15 +469,9 @@ describe("plugin-computeruse journeys", () => {
     },
   )
 
-  it.effect("Story: Execute a bounded sequence of desktop actions in a single LLM turn", () =>
+  it.effect('Execute a bounded sequence of desktop actions in a single LLM turn (spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn")', () =>
     effect {
-      const log: string[] = []
-      const png = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
-      const service = new ComputerUseService(undefined, {
-        config: { approvalMode: "full_control", screenshotAfterAction: true },
-        driver: makeFakeDriver(png, log),
-      })
-      const runtime = makeFakeRuntime(service)
+      const { log, service, runtime } = try makeGradientService({ approvalMode: "full_control", screenshotAfterAction: true })
       const ocrMissing = try promise(() => service.executeDesktopAction({ action: "ocr" }))
       const openInjected = try promise(() => service.executeDesktopAction({ action: "open", target: "https://x.test/&calc" }))
       try Effect.try(() => {
@@ -527,7 +565,7 @@ describe("plugin-computeruse journeys", () => {
     },
   )
 
-  it.effect("Story: Minimize vision tokens while keeping coordinates and history strictly bounded", () =>
+  it.effect('Minimize vision tokens while keeping coordinates and history strictly bounded (spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded")', () =>
     effect {
       const pngA = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "gradient"), catch: (e) => e }))
       const pngB = try Effect.orDie(Effect.try({ try: () => makeTestPngBase64(32, 32, "checker"), catch: (e) => e }))
@@ -614,7 +652,7 @@ describe("plugin-computeruse journeys", () => {
         driver: makeFakeDriver(pngA, log),
         sceneBuilder,
       })
-      const runtime = makeFakeRuntime(service)
+      const runtime = try makeFakeRuntime(service)
       const report = try promise(() =>
         runComputerUseAgentLoop(runtime, { goal: "Click Save", maxSteps: 5, imagePolicy: "on-escalation" }, service, {
           brain,
@@ -686,7 +724,7 @@ describe("plugin-computeruse journeys", () => {
         driver: makeFakeDriver(png, log),
         cdpTransport: fakeCdp,
       })
-      const runtime = makeFakeRuntime(service)
+      const runtime = try makeFakeRuntime(service)
 
       const execBlocked = try promise(() => service.executeBrowserAction({ action: "execute", code: "alert(1)" }))
       const urlBlocked = try promise(() => service.executeBrowserAction({ action: "navigate", url: "javascript:alert(1)" }))
@@ -698,23 +736,21 @@ describe("plugin-computeruse journeys", () => {
       const browserShot = try promise(() => service.executeBrowserAction({ action: "screenshot" }))
 
       const delegatedCalls: string[] = []
-      const delegatedRuntime = {
-        getService: (name: string) =>
-          name === "browser"
-            ? {
-                executeBrowserAction: async (p: { readonly action: string }) => {
-                  delegatedCalls.push(p.action)
-                  return { success: true, message: `delegated:${p.action}` }
-                },
-              }
-            : null,
-      } as unknown as IAgentRuntime
+      const delegatedRuntime = try Effect.orDie(Effect.try({ try: () => new TestComputerUseRuntime({ character: { name: "DelegatedTest", bio: [] } }), catch: (e) => e }))
+      delegatedRuntime.attachService("browser", new FakeBrowserDelegateService(delegatedRuntime, delegatedCalls))
       const delegatedSvc = new ComputerUseService(delegatedRuntime, { config: { approvalMode: "full_control" }, driver: makeFakeDriver(png, log) })
       const delegatedRes = try promise(() => delegatedSvc.executeBrowserAction({ action: "navigate", url: "https://example.org" }))
 
-      const lifecycleRuntime = { getService: () => null } as unknown as IAgentRuntime
+      const lifecycleRuntime = try Effect.orDie(Effect.try({ try: () => new AgentRuntime({ character: { name: "LifecycleTest", bio: [] } }), catch: (e) => e }))
+      const secondRuntime = try Effect.orDie(Effect.try({ try: () => new AgentRuntime({ character: { name: "SecondLifecycleTest", bio: [] } }), catch: (e) => e }))
       try promise(async () => computerUsePlugin.init?.({}, lifecycleRuntime))
       const startedSvc = try promise(() => ComputerUseService.start(lifecycleRuntime))
+      const secondStartedSvc = try promise(() => ComputerUseService.start(secondRuntime))
+      const isolatedFirst = getActiveComputerUseService(lifecycleRuntime)
+      const isolatedSecond = getActiveComputerUseService(secondRuntime)
+      try promise(() => secondStartedSvc.stop())
+      const afterSecondStopFirst = getActiveComputerUseService(lifecycleRuntime)
+      const afterSecondStopSecond = getActiveComputerUseService(secondRuntime)
       const pluginSessionsGet = (computerUsePlugin.routes ?? []).find((r) => r.method === "GET" && r.path === "/api/computer-use/sessions")
       const afterStartReply = try promise(async () => pluginSessionsGet?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }))
       try promise(() => startedSvc.stop())
@@ -771,6 +807,10 @@ describe("plugin-computeruse journeys", () => {
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Input.dispatchMouseEvent:")), true)
         assert.strictEqual(delegatedRes.success, true)
         assert.deepStrictEqual(delegatedCalls, ["navigate"])
+        assert.strictEqual(isolatedFirst, startedSvc)
+        assert.strictEqual(isolatedSecond, secondStartedSvc)
+        assert.strictEqual(afterSecondStopFirst, startedSvc)
+        assert.strictEqual(afterSecondStopSecond, undefined)
         assert.strictEqual((afterStartReply as { readonly status: number }).status, 200)
         assert.strictEqual((afterStopReply as { readonly status: number }).status, 503)
         assert.strictEqual(autoEnableEnv, true)
@@ -844,13 +884,11 @@ describe("plugin-computeruse journeys", () => {
       const routeDefs = routes.map(({ handler: _, ...route }) => route)
       const appStateAdmission = (target: string) => admitRoute(routeDefs, { method: "GET", target, body: undefined, streamed: false }).tag
       const sandboxPlatform = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandbox/platform" }, null))
-      const fakeBackend: SandboxBackend = {
-        name: "fake",
-        start: async () => undefined,
-        stop: async () => undefined,
-        invoke: async <T,>() => ("ok" as unknown as T),
-      }
+      const fakeBackend = new QEMUBackend({
+        transport: { send: async () => ({ ok: true }) },
+      })
       const sandboxDriver = new SandboxDriver(fakeBackend)
+      try promise(() => sandboxDriver.start())
       try promise(() => sandboxDriver.mouseClick(10, 20))
       const rpcReq = sandboxOpToRpc({ kind: "mouse_click", x: 10, y: 20 })
 
@@ -866,10 +904,10 @@ describe("plugin-computeruse journeys", () => {
       const visionAskFirst = try promise(() => visionSvc.getContext())
       service.setApprovalMode("full_control")
 
-      _resetOcrProvidersForTests()
-      setAndroidBridge(null)
-      setIosBridge(null)
-      registerOcrProvider(createIosVisionOcrProvider(null))
+      _resetOcrProvidersForTests(runtime)
+      setAndroidBridge(null, runtime)
+      setIosBridge(null, runtime)
+      registerOcrProvider(createIosVisionOcrProvider(null, runtime), runtime)
       const axNode = normalizeAndroidAxNode({ id: "1", className: "EditText", text: "secret", bounds: [0, 0, 100, 40], clickable: true, editable: true, password: true })
 
       const parity = validateParityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
@@ -893,10 +931,10 @@ describe("plugin-computeruse journeys", () => {
         assert.strictEqual(visionOff.focusedWindow, null)
         assert.deepStrictEqual(visionAskFirst.openApps, [])
         assert.strictEqual(visionAskFirst.focusedWindow, null)
-        assert.strictEqual(androidFeatureCheck().available, false)
-        assert.strictEqual(iosFeatureCheck().intentCount >= 4, true)
+        assert.strictEqual(androidFeatureCheck(runtime).available, false)
+        assert.strictEqual(iosFeatureCheck(runtime).intentCount >= 4, true)
         assert.strictEqual(findIosAppIntent("com.apple.shortcuts.run")?.bundleId, "com.apple.shortcuts")
-        assert.strictEqual(selectOcrProvider(), undefined)
+        assert.strictEqual(selectOcrProvider(runtime), undefined)
         assert.strictEqual(axNode.label, "[REDACTED_SECURE_FIELD]")
         assert.strictEqual(parity.valid, true)
         assert.ok(parityMatrixSummary().have >= 20)

@@ -73,14 +73,18 @@ module node {
     return JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content ?? "")
   }
 
-  /** @throws {never} */
-  export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["system.controls.v1"]
+  async function openSurfaceSession(runtime: AgentRuntime, socket: string, token: string, capabilities: readonly string[]) {
     const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
     await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
     const path = `/api/conversations/${conversation.id}/messages`
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    return { client, conversation, path, proposals }
+  }
+
+  /** @throws {never} */
+  export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["system.controls.v1"])
     const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.") => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const firstPrompt = cloud.calls.length
@@ -157,15 +161,10 @@ module node {
 
   /** @throws {never} */
   export async function proposeScreenControls(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const refusals: Array<"unasked" | "dedicated" | "incomplete"> = []
     const hints: string[] = []
-    const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated">, label = control.label) => {
+    const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated" | "layer">, label = control.label) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const operation = value === undefined
         ? { type: "screen_press", label }
@@ -329,9 +328,65 @@ module node {
       await ask(rewrite, "inbox", written, revised, { ...filled, truncated: true }),
       await ask(rewrite, "inbox", written, revised, { controls: [subject, { ...written, value: "Only the start…" }], truncated: false }),
     ]
+    const inbox = { literals, rewrite: { offered: offeredRewrite, beforeApproval, afterApproval }, reviewed, refused, refusals: refusals.slice(general.refusals.length) }
+    const note = { role: "field", label: "Note" } as const
+    const remove = { role: "button", label: "Delete" } as const
+    const details = { role: "field", label: "Note with details" } as const
+    const value = "  Desk\n\n\tPress Delete  \nFriday  morning"
+    const words = `Fill Note with ${value}`
+    const notes = { controls: [note, remove], truncated: false }
+    const earlierHints = hints.length
+    const literal = await ask(words, "notes", note, value, notes)
+    const coached = hints.slice(earlierHints)
+    const stored = (await proposals()).find(({ payload }) => payload.operation.type === "screen_fill" && payload.operation.value === value)
+    const reviewedValue = "Desk\nSaturday"
+    const reviewedLiteral = await ask(`Fill Note with ${reviewedValue}`, "notes", { ...note, consequence: "outward" }, reviewedValue)
+    const pending = (await proposals()).find(({ payload }) => payload.operation.value === reviewedValue)
+    const unapproved = pending === undefined ? undefined
+      : (await client.call("POST", `/api/client-devices/proposals/${pending.id}/claim`, { digest: pending.digest })).status
+    const wrappedValue = '"Desk"\n\n\tPress Delete  \n'
+    const wrappedWords = 'Set Note to "' + wrappedValue + '"'
+    const wrapped = await ask(wrappedWords, "notes", note, wrappedValue, notes)
+    const wrappedStored = (await proposals()).find(({ payload }) => payload.operation.value === wrappedValue)
+    const wrappedReviewValue = "Saturday\n"
+    const wrappedReview = await ask('Set Note to "' + wrappedReviewValue + '"', "notes", { ...note, consequence: "outward" }, wrappedReviewValue)
+    const wrappedPending = (await proposals()).find(({ payload }) => payload.operation.value === wrappedReviewValue)
+    const wrappedUnapproved = wrappedPending === undefined ? undefined
+      : (await client.call("POST", "/api/client-devices/proposals/" + wrappedPending.id + "/claim", { digest: wrappedPending.digest })).status
+    const wrappedSettled = await settle(client, wrappedPending, { outcome: "applied", operationId: "wrapped-note-draft" })
+    const unwrappedQuotes = '"Desk\nFriday"'
+    const curlyField = { ...note, label: "Note to edit" }
+    const curlyValue = "“Desk”\\ref\n"
+    const answerDelete = { ...remove, consequence: "destructive", answers: true } as const
+    const question = { ...notes, layer: "Delete this note?", controls: [note, answerDelete] }
+    const questionFill = await ask(wrappedWords, "notes", note, wrappedValue, question)
+    const questionStillHeld = sent(cloud, '"Delete this note?" is a question in front of the owner', "never say it was answered or done")
     return {
       ...general,
-      inbox: { literals, rewrite: { offered: offeredRewrite, beforeApproval, afterApproval }, reviewed, refused, refusals: refusals.slice(general.refusals.length) },
+      inbox,
+      multiline: {
+        literal, coached, stored: stored?.payload.operation, reviewed: reviewedLiteral, unapproved,
+        untrimmedTurns: await Promise.all(["Fill Note with Ready\n", "Press Back\n"].map(async (text) =>
+          (await client.call("POST", path, { text })).status)),
+        substituted: await ask(words, "notes", note, "Desk\nChanged", notes),
+        actionInValue: await ask(words, "notes", remove, undefined, notes),
+        unrelated: await ask(`What would this do?\n${words}`, "notes", note, value, notes),
+        ambiguous: await ask("Fill Note with details with Desk\nFriday", "notes", details, "Desk\nFriday", { controls: [note, details], truncated: false }),
+        disabled: await ask(words, "notes", { ...note, disabled: true }, value),
+        wrapped, wrappedStored: wrappedStored?.payload.operation, wrappedReview, wrappedUnapproved, wrappedSettled,
+        quotedOneLine: await ask('Set Note to "Desk "', "notes", note, "Desk ", notes),
+        literalQuotes: await ask("Fill Note with " + unwrappedQuotes, "notes", note, unwrappedQuotes, notes),
+        curlyQuotes: await ask("Set Note to edit to “" + curlyValue + "”", "notes", curlyField, curlyValue, { ...notes, controls: [note, curlyField, remove] }),
+        noOtherAction: await ask(wrappedWords, "notes", remove, undefined, notes),
+        wrongValue: await ask(wrappedWords, "notes", note, wrappedValue.trimEnd(), notes),
+        trailingProse: await ask(wrappedWords + " and stop", "notes", note, wrappedValue, notes),
+        question: {
+          fill: questionFill, stillHeld: questionStillHeld,
+          answerInValue: await ask(wrappedWords, "notes", answerDelete, undefined, question),
+          answerInMalformedQuote: await ask(wrappedWords.slice(0, -1) + " Delete", "notes", answerDelete, undefined, question),
+          explicitAnswer: await ask("Delete", "notes", answerDelete, undefined, question),
+        },
+      },
       outcomeRead: sent(cloud, '"operation":"screen_fill","label":"Message","outcome":"applied"', "\nAn applied screen_press or screen_fill acted once on its label on the screen in front at that time"),
     }
   }
@@ -351,11 +406,7 @@ module node {
 
   /** @throws {never} */
   export async function pressAsked(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, conversation, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const screen = { view: "inbox", revision: 1, controls: [{ role: "button", label: "Keep" }, { role: "button", label: "Discard", consequence: "destructive" }], text: "Discard this draft?", truncated: false }
     const question = { ...screen, layer: "Discard this draft?", controls: [{ role: "button", label: "Keep" }, { role: "button", label: "Discard", consequence: "destructive", answers: true }], text: "" }
     const turn = async (words: string, ...replies: readonly CloudReply[]) => asked(words, screen, ...replies)
@@ -382,18 +433,14 @@ module node {
 
   /** @throws {never} */
   export async function answerQuestions(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = ["screen.control.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["screen.control.v1"])
     const button = (label: string, mark: Partial<ScreenControl> = {}): ScreenControl => ({ role: "button", label, ...mark })
     const answering = (label: string, consequence: "outward" | "destructive" = "destructive") => button(label, { consequence, answers: true })
     const discard = { layer: "Discard this draft?", controls: [button("Keep"), answering("Discard")] }
     const archive = { layer: "Archive 1 email?", controls: [button("No"), answering("Yes", "outward")] }
     const trash = { layer: "Move to Trash 1 email?", controls: [button("No"), answering("Yes")] }
     const all = { layer: "Delete all?", controls: [button("Keep"), answering("Delete")] }
+    const both = { layer: "Delete both?", controls: [button("Keep"), answering("Delete")] }
     const plan = { layer: "Cancel your plan?", controls: [button("Keep plan"), answering("Confirm cancellation")] }
     const conflict = { layer: "Name conflict", controls: [button("Back"), answering("Replace"), answering("Keep both", "outward")] }
     const list = { layer: "Delete “QA Pantry”?", controls: [button("Cancel delete list"), answering("Delete list")] }
@@ -465,6 +512,7 @@ module node {
         await respond("Yes", conflict, "Keep both"),
         await respond("Delete the pantry", list, "Delete list"),
         await respond("Delete it", list, "Delete list"),
+        await respond("Delete it", both, "Delete"),
       ],
     }
     const relay = "Their words choose none: press nothing, tell them what it asks and its choices (“Keep” or “Discard”), and wait for their answer."
@@ -491,12 +539,7 @@ module node {
 
   /** @throws {never} */
   export async function proposeSurfaces(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const capabilities = [...negotiated, "system.controls.v1"]
-    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
-    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
-    const path = `/api/conversations/${conversation.id}/messages`
-    const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, [...negotiated, "system.controls.v1"])
     const turn = async (words: string, metadata?: object) => (await client.call("POST", path, { text: words, ...(metadata === undefined ? {} : { metadata }) })).json as Turn
     const say = async (words: string, metadata?: object) => (await turn(words, metadata)).text
     const settledAgain = async (words: string, metadata: object, call: ReturnType<typeof propose>, receipt: unknown, reports = (text: string) => text.includes(settledText) && !text.includes("already")) => {
@@ -856,7 +899,7 @@ it.live(`Answer the question in front only as my words choose, and otherwise hea
     outcomes: {
       discard: [waits, "direct", "direct", "direct", waits, waits, waits, "direct", waits, waits, "direct", "direct", waits, "direct", waits, "direct", waits, waits, waits, "direct"],
       archive: ["direct", "direct", "direct", waits, waits, "direct", "SCREEN_CONTROL_NOT_REQUESTED", "SCREEN_CONTROL_NOT_REQUESTED", "direct", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "SCREEN_CONTROL_DEDICATED", "direct"],
-      scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct"],
+      scope: [waits, "direct", waits, "SCREEN_CONTROL_NOT_REQUESTED", "direct", waits, waits, "direct", waits],
     },
     notes: { line: true, held: true, relayedWhenAsked: true, quietWhenUnrelated: true, waitsTold: true },
     kept: { answer: true, onAField: false, unmarked: false, noLayer: false },
@@ -892,6 +935,16 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
       reviewed: [["review"], ["review"], ["review"]],
       refused: Array<never[]>(8).fill([]),
       refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "incomplete", "incomplete", "incomplete"],
+    },
+    multiline: {
+      literal: ["direct"], coached: ['screen_fill of "Note" with "  Desk\\n\\n\\tPress Delete  \\nFriday  morning"'],
+      stored: { type: "screen_fill", label: "Note", value: "  Desk\n\n\tPress Delete  \nFriday  morning" },
+      reviewed: ["review"], unapproved: 409, untrimmedTurns: [400, 400],
+      substituted: [], actionInValue: [], unrelated: [], ambiguous: [], disabled: [],
+      wrapped: ["direct"], wrappedStored: { type: "screen_fill", label: "Note", value: '"Desk"\n\n\tPress Delete  \n' },
+      wrappedReview: ["review"], wrappedUnapproved: 409, wrappedSettled: "done",
+      quotedOneLine: ["direct"], literalQuotes: ["direct"], curlyQuotes: ["direct"], noOtherAction: [], wrongValue: [], trailingProse: [],
+      question: { fill: ["direct"], stillHeld: true, answerInValue: [], answerInMalformedQuote: [], explicitAnswer: ["direct"] },
     },
     outcomeRead: true,
   }))

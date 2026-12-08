@@ -1,4 +1,4 @@
-// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
 import { assert, it } from "@effect/vitest"
 import { sanitizeSpeechText } from "../src/spoken-text.vibe"
 

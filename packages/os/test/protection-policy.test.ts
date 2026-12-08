@@ -36,6 +36,19 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
     ).rejects.toThrow("Invalid threat feed");
   });
 
+  async function assertValidFeedDownload(fetchImpl: typeof fetch, expectedList: string, sampleDomain: string) {
+    const downloaded = await downloadThreatFeed(phishingFeed, {
+      fetchImpl,
+      now: () => 1700000000000,
+      minEntries: 10,
+    });
+    expect(downloaded.body).toBe(expectedList);
+    expect(downloaded.domains).toBeInstanceOf(Set);
+    expect(downloaded.domains.size).toBe(12);
+    expect(downloaded.domains.has(sampleDomain)).toBe(true);
+    expect(downloaded.downloadedAt).toBe(1700000000000);
+  }
+
   it("returns admitted domains for the primary feed source", async () => {
     const validList = Array.from({ length: 12 }, (_, index) => `primary-${index}.example.test`).join("\n");
     const fetchImpl = ((input: Parameters<typeof fetch>[0]) => {
@@ -43,16 +56,7 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
       return Promise.resolve(new Response("not found", { status: 404 }));
     }) as typeof fetch;
 
-    const downloaded = await downloadThreatFeed(phishingFeed, {
-      fetchImpl,
-      now: () => 1700000000000,
-      minEntries: 10,
-    });
-    expect(downloaded.body).toBe(validList);
-    expect(downloaded.domains).toBeInstanceOf(Set);
-    expect(downloaded.domains.size).toBe(12);
-    expect(downloaded.domains.has("primary-0.example.test")).toBe(true);
-    expect(downloaded.downloadedAt).toBe(1700000000000);
+    await assertValidFeedDownload(fetchImpl, validList, "primary-0.example.test");
   });
 
   it("accepts a well-formed mirror fallback list meeting minEntries and returns admitted domains", async () => {
@@ -65,15 +69,6 @@ describe('threat feed download and body reading (spec/os/browser/protection.md, 
       return Promise.resolve(new Response("not found", { status: 404 }));
     }) as typeof fetch;
 
-    const downloaded = await downloadThreatFeed(phishingFeed, {
-      fetchImpl,
-      now: () => 1700000000000,
-      minEntries: 10,
-    });
-    expect(downloaded.body).toBe(validList);
-    expect(downloaded.domains).toBeInstanceOf(Set);
-    expect(downloaded.domains.size).toBe(12);
-    expect(downloaded.domains.has("phish-0.example.test")).toBe(true);
-    expect(downloaded.downloadedAt).toBe(1700000000000);
+    await assertValidFeedDownload(fetchImpl, validList, "phish-0.example.test");
   });
 });

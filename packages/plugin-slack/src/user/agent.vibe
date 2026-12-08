@@ -215,7 +215,7 @@ effect function recapSearch(ports: SlackAgentPorts, search: SearchGiven, schedul
   const connected = try ports.accounts.list()
   const attempted = connected.slice(0, slackRecapWorkspaceLimit)
   const query = candidateQuery("", window)
-  const read = try all(attempted.map((account) => recapWorkspace(ports, account, query, limit, window)), { concurrency: 2 })
+  const read = try Effect.forEach(attempted, (account) => recapWorkspace(ports, account, query, limit, window), { concurrency: 2 })
   const current = new Map((try ports.accounts.list()).map((account) => [account.accountId, account.connection]))
   const workspaces = read.map((entry, index): WorkspaceRecap => {
     const account = attempted[index]

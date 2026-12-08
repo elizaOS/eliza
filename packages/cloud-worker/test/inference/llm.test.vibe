@@ -145,10 +145,12 @@ const chatRequest: ChatRequest = { ...request, model: "test-chat", messages: [{ 
 const chatKey = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`
 const code = (answer: Answer) => [answer.status, (answer.body as { readonly error?: string }).error]
 
+error LlmTestFailure { message: string }
+
 effect function fundedPrices(cloud: TestCloud, organizationId: string) {
   try cloud.inside(effect {
     const settings = (try Deployment).settings.inference
-    if (settings === undefined) throw new Error("The test profile offers no inference model")
+    if (settings === undefined) throw new LlmTestFailure({ message: "The test profile offers no inference model" })
     const store = try Store
     try store.transaction((tx) => setModelPrice(tx, settings, { modelId: "test-chat", inputPer1K: 1000, outputPer1K: 2000 }))
     try addCredits({ organizationId, amount: 1_000_000, requestKey: "fund-chat" })
@@ -198,7 +200,7 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
     { kind: "stream" }, { kind: "hang", after: 1 }))
   const worked = try Effect.all([call(5), call(5)], { concurrency: "unbounded" })
   const first = worked.find((answer) => answer.status === 200)
-  if (first === undefined) throw new Error("Neither request admitted the funded chat")
+  if (first === undefined) throw new LlmTestFailure({ message: "Neither request admitted the funded chat" })
   const duplicate = try call(5, { ...chatRequest, messages: [{ role: "user", content: "Do not spend twice" }] }, { authorization: `Bearer ${session.accessToken}` })
   const textStream = (n: number, includeUsage = false) => call(n, { ...chatRequest, stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) })
   const streamed = try textStream(6, true)

@@ -538,7 +538,7 @@
 		{
 			"id": "contacts",
 			"name": "Contacts",
-			"description": "Android Contacts overlay app — wraps the @elizaos/plugin-native-contacts/bridge native plugin.",
+			"description": "Android Contacts overlay app — wraps the @elizaos/plugin-native-contacts native plugin.",
 			"npmName": "@elizaos/plugin-native-contacts",
 			"version": "2.0.3-beta.2",
 			"source": "bundled",
@@ -2796,7 +2796,7 @@
 		{
 			"id": "phone",
 			"name": "Phone",
-			"description": "Phone app for Eliza — Android dialer/call-log overlay (@elizaos/plugin-native-phone/bridge) and the iOS Phone Companion (pairing, chat-mirror, remote-session).",
+			"description": "Phone app for Eliza — Android dialer and call-log overlay via @elizaos/plugin-native-phone.",
 			"npmName": "@elizaos/plugin-native-phone",
 			"version": "2.0.3-beta.2",
 			"source": "bundled",
@@ -2817,6 +2817,33 @@
 			"dependsOn": [],
 			"channels": [],
 			"shortIds": [],
+			"kind": "plugin",
+			"subtype": "feature"
+		},
+		{
+			"id": "photo-graph",
+			"name": "Photo Graph",
+			"description": "Indexes iPhone screenshots and photos on-device with Apple Vision OCR, FoundationModels entity extraction, local SQLite FTS5, and CoreLocation geofence pings.",
+			"npmName": "@elizaos/capacitor-photo-graph",
+			"version": "4.0.0-alpha.0",
+			"source": "bundled",
+			"tags": ["device", "photos", "ocr", "memory", "geofence"],
+			"config": {},
+			"render": {
+				"visible": false,
+				"pinTo": ["os-shell"],
+				"style": "card",
+				"icon": "Image",
+				"group": "system",
+				"actions": ["enable"]
+			},
+			"resources": {
+				"homepage": "https://elizaos.ai",
+				"repository": "https://github.com/elizaos/eliza"
+			},
+			"dependsOn": [],
+			"channels": [],
+			"shortIds": ["photo-graph", "photoGraph"],
 			"kind": "plugin",
 			"subtype": "feature"
 		},
@@ -2894,6 +2921,34 @@
 			"shortIds": [],
 			"kind": "plugin",
 			"subtype": "media"
+		},
+		{
+			"id": "pty",
+			"name": "Interactive PTY Terminal",
+			"description": "Interactive PTY terminal service for elizaOS — registers PTY_SERVICE so the app's web terminal can drive a real interactive CLI.",
+			"npmName": "@elizaos/plugin-pty",
+			"version": "4.0.0-alpha.0",
+			"source": "bundled",
+			"tags": ["pty", "terminal", "shell", "devtools"],
+			"config": {},
+			"render": {
+				"visible": true,
+				"pinTo": [],
+				"style": "card",
+				"icon": "Terminal",
+				"group": "devtools",
+				"groupOrder": 6,
+				"actions": ["enable"]
+			},
+			"resources": {
+				"homepage": "https://elizaos.ai",
+				"repository": "https://github.com/elizaos/eliza"
+			},
+			"dependsOn": [],
+			"channels": [],
+			"shortIds": ["pty", "terminal"],
+			"kind": "plugin",
+			"subtype": "devtools"
 		},
 		{
 			"id": "rss",
@@ -3053,6 +3108,33 @@
 			"shortIds": [],
 			"kind": "plugin",
 			"subtype": "storage"
+		},
+		{
+			"id": "safari-extension",
+			"name": "Safari Extension",
+			"description": "Bridges the iOS and macOS Safari Web Extension with the local on-device Memory Graph and owner-approved browser actions.",
+			"npmName": "@elizaos/capacitor-safari-extension",
+			"version": "4.0.0-alpha.0",
+			"source": "bundled",
+			"tags": ["device", "safari", "browser", "extension"],
+			"config": {},
+			"render": {
+				"visible": false,
+				"pinTo": ["os-shell"],
+				"style": "card",
+				"icon": "Compass",
+				"group": "system",
+				"actions": ["enable"]
+			},
+			"resources": {
+				"homepage": "https://elizaos.ai",
+				"repository": "https://github.com/elizaos/eliza"
+			},
+			"dependsOn": [],
+			"channels": [],
+			"shortIds": ["safari-extension", "safariExtension"],
+			"kind": "plugin",
+			"subtype": "feature"
 		},
 		{
 			"id": "scheduling",
@@ -3848,7 +3930,7 @@
 		{
 			"id": "wifi",
 			"name": "Wifi",
-			"description": "Wi-Fi overlay app for the Eliza Android build — scan, inspect, and connect to nearby networks via @elizaos/plugin-native-wifi/bridge.",
+			"description": "Wi-Fi overlay app for the Eliza Android build — scan, inspect, and connect to nearby networks via @elizaos/plugin-native-wifi.",
 			"npmName": "@elizaos/plugin-native-wifi",
 			"version": "2.0.3-beta.2",
 			"source": "bundled",

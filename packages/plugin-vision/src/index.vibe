@@ -1,14 +1,100 @@
-// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
-import { defineAction, ModelType, resolveCanonicalOwnerId, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused, type Service } from "@elizaos/core"
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+import { defineAction, ModelType, resolveCanonicalOwnerId, Service, serviceContractKey, serviceOf, validateUuid, type Handled, type IAgentRuntime, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { MaybeFlag, MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { Machine, machine, Rejected, releaseVisionImage, sourceAllowed, visionAction as visionInstance, type CapturePurpose, type CaptureSource, type VisionMode } from "../gen/vision.effect.vibe"
+import {
+  Machine,
+  machine,
+  Rejected,
+  releaseVisionImage,
+  sourceAllowed,
+  subjectIsCurrent,
+  subjectNamingAllowed,
+  suitableCaptureSource,
+  visionAction as visionInstance,
+  visionDescriptionAllowed,
+  type CapturePurpose,
+  type CaptureSource,
+  type SubjectObservation,
+  type VisionMode,
+  type VisionState,
+} from "../gen/vision.effect.vibe"
+
+export interface VisionCaptureResult {
+  readonly dataUrl: string
+  readonly width: number
+  readonly height: number
+  readonly controlTable: string
+}
+
+export type VisionCaptureProvider = (
+  source: CaptureSource,
+  camera: string,
+  ocr: boolean,
+  signal: AbortSignal,
+) => Promise<VisionCaptureResult>
+
+export interface VisionResourceSnapshot {
+  readonly memoryCritical: boolean
+  readonly modelAvailable: boolean
+}
+
+export type VisionResourceProbe = () => VisionResourceSnapshot
+
+export type VisionSubjectDetector = (input: {
+  readonly dataUrl: string
+  readonly frameRef: string
+  readonly revision: number
+  readonly signal: AbortSignal
+}) => Promise<readonly SubjectObservation[]>
+
+export interface VisionServiceOptions {
+  readonly captureProvider?: VisionCaptureProvider
+  readonly resourceProbe?: VisionResourceProbe
+  readonly subjectDetector?: VisionSubjectDetector
+  readonly concurrencyLimit?: number
+  readonly screenAvailable?: boolean
+}
+
+export interface VisionTextElement {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+  readonly text: string
+}
+
+export interface VisionObservation {
+  readonly text: string
+  readonly width: number
+  readonly height: number
+  readonly elements: readonly VisionTextElement[]
+  readonly image: string | undefined
+  readonly revision: number
+  readonly frameRef: string
+  readonly subjects: readonly SubjectObservation[]
+}
+
+export interface NamedSubject {
+  readonly subjectId: string
+  readonly label: string
+  readonly frameRef: string
+  readonly revision: number
+}
+
+export interface TrackedSubject {
+  readonly subjectId: string
+  readonly frameRef: string
+  readonly revision: number
+  readonly label: string | undefined
+}
 
 module node {
   import { execFile } from "node:child_process"
   import { randomUUID } from "node:crypto"
+  import { accessSync, constants, existsSync } from "node:fs"
   import { mkdtemp, readFile, rm } from "node:fs/promises"
   import { tmpdir } from "node:os"
-  import { join } from "node:path"
+  import { delimiter, join } from "node:path"
   import { platform } from "node:process"
   import { promisify } from "node:util"
   import sharp from "sharp"
@@ -17,9 +103,103 @@ module node {
   const run = promisify(execFile)
   export const captureIdentity = randomUUID
 
+  function findExecutable(name: string): string | undefined {
+    const pathEnv = process.env.PATH ?? ""
+    for (const dir of pathEnv.split(delimiter)) {
+      if (dir === "") continue
+      const candidate = join(dir, name)
+      try {
+        accessSync(candidate, constants.X_OK)
+        return candidate
+      } catch {
+        continue
+      }
+    }
+    return undefined
+  }
+
+  export interface CaptureCommandSpec {
+    readonly bin: string
+    readonly args: readonly string[]
+  }
+
+  function resolveLinuxScreenTool(): { readonly bin: string; readonly args: (file: string) => readonly string[] } | undefined {
+    const grim = findExecutable("grim")
+    if (grim !== undefined) return { bin: grim, args: (file) => [file] }
+    const scrot = findExecutable("scrot")
+    if (scrot !== undefined) return { bin: scrot, args: (file) => [file] }
+    const importBin = findExecutable("import")
+    if (importBin !== undefined) return { bin: importBin, args: (file) => ["-window", "root", file] }
+    return undefined
+  }
+
+  function resolveWindowsScreenTool(): { readonly bin: string; readonly args: (file: string) => readonly string[] } | undefined {
+    const ffmpeg = findExecutable("ffmpeg.exe") ?? findExecutable("ffmpeg")
+    if (ffmpeg !== undefined) {
+      return { bin: ffmpeg, args: (file) => ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
+    }
+    const powershell = findExecutable("powershell.exe") ?? findExecutable("pwsh.exe")
+    if (powershell !== undefined) {
+      return {
+        bin: powershell,
+        args: (file) => [
+          "-NoProfile",
+          "-Command",
+          `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save('${file.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()`,
+        ],
+      }
+    }
+    return undefined
+  }
+
+  /** @throws {Error} */
+  export function resolveCaptureCommand(
+    targetPlatform: string,
+    source: CaptureSource,
+    camera: string,
+    file: string,
+    overrides?: {
+      readonly linuxScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
+      readonly windowsScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
+    },
+  ): CaptureCommandSpec {
+    if (source === "ScreenSource") {
+      if (targetPlatform === "darwin") {
+        return { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", file] }
+      }
+      if (targetPlatform === "linux") {
+        const tool = overrides?.linuxScreenTool ?? resolveLinuxScreenTool()
+        if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
+        return { bin: tool.bin, args: tool.args(file) }
+      }
+      if (targetPlatform === "win32") {
+        const tool = overrides?.windowsScreenTool ?? resolveWindowsScreenTool()
+        if (tool === undefined) {
+          return { bin: "ffmpeg", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
+        }
+        return { bin: tool.bin, args: tool.args(file) }
+      }
+      throw new Error("Desktop screen capture is not supported on this platform.")
+    }
+    if (targetPlatform === "darwin") {
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
+    }
+    if (targetPlatform === "win32") {
+      const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
+    }
+    if (targetPlatform === "linux") {
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
+    }
+    throw new Error("Camera capture is not supported on this platform.")
+  }
+
   /** @throws {never} */
   export function hasDesktopCapture(): boolean {
-    return platform === "darwin"
+    if (platform === "darwin") return existsSync("/usr/sbin/screencapture")
+    if (platform === "linux") return resolveLinuxScreenTool() !== undefined
+    if (platform === "win32") return resolveWindowsScreenTool() !== undefined
+    return false
   }
 
   export async function captureNative(source: CaptureSource, camera: string, ocr: boolean, signal: AbortSignal) {
@@ -27,12 +207,8 @@ module node {
     const file = join(directory, "capture.png")
     try {
       const limits = { signal, timeout: 20000, maxBuffer: 2097152 }
-      if (source === "ScreenSource") {
-        await run("/usr/sbin/screencapture", ["-x", "-t", "png", file], limits)
-      } else {
-        const [format, input] = platform === "darwin" ? ["avfoundation", camera] : ["v4l2", camera]
-        await run("ffmpeg", ["-nostdin", "-f", format, "-i", input, "-frames:v", "1", file], limits)
-      }
+      const cmd = resolveCaptureCommand(platform, source, camera, file)
+      await run(cmd.bin, [...cmd.args], limits)
       const bytes = await readFile(file)
       const image = await sharp(bytes, { limitInputPixels: 33554432 }).resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .png().toBuffer({ resolveWithObject: true })
@@ -43,7 +219,8 @@ module node {
     }
   }
 }
-import { captureIdentity, captureNative, hasDesktopCapture } from node
+import { captureIdentity, captureNative, hasDesktopCapture, resolveCaptureCommand, type CaptureCommandSpec } from node
+export { resolveCaptureCommand, type CaptureCommandSpec }
 
 export error VisionRefused { reason: string }
 
@@ -51,9 +228,14 @@ interface ScreenProtection extends Service {
   isScreenProtected(): Promise<boolean>
 }
 
-function protectionService(runtime: IAgentRuntime) {
-  const service = runtime.getService<ScreenProtection>("screen-capture-protection")
-  return service !== null && typeof service.isScreenProtected === "function" ? service : undefined
+const screenProtectionServiceKey = serviceContractKey(
+  "screen-capture-protection",
+  (found: unknown): found is ScreenProtection =>
+    typeof found === "object" && found !== null && typeof (found as { readonly isScreenProtected?: unknown }).isScreenProtected === "function",
+)
+
+function protectionService(runtime: IAgentRuntime): ScreenProtection | undefined {
+  return serviceOf(runtime, screenProtectionServiceKey) ?? undefined
 }
 
 function readSetting(runtime: IAgentRuntime, key: string): string {
@@ -77,7 +259,7 @@ effect function screenIsProtected(runtime: IAgentRuntime) {
   }))
 }
 
-function words(table: string) {
+function words(table: string): VisionTextElement[] {
   return table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
@@ -87,46 +269,392 @@ function words(table: string) {
   })
 }
 
-export effect function observeVision(runtime: IAgentRuntime, source: CaptureSource, purpose: CapturePurpose, includeImage: boolean, prompt: string) {
-  const mode = visionMode(runtime)
-  const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
-  const cameraConnected = camera !== ""
-  const screenConnected = hasDesktopCapture()
-  const protectedScreen = source === "ScreenSource" ? try screenIsProtected(runtime) : false
-  if (!sourceAllowed(mode, source, cameraConnected, screenConnected, protectedScreen)) {
-    throw new VisionRefused({ reason: "The selected visual source is disabled, unavailable, or protected." })
+const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
+
+export class VisionService extends Service {
+  static override serviceType = "vision"
+  override capabilityDescription = "Owner-authorized camera and desktop vision with OCR, grounded coordinates, resource gating, and scene subject tracking."
+
+  readonly #machineRuntime = ManagedRuntime.make(machine())
+  readonly #captureProvider: VisionCaptureProvider
+  readonly #resourceProbe: VisionResourceProbe
+  readonly #subjectDetector: VisionSubjectDetector | undefined
+  readonly #concurrencyLimit: number
+  readonly #screenAvailableOverride: boolean | undefined
+  #outstandingDescriptions = 0
+  readonly #namedSubjects = new Map<string, NamedSubject>()
+  readonly #trackedSubjects = new Map<string, TrackedSubject>()
+
+  constructor(runtime?: IAgentRuntime, options: VisionServiceOptions = {}) {
+    super(runtime)
+    this.#captureProvider = options.captureProvider ?? captureNative
+    this.#resourceProbe = options.resourceProbe ?? (() => ({ memoryCritical: false, modelAvailable: true }))
+    this.#subjectDetector = options.subjectDetector
+    this.#concurrencyLimit = options.concurrencyLimit ?? 2
+    this.#screenAvailableOverride = options.screenAvailable
+    if (runtime !== undefined) activeVisionServices.set(runtime, this)
   }
-  const captureId = captureIdentity()
-  const revision = 1
-  provide machine() {
-    const run = try Machine
-    try run.send({ type: "configureVision", mode, cameraConnected, screenConnected, protectedScreen, revision })
-    try run.send({ type: "requestCapture", captureId, source, purpose, includeImage })
-    const captured = try tryPromise({
-      try: (signal) => captureNative(source, camera, purpose === "ReadControls" || purpose === "ReadText", signal),
-      catch: () => new VisionRefused({ reason: "The device could not capture and process the selected source." }),
+
+  static override start(runtime: IAgentRuntime, options?: VisionServiceOptions): Promise<VisionService> {
+    return Promise.resolve(new VisionService(runtime, options))
+  }
+
+  state(): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.get()
     })
-    if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || (source === "ScreenSource" && (try screenIsProtected(runtime)))) {
-      throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
+  }
+
+  async configure(input: {
+    readonly mode: VisionMode
+    readonly cameraConnected: boolean
+    readonly screenConnected: boolean
+    readonly protectedScreen: boolean
+    readonly revision?: number
+  }): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      const current = try m.get()
+      const revision = input.revision ?? current.revision + 1
+      return try m.send({
+        type: "configureVision",
+        mode: input.mode,
+        cameraConnected: input.cameraConnected,
+        screenConnected: input.screenConnected,
+        protectedScreen: input.protectedScreen,
+        revision,
+      })
+    })
+  }
+
+  requestCapture(input: {
+    readonly captureId: string
+    readonly source: CaptureSource
+    readonly purpose: CapturePurpose
+    readonly includeImage: boolean
+  }): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.send({ type: "requestCapture", ...input })
+    })
+  }
+
+  acceptCapture(input: {
+    readonly captureId: string
+    readonly source: CaptureSource
+    readonly revision: number
+    readonly frameRef: string
+  }): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.send({ type: "acceptCameraOrScreen", ...input })
+    })
+  }
+
+  failCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.send({ type: "failCapture", ...input })
+    })
+  }
+
+  retireCapture(input: { readonly captureId: string; readonly revision: number }): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.send({ type: "retireCapture", ...input })
+    })
+  }
+
+  receive(raw: unknown): Promise<VisionState> {
+    return this.#machineRuntime.runPromise(effect {
+      const m = try Machine
+      return try m.receive(raw)
+    })
+  }
+
+  async invalidateSurface(input: {
+    readonly mode?: VisionMode
+    readonly cameraConnected?: boolean
+    readonly screenConnected?: boolean
+    readonly protectedScreen?: boolean
+  } = {}): Promise<VisionState> {
+    const current = await this.state()
+    return this.configure({
+      mode: input.mode ?? current.mode,
+      cameraConnected: input.cameraConnected ?? current.cameraConnected,
+      screenConnected: input.screenConnected ?? current.screenConnected,
+      protectedScreen: input.protectedScreen ?? current.protectedScreen,
+      revision: current.revision + 1,
+    })
+  }
+
+  observeEffect(
+    source: CaptureSource,
+    purpose: CapturePurpose,
+    includeImage: boolean,
+    prompt: string,
+  ): VisionObservation!(VisionRefused | Rejected) {
+    const runtime = this.runtime
+    const captureProvider = this.#captureProvider
+    const resourceProbe = this.#resourceProbe
+    const subjectDetector = this.#subjectDetector
+    const concurrencyLimit = this.#concurrencyLimit
+    const screenConnected = this.#screenAvailableOverride ?? hasDesktopCapture()
+    const machineRuntime = this.#machineRuntime
+    const configure = this.configure.bind(this)
+    const retireCapture = this.retireCapture.bind(this)
+    const requestCapture = this.requestCapture.bind(this)
+    const failCapture = this.failCapture.bind(this)
+    const acceptCapture = this.acceptCapture.bind(this)
+    const getOutstanding = () => this.#outstandingDescriptions
+    const addOutstanding = (delta: number) => {
+      this.#outstandingDescriptions = Math.max(0, this.#outstandingDescriptions + delta)
     }
-    const snapshot = try run.send({ type: "acceptCameraOrScreen", captureId, source, revision, frameRef: captureId })
-    const elements = words(captured.controlTable)
-    const ocr = elements.map((word) => word.text).join(" ")
-    const title = purpose === "DescribeScene" ? (try tryPromise({
-      try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, { imageUrl: captured.dataUrl, prompt: prompt || "Describe the current scene.", signal, stream: false }),
-      catch: () => new VisionRefused({ reason: "No image description provider could answer this capture." }),
-    })).description : ocr
-    if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || (source === "ScreenSource" && (try screenIsProtected(runtime)))) {
-      throw new VisionRefused({ reason: "The capture authorization changed while its result was being prepared." })
-    }
-    return {
-      text: title,
-      width: captured.width,
-      height: captured.height,
-      elements,
-      image: releaseVisionImage(snapshot, revision) ? captured.dataUrl : undefined,
+    return effect {
+      const mode = visionMode(runtime)
+      const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
+      const cameraConnected = camera !== ""
+      const protectedScreen = source === "ScreenSource" ? try screenIsProtected(runtime) : false
+
+      const current = try tryPromise({
+        try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
+        catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
+      })
+
+      let activeState = current
+      const configChanged =
+        activeState.revision === 0 ||
+        activeState.mode !== mode ||
+        activeState.cameraConnected !== cameraConnected ||
+        activeState.screenConnected !== screenConnected ||
+        activeState.protectedScreen !== protectedScreen
+
+      if (configChanged) {
+        activeState = try tryPromise({
+          try: () => configure({ mode, cameraConnected, screenConnected, protectedScreen, revision: activeState.revision + 1 }),
+          catch: () => new VisionRefused({ reason: "Vision configuration update was refused." }),
+        })
+      } else if (activeState.phase === "FrameReady" || activeState.phase === "CaptureFailed") {
+        activeState = try tryPromise({
+          try: () => retireCapture({ captureId: activeState.captureId, revision: activeState.revision }),
+          catch: () => new VisionRefused({ reason: "Previous capture could not be retired." }),
+        })
+      }
+
+      if (!suitableCaptureSource(source, purpose) || !sourceAllowed(mode, source, cameraConnected, screenConnected, protectedScreen)) {
+        throw new VisionRefused({ reason: "The selected visual source is disabled, unavailable, or protected." })
+      }
+
+      if (purpose === "DescribeScene") {
+        const snapshot = resourceProbe()
+        const allowed = visionDescriptionAllowed({
+          memoryCritical: snapshot.memoryCritical,
+          modelAvailable: snapshot.modelAvailable,
+          outstanding: getOutstanding(),
+          concurrencyLimit,
+        })
+        if (!allowed) {
+          throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+        }
+      }
+
+      const captureId = captureIdentity()
+      const revision = activeState.revision
+      try tryPromise({
+        try: () => requestCapture({ captureId, source, purpose, includeImage }),
+        catch: () => new VisionRefused({ reason: "The device's vision state refused this capture." }),
+      })
+
+      const failCurrent = effect {
+        (tryPromise(() => failCapture({ captureId, revision }))) catch () => undefined
+      }
+
+      const captured = (tryPromise({
+        try: (signal) => captureProvider(source, camera, purpose === "ReadControls" || purpose === "ReadText", signal),
+        catch: () => new VisionRefused({ reason: "The device could not capture and process the selected source." }),
+      })) catch effect (err) => {
+        try failCurrent
+        throw err
+      }
+
+      const latestProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || latestProtected) {
+        (tryPromise(() => configure({
+          mode: visionMode(runtime),
+          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+          screenConnected,
+          protectedScreen: latestProtected,
+          revision: revision + 1,
+        }))) catch () => undefined
+        throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
+      }
+
+      const elements = words(captured.controlTable)
+      const ocr = elements.map((word) => word.text).join(" ")
+
+      let title = ocr
+      if (purpose === "DescribeScene") {
+        const snapshot = resourceProbe()
+        if (!visionDescriptionAllowed({
+          memoryCritical: snapshot.memoryCritical,
+          modelAvailable: snapshot.modelAvailable,
+          outstanding: getOutstanding(),
+          concurrencyLimit,
+        })) {
+          try failCurrent
+          throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+        }
+        addOutstanding(1)
+        title = try ensuring(
+          effect {
+            const described = (tryPromise({
+              try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
+                imageUrl: captured.dataUrl,
+                prompt: prompt || "Describe the current scene.",
+                signal,
+                stream: false,
+              }),
+              catch: () => new VisionRefused({ reason: "No image description provider could answer this capture." }),
+            })) catch effect (err) => {
+              try failCurrent
+              throw err
+            }
+            return described.description
+          },
+          sync(() => {
+            addOutstanding(-1)
+          }),
+        )
+      }
+
+      const postProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || postProtected) {
+        (tryPromise(() => configure({
+          mode: visionMode(runtime),
+          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+          screenConnected,
+          protectedScreen: postProtected,
+          revision: revision + 1,
+        }))) catch () => undefined
+        throw new VisionRefused({ reason: "The capture authorization changed while its result was being prepared." })
+      }
+
+      const snapshot = try tryPromise({
+        try: () => acceptCapture({ captureId, source, revision, frameRef: captureId }),
+        catch: () => new VisionRefused({ reason: "The capture could not be accepted into the current revision." }),
+      })
+
+      let subjects: readonly SubjectObservation[] = []
+      if (purpose === "TrackScene" && subjectDetector !== undefined) {
+        const detected = try tryPromise({
+          try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
+          catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
+        })
+        subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+      }
+
+      return {
+        text: title,
+        width: captured.width,
+        height: captured.height,
+        elements,
+        image: releaseVisionImage(snapshot, revision) ? captured.dataUrl : undefined,
+        revision,
+        frameRef: captureId,
+        subjects,
+      } satisfies VisionObservation
     }
   }
+
+  observe(
+    source: CaptureSource,
+    purpose: CapturePurpose,
+    includeImage: boolean,
+    prompt = "",
+    signal?: AbortSignal,
+  ): Promise<VisionObservation> {
+    return runPromise(this.observeEffect(source, purpose, includeImage, prompt), { signal })
+  }
+
+  trackScene(
+    source: CaptureSource,
+    options: { readonly includeImage?: boolean; readonly signal?: AbortSignal } = {},
+  ): Promise<VisionObservation> {
+    return this.observe(source, "TrackScene", options.includeImage ?? false, "", options.signal)
+  }
+
+  async nameSubject(
+    subject: SubjectObservation,
+    ownerLabel: string,
+    ownerRequested: boolean,
+  ): Promise<NamedSubject> {
+    const trimmed = ownerLabel.trim()
+    const current = await this.state()
+    if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
+      throw new VisionRefused({ reason: "A stale, hidden, empty, or unauthorized subject cannot be named." })
+    }
+    const named: NamedSubject = {
+      subjectId: subject.subjectId,
+      label: trimmed,
+      frameRef: subject.frameRef,
+      revision: subject.revision,
+    }
+    this.#namedSubjects.set(subject.subjectId, named)
+    return named
+  }
+
+  async selectTrackedSubject(subject: SubjectObservation): Promise<TrackedSubject> {
+    const current = await this.state()
+    if (!subjectIsCurrent(current, subject)) {
+      throw new VisionRefused({ reason: "A stale, hidden, or empty subject cannot be selected for tracking." })
+    }
+    const tracked: TrackedSubject = {
+      subjectId: subject.subjectId,
+      frameRef: subject.frameRef,
+      revision: subject.revision,
+      label: this.#namedSubjects.get(subject.subjectId)?.label,
+    }
+    this.#trackedSubjects.set(subject.subjectId, tracked)
+    return tracked
+  }
+
+  getNamedSubject(subjectId: string): NamedSubject | undefined {
+    return this.#namedSubjects.get(subjectId)
+  }
+
+  getTrackedSubject(subjectId: string): TrackedSubject | undefined {
+    return this.#trackedSubjects.get(subjectId)
+  }
+
+  override async stop(): Promise<void> {
+    if (this.runtime !== undefined && activeVisionServices.get(this.runtime) === this) {
+      activeVisionServices.delete(this.runtime)
+    }
+    this.#namedSubjects.clear()
+    this.#trackedSubjects.clear()
+    await this.#machineRuntime.dispose()
+  }
+}
+
+export effect function observeVision(
+  runtime: IAgentRuntime,
+  source: CaptureSource,
+  purpose: CapturePurpose,
+  includeImage: boolean,
+  prompt: string,
+) {
+  const existing = activeVisionServices.get(runtime)
+  if (existing !== undefined) {
+    return try existing.observeEffect(source, purpose, includeImage, prompt)
+  }
+  const ephemeral = new VisionService(runtime)
+  return try ensuring(
+    ephemeral.observeEffect(source, purpose, includeImage, prompt),
+    effect {
+      (tryPromise(() => ephemeral.stop())) catch () => undefined
+    },
+  )
 }
 
 function owner(runtime: IAgentRuntime, message: Memory): boolean {
@@ -139,7 +667,7 @@ type Observed = Handled<readonly []> | Refused
 effect function observed(runtime: IAgentRuntime, message: Memory, source: CaptureSource, purpose: CapturePurpose, includeImage: MaybeFlag, prompt: MaybeText): Observed!! {
   if (!owner(runtime, message)) return { refused: "Only the device owner may request visual capture." }
   const seen = observeVision(runtime, source, purpose, includeImage.tag === "SomeFlag" && includeImage.given, prompt.tag === "SomeText" ? prompt.given : "")
-  return map(seen, (result): Observed => ({ text: result.text || (purpose === "CameraStill" ? "Camera capture completed." : "The source showed no readable text."), data: result, filed: [] })) catch (error) => match (error) {
+  return map(seen, (result): Observed => ({ text: result.text || (purpose === "CameraStill" ? "Camera capture completed." : "The source showed no readable text."), data: { ...result }, filed: [] })) catch (error) => match (error) {
     when VisionRefused: ({ refused: error.reason } as Observed);
     when Rejected: ({ refused: "The device's vision state refused this capture." } as Observed);
   }
@@ -167,7 +695,8 @@ export const visionAction = defineAction(visionInstance, {
 
 export const plugin: Plugin = {
   name: "@elizaos/plugin-vision",
-  description: "Owner-authorized camera and desktop vision with OCR and grounded text coordinates.",
+  description: "Owner-authorized camera and desktop vision with OCR, grounded text coordinates, and scene tracking.",
+  services: [VisionService],
   actions: [visionAction],
 }
 export default plugin

@@ -1,9 +1,9 @@
 // spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/conversation/events.md, "Story: Stop hearing when I leave"; spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
 module node {
   import { Effect } from "effect"
-  import { type AgentEventService, Service, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
+  import { type AgentEventService, Service, serviceContractKey, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
   import { fileReceipt, type Proven } from "../../gen/_machine.ts"
-  import { Machine, machine, rendererOf, type Event, type FeedEvent, type FeedStep, type Frame, type NoticeKind, type Source, type StreamName } from "../../gen/agent__conversation__events.effect.vibe"
+  import { Machine, machine, rendererOf, type Event, type EventFeed, type FeedEvent, type FeedStep, type Frame, type NoticeKind, type Source, type StreamName } from "../../gen/agent__conversation__events.effect.vibe"
   import type { FeedHub, FeedSink, LiveFeed } from "../access/event-feeds.vibe"
   import type { AgentEvent, FeedRequest, Refused } from "../access/events-port.vibe"
   import type { PublishEvent, ViewFeeds } from "../host/module.vibe"
@@ -13,6 +13,12 @@ module node {
   export interface PublishEventService extends Service {
     publish(stream: string, payload: unknown): boolean
   }
+
+  function isPublishEventService(value: unknown): value is PublishEventService {
+    return typeof value === "object" && value !== null && "publish" in value && typeof value.publish === "function"
+  }
+
+  export const publishEventServiceKey = serviceContractKey(publishEventServiceType, isPublishEventService)
 
   const streams = {
     conversation: "ConversationStream",
@@ -43,15 +49,25 @@ module node {
     readonly stop: () => Promise<void>
     readonly conversationUpdated: (payload: unknown) => void
     readonly proactiveMessage: (payload: unknown) => void
+    readonly transcript: (payload: unknown) => void
     readonly inboxChanged: ObserveInbox
+    readonly expireStrike: (code: string) => boolean
+    readonly state: () => EventFeed
+    readonly takeStep: () => FeedStep | undefined
   }
 
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
+    let lastStep: FeedStep | undefined
     const apply = (event: Event): Fed | undefined => {
       const outcome = Effect.runSync(Effect.result(holder.send(event)))
-      return outcome._tag === "Success" ? outcome.success : undefined
+      if (outcome._tag === "Success") {
+        lastStep = outcome.success
+        return outcome.success
+      }
+      lastStep = undefined
+      return undefined
     }
     const connections = new Map<number, Connection>()
     const observers = new Map<string, Set<() => void>>()
@@ -239,8 +255,16 @@ module node {
       hub, viewFeeds, publishFromModule, PublishEventService: TranscriptPublisher, attach, report, stop, inboxChanged,
       conversationUpdated: (payload: unknown) => publish("AgentSource", { tag: "ConversationUpdated" }, "conversation", payload),
       proactiveMessage: (payload: unknown) => publish("AgentSource", { tag: "ProactiveMessage" }, "conversation", payload),
+      transcript: (payload: unknown) => publish("AgentSource", { tag: "Transcript" }, "voice-transcript", payload),
+      expireStrike: (code: string) => apply({ type: "expireStrike", code }) !== undefined,
+      state: read,
+      takeStep: () => {
+        const step = lastStep
+        lastStep = undefined
+        return step
+      },
     }
   }
 }
 
-export { createEventHub, publishEventServiceType, type PublishEventService } from node
+export { createEventHub, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node

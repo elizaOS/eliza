@@ -1,5 +1,139 @@
-// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"
-import { passwordsPlugin } from "@elizaos/os-bridges"
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"; spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata"
 export { createPasswordsClient, createTransferClient, passwordsPlugin, passwordTransferPlugin } from "@elizaos/os-bridges"
-export type { PasswordBindingKind, PasswordBinding, PasswordEntrySummary, PasswordAutofillSelection, PasswordsStatus, PasswordGenerateOptions, PasswordSaveInput, PasswordSaveResult, PasswordEditorInput, PasswordEditorResult, PasswordsErrorCode, ElizaPasswordsPlugin, PasswordExportResult, PasswordImportResult, ElizaPasswordTransferPlugin } from "@elizaos/os-bridges"
+export type { PasswordBindingKind, PasswordBinding, PasswordEntrySummary, PasswordAutofillSelection, PasswordsStatus, PasswordGenerateOptions, PasswordSaveInput, PasswordSaveResult, PasswordEditorInput, PasswordEditorResult, PasswordsErrorCode, ElizaPasswordsPlugin, PasswordExportResult, PasswordImportResult, ElizaPasswordTransferPlugin, PasswordsClient, PasswordTransferClient } from "@elizaos/os-bridges"
+export type { VaultAction, VaultAuthority, VaultPayload } from "../gen/nativePasswords.effect.vibe"
+
+import { createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
+import type { PasswordEditorInput, PasswordEditorResult, PasswordEntrySummary, PasswordsClient, PasswordsStatus } from "@elizaos/os-bridges"
+import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthority, type VaultPayload } from "../gen/nativePasswords.effect.vibe"
+
 export const ElizaPasswords = passwordsPlugin()
+
+export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" }
+
+export function vaultAuthorityFromStatus(
+  status: PasswordsStatus,
+  options: { readonly appOwner: boolean; readonly nativeAffordance?: boolean; readonly expectedRevisionMatches?: boolean },
+): VaultAuthority {
+  const freshUnlock = status.available && !status.locked && (status.custody === "device-unlocked" || (status.unlockRemainingMs !== null && status.unlockRemainingMs > 0))
+  return {
+    appOwner: options.appOwner,
+    freshUnlock,
+    nativeAffordance: options.nativeAffordance === true,
+    expectedRevisionMatches: options.expectedRevisionMatches === true,
+  }
+}
+
+export effect function guardPublicVaultPayload<A>(
+  operation: VaultAction,
+  kind: Exclude<VaultPayload, "PlaintextPassword">,
+  value: A,
+): A!VaultOperationRefused {
+  const payload: VaultPayload = secretFieldIn(value) ? "PlaintextPassword" : kind
+  if (!mayReturnVaultPayload(payload)) {
+    throw new VaultOperationRefused({ operation, reason: "plaintext-payload" })
+  }
+  return value
+}
+
+effect function requireVaultAuthority(authority: VaultAuthority, operation: VaultAction): void!VaultOperationRefused {
+  if (!mayUseVault(authority, operation)) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
+}
+
+export effect function readVaultStatus(
+  options: { readonly appOwner: boolean },
+  device: PasswordsClient = createPasswordsClient(),
+): PasswordsStatus!(VaultOperationRefused | Cause.UnknownError) {
+  try requireVaultAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "VaultStatus")
+  const status = try tryPromise(() => device.status())
+  return try guardPublicVaultPayload("VaultStatus", "PublicVaultStatus", status)
+}
+
+export effect function listVaultMetadata(
+  options: { readonly appOwner: boolean },
+  device: PasswordsClient = createPasswordsClient(),
+): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
+  const status = try tryPromise(() => device.status())
+  try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
+  const entries = try tryPromise(() => device.list())
+  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
+}
+
+export effect function openVaultEditor(
+  options: { readonly appOwner: boolean; readonly input?: PasswordEditorInput },
+  device: PasswordsClient = createPasswordsClient(),
+): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
+  const status = try tryPromise(() => device.status())
+  try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
+  const result = try tryPromise(() => device.openEditor(options.input))
+  return try guardPublicVaultPayload("OpenVaultEditor", "VaultReceipt", result)
+}
+
+export effect function removeVaultEntry(
+  options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision: number; readonly currentRevision: number },
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = vaultAuthorityFromStatus(status, {
+    appOwner: options.appOwner,
+    expectedRevisionMatches: options.expectedRevision === options.currentRevision,
+  })
+  try requireVaultAuthority(authority, "RemoveVaultEntry")
+  try tryPromise(() => device.remove(options.id, options.expectedRevision))
+  return { removed: true as const, id: options.id, revision: options.expectedRevision }
+}
+
+export effect function resetVault(
+  options: { readonly appOwner: boolean },
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  const status = try tryPromise(() => device.status())
+  try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ResetVault")
+  try tryPromise(() => device.reset())
+  return { reset: true as const }
+}
+
+interface VaultAffordanceRequest {
+  readonly appOwner: boolean
+  readonly id: string
+  readonly expectedRevision?: number
+  readonly nativeAffordance: boolean
+}
+
+effect function runNativeAffordance<R>(
+  operation: "OpenNativeReveal" | "OpenNativeCopy",
+  options: VaultAffordanceRequest,
+  device: PasswordsClient,
+  invoke: () => Promise<R>,
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
+  try requireVaultAuthority(authority, operation)
+  const receipt = try tryPromise(invoke)
+  return try guardPublicVaultPayload(operation, "VaultReceipt", receipt)
+}
+
+export effect function revealVaultPassword(
+  options: VaultAffordanceRequest,
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id, options.expectedRevision))
+}
+
+export effect function copyVaultPassword(
+  options: VaultAffordanceRequest,
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id, options.expectedRevision))
+}
+
+export effect function openVaultAutofillSettings(
+  options: { readonly appOwner: boolean },
+  device: PasswordsClient = createPasswordsClient(),
+) {
+  try requireVaultAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "OpenAutofillSettings")
+  const receipt = try tryPromise(() => device.openAutofillSettings())
+  return try guardPublicVaultPayload("OpenAutofillSettings", "VaultReceipt", receipt)
+}

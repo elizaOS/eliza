@@ -5,7 +5,7 @@ import { type TextStreamResult } from "../../src/types/model.vibe";
 import { type Plugin } from "../../src/types/plugin.vibe";
 import { type IAgentRuntime } from "../../src/types/runtime.vibe";
 
-export type ScriptedReply = string | number[] | number[][] | Uint8Array | { [key: string]: unknown };
+export type ScriptedReply = string | number[] | number[][] | Uint8Array | { [key: string]: unknown } | Array<{ [key: string]: unknown }>;
 
 export interface Scripted {
   reply?: ScriptedReply | ((params: unknown) => ScriptedReply);

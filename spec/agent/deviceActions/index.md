@@ -8,7 +8,8 @@ the enrollment of the device it is offered to. The request holds a core
 invocation and ambiguity it reuses; dispatch to a device that declared the
 capability is the core [device bridge](../../core/deviceBridge.md). What the
 device does with a claimed request and its execution journal are
-[device execution](./execution.md); the reviewed wire shapes are
+[device execution](./execution.md), and how much one message runs without a
+review is [direct runs](./direct.md); the reviewed wire shapes are
 [device operations](./operations.md). Native executors belong to the
 [Android device](../../os/index.md). The capability vocabulary and header negotiation are
 [capabilities](./capabilities.md). The agent's own proposal families are
