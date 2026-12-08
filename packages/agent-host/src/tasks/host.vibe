@@ -686,19 +686,18 @@ export effect function createTaskHost(options: TaskHostOptions) {
       const next = try changed(base, owner, expectedRevision, [{ type: "extend-origin", origin, checkRef }], host.clock)
       const event: Event = { type: "extendOrigin", expectedRevision, origin, hostChecked: true }
       try host.gate(event)
+      const helper = host.actuator
+      const apply = helper?.scopeChanged?.bind(helper)
+      if (apply !== undefined) {
+        try tryPromise({
+          try: () => apply({ owner, taskId, epoch: next.task.epoch, allowedOrigins: [...next.task.allowedOrigins] }),
+          catch: () => refused("TASK_SCOPE_UNCONFIRMED", "The task scope changed, but the page policy was not confirmed"),
+        })
+      }
       try host.persist(next, false)
       try host.commit(event, next)
       return next.task
     })
-    const helper = host.actuator
-    const apply = helper?.scopeChanged?.bind(helper)
-    const owner = host.launch
-    if (apply !== undefined && owner !== undefined) {
-      try tryPromise({
-        try: () => apply({ owner, taskId, epoch: task.epoch, allowedOrigins: [...task.allowedOrigins] }),
-        catch: () => refused("TASK_SCOPE_UNCONFIRMED", "The task scope changed, but the page policy was not confirmed"),
-      })
-    }
     return task
   }
 
