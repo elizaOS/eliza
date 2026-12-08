@@ -727,6 +727,15 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const goodLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
       parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
     }))
+    const paddedJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: " 900000000000000001 ", channelId: " 333333333333333333 " },
+    }))
+    const paddedConflict = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const paddedLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
 
     const monitor = new AudioMonitor(64)
     monitor.push(new Uint8Array(40))
@@ -766,6 +775,11 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(goodJoin.success)
       assert.include(goodJoin.text ?? "", "Joined voice channel 333333333333333333")
       assert.isTrue(goodLeave.success)
+      assert.isTrue(paddedJoin.success)
+      assert.include(paddedJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isFalse(paddedConflict.success)
+      assert.isTrue(paddedLeave.success)
+      assert.isFalse(service.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
       assert.strictEqual(bufLen, 40)
       assert.isTrue(frame16k.length > 0)
       assert.strictEqual(claim1.outcome, "won")
