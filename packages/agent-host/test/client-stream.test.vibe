@@ -1255,6 +1255,36 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     response: 0,
   }])
   const boundedDeep = recordedTurn(recordedDeep, false, "reply-2")[0]?.toolCalls?.[0]?.arguments
+
+// Astral characters must survive the 40-char record cap whole.
+const astralArg = "a".repeat(38) + "\u{1F600}" + "b".repeat(20);
+const astralRecord = toolRecordOf([{
+  action: "NOTES_CREATE",
+  cue: "",
+  params: { content: astralArg },
+  result: { success: true },
+  shown: [],
+  outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+  response: 0,
+}]);
+const astralArgs = recordedTurn(astralRecord, false, "reply-astral")[0]?.toolCalls?.[0]?.arguments as
+  { content?: string } | undefined;
+assert.equal(astralArgs?.content?.includes("\uD83D"), false); // no lone high surrogate
+assert.equal(astralArgs?.content, `${"a".repeat(38)}\u2026`);
+const astralCue = "a".repeat(119) + "\u{1F600}" + "x".repeat(10);
+const cueRecord = toolRecordOf([{
+  action: "NOTES_CREATE",
+  cue: astralCue,
+  params: {},
+  result: { success: true },
+  shown: [],
+  outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+  response: 0,
+}]);
+const cueArgs = recordedTurn(cueRecord, false, "reply-cue")[0]?.toolCalls?.[0]?.arguments as
+  { cue?: string } | undefined;
+assert.equal(cueArgs?.cue?.length, 119);
+assert.equal(cueArgs?.cue?.includes("\uD83D"), false);
   const recordedSms = (cue: string, query: string, body: string) =>
     `PROPOSE_DEVICE_ACTION(${JSON.stringify({ cue, operation: { body, type: "sms_compose", target: { kind: "contact", query }, reviewRequested: false } })})`
   const mayaRecorded = recordedSms("[promise] Drafting a hello to Maya.", "Maya", "Hey Maya, just saying hi! Hope you're")

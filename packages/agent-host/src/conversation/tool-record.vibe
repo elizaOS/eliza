@@ -1,6 +1,6 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
-import type { GenerateTextParams } from "@elizaos/core"
+import { truncateWellFormed, type GenerateTextParams } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
 import { maxCueLength } from "./reply-text.vibe"
@@ -47,17 +47,17 @@ const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
 }
 
 const byKey = ([a]: readonly [string, unknown], [b]: readonly [string, unknown]) => a < b ? -1 : a > b ? 1 : 0
-const cut = (text: string) => text.length > maxRecordedValueChars ? `${text.slice(0, maxRecordedValueChars - 1)}\u2026` : text
+const cut = (text: string) => text.length > maxRecordedValueChars ? `${truncateWellFormed(text, maxRecordedValueChars - 1)}\u2026` : text
 function cutNested(text: string): string {
   if (text.length <= maxRecordedValueChars) return text
   const head = text.slice(0, maxRecordedValueChars + 1)
   const boundary = head.lastIndexOf(" ")
-  return boundary >= Math.floor(maxRecordedValueChars / 2) ? head.slice(0, boundary) : text.slice(0, maxRecordedValueChars)
+  return boundary >= Math.floor(maxRecordedValueChars / 2) ? head.slice(0, boundary) : truncateWellFormed(text, maxRecordedValueChars)
 }
 const plainOf = (text: string) => text.replace(/\s+/gu, " ").trim()
-const cutCue = (text: string) => text.length > maxCueLength ? text.slice(0, maxCueLength) : text
+const cutCue = (text: string) => text.length > maxCueLength ? truncateWellFormed(text, maxCueLength) : text
 const cutCopy = (value: string, said: string) =>
-  (value.length === maxRecordedValueChars && value.endsWith("\u2026") && said.startsWith(value.slice(0, -1)))
+  (value.length <= maxRecordedValueChars && value.endsWith("\u2026") && said.startsWith(value.slice(0, -1)))
   || (said.length > maxRecordedValueChars && value === cutNested(said))
 const copies = (value: string, text: string) => plainOf(text) !== "" && (value.includes(plainOf(text)) || cutCopy(value, plainOf(text)))
 const withoutCopies = (value: string, text: string, notice: string) => cutCopy(value, plainOf(text)) ? notice : value.replaceAll(plainOf(text), notice)
