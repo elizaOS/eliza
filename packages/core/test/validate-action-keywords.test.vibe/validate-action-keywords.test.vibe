@@ -1,0 +1,17 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import { validateActionKeywords } from "../src/actions/validation.vibe"
+
+function memoryWithText(text: string): Memory {
+  return { content: { text } } as Memory
+}
+
+it.live("validateActionKeywords matches a keyword with surrounding spaces", () => effect {
+  const message = memoryWithText("please check the weather")
+  assert.isTrue(validateActionKeywords(message, [], [" weather "]))
+  assert.isTrue(validateActionKeywords(message, [], ["WEATHER"]))
+  assert.isFalse(validateActionKeywords(message, [], [" rain "]))
+  assert.isFalse(validateActionKeywords(message, [], ["   "]))
+  assert.isFalse(validateActionKeywords(message, [], []))
+})
