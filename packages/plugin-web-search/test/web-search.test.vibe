@@ -182,6 +182,9 @@ describe("webSearchEdgePlugin and edge evidence", () => {
       ),
     ).toEqual(["https://en.wikipedia.org/wiki/Function_(mathematics)", "https://example.com/a_(b_(c))"])
     expect(webSearchSourceUrls(`https://example.com/path${")".repeat(50_000)}`)).toEqual(["https://example.com/path"])
+    expect(
+      webSearchSourceUrls("Bracketed: [https://example.com/a] and {https://example.net/b}; balanced https://example.org/c_[d]"),
+    ).toEqual(["https://example.com/a", "https://example.net/b", "https://example.org/c_[d]"])
 
     const decoded = JSON.stringify({
       results: [
