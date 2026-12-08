@@ -80,6 +80,7 @@
     "esbuild": "catalog:",
     "jsonc-parser": "3.3.1",
     "punycode": "catalog:",
+    "saxes": "6.0.0",
     "tldts": "catalog:",
     "vibelang-runtime": "0.0.13",
     "yauzl": "3.4.0"
