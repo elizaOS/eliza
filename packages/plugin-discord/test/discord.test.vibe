@@ -702,6 +702,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
   it.effect("Enforces voice exclusivity, lane priority, PCM resampling, speaker leases, and token-bound disable policy (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", () => effect {
     const runtime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
     const service = new DiscordService(runtime)
+    try Effect.try(() => runtime.services.set("discord" as never, [service as never]))
     const join1 = try promise(() => service.voice.joinChannel({ accountId: "default", guildId: "g1", channelId: "v1" }))
     const joinConflict = try promise(() => service.voice.joinChannel({ accountId: "alt", guildId: "g1", channelId: "v1" }))
     const sink = service.voice.getAudioSink(join1.targetId)
@@ -711,6 +712,21 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     service.voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
     const stoppedEntries = service.voice.stopTranscription("default", "g1", "v1")
     const left = try promise(() => service.voice.leaveChannel("default", "g1", "v1"))
+    const badJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const badPlay = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "play_audio", guildId: "general", channelId: "not-a-snowflake", source: "hello" },
+    }))
+    const badTx = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "transcribe_start", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const goodJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const goodLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
 
     const monitor = new AudioMonitor(64)
     monitor.push(new Uint8Array(40))
@@ -742,6 +758,14 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(stoppedEntries.length, 1)
       assert.isTrue(left)
       assert.isFalse(service.voice.registry.isClaimed("g1", "v1"))
+      assert.isFalse(badJoin.success)
+      assert.include(badJoin.error ?? "", "snowflake")
+      assert.isFalse(service.voice.registry.isClaimed("general", "not-a-snowflake"))
+      assert.isFalse(badPlay.success)
+      assert.isFalse(badTx.success)
+      assert.isTrue(goodJoin.success)
+      assert.include(goodJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isTrue(goodLeave.success)
       assert.strictEqual(bufLen, 40)
       assert.isTrue(frame16k.length > 0)
       assert.strictEqual(claim1.outcome, "won")

@@ -38,6 +38,12 @@ function nonEmpty(value: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+function refuseInvalidVoiceIds(guildId: string, channelId: string): Refused | undefined {
+  return isValidSnowflake(guildId) && isValidSnowflake(channelId)
+    ? undefined
+    : { refused: "Voice operations require valid snowflake guildId and channelId." }
+}
+
 async function withService(
   runtime: IAgentRuntime,
   accountId: MaybeText,
@@ -286,14 +292,20 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
       return { text, data: { activeCount: targets.length }, filed: [] }
     }),
     Join: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const badIds = refuseInvalidVoiceIds(input.guildId, input.channelId)
+      if (badIds) return badIds
       const res = await service.voice.joinChannel({ accountId, guildId: input.guildId, channelId: input.channelId })
       return res.ok ? { text: `Joined voice channel ${input.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
     }),
     Leave: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const badIds = refuseInvalidVoiceIds(input.guildId, input.channelId)
+      if (badIds) return badIds
       const ok = await service.voice.leaveChannel(accountId, input.guildId, input.channelId)
       return ok ? { text: `Left voice channel ${input.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
     }),
     PlayAudio: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const badIds = refuseInvalidVoiceIds(input.guildId, input.channelId)
+      if (badIds) return badIds
       const sink = service.voice.getAudioSink(`${accountId}:${input.guildId}:${input.channelId}`)
       if (!sink) return { refused: "Not joined to that voice channel." }
       const lane = normalizeDiscordAudioLane(maybeText(input.lane))
@@ -301,10 +313,14 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
       return { text: `Playing audio on lane ${handle.lane} (${handle.id}).`, filed: [] }
     }),
     TranscribeStart: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const badIds = refuseInvalidVoiceIds(input.guildId, input.channelId)
+      if (badIds) return badIds
       const ok = service.voice.startTranscription(accountId, input.guildId, input.channelId)
       return ok ? { text: `Started transcription on ${input.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
     }),
     TranscribeStop: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const badIds = refuseInvalidVoiceIds(input.guildId, input.channelId)
+      if (badIds) return badIds
       const entries = service.voice.stopTranscription(accountId, input.guildId, input.channelId)
       return { text: `Stopped transcription (${entries.length} entries captured).`, data: { entryCount: entries.length }, filed: [] }
     }),
