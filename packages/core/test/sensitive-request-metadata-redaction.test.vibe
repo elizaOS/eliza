@@ -17,6 +17,8 @@ it('camelCase secret-looking keys are masked, not only snake_case or exact keys 
     "tokenValue",
     "jwtToken",
     "mySecret",
+    "JWTToken",
+    "APIToken",
   ]) {
     assert.deepStrictEqual(
       redactSensitiveRequestMetadata({ [key]: "sk-live-value" }),

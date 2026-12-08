@@ -200,10 +200,11 @@ const SENSITIVE_REQUEST_METADATA_KEY_RE =
   /(^|[_-])(authorization|bearer|credential|jwt|password|private|secret|signature|token)([_-]|$)|api[_-]?key/i
 
 const CAMEL_CASE_BOUNDARY_RE = /([a-z])([A-Z])/g
+const ACRONYM_BOUNDARY_RE = /([A-Z]+)([A-Z][a-z])/g
 
 function isSensitiveRequestMetadataKey(key: string): boolean {
   return SENSITIVE_REQUEST_METADATA_KEY_RE.test(
-    key.replace(CAMEL_CASE_BOUNDARY_RE, "$1-$2"),
+    key.replace(CAMEL_CASE_BOUNDARY_RE, "$1-$2").replace(ACRONYM_BOUNDARY_RE, "$1-$2"),
   )
 }
 
