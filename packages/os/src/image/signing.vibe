@@ -388,7 +388,7 @@ effect function trustedMacPermissions(unsigned: string, signed: string, replacem
   }
   if (!macPermissionsAdmitted(checks)) {
     const stale = checks.filter((check) => !macPermissionsMatch(check) || !check.signers.every((signer) => macSignerAdmitted(signer))).map((check) => check.entry)
-    throw new SigningRefused({ reason: `SELinux mac_permissions do not trust exactly the release certificates: ${stale.length === 0 ? "no release platform signer" : stale.join(", ")}` })
+    throw new SigningRefused({ reason: `SELinux mac_permissions do not trust exactly the release certificates: ${stale.length === 0 ? "no global release platform signer" : stale.join(", ")}` })
   }
   return Object.fromEntries(checks.map(({ entry, digest }) => [entry, digest]))
 }

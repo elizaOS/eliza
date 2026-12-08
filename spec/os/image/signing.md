@@ -244,7 +244,8 @@ labels. Every unmapped vendor certificate and assignment stays intact. File
 order, XML formatting and signer order do not change these assignments.
 Unsupported or ambiguous policy refuses signing, and
 every signer with the `platform` seinfo is the release platform
-certificate, of which there is at least one. Otherwise system apps get the
+certificate. At least one such signer grants the platform label globally, so
+a grant restricted to an individual package cannot stand in for the system default. Otherwise system apps get the
 default seinfo and the device cannot boot, or a key anyone holds keeps a
 system domain; no update package is built. A successful signing record names
 every checked target-files policy entry and its signed SHA-256 so the product
@@ -257,13 +258,13 @@ type MacDirective = { selectors: List[str], assignments: List[MacAssignment] }
 type MacPermissions = { signers: List[MacSigner], expected: List[MacDirective], observed: List[MacDirective] }
 pure val platformDirective: MacDirective = { selectors: List("release"), assignments: List({ scope: "", seinfo: "platform" }) }
 pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
-pure val macPolicyValues = Set({ signers: List({ sourceCertificate: false, platform: true, releasePlatform: true }), expected: List(platformDirective), observed: List(platformDirective) },
-  { signers: List({ sourceCertificate: false, platform: true, releasePlatform: true }), expected: List(platformDirective), observed: List() })
+pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
+pure val macPolicyValues = Set({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) },
+  { signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List() })
 pure def macPermissionsMatch(macPolicy: MacPermissions): bool = macPolicy.expected == macPolicy.observed
 pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
   macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
-    macFiles.some(f => f.signers.some(s => s.platform))
-pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
+    macFiles.some(f => f.observed.some(d => d.assignments.some(a => a.scope == "" and a.seinfo == "platform")))
 pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
   { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
   { sourceCertificate: false, platform: false, releasePlatform: false })

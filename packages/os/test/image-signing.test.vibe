@@ -184,7 +184,7 @@ effect function signingFixture() {
   <signer signature="${vendorHex}"><package name="com.example.one"><seinfo value="vendor_one" /></package><package name="com.example.two"><seinfo value="vendor_two" /></package></signer>
   <signer signature="${partnerHex}"><cert signature="${platformHex}" /><seinfo value="shared_label" /></signer>
 </policy>\n`
-  const targetFiles = try tryPromise(() => packArchive(path.join(root, "stage-target"), path.join(root, "target-files.zip"), [
+  const policyTarget = (name: string, policy: string) => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
     ["META/apkcerts.txt", [
       'name="FixtureHome.apk" certificate="PRESIGNED" private_key=""',
       'name="Settings.apk" certificate="build/make/target/product/security/platform.x509.pem" private_key="build/make/target/product/security/platform.pk8"',
@@ -197,8 +197,10 @@ effect function signingFixture() {
     ["PRODUCT/priv-app/FixtureHome/FixtureHome.apk", launcherApkBytes],
     ["SYSTEM/priv-app/Settings/Settings.apk", settingsApkBytes],
     ["SYSTEM/build.prop", "ro.system.build.fingerprint=fixture/release\nro.build.date.utc=1\n"],
-    ...MAC_PERMISSIONS.map((entry): readonly [string, string] => [entry, macPermissions]),
+    ...MAC_PERMISSIONS.map((entry): readonly [string, string] => [entry, policy]),
   ]))
+  const targetFiles = try policyTarget("target-files", macPermissions)
+  const scopedPlatformTarget = policyTarget("scoped-platform-target", macPermissions.replace('<seinfo value="platform" />', '<package name="com.example.one"><seinfo value="platform" /></package>'))
   const toolsDir = path.join(root, "releasetools", "bin")
   const argvLog = path.join(root, "sign-argv.json")
   try writeTree(toolsDir, {
@@ -231,7 +233,7 @@ effect function signingFixture() {
     payloadSigner,
     payloadSignerSignatureSize: 512,
   }
-  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed }
+  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget }
 }
 
 it.live("passes bounded default --threads for key-files and 1 for managed signing, honors valid overrides, and refuses invalid thread counts (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
@@ -366,9 +368,9 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
         try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
       }
       const request = { ...fixture.baseRequest, releasetools: tools, apksigner: path.join(tools, "apksigner") }
-      const signed = (mock: object, out: string) => effect {
+      const signed = (mock: object, out: string, target = { file: request.targetFiles, sha256: request.targetFilesSha256 }) => effect {
         try writeTree(tools, { "mock.json": JSON.stringify(mock) })
-        return (signRelease(try signReleaseRequest({ ...request, out: path.join(fixture.root, out) }, false)) |> map(%, () => "")) catch (error) =>
+        return (signRelease(try signReleaseRequest({ ...request, targetFiles: target.file, targetFilesSha256: target.sha256, out: path.join(fixture.root, out) }, false)) |> map(%, () => "")) catch (error) =>
           error._tag === "SigningRefused" ? error.reason : error._tag
       }
       const calls = effect {
@@ -392,9 +394,12 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
       assert.strictEqual(try signed({ conflictingVendorLabel: true }, "out-conflict"),
         "Conflicting SELinux mac_permissions assignments in VENDOR/etc/selinux/vendor_mac_permissions.xml")
       assert.strictEqual(try calls, 5)
+      assert.strictEqual(try signed({}, "out-only-scoped-platform", try fixture.scopedPlatformTarget),
+        "SELinux mac_permissions do not trust exactly the release certificates: no global release platform signer")
+      assert.strictEqual(try calls, 6)
       try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
       assert.strictEqual(try signed({}, "out-missing"), "Release source changed or does not match its lock")
-      assert.strictEqual(try calls, 5)
+      assert.strictEqual(try calls, 6)
     })
   }
 }, 120_000)
