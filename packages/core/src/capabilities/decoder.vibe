@@ -1509,7 +1509,7 @@ export effect function validateHeaderSafeString(
 }
 
 function isControlSafeString(value: string): boolean {
-  return !/[\r\n\0]/.test(value)
+  return !/[\u0000-\u0008\u000A-\u001F\u007F]/.test(value)
 }
 
 export effect function validateHeaderRecord(
