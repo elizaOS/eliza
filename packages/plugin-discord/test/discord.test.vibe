@@ -882,4 +882,41 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
   })
+
+  it.effect("Clips Discord history and search previews at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const setupRuntime = try makeRuntime()
+    const service = try Effect.try(() => new DiscordService(setupRuntime))
+    const runtime = try makeRuntime({}, { discord: service })
+    const astralContent = "x".repeat(239) + "😀" + "y".repeat(50)
+    const fakeMessage = {
+      id: "900000000000000001",
+      channelId: "800000000000000001",
+      author: { id: "111111111111111111", displayName: "Alice", username: "alice" },
+      content: astralContent,
+      createdTimestamp: 1000,
+      attachments: new Map(),
+    }
+    const fakeChannel = {
+      messages: {
+        fetch: async () => new Map([["900000000000000001", fakeMessage]]),
+      },
+    }
+    const fakeClient = {
+      channels: { fetch: async () => fakeChannel },
+    }
+    try Effect.try(() => service.attachClientForAccount(service.getDefaultAccountId(), fakeClient as never))
+    const history = try promise(() => discordMessageAction.handler(runtime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: "800000000000000001", limit: 5 } }))
+    const search = try promise(() => discordMessageAction.handler(runtime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "y", limit: 5 } }))
+    try Effect.try(() => {
+      const expected = `[900000000000000001] Alice: ${"x".repeat(239)}`
+      const historyText = (history as unknown as { readonly text?: string }).text
+      const searchText = (search as unknown as { readonly text?: string }).text
+      assert.isTrue(history.success)
+      assert.isTrue(search.success)
+      assert.strictEqual(historyText, expected)
+      assert.strictEqual(searchText, expected)
+      assert.strictEqual(historyText, historyText?.toWellFormed())
+      assert.strictEqual(searchText, searchText?.toWellFormed())
+    })
+  })
 })
