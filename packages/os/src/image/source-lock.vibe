@@ -282,7 +282,7 @@ module node {
     return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
   }
   function releaseFields(text: string, allowed: Readonly<Record<string, RegExp>>, repeated: readonly string[]): Map<string, string[]> {
-    const tokens = /(?:\s+|#[^\r\n]*|([a-z_]+)(?:\s*:\s*("(?:[^"\\\x00-\x1f]|\\["\\])*"|[a-zA-Z_]+)|\s*:?\s*(\{\s*string_value\s*:\s*""\s*\})))/y
+    const tokens = /(?:\s+|#[^\r\n]*|([a-z_]+)(?:\s*:\s*("(?:(?!["\\])[\u0020-\uffff]|\\["\\])*"|[a-zA-Z_]+)|\s*:?\s*(\{\s*string_value\s*:\s*""\s*\})))/y
     const fields = new Map<string, string[]>()
     while (tokens.lastIndex < text.length) {
       const token = tokens.exec(text)
