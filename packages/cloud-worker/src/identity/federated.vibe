@@ -16,7 +16,7 @@ import { admitCheck } from "../shared/rate-limit.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
-import { landAccount, type Identity } from "./accounts.vibe"
+import { domainOfEmail, landAccount, type Identity } from "./accounts.vibe"
 import { clientAddress } from "./code-challenges.vibe"
 import { afterFirstFactor } from "./second-factor.vibe"
 
@@ -35,6 +35,7 @@ export interface VerifiedGoogle {
   readonly proof: NativeProof
   readonly identity: Identity
   readonly verifiedEmail: string | undefined
+  readonly hostedDomain: string | undefined
   readonly givenName: string | undefined
   readonly expiresAt: number
   readonly verdict: NativeVerdict
@@ -261,7 +262,7 @@ effect function finishCallback(browser: Browser, code: string) {
     }
     const { identity } = exchanged
     try step(tx, browser.key, { type: "providerResult", success: true, hasAccount: true, answer: exchanged.kind }, now, { google_verifier: null })
-    try step(tx, browser.key, { type: "accountResult", success: true }, now, { google_subject: identity.subject, verified_email: identity.verifiedEmail ?? null, given_name: identity.givenName ?? null })
+    try step(tx, browser.key, { type: "accountResult", success: true }, now, { google_subject: identity.subject, verified_email: identity.verifiedEmail ?? null, hosted_domain: identity.hostedDomain ?? null, given_name: identity.givenName ?? null })
     return (try step(tx, browser.key, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" }, now, { code_digest: tokenDigest(issued) })).state
   })
   return returned(browser, attempt, issued)
@@ -291,7 +292,7 @@ function bindingOf(row: Row, body: typeof ExchangeBody.Type): CodeBinding {
 }
 
 effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
-  const row = (try tx.query("SELECT key, client_id, redirect_uri, challenge_digest, google_subject, verified_email, given_name FROM oauth_attempts WHERE code_digest = $1", [tokenDigest(body.code)]))[0]
+  const row = (try tx.query("SELECT key, client_id, redirect_uri, challenge_digest, google_subject, verified_email, hosted_domain, given_name FROM oauth_attempts WHERE code_digest = $1", [tokenDigest(body.code)]))[0]
   if (row === undefined) return refusedBy(codeRefusal({ tag: "NoCode" }, now))
   const key = toText(row.key) ?? ""
   const before = try current(tx, key, now)
@@ -301,7 +302,9 @@ effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
   }
   const binding = bindingOf(row, body)
   if (binding !== "BindingMatches") return refusedBy(codeRefusal(before.code, now))
-  const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name))
+  const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+  const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name),
+    domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: toText(row.hosted_domain) })
   const answer = try afterFirstFactor(tx, landed, body.clientId, now)
   const factorOutcome: FirstFactorOutcome = answer.status === "mfa_required" ? "SecondFactorRequired" : "SessionStarts"
   try step(tx, key, { type: "exchange", binding, factorOutcome }, now)
@@ -431,6 +434,7 @@ export effect function verifyNativeGoogle(tx: Tx, presented: NativePresentation)
     proof,
     identity: { method: "GoogleSignIn", subject: token.subject },
     verifiedEmail: token.verifiedEmail,
+    hostedDomain: token.hostedDomain,
     givenName: token.givenName,
     expiresAt: token.expiresAt,
     verdict
@@ -457,7 +461,10 @@ export effect function googleLinkProof(input: { readonly userId: string; readonl
   return try inTransaction(effect (tx: Tx) => {
     const verified = try verifyNativeGoogle(tx, { challengeId: input.challengeId, idToken: input.idToken, presenter: { kind: "link", userId: input.userId, codeVerifier: input.codeVerifier } })
     try spendNativeGoogle(tx, verified, "SessionStarts")
-    return { subject: verified.identity.subject, provenEmail: verified.verifiedEmail }
+    const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+    const email = verified.verifiedEmail
+    const outsideAuthority = domain !== undefined && domainOfEmail(email) === domain && verified.hostedDomain !== domain
+    return { subject: verified.identity.subject, provenEmail: outsideAuthority ? undefined : email }
   })
 }
 

@@ -11,6 +11,8 @@ import { check, testCloud, type Answer, type TestCloud } from "../support/cloud.
 import { signedIn } from "../support/identity-fixture.ts"
 import { latestCode } from "../support/inbox.ts"
 import { openBackupDatabase, webRequest } from "../support/password-backup.ts"
+import { parseProfile } from "@elizaos/cloud"
+import { testProfile } from "../support/profile.ts"
 import { workerBindings } from "../support/worker.ts"
 
 interface Enrolled {
@@ -221,6 +223,55 @@ describe("WP1 Identity: second factor", () => {
       },
       { confirmed: 200, sent: [200, 6], verified: [403, false], liveSessions: 1, closed: [403, "access_denied", "account_inactive"] }
     ))
+  }), 180_000)
+
+  it.live("Browser email signup issues lifetime Pro only after proof of the exact domain (spec/cloud/identity/accounts.md, \"A deployment may grant lifetime Pro after proof of an email at its configured domain\")", () => scoped(effect {
+    const { db, databaseUrl } = try acquireRelease(tryPromise(() => openBackupDatabase()), (fixture) => promise(() => fixture.close()))
+    try tryPromise(() => db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [browserDigest]))
+    const mailed: Array<string> = []
+    const bindings = browserBindings(databaseUrl, mailed)
+    const profile = try parseProfile(JSON.parse(bindings.CLOUD_PROFILE))
+    const billing = testProfile("https://fakes.example.test").environments.staging.billing
+    const env = { ...bindings, CLOUD_PROFILE: JSON.stringify({ ...profile, environments: { ...profile.environments,
+      staging: { ...profile.environments.staging, billing: { ...billing, lifetimeProEmailDomain: "alphacompute.ai" } }
+    } }) }
+    const worker = cloudWorker<CloudBindings>()
+    const post = (route: string, body: object, cookie?: string) =>
+      tryPromise(() => worker.fetch(webRequest(browserApi + route, { method: "POST", headers: {
+        "content-type": "application/json", origin: browserWeb, ...(cookie === undefined ? {} : { cookie }),
+      }, body: JSON.stringify(body) }), env))
+    const signup = effect (email: string) => {
+      const sent = try post("/api/auth/email/send", { email })
+      const cookie = sent.headers.getSetCookie().find((value) => value.startsWith("__Host-eliza-code-email="))?.split(";")[0] ?? ""
+      const code = /\d{6}/.exec(mailed.at(-1) ?? "")?.[0] ?? ""
+      const wrongCode = (code.startsWith("0") ? "1" : "0") + code.slice(1)
+      const incorrect = try post("/api/auth/email/verify", { email, code: wrongCode }, cookie)
+      const verified = try post("/api/auth/email/verify", { email, code }, cookie)
+      return [sent.status, incorrect.status, verified.status]
+    }
+    const first = try signup("Shaw@AlphaCompute.AI")
+    const repeat = try signup("shaw@alphacompute.ai")
+    const outside = try signup("tester@alphacompute.ai.example")
+    const rows = (try tryPromise(() => db.query(`
+      SELECT a.email, g.family, g.plan_key, g.effective_until,
+             jsonb_array_length(c.state->'grants') AS redemptions, p.status AS allowance,
+             s.provider_subscription_id
+      FROM accounts a
+      LEFT JOIN grants g ON g.organization_id = a.organization_id
+      LEFT JOIN grant_codes c ON c.key = g.code_key
+      LEFT JOIN allowance_periods p ON p.organization_id = a.organization_id
+      LEFT JOIN subscriptions s ON s.key = a.organization_id
+      ORDER BY a.email`
+    ))).rows
+    try check(() => assert.deepStrictEqual({ first, repeat, outside, rows }, {
+      first: [200, 401, 200], repeat: [200, 401, 200], outside: [200, 401, 200],
+      rows: [
+        { email: "shaw@alphacompute.ai", family: "domain-lifetime-pro", plan_key: "pro_monthly",
+          effective_until: null, redemptions: 1, allowance: "open", provider_subscription_id: null },
+        { email: "tester@alphacompute.ai.example", family: null, plan_key: null,
+          effective_until: null, redemptions: null, allowance: null, provider_subscription_id: null }
+      ]
+    }))
   }), 180_000)
 
   it.live("An SMS step-up on a live session keeps the token and reports stepUpAt (spec/cloud/identity/secondFactor.md, \"Story: Confirm it is me before a sensitive change\"; spec/cloud/identity/sessions.md, \"Story: Confirm it is me before a sensitive change\")", () => scoped(effect {

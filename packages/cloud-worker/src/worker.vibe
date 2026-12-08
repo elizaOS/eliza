@@ -2,7 +2,7 @@
 import { CLEF_DECISIONS_PATH } from "@elizaos/cloud"
 import { cachedClefRequest } from "./clef-worker.vibe"
 import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
-import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
+import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerLifetimeProEmailDomain, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
 import { answerOf, matchRelay, ownsComputePath } from "./worker/routes.vibe"
 
@@ -48,7 +48,7 @@ function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { read
     const sent = Promise.withResolvers<void>()
     return answer(sent.promise).finally(sent.resolve)
   }
-  const ports: WorkerPorts<E> = { extension, providerFetch }
+  const ports: WorkerPorts<E> = { extension, providerFetch, lifetimeProEmailDomain: workerLifetimeProEmailDomain }
   return {
     scheduled(event: { readonly scheduledTime: number }, env: E): Promise<void> {
       return sweepTable(env, event.scheduledTime, cached)

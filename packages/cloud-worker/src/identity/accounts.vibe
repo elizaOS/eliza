@@ -1,5 +1,6 @@
-// spec/cloud/identity/accounts.md, "Story: Get one account on first sign-in"; spec/cloud/identity/accounts.md, "Story: Read my account"; spec/cloud/identity/accounts.md, "Story: Attribute a referral without paying for it"
-import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountEffect, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
+// spec/cloud/identity/accounts.md, "Story: Get one account on first sign-in"; spec/cloud/identity/accounts.md, "Story: Read my account"; spec/cloud/identity/accounts.md, "A deployment may grant lifetime Pro after proof of an email at its configured domain"; spec/cloud/identity/accounts.md, "Story: Attribute a referral without paying for it"
+import { type NotAState, type Rejected, accountView, admitsSignIn, alreadyLinked, apply, canLink, canUnlink, closedRefusal, decodeState, eligibleForDomainPro, emailProven, firstSight, inUseRefusal, initial, lastMethodRefusal, referralDecision, type Account, type AccountStatus, type CodeOwner, type Event, type Identity, type Owner, type ReferralApplied } from "../../gen/cloud__identity__accounts.effect.vibe"
+import { issueDomainPro } from "../billing/grant-codes.vibe"
 import { fundsRows } from "../billing/funds.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { json, jsonBody, owner, type Route, type RouteContext } from "../http/routes.vibe"
@@ -32,6 +33,10 @@ const unowned: Owner = { tag: "Unowned" }
 function normalEmail(text: string | undefined): string | undefined {
   const email = text?.trim().toLowerCase()
   return email === undefined || email === "" ? undefined : email
+}
+
+export function domainOfEmail(email: string | undefined): string {
+  return email !== undefined && email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email) ? email.split("@")[1] : ""
 }
 
 function plain(identity: Identity): Identity {
@@ -83,21 +88,48 @@ effect function landed(tx: Tx, userId: string, created: boolean): Landed!(StoreF
   return { userId, organizationId: toText(row.organization_id) ?? "", email: toText(row.email) ?? null, created }
 }
 
-export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: string | undefined, now: number, givenName?: string): Landed!AccountFailure {
+interface DomainProOffer {
+  readonly emailDomain: string
+  readonly googleHostedDomain?: string | undefined
+}
+
+export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: string | undefined, now: number, givenName?: string, offer?: DomainProOffer) {
   const identity = plain(given)
-  const proven = emailProven(identity, normalEmail(verifiedEmail) !== undefined)
-  const email = proven ? normalEmail(identity.method === "EmailSignIn" ? identity.subject : verifiedEmail) : undefined
+  const normalizedEmail = normalEmail(verifiedEmail)
+  const observedEmail = identity.method === "EmailSignIn" ? identity.subject : normalizedEmail
+  const emailDomain = domainOfEmail(observedEmail)
+  const domainProof = identity.method === "EmailSignIn" ||
+    (identity.method === "GoogleSignIn" && offer?.googleHostedDomain === emailDomain)
+  const configuredDomain = offer?.emailDomain ?? ""
+  const pro = eligibleForDomainPro(emailDomain, configuredDomain, domainProof)
+  const protectedDomain = eligibleForDomainPro(emailDomain, configuredDomain, true)
+  const verified = normalizedEmail !== undefined && (!protectedDomain || domainProof)
+  const proven = emailProven(identity, verified)
+  const email = proven ? observedEmail : undefined
   try lock(tx, [`subject:${providers[identity.method]}:${identity.subject}`, ...(email === undefined ? [] : [`email:${email}`])])
+  if (pro) try tx.query(
+    `SELECT o.id FROM organizations o JOIN accounts a ON a.organization_id = o.id
+       WHERE a.email = $1 OR a.key IN (
+         SELECT account_id FROM cloud_sign_in_identities WHERE provider = $2 AND provider_subject = $3
+       ) ORDER BY o.id FOR UPDATE OF o`,
+    [email, providers[identity.method], identity.subject]
+  )
   const bySubject = try subjectOwner(tx, identity)
   const byEmail = email === undefined ? unowned : ownerOf((try tx.query("SELECT key, status FROM accounts WHERE email = $1 FOR UPDATE", [email]))[0])
   const landing = firstSight(identity, proven, bySubject, byEmail)
   if (!admitsSignIn(landing)) throw new Refused({ refusal: closedRefusal })
-  if (landing.tag === "SignInAs") return try landed(tx, landing.account, false)
+  if (landing.tag === "SignInAs") {
+    const existing = try landed(tx, landing.account, false)
+    if (pro) try issueDomainPro(tx, existing.organizationId, now)
+    return existing
+  }
   if (landing.tag === "AttachTo") {
     if (try holdsMethod(tx, landing.target, identity)) throw new Refused({ refusal: inUseRefusal })
     try stepAccount(tx, landing.target, { type: "link", identity, subjectOwner: bySubject }, now)
     try insertIdentity(tx, landing.target, identity)
-    return try landed(tx, landing.target, false)
+    const existing = try landed(tx, landing.target, false)
+    if (pro) try issueDomainPro(tx, existing.organizationId, now)
+    return existing
   }
   const userId = newId()
   const organizationId = newId()
@@ -112,7 +144,8 @@ export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: strin
   try insertIdentity(tx, userId, identity)
   try tx.query("INSERT INTO referral_codes (code, user_id) VALUES ($1, $2)", [referralCode, userId])
   try tx.query("INSERT INTO funds (key, state, revision, updated_at) VALUES ($1, $2::jsonb, 1, $3)", [organizationId, JSON.stringify(fundsRows.initial), now])
-  return { userId, organizationId, email: email ?? null, created: true }
+  if (pro) try issueDomainPro(tx, organizationId, now)
+  return { userId, organizationId, email: email ?? null, created: true } satisfies Landed
 }
 
 export effect function linkIdentity(tx: Tx, userId: string, given: LinkedIdentity, now: number): void!AccountFailure {

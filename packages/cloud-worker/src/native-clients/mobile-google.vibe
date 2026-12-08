@@ -56,7 +56,9 @@ effect function signIn(opening: MobileOpening) {
       idToken: body.identity.idToken,
       presenter: { kind: "signIn", clientId: registration.clientId, redirectUri: body.redirectUri, codeVerifier: body.identity.codeVerifier }
     })
-    const landed = try landAccount(tx, verified.identity, verified.verifiedEmail, now, verified.givenName)
+    const domain = deployment.settings.billing?.lifetimeProEmailDomain
+    const landed = try landAccount(tx, verified.identity, verified.verifiedEmail, now, verified.givenName,
+      domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: verified.hostedDomain })
     const factor = try factorChallenge(tx, landed, registration.clientId, now)
     if (factor !== undefined) {
       try spendNativeGoogle(tx, verified, "SecondFactorRequired")
