@@ -131,3 +131,29 @@ type WalletActionInput = Accounts | Holdings | Quote({ chain: WalletChain, token
 pure val walletAction: Action = { name: "WALLET", contexts: Set(C::Wallet, C::Finance, C::Crypto, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
   { name: "wallet.request", on: "Request", resource: "wallet.request", binding: Step("ask"), commit: Durable } ] }
 ```
+
+
+### A request amount is a canonical decimal string
+
+Normative. A `TransferRequest.amount` is bound to its **exact bound string** — the canonical decimal string at ask time. The canonical grammar is `[0-9]+(\.[0-9]+)?`: no sign, no exponent, no separators, at most one decimal point. `ask` rejects anything else (fail-closed), and checks the asset's on-chain decimals bound plus a per-desk configurable per-request ceiling. `custody` prose and the Dafny proofs bind approval to the request id; this section additionally binds approval to the bound string, because a review UI rendering the string is not otherwise tied to the value a chain adapter later parses.
+
+Binding semantics (normative choice, documented): approval compares the exact bound string, not the parsed numeric value. Two quotes that differ only in representation (`1.5` vs `1.50`) are different quotes; approving against a mismatched bound string fails. Value-based binding would require a canonical-form-plus-decimals tuple; this spec chooses exact-string binding as the simpler fail-closed option.
+
+Idempotency semantics (normative choice, documented): a second approve of the same request id returns the first result (read-your-first-write), so client retries are safe by default and are not confusable with double-spend. Ceiling accounting is desk-level: the per-sender pending total lives in the desk store (same transactional domain as the waiting queue), so two individually valid asks whose amounts exceed the desk ceiling cannot both be approved. Quote freshness: a quote belongs to one operation; approval re-validates quote age against a per-desk TTL (default 300 seconds, injected clock in tests) and rejects a stale quote rather than silently re-quoting.
+
+### Conformance vectors for request amounts
+
+Each vector states an input and the required behavior; conformance harnesses bind these to executable assertions (mock clock, in-memory desk store).
+
+| id | input | call | required |
+|---|---|---|---|
+| zero-001 | `amount: "0"` | ask | reject (zero-amount requires explicit flag) |
+| dust-001 | `amount: "0.000000000000000001"`, 18 decimals | ask | deterministic accept-or-reject, documented; if accepted, bound string exactly as asked |
+| overflow-001 | `amount: "1000000000000000000000000000"`, 18 decimals | ask | reject (integer-length/decimals bound) |
+| trunc-001 | `amount: "1."` | ask | reject (grammar) |
+| drift-001 | ask `1.5`, approve bound string `1.50` | approve | reject approve (bound-string mismatch) |
+| drift-002 | ask `1.5`, approve twice with `1.5` | approve | second approve returns first result |
+| concur-001 | asks `6` and `5` same sender, desk ceiling 10 | approve both | second approve rejects on ceiling |
+| stale-001 | ask, clock +301s, approve | approve | reject stale quote (TTL) |
+
+Verification evidence: harness contract `run(vectors) -> per-vector {id, result, got}`; wallet under test exposes `ask(req) -> requestId`, `approve(requestId, boundString) -> Result`; clock injectable; ceiling config `per_sender_pending_max`.
