@@ -268,7 +268,9 @@ export effect function properties(zip: string, name: string) {
   for (const line of raw.split(/\r?\n/)) {
     if (line.trim() === "" || line.startsWith("#")) continue
     const row = /^([A-Za-z0-9_.-]+)=(.*)$/.exec(line)
-    if (row === null || row[1] === undefined || row[2] === undefined || fields.has(row[1])) throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
+    if (row === null || row[1] === undefined || row[2] === undefined || (fields.has(row[1]) && fields.get(row[1]) !== row[2])) {
+      throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
+    }
     fields.set(row[1], row[2])
   }
   return Object.fromEntries(fields)
