@@ -955,6 +955,20 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         ),
       )
       try Effect.try(() => assert.deepStrictEqual(suffixedSelf?.names, ["Bob"]))
+      const parenthesisedBotName = try Effect.tryPromise(() =>
+        scrapeGoogleMeetState(
+          fakeMeetStatePage([
+            { name: "Eliza Notetaker (Ops)", speaking: true },
+            { name: "Eliza", speaking: false },
+            { name: "Bob", speaking: false },
+          ]) as never,
+          "Eliza Notetaker (Ops)",
+          ["span.notranslate"],
+          ["[data-audio-level]"],
+        ),
+      )
+      try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.names, ["Eliza", "Bob"]))
+      try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.speaking, []))
     },
   )
 })

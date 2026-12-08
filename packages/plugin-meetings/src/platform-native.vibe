@@ -710,8 +710,10 @@ module node {
             /^Google Participant \(/.test(name) || /spaces\//.test(name) || /devices\//.test(name)
           const junkPhrases = ["let participants", "send messages", "turn on captions"]
           const selfLower = self.toLowerCase()
-          const isSelf = (name: string): boolean =>
-            name.replace(/\s+\([^)]*\)$/, "").trim().toLowerCase() === selfLower
+          const isSelf = (name: string): boolean => {
+            const lower = name.toLowerCase()
+            return lower === selfLower || lower.replace(/\s+\([^)]*\)$/, "").trim() === selfLower
+          }
           const names = new Set<string>()
           for (const sel of namesSel) {
             for (const el of Array.from(document.querySelectorAll(sel))) {
