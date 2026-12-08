@@ -1,0 +1,57 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it('a navigate followup URL with a query string survives serialize/parse round-trip (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const block = {
+    kind: "followups" as const,
+    id: "maps-open",
+    options: [
+      {
+        kind: "navigate" as const,
+        payload: "https://www.openstreetmap.org/?mlat=1.5&mlon=2.5#map=17/1.5/2.5",
+        label: "Open map",
+      },
+    ],
+  }
+  const parsed = parseInteractionBlocks(serializeInteractionBlock(block))
+  assert.strictEqual(parsed.blocks.length, 1)
+  assert.deepStrictEqual(parsed.blocks[0], block)
+})
+
+it('a choice value containing "=" survives serialize/parse round-trip (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const block = {
+    kind: "choice" as const,
+    id: "maps-share",
+    scope: "maps-share",
+    options: [
+      { value: "Yes, share the location of A=B Cafe.", label: "Share location" },
+    ],
+  }
+  const parsed = parseInteractionBlocks(serializeInteractionBlock(block))
+  assert.strictEqual(parsed.blocks.length, 1)
+  assert.deepStrictEqual(parsed.blocks[0], block)
+})
+
+it('backslash and newline escapes round-trip, and unescaped model text still parses as before (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const block = {
+    kind: "choice" as const,
+    id: "tricky",
+    scope: "s",
+    options: [{ value: "C:\\temp\\a=b", label: "Line1\nLine2" }],
+  }
+  const parsed = parseInteractionBlocks(serializeInteractionBlock(block))
+  assert.strictEqual(parsed.blocks.length, 1)
+  assert.deepStrictEqual(parsed.blocks[0], block)
+
+  const legacy = parseInteractionBlocks(
+    "[FOLLOWUPS id=legacy]\nnavigate:https://example.com/?a=b=Open map\n[/FOLLOWUPS]",
+  )
+  assert.strictEqual(legacy.blocks.length, 1)
+  assert.deepStrictEqual(legacy.blocks[0], {
+    kind: "followups",
+    id: "legacy",
+    options: [{ kind: "navigate", payload: "https://example.com/?a", label: "b=Open map" }],
+  })
+})
