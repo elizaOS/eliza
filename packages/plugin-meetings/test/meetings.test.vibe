@@ -23,6 +23,7 @@ import {
   classifyZoomImportError,
   classifyZoomPage,
   concatFloat32,
+  countGoogleParticipants,
   createMeetingTranscriptionPipeline,
   createMsTeamsStrategies,
   delayMs,
@@ -74,6 +75,7 @@ import {
   removeTempDir,
   startLoopbackZoomServer,
 } from "./support/zoom-server.ts"
+import { fakeMeetPage, type FakeMeetTile } from "./support/fake-meet-page.ts"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
@@ -920,6 +922,25 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(audioFetchCount, 0))
       }
       try Effect.ensuring(zeroBudgetBody, Effect.ignore(Effect.promise(() => zeroBudgetServer.close())))
+    },
+  )
+
+  it.effect('Count only other participants when the bot is alone in a Google Meet (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const selfTile: FakeMeetTile = {
+        tag: "div",
+        attrs: { "data-participant-id": "self-1", "data-self-name": "Eliza Bot" },
+        classes: ["participant-tile"],
+      }
+      const otherTile: FakeMeetTile = {
+        tag: "div",
+        attrs: { "data-participant-id": "p-1" },
+        classes: ["participant-tile"],
+      }
+      const aloneCount = try Effect.tryPromise(() => countGoogleParticipants(fakeMeetPage([selfTile]) as never))
+      try Effect.try(() => assert.strictEqual(aloneCount, 0))
+      const withOtherCount = try Effect.tryPromise(() => countGoogleParticipants(fakeMeetPage([selfTile, otherTile]) as never))
+      try Effect.try(() => assert.strictEqual(withOtherCount, 1))
     },
   )
 })

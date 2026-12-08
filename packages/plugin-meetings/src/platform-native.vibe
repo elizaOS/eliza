@@ -928,10 +928,8 @@ module node {
           const ids = new Set<string>()
           for (const sel of sels) {
             for (const el of Array.from(document.querySelectorAll(sel))) {
-              const id =
-                el.getAttribute("data-participant-id") ??
-                el.getAttribute("data-self-name") ??
-                el.outerHTML.slice(0, 64)
+              if (el.getAttribute("data-self-name") !== null) continue
+              const id = el.getAttribute("data-participant-id") ?? el.outerHTML.slice(0, 64)
               ids.add(id)
             }
           }
