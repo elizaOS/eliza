@@ -190,8 +190,9 @@ public final class HeldVerificationReplay {
             if (file.getName().equals(boundary)) Runtime.getRuntime().halt(85);
         };
         context.eligible = !boundary.equals("busy");
-        if (boundary.equals("power")) System.setProperty("fixture.stopAtReboot", "true");
-        new UpdateRunner(context).attemptFinish(store, owners, approved.challenge());
+        boolean ordinary = boundary.equals("ordinary");
+        if (boundary.equals("power") || ordinary) System.setProperty("fixture.stopAtReboot", "true");
+        new UpdateRunner(context).attemptFinish(store, ordinary ? null : owners, ordinary ? null : approved.challenge());
         check(context.power.reboots == (context.eligible ? 1 : 0), "Incorrect reboot calls");
     }
 
@@ -209,7 +210,7 @@ public final class HeldVerificationReplay {
         UpdateJournal ready = UpdateJournal.idle().download(SOURCE, TARGET, original.challenge().digest)
                 .verified(SOURCE, TARGET, original.challenge().digest, 2).applyIntent(BOOT, true)
                 .applying(BOOT).completedApply(BOOT, true, 0);
-        for (String boundary : List.of("journal.json", "owner-resolution.v2", "busy", "power")) {
+        for (String boundary : List.of("journal.json", "owner-resolution.v2", "busy", "power", "ordinary")) {
             Path directory = Files.createDirectory(root.resolve("finish-" + boundary));
             Files.write(directory.resolve("public.der"), signer.getPublic().getEncoded());
             JournalStore journal = new JournalStore(directory.toFile());
@@ -217,7 +218,11 @@ public final class HeldVerificationReplay {
             journal.write(UpdateJournal.idle(), ready);
             owners.write(original);
             child(directory, boundary, boundary.equals("busy") ? 0 : 85);
-            if (boundary.equals("journal.json")) {
+            if (boundary.equals("ordinary")) {
+                check(journal.read().phase == UpdateJournal.Phase.REBOOT_INTENT && journal.read().spentFinishNonce.isEmpty()
+                        && owners.read().approved(), "An ordinary restart spent a separate owner decision");
+                child(directory, "ready", 0);
+            } else if (boundary.equals("journal.json")) {
                 check(journal.read().phase == UpdateJournal.Phase.REBOOT_READY && owners.read().approved(),
                         "Process death before intent lost the signature");
                 child(directory, "ready", 0);
