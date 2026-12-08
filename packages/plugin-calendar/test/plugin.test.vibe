@@ -1293,7 +1293,7 @@ it.effect(`A read with no connected calendar account says that none is connected
   })
 })
 
-describe("A failed managed Google calendar load fails CalendarService.start loudly (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", () => {
+describe("A failed managed Google calendar load keeps the resident calendar readable and marks Google unavailable (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", () => {
   function startRuntime(cloud: "registered-broken" | "absent"): IAgentRuntime {
     const cache = new Map<string, unknown>()
     const runtimeStub = {
@@ -1313,13 +1313,29 @@ describe("A failed managed Google calendar load fails CalendarService.start loud
     return runtimeStub as unknown as IAgentRuntime
   }
 
-  it.effect("A registered cloud link that fails to load fails CalendarService.start instead of silently dropping the managed calendar (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", effect () => {
+  it.effect("A registered cloud link that fails to load keeps the resident calendar readable without claiming a complete read (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", effect () => {
     const runtime = startRuntime("registered-broken")
-    const failure = try map(Effect.flip(tryPromise(() => CalendarService.start(runtime))), (error) => error)
+    const service = try tryPromise(() => CalendarService.start(runtime))
+    const host = service.currentHost()
+    try Effect.try(() => {
+      assert.notEqual(host, undefined)
+    })
+    if (host === undefined) return
+    const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "", ownerZone: "UTC" }
+    const created = try runCalendarAction(host, ask, { subaction: "create_event", title: "Dentist", location: "Main St", startAt: "2030-03-04T09:00:00-08:00", endAt: "2030-03-04T10:00:00-08:00", timeZone: "America/Los_Angeles", reviewBeforeCreate: false, statedClock: "none" })
+    try Effect.try(() => {
+      assert.equal(created.success, true)
+    })
+    const found = try host.search({ timeMin: Date.parse("2030-03-01T00:00:00Z"), timeMax: Date.parse("2030-03-10T00:00:00Z") })
+    try Effect.try(() => {
+      assert.deepEqual(found?.events.map((event) => event.title), ["Dentist"])
+      assert.equal(found?.complete, false)
+      assert.deepEqual(found?.unavailable, ["google"])
+    })
+    const failure = try map(Effect.flip(tryPromise(() => service.eventsBetween({ startAt: Date.parse("2030-03-01T00:00:00Z"), endAt: Date.parse("2030-03-10T00:00:00Z") }))), (error) => error)
     const cause = (failure as { readonly cause?: unknown }).cause
     try Effect.try(() => {
-      assert.equal((cause as { readonly _tag: string })._tag, "ServiceNotLoaded")
-      assert.equal((cause as { readonly key: string }).key, "cloud")
+      assert.match(String((cause as { readonly message?: unknown }).message ?? cause), /google/)
     })
   })
 
