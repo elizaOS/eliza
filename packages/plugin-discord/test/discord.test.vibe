@@ -287,6 +287,34 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
     })
   })
+
+  it.effect("Clips read-history and search message content at 240 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralContent = "x".repeat(239) + "\u{1F600}"
+    const asciiContent = "y".repeat(300)
+    const stubMessages = [
+      { id: "msg-1", channelId: "800000000000000001", authorId: "111111111111111111", authorName: "Alice", content: astralContent, createdTimestamp: 1, attachments: [] },
+      { id: "msg-2", channelId: "800000000000000001", authorId: "222222222222222222", authorName: "Bob", content: asciiContent, createdTimestamp: 2, attachments: [] },
+    ]
+    const actionRuntimeBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(actionRuntimeBase)
+    stubService.fetchConnectorMessages = async () => stubMessages
+    stubService.searchConnectorMessages = async () => stubMessages
+    const actionRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: stubService },
+    )
+    const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: "800000000000000001" } }))
+    const searchRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "x" } }))
+    try Effect.try(() => {
+      assert.isTrue(historyRes.success)
+      assert.isTrue(searchRes.success)
+      const expected = `[msg-1] Alice: ${"x".repeat(239)}\n[msg-2] Bob: ${"y".repeat(240)}`
+      assert.strictEqual(historyRes.text, expected)
+      assert.strictEqual(searchRes.text, expected)
+      assert.strictEqual(historyRes.text, historyRes.text?.toWellFormed())
+      assert.strictEqual(searchRes.text, searchRes.text?.toWellFormed())
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
