@@ -61,8 +61,8 @@ module node {
   /** @throws {never} */
   export function randomId(prefix: string): string {
     if (
-      typeof crypto !== "undefined" &&
-      typeof crypto.randomUUID === "function"
+      typeof crypto !== "undefined"
+      && typeof crypto.randomUUID === "function"
     ) {
       return crypto.randomUUID()
     }
@@ -221,7 +221,6 @@ function parseFormBody(body: string): FormInteraction | null {
 }
 
 type MarkerKind = "CHOICE" | "FOLLOWUPS" | "FORM" | "TASK"
-
 const MARKER_KINDS: ReadonlySet<string> = new Set<MarkerKind>([
   "CHOICE",
   "FOLLOWUPS",
@@ -418,7 +417,9 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
     }
     if (block) regions.push({ start: raw.start, end: raw.end, block })
   }
+
   regions.sort((a, b) => a.start - b.start)
+
   const accepted: InteractionRegion[] = []
   let cursor = 0
   for (const r of regions) {
@@ -431,6 +432,7 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
 
 export interface ParsedInteractions {
   blocks: InteractionBlock[]
+
   cleanedText: string
 }
 
@@ -481,8 +483,8 @@ function isUnclaimedOpeningLine(line: string): boolean {
   if (!marker || marker.closing) return false
   if (marker.kind === "TASK") return true
   return (
-    (marker.kind === "FOLLOWUPS" || marker.kind === "CHOICE") &&
-    value.slice(end + 1).trim() === ""
+    (marker.kind === "FOLLOWUPS" || marker.kind === "CHOICE")
+    && value.slice(end + 1).trim() === ""
   )
 }
 
@@ -525,9 +527,9 @@ function stripUnclaimedInteractionMarkupTail(text: string): string {
     const line = lines[index]
     if (line.inFence) break
     if (
-      line.text.trim().length === 0 ||
-      isUnclaimedOptionLine(line.text) ||
-      isUnclaimedMarkerLine(line.text)
+      line.text.trim().length === 0
+      || isUnclaimedOptionLine(line.text)
+      || isUnclaimedMarkerLine(line.text)
     ) {
       suffixStart = index
       continue
@@ -550,9 +552,9 @@ function stripUnclaimedInteractionMarkupTail(text: string): string {
 export function stripUnclaimedInteractionMarkup(text: string): string {
   const upper = text.toUpperCase()
   if (
-    !upper.includes("FOLLOWUPS") &&
-    !upper.includes("CHOICE") &&
-    !upper.includes("TASK")
+    !upper.includes("FOLLOWUPS")
+    && !upper.includes("CHOICE")
+    && !upper.includes("TASK")
   ) {
     return text
   }
