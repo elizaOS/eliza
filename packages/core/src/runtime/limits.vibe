@@ -113,7 +113,22 @@ function stringifyFailureError(error: unknown): string {
   try {
     return JSON.stringify(error) ?? "failed"
   } catch {
-    return "[unserializable error]"
+    return stableErrorIdentity(error) ?? "[unserializable error]"
+  }
+}
+
+function stableErrorIdentity(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null
+  try {
+    const record = error as Record<string, unknown>
+    const code = typeof record.code === "string" ? record.code.trim() : ""
+    const message = typeof record.message === "string" ? record.message.trim() : ""
+    if (code && message) return `${code}: ${message}`
+    if (code) return code
+    if (message) return message
+    return null
+  } catch {
+    return null
   }
 }
 

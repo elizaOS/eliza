@@ -24,3 +24,39 @@ it("A circular failure error below the limit does not throw (spec/core/execution
   const failure = { toolName: "t", success: false, error: circular }
   assert.isUndefined(assertRepeatedFailureLimit({ failures: [failure], latestFailure: failure, maxRepeatedFailures: 2 }))
 })
+
+it("Two different circular errors from the same tool do not count as repeats (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const timeout: Record<string, unknown> = { code: "ETIMEDOUT" }
+  timeout.self = timeout
+  const reset: Record<string, unknown> = { code: "ECONNRESET" }
+  reset.self = reset
+  const first = { toolName: "t", success: false, error: timeout }
+  const second = { toolName: "t", success: false, error: reset }
+  assert.isUndefined(assertRepeatedFailureLimit({ failures: [first, second], latestFailure: second, maxRepeatedFailures: 1 }))
+})
+
+it("Two circular errors distinguished only by message do not count as repeats (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const firstError: Record<string, unknown> = { message: "connection timed out" }
+  firstError.self = firstError
+  const secondError: Record<string, unknown> = { message: "connection reset by peer" }
+  secondError.self = secondError
+  const first = { toolName: "t", success: false, error: firstError }
+  const second = { toolName: "t", success: false, error: secondError }
+  assert.isUndefined(assertRepeatedFailureLimit({ failures: [first, second], latestFailure: second, maxRepeatedFailures: 1 }))
+})
+
+it("A circular error with no code or message still trips the repeated-failure limit instead of crashing the guard (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const circular: Record<string, unknown> = {}
+  circular.self = circular
+  const failure = { toolName: "t", success: false, error: circular }
+  let caught: unknown
+  try {
+    assertRepeatedFailureLimit({ failures: [failure, failure, failure], latestFailure: failure, maxRepeatedFailures: 2 })
+  } catch (error) {
+    caught = error
+  }
+  assert.instanceOf(caught, TrajectoryLimitExceeded)
+  const limit = caught as TrajectoryLimitExceeded
+  assert.strictEqual(limit.kind, "repeated_failures")
+  assert.strictEqual(limit.observed, 3)
+})
