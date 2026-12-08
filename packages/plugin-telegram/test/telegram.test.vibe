@@ -724,6 +724,15 @@ const samplePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a,
 const sampleGifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
 const sampleWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
 
+it.live('A bare chat name that matches no title exactly is refused instead of opening the only near match, and an exact title past the first search page is still found (spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing")', () => withAgent(async (agent, fake) => {
+  await signIn(agent.phone)
+  assert.strictEqual((await agent.act("TELEGRAM_READ_MESSAGES", { chat: "uild", limit: 5 })).userFacingText, 'No Telegram chat or person matches "uild". If that is a username, say it with @, as in @uild.')
+  for (let index = 0; index < 25; index += 1) fake.addChat({ key: `chat:${6000 + index}`, title: `Alpha ${String(index).padStart(2, "0")}`, kind: "GroupChat" })
+  fake.addChat({ key: "chat:6025", title: "Alpha", kind: "GroupChat" })
+  const read = await agent.act("TELEGRAM_READ_MESSAGES", { chat: "Alpha", limit: 5 })
+  assert.deepStrictEqual([read.success, read.text], [true, "No messages in Alpha."])
+}))
+
 it.live('Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")', () => withAgent(async (agent, fake) => {
   const { phone } = agent
   const jpegBytes = decodeFixtureJpeg()

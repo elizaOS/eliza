@@ -155,6 +155,7 @@ module fake {
       readonly entities?: readonly tl.TypeMessageEntity[]
       readonly replyMarkup?: tl.TypeReplyMarkup
     }): number
+    addChat(chat: { readonly key: string; readonly title: string; readonly kind: ChatKind }): void
     setBotCommands(chat: string, commands: readonly { readonly command: string; readonly description: string }[]): void
     setBotCallbackReply(reply: FakeBotCallbackReply): void
     setWebViewUrl(url: string): void
@@ -1145,6 +1146,9 @@ module fake {
         messages.push(created)
         push(wrap([updateOf(created)]))
         return created.id
+      },
+      addChat(chat) {
+        chats.push({ ...chat, archived: false, pinned: false, readInboxMaxId: 0 })
       },
       setBotCommands(chat, commands) { botCommandsByChat.set(chat, commands) },
       setBotCallbackReply(reply) { botCallbackReply = reply },
