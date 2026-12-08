@@ -297,7 +297,12 @@ module node {
     }
 
     const matchGlob = (name: string, pattern: string): boolean => {
-      const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
+      const escaped = pattern
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*\*\//g, "\u0000")
+        .replace(/\*/g, ".*")
+        .replace(/\?/g, ".")
+        .replace(/\u0000/g, "(?:.*/)?")
       return new RegExp(`^${escaped}$`).test(name)
     }
 
@@ -354,7 +359,10 @@ module node {
         if (entry.isDirectory()) {
           await walk(full)
         } else if (entry.isFile()) {
-          if (params.glob && !matchGlob(entry.name, params.glob)) continue
+          if (params.glob) {
+            const relative = path.relative(params.root, full).split(path.sep).join("/")
+            if (!matchGlob(relative, params.glob) && !matchGlob(entry.name, params.glob)) continue
+          }
           await searchFile(full)
         }
       }
@@ -393,7 +401,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
