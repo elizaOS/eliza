@@ -1,9 +1,10 @@
-// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   ChannelType,
   createUniqueUuid,
   ModelType,
   Service,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Memory,
@@ -330,7 +331,7 @@ export function buildDiscordReplyPayload(rawText: string): {
 export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
 
 export function encodeCommandArgValue(command: string, argName: string, value: string): string {
-  return `${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`.slice(0, 100)
+  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
 }
 
 export interface OwnerBindVerifyService {

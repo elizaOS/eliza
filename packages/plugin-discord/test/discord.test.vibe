@@ -40,6 +40,7 @@ import {
   discordVoiceAction,
   dispatchDiscordInteraction,
   DmChannelRegistry,
+  encodeCommandArgValue,
   executeGuildManagement,
   formatCoalescedDiscordMessages,
   formatInboundEnvelope,
@@ -285,6 +286,14 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleTag.content.text, "(catching up:) hello")
       assert.strictEqual(staleSkip.decision, "DiscordSuppressReply")
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
+    })
+  })
+
+  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+    try Effect.try(() => {
+      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
+      assert.strictEqual(encoded, encoded.toWellFormed())
     })
   })
 })
