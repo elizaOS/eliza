@@ -157,3 +157,42 @@ Each vector states an input and the required behavior; conformance harnesses bin
 | stale-001 | ask, clock +301s, approve | approve | reject stale quote (TTL) |
 
 Verification evidence: harness contract `run(vectors) -> per-vector {id, result, got}`; wallet under test exposes `ask(req) -> requestId`, `approve(requestId, boundString) -> Result`; clock injectable; ceiling config `per_sender_pending_max`.
+
+
+### Canonical amount: normative error codes and binding contract
+
+Normative. The following refine the canonical amount and conformance sections above. Each requirement carries a required error code and a verification anchor; CI must run the corresponding vectors.
+
+#### Boundary amounts
+
+Before any parse, display, or transfer of a canonical amount, the wallet MUST apply boundary validation. Silent normalization or rounding is prohibited.
+
+1. Zero and dust: amount is `0` or below the chain dust threshold (EVM default: 1 wei) -> `ERR_AMOUNT_BELOW_DUST`; parsing to `0.0` and continuing is prohibited.
+2. uint256 overflow: parsed value exceeds 2^256-1 -> `ERR_AMOUNT_OVERFLOW`; adapters MUST NOT truncate high bits.
+3. Precision ceiling: fractional digits exceed the chain `decimals` and cannot be canonicalized losslessly -> `ERR_PRECISION_EXCEEDED`.
+4. Magnitude ceiling: more than 21 significant decimal digits -> `ERR_AMOUNT_TOO_LARGE` (prevents cross-chain unit-conversion drift).
+
+Adapter parse risk: some adapters floatize 1 wei and display 0, or lose precision converting bignums to Number. Adapters MUST use integers or fixed-point decimal end-to-end; float intermediation is prohibited.
+
+Verification anchor: each vector binds input raw string, chain decimals, expected error code, and an adapter parse-path assertion. CI-blocking.
+
+#### Approval binding (display-execution drift)
+
+The approval MUST bind the display raw string and a precision tag, not merely the canonical numeric value. If the review UI shows `1.5` while the execution layer serializes `1.50` or `1.500000000000000000`, approval MUST fail with `ERR_APPROVAL_DRIFT`.
+
+Rationale: binding the id alone does not prevent display-execution drift; binding the canonical value alone treats `1.5` and `1.50` as equivalent and lets precision disguise pass. The binding object is the tuple `(requestId, displayRaw, precisionTag, canonicalAmount)`; any mismatch rejects.
+
+Required behavior: the display layer records `displayRaw` and `precisionTag` in the approval payload; the execution layer rebuilds and compares field-by-field without reformatting; on mismatch, execution terminates with a re-approval prompt - silently re-quoting is prohibited.
+
+Verification anchor: vectors MUST cover `1.5` vs `1.50`, 18-digit zero-padded variants, scientific-notation variants, and cross-chain decimals variants - each asserts rejection.
+
+#### Concurrent approvals
+
+1. Idempotency: concurrent duplicate approves of one requestId return the first terminal result (idempotent success) or `ERR_DUPLICATE_APPROVAL`; a second execution MUST never fire.
+2. Desk-level ceiling: two individually valid asks whose amounts exceed the desk limit -> the second is rejected at submission with `ERR_DESK_LIMIT_EXCEEDED`; accounting granularity is the desk, not the request.
+3. Quote expiry: approval payloads carry a TTL; expired execution returns `ERR_QUOTE_EXPIRED`; silently re-quoting at a new price is prohibited.
+4. Terminal states do not resurrect: approved/declined/expired records cannot re-enter the execution queue; the state machine is one-directional.
+
+State and clock constraints: desk-limit counters increment atomically; tests use a mock clock for TTL and a concurrent scheduler to simulate races. The spec does not bind a storage implementation but requires linearizable semantics.
+
+Verification anchor: concurrent tests assert execution count == 1 on double-approve; second ask rejected on combined ceiling; expired clock advance fails execution; resubmitting a terminal record has no effect.
