@@ -961,9 +961,10 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
   const staged = readSourceTree(path.join(checkout, vendor, "system-updater")) catch (): SourceFile[] => []
   const reference = request.aosp === undefined ? undefined : try readSourceTree(path.join(request.aosp, "system-updater"))
   const reviewed = reference === undefined ? "ReviewedDisabledUpdater" : updaterState(reference)
+  const uncommented = textOf(before).replace(/(^|[^\\])((?:\\\\)*)#.*$/gm, "$1$2")
   const state: EnrollmentCheckout = {
     updater: reviewed === "ReviewedDisabledUpdater" ? updaterState(staged) : reviewed,
-    updaterInherited: textOf(before).includes(`$(call inherit-product, ${vendor}/system-updater/product.mk)`),
+    updaterInherited: uncommented.includes(`$(call inherit-product, ${vendor}/system-updater/product.mk)`),
     productMakefileMatches: HEX64.test(request.productMakefileSha256) && sha256Hex(before) === request.productMakefileSha256,
     enrollmentExists: (try files.exists(destination)) || (try files.exists(request.receipt)),
   }
