@@ -384,6 +384,7 @@ describe("Route Discord messages and commands through the account that received 
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
     })
+  })
 
   it.effect("Clips triage preview at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
     const memory = (text: string) => ({
