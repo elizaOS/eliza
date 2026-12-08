@@ -78,18 +78,37 @@ module node {
     while (grown) {
       grown = false
       for (const declaration of declarations) {
-        if (!ts.isVariableDeclaration(declaration) || declaration.initializer === undefined || !ts.isIdentifier(declaration.initializer) || !contextNames.has(declaration.initializer.text)) continue
-        if (ts.isIdentifier(declaration.name) && !contextNames.has(declaration.name.text)) {
-          contextNames.add(declaration.name.text)
-          grown = true
-        } else if (ts.isObjectBindingPattern(declaration.name)) {
-          for (const element of declaration.name.elements) {
-            if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue
-            const method = element.propertyName !== undefined && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
-            if (methods.includes(method) && !contextMethods.has(element.name.text)) {
-              contextMethods.set(element.name.text, method)
+        if (!ts.isVariableDeclaration(declaration) || declaration.initializer === undefined) continue
+        const initializer = declaration.initializer
+        if (ts.isIdentifier(initializer)) {
+          if (contextNames.has(initializer.text)) {
+            if (ts.isIdentifier(declaration.name) && !contextNames.has(declaration.name.text)) {
+              contextNames.add(declaration.name.text)
+              grown = true
+            } else if (ts.isObjectBindingPattern(declaration.name)) {
+              for (const element of declaration.name.elements) {
+                if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue
+                const method = element.propertyName !== undefined && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
+                if (methods.includes(method) && !contextMethods.has(element.name.text)) {
+                  contextMethods.set(element.name.text, method)
+                  grown = true
+                }
+              }
+            }
+          } else {
+            const method = contextMethods.get(initializer.text)
+            if (method !== undefined && ts.isIdentifier(declaration.name) && !contextMethods.has(declaration.name.text)) {
+              contextMethods.set(declaration.name.text, method)
               grown = true
             }
+          }
+        } else if (ts.isIdentifier(declaration.name)) {
+          const fromProperty = ts.isPropertyAccessExpression(initializer) && ts.isIdentifier(initializer.expression) && contextNames.has(initializer.expression.text) && methods.includes(initializer.name.text) ? initializer.name.text : undefined
+          const fromElement = ts.isElementAccessExpression(initializer) && ts.isIdentifier(initializer.expression) && contextNames.has(initializer.expression.text) && ts.isStringLiteral(initializer.argumentExpression) && methods.includes(initializer.argumentExpression.text) ? initializer.argumentExpression.text : undefined
+          const method = fromProperty ?? fromElement
+          if (method !== undefined && !contextMethods.has(declaration.name.text)) {
+            contextMethods.set(declaration.name.text, method)
+            grown = true
           }
         }
       }
@@ -103,9 +122,12 @@ module node {
       if (ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)) rejected.push("Dynamic and type-only module loaders are not supported")
       if (ts.isMetaProperty(node)) rejected.push("import.meta is not supported")
       if (ts.isIdentifier(node) && hostGlobals.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) rejected.push(`The host global ${node.text} is not available to workflows`)
+      const contextMethodAccess = ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && contextNames.has(node.expression.text) && ts.isStringLiteral(node.argumentExpression) && methods.includes(node.argumentExpression.text)
+      const contextElementAccess = ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && contextNames.has(node.expression.text)
       if ((ts.isPropertyAccessExpression(node) && (node.name.text === "constructor" || node.name.text === "__proto__" || node.name.text === "prototype"))
-        || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression))
-        || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
+        || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression) && !contextMethodAccess)
+        || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))
+        || (contextElementAccess && !contextMethodAccess)) {
         rejected.push("Reflective property access is not supported")
       }
       if (ts.isCallExpression(node)) {
@@ -117,6 +139,7 @@ module node {
         }
         if (contextResolved) {
           if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && contextNames.has(node.expression.expression.text) && methods.includes(node.expression.name.text)) recordCall(node.expression.name.text)
+          else if (ts.isElementAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && contextNames.has(node.expression.expression.text) && ts.isStringLiteral(node.expression.argumentExpression) && methods.includes(node.expression.argumentExpression.text)) recordCall(node.expression.argumentExpression.text)
           else if (ts.isIdentifier(node.expression)) {
             const method = contextMethods.get(node.expression.text)
             if (method !== undefined) recordCall(method)

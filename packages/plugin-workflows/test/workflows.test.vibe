@@ -1495,6 +1495,20 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual(
     [destructuredDetail.steps.map((step) => step.label), aliasedDetail.steps.map((step) => step.label), phantomDetail.steps.map((step) => step.label)],
     [["generate: draft"], ["generate: draft"], ["step: count", "approval: review", "generate: draft", "signal: ready", "sleep: pause"]]))
+  const propertyAliasDynamic = try Effect.flip(rig.request("/api/workflow/workflows", { name: "PropertyAliasDynamic", source: `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  const generate = ctx.generate\n  return await generate("draft-" + String(ctx.input), { prompt: "hi" })\n}\n`, mutationId: "77777777-7777-4777-8777-777777777775" }))
+  const propertyAliasSource = `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  const generate = ctx.generate\n  return await generate("draft", { prompt: "hi" })\n}\n`
+  const propertyAlias = try rig.request("/api/workflow/workflows", { name: "PropertyAlias", source: propertyAliasSource, mutationId: "77777777-7777-4777-8777-777777777776" })
+  const propertyAliasId = (propertyAlias as { readonly receipt: { readonly workflowId: string } }).receipt.workflowId
+  const propertyAliasDetail = try rig.client.detail(propertyAliasId)
+  const elementDynamic = try Effect.flip(rig.request("/api/workflow/workflows", { name: "ElementDynamic", source: `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  return await ctx["generate"]("draft-" + String(ctx.input), { prompt: "hi" })\n}\n`, mutationId: "77777777-7777-4777-8777-777777777777" }))
+  const elementSource = `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  return await ctx["generate"]("draft", { prompt: "hi" })\n}\n`
+  const element = try rig.request("/api/workflow/workflows", { name: "Element", source: elementSource, mutationId: "77777777-7777-4777-8777-777777777778" })
+  const elementId = (element as { readonly receipt: { readonly workflowId: string } }).receipt.workflowId
+  const elementDetail = try rig.client.detail(elementId)
+  const computedMethod = try Effect.flip(rig.request("/api/workflow/workflows", { name: "ComputedMethod", source: `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) {\n  const m = "generate"\n  return await ctx[m]("draft", { prompt: "hi" })\n}\n`, mutationId: "77777777-7777-4777-8777-777777777779" }))
+  try check(() => assert.deepStrictEqual(
+    [propertyAliasDynamic._tag === "WorkflowHttpError" ? propertyAliasDynamic.status : 0, propertyAliasDetail.steps.map((step) => step.label), elementDynamic._tag === "WorkflowHttpError" ? elementDynamic.status : 0, elementDetail.steps.map((step) => step.label), computedMethod._tag === "WorkflowHttpError" ? computedMethod.status : 0],
+    [422, ["generate: draft"], 422, ["generate: draft"], 422]))
   const bypassConst = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassConst", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; const obj = ({} as any)[key] as any; const fnMaker = obj[key] as any; return String((fnMaker(\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999991" }))
   const bypassLiteral = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassLiteral", source: generatedSource.replace("return { text, signal }", "const obj = ({} as any)[\"constructor\"] as any; return String((obj[\"constructor\"](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999992" }))
   const bypassContext = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassContext", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; return String(((ctx.compact as any)[key](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999993" }))
@@ -1641,11 +1655,12 @@ it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "
   ]))
 })
 
+const countingSteps = Array.from({ length: 205 }, (_, index) => `  total += await ctx.step("count${index}", () => ${index})`).join("\n")
 const countingSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
   await ctx.sleep("pause", 1)
   let total = 0
-  for (let index = 0; index < 205; index++) total += await ctx.step("count" + index, () => index)
+${countingSteps}
   return total
 }
 `
