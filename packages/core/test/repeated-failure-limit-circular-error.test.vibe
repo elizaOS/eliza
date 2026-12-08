@@ -1,0 +1,26 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { assertRepeatedFailureLimit, TrajectoryLimitExceeded } from "../src/index.vibe"
+
+it("A circular failure error still trips the repeated-failure limit instead of crashing the guard (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const circular: Record<string, unknown> = { code: "E_X" }
+  circular.self = circular
+  const failure = { toolName: "t", success: false, error: circular }
+  let caught: unknown
+  try {
+    assertRepeatedFailureLimit({ failures: [failure, failure, failure], latestFailure: failure, maxRepeatedFailures: 2 })
+  } catch (error) {
+    caught = error
+  }
+  assert.instanceOf(caught, TrajectoryLimitExceeded)
+  const limit = caught as TrajectoryLimitExceeded
+  assert.strictEqual(limit.kind, "repeated_failures")
+  assert.strictEqual(limit.observed, 3)
+})
+
+it("A circular failure error below the limit does not throw (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const circular: Record<string, unknown> = { code: "E_X" }
+  circular.self = circular
+  const failure = { toolName: "t", success: false, error: circular }
+  assert.isUndefined(assertRepeatedFailureLimit({ failures: [failure], latestFailure: failure, maxRepeatedFailures: 2 }))
+})
