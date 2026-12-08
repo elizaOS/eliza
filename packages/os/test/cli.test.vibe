@@ -774,7 +774,9 @@ it.live("Record full and incremental OTA identity and report where a failed appl
   const entries = try files.readDirectory(knownGood)
   assert.deepStrictEqual([...entries].sort(), ["installed-release.json", "known-good.json", "previous.zip", "signed-image.zip"])
   for (const entry of entries) assert.strictEqual((try files.stat(`${knownGood}/${entry}`)).mode & 0o222, 0)
-  const recoveryPlan = () => knownGoodRecoveryPlan(`${root}/channel.json`, knownGood)
+  const currentArchive = `${root}/current-recovery`
+  try files.symlink(knownGood, currentArchive)
+  const recoveryPlan = () => knownGoodRecoveryPlan(`${root}/channel.json`, currentArchive)
   const recovered = try recoveryPlan()
   assert.strictEqual(recovered.executed, false)
   assert.strictEqual(recovered.fingerprint, fingerprint)
