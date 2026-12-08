@@ -1,0 +1,42 @@
+name: Verify combined Pixel OS signer
+on:
+  push:
+    branches: [codex/ota-combined-signer-check]
+permissions:
+  contents: read
+jobs:
+  operator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SOURCE: d9625a8377d746f174ea3a007ce7029a3ba66c25
+      VITEST_MAX_WORKERS: "1"
+      TURBO_CACHE: local:rw
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d9625a8377d746f174ea3a007ce7029a3ba66c25
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          job: verify
+      - name: Compile the OS signer and run its signing journeys
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --exit-code HEAD
+          pnpm gen
+          pnpm exec turbo run build --filter=@elizaos/os --concurrency=2
+          pnpm --filter @elizaos/os exec vitest run test/image-signing.test.vibe
+          tar -czf "$RUNNER_TEMP/os-dist.tgz" packages/os/dist packages/agent/dist packages/core/dist
+          (cd "$RUNNER_TEMP" && sha256sum os-dist.tgz > os-dist.sha256)
+          git diff --exit-code HEAD
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiled-os-operator
+          path: |
+            ${{ runner.temp }}/os-dist.tgz
+            ${{ runner.temp }}/os-dist.sha256
+          retention-days: 14
+          if-no-files-found: error
