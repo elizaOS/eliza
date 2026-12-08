@@ -24,6 +24,7 @@ export { channelDistributionProblems, compatibilityRecord, qualificationGateProb
 module node {
   import { Buffer } from "node:buffer"
   import { X509Certificate, createHash, createPublicKey } from "node:crypto"
+  import { availableParallelism } from "node:os"
   import { encodeAvbPublicKey } from "./signing-keys.vibe"
 
   export function certificate(bytes: Uint8Array): { sha256: string; testOnly: boolean } {
@@ -39,8 +40,17 @@ module node {
   export function sha256(bytes: Uint8Array): string {
     return createHash("sha256").update(bytes).digest("hex")
   }
+
+  /** @throws {never} */
+  export function defaultKeyFileThreads(max: number): number {
+    try {
+      return Math.min(max, Math.max(1, availableParallelism()))
+    } catch {
+      return 1
+    }
+  }
 }
-import { avbKey, certificate, sha256 } from node
+import { avbKey, certificate, defaultKeyFileThreads, sha256 } from node
 
 interface ManagedSigning {
   readonly pkcs11Config: string
@@ -68,6 +78,7 @@ export interface SignReleaseOptions {
   readonly env?: Environment
   readonly managed?: ManagedSigning
   readonly incrementalFrom?: { readonly file: string; readonly sha256: string }
+  readonly threads?: number
   readonly dryRun?: boolean
 }
 
@@ -92,6 +103,9 @@ const required = Schema.decodeUnknownEffect(Schema.Struct({
 const keyUsage = "Supply --output NEW_DIRECTORY, --passphrase-file FILE, and --manifest FILE"
 const secretLimit = 1024 * 1024
 const toolTimeout = 2 * 60 * 60_000
+const minSigningThreads = 1
+const maxSigningThreads = 64
+const defaultMaxKeyFileThreads = 8
 const rowText = new TextEncoder()
 const shlex = /^[A-Za-z0-9_@%+=:,./-]+$/
 const keyOptions = new Set(["--output", "--passphrase-file", "--organization", "--manifest", "--only"])
@@ -121,6 +135,11 @@ export effect function parseArgs(argv: readonly string[]) {
 }
 
 const pathText = Schema.String.check(Schema.isMinLength(1))
+const signingThreads = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(minSigningThreads),
+  Schema.isLessThanOrEqualTo(maxSigningThreads),
+)
 schema pinnedFile { readonly file: pathText; readonly sha256: digest }
 const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   descriptor: pathText, product: pathText, channel: pathText, keyManifest: pathText, keysDir: pathText, releasetools: pathText,
@@ -137,6 +156,7 @@ const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   managed: Schema.optionalKey(Schema.Struct({ pkcs11Config: pathText, avbSigningHelper: pathText, payloadSigner: pathText,
     payloadSignerSignatureSize: Schema.Number, payloadSignerArgs: Schema.optionalKey(Schema.Array(Schema.String)) })),
   incrementalFrom: Schema.optionalKey(pinnedFile),
+  threads: Schema.optionalKey(signingThreads),
 }), { onExcessProperty: "error" })
 const decodeRecordRequest = Schema.decodeUnknownEffect(Schema.Struct({
   factory: Schema.optionalKey(pathText), unsignedTargetFiles: pathText, signedTargetFiles: pathText, ota: pathText, channel: pathText, out: pathText,
@@ -281,6 +301,9 @@ effect function execute(operation: Operation) {
 export effect function signRelease(options: SignReleaseOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
+  if (options.threads !== undefined && (!Number.isSafeInteger(options.threads) || options.threads < minSigningThreads || options.threads > maxSigningThreads)) {
+    throw new SigningRefused({ reason: `Invalid signing threads: expected an integer between ${minSigningThreads} and ${maxSigningThreads}` })
+  }
   const dir = try files.realPath(options.keysDir)
   const managed = options.managed
   const managedValues = [managed?.pkcs11Config, managed?.avbSigningHelper, managed?.payloadSigner, managed?.payloadSignerSignatureSize]
@@ -445,7 +468,8 @@ export effect function signRelease(options: SignReleaseOptions) {
     const apexArgs = [...apex].flatMap(([name, key]) => ["--extra_apex_payload_key", `${name}=${path.join(dir, `${key.payload}.pem`)}`,
       "--extra_apks", `${name}=${path.join(dir, key.container)}`])
     const apexHelper = managed === undefined || apex.size === 0 ? [] : ["--avb_apex_extra_args", `--signing_helper_with_files ${managed.avbSigningHelper}`]
-    const sign: Operation = { tool: path.join(tools, "sign_target_files_apks"), args: ["-p", path.dirname(tools), ...token, "-o", "-d", dir, ...apkArgs, ...apexArgs, ...apexHelper, ...boot,
+    const threads = options.threads ?? (managed === undefined ? defaultKeyFileThreads(defaultMaxKeyFileThreads) : minSigningThreads)
+    const sign: Operation = { tool: path.join(tools, "sign_target_files_apks"), args: ["-p", path.dirname(tools), "--threads", String(threads), ...token, "-o", "-d", dir, ...apkArgs, ...apexArgs, ...apexHelper, ...boot,
       "--package_key", otaKey, ...signerArgs, unsigned, signed] }
     const pack: Operation = { tool: path.join(tools, "ota_from_target_files"), args: ["-p", path.dirname(tools), ...token, "-k", otaKey, ...signerArgs,
       ...(previous === undefined ? [] : ["-i", previous.file]), signed, ota] }
