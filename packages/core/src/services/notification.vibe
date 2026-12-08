@@ -495,7 +495,8 @@ effect function ensureGroupedNotification(
 ) {
   const admitted = copyNotification(input)
   return try enqueueWrite(inbox, effect {
-    const grouped = inbox.notifications.filter((entry) => entry.groupKey === admitted.groupKey)
+    const now = Date.now()
+    const grouped = inbox.notifications.filter((entry) => entry.groupKey === admitted.groupKey && !isExpired(entry, now))
     if (grouped.length === 1 && try foreignSync(() => isExact(copyNotification(grouped[0])))) {
       return withNativeCoordinates(inbox, grouped[0])
     }
