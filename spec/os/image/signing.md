@@ -266,7 +266,8 @@ pure val macPolicyValues = Set({ signers: List(releasePlatformSigner), expected:
 pure def macPermissionsMatch(macPolicy: MacPermissions): bool = macPolicy.expected == macPolicy.observed
 pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
   macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
-    macFiles.some(f => f.observed.some(d => d.assignments.some(a => a.scope == "" and a.seinfo == "platform")))
+    macFiles.some(f => f.signers.some(s => s.platform and s.releasePlatform) and
+      f.observed.some(d => d.assignments.some(a => a.scope == "" and a.seinfo == "platform")))
 pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
   { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
   { sourceCertificate: false, platform: false, releasePlatform: false })
