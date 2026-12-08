@@ -93,7 +93,7 @@ interface DomainProOffer {
   readonly googleHostedDomain?: string | undefined
 }
 
-export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: string | undefined, now: number, givenName?: string, offer?: DomainProOffer) {
+export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: string | undefined, now: number, givenName?: string, offer?: DomainProOffer): Landed!AccountFailure {
   const identity = plain(given)
   const normalizedEmail = normalEmail(verifiedEmail)
   const observedEmail = identity.method === "EmailSignIn" ? identity.subject : normalizedEmail

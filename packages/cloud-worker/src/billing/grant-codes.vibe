@@ -9,7 +9,7 @@ import { json, jsonBody, type Route } from "../http/routes.vibe"
 import { newId, randomOctets } from "../shared/credential-crypto.vibe"
 import { admitAll } from "../shared/rate-limit.vibe"
 import { keyedDigest } from "../shared/sealing.vibe"
-import { Store, toText, type Tx } from "../store/connection.vibe"
+import { Store, StoreFailure, toText, type Tx } from "../store/connection.vibe"
 import { loadRow, outputRows, RowCorrupt, stepRow } from "../store/rows.vibe"
 import { closePeriods, openGrantMonths } from "./allowance.vibe"
 import { normalizeSubscriptionCode, writeGrantCodeUnits } from "@elizaos/cloud"
@@ -306,20 +306,22 @@ effect function redeemAuthorizedCode(tx: Tx, organizationId: string, key: string
   return { replayed: answer.replayed, grant, entitlement: { plan } } satisfies RedeemAnswer
 }
 
-export effect function issueDomainPro(tx: Tx, organizationId: string, now: number) {
-  const current = try tx.query(
-    "SELECT 1 FROM grants WHERE organization_id = $1 AND plan_key = 'pro_monthly' AND effective_from <= $2 AND effective_until IS NULL AND NOT revoked",
-    [organizationId, now]
-  )
-  if (current.length > 0) return
-  const key = `domain-lifetime-pro:${organizationId}`
-  const state = try mintedState({
-    type: "mint", family: "domain-lifetime-pro", planKey: "ProMonthly", term: { tag: "TermLifetime" },
-    requiresNoPaidPlan: false, maxRedemptions: 1, expiry: { tag: "NeverExpires" }
-  })
-  if (try insertCode(tx, key, state, now, false, null)) {
-    try redeemAuthorizedCode(tx, organizationId, key, key, { found: true, state }, true, now)
-  }
+export effect function issueDomainPro(tx: Tx, organizationId: string, now: number): void!StoreFailure {
+  try mapError(effect {
+    const current = try tx.query(
+      "SELECT 1 FROM grants WHERE organization_id = $1 AND plan_key = 'pro_monthly' AND effective_from <= $2 AND effective_until IS NULL AND NOT revoked",
+      [organizationId, now]
+    )
+    if (current.length > 0) return
+    const key = `domain-lifetime-pro:${organizationId}`
+    const state = try mintedState({
+      type: "mint", family: "domain-lifetime-pro", planKey: "ProMonthly", term: { tag: "TermLifetime" },
+      requiresNoPaidPlan: false, maxRedemptions: 1, expiry: { tag: "NeverExpires" }
+    })
+    if (try insertCode(tx, key, state, now, false, null)) {
+      try redeemAuthorizedCode(tx, organizationId, key, key, { found: true, state }, true, now)
+    }
+  }, (cause) => new StoreFailure({ operation: "issue-domain-pro", cause }))
 }
 
 effect function claimAssignment(tx: Tx, caller: RecipientAccount, key: string, now: number): Assignment!{ readonly _tag: string }!Deployment {
