@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import zipfile
@@ -82,7 +83,21 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
     certs = {row['name']: row for row in rows(source.read('META/apkcerts.txt').decode())}
     misc = dict(line.split('=', 1) for line in source.read('META/misc_info.txt').decode().splitlines() if '=' in line)
     for name in source.namelist():
-        data, base = source.read(name), os.path.basename(name)
+        base = os.path.basename(name)
+        if name.endswith('.apk') and certs.get(base, {}).get('certificate') in ('PRESIGNED', 'EXTERNAL'):
+            output = zipfile.ZipInfo(name)
+            output.compress_type = zipfile.ZIP_DEFLATED
+            change = cfg.get('changePresigned', {}).get(base)
+            with source.open(name) as original, target.open(output, 'w') as copied:
+                if change == 'longer':
+                    copied.write(b'X')
+                elif change in ('shorter', 'different'):
+                    first = original.read(1)
+                    if change == 'different':
+                        copied.write(bytes([first[0] ^ 1]))
+                shutil.copyfileobj(original, copied, 256 * 1024)
+            continue
+        data = source.read(name)
         if name == 'META/apkcerts.txt':
             out = []
             for row in rows(data.decode()):
