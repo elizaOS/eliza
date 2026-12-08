@@ -1,4 +1,4 @@
-// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { decrypt, generate, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
@@ -24,6 +24,18 @@ module node {
     return new X509Certificate(Buffer.from(pem)).fingerprint256.replaceAll(":", "").toLowerCase()
   }
 
+  /** @throws {Error} */
+  export function certificateHex(pem: Uint8Array): string {
+    return new X509Certificate(Buffer.from(pem)).raw.toString("hex")
+  }
+
+  export async function sourceCertificate(file: string): Promise<Uint8Array> {
+    await mkdir(path.dirname(file), { recursive: true })
+    await promisify(execFile)("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=Android",
+      "-days", "1", "-keyout", "/dev/null", "-out", file])
+    return readFile(file)
+  }
+
   /** @throws {never} */
   export function expectedDefaultKeyFileThreads(): number {
     try {
@@ -44,11 +56,13 @@ module node {
     return { file: destination, sha256: createHash("sha256").update(raw).digest("hex") }
   }
 }
-import { certificateSha256, expectedDefaultKeyFileThreads, packArchive, sha256 } from node
+import { certificateHex, certificateSha256, expectedDefaultKeyFileThreads, packArchive, sha256, sourceCertificate } from node
 
 const LAUNCHER_CERT = "a".repeat(64)
 const FACTORY_SHA256 = "b".repeat(64)
 const VIRTUAL_PRODUCT_NAME = "fixture_cf_x86_64_phone"
+const PLATFORM_SOURCE = "build/make/target/product/security/platform"
+const MAC_PERMISSIONS = ["SYSTEM/etc/selinux/plat_mac_permissions.xml", "VENDOR/etc/selinux/vendor_mac_permissions.xml"]
 const KEY_MANIFEST = {
   schemaVersion: 1,
   keys: [
@@ -158,6 +172,8 @@ effect function signingFixture() {
   const settingsApk = try tryPromise(() => packArchive(path.join(root, "stage-settings"), path.join(root, "settings.apk"), [["CERT", platformCertSha256]]))
   const launcherApkBytes = try files.readFile(launcherApk.file)
   const settingsApkBytes = try files.readFile(settingsApk.file)
+  const sourcePlatform = try tryPromise(() => sourceCertificate(path.join(checkout, `${PLATFORM_SOURCE}.x509.pem`)))
+  const macPermissions = `<?xml version="1.0" encoding="utf-8"?>\n<policy>\n  <signer signature="${try Effect.try(() => certificateHex(sourcePlatform))}" >\n    <seinfo value="platform" />\n  </signer>\n</policy>\n`
   const targetFiles = try tryPromise(() => packArchive(path.join(root, "stage-target"), path.join(root, "target-files.zip"), [
     ["META/apkcerts.txt", [
       'name="FixtureHome.apk" certificate="PRESIGNED" private_key=""',
@@ -170,6 +186,8 @@ effect function signingFixture() {
     ].join("\n") + "\n"],
     ["PRODUCT/priv-app/FixtureHome/FixtureHome.apk", launcherApkBytes],
     ["SYSTEM/priv-app/Settings/Settings.apk", settingsApkBytes],
+    ["SYSTEM/build.prop", "ro.system.build.fingerprint=fixture/release\nro.build.date.utc=1\n"],
+    ...MAC_PERMISSIONS.map((entry): readonly [string, string] => [entry, macPermissions]),
   ]))
   const toolsDir = path.join(root, "releasetools", "bin")
   const argvLog = path.join(root, "sign-argv.json")
@@ -195,7 +213,7 @@ effect function signingFixture() {
     targetFiles: targetFiles.file,
     targetFilesSha256: targetFiles.sha256,
     out: path.join(root, "out-default"),
-    keyMap: { "build/make/target/product/security/platform": "platform" },
+    keyMap: { [PLATFORM_SOURCE]: "platform" },
   }
   const managed = {
     pkcs11Config,
@@ -203,7 +221,7 @@ effect function signingFixture() {
     payloadSigner,
     payloadSignerSignatureSize: 512,
   }
-  return { root, argvLog, baseRequest, managedKeysDir, managed }
+  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed }
 }
 
 it.live("passes bounded default --threads for key-files and 1 for managed signing, honors valid overrides, and refuses invalid thread counts (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
@@ -325,3 +343,39 @@ it.live("accepts identical repeated properties in VENDOR/build.prop while refusi
     })
   }
 }, 60_000)
+
+it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP platform certificate, and look each source certificate up in the source root (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const fixture = try signingFixture()
+      const doubles = try path.fromFileUrl(new URL("./fixtures/aosp-releasetools/", import.meta.url))
+      const tools = path.join(fixture.root, "aosp-releasetools", "bin")
+      for (const name of ["sign_target_files_apks", "ota_from_target_files", "apksigner"]) {
+        try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
+      }
+      const request = { ...fixture.baseRequest, releasetools: tools, apksigner: path.join(tools, "apksigner") }
+      const signed = (mock: object, out: string) => effect {
+        try writeTree(tools, { "mock.json": JSON.stringify(mock) })
+        return (signRelease(try signReleaseRequest({ ...request, out: path.join(fixture.root, out) }, false)) |> map(%, () => "")) catch (error) =>
+          error._tag === "SigningRefused" ? error.reason : error._tag
+      }
+      const calls = effect {
+        const log = path.join(tools, "calls.jsonl")
+        return (try files.exists(log)) ? (try files.readFileString(log)).split("\n").filter((line) => line.startsWith('["sign_target_files_apks"')).length : 0
+      }
+
+      assert.strictEqual(try signed({ keepMacCertificates: true }, "out-kept"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 1)
+
+      assert.match(try signed({}, "out-replaced"), /^vbmeta refused/)
+      assert.strictEqual(try calls, 2)
+
+      try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
+      assert.strictEqual(try signed({}, "out-missing"), `The source root has no certificate for mapped key ${PLATFORM_SOURCE}`)
+      assert.strictEqual(try calls, 2)
+    })
+  }
+}, 120_000)

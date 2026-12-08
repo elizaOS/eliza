@@ -230,6 +230,39 @@ pure def lawResignedApexCarriesThePayloadKey(p: PackageCheck): bool =
   (packageAdmitted(p) and not(p.presigned)) implies p.kind != ApexPackage({ payloadKeyMatches: false })
 ```
 
+### A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages
+
+The platform release tools rewrite each `*_mac_permissions.xml` by reading
+every mapped source certificate relative to where they run, and skip one
+they cannot find without a word. So signing runs from the verified source
+root, and refuses before anything runs when a mapped APK source has no
+certificate there. After signing, no signer of a mac_permissions file may
+still be a mapped source certificate, each source certificate the unsigned
+file trusted is trusted in the signed file as its release certificate, and
+every signer with the `platform` seinfo is the release platform
+certificate, of which there is at least one. Otherwise system apps get the
+default seinfo and the device cannot boot, or a key anyone holds keeps a
+system domain; no update package is built.
+
+```quint
+type MacSigner = { sourceCertificate: bool, platform: bool, releasePlatform: bool }
+type MacPermissions = { signers: List[MacSigner], everySourceReplaced: bool }
+pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
+pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
+  macFiles.every(f => f.everySourceReplaced and f.signers.every(s => macSignerAdmitted(s))) and
+    macFiles.some(f => f.signers.some(s => s.platform))
+pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
+pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
+  { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
+  { sourceCertificate: false, platform: false, releasePlatform: false })
+pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), everySourceReplaced: true }),
+  List({ signers: List(releasePlatformSigner), everySourceReplaced: false }),
+  List({ signers: List(releasePlatformSigner), everySourceReplaced: true }, { signers: List(), everySourceReplaced: true }))
+pure def lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles: List[MacPermissions], macSigner: MacSigner): bool =
+  (macSigner.sourceCertificate or (macSigner.platform and not(macSigner.releasePlatform))) implies
+    not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), everySourceReplaced: true })))
+```
+
 ### A release descriptor is refused while a field is unset, a signer or AVB key is unpinned, the lock hash differs or the lock is development-only
 
 The shell counts the descriptor's unset values (empty, null, `UNSET`,

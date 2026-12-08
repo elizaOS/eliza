@@ -6,8 +6,11 @@ tool's output: apkcerts.txt rows point at the mapped release keys, nested APK/AP
 entries carry a CERT entry holding the digest of the certificate the mapped release
 key would sign with, re-signed APEXes carry the release payload key, and IMAGES/
 holds minimal AVB vbmeta structs (header and chain-partition descriptors only, no
-signature) with the configured rollback index. mock.json can skip a package, keep an
-APEX's test payload key or set the rollback index.
+signature) with the configured rollback index. Each *_mac_permissions.xml has every
+mapped source certificate replaced as the real tool's ReplaceCerts does: the source is
+read relative to the working directory and skipped silently when it is not there.
+mock.json can skip a package, keep an APEX's test payload key, keep the mac_permissions
+certificates or set the rollback index.
 """
 import base64
 import hashlib
@@ -40,10 +43,25 @@ DEFAULT = {'testkey': 'releasekey', 'devkey': 'releasekey', 'platform': 'platfor
            'media': 'media', 'networkstack': 'networkstack', 'sdk_sandbox': 'sdk_sandbox'}
 
 
+def der(pem_file):
+    pem = open(pem_file).read()
+    return base64.b64decode(''.join(line for line in pem.splitlines() if not line.startswith('-----')))
+
+
 def digest(name):
-    pem = open(os.path.join(keys, name + '.x509.pem')).read()
-    der = base64.b64decode(''.join(line for line in pem.splitlines() if not line.startswith('-----')))
-    return hashlib.sha256(der).hexdigest()
+    return hashlib.sha256(der(os.path.join(keys, name + '.x509.pem'))).hexdigest()
+
+
+def replace_certs(text):
+    mapping = {os.path.join(DEV, source): os.path.join(keys, key) for source, key in DEFAULT.items()}
+    mapping.update(pairs('-k'))
+    for old, new in mapping.items():
+        try:
+            old_hex, new_hex = der(old + '.x509.pem').hex(), der(new + '.x509.pem').hex()
+        except FileNotFoundError:
+            continue
+        text = re.sub(r'\b' + old_hex + r'\b', new_hex, text, flags=re.IGNORECASE)
+    return text
 
 
 def key_for(cert):
@@ -92,6 +110,8 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
                     row['private_key'] = os.path.join(keys, key + '.pk8')
                 out.append(' '.join('%s="%s"' % item for item in row.items()))
             data = ('\n'.join(out) + '\n').encode()
+        elif name.endswith('_mac_permissions.xml') and not cfg.get('keepMacCertificates'):
+            data = replace_certs(data.decode()).encode()
         elif name.endswith('.apk') and base not in cfg.get('skip', []) and base in certs and key_for(certs[base]['certificate']):
             data = repack(data, {'CERT': digest(key_for(certs[base]['certificate']))})
         elif name.endswith('.apex') and base in containers and base not in cfg.get('skip', []):
