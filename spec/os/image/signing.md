@@ -238,29 +238,41 @@ they cannot find without a word. So signing runs from the verified source
 root, and refuses before anything runs when a mapped APK source has no
 certificate there. After signing, no signer of a mac_permissions file may
 still be a mapped source certificate, each source certificate the unsigned
-file trusted is trusted in the signed file as its release certificate, and
+file trusted maps to its enrolled release certificate on the same signer,
+with the same complete certificate selector set, global label or named-package
+labels. Every unmapped vendor certificate and assignment stays intact. File
+order, XML formatting and signer order do not change these assignments.
+Unsupported or ambiguous policy refuses signing, and
 every signer with the `platform` seinfo is the release platform
 certificate, of which there is at least one. Otherwise system apps get the
 default seinfo and the device cannot boot, or a key anyone holds keeps a
-system domain; no update package is built.
+system domain; no update package is built. A successful signing record names
+every checked target-files policy entry and its signed SHA-256 so the product
+can bind those entries to the images it distributes.
 
 ```quint
 type MacSigner = { sourceCertificate: bool, platform: bool, releasePlatform: bool }
-type MacPermissions = { signers: List[MacSigner], everySourceReplaced: bool }
+type MacAssignment = { scope: str, seinfo: str }
+type MacDirective = { selectors: List[str], assignments: List[MacAssignment] }
+type MacPermissions = { signers: List[MacSigner], expected: List[MacDirective], observed: List[MacDirective] }
+pure val platformDirective: MacDirective = { selectors: List("release"), assignments: List({ scope: "", seinfo: "platform" }) }
 pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
+pure def macPermissionsMatch(f: MacPermissions): bool = f.expected == f.observed
 pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
-  macFiles.every(f => f.everySourceReplaced and f.signers.every(s => macSignerAdmitted(s))) and
+  macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
     macFiles.some(f => f.signers.some(s => s.platform))
 pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
 pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
   { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
   { sourceCertificate: false, platform: false, releasePlatform: false })
-pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), everySourceReplaced: true }),
-  List({ signers: List(releasePlatformSigner), everySourceReplaced: false }),
-  List({ signers: List(releasePlatformSigner), everySourceReplaced: true }, { signers: List(), everySourceReplaced: true }))
+pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List({ ...platformDirective, assignments: List({ scope: "", seinfo: "other" }) }) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }, { signers: List(), expected: List(platformDirective), observed: List(platformDirective) }))
+pure def lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles: List[MacPermissions], f: MacPermissions): bool =
+  not(macPermissionsMatch(f)) implies not(macPermissionsAdmitted(macFiles.append(f)))
 pure def lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles: List[MacPermissions], macSigner: MacSigner): bool =
   (macSigner.sourceCertificate or (macSigner.platform and not(macSigner.releasePlatform))) implies
-    not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), everySourceReplaced: true })))
+    not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), expected: List(platformDirective), observed: List(platformDirective) })))
 ```
 
 ### A release descriptor is refused while a field is unset, a signer or AVB key is unpinned, the lock hash differs or the lock is development-only

@@ -1,0 +1,83 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+module node {
+  import { createHash, X509Certificate } from "node:crypto"
+  import { SaxesParser } from "saxes"
+
+  import type { MacDirective } from "../../gen/os__image__signing.effect.vibe"
+
+  function invalid(): never {
+    throw new Error("Unsupported or ambiguous SELinux mac_permissions policy")
+  }
+
+  function certificate(hex: string): string {
+    if (!/^(?:[0-9a-fA-F]{2})+$/.test(hex)) return invalid()
+    const der = Buffer.from(hex, "hex")
+    const parsed = new X509Certificate(der)
+    if (!parsed.raw.equals(der)) return invalid()
+    return createHash("sha256").update(der).digest("hex")
+  }
+
+  /** @throws {Error} */
+  export function macDirectives(xml: string): MacDirective[] {
+    const parser = new SaxesParser({ xmlns: false })
+    const path: string[] = []
+    const directives: MacDirective[] = []
+    let current: MacDirective | undefined
+    let scope = ""
+    parser.on("doctype", invalid)
+    parser.on("processinginstruction", invalid)
+    parser.on("cdata", invalid)
+    parser.on("text", (value) => { if (value.trim()) invalid() })
+    parser.on("opentag", ({ name, attributes }) => {
+      const parent = path.at(-1)
+      const keys = Object.keys(attributes)
+      const value = (field: string): string => {
+        const found = attributes[field]
+        if (keys.length !== 1 || !found) return invalid()
+        return found
+      }
+      if (name === "policy" && parent === undefined && keys.length === 0) {
+        path.push(name)
+        return
+      }
+      if (name === "signer" && parent === "policy") {
+        current = { selectors: keys.length ? [certificate(value("signature"))] : [], assignments: [] }
+      } else if (current && name === "cert" && parent === "signer") {
+        current.selectors.push(certificate(value("signature")))
+      } else if (current && name === "package" && parent === "signer") {
+        scope = value("name")
+        if (!/^[.\w]+$/.test(scope) || current.assignments.some((grant) => grant.scope === scope || !grant.scope)) invalid()
+      } else if (current && name === "seinfo" && (parent === "package" || parent === "signer")) {
+        const seinfo = value("value")
+        if (!/^[.\w]+$/.test(seinfo) || current.assignments.some((grant) => grant.scope === scope || !scope || !grant.scope)) invalid()
+        current.assignments.push({ scope, seinfo })
+      } else invalid()
+      path.push(name)
+    })
+    parser.on("closetag", ({ name }) => {
+      path.pop()
+      if (name === "package") {
+        if (!current?.assignments.some((grant) => grant.scope === scope)) invalid()
+        scope = ""
+      } else if (name === "signer") {
+        if (!current || !current.selectors.length || !current.assignments.length || new Set(current.selectors).size !== current.selectors.length) return invalid()
+        directives.push(current)
+        current = undefined
+      }
+    })
+    parser.write(xml).close()
+    return directives
+  }
+
+  /** @throws {Error} */
+  export function canonicalDirectives(directives: MacDirective[], replacements: ReadonlyMap<string, string | undefined>): MacDirective[] {
+    return directives.map(({ selectors, assignments }) => {
+      const keys = selectors.map((cert) => replacements.has(cert) ? replacements.get(cert) ?? invalid() : cert).sort()
+      if (new Set(keys).size !== keys.length) return invalid()
+      const grants = [...assignments].sort((a, b) => a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0)
+      const directive = { selectors: keys, assignments: grants }
+      return { order: JSON.stringify(directive), directive }
+    }).sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0).map((item) => item.directive)
+  }
+}
+export { macDirectives, canonicalDirectives } from node
