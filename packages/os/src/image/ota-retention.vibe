@@ -100,10 +100,11 @@ export effect function retainKnownGood(options: RetainKnownGoodOptions) {
   return { retained: true, archiveDir: archive, manifest: pinned, executed: false }
 }
 
-export effect function knownGoodRecoveryPlan(channelFile: string, archive: string) {
+export effect function knownGoodRecoveryPlan(channelFile: string, archiveDir: string) {
   const path = try Path.Path
   const { model: channel } = try releaseChannel((try readSigningJson(channelFile)).value)
   const files = try FileSystem.FileSystem
+  const archive = try files.realPath(archiveDir)
   const directory = try files.stat(archive)
   if (directory.type !== "Directory" || (directory.mode & 0o222) !== 0) throw new OtaRefused({ reason: "Recovery requires a completed read-only archive; retain the signed inputs in a new directory" })
   const manifest = try decodeManifest((try readSigningJson(path.join(archive, manifestFile))).value)

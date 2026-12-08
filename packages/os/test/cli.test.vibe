@@ -776,13 +776,20 @@ it.live('Record full and incremental OTA identity and report where a failed appl
   for (const entry of entries) assert.strictEqual((try files.stat(`${knownGood}/${entry}`)).mode & 0o222, 0)
   const currentArchive = `${root}/current-recovery`
   try files.symlink(knownGood, currentArchive)
-  const recoveryPlan = () => knownGoodRecoveryPlan(`${root}/channel.json`, currentArchive)
-  const recovered = try recoveryPlan()
+  const recovered = try knownGoodRecoveryPlan(`${root}/channel.json`, currentArchive)
   assert.strictEqual(recovered.executed, false)
   assert.strictEqual(recovered.fingerprint, fingerprint)
+  const replacement = `${root}/later-release`
+  try files.makeDirectory(replacement)
+  try files.writeFileString(`${replacement}/signed-image.zip`, "different recovery image")
+  try files.symlink(replacement, `${root}/next-recovery`)
+  try files.rename(`${root}/next-recovery`, currentArchive)
+  const plannedImage = recovered.steps.at(-1)?.at(-1)
+  if (plannedImage === undefined) assert.fail("The recovery plan must name its verified factory image")
+  assert.deepStrictEqual(try files.readFile(plannedImage), try files.readFile(`${root}/signed-image.zip`))
   assert.strictEqual((try retain()).status, 1)
   try files.chmod(knownGood, 0o700)
-  assert.strictEqual((try Effect.flip(recoveryPlan()))._tag, "OtaRefused")
+  assert.strictEqual((try Effect.flip(knownGoodRecoveryPlan(`${root}/channel.json`, knownGood)))._tag, "OtaRefused")
   assert.strictEqual((try retain()).status, 1)
   assert.strictEqual((try files.stat(knownGood)).mode & 0o777, 0o700)
   const historical = (file: string) => effect {
