@@ -267,8 +267,10 @@ function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
     if (level !== "5" || text === "" || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
-    return typeof left === "number" && typeof top === "number" && typeof width === "number" && typeof height === "number"
-      ? [{ left: Math.round(left * scaleX), top: Math.round(top * scaleY), width: Math.round(width * scaleX), height: Math.round(height * scaleY), text }] : []
+    if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
+    const scaledLeft = Math.round(left * scaleX)
+    const scaledTop = Math.round(top * scaleY)
+    return [{ left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }]
   })
 }
 
