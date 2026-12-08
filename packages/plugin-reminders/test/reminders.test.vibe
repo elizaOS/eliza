@@ -9,6 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
+import { createItem, createList, emptyReminders } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -764,5 +765,15 @@ it.effect("Preserve reminder delivery records across restarts without replacing 
       afterSnoozeDeadline: ["rem-pending", "rem-snoozed"],
       corruptTag: "ReminderRecordsUnavailable",
     },
+  ))
+})
+
+it.effect("Capping a reminder title, notes or list name does not split an astral character (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const document = emptyReminders(start)
+  const item = createItem(document, start, { id: "rem-astral", title: `${"a".repeat(239)}\u{1F600}`, notes: `${"b".repeat(1999)}\u{1F600}` }).value
+  const list = createList(document, start, { id: "list-astral", name: `${"c".repeat(79)}\u{1F600}` }).value
+  try Effect.try(() => assert.deepStrictEqual(
+    [item.title, item.notes, list.name],
+    ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
