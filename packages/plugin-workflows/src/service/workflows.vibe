@@ -574,7 +574,7 @@ effect function settleUncertain(
   const cancelled = row.execution.cancelAsked
   const asked = cancelled ? row : try executed(row, { type: "askCancellation" })
   const settled = try executed(
-    { ...asked, ...(cancelled ? {} : { error: WORKER_UNCERTAIN_TEXT }), events: [...asked.events, try event(cancelled ? "RunCancelled" : "RunFailed")] },
+    { ...asked, ...(cancelled || asked.error !== undefined ? {} : { error: WORKER_UNCERTAIN_TEXT }), events: [...asked.events, try event(cancelled ? "RunCancelled" : "RunFailed")] },
     { type: "confirmCancellation", native: cancelled ? "NativeRunCancelled" : "NativeResultMissing" },
   )
   return try finishApprovals(settled)
@@ -1725,7 +1725,8 @@ export effect function openWorkflows(host: WorkflowHost) {
       const recovered = restarted.generated !== undefined && restarted.generated.pending !== ""
         ? { ...(try journaled(restarted, { type: "recoverEffect", receiptFound: false })), error: "The agent stopped while a model call was in flight, so its outcome is unknown. It was not sent again." }
         : restarted
-      try persist(try executed(recovered, { type: "observeUncertain", workerKnownLive: false }))
+      const uncertain = try executed(recovered, { type: "observeUncertain", workerKnownLive: false })
+      try persist(try settleUncertain(uncertain, rows))
     } else if (restarted.generated !== undefined && (restarted.execution.phase === "WaitingTimer" || restarted.execution.phase === "WaitingEvent")) {
       if (restarted !== row) try persist(restarted)
       try armWake(restarted)

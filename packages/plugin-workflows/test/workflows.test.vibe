@@ -1664,6 +1664,70 @@ it.effect('Recover a run left uncertain by a dead worker and queue its next occu
   try check(() => assert.deepStrictEqual(runs.map((found) => found.occurrence?.status), ["ready", "ready"]))
 })
 
+it.effect('Settle a run persisted as RunningWorker on the first host restart and queue its next occurrence instead of recording an overlap (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped")', effect () => {
+  const silent: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: Effect.never, alive: succeed(true), close: Effect.void }) }
+  const rig = try harness({ worker: silent })
+  const every = manual("Every midnight", greeting.steps, { trigger: { kind: "time", localTime: "00:00", timeZone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] } })
+  const { receipt } = try saved(rig, every)
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const version = Number(on.versionId.slice(1))
+  const midnight = Math.floor(Date.now() / 86_400_000) * 86_400_000
+  try TestClock.setTime(midnight + 60_000)
+  try rig.service.fire({ workflowId: receipt.workflowId, armVersion: version, scheduledAt: midnight }, rig.digests.fire)
+  const first = (try rig.client.executions(receipt.workflowId))[0]
+  if (first === undefined) return try die(new Error("The first occurrence did not queue"))
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const current = try rig.service.runOf(first.id)
+    if (current.execution.phase === "RunningWorker") break
+    try TestClock.withLive(sleep("5 millis"))
+  }
+  const running = try rig.service.runOf(first.id)
+  try check(() => assert.deepStrictEqual([running.execution.phase, running.execution.worker, running.finished], ["RunningWorker", true, false]))
+  try rig.service.stop()
+  const restarted = try openWorkflows(rig.host)
+  try addFinalizer(() => restarted.stop())
+  try restarted.start()
+  const recovered = try rig.service.runOf(first.id)
+  try check(() => assert.deepStrictEqual([recovered.execution.phase, recovered.finished, recovered.error], ["ExecutionFailed", true, "The worker stopped without a terminal receipt; what it did is unknown."]))
+  const beforeNext = try rig.client.executions(receipt.workflowId)
+  try check(() => assert.deepStrictEqual(beforeNext.map((found) => found.id), [first.id]))
+  try TestClock.adjust(86_400_000)
+  const nextMidnight = midnight + 86_400_000
+  try rig.service.fire({ workflowId: receipt.workflowId, armVersion: version, scheduledAt: nextMidnight }, rig.digests.fire)
+  const runs = try rig.client.executions(receipt.workflowId)
+  try check(() => assert.deepStrictEqual(runs.map((found) => found.occurrence?.status), ["ready", "ready"]))
+})
+
+it.live('Keep the model-call error when a generated run left mid-call is settled on the first host restart (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"; spec/workflow/generated.md, "An effect is dispatched at most once, and an effect whose receipt is lost is never sent again")', effect () => {
+  const rig = try harness({ draft: () => undefined })
+  const created = (try rig.request("/api/workflow/workflows", {
+    name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "61616161-6161-4616-8616-616161616161",
+  })) as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }
+  try rig.request(`/api/workflow/workflows/${created.receipt.workflowId}/review`, { expectedVersionId: created.receipt.versionId, sourceDigest: created.receipt.sourceDigest })
+  const on = try rig.client.activate(created.receipt.workflowId, created.receipt.versionId)
+  const run = try rig.client.run(created.receipt.workflowId, on.versionId, () => succeed(undefined))
+  const asking = try settled(rig.client, run, (found) => found.status === "waiting-approval")
+  const approval = (try rig.client.approvals(asking))?.approvals[0]
+  if (approval === undefined) return try die(new Error("The generated approval was not requested"))
+  try rig.client.decideApproval(asking, approval, true)
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const current = try rig.service.runOf(run.id)
+    if (current.execution.phase === "RunningWorker" && (current.generated?.pending ?? "") !== "") break
+    try sleep("5 millis")
+  }
+  const pending = try rig.service.runOf(run.id)
+  try check(() => assert.deepStrictEqual([pending.execution.phase, (pending.generated?.pending ?? "") !== ""], ["RunningWorker", true]))
+  try rig.service.stop()
+  const restarted = try openWorkflows(rig.host)
+  try addFinalizer(() => restarted.stop())
+  try restarted.start()
+  const recovered = try rig.service.runOf(run.id)
+  try check(() => assert.deepStrictEqual([recovered.execution.phase, recovered.finished, recovered.error],
+    ["ExecutionFailed", true, "The agent stopped while a model call was in flight, so its outcome is unknown. It was not sent again."]))
+  const runs = try rig.client.executions(created.receipt.workflowId)
+  try check(() => assert.deepStrictEqual(runs.map((found) => found.id), [run.id]))
+}, 120_000)
+
 const countingSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
   await ctx.sleep("pause", 1)
@@ -1778,10 +1842,10 @@ it.live(`Recover a parked workflow without creating a second execution, past row
     ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 2]))
   try check(() => assert.deepStrictEqual(
     [
-      overageRecovered.status, overageRecovered.finished, overageRecovered.reconciliation?.state,
+      overageRecovered.status, overageRecovered.finished, overageRecovered.reconciliation?.state, overageRecovered.error?.message,
       overageRecovered.budget?.phase, overageRecovered.budget?.modelCallsUsed, overageRecovered.budget?.tokensUsed, overageRecovered.budget?.providerUsageOverage,
     ],
-    ["running", false, "outcome-unknown", "BudgetUsageOverage", 1, 0, providerUsageOverage]))
+    ["failed", true, undefined, "The worker stopped without a terminal receipt; what it did is unknown.", "BudgetUsageOverage", 1, 0, providerUsageOverage]))
 }, 120_000)
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
