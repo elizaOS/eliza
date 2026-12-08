@@ -566,6 +566,26 @@ function formatSearchMatches(
   return { matches, total: found.messages.total }
 }
 
+effect function conversationsWithColdReads(
+  web: SlackWeb,
+  account: SlackAccount,
+  channels: readonly (typeof Channel.Type)[],
+  counts: ReadonlyMap<string, Counted>,
+): readonly SlackConversation[]!SlackFailure {
+  const value: SlackConversation[] = []
+  for (const channel of channels) {
+    const read = channel.last_read
+    if ((read !== undefined && read !== null && read !== "") || counts.get(channel.id) !== undefined) {
+      value.push(conversationOf(channel))
+      continue
+    }
+    const info = slackMethod(web, "conversations.info", { channel: channel.id }, account.token, ChannelInfo) catch () => undefined
+    const detail = info?.channel.last_read
+    value.push(detail === undefined || detail === null || detail === "" ? conversationOf(channel) : conversationOf({ ...channel, last_read: detail }))
+  }
+  return value
+}
+
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const caches = new Map<string, Cache>()
   const counting = new Map<string, Semaphore.Semaphore>()
@@ -588,17 +608,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const pages = try everyPage((cursor) => Effect.map(
         call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
         (answer) => ({ items: answer.channels, next: answer.response_metadata?.next_cursor ?? undefined })))
-      const value: SlackConversation[] = []
-      for (const channel of pages.items) {
-        const read = channel.last_read
-        if ((read !== undefined && read !== null && read !== "") || cache.counts.get(channel.id) !== undefined) {
-          value.push(conversationOf(channel))
-          continue
-        }
-        const info = call(account, "conversations.info", { channel: channel.id }, ChannelInfo) catch () => undefined
-        const detail = info?.channel.last_read
-        value.push(detail === undefined || detail === null || detail === "" ? conversationOf(channel) : conversationOf({ ...channel, last_read: detail }))
-      }
+      const value = try conversationsWithColdReads(web, account, pages.items, cache.counts)
       return { at, userId: account.userId, complete: pages.complete, value }
     })
     cache.conversations = inventory
