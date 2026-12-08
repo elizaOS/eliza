@@ -132,6 +132,24 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       controls: [{ name: "a", dependsOn: ["a"] }],
     }))
     try Effect.try(() => assert.strictEqual(Exit.isFailure(selfLoop), true))
+
+  const duplicateParent = try exit(resolveFormDefinition({
+    formId: "duplicate-parent",
+    controls: [
+      { name: "billing", children: [{ name: "country" }] },
+      { name: "billing", children: [{ name: "zip" }] },
+    ],
+  }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(duplicateParent), true))
+
+  const parentThenLeaf = try exit(resolveFormDefinition({
+    formId: "parent-then-leaf",
+    controls: [
+      { name: "billing", children: [{ name: "zip" }] },
+      { name: "billing" },
+    ],
+  }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(parentThenLeaf), true))
   })
 })
 
