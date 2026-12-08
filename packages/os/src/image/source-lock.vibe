@@ -276,6 +276,79 @@ module node {
     }
     return apiFrom(text, /^\s*RELEASE_BOARD_API_LEVEL\s*:?=\s*([0-9]{6})\s*$/gm)
   }
+  async function boardText(root: string, file: string): Promise<string> {
+    requireInside(root, await realpath(file))
+    if (!(await lstat(file)).isFile()) throw new Error(`Expected a regular release input: ${file}`)
+    return utf8.decode((await readArtifact(file, 2 * 1024 * 1024)).bytes)
+  }
+  function releaseFields(text: string, allowed: Readonly<Record<string, RegExp>>, repeated: readonly string[]): Map<string, string[]> {
+    const tokens = /(?:\s+|#[^\r\n]*|([a-z_]+)(?:\s*:\s*("(?:(?!["\\])[\u0020-\uffff]|\\["\\])*"|[a-zA-Z_]+)|\s*:?\s*(\{\s*string_value\s*:\s*""\s*\})))/y
+    const fields = new Map<string, string[]>()
+    while (tokens.lastIndex < text.length) {
+      const token = tokens.exec(text)
+      if (token === null) throw new Error("Unsupported AOSP release configuration syntax")
+      const key = token[1]
+      if (key === undefined) continue
+      const value = token[2] ?? token[3] ?? ""
+      if (!Object.hasOwn(allowed, key) || !allowed[key]?.test(value) || (fields.has(key) && !repeated.includes(key))) throw new Error(`Unsupported or repeated release field: ${key}`)
+      const previous = fields.get(key)
+      if (previous === undefined) fields.set(key, [value])
+      else previous.push(value)
+    }
+    return fields
+  }
+  function releaseParents(release: string, text: string): string[] {
+    const identifier = /^"[a-z0-9_]+"$/
+    const fields = releaseFields(text, { name: identifier, inherits: identifier, aconfig_value_sets: /^"[A-Za-z0-9_.-]+"$/, prior_stages: identifier, disallow_lunch_use: /^(?:true|false)$/ }, ["inherits", "prior_stages", "aconfig_value_sets"])
+    if (fields.get("name")?.[0] !== JSON.stringify(release)) throw new Error(`AOSP release name differs from its file: ${release}`)
+    return (fields.get("inherits") ?? []).map((parent) => parent.slice(1, -1))
+  }
+  async function readBoardApi(root: string, path: string, pinnedReleaseProject: boolean): Promise<number> {
+    const selected = /^build\/release\/flag_values\/([a-z0-9_]+)\/RELEASE_BOARD_API_LEVEL\.textproto$/.exec(path)?.[1]
+    const missing = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+    if (selected === undefined) return boardApiFrom(path, await boardText(root, pathWithin(root, path)))
+    const project = await realpath(pathWithin(root, "build/release"))
+    requireInside(root, project)
+    const optional = async (path: string, boundary = project): Promise<string | undefined> => {
+      let file = project
+      for (const part of path.split("/")) {
+        file = join(file, part)
+        const entry = await lstat(file).catch((error: unknown) => { if (!missing(error)) throw error })
+        if (entry === undefined) return undefined
+        requireInside(boundary, await realpath(file))
+      }
+      return boardText(boundary, file)
+    }
+    const flagPath = (release: string) => `flag_values/${release}/RELEASE_BOARD_API_LEVEL.textproto`
+    const direct = await optional(flagPath(selected), root)
+    if (direct !== undefined) return boardApiFrom(path, direct)
+    if (!pinnedReleaseProject) throw new Error("Inherited board flags require the pinned build/release project")
+    const declaration = await boardText(project, pathWithin(project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto"))
+    const fields = releaseFields(declaration, { name: /^"RELEASE_BOARD_API_LEVEL"$/, namespace: /^"[a-zA-Z0-9_.-]+"$/, description: /^"/, containers: /^"(?:product|system|system_ext|vendor)"$/, workflow: /^MANUAL$/, value: /^\{/ }, ["containers"])
+    if (!["name", "namespace", "workflow", "value"].every((key) => fields.has(key))) throw new Error("The board flag has no supported manual declaration")
+    const implicitRoot = await optional("release_configs/root.textproto")
+    const resolved = new Map<string, number | undefined>()
+    const active = new Set<string>()
+    async function resolveRelease(release: string): Promise<number | undefined> {
+      if (resolved.has(release)) return resolved.get(release)
+      if (active.has(release)) throw new Error(`Cyclic release inheritance at ${release}`)
+      active.add(release)
+      const config = await boardText(project, pathWithin(project, `release_configs/${release}.textproto`))
+      const parents = releaseParents(release, config)
+      if (implicitRoot !== undefined && release !== "root") parents.unshift("root")
+      let value: number | undefined
+      for (const parent of new Set(parents)) value = (await resolveRelease(parent)) ?? value
+      const local = await optional(flagPath(release))
+      if (local !== undefined) {
+        value = boardApiFrom(flagPath(release), local)
+        if (value === 0) throw new Error(`Malformed board API flag for ${release}`)
+      }
+      active.delete(release)
+      resolved.set(release, value)
+      return value
+    }
+    return (await resolveRelease(selected)) ?? 0
+  }
   export async function observeSource(input: VerifySourceOptions, signal: AbortSignal): Promise<SourceObservation> {
     const selected = await expected(input.profile)
     const root = await realpath(input.sourceRoot)
@@ -338,13 +411,10 @@ module node {
       const factory = await hashArtifact(input.factory, Number.MAX_SAFE_INTEGER)
       facts.archive = factory.sha256
       facts.archiveBytes = factory.size
-      const boardPath = pathWithin(root, input.boardConfiguration)
       const vendorPath = pathWithin(root, input.vendorManifest)
-      requireInside(root, await realpath(boardPath))
       requireInside(root, await realpath(vendorPath))
-      const board = utf8.decode((await readArtifact(boardPath, 2 * 1024 * 1024)).bytes)
       const vendor = utf8.decode((await readArtifact(vendorPath, 4 * 1024 * 1024)).bytes)
-      facts.boardApi = boardApiFrom(boardPath, board)
+      facts.boardApi = await readBoardApi(root, input.boardConfiguration, known.includes("build/release"))
       facts.vintfApi = apiFrom(vendor, /<sepolicy>\s*<version>([0-9]{6})<\/version>\s*<\/sepolicy>/g)
     }
     facts.ignored.sort((a, b) => a.project < b.project ? -1 : a.project > b.project ? 1 : 0)
