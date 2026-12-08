@@ -10,7 +10,7 @@ module node {
   import { execFile } from "node:child_process"
   import { createHash, X509Certificate } from "node:crypto"
   import { createReadStream } from "node:fs"
-  import { mkdir, readFile, stat, truncate, writeFile } from "node:fs/promises"
+  import { copyFile, mkdir, readFile, stat, truncate, writeFile } from "node:fs/promises"
   import { availableParallelism } from "node:os"
   import path from "node:path"
   import { promisify } from "node:util"
@@ -49,9 +49,11 @@ module node {
   export async function stageLargeLauncher(root: string, target: string, payloadBytes: number) {
     const relativeApk = "PRODUCT/priv-app/FixtureHome/FixtureHome.apk"
     const directory = path.join(root, "stage-launcher")
-    const stagedTarget = path.join(root, "stage-target")
+    const stagedTarget = path.join(root, "stage-large-target")
     const apk = path.join(stagedTarget, relativeApk)
     const payload = path.join(directory, "payload")
+    await mkdir(path.dirname(apk), { recursive: true })
+    await copyFile(path.join(root, "launcher.apk"), apk)
     await writeFile(payload, "")
     await truncate(payload, payloadBytes)
     const run = promisify(execFile)
