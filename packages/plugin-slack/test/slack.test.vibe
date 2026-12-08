@@ -21,12 +21,17 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { slackUserAccounts } from "../src/user/accounts.vibe"
+import { slackWorkspaces } from "../src/user/workspace.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
   import { Redacted, Schema } from "effect"
   import { AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
   import type { FetchLike } from "@elizaos/core-node"
@@ -71,6 +76,10 @@ module node {
   }
 
   export const noteBytes = Buffer.from("local note")
+
+  export function slackStateDir(): string {
+    return mkdtempSync(join(tmpdir(), "slack-user-"))
+  }
 
   export async function outcome(work: () => Promise<unknown>): Promise<"accepted" | "failed"> {
     return work().then(() => "accepted" as const, () => "failed" as const)
@@ -136,7 +145,7 @@ module node {
     return runtime
   }
 }
-import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackStateDir, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -286,6 +295,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.equal((await call(routes, "POST", "/api/slack/oauth/start", { redirect: "unregistered" })).status, 409)
       assert.equal((await call(routes, "POST", "/api/slack/oauth/start", { redirectUri: compactRedirect })).status, 400)
 
+      slack.refuseIn("conversations.info", "CDESIGN", "channel_not_found")
       const started = await run(agent.startSignIn())
       const authorize = new URL(started.authorizeUrl)
       const compact = await run(agent.startSignIn({ redirect: "compact" }))
@@ -315,7 +325,6 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const kept = keptAccounts(host)
       assert.ok(kept.startsWith("sealed:v1:") && !kept.includes("xoxp"))
 
-      slack.refuseIn("conversations.info", "CDESIGN", "channel_not_found")
       const unread = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
       const countReads = () => slack.calls.filter((method) => method === "conversations.info").length
@@ -1387,6 +1396,31 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       }
     })
   })
+})
+
+describe("Cold Slack conversation order (spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\")", () => {
+  it.live("orders cold Slack conversations by last read instead of creation time (spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const run = <A, E>(work: A!E) => Effect.runPromise(work)
+    try promise(async () => {
+      slack.addChannel({ id: "COLD-A", name: "old-active", kind: "channel", members: [slack.owner, "UBOB"], created: 1672531200, lastRead: { [slack.owner]: "1700000450.000000" }, messages: [] })
+      slack.addChannel({ id: "COLD-B", name: "new-quiet", kind: "channel", members: [slack.owner, "UBOB"], created: 1700000000, lastRead: { [slack.owner]: "0" }, messages: [] })
+      const accounts = await run(slackUserAccounts({
+        web: { api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer },
+        file: `${slackStateDir()}/slack/accounts.json`,
+        signInRedirects: new Map<string, string>(),
+        settings: () => ({ clientId: "1111.2222", redirectUri: "app.example://slack/oauth/callback" }),
+        changed: () => Effect.void,
+      }))
+      const started = await run(accounts.startSignIn())
+      const authorize = new URL(started.authorizeUrl)
+      const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", authorize.searchParams.get("redirect_uri") ?? "")
+      const account = await run(accounts.finishSignIn(code, started.state))
+      const workspaces = slackWorkspaces({ api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer }, accounts)
+      const found = await run(workspaces.recent(account.accountId, 10))
+      assert.deepEqual(found.map((conversation) => conversation.id), ["COLD-A", "CDESIGN", "CGENERAL", "COLD-B", "DBOB"])
+    })
+  }))
 })
 
 describe('Slack security hardening for webhooks and inbound file downloads (spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads")', () => {

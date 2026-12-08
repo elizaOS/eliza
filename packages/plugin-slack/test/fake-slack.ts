@@ -75,6 +75,8 @@ export interface FakeChannelInput {
   topic?: string;
   purpose?: string;
   numMembers?: number;
+  created?: number;
+  updated?: number;
   lastRead?: Record<string, string>;
   messages?: FakeMessage[];
 }
@@ -88,6 +90,8 @@ interface FakeChannel {
   topic?: string;
   purpose?: string;
   numMembers?: number;
+  created?: number;
+  updated?: number;
   lastRead: Record<string, string>;
   messages: FakeMessage[];
 }
@@ -190,7 +194,8 @@ function view(channel: FakeChannel, user: string) {
     ...(channel.topic === undefined ? {} : { topic: { value: channel.topic } }),
     ...(channel.purpose === undefined ? {} : { purpose: { value: channel.purpose } }),
     ...(channel.numMembers === undefined ? {} : { num_members: channel.numMembers }),
-    last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: 1_699_000_000_000,
+    last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: channel.updated ?? 1_699_000_000_000,
+    ...(channel.created === undefined ? {} : { created: channel.created }),
   };
 }
 

@@ -197,7 +197,7 @@ function conversationOf(channel: typeof Channel.Type): SlackConversation {
   const topic = (channel.topic?.value ?? "").trim()
   const purpose = (channel.purpose?.value ?? "").trim()
   const memberCount = typeof channel.num_members === "number" && Number.isSafeInteger(channel.num_members) && channel.num_members >= 0 ? channel.num_members : undefined
-  const activity = Math.max((channel.updated ?? 0) * 1000, (channel.created ?? 0) * 1_000_000)
+  const activity = Math.max((channel.updated ?? 0) * 1000, (channel.created ?? 0) * 1_000_000, slackTsMicros(channel.last_read ?? "0"))
   return {
     id: channel.id, kind, name,
     ...(members === undefined ? {} : { members }),
