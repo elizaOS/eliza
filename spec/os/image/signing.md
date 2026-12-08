@@ -235,8 +235,10 @@ pure def lawResignedApexCarriesThePayloadKey(p: PackageCheck): bool =
 The platform release tools rewrite each `*_mac_permissions.xml` by reading
 every mapped source certificate relative to where they run, and skip one
 they cannot find without a word. So signing runs from the verified source
-root, and refuses before anything runs when a mapped APK source has no
-certificate there. After signing, no signer of a mac_permissions file may
+root, and refuses before either release tool runs when a mapped APK source
+has no certificate there. The shell checks the certificate against its
+pinned source project and any reviewed signer fingerprint of the unsigned
+APK before deriving the expected assignments. After signing, no signer of a mac_permissions file may
 still be a mapped source certificate, each source certificate the unsigned
 file trusted maps to its enrolled release certificate on the same signer,
 with the same complete certificate selector set, global label or named-package

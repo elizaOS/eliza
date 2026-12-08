@@ -233,7 +233,7 @@ effect function signingFixture() {
     payloadSigner,
     payloadSignerSignatureSize: 512,
   }
-  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget }
+  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget, platformCertSha256 }
 }
 
 it.live("passes bounded default --threads for key-files and 1 for managed signing, honors valid overrides, and refuses invalid thread counts (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
@@ -368,9 +368,10 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
         try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
       }
       const request = { ...fixture.baseRequest, releasetools: tools, apksigner: path.join(tools, "apksigner") }
-      const signed = (mock: object, out: string, target = { file: request.targetFiles, sha256: request.targetFilesSha256 }) => effect {
+      const signed = (mock: object, out: string, target = { file: request.targetFiles, sha256: request.targetFilesSha256 }, apkSourcePin?: string) => effect {
         try writeTree(tools, { "mock.json": JSON.stringify(mock) })
-        return (signRelease(try signReleaseRequest({ ...request, targetFiles: target.file, targetFilesSha256: target.sha256, out: path.join(fixture.root, out) }, false)) |> map(%, () => "")) catch (error) =>
+        return (signRelease(try signReleaseRequest({ ...request, targetFiles: target.file, targetFilesSha256: target.sha256, out: path.join(fixture.root, out),
+          ...(apkSourcePin === undefined ? {} : { apkSourceCertificateSha256: { [PLATFORM_SOURCE]: apkSourcePin } }) }, false)) |> map(%, () => "")) catch (error) =>
           error._tag === "SigningRefused" ? error.reason : error._tag
       }
       const calls = effect {
@@ -396,6 +397,9 @@ it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP pla
       assert.strictEqual(try calls, 5)
       assert.strictEqual(try signed({}, "out-only-scoped-platform", try fixture.scopedPlatformTarget),
         "SELinux mac_permissions do not trust exactly the release certificates: no global release platform signer")
+      assert.strictEqual(try calls, 6)
+      assert.strictEqual(try signed({}, "out-conflicting-source-key", undefined, fixture.platformCertSha256),
+        `Source certificate differs from its reviewed APK signer: ${PLATFORM_SOURCE}`)
       assert.strictEqual(try calls, 6)
       try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
       assert.strictEqual(try signed({}, "out-missing"), "Release source changed or does not match its lock")
