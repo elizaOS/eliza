@@ -119,7 +119,7 @@ export effect function setSendHandler(
     )
   }
   tables.sendHandlers.set(routeKey, handler)
-  if (kind === "Send handler") {
+  if (kind === "Send handler" && !tables.messageConnectors.has(routeKey)) {
     tables.messageConnectors.set(routeKey, normalizeMessageConnector(normalized))
   }
   tables.runtime.logger.debug(
