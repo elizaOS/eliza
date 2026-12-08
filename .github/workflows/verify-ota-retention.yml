@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: a4573fde7e537bac7472c8e20fb123746d5e0937
+      SOURCE: 36d4c09f33de44a95e1a2ee42f58350b913ea551
       VITEST_MAX_WORKERS: "1"
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: a4573fde7e537bac7472c8e20fb123746d5e0937
+          ref: 36d4c09f33de44a95e1a2ee42f58350b913ea551
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -45,30 +45,3 @@ jobs:
           cpus=$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))')
           taskset --cpu-list "$cpus" pnpm verify --concurrency=1
           git diff --exit-code HEAD
-  original:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: e0819d84b929785bf200fc665a16557b6bda90c6
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          job: build
-      - name: Build the original operator for the same Mac and signed inputs
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'e0819d84b929785bf200fc665a16557b6bda90c6'
-          pnpm exec turbo run build --filter=@elizaos/os --concurrency=2
-          tar -czf "$RUNNER_TEMP/os-dist.tgz" packages/os/dist packages/agent/dist packages/core/dist
-          (cd "$RUNNER_TEMP" && sha256sum os-dist.tgz > os-dist.sha256)
-          git diff --exit-code HEAD
-      - uses: actions/upload-artifact@v7
-        with:
-          name: compiled-os-operator-base
-          path: |
-            ${{ runner.temp }}/os-dist.tgz
-            ${{ runner.temp }}/os-dist.sha256
-          retention-days: 14
-          if-no-files-found: error
