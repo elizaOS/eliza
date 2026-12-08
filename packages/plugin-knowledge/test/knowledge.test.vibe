@@ -5,6 +5,7 @@ import {
   chunkText,
   cosineSimilarity,
   createKnowledgePlugin,
+  DocumentStoreUnavailable,
   knowledgeAction,
   knowledgeContextProvider,
   KnowledgeService,
@@ -17,13 +18,14 @@ import {
   scoreChunksBm25AndCosine,
 } from "../src/index.vibe"
 
-function knowledgeRuntime() {
+function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const cache = new Map<string, unknown>()
   const services = new Map<string, unknown>()
   const runtimeStub = {
     agentId: "00000000-0000-4000-8000-000000000001" as UUID,
     getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
     setCache: async <T,>(key: string, value: T) => {
+      if (refuse?.(key)) return false
       cache.set(key, value)
       return true
     },
@@ -163,6 +165,35 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.strictEqual(afterRemove.pinned, false)
       assert.strictEqual(hitsAfterRemove.length, 0)
     })
+  })
+
+  it.effect("Fails an ingest honestly when the cache refuses to store the payload or the document index (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const refusingPayload = knowledgeRuntime((key) => key.startsWith("knowledge:payload:"))
+    const payloadFailed = try Effect.flip(refusingPayload.knowledgeService.ingestDocumentEffect({
+      docId: "doc-refused-payload",
+      ownerId: "owner-1",
+      title: "Refused payload",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    }))
+    try Effect.try(() => {
+      assert.ok(payloadFailed instanceof DocumentStoreUnavailable)
+      assert.strictEqual(payloadFailed.reason, "Cache refused to store payload for doc-refused-payload.")
+    })
+    const searchableAfterPayloadRefusal = try refusingPayload.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => assert.strictEqual(searchableAfterPayloadRefusal.length, 0))
+
+    const refusingIndex = knowledgeRuntime((key) => key === "knowledge:documents:index")
+    const indexExit = try exit(refusingIndex.knowledgeService.ingestDocumentEffect({
+      docId: "doc-refused-index",
+      ownerId: "owner-1",
+      title: "Refused index",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(indexExit), true))
+    const visibleAfterIndexRefusal = try refusingIndex.knowledgeService.listDocumentsEffect("owner-1", false)
+    try Effect.try(() => assert.strictEqual(visibleAfterIndexRefusal.length, 0))
   })
 })
 
