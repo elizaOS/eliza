@@ -26,9 +26,9 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
           git diff --exit-code HEAD
-          pnpm --filter @elizaos/os build
+          pnpm exec turbo run build --filter=@elizaos/os --concurrency=2
           pnpm --filter @elizaos/os exec vitest run test/cli.test.vibe -t 'Record full and incremental OTA identity'
-          tar -C packages/os -czf "$RUNNER_TEMP/os-dist.tgz" dist
+          tar -czf "$RUNNER_TEMP/os-dist.tgz" packages/os/dist packages/agent/dist packages/core/dist
           (cd "$RUNNER_TEMP" && sha256sum os-dist.tgz > os-dist.sha256)
           git diff --exit-code HEAD
       - uses: actions/upload-artifact@v7
