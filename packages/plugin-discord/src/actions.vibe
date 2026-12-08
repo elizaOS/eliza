@@ -1,8 +1,9 @@
-// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/guildManagement.md, "Discord setup action declares its owner role, contexts, and inputs"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/voice.md, "Discord voice action declares its contexts, role, and inputs"
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/guildManagement.md, "Discord setup action declares its owner role, contexts, and inputs"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/voice.md, "Discord voice action declares its contexts, role, and inputs"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   authorizeManageServerDestination,
   defineAction,
   promoteSubactionsToActions,
+  truncateWellFormed,
   type Action,
   type Handled,
   type IAgentRuntime,
@@ -121,7 +122,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 15, 50))
       const msgs = await service.fetchConnectorMessages({ channelId: input.channelId, limit, accountId })
-      const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${m.content.slice(0, 240)}`)
+      const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No recent messages.", data: { count: msgs.length }, filed: [] }
     }),
     Search: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
@@ -130,7 +131,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!query) return { refused: "search requires query." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 25))
       const matches = await service.searchConnectorMessages({ channelId: input.channelId, query, limit, accountId })
-      const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${m.content.slice(0, 240)}`)
+      const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No matching messages.", data: { count: matches.length }, filed: [] }
     }),
     CreateThread: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
