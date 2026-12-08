@@ -357,18 +357,15 @@ export effect function resolveActionArgs<
   }
 
   const missing = missingRequiredKeys(chosen, subactions, mergedParams)
-  const finalMissing = missing.length > 0
-    ? missing
-    : parsed.missing.filter((key) => (subactions[chosen].required as readonly string[]).includes(key))
 
-  if (parsed.confidence < MIN_CONFIDENCE || finalMissing.length > 0) {
+  if (parsed.confidence < MIN_CONFIDENCE || missing.length > 0) {
     return {
       ok: false,
-      missing: finalMissing.length > 0 ? finalMissing : ["subaction"],
+      missing: missing.length > 0 ? missing : ["subaction"],
       clarification: buildClarificationMessage(
         actionName,
         chosen,
-        finalMissing,
+        missing,
       ),
       partial: mergedParams as Partial<TParams>,
     }

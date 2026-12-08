@@ -1,0 +1,103 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveActionArgs } from "../src/actions/resolve-action-args.vibe"
+import type { HandlerOptions } from "../src/types/components.vibe"
+
+module node {
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { Memory } from "../src/types/memory.vibe"
+
+  export function extractorRuntime(canned: string): IAgentRuntime {
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001",
+      useModel: async () => canned,
+      logger: {
+        warn: () => undefined,
+        error: () => undefined,
+        info: () => undefined,
+        debug: () => undefined,
+      },
+      reportError: () => undefined,
+    }
+    return runtime as unknown as IAgentRuntime
+  }
+
+  export function reminderMessage(): Memory {
+    return {
+      id: "00000000-0000-4000-8000-000000000002",
+      entityId: "00000000-0000-4000-8000-000000000003",
+      agentId: "00000000-0000-4000-8000-000000000001",
+      roomId: "00000000-0000-4000-8000-000000000004",
+      content: { text: "Remind me to buy milk" },
+      createdAt: Date.now(),
+    } as unknown as Memory
+  }
+}
+import { extractorRuntime, reminderMessage } from node
+
+describe("resolveActionArgs planner-supplied params (spec/core/actionPlanning.md, \"Story: Plan and execute tool calls\")", () => {
+  it.effect("does not report a planner-supplied required param as missing when the extractor lists it missing", () => effect {
+    const runtime = try Effect.try(() =>
+      extractorRuntime(
+        JSON.stringify({
+          action: "create",
+          params: {},
+          missing: ["title"],
+          confidence: 0.9,
+        }),
+      )
+    )
+    const message = try Effect.try(() => reminderMessage())
+    const result = try resolveActionArgs({
+      runtime,
+      message,
+      options: { parameters: { title: "Buy milk" } } as HandlerOptions,
+      actionName: "reminder",
+      subactions: {
+        create: {
+          description: "Create a reminder",
+          descriptionCompressed: "Create a reminder",
+          required: ["title"],
+        },
+      },
+    })
+    try Effect.try(() => {
+      assert.isTrue(result.ok)
+      if (result.ok) {
+        assert.strictEqual(result.params.title, "Buy milk")
+      }
+    })
+  })
+
+  it.effect("still reports a required param missing when neither the extractor nor the planner supplies it", () => effect {
+    const runtime = try Effect.try(() =>
+      extractorRuntime(
+        JSON.stringify({
+          action: "create",
+          params: {},
+          missing: ["title"],
+          confidence: 0.9,
+        }),
+      )
+    )
+    const message = try Effect.try(() => reminderMessage())
+    const result = try resolveActionArgs({
+      runtime,
+      message,
+      actionName: "reminder",
+      subactions: {
+        create: {
+          description: "Create a reminder",
+          descriptionCompressed: "Create a reminder",
+          required: ["title"],
+        },
+      },
+    })
+    try Effect.try(() => {
+      assert.isFalse(result.ok)
+      if (!result.ok) {
+        assert.deepEqual(result.missing, ["title"])
+      }
+    })
+  })
+})
