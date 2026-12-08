@@ -173,7 +173,7 @@ function statusWords(status: PhoneStatus): readonly string[] {
   const account = status.account
   return [
     ...(battery === undefined ? [] : [`battery ${battery.percent}%${powerWords(battery)}${battery.powerSave === true ? ", battery saver on" : ""}`]),
-    ...(status.volumes ?? []).map(({ stream, percent }) => `${streamWords[stream]} ${percent}%${percent === 0 ? " (muted)" : ""}`),
+    ...(status.volumes ?? []).map(({ stream, percent }) => `${streamWords[stream]} ${percent}%`),
     ...(status.appearance === undefined ? [] : [`display set to ${themeWords[status.appearance]}`]),
     ...(status.textSize === undefined ? [] : [`text size ${status.textSize}%`]),
     ...(account === undefined ? [] : [account.signedIn ? `Alpha account signed in${account.contact === undefined ? "" : ` as ${JSON.stringify(account.contact)}`}` : "no Alpha account signed in"]),
