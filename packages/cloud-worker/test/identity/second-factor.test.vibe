@@ -260,6 +260,7 @@ describe("WP1 Identity: second factor", () => {
       LEFT JOIN grants g ON g.organization_id = a.organization_id
       LEFT JOIN grant_codes c ON c.key = g.code_key
       LEFT JOIN allowance_periods p ON p.organization_id = a.organization_id
+        AND p.period_start <= g.effective_from AND g.effective_from < p.period_end
       LEFT JOIN subscriptions s ON s.key = a.organization_id
       ORDER BY a.email`
     ))).rows
