@@ -2094,12 +2094,6 @@ effect function closeFailedStreamIteration(record: StreamRecord, iteration: Stre
   try recordStreamFailure(record, error)
 }
 
-effect function closeUnrecordedStreamIteration(record: StreamRecord, iteration: StreamIteration) {
-  const inner = iteration.inner
-  iteration.phase = "closed"
-  try foreign(() => runInModelCallRecordingScope(record.recording, () => inner?.return?.()))
-}
-
 effect function nextStreamChunk(
   run: DispatchRun,
   source: TextStreamResult,
@@ -2140,7 +2134,7 @@ effect function endStreamIteration(
   ending: { returned: unknown } | { thrown: unknown },
 ): IteratorResult<string>!(Foreign | Error) {
   if (iteration.phase === "open") {
-    if ("thrown" in ending) try closeUnrecordedStreamIteration(record, iteration)
+    if ("thrown" in ending) try closeFailedStreamIteration(record, iteration, ending.thrown)
     else try closeStreamIteration(record, iteration)
   }
   iteration.phase = "closed"

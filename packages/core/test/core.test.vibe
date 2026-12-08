@@ -1470,20 +1470,46 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       },
     )))
     answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    try sleep("50 millis")
     try Effect.try(() => assert.deepStrictEqual(
-      [consumerThrown.first, consumerThrown.thrown !== undefined, truncatedCalls.length],
-      ["partial", true, 2],
+      [consumerThrown.first, consumerThrown.thrown !== undefined, truncatedCalls.length, failedResponses().length, successResponses().length],
+      ["partial", true, 3, 3, 0],
     ))
     consumerText.resolve("partial")
     consumerFinish.resolve("stop")
     try sleep("200 millis")
     try Effect.try(() => assert.deepStrictEqual(
       [failedResponses().length, successResponses().length],
-      [2, 1],
+      [3, 0],
+    ))
+    try host(() => runtime.registerPlugin({ name: "j03-consumer-throw-pending", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => ({ textStream: (async function* (): AsyncGenerator<string> { yield "partial" })(), text: new Promise<string>(() => {}), usage: Promise.resolve(undefined), finishReason: new Promise<string | undefined>(() => {}) }) } }))
+    const consumerPending = try host(() => Promise.resolve(runWithTrajectoryContext(
+      { trajectoryId: "j03-consumer-pending", trajectoryStepId: "j03-consumer-pending-step" },
+      async () => {
+        const result = await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "consumer throw pending", stream: true } as never, "j03-consumer-throw-pending") as {
+          textStream: AsyncIterableIterator<string>
+        }
+        const iterator = result.textStream[Symbol.asyncIterator]()
+        const first = await iterator.next()
+        let thrown: unknown
+        try {
+          await iterator.throw!(new Error("consumer aborted"))
+        } catch (error) {
+          thrown = error
+        }
+        return { first: first.value, thrown }
+      },
+    )))
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    try sleep("50 millis")
+    try Effect.try(() => assert.deepStrictEqual(
+      [consumerPending.first, consumerPending.thrown !== undefined, failedResponses().length, successResponses().length],
+      ["partial", true, 4, 0],
     ))
     try host(() => runtime.unloadPlugin("j03-truncated"))
     try host(() => runtime.unloadPlugin("j03-broken-stream"))
     try host(() => runtime.unloadPlugin("j03-consumer-throw"))
+    try host(() => runtime.unloadPlugin("j03-consumer-throw-pending"))
     try Effect.try(() => Object.assign(trajectory, defaults))
     try host(() => runtime.unloadPlugin("j03-host-trajectory"))
     try Effect.try(() => assert.deepStrictEqual(trajectoryFailures, [
