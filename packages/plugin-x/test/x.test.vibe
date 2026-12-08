@@ -337,10 +337,26 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             })
 
             const cjkChunks = splitTweetContent("東京".repeat(150), 280)
+            const urlWithTrail = `https://example.com"${"a".repeat(270)}`
+            const urlWithTrailChunks = splitTweetContent(urlWithTrail, 280)
+            const embeddedShortUrl = `ref:"https://a.co"${"a".repeat(270)}`
+            const embeddedShortUrlChunks = splitTweetContent(embeddedShortUrl, 280)
+            const quoteUrlWithTrail = `https://example.com"${"a".repeat(240)}`
+            const quoteUrlWithTrailChunks = splitTweetContent(quoteUrlWithTrail, 280, firstLimit)
             try Effect.try(() => {
               assert.strictEqual(cjkChunks.length, 3)
               assert.strictEqual(cjkChunks.join(""), "東京".repeat(150))
               assert.ok(cjkChunks.every((c) => countTwitterWeightedLength(c) <= 280))
+              assert.strictEqual(urlWithTrailChunks.join(""), urlWithTrail)
+              assert.ok(urlWithTrailChunks.length >= 2)
+              assert.ok(urlWithTrailChunks.every((c) => countTwitterWeightedLength(c) <= 280))
+              assert.strictEqual(embeddedShortUrlChunks.join(""), embeddedShortUrl)
+              assert.ok(embeddedShortUrlChunks.length >= 2)
+              assert.ok(embeddedShortUrlChunks.every((c) => countTwitterWeightedLength(c) <= 280))
+              assert.strictEqual(quoteUrlWithTrailChunks.join(""), quoteUrlWithTrail)
+              assert.ok(quoteUrlWithTrailChunks.length >= 2)
+              assert.ok(countTwitterWeightedLength(quoteUrlWithTrailChunks[0]!) <= firstLimit)
+              assert.ok(quoteUrlWithTrailChunks.slice(1).every((c) => countTwitterWeightedLength(c) <= 280))
               assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), true)
               assert.strictEqual(
                 isDuplicateTweetText("Ahead: shift, paradigm!", ["Paradigm shift ahead."]),

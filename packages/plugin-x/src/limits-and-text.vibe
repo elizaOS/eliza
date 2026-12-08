@@ -72,20 +72,51 @@ export function maxResultsFor(limit: number | undefined, min: number): number {
   return xClampMaxResults(normalized, min)
 }
 
-function splitTokenToBudget(token: string, limit: number): string[] {
+function tokenSegments(token: string): string[] {
+  const segments: string[] = []
+  let cursor = 0
+  URL_PATTERN.lastIndex = 0
+  for (const match of token.matchAll(URL_PATTERN)) {
+    const start = match.index ?? 0
+    if (start > cursor) {
+      for (const ch of token.slice(cursor, start)) segments.push(ch)
+    }
+    segments.push(match[0])
+    cursor = start + match[0].length
+  }
+  if (cursor < token.length) {
+    for (const ch of token.slice(cursor)) segments.push(ch)
+  }
+  return segments
+}
+
+function splitTokenToBudget(token: string, firstLimit: number, nextLimit: number): string[] {
   const parts: string[] = []
   let current = ""
-  let weight = 0
-  for (const ch of token) {
-    const cp = ch.codePointAt(0)
-    const chWeight = cp === undefined ? 1 : codePointWeight(cp)
-    if (weight + chWeight > limit && current.length > 0) {
+  const limitFor = () => (parts.length === 0 ? firstLimit : nextLimit)
+  for (const segment of tokenSegments(token)) {
+    const candidate = `${current}${segment}`
+    if (countTwitterWeightedLength(candidate) <= limitFor()) {
+      current = candidate
+      continue
+    }
+    if (current.length > 0) {
       parts.push(current)
       current = ""
-      weight = 0
     }
-    current += ch
-    weight += chWeight
+    if (countTwitterWeightedLength(segment) <= limitFor()) {
+      current = segment
+      continue
+    }
+    for (const ch of segment) {
+      const piece = `${current}${ch}`
+      if (countTwitterWeightedLength(piece) > limitFor() && current.length > 0) {
+        parts.push(current)
+        current = ch
+      } else {
+        current = piece
+      }
+    }
   }
   if (current.length > 0) parts.push(current)
   return parts
@@ -128,10 +159,8 @@ export function splitTweetContent(
     const limit = currentLimit()
     if (countTwitterWeightedLength(token) <= limit) {
       current = token
-    } else if (/^https?:\/\//iu.test(token) && URL_WEIGHT <= limit) {
-      current = token
     } else {
-      const pieces = splitTokenToBudget(token, limit)
+      const pieces = splitTokenToBudget(token, limit, maxLength)
       for (let i = 0; i < pieces.length - 1; i++) {
         chunks.push(pieces[i]!)
       }
