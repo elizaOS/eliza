@@ -77,6 +77,29 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     }
     assert.isTrue(aborted)
     assert.isUndefined((await adapter.getCaches<string>(["rolled-back"])).get("rolled-back"))
+
+    await adapter.transaction(async (tx) => {
+      let parentCloseErr: unknown
+      try {
+        await adapter.close()
+      } catch (err) {
+        parentCloseErr = err
+      }
+      assert.strictEqual((parentCloseErr as { readonly code?: string } | undefined)?.code, "SQL_TX_ACTIVE")
+      assert.isTrue(await adapter.isReady())
+
+      let txCloseErr: unknown
+      try {
+        await tx.close()
+      } catch (err) {
+        txCloseErr = err
+      }
+      assert.strictEqual((txCloseErr as { readonly code?: string } | undefined)?.code, "SQL_TX_ACTIVE")
+      assert.isTrue(await tx.isReady())
+
+      await tx.setCaches([{ key: "tx-still-open", value: "ok" }])
+    })
+    assert.strictEqual((await adapter.getCaches<string>(["tx-still-open"])).get("tx-still-open"), "ok")
   }), orDie(tryPromise(() => adapter.close())))
 })
 
