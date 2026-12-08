@@ -251,6 +251,9 @@ module node {
       "SYSTEM/build.prop": `ro.system.build.fingerprint=${generic(incremental)}\nro.build.id=CP2A.260605.016\nro.build.version.release=17\nro.build.version.release_or_codename=17\nro.build.version.incremental=${incremental}\nro.build.type=user\nro.build.tags=release-keys\nro.build.date.utc=${timestamp}\nro.build.version.security_patch=${patch}\n`,
       "PRODUCT/etc/build.prop": `ro.product.product.brand=Acme\nro.product.product.name=${(options.identity ?? channel).product}\nro.product.product.device=${(options.identity ?? channel).device}\nro.product.build.fingerprint=${fingerprint(incremental, options.identity)}\n`,
     })
+    await zip(root, "signed-image.zip", Object.fromEntries(
+      Object.entries(boot.images(false)).filter(([name]) => name.startsWith("IMAGES/")).map(([name, bytes]) => [path.basename(name), bytes]),
+    ))
     const target = await build("target.zip", "101", "1794629999")
     const previous = await build("previous.zip", "100", "1794629998")
     const unsafe = await build("unsafe.zip", "101", "1794629999", { unsafe: true })
@@ -278,7 +281,7 @@ module node {
         "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=${timestamp}\npost-security-patch-level=${patch}\npre-device=${name === "cuttlefish" ? virtual.device : channel.device}\n${pre === null ? "" : `pre-build=${pre}\n`}` })
       const out = path.join(root, `${name}-release.json`)
       const file = path.join(root, `${name}-request.json`)
-      const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: name === "cuttlefish" ? virtualFile : channelFile, ...(name === "cuttlefish" ? {} : { factory: name === "foreign-factory" ? otherFactory.file : factory.file }), certificates: { releasekey: certificate },
+      const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: name === "cuttlefish" ? virtualFile : channelFile, ...(name === "cuttlefish" ? {} : { factory: name === "foreign-factory" ? otherFactory.file : factory.file }), certificates: { releasekey: certificate, platform: certificate },
         inputs: { unsignedTargetFilesSha256: target.sha256, productDescriptorSha256: certificate, sourceLockSha256: certificate, signingMode: "key-files" },
         androidRelease: "17", ...(pre === null ? {} : { incrementalFrom: previous }) }
       await writeFile(file, JSON.stringify(request))
@@ -288,6 +291,7 @@ module node {
 }
 import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, zip, type CompiledCli, type Run } from node
 import { qualificationGateProblems } from "../src/image/index.vibe"
+import { knownGoodRecoveryPlan } from "../src/image/ota-retention.vibe"
 
 export error ChildFailed { step: string; cause: unknown }
 
@@ -735,7 +739,7 @@ it.live("Refuse a malformed signing request and judge the release gates by their
   assert.deepStrictEqual(consistent.gates, ["sourceAdmission", "apkVariants", "cuttlefishBoot", "physicalDevice", "signedUpdateRecovery", "userAcceptance"])
 }))
 
-it.live("Record full and incremental OTA identity and report where a failed apply can resume (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\"; spec/os/update/operator.md, \"Story: Update a device by cable\")", () => journey(effect {
+it.live("Record full and incremental OTA identity and report where a failed apply can resume (spec/os/update/operator.md, \"Story: Get back if the update fails\"; spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\"; spec/os/update/operator.md, \"Story: Update a device by cable\")", () => journey(effect {
   const root = try scratch("cli-release-fingerprint")
   const files = try FileSystem.FileSystem
   const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
@@ -757,6 +761,28 @@ it.live("Record full and incremental OTA identity and report where a failed appl
   const candidate = cases.find((entry) => entry.name === "full")
   const fingerprint = installed?.expected ?? ""
   if (installed === undefined || fingerprint === "" || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
+  const knownGood = `${root}/retained`
+  const retain = () => run("ota", "retain-known-good", "--channel", `${root}/channel.json`,
+    "--record", installed.out, "--signed-target-files", `${root}/previous.zip`, "--signed-image", `${root}/signed-image.zip`, "--archive-dir", knownGood)
+  try files.makeDirectory(knownGood, { mode: 0o700 })
+  assert.strictEqual((try retain()).status, 1)
+  assert.deepStrictEqual(try files.readDirectory(knownGood), [])
+  try files.remove(knownGood, { recursive: true })
+  const concurrent = try all([retain(), retain()], { concurrency: 2 })
+  assert.deepStrictEqual(concurrent.map((result) => result.status).sort(), [0, 1], concurrent.map((result) => result.stderr).join("\n"))
+  assert.strictEqual((try files.stat(knownGood)).mode & 0o777, 0o555)
+  const entries = try files.readDirectory(knownGood)
+  assert.deepStrictEqual([...entries].sort(), ["installed-release.json", "known-good.json", "previous.zip", "signed-image.zip"])
+  for (const entry of entries) assert.strictEqual((try files.stat(`${knownGood}/${entry}`)).mode & 0o222, 0)
+  const recoveryPlan = () => knownGoodRecoveryPlan(`${root}/channel.json`, knownGood)
+  const recovered = try recoveryPlan()
+  assert.strictEqual(recovered.executed, false)
+  assert.strictEqual(recovered.fingerprint, fingerprint)
+  assert.strictEqual((try retain()).status, 1)
+  try files.chmod(knownGood, 0o700)
+  assert.strictEqual((try Effect.flip(recoveryPlan()))._tag, "OtaRefused")
+  assert.strictEqual((try retain()).status, 1)
+  assert.strictEqual((try files.stat(knownGood)).mode & 0o777, 0o700)
   const historical = (file: string) => effect {
     const record = (try readJson(file)) as { verifiedBoot: { images: Record<string, string>; rollbackIndexes: Array<{ partition: string; location: number; index: string }> } }
     const boot = record.verifiedBoot
