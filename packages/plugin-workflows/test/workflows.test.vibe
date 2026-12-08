@@ -1624,6 +1624,46 @@ it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "
   ]))
 })
 
+it.live('Fail a run honestly when its worker dies without a terminal receipt (spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"; spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution")', effect () => {
+  const dying: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: succeed(undefined), alive: succeed(false), close: Effect.void }) }
+  const rig = try harness({ worker: dying })
+  const morning = (try saved(rig, greeting)).receipt
+  const started = try rig.service.run(morning.workflowId, { submissionId: "dying-run", expectedVersionId: morning.versionId })
+  const settledRun = try settled(rig.client, started.execution)
+  try check(() => assert.deepStrictEqual([settledRun.status, settledRun.error], ["failed", "The worker stopped without a terminal receipt; what it did is unknown."]))
+})
+
+it.effect('Recover a run left uncertain by a dead worker and queue its next occurrence instead of recording an overlap (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped")', effect () => {
+  const ghost: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: succeed(undefined), alive: succeed(true), close: Effect.void }) }
+  const rig = try harness({ worker: ghost })
+  const every = manual("Every midnight", greeting.steps, { trigger: { kind: "time", localTime: "00:00", timeZone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] } })
+  const { receipt } = try saved(rig, every)
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const version = Number(on.versionId.slice(1))
+  const midnight = Math.floor(Date.now() / 86_400_000) * 86_400_000
+  try TestClock.setTime(midnight + 60_000)
+  try rig.service.fire({ workflowId: receipt.workflowId, armVersion: version, scheduledAt: midnight }, rig.digests.fire)
+  const first = (try rig.client.executions(receipt.workflowId))[0]
+  if (first === undefined) return try die(new Error("The first occurrence did not queue"))
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const current = try rig.service.runOf(first.id)
+    if (current.execution.phase === "WorkerUncertain") break
+    try TestClock.withLive(sleep("5 millis"))
+  }
+  const uncertain = try rig.service.runOf(first.id)
+  try check(() => assert.deepStrictEqual([uncertain.execution.phase, uncertain.finished], ["WorkerUncertain", false]))
+  const restarted = try openWorkflows(rig.host)
+  try addFinalizer(() => restarted.stop())
+  try restarted.start()
+  const recovered = try rig.service.runOf(first.id)
+  try check(() => assert.deepStrictEqual([recovered.execution.phase, recovered.finished, recovered.error], ["ExecutionFailed", true, "The worker stopped without a terminal receipt; what it did is unknown."]))
+  try TestClock.adjust(86_400_000)
+  const nextMidnight = midnight + 86_400_000
+  try rig.service.fire({ workflowId: receipt.workflowId, armVersion: version, scheduledAt: nextMidnight }, rig.digests.fire)
+  const runs = try rig.client.executions(receipt.workflowId)
+  try check(() => assert.deepStrictEqual(runs.map((found) => found.occurrence?.status), ["ready", "ready"]))
+})
+
 const countingSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
   await ctx.sleep("pause", 1)

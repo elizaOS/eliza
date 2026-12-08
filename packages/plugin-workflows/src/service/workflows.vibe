@@ -32,6 +32,7 @@ const TYPED_MISSED_TEXT = "The scheduled time passed while the agent was not run
 const TYPED_OVERLAP_TEXT = "An earlier run of this workflow was still active. This occurrence did not run."
 const GENERATED_METADATA_KEY = "elizaGeneratedWorkflowV1"
 const TYPED_STOPPED_TEXT = "The agent stopped before this scheduled run started. Nothing ran, and it will not run later."
+const WORKER_UNCERTAIN_TEXT = "The worker stopped without a terminal receipt; what it did is unknown."
 
 export error WorkflowRefused {
   status: number
@@ -566,6 +567,19 @@ function workflowRows(
 
 type WorkflowRows = ReturnType<typeof workflowRows>
 
+effect function settleUncertain(
+  row: RunRow,
+  { event, executed }: Pick<WorkflowRows, "event" | "executed">,
+): RunRow!WorkflowRefused {
+  const cancelled = row.execution.cancelAsked
+  const asked = cancelled ? row : try executed(row, { type: "askCancellation" })
+  const settled = try executed(
+    { ...asked, ...(cancelled ? {} : { error: WORKER_UNCERTAIN_TEXT }), events: [...asked.events, try event(cancelled ? "RunCancelled" : "RunFailed")] },
+    { type: "confirmCancellation", native: cancelled ? "NativeRunCancelled" : "NativeResultMissing" },
+  )
+  return try finishApprovals(settled)
+}
+
 function workflowWorkerTurns(
   host: WorkflowHost,
   { runOf, event, now, executed, updateRun }: Pick<WorkflowRows, "runOf" | "event" | "now" | "executed" | "updateRun">,
@@ -630,6 +644,7 @@ function workflowWorkerTurns(
       const live = try connection.alive
       const uncertain = try executed(row, { type: "observeUncertain", workerKnownLive: live })
       if (live) try connection.close
+      if (!live) return { row: try settleUncertain(uncertain, { event, executed }), done: true }
       return { row: uncertain.execution.wakeId > 0 ? try executed(uncertain, { type: "observeWake", wakeId: uncertain.execution.wakeId }) : uncertain, done: true }
     }
     switch (message.type) {
@@ -1735,6 +1750,8 @@ export effect function openWorkflows(host: WorkflowHost) {
     } else if (restarted.execution.phase === "PostedRun") {
       if (restarted !== row) try persist(restarted)
       try launch(restarted.id)
+    } else if (restarted.execution.phase === "WorkerUncertain") {
+      try persist(try settleUncertain(restarted, rows))
     } else if (restarted !== row) try persist(restarted)
   }
 
