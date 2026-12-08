@@ -32,7 +32,7 @@ final class JournalStore {
             JSONObject value = new JSONObject(new String(data, StandardCharsets.UTF_8));
             int schema = value.getInt("schema");
             if (!((schema == 1 && value.length() == 6) || (schema == 3 && value.length() == 8)
-                    || (schema == 4 && value.length() == 9))) {
+                    || (schema == 4 && value.length() == 9) || (schema == 5 && value.length() == 10))) {
                 throw new IOException("Unknown update journal format");
             }
             var recovered = new ArrayList<UpdateJournal.RecoveredCandidate>();
@@ -45,11 +45,14 @@ final class JournalStore {
                             entry.getString("target"), entry.getString("sha256")));
                 }
             }
+            String spentFinishNonce = schema == 5 ? value.getString("spentFinishNonce") : "";
+            if (schema == 5 && spentFinishNonce.isEmpty()) throw new IOException("Missing spent finish nonce");
             UpdateJournal.Phase phase = UpdateJournal.Phase.valueOf(value.getString("phase"));
             return new UpdateJournal(phase, value.getString("source"), value.getString("target"),
                     value.getString("sha256"), value.getString("boot"),
                     schema >= 3 ? value.getLong("targetTimestamp") : 0, recovered,
-                    schema == 4 ? value.getBoolean("withdrawn") : phase == UpdateJournal.Phase.RECOVERY_INTENT);
+                    schema >= 4 ? value.getBoolean("withdrawn") : phase == UpdateJournal.Phase.RECOVERY_INTENT,
+                    spentFinishNonce);
         } catch (FileNotFoundException absent) {
             if (file.getBaseFile().exists()) throw absent;
             return UpdateJournal.idle();
@@ -87,7 +90,8 @@ final class JournalStore {
     private static byte[] encode(UpdateJournal next) throws IOException {
         try {
             JSONObject value = new JSONObject();
-            value.put("schema", 4); value.put("phase", next.phase.name());
+            value.put("schema", next.spentFinishNonce.isEmpty() ? 4 : 5); value.put("phase", next.phase.name());
+            if (!next.spentFinishNonce.isEmpty()) value.put("spentFinishNonce", next.spentFinishNonce);
             value.put("source", next.sourceBuild); value.put("target", next.targetBuild);
             value.put("sha256", next.packageSha256); value.put("boot", next.intentBoot);
             value.put("targetTimestamp", next.targetTimestamp);
@@ -106,6 +110,6 @@ final class JournalStore {
         return a.phase == b.phase && a.sourceBuild.equals(b.sourceBuild)
                 && a.targetBuild.equals(b.targetBuild) && a.packageSha256.equals(b.packageSha256)
                 && a.intentBoot.equals(b.intentBoot) && a.targetTimestamp == b.targetTimestamp
-                && a.recovered.equals(b.recovered) && a.withdrawn == b.withdrawn;
+                && a.recovered.equals(b.recovered) && a.withdrawn == b.withdrawn && a.spentFinishNonce.equals(b.spentFinishNonce);
     }
 }

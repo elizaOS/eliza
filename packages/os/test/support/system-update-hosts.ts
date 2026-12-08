@@ -113,6 +113,9 @@ final class UpdateRunner {
     private OwnerResolution.Device resolutionDevice() throws IOException { throw new AssertionError("Owner decisions are outside the held replay"); }
     private static boolean usable(OwnerResolutionStore.Pending pending, UpdateJournal current, OwnerResolution.Device device) { throw new AssertionError("Owner decisions are outside the held replay"); }
     private boolean signed(OwnerResolution challenge, byte[] signature) throws GeneralSecurityException { throw new AssertionError("Owner decisions are outside the held replay"); }
+    void attemptFinish(JournalStore store, OwnerResolutionStore owners, OwnerResolution command) throws IOException {
+        requestRestart(active = new Run(context), store, owners, command);
+    }
     void replay(JournalStore store, UpdateChannel offered) {
         this.offered = offered;
         Run run = active = new Run(context);

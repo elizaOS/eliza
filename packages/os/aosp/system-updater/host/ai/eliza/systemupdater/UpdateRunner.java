@@ -375,7 +375,7 @@ final class UpdateRunner {
         if (!usable(saved, current, resolutionDevice()) || run.stopped || !installAllowed()) {
             finish(run, "Owner decision held; check the device again"); return true;
         }
-        requestRestart(run, store, owner);
+        requestRestart(run, store, owner, command);
         return true;
     }
 
@@ -403,19 +403,19 @@ final class UpdateRunner {
             SystemUpdateJob.schedule(context, true, false);
             finish(run, "Waiting for idle restart conditions"); return;
         }
-        requestRestart(run, store, null);
+        requestRestart(run, store, null, null);
     }
 
-    /** A finish decision is consumed before the restart intent, so it can be used once even if the intent is withdrawn. */
-    private void requestRestart(Run run, JournalStore store, OwnerResolutionStore owner) throws IOException {
+    /** The durable intent spends the exact finish decision before Android can be asked to restart. */
+    private void requestRestart(Run run, JournalStore store, OwnerResolutionStore owner, OwnerResolution command) throws IOException {
         PowerManager power = context.getSystemService(PowerManager.class);
         if (power == null) throw new IOException("Power service unavailable");
-        if (owner != null) owner.write(null);
         UpdateJournal current = store.read();
-        UpdateJournal intent = current.rebootIntent(true, true);
+        UpdateJournal intent = command == null ? current.rebootIntent(true, true) : current.ownerRebootIntent(command.nonce);
         store.write(current, intent);
+        if (owner != null) owner.write(null);
         if (run.stopped || !installAllowed()) {
-            store.write(intent, current);
+            store.write(intent, intent.reconcile(current.sourceBuild, current.intentBoot));
             SystemUpdateJob.schedule(context, true, false);
             finish(run, owner == null ? "Restart conditions changed" : "Restart conditions changed; export a new owner request");
             return;
