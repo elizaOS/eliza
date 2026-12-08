@@ -596,9 +596,10 @@ export function parseWebVtt(value: string): VttCue[] {
     const startMs = vttTimestampMs(timing[0])
     const endMs = vttTimestampMs(timing[1].trim().split(/\s+/)[0] ?? "")
     if (startMs === null || endMs === null || endMs <= startMs) continue
-    const rawText = lines
-      .slice(timingIndex + 1)
-      .join(" ")
+    const cueText = lines.slice(timingIndex + 1).join(" ")
+    const voice = /<v\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
+    const voiceLabel = voice && voice.length <= 120 ? voice : undefined
+    const rawText = cueText
       .replace(/<[^>]+>/g, "")
       .replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
       .trim()
@@ -608,8 +609,8 @@ export function parseWebVtt(value: string): VttCue[] {
       id: lines[timingIndex - 1]?.trim() || `cue-${cues.length + 1}`,
       startMs,
       endMs,
-      speakerLabel: speaker?.[1]?.trim(),
-      text: speaker?.[2]?.trim() ?? rawText,
+      speakerLabel: voiceLabel ?? speaker?.[1]?.trim(),
+      text: voiceLabel ? rawText : (speaker?.[2]?.trim() ?? rawText),
     })
   }
   return cues
