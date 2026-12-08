@@ -143,19 +143,25 @@ function stripBrackets(hostname: string): string {
 }
 
 function mappedIpv4Of(host: string): string | undefined {
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host)
+  const hex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host)
   if (hex !== null) {
     const hi = Number.parseInt(hex[1] ?? "0", 16)
     const lo = Number.parseInt(hex[2] ?? "0", 16)
     return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
   }
-  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(host)
+  const lowHex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4})$/u.exec(host)
+  if (lowHex !== null) {
+    const lo = Number.parseInt(lowHex[1] ?? "0", 16)
+    return `0.0.${(lo >> 8) & 255}.${lo & 255}`
+  }
+  if (host === "::ffff:0:0" || host === "64:ff9b::") return "0.0.0.0"
+  const dotted = /^(?:::ffff:|64:ff9b::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(host)
   return dotted === null ? undefined : dotted[1]
 }
 
 function isIpv6PrivateOrLinkLocal(host: string): boolean {
   if (!host.includes(":")) return false
-  if (host === "::") return true
+  if (host === "::" || host.startsWith("64:ff9b:1:")) return true
   const firstHextet = /^([0-9a-f]{1,4}):/u.exec(host)?.[1]
   if (firstHextet === undefined) return false
   const value = Number.parseInt(firstHextet, 16)
