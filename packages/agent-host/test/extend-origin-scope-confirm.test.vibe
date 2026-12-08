@@ -5,7 +5,10 @@ import { createTaskStore } from "../src/tasks/store.vibe"
 import { scratch, SupportFailed } from "./support/kernel.vibe"
 
 module node {
+  import { spawnSync } from "node:child_process"
   import { randomBytes } from "node:crypto"
+  import { renameSync, writeFileSync } from "node:fs"
+  import { join } from "node:path"
   import { Redacted } from "effect"
   import type { TaskActionProposal, TaskObservation, TaskOutcome, TaskOwner } from "@elizaos/core"
   import type { AuthorizedTaskGoal, TaskActuator, TaskDispatchContext, TaskGoalAuthorizer } from "../src/tasks/host.vibe"
@@ -21,6 +24,12 @@ module node {
 
   export function keyFor(key: string) {
     return storageKeySource(Redacted.make(key))
+  }
+
+  export function replaceLock(directory: string): void {
+    const staged = join(directory, "replacement.lock")
+    writeFileSync(staged, JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid, owner: "replacement" }), { mode: 0o600 })
+    renameSync(staged, join(directory, "tasks.sqlite.lock"))
   }
 
   export function fixture() {
@@ -56,7 +65,7 @@ module node {
     }
   }
 }
-import { fixture, keyFor, newKey, nextOrigin, origin, owner } from node
+import { fixture, keyFor, newKey, nextOrigin, origin, owner, replaceLock } from node
 
 effect function support<A>(step: string, call: () => A) {
   return try Effect.try({ try: call, catch: (cause) => new SupportFailed({ step, cause }) })
@@ -146,4 +155,31 @@ it.effect('A confirmed scope change saves the origin (spec/agent/tasks/index.md,
   const saved = try reopened.state()
   try reopened.close()
   try support("persist the confirmed origin", () => assert.deepStrictEqual(saved.task.origins, [origin, nextOrigin]))
+}, 120_000)
+
+it.effect('A confirmed scope change whose save fails restores the old origin in the store and the page policy (spec/agent/tasks/index.md, "A stopped task resumes only with authority, confirmed cleanup, a healthy store and no unknown operation")', effect () => {
+  const state = try scratch("extend-origin-save-fails")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const fx = try support("fixture", () => fixture())
+  const { host, taskId } = try started(directory, key, fx)
+  const check = async (_origin: string) => "check-1"
+  try support("fence the writer so the save fails", () => replaceLock(directory))
+  const failed = try code(host.extendOrigin(taskId, 0, nextOrigin, check))
+  const held = try host.state()
+  try host.close()
+  try support("fail the save, not the scope, and roll the page policy back", () => {
+    assert.strictEqual(failed, "TASK_STORAGE_UNAVAILABLE")
+    assert.deepStrictEqual(held.task.origins, [origin])
+    assert.deepStrictEqual(fx.seenScope, [
+      { epoch: 1, allowedOrigins: [origin, nextOrigin] },
+      { epoch: 0, allowedOrigins: [origin] },
+    ])
+  })
+
+  const reopened = try hostOver(directory, key, fx)
+  try reopened.start(owner)
+  const saved = try reopened.state()
+  try reopened.close()
+  try support("keep the stored origin unchanged after the failed save", () => assert.deepStrictEqual(saved.task.origins, [origin]))
 }, 120_000)

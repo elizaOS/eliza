@@ -694,8 +694,17 @@ export effect function createTaskHost(options: TaskHostOptions) {
           catch: () => refused("TASK_SCOPE_UNCONFIRMED", "The task scope changed, but the page policy was not confirmed"),
         })
       }
-      try host.persist(next, false)
-      try host.commit(event, next)
+      const saved = try exit(effect {
+        try host.persist(next, false)
+        try host.commit(event, next)
+      })
+      if (Exit.isFailure(saved)) {
+        try exit(host.persist(base, false))
+        if (apply !== undefined) {
+          try exit(tryPromise(() => apply({ owner, taskId, epoch: base.task.epoch, allowedOrigins: [...base.task.allowedOrigins] })))
+        }
+        throw Cause.squash(saved.cause)
+      }
       return next.task
     })
     return task
