@@ -332,7 +332,7 @@ export class SchedulingService extends Service {
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
     const ladder = this.escalationLadders.get(ladderId)
-    if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
+    if (!ladder || !Number.isInteger(followups) || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
     const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
     return ladder.delaysMs[index]
   }
