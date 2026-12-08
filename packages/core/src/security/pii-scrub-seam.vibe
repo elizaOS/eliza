@@ -108,6 +108,7 @@ function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolea
 
   const minCodePoints = UNSPACED_SCRIPT_RE.test(normSpan) ? 2 : 2
   if (!hasMinCodePoints(normSpan, minCodePoints)) return false
+  const shortSpacedSpan = !UNSPACED_SCRIPT_RE.test(normSpan) && !hasMinCodePoints(normSpan, 3)
 
   const checkStartBoundary = ECHO_START_WORD_CHAR_RE.test(normSpan)
   const checkEndBoundary = ECHO_END_WORD_CHAR_RE.test(normSpan)
@@ -116,6 +117,10 @@ function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolea
   while (from <= normReplacement.length - normSpan.length) {
     const idx = normReplacement.indexOf(normSpan, from)
     if (idx < 0) break
+    if (shortSpacedSpan && idx !== 0) {
+      from = idx + 1
+      continue
+    }
     const end = idx + normSpan.length
 
     let startOk = true

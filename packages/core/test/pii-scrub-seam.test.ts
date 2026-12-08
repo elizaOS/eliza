@@ -87,6 +87,19 @@ describe('PII scrub seam validation (spec/core/privacy.md, "Story: Publish scrub
     );
   });
 
+  it("still accepts a two-letter span inside a bracketed placeholder", () => {
+    assert.doesNotThrow(() =>
+      assertValidScrubResultOrThrow(
+        {
+          modelId: "test-scrub-model",
+          rulesetVersion,
+          verdicts: [{ kind: "pii", span: "id", replacement: "[id]" }],
+        },
+        { rulesetVersion, text: "Ward 1 (id A)", requiredSpans: ["id"] },
+      ),
+    );
+  });
+
   it("accepts adjacent verdicts that together cover a multi-word candidate", () => {
     assert.doesNotThrow(() =>
       assertValidScrubResultOrThrow(
