@@ -287,6 +287,67 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
     })
   })
+
+  it.effect("Clips a long slash-command reply at 2000 characters without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const longReply = "x".repeat(1999) + "😀" + "y".repeat(100)
+    const runtime = try makeRuntime({
+      ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+      ELIZA_APP_URL: "https://app.eliza.local",
+    })
+    runtime.messageService = {
+      handleMessage: async (_rt: unknown, _msg: unknown, cb: (reply: { text: string }) => Promise<unknown>) => {
+        await cb({ text: longReply })
+        return []
+      },
+    } as never
+    const admission = try createDiscordAdmissionMachine()
+    const connectedStep = try admission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const config = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const replies: { readonly content: string }[] = []
+    const interaction = {
+      id: "int-ask-long-reply",
+      commandName: "ask",
+      guildId: "900000000000000001",
+      channelId: "222222222222222222",
+      user: { id: "333333333333333333", username: "tester", displayName: "Tester" },
+      options: { data: [{ name: "message", value: "hello" }] },
+      replied: false,
+      deferred: false,
+      isChatInputCommand: () => true,
+      reply: async (arg: { readonly content: string }) => {
+        replies.push({ content: arg.content })
+      },
+      followUp: async (arg: { readonly content: string }) => {
+        replies.push({ content: arg.content })
+      },
+    }
+    try dispatchDiscordInteraction(
+      runtime,
+      config,
+      admission,
+      connectedStep.state.epoch,
+      interaction as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(replies.length, 1)
+      assert.strictEqual(replies[0]?.content, "x".repeat(1999))
+      assert.isTrue(replies[0]?.content.isWellFormed() ?? false)
+      assert.isAtMost(replies[0]?.content.length ?? 0, 2000)
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {

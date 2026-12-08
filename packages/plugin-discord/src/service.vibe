@@ -1,4 +1,4 @@
-// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
 import {
   ChannelType,
   createUniqueUuid,
@@ -8,6 +8,7 @@ import {
   logger,
   requireConfirmedSendHandlerDelivery,
   Service,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Media,
@@ -230,7 +231,7 @@ export effect function dispatchDiscordInteraction(
   }, From.gateway) catch () => undefined
   if (admitted === undefined) {
     const denial = dmAccess?.replyMessage ?? "Not authorized to run commands here."
-    tryPromise(() => chat.reply({ content: denial.slice(0, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
+    tryPromise(() => chat.reply({ content: truncateWellFormed(denial, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
     return
   }
   const opts: Record<string, string | number | boolean | undefined> = {}
@@ -250,9 +251,9 @@ export effect function dispatchDiscordInteraction(
     options: opts,
     reply: async (text, ephemeral) => {
       if (chat.replied || chat.deferred) {
-        await chat.followUp({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.followUp({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
       } else {
-        await chat.reply({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.reply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
       }
     },
   })) catch () => undefined
