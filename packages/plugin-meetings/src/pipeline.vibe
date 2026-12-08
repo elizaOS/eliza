@@ -564,7 +564,7 @@ export class SpeakerStreamManager {
       this.fullReset(buffer)
       return
     }
-    if (this.unconfirmedSamples(buffer) > 0 && !buffer.inFlight) {
+    if (this.unconfirmedSamples(buffer) > 0) {
       buffer.idleSubmitted = true
       this.submitBuffer(buffer, "final")
       return
