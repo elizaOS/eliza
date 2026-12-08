@@ -492,6 +492,14 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
       [true, false, recapRows(beforeLong.data?.messages).length + 1, 640])
     assert.notInclude(shortenedBody ?? "", "end of the long body")
 
+    fake.deliver("channel:4002", `${"b".repeat(639)}\u{1F600}tail that must not appear`)
+    await runPromise(sleep("10 millis"))
+    const astral = await recentRecap()
+    const astralRows = recapRows(astral.data?.messages)
+    const astralBody = astralRows.find(({ text }) => text.startsWith("b".repeat(10)))?.text
+    assert.deepStrictEqual([astral.success, astralBody?.length, astralBody === astralBody?.toWellFormed()], [true, 639, true])
+    assert.notInclude(astralBody ?? "", "tail that must not appear")
+
     for (let index = 0; index < 6; index += 1) {
       fake.deliver("channel:4002", `Recap excerpt ${index}: ${"details ".repeat(70)}`)
     }
