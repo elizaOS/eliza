@@ -129,8 +129,8 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
     )
       fail(`The embedded agent environment may not set ${key}`);
   }
-  const name = trim(string(character, "name"));
-  if (!name || name.length > 50 || !trim(string(character, "system")))
+  const name = string(character, "name");
+  if (!name || name.length > 50 || name !== name.trim() || !string(character, "system").trim())
     fail("Invalid embedded agent character");
   const allowed = record(policy.actions?.allowed)
     ? Object.keys(policy.actions.allowed).sort()

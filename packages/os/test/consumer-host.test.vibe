@@ -50,7 +50,7 @@ effect function generateFor(consumerRoot: string, dependencyRoot: string, profil
   } catch (message) => message)
 }
 
-it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots")', effect () => {
+it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots"; spec/os/agentService/config.md, "The character, policy and launch settings are admitted exactly as the agent admits them")', effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -109,6 +109,16 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
     const normalized = try files.readFileString(path.join(member, "android/.eliza-consumer-profile.json"))
     assert.match(normalized, /"embeddedAgentProjects":\s*\[\s*"eliza-runtime-files",\s*"eliza-secure-store"\s*\]/)
     assert.isTrue(try files.exists(path.join(java, "ai/eliza/plugins/agent/embedded/EmbeddedAgentService.java")))
+    for (const character of [
+      { name: "\u00a0", system: "You are the fixture agent." },
+      { name: "Fixture", system: "\u00a0" },
+      { name: "\u00a0Fixture\u00a0", system: "You are the fixture agent." },
+    ]) {
+      try writeTree(member, { "agent/character.json": JSON.stringify(character) })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "Invalid embedded agent data: Invalid embedded agent character")
+    }
+    try writeTree(member, { "agent/character.json": JSON.stringify({ name: "Fixture", system: "You are the fixture agent." }) })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
   }
 })
 

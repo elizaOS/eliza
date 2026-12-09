@@ -84,8 +84,8 @@ public final class EmbeddedAgentConfig {
         throw new IOException("The embedded agent environment may not set " + key);
       environment.put(key, (String) value);
     }
-    String name = string(character, "name").trim();
-    if (name.isEmpty() || name.length() > 50 || string(character, "system").trim().isEmpty()) throw new IOException("Invalid embedded agent character");
+    String name = string(character, "name");
+    if (name.isEmpty() || name.length() > 50 || !trimLikeJs(name).equals(name) || trimLikeJs(string(character, "system")).isEmpty()) throw new IOException("Invalid embedded agent character");
     this.character = new JSONObject(character.toString());
     JSONObject actions = policy.getJSONObject("actions");
     for (Iterator<String> keys = actions.getJSONObject("allowed").keys(); keys.hasNext();) allowedActions.add(keys.next());
@@ -121,6 +121,18 @@ public final class EmbeddedAgentConfig {
     String value = string(words, key).trim();
     if (value.isEmpty() || value.length() > 200) throw new IOException("Invalid embedded agent notification " + key);
     return value;
+  }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
+
+  private static boolean jsSpace(char c) {
+    return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+      || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
   }
 
   public static EmbeddedAgentConfig parse(String host, String character, String policy) throws IOException {
