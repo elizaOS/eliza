@@ -22,7 +22,6 @@ public final class JournalReplay {
     private final Map<String, String> digests = new HashMap<>(Map.of("", ""));
     private UpdateJournal journal = UpdateJournal.idle();
     private UpdateJournal verifiedBeforeIntent;
-    private UpdateJournal readyBeforeRestart;
     private int engineCalls;
     private String restartHold = "NotHeld";
 
@@ -41,7 +40,6 @@ public final class JournalReplay {
         if (!request.has("event")) {
             journal = UpdateJournal.idle();
             verifiedBeforeIntent = null;
-            readyBeforeRestart = null;
             engineCalls = 0;
             restartHold = "NotHeld";
             return new JSONObject().put("state", state());
@@ -117,15 +115,13 @@ public final class JournalReplay {
             }
             case "rebootIntent": {
                 if (!offerMatches(event.getJSONObject("offer"))) return false;
-                UpdateJournal ready = journal;
                 journal = journal.rebootIntent(installAllowed(event.getJSONObject("conditions")),
                         "EngineNeedsReboot".equals(event.getString("engine")));
-                readyBeforeRestart = ready;
                 return true;
             }
             case "withdrawRebootIntent":
                 if (journal.phase != UpdateJournal.Phase.REBOOT_INTENT || installAllowed(event.getJSONObject("conditions"))) return false;
-                journal = readyBeforeRestart;
+                journal = journal.reconcile(journal.sourceBuild, journal.intentBoot);
                 return true;
             case "ownerWithdrawal":
                 if (journal.phase != UpdateJournal.Phase.REBOOT_READY || !downloadAllowed(event.getJSONObject("conditions"))
@@ -138,8 +134,9 @@ public final class JournalReplay {
                 if (!installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "FinishSuperseded") || !event.getBoolean("successorMatches")
                         || !"Offered".equals(offer.getString("tag")) || offer.getString("fingerprint").equals(journal.targetBuild)
                         || sha256(offer.getString("digest")).equals(journal.packageSha256)) return false;
-                readyBeforeRestart = journal;
-                journal = journal.rebootIntent(true, true);
+                String nonce = sha256(event.getJSONObject("proof").getString("nonce"));
+                if (nonce.isEmpty() || journal.spentFinishNonce.equals(nonce)) return false;
+                journal = journal.ownerRebootIntent(nonce);
                 return true;
             }
             case "ownerRecoveryIntent":
@@ -232,6 +229,7 @@ public final class JournalReplay {
         return new JSONObject().put("phase", phase.toString()).put("source", journal.sourceBuild).put("target", journal.targetBuild)
                 .put("digest", digests.getOrDefault(journal.packageSha256, journal.packageSha256))
                 .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls).put("restartHold", restartHold)
-                .put("withdrawn", journal.withdrawn).put("recovered", recovered);
+                .put("withdrawn", journal.withdrawn).put("recovered", recovered)
+                .put("spentFinishNonce", digests.getOrDefault(journal.spentFinishNonce, journal.spentFinishNonce));
     }
 }
