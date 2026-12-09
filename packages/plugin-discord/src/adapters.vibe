@@ -90,7 +90,7 @@ export function createDiscordConnectorAccountProvider(
       }
     },
     async startOAuth(): Promise<ConnectorOAuthStartResult> {
-      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
+      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "").trim()
       if (!appId) throw new Error("DISCORD_APPLICATION_ID is not set.")
       return {
         authUrl: generateInviteUrl(appId, PERMISSIONS_BASIC),
