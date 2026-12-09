@@ -245,9 +245,11 @@ pure val providerVersionValues = Set(0, 1, 2)
 When the consumer has registered the device's mail broker
 ([cloud requests](../signIn/cloudRequests.md)) and it opens for the launch's
 account, a cloud launch's process environment names the broker's loopback
-endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER` and a bearer made for this
-launch as `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN`. The launch document never
-names either. An own-key or keyless launch, or a broker that is not
+endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER` and
+`ELIZA_MANAGED_CALENDAR_READ_BROKER`, and a bearer made for this launch as
+`ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` and
+`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN`. The launch document never
+names any of them. An own-key or keyless launch, or a broker that is not
 registered or could not open, is handed none, and the agent then reads mail
 as it would without a device; no earlier launch's bearer is admitted from
 then on. The broker opens for a launch only once the live service goes on
