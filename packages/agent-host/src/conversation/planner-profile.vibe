@@ -105,6 +105,7 @@ export function hasDeferredToolProfile(runtime: IAgentRuntime): boolean {
   return (profile.coreTools !== undefined && profile.coreTools.length > 0)
     || (profile.appGuideSections !== undefined && profile.appGuideSections.length > 0)
     || (profile.liveContextScopes !== undefined && profile.liveContextScopes.length > 0)
+    || (profile.deferredProviders !== undefined && profile.deferredProviders.length > 0)
 }
 
 const toolSearchTool: ToolDefinition = {
