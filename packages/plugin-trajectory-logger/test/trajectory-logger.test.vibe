@@ -105,7 +105,7 @@ it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STA
       [
         "GET /api/trajectories",
         "GET /api/trajectories/current",
-        "GET /api/trajectories/:id",
+        "GET /api/trajectories/{id}",
         "DELETE /api/trajectories",
       ],
     )
