@@ -1186,9 +1186,19 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         }
     }
 
+    // OpenAI retires gpt-4o-mini-tts, tts-1 and tts-1-hd on 6 Jan 2027
+    // (see #41788). Accept any OpenAI TTS-style id so a stored newer model
+    // is not silently replaced by a retiring default; gpt-realtime ids are
+    // deliberately excluded because they do not work on /v1/audio/speech.
     internal nonisolated static func looksLikeOpenAiTtsModel(_ raw: String) -> Bool {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower == "gpt-4o-mini-tts" || lower.hasPrefix("gpt-4o-mini-tts-") || lower == "tts-1" || lower == "tts-1-hd"
+        if lower == "tts-1" || lower == "tts-1-hd" || lower == "gpt-4o-mini-tts" || lower.hasPrefix("gpt-4o-mini-tts-") {
+            return true
+        }
+        if lower.hasPrefix("tts-") {
+            return true
+        }
+        return lower.hasPrefix("gpt-") && lower.contains("tts")
     }
 
     internal nonisolated static func resolveOpenAiModelId(_ raw: String) -> String {
