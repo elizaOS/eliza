@@ -223,6 +223,8 @@ const REFUSED: readonly { readonly name: string; readonly files: Files }[] = [
   { name: "notification text of 201 characters", files: files({ ...HOST, notification: { ...HOST.notification, text: "x".repeat(201) }, model: { backend: "none" } }) },
   { name: "no failure words", files: files({ ...HOST, notification: { channel: "Agent", title: "Agent", text: "Running" }, model: { backend: "none" } }) },
   { name: "a blank failure title", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, title: "   " } }, model: { backend: "none" } }) },
+  { name: "a notification channel of only a non-breaking space", files: files({ ...HOST, notification: { ...HOST.notification, channel: " " }, model: { backend: "none" } }) },
+  { name: "failure words on the status channel's name with non-breaking spaces", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent " } }, model: { backend: "none" } }) },
   { name: "failure words on the status channel's name", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent" } }, model: { backend: "none" } }) },
   { name: "an empty renderer route list", files: files({ ...HOST, routes: [], model: { backend: "none" } }) },
   { name: "a model named twice", files: files({ ...HOST, model: { backend: "none" }, cloud: { baseUrl: "https://cloud.example" } }) },
