@@ -1,18 +1,21 @@
-// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing"; spec/cloud/services/maps.md, "Story: Keep maps requests within the provider's terms"; spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"; spec/cloud/services/maps.md, "A search ranked by distance reads the provider's largest page and answers its nearest places first"
-import { answerKeptFor, closestFirst, courseOf, entryOf, keepsAnswer, limitOf, mapsHoldKey, mayDispatch, providerQuote, searchLimitDefault, searchPageSize, searchRankAccepted, settlementOf, stillKept, type MapsOperation, type MapsOutcome, type MapsSettlement, type SearchRank, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/maps.md, "On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing"; spec/cloud/services/maps.md, "Story: Keep maps requests within the provider's terms"; spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"; spec/cloud/services/maps.md, "A search ranked by distance reads the provider's largest page and answers its nearest places first"; spec/cloud/services/maps.md, "A device may keep a tile privately for as long as the provider's answer allows, and never longer than a day"
+import { answerKeptFor, closestFirst, courseOf, entryOf, idempotencyRequired, keepsAnswer, limitOf, mapsHoldKey, mayDispatch, providerQuote, searchLimitDefault, searchPageSize, searchRankAccepted, settlementOf, stillKept, tilesLimit, type MapsOperation, type MapsOutcome, type MapsSettlement, type SearchRank, type TileCaching, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
+import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
-import { laneFor, mapsFundingOf, readPolicy, type MapsFunding } from "../billing/policy.vibe"
-import { refused, type Refused } from "../http/refusal.vibe"
-import { recheckAccess, signed, type Signed } from "../http/request-auth.vibe"
+import { mapsFundingOf, readPolicy, type MapsFunding } from "../billing/policy.vibe"
+import { Refused, refused } from "../http/refusal.vibe"
+import { recheckAccessIn, signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import {
   Deployment, IdempotencyKey, PlaceDetailsRequest, PlacesSearchRequest, ReverseRequest, RoutesRequest, TextSearchRequest, ViewportRequest, tileAddressOf, type Coordinate, type MapsPlacesResponse,
 } from "@elizaos/cloud"
 import { describeMaps, mapsProvider, providerKindOf, specModeOf, type MapsContext, type MapsProvider, type MapsReply, type MapsTile, type LostReplyRefusal, type ProviderRefusal } from "../providers/maps.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { MapsFundingRequired, markDispatched, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settle, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
-import { reclaimFundingForMaps } from "./inference-metering.vibe"
-import { admitCheck, admitAll, minute, perWindow } from "../shared/rate-limit.vibe"
+import { newId } from "../shared/sealing.vibe"
+import { MapsFundingRequired, markDispatchedIn, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settleIn, settlementOf as meteredSettlementOf, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { countRateLimits } from "./inference-admission.vibe"
+import { dispatchCachedTile, reclaimFundingForMaps, type CachedInference } from "./inference-metering.vibe"
+import { admitAllIn, minute, perWindow } from "../shared/rate-limit.vibe"
 import { Store, toInt, toText, type Tx } from "../store/connection.vibe"
 
 type Metered = Exclude<MapsOperation, "Capabilities" | "Viewport">
@@ -86,15 +89,7 @@ function outcomeOf(reply: MapsReply<Answer>): MapsOutcome {
 }
 
 function meteringOf(settlement: MapsSettlement): Settlement {
-  switch (settlement.tag) {
-    case "ChargeObserved": return { kind: "known", actual: settlement.actual }
-    case "ChargeQuote": return { kind: "unknown" }
-    case "ReleaseUncharged": return { kind: "release" }
-    default: {
-      const _exhaustive: never = settlement
-      return _exhaustive
-    }
-  }
+  return meteredSettlementOf(settlement)
 }
 
 function statusOf(outcome: MapsOutcome): string {
@@ -117,10 +112,18 @@ function serverTiming(phases: ReadonlyArray<Phase>): Readonly<Record<string, str
   return phases.length === 0 ? {} : { "server-timing": phases.map((phase) => `${phase.name};dur=${Math.max(0, phase.ms)}`).join(", ") }
 }
 
+function cacheControlOf({ maxAge, staleWhileRevalidate, mustRevalidate }: TileCaching): string {
+  if (maxAge === 0) return "no-store"
+  return ["private", `max-age=${maxAge}`, ...(mustRevalidate ? ["must-revalidate"] : []), ...(staleWhileRevalidate > 0 ? [`stale-while-revalidate=${staleWhileRevalidate}`] : [])].join(", ")
+}
+
 function respondWith({ answer, phases }: Timed): HttpServerResponse.HttpServerResponse {
   switch (answer.kind) {
     case "json": return json(answer.body, { headers: serverTiming(phases) })
-    case "tile": return HttpServerResponse.uint8Array(answer.tile.bytes, { status: 200, contentType: answer.tile.contentType, headers: { "cache-control": "no-store", ...serverTiming(phases) } })
+    case "tile": {
+      const { bytes, contentType, caching, etag } = answer.tile
+      return HttpServerResponse.uint8Array(bytes, { status: 200, contentType, headers: { "cache-control": cacheControlOf(caching), ...(etag === undefined ? {} : { etag }), ...serverTiming(phases) } })
+    }
     default: {
       const _exhaustive: never = answer
       return _exhaustive
@@ -144,15 +147,38 @@ function asJson<A>(reply: MapsReply<A>!!MapsContext): MapsReply<Answer>!!MapsCon
   return Effect.map(reply, (got): MapsReply<Answer> => got.kind === "answered" ? { kind: "answered", value: { kind: "json", body: got.value }, observedMicros: got.observedMicros } : got)
 }
 
-effect function admitLimits(caller: Signed, credential: string, op: MapsOperation): void!Refused!Store {
+effect function admitCached(cache: NonNullable<RouteContext["inferenceCache"]>, now: number, counters: Parameters<typeof countRateLimits>[2]): void!Refused {
+  const denied = try tryPromise({
+    try: () => countRateLimits(cache, now, counters),
+    catch: () => new Refused({ refusal: unavailableRefusal(now) })
+  })
+  if (denied !== undefined) throw new Refused({ refusal: denied })
+}
+
+effect function admitLimits(context: RouteContext, caller: Signed, credential: string, op: MapsOperation): void!Refused!Store {
+  if (op === "Tile") return
   const operation = { subject: credential, rule: limitOf(op) }
-  if (op === "Tile") return try admitCheck(operation)
-  const store = try Store
+  const cache = context.inferenceCache
   const now = try Clock.currentTimeMillis
-  const policy = store.transaction((tx) => readPolicy(tx, caller.organizationId, now)) catch () => undefined
-  if (policy === undefined) throw refused("ServiceUnavailable", "NoReason", now + providerPause)
-  const plan = { subject: caller.organizationId, rule: perWindow("plan-StandardRequests", planRpm(policy.planKey, "StandardRequests"), minute) }
-  try admitAll([plan, operation])
+  const store = try Store
+  if (cache !== undefined) {
+    const policy = store.transaction((tx) => readPolicy(tx, caller.organizationId, now)) catch () => undefined
+    if (policy === undefined) throw refused("ServiceUnavailable", "NoReason", now + providerPause)
+    return try admitCached(cache, now, [
+      { kind: "plan", organizationId: caller.organizationId, rateClass: "StandardRequests", limit: planRpm(policy.planKey, "StandardRequests") },
+      { kind: "maps", name: operation.rule.name, subject: operation.subject, limit: operation.rule.limit, windowMs: operation.rule.windowMs }
+    ])
+  }
+  const refusal = store.transaction(effect (tx: Tx) => {
+    const policy = readPolicy(tx, caller.organizationId, now) catch effect (failure) => {
+      if (failure._tag === "PolicyUnreadable") return undefined
+      throw failure
+    }
+    if (policy === undefined) return refused("ServiceUnavailable", "NoReason", now + providerPause).refusal
+    const plan = { subject: caller.organizationId, rule: perWindow("plan-StandardRequests", planRpm(policy.planKey, "StandardRequests"), minute) }
+    return try admitAllIn(tx, [plan, operation], now)
+  }) catch () => unavailableRefusal(now)
+  if (refusal !== undefined) throw new Refused({ refusal })
 }
 
 effect function enter(context: RouteContext, op: MapsOperation): Entered!Refused!(Store | Deployment) {
@@ -162,13 +188,13 @@ effect function enter(context: RouteContext, op: MapsOperation): Entered!Refused
   const maps = (try Deployment).settings.maps
   const kind = providerKindOf[maps?.provider ?? "none"]
   const given = context.request.headers["idempotency-key"]
-  const key = given === undefined ? undefined : Option.getOrUndefined(decodeKey(given))
+  const key = !idempotencyRequired(op) ? newId() : given === undefined ? undefined : Option.getOrUndefined(decodeKey(given))
   const entry = entryOf(kind, op, key !== undefined)
   if (entry.tag === "RefuseEntry") throw refused(entry.code)
   const provider = mapsProvider(maps)
   if (provider === undefined) throw refused("CapabilityUnavailable")
   const credential = credentialOf(caller)
-  try admitLimits(caller, credential, op)
+  try admitLimits(context, caller, credential, op)
   return { enteredAt, caller, credential, provider, kind, funding: mapsFundingOf(maps), key }
 }
 
@@ -199,21 +225,51 @@ effect function repeatKept(holdKey: string, stored: unknown, now: number): Answe
   return { kind: "json", body: answer.body }
 }
 
-effect function keepStanding(context: RouteContext, entered: Entered, ticket: Extract<HoldTicket, { replayed: false }>) {
-  try recheckAccess(context.request.headers.authorization, entered.caller, "ServiceAccess")
-  const store = try Store
-  const now = try Clock.currentTimeMillis
-  const lane = try store.transaction((tx) => laneFor(tx, entered.caller.organizationId, "MeteredMaps", now, undefined, entered.funding))
-  const laneUnchanged = lane === ticket.lane
-  if (!mayDispatch(true, true, laneUnchanged)) throw refused("BillingStateConflict")
+effect function openAndDispatch(tx: Tx, context: RouteContext, entered: Entered, id: string, call: Call, quote: number, digest: string, now: number, returned?: MapsFundingReturn): OpenRequest!MeteringFailure {
+  const opened = try openRequest(tx, entered, id, call, quote, digest, now, returned)
+  if (opened.kind === "prior") return opened
+  const ticket = opened.ticket
+  try recheckAccessIn(tx, context.request.headers.authorization, entered.caller, "ServiceAccess")
+  if (!mayDispatch(true, true, true)) throw refused("BillingStateConflict")
+  try markDispatchedIn(tx, ticket.key, now, !ticket.hold.sponsored)
+  return opened
 }
 
-effect function record(holdKey: string, status: string, answer: KeptAnswer | undefined, now: number) {
+effect function settleAndRecord(holdKey: string, settlement: Settlement, status: string, answer: KeptAnswer | undefined, now: number, lockOrganization: boolean) {
   const store = try Store
-  try store.transaction((tx) => tx.query(
-    "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1",
-    [holdKey, status, answer === undefined ? null : JSON.stringify(answer), answer === undefined ? null : now]
-  ))
+  try store.transaction(effect (tx: Tx) => {
+    try settleIn(tx, holdKey, settlement, now, lockOrganization)
+    try tx.query(
+      "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1",
+      [holdKey, status, answer === undefined ? null : JSON.stringify(answer), answer === undefined ? null : now]
+    )
+  })
+}
+
+function phasesOf(context: RouteContext, entered: Entered, dispatchedAt: number, answeredAt?: number): ReadonlyArray<Phase> {
+  const admitted: ReadonlyArray<Phase> = [{ name: "maps_auth", ms: entered.enteredAt - context.now }, { name: "maps_admission", ms: dispatchedAt - entered.enteredAt }]
+  return answeredAt === undefined ? admitted : [...admitted, { name: "maps_provider", ms: answeredAt - dispatchedAt }]
+}
+
+effect function chargeFor(call: Call, reply: MapsReply<Answer>, quote: number, holdKey: string): Settlement!! {
+  const observed = reply.kind === "unknown" ? 0 : reply.observedMicros
+  if (observed > quote) {
+    try annotateLogs(logError("a maps provider observed more than its quote"), { holdKey, operation: call.op, observed, quote })
+  }
+  return meteringOf(settlementOf(true, outcomeOf(reply), quote, observed))
+}
+
+effect function meteredFromCache(context: RouteContext, access: CachedInference, entered: Entered, call: Call): Timed!{ readonly _tag: string }!MapsContext {
+  const key = entered.key
+  if (key === undefined) throw refused("InvalidRequest")
+  const quote = providerQuote(entered.kind, call.op, call.preferPlace, call.mode)
+  const ticket = try dispatchCachedTile(access, mapsHoldKey(entered.credential, key), quote)
+  try ticket.beforeProviderStart
+  const dispatchedAt = try Clock.currentTimeMillis
+  const reply = try Effect.onInterrupt(call.run, () => Effect.ignore(ticket.finish({ kind: "unknown" })))
+  const now = try Clock.currentTimeMillis
+  try ticket.finish(try chargeFor(call, reply, quote, ticket.key))
+  return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
 }
 
 effect function metered(context: RouteContext, entered: Entered, call: Call): Timed!{ readonly _tag: string }!CloudContext {
@@ -223,51 +279,39 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
   const digest = requestDigest({ operation: call.op, request: call.request })
   const store = try Store
   const reservedAt = try Clock.currentTimeMillis
-  const opened = store.transaction((tx) => openRequest(tx, entered, key, call, quote, digest, reservedAt)) catch effect (failure) => {
+  const opened = store.transaction((tx) => openAndDispatch(tx, context, entered, key, call, quote, digest, reservedAt)) catch effect (failure) => {
     if (!(failure instanceof MapsFundingRequired)) throw failure
     const cache = context.inferenceCache
     if (cache === undefined) throw refused("ServiceUnavailable", "NoReason", reservedAt + 1000)
     const rendered = renderHoldKey(entered.caller, mapsHoldKey(entered.credential, key))
     const returned = try reclaimFundingForMaps(cache, failure, rendered, digest)
     const now = try Clock.currentTimeMillis
-    return try store.transaction((tx) => openRequest(tx, entered, key, call, quote, digest, now, returned))
+    return try store.transaction((tx) => openAndDispatch(tx, context, entered, key, call, quote, digest, now, returned))
   }
-  const admitted = (at: number): ReadonlyArray<Phase> => [{ name: "maps_auth", ms: entered.enteredAt - context.now }, { name: "maps_admission", ms: at - entered.enteredAt }]
   if (opened.kind === "prior") {
     if (courseOf(true, opened.digest === digest, opened.answer !== undefined) === "RepeatKept") {
       const answer = try repeatKept(opened.key, opened.answer, reservedAt)
-      return { answer, phases: admitted(try Clock.currentTimeMillis) }
+      return { answer, phases: phasesOf(context, entered, try Clock.currentTimeMillis) }
     }
     throw refused("IdempotencyConflict")
   }
   const ticket = opened.ticket
-  keepStanding(context, entered, ticket) catch effect (failure) => {
-    try settle(ticket.key, meteringOf(settlementOf(false, { tag: "ReplyLost" }, quote, 0)))
-    try record(ticket.key, "released", undefined, context.now)
-    throw failure
-  }
-  try markDispatched(ticket.key)
   const dispatchedAt = try Clock.currentTimeMillis
   const reply = try call.run
   const now = try Clock.currentTimeMillis
   const outcome = outcomeOf(reply)
-  const observed = reply.kind === "unknown" ? 0 : reply.observedMicros
-  if (observed > quote) {
-    try annotateLogs(logError("a maps provider observed more than its quote"), { holdKey: ticket.key, operation: call.op, observed, quote })
-  }
-  try settle(ticket.key, meteringOf(settlementOf(true, outcome, quote, observed)))
   const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
     : reply.kind === "refused" ? { kind: "refused", code: reply.code }
     : reply.kind === "answered" && reply.value.kind === "json" ? { kind: "answered", body: reply.value.body }
     : undefined
-  try record(ticket.key, statusOf(outcome), keep, now)
-  return { answer: try answerOf(reply, now), phases: [...admitted(dispatchedAt), { name: "maps_provider", ms: now - dispatchedAt }] }
+  try settleAndRecord(ticket.key, try chargeFor(call, reply, quote, ticket.key), statusOf(outcome), keep, now, !ticket.hold.sponsored)
+  return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
 }
 
 effect function capabilities(context: RouteContext): HttpServerResponse.HttpServerResponse!Refused!(Store | Deployment) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-  try admitLimits(caller, credentialOf(caller), "Capabilities")
+  try admitLimits(context, caller, credentialOf(caller), "Capabilities")
   const settings = (try Deployment).settings
   return json(describeMaps(settings.maps, settings.name))
 }
@@ -332,7 +376,9 @@ effect function tile(context: RouteContext) {
   const prepare = entered.provider.prepareTiles
   const prepared = prepare === undefined ? Effect.void : try prepare()
   const run = Effect.map(fetch(address), (got): MapsReply<Answer> => got.kind === "answered" ? { kind: "answered", value: { kind: "tile", tile: got.value }, observedMicros: got.observedMicros } : got)
-  return respondWith(try ensuring(metered(context, entered, { op: "Tile", request: address, preferPlace: false, mode: "Drive", run }), prepared))
+  const call: Call = { op: "Tile", request: address, preferPlace: false, mode: "Drive", run }
+  const access = context.inference
+  return respondWith(try ensuring(access === undefined ? metered(context, entered, call) : meteredFromCache(context, access, entered, call), prepared))
 }
 
 effect function viewport(context: RouteContext) {
@@ -353,6 +399,8 @@ effect function forgetKept() {
 
 const operation = (path: `/${string}`, handler: Route["handler"]): Route => ({ method: "POST", path, auth: "ServiceAccess", area: "MapsOperationRoutes", handler })
 
+export const tileRoute: Route = { method: "GET", path: "/api/v1/maps/tiles/:z/:x/:y", auth: "ServiceAccess", area: "MapsOperationRoutes", credentialLimit: { scope: tilesLimit.name, limit: tilesLimit.limit }, handler: tile }
+
 export const mapsRoutes: ReadonlyArray<Route> = [
   { method: "GET", path: "/api/v1/maps/capabilities", auth: "ServiceAccess", area: "MapsCapabilityRoute", handler: capabilities },
   operation("/api/v1/maps/geocode", geocode),
@@ -361,7 +409,7 @@ export const mapsRoutes: ReadonlyArray<Route> = [
   operation("/api/v1/maps/places/details", details),
   operation("/api/v1/maps/routes", routes),
   operation("/api/v1/maps/tiles/viewport", viewport),
-  { method: "GET", path: "/api/v1/maps/tiles/:z/:x/:y", auth: "ServiceAccess", area: "MapsOperationRoutes", handler: tile }
+  tileRoute
 ]
 
 export const mapsSweeps: ReadonlyArray<Sweep> = [{ name: "maps kept answers", everyMs: minute, run: forgetKept() }]

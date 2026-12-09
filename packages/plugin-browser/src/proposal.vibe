@@ -187,14 +187,16 @@ function directText(operation: DeviceOperation): ProposalText | undefined {
   switch (operation.type) {
     case "browser_navigate": return { forOwner: `Opening ${URL.parse(operation.url)?.host ?? operation.url}.`, forModel: OPENING }
     case "browser_search": return { forOwner: `Searching ${operation.site === undefined ? "the web" : URL.parse(operation.site)?.host ?? operation.site} for “${operation.query}”.`, forModel: CONTROLLING }
-    case "browser_tab_new":
-    case "browser_tab_switch":
-    case "browser_tabs_show":
-    case "browser_find":
-    case "browser_history": return { forOwner: "Doing that in Browser.", forModel: CONTROLLING }
+    case "browser_tab_new": return { forOwner: operation.private === true ? "Opening a new private tab." : "Opening a new tab.", forModel: CONTROLLING }
+    case "browser_tab_switch": return { forOwner: `Looking for the “${operation.target}” tab; if no open tab matches, the tab in front stays.`, forModel: CONTROLLING }
+    case "browser_tabs_show": return { forOwner: "Showing your open tabs.", forModel: CONTROLLING }
+    case "browser_find": return { forOwner: `Finding “${operation.text}” on the page.`, forModel: CONTROLLING }
+    case "browser_history": return { forOwner: historyWords[operation.action], forModel: CONTROLLING }
     default: return undefined
   }
 }
+
+const historyWords = { back: "Going back.", forward: "Going forward.", reload: "Reloading the page.", stop: "Stopping the page." } as const
 
 export const browserProposalFamily: DeviceProposalFamily = {
   name: "browser",

@@ -1,13 +1,12 @@
 // spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/travel.md, "A return ends the trip, a trip starts at the message, and anything else leaves the trip as it was"; spec/assistant/travel.md, "The return is the stated day, or the same day next year when no year was named and the day has passed"; spec/assistant/travel.md, "A trip ends at the return within thirty days, and otherwise thirty days after the message"
-import type { RegisteredEvaluator } from "@elizaos/core"
-import { noReturn, noTrip, travelAfter, travellingAt, tripEndAt, type StatedReturn, type TravelSignal } from "../gen/assistant__travel.effect.vibe"
+import { defineEvaluator } from "@elizaos/core"
+import { noReturn, noTrip, ownerTravelEvaluator as travelInstance, travelAfter, travellingAt, tripEndAt, type StatedReturn, type TravelSignal } from "../gen/assistant__travel.effect.vibe"
 import { Facts, onAgent } from "./host.vibe"
 import { civilDate, dayStart, longDate } from "./time.vibe"
-import { keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
+import { isOwnerFactTurn, keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
 
 const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/u
 const monthDay = /^(\d{2})-(\d{2})$/u
-const signals: Readonly<Record<string, TravelSignal>> = { away: "SaysAway", back: "SaysBack", none: "SaysNothing" }
 
 export interface TravelReading {
   readonly signal: TravelSignal
@@ -66,24 +65,6 @@ export effect function stateTravel({ signal, until }: TravelReading) {
   return { signal, trip, travelling, until: travelling ? new Date(trip.endAt).toISOString() : undefined }
 }
 
-function travelReading(output: unknown): TravelReading | null {
-  if (typeof output !== "object" || output === null || Array.isArray(output)) return null
-  if (Object.keys(output).some((key) => key !== "signal" && key !== "until")) return null
-  const signal = Reflect.get(output, "signal")
-  const until = Reflect.get(output, "until")
-  if (typeof signal !== "string" || !Object.hasOwn(signals, signal) || typeof until !== "string") return null
-  const written = until.trim()
-  return { signal: signals[signal] ?? "SaysNothing", until: written === "" ? undefined : written.slice(0, 40) }
-}
-
-const travelSignals: ReadonlySet<unknown> = new Set(Object.values(signals))
-
-function isReading(output: unknown): output is TravelReading {
-  if (typeof output !== "object" || output === null) return false
-  const until = Reflect.get(output, "until")
-  return travelSignals.has(Reflect.get(output, "signal")) && (until === undefined || typeof until === "string")
-}
-
 function todayOf(prepared: unknown): string | undefined {
   const today = typeof prepared === "object" && prepared !== null ? Reflect.get(prepared, "today") : undefined
   return typeof today === "string" ? today : undefined
@@ -107,28 +88,30 @@ function travelPrompt(text: string, today: string | undefined): string {
   ].join("\n")
 }
 
-export const ownerTravelEvaluator: RegisteredEvaluator = {
-  name: "PERSONAL_ASSISTANT_OWNER_TRAVEL",
+const travelCuePattern = /\b(?:travel(?:l?ing|ed|s)?|trip|vacation|holiday|flight|flying|flew|away|out\s+of\s+(?:town|office)|ooo|i['’]?m\s+out|out\s+for\s+a\s+while|back\s+(?:home|in\s+(?:town|the\s+office)|from)|returned|returning|home\s+now|leaving\s+for|heading\s+(?:to|out)|abroad|overseas)\b/iu
+
+export const ownerTravelEvaluator = defineEvaluator(travelInstance, {
   description: "Keeps the trip the owner states, such as \"I'm traveling until November 21st\", and ends it when they say they are back.",
-  schema: {
-    type: "object", additionalProperties: false, required: ["signal", "until"],
-    properties: { signal: { type: "string", enum: ["away", "back", "none"] }, until: { type: "string" } },
-  },
   inputScope: "current_message",
-  shouldRun: async ({ runtime, message }) => message.entityId !== runtime.agentId && typeof message.content.text === "string" && message.content.text.trim() !== "",
+  shouldRun: async (context) => (await isOwnerFactTurn(context)) && travelCuePattern.test(context.message.content.text ?? ""),
   prepare: async ({ runtime }) => ({ today: await onAgent(runtime, effect {
     const now = try (try Facts).now()
     return civilDate(now, try ownerClockAt(now))
   }) }),
   prompt: ({ message, prepared }) => travelPrompt(message.content.text ?? "", todayOf(prepared)),
-  parse: (output) => travelReading(output),
-  processors: [{
-    name: "keep-owner-trip",
-    process: async ({ runtime, output }) => {
-      if (!isReading(output) || output.signal === "SaysNothing") return undefined
-      const kept = await onAgent(runtime, stateTravel(output))
+  keep: {
+    ReadsTravel: async ({ signal, until }, context) => {
+      if (signal === "None" || !(await isOwnerFactTurn(context))) return undefined
+      const { runtime, message } = context
+      const written = until.trim()
+      const kept = await onAgent(runtime, stateTravel({ signal: signal === "Away" ? "SaysAway" : "SaysBack", until: written === "" ? undefined : written.slice(0, 40) }))
       if (kept === undefined) return undefined
-      return { success: true, text: kept.until === undefined ? "Owner is not travelling." : `Owner is travelling until ${kept.until}.`, data: { travelling: kept.travelling, until: kept.until ?? null } }
+      return {
+        text: kept.until === undefined ? "Owner is not travelling." : `Owner is travelling until ${kept.until}.`,
+        data: { travelling: kept.travelling, until: kept.until ?? null },
+        filed: [travelInstance.debt("assistant.trip")],
+        resourceId: String(message.entityId),
+      }
     },
-  }],
-}
+  },
+})

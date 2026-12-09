@@ -10,9 +10,9 @@ import { returnPageRoute } from "../native-clients/return-routes.vibe"
 import { readRegistry } from "../native-clients/registry.vibe"
 import { legacyRegistrations, registrationText, type NativeRegistryEnv } from "../native-registry.vibe"
 import { PageTemplates } from "../pages/templates.vibe"
-import { renderedTemplate } from "../pages/rendered.ts"
+import { renderedTemplate } from "../pages/rendered.vibe"
 import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
-import { guardProviderWebSocket } from "../providers/socket.ts"
+import { guardProviderWebSocket } from "../providers/socket.vibe"
 import { Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
 import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
 import { inferenceCredential, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
@@ -21,13 +21,13 @@ import { flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../
 import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding } from "../services/inference-metering.vibe"
 import { Store } from "../store/connection.vibe"
 import { observeIdentity } from "../store/identity.vibe"
-import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-platform.ts"
+import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-platform.vibe"
 import { clientStore, closeCloudDatabase, openCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
 import { legacyGmailResponse, type LegacyBindings } from "./legacy.vibe"
 import { sweepDeviceOffers } from "../identity.vibe"
 import { publicInferenceCapacity, sweepPublicInferenceCapacity } from "../services/public-inference-capacity.vibe"
 import { computeRoutes, dueSweeps, relayRoutes, workerRoutes } from "./routes.vibe"
-import { dialSocket, socketPair } from "./sockets.ts"
+import { dialSocket, socketPair } from "./sockets.vibe"
 import type { Registration } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 
 export type ProfileBindings = WorkerDatabase & NativeRegistryEnv & InferenceCacheBindings & {
@@ -37,6 +37,7 @@ export type ProfileBindings = WorkerDatabase & NativeRegistryEnv & InferenceCach
 }
 
 error WorkerUnready { problem: string }
+error SweepFailed { cause: unknown }
 
 const noRequestDatabase: Store.Shape = {
   location: { kind: "connected-pg" },
@@ -274,8 +275,8 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
       if (finished) try Scope.addFinalizer(try Scope.Scope, sync(finished.resolve))
       const completion = afterReply && finished ? try sync(() => ({ afterBody: Promise.all([afterReply, finished.promise]).then(() => {}) })) : undefined
       const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), completion?.afterBody) : undefined
-      provide ready.computeLayer {
-        return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
+      provide ready.computeLayer, HttpServerRequest.HttpServerRequest = seen {
+        return try respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime })
       }
     }
     const { db, store } = try connected(env)
@@ -313,8 +314,10 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
       const upgradable: HttpServerRequest.HttpServerRequest = Object.create(seen, {
         upgrade: { value: effect { try Deferred.succeed(answer, pair.answer); return socket } }
       })
-      const response = try provideService(respond(relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, upgradable)
-      try Deferred.succeed(answer, HttpServerResponse.toWeb(response))
+      provide HttpServerRequest.HttpServerRequest = upgradable {
+        const response = try respond(relayRoutes, { compute: runtime })
+        try Deferred.succeed(answer, HttpServerResponse.toWeb(response))
+      }
     }
   })
   relaying catch effect (unready) => {
@@ -354,6 +357,11 @@ export function workerReady(env: ProfileBindings): Promise<Response | undefined>
   })
 }
 
+export function workerLifetimeProEmailDomain(env: ProfileBindings): string | undefined {
+  const ready = prepared.get(env)
+  return ready?.profile.environments[ready.environment].billing?.lifetimeProEmailDomain
+}
+
 export function workerManagedGoogle(env: ProfileBindings): boolean {
   const ready = prepared.get(env)
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")
@@ -383,7 +391,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
         flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
         flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
       }
-      tryPromise({ try: () => sweepDeviceOffers(db), catch: (error) => error }) catch effect () => {
+      tryPromise({ try: () => sweepDeviceOffers(db), catch: (cause) => new SweepFailed({ cause }) }) catch effect () => {
         try annotateLogs(logError("a sweep failed"), { sweep: "device offers" })
       }
       for (const sweep of due) {

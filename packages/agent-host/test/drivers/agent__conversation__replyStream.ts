@@ -23,6 +23,7 @@ function send(event: Event): boolean {
     case "restartText": return wire.restart(textOf(event.units), event.provisional);
     case "showProgress": return wire.progress(event.progress);
     case "acknowledge": return wire.acknowledge(textOf(event.units));
+    case "showSteps": return wire.steps(event.shownSteps);
     case "announceReply": return wire.ready(textOf(event.units), Array.from({ length: event.results }, () => ({ action: "CALCULATE", data: {} })));
     case "finish": return event.reply >= 1 && wire.finish({
       type: "done", fullText: textOf(event.units), messageId: "reply", userMessageId: "message", agentName: "agent", kind: event.kind,

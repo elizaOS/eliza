@@ -9,7 +9,9 @@
 //   root lemmascript                       run as an executable by vibestack/prove.ts
 //   root @vitest/browser                    loaded by Vitest's browser mode, beside @vitest/browser-playwright
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
-//   tailwindcss (ui, design-system, studio, cloud)  resolved by @tailwindcss/vite and the lint plugin from CSS
+//   tailwindcss (ui, design-system, studio, cloud, console)  resolved by @tailwindcss/vite and the lint plugin from CSS
+//   console @elizaos/plugin-inbox           named in apps/console/launch.json and imported by the agent the console runs
+//   entry console src/dev/runner.vibe       forked by path by the console's agent environment, never imported
 //   core @biomejs/biome                     resolved by path in src/catalog/generate.vibe
 //   entry *.meta.tsx, *.css (ui, cloud)     read by the design tool and the page's index.html
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
@@ -18,6 +20,7 @@
 //   network @mockoon/cli                   spawned in the VibeLang relay test
 //   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
 //   entry vibestack/machine.ts             read as text by vibestack/units.ts, which copies it into each gen/ as _machine.ts
+//   entry vibestack/{lsc,conform}-worker.ts  spawned by path as worker processes by action.ts and conform.ts, never imported
 //   entry safari extension/*.js             loaded by Safari from the extension's manifest.json and popup.html, never imported
 import vibelang from "vibelang/knip"
 
@@ -25,7 +28,8 @@ export default {
   compilers: { vibe: vibelang, vibex: vibelang },
   "ignore": [
     "vibestack/examples/**",
-    "**/test/fixtures/**"
+    "**/test/fixtures/**",
+    "**/test/fixture/**"
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
@@ -58,11 +62,24 @@ export default {
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
-    "packages/plugin-workflows/src/index.vibe": ["duplicates"]
+    "packages/plugin-workflows/src/index.vibe": ["duplicates"],
+    "packages/plugin-form/src/index.vibe": ["duplicates"],
+    "packages/plugin-goals/src/index.vibe": ["duplicates"],
+    "packages/plugin-google-workspace/src/index.vibe": ["duplicates"],
+    "packages/plugin-health/src/index.vibe": ["duplicates"],
+    "packages/plugin-knowledge/src/index.vibe": ["duplicates"],
+    "packages/plugin-blocker/src/index.vibe": ["duplicates"],
+    "packages/plugin-meetings/src/index.vibe": ["duplicates"],
+    "packages/plugin-sqlite/src/index.vibe": ["duplicates"],
+    "packages/plugin-sql/src/index.vibe": ["duplicates"],
+    "packages/plugin-trajectory-logger/src/index.vibe": ["duplicates"],
+    "packages/plugin-relationships/src/index.vibe": ["duplicates"],
+    "packages/plugin-scheduling/src/index.vibe": ["duplicates"],
+    "packages/plugin-todos/src/index.vibe": ["duplicates"]
   },
   "workspaces": {
     ".": {
-      "ignoreBinaries": ["boat", "systemd-run", "xz"],
+      "ignoreBinaries": ["boat", "forge", "ruff", "semgrep", "systemd-run", "xz"],
       "entry": [
         "alchemy.run.ts",
         "vibestack/design/cli.ts",
@@ -71,6 +88,9 @@ export default {
         "vibestack/remote/box.ts",
         "vibestack/chromium.ts",
         "vibestack/machine.ts",
+        "vibestack/memory-preload.ts",
+        "vibestack/lsc-worker.ts",
+        "vibestack/conform-worker.ts",
         "vibestack/*/test/*.test.ts",
         "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
       ],
@@ -84,6 +104,21 @@ export default {
         "lemmascript",
         "@vitest/browser",
         "@repo/design-system"
+      ]
+    },
+    "apps/console": {
+      "entry": [
+        "src/serve.vibe",
+        "src/dev/runner.vibe",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,vibe,css}",
+        "test/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "@elizaos/plugin-inbox",
+        "tailwindcss"
       ]
     },
     "packages/ui": {
@@ -128,9 +163,6 @@ export default {
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
-      ],
-      "ignoreDependencies": [
-        "@biomejs/biome"
       ]
     },
     "packages/core-node": {
@@ -142,6 +174,7 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ],
       "ignoreDependencies": [
+        "@biomejs/biome",
         "@effect/platform-node-shared"
       ]
     },

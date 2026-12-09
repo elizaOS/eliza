@@ -1,11 +1,16 @@
 // spec/cloud/nativeClients/deviceKeys.md, "An older active key keeps its recorded expiry, while a pending grant without its original binding must restart"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
-import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initial, keyRefusal, legacyBinding, legacyGrant, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantStep, type KeyAuthority, type LegacyGrantPhase, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initial, keyRefusal, legacyBinding, legacyGrant, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantEffect, type GrantStep, type KeyAuthority, type LegacyGrantPhase, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { loadRow, outputRows, stepRow, type Columns } from "../store/rows.vibe"
 import type { Row, Tx } from "../store/connection.vibe"
+import { Schemas } from "../../gen/cloud__deployment.effect.vibe"
 
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
-const Return = Schema.Struct({ origin: NonEmpty, path: NonEmpty })
-const Client = Schema.Struct({ clientId: NonEmpty, environment: Schema.Literals(["Production", "Staging"]), signInReturn: Return })
+schema Return {
+  readonly origin: NonEmpty
+  readonly path: NonEmpty
+}
+const Client = Schema.Struct({ clientId: NonEmpty, environment: Schemas.Environment, signInReturn: Return })
 const BoundClient = Schema.Struct({ tag: Schema.Literal("BoundClient"), ...Client.fields })
 const OldState = Schema.Struct({
   credentialTtl: Schema.optionalKey(Schema.Unknown),
@@ -52,7 +57,9 @@ const KeyRow = Schema.Struct({
   grant_epoch: Integer,
   account_epoch: Integer
 })
-const Flat = Schema.Struct({ flatDeviceGrant: Schema.Literal("FlatTokenStarted") })
+schema Flat {
+  readonly flatDeviceGrant: "FlatTokenStarted"
+}
 const recordedPhases: Readonly<Record<typeof KeyRow.Type.phase, RecordedKeyPhase>> = {
   code_issued: "RecordedPending", exchanged: "RecordedPending", active: "RecordedActive", expired: "RecordedExpired", ended: "RecordedRevoked"
 }
@@ -80,7 +87,13 @@ export effect function currentGrant(grant: Grant, now: number): Grant!Rejected {
   return now > grant.now ? (try apply(grant, { type: "elapse", elapsed: now - grant.now })).state : grant
 }
 
-effect function applyAt(grant: Grant, event: Event): GrantStep!Rejected {
+export type GrantStepped = Proven<GrantStep, "cloud__nativeClients__deviceKeys", Event>
+
+export function fileCarried(step: GrantStepped, carried: ReadonlyArray<GrantEffect>): void {
+  for (const effect of step.out) if (carried.includes(effect)) fileReceipt("cloud__nativeClients__deviceKeys", effect, step)
+}
+
+effect function applyAt(grant: Grant, event: Event): GrantStepped!Rejected {
   const now = try Clock.currentTimeMillis
   return try apply(try currentGrant(grant, now), event)
 }
@@ -98,7 +111,7 @@ export effect function stepGrant(tx: Tx, key: string, event: Event, columns: (gr
 
 export effect function endKey(tx: Tx, row: Row, now: number) {
   const key = try inspectKey(row, now)
-  if (key.reason !== "NoReason") return key.reason
+  if (key.reason !== "NoReason") return { reason: key.reason, ended: undefined }
   if (key.authority.tag === "GrantAuthority") {
     const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(KeyRow)(row))
     if (parsed === undefined) throw new NotAState({ input: row })
@@ -110,11 +123,11 @@ export effect function endKey(tx: Tx, row: Row, now: number) {
       if (reason === "NoReason") throw failure
       return reason
     }
-    if (typeof ended === "string") return ended
-  } else {
-    try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [row.key, now])
+    if (typeof ended === "string") return { reason: ended, ended: undefined }
+    return { reason: "NoReason" as const, ended: ended.out }
   }
-  return "NoReason" as const
+  try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [row.key, now])
+  return { reason: "NoReason" as const, ended: undefined }
 }
 
 effect function endByLease(tx: Tx, key: string, event: { readonly type: "endForLeaseTheft" | "supersede" }) {

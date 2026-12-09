@@ -13,6 +13,8 @@ import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainK
 
 import type { PublicInferenceCapacity, PublicInferenceOperation, PublicInferencePermit } from "./public-inference-capacity.vibe"
 import type { DurableProviderAdmission } from "./inference-runtime.vibe"
+import { type Shortfall } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { Schemas } from "../../gen/cloud__shared__types.effect.vibe"
 
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
@@ -51,7 +53,7 @@ local function validAmount(value)
 end
 `
 const reserveReceipts = wireMoney + `
-local sponsoredService = {SponsoredInference='MeteredInference', SponsoredSpeech='MeteredSpeech'}
+local sponsoredService = {SponsoredInference='MeteredInference', SponsoredSpeech='MeteredSpeech', SponsoredMaps='MeteredMaps'}
 local function allocate(pool, leaseId, receipts)
   local lease = redis.call('HMGET', pool, 'id', 'state', 'expires', 'allowance', 'credit')
   if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
@@ -371,12 +373,12 @@ const Receipt = Schema.Struct({
   publicUnsent: Schema.optionalKey(Schema.Literal(true)),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
-    service: Schema.Literals(["MeteredInference", "MeteredSpeech"]), caller: Schema.String, requestId: Schema.String,
+    service: Schemas.MeteredService, caller: Schema.String, requestId: Schema.String,
     part: Schema.Union([Schema.Struct({ tag: Schema.Literal("WholeRequest") }), Schema.Struct({
-      tag: Schema.Literal("SpeechWindow"), direction: Schema.Literals(["Transcribe", "Synthesize"]), window: Amount
+      tag: Schema.Literal("SpeechWindow"), direction: Schemas.SpeechDirection, window: Amount
     })])
   }),
-  lane: Schema.Literals(["SponsoredInference", "SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]),
+  lane: Schema.Literals(["SponsoredInference", "SponsoredSpeech", "SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"]),
   quote: WireAmount, at: Amount, replayUntil: Schema.NullOr(Amount), dispatchedAt: Schema.optionalKey(Amount),
   reservation: Schema.optionalKey(Schema.Struct({ leaseId: Schema.NonEmptyString, fromAllowance: WireAmount, fromCredits: WireAmount })),
   projected: Schema.optionalKey(Schema.Struct({ sequence: Schema.Int.check(Schema.isGreaterThan(0)), charged: WireAmount, uncollected: WireAmount }))
@@ -589,6 +591,12 @@ type CachedDispatch =
   | { readonly key: string; readonly replay: "fresh" | "free" }
   | { readonly key: string; readonly replay: "chargeable"; readonly locator: ReplayLocator }
 
+effect function grantLane(grant: ObservedInferenceGrant, service: HoldKey["service"], now: number) {
+  const lane = service === "MeteredInference" ? grant.inference : service === "MeteredSpeech" ? grant.speech : grant.maps
+  if (lane === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  return lane
+}
+
 effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
   retain, readOnly = false, repeated = false, supplier, speechAttemptId,
 }: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean; readonly supplier?: PublicInferencePermit; readonly speechAttemptId?: string }) {
@@ -598,8 +606,7 @@ effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quot
   const target = readOnly ? undefined : try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
   const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
   const canonical = { ...key, caller: owner.organizationId }
-  const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
-  const lane = repeated ? synthesisReplayLane : grantLane
+  const lane = repeated ? synthesisReplayLane : try grantLane(grant, key.service, now)
   const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
   return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil,
     publicPermitId: supplier?.id, publicPermitStartsBefore: supplier?.startsBefore, speechAttemptId }) }
@@ -659,7 +666,7 @@ interface SpeechWindowFunding {
 
 export type CachedSpeechHolds = { readonly attemptId: string; readonly transcribe: string; readonly synthesize: string }
 type SpeechFunding = { readonly kind: "funded"; readonly holds: CachedSpeechHolds; readonly supplierStartsBefore?: number }
-  | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+  | { readonly kind: "short"; readonly shortfall: Shortfall }
 
 function speechPermitKey(cache: InferenceCache, supplier: PublicInferencePermit): string {
   return cache.prefix + "usage:permit:" + supplier.id
@@ -791,7 +798,7 @@ interface Dispatch {
 
 export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): Dispatch!Refused {
   const { cache, grant, readOnly } = access
-  if (!readOnly || key.service === "MeteredMaps") throw refused("ServiceUnavailable")
+  if (!readOnly) throw refused("ServiceUnavailable")
   const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
   const replay = readOnly.replay
@@ -804,8 +811,7 @@ export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, q
     }
   } else {
     if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
-    const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
-    const decision = admission(initial, true, lane, quote, grant.allowanceAvailable, grant.creditAvailable)
+    const decision = admission(initial, true, try grantLane(grant, key.service, now), quote, grant.allowanceAvailable, grant.creditAvailable)
     if (decision.tag === "RefuseHold") throw refused(decision.code, "NoReason", decision.code === "ServiceUnavailable" ? now + 1000 : 0)
   }
   const attempt = repeated ? { ...key, requestId: newId() } : key
@@ -848,6 +854,14 @@ function cachedTicket(access: CachedInference, key: string, supplier?: PublicInf
       throw denied ?? refused("ServiceUnavailable", "NoReason", now + 1000)
     }
   }
+}
+
+export effect function dispatchCachedTile(access: CachedInference, key: HoldKey, quote: number): Dispatch!Refused {
+  const now = try Clock.currentTimeMillis
+  if (access.readOnly) return try readOnlyDispatch(access, key, quote, now, false)
+  const ticket = try cachedDispatch(access, key, quote, now, { retain: false })
+  if (ticket.replay !== "fresh") throw refused("IdempotencyConflict")
+  return cachedTicket(access, ticket.key)
 }
 
 export effect function dispatchInference(context: RouteContext, caller: Signed, key: HoldKey, quote: number, replayPolicy: "chat" | "synthesis" | "transcription",

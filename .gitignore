@@ -17,6 +17,7 @@ _apalache-out/
 /.grok/skills
 /.grokbot/skills
 /.muse/skills
+/.muse/worktrees/
 /.t3/skills
 .turbo/
 .cache/

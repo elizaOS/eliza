@@ -1,8 +1,8 @@
-// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/records.md, "The owner's notes are offered to the owner in the general, memory and Notes contexts"
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
 import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily } from "@elizaos/agent-host"
-import type { Action, ActionResult, EffectReceipt, IAgentRuntime, Memory, Provider, ProviderResult, ViewCapability, ViewDeclaration } from "@elizaos/core"
-import { displayZoneSource, emptyCollectionObserved, localTimesShown, notesCapability, receiptOperation, receiptOutcome, refusalKind, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
+import { defineProvider, type Action, type ActionResult, type EffectReceipt, type IAgentRuntime, type Memory, type Provider, type ProviderResult, type ViewCapability, type ViewDeclaration } from "@elizaos/core"
+import { displayZoneSource, emptyCollectionObserved, localTimesShown, unmatchedOffered, notesCapability, receiptOperation, receiptOutcome, refusalKind, savedNotesProvider, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
 import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
@@ -243,6 +243,16 @@ const missingTarget = (target: "missing" | "both"): ActionResult => ({
   text: target === "both" ? "Identify the note by noteId or by content, not both." : "Identify the note by noteId or by its title or text.",
 })
 
+const unmatchedHint = "No note holds those words. These newest notes did not match; the owner may mean one by meaning (a broader or narrower word, a synonym, or a category its subject belongs to). Read the one plainly meant, or name the likely ones and ask. None of them is a match of this search."
+
+// spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning"
+effect function unmatchedNotes(notes: NotesCollection, query: NotesQuery, matched: number): StickyNote[]!NotesFailure {
+  if (query.content === undefined || query.noteId !== undefined || matched > 0) return []
+  const { content: _content, latestBy: _latestBy, ...unfiltered } = query
+  const { notes: saved } = try notes.list(unfiltered)
+  return saved.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, unmatchedOffered(matched, saved.length))
+}
+
 function readAction(notes: NotesCollection): Action[] {
   return [
     notesAction(notes, {
@@ -280,14 +290,17 @@ function readAction(notes: NotesCollection): Action[] {
           const row = times.find((candidate) => candidate.noteId === note.id)
           return row === undefined ? "" : ` (owner's zone: created ${row.createdAt}, updated ${row.updatedAt})`
         }
+        const unmatched = try unmatchedNotes(notes, query, found.length)
         const now = try Clock.currentTimeMillis
         const empty: ActionResult["emptyTrackedState"] = emptyCollectionObserved(filtered, found.length)
           ? { resource: "notes", scope: "entire_current_inventory", count: 0, revision, observedAt: new Date(now).toISOString() } : undefined
         return {
           success: true,
-          text: [`notesRevision: ${revision}. Matching notes: ${found.length}.`, ...found.map((note) => `- ${noteRow(note)} created ${note.createdAt} updated ${note.updatedAt}${local(note)}`)].join("\n"),
+          text: [`notesRevision: ${revision}. Matching notes: ${found.length}.`, ...found.map((note) => `- ${noteRow(note)} created ${note.createdAt} updated ${note.updatedAt}${local(note)}`),
+            ...(unmatched.length === 0 ? [] : [unmatchedHint, ...unmatched.map((note) => `- ${json([note.id, note.title])}`)])].join("\n"),
           data: {
             actionName: "NOTES_LIST", op: "list", readOnlyOperation: true, notes: found.map(projectNoteForModel), notesRevision: revision,
+            ...(unmatched.length === 0 ? {} : { unmatchedNotes: unmatched.map(({ id, title }) => ({ id, title })) }),
             ...(query.dateRange === undefined ? {} : { dateRange: { ...query.dateRange } }), ...(times.length === 0 ? {} : { noteTimestampDisplay: times }),
           },
           ...(empty === undefined ? {} : { emptyTrackedState: empty }),
@@ -397,7 +410,7 @@ function writeActions(notes: NotesCollection): Action[] {
     notesAction(notes, {
       name: "NOTES_DELETE",
       writes: true,
-      description: "Delete a whole note, moving it to Recently deleted, only when the owner asks to delete the note itself; taking an item or line off a note is NOTES_UPDATE, never this (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask (guessed IDs for shared titles fail). content deletes only exact title matches; else returns candidates.",
+      description: "Delete a whole note, moving it to Recently deleted where the owner can restore it, only when the owner asks to delete the note itself; taking an item or line off a note is NOTES_UPDATE, never this (noteId or content, not both). Several or all notes can be deleted, never say they cannot: for 'delete all my notes' name the notes back and ask the owner once to confirm, deleting nothing yet; after the owner confirms, call this once per note by its exact noteId. Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask (guessed IDs for shared titles fail). content deletes only exact title matches; else returns candidates.",
       parameters: [idParameter(), contentParameter("Exact title or text.")],
       run: effect (params, _message, pick) => {
         const target = targetOf(params, "noteId", "content")
@@ -470,14 +483,11 @@ const unavailable: ProviderResult = {
   data: { savedNotes: null },
 }
 
-const ownerNotes = { position: -5, contexts: ["notes", "general", "memory"], roleGate: { minRole: "OWNER" } } satisfies Partial<Provider>
-
 function providers(notes: NotesCollection): Provider[] {
-  const savedNotes: Provider = {
-    name: "SAVED_NOTES",
+  const savedNotes = defineProvider(savedNotesProvider, {
     description: "The current records of this agent's Notes collection.",
     descriptionCompressed: "this agent's Notes records",
-    ...ownerNotes,
+    position: -5,
     get: (_runtime, message) => runPromise(Effect.orElseSucceed(effect {
       const snapshot = try notes.snapshot()
       if (snapshot.notes.length === 0) return { text: "", values: { savedNotesAvailable: true, savedNoteCount: 0 }, data: { savedNotes: [] } } satisfies ProviderResult
@@ -494,7 +504,7 @@ function providers(notes: NotesCollection): Provider[] {
         data: { savedNotes: snapshot.notes.map(projectNoteForModel), notesRevision: snapshot.revision },
       } satisfies ProviderResult
     }, () => unavailable)),
-  }
+  })
   return [savedNotes]
 }
 
@@ -513,6 +523,7 @@ export const NOTES_CAPABILITIES: ViewCapability[] = [
   { id: "restore-note", description: "Restore one deleted note with its original ID and exact content.", params: {
     id: { type: "string", required: true, pattern: noteIdPattern.source, description: "The deleted note's ID." },
     expectedRevision: { type: "integer", required: true, minimum: 0, description: "Current notes revision from the latest snapshot." },
+    deletedAt: { type: "string", required: true, description: "Deletion time of the Trash row the owner reviewed." },
   } },
   { id: "get-notes", description: "List notes, optionally narrowed by text they contain.", params: {
     query: { type: "string", minLength: 1, maxLength: 20_000, description: "Optional unique note text." },
@@ -603,7 +614,7 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
       return done("Moved to Trash", deleted.value, deleted.snapshot)
     }
     case "restore-note": {
-      const restored = try notes.restore(interactFields(params, ["id", "expectedRevision"]))
+      const restored = try notes.restore(interactFields(params, ["id", "expectedRevision", "deletedAt"]))
       return done("Restored", restored.value, restored.snapshot)
     }
     case "clear-notes": {

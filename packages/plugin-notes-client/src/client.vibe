@@ -1,4 +1,5 @@
-// spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/client.md, "Late reads and old owner snapshots cannot replace the current collection"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
+// spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/client.md, "Late reads and old owner snapshots cannot replace the current collection"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
+import { initial as initialNoteView, machineOver as noteViewOver, type Event as NoteViewEvent, type NoteView } from "../gen/notes__client.effect.vibe"
 import { sameJson } from "./json-equality.vibe"
 import { NoteRow, Revision, TrashRow } from "./records.schema.vibe"
 import type { NoteJson, NotesSnapshot, NotesTrashErase, NotesTrashRecordingCleanup, StickyNote } from "./types.vibe"
@@ -44,12 +45,12 @@ const Snapshot = Schema.Struct({
     const ids = [...state.notes.map((note) => note.id), ...(state.trash ?? []).map((entry) => entry.note.id)]
     return new Set(ids).size === ids.length
   }))
-const Cleanup = Schema.Struct({ operationId: Schema.String, noteId: Schema.String, audioId: Schema.String, deletedAt: Schema.String })
-const Envelope = Schema.Struct({ success: Schema.Literal(true), data: Schema.Unknown })
+schema Cleanup { readonly operationId: string; readonly noteId: string; readonly audioId: string; readonly deletedAt: string }
+schema Envelope { readonly success: true; readonly data: Schema.Unknown }
 const Broker = Schema.Struct({ requestId: Schema.NonEmptyString, success: Schema.Boolean, error: Schema.optionalKey(Schema.Unknown), result: Schema.optionalKey(Schema.Unknown) })
 const BrokerResult = Schema.Struct({ success: Schema.Literal(true), text: Schema.String, state: Schema.Unknown, data: Schema.optionalKey(Schema.Unknown) })
 const Erased = Schema.Struct({ erased: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), recordingCleanup: Schema.Array(Cleanup), state: Schema.Unknown })
-const Acknowledged = Schema.Struct({ acknowledged: Schema.Boolean })
+schema Acknowledged { readonly acknowledged: boolean }
 
 const refusal = (message: string) => () => new NotesClientRefused({ message })
 const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot)
@@ -151,6 +152,100 @@ export function createNotesClient(api: NotesTransport) {
 
 export type NotesClient = ReturnType<typeof createNotesClient>
 
+export type { NoteView, NoteViewEvent }
+
+export interface NotesViewSession {
+  state(): NoteView!!
+  step(event: NoteViewEvent): (NoteView | undefined)!!
+}
+
+export effect function notesViewSession(): NotesViewSession!! {
+  const held = try Ref.make(initialNoteView)
+  const machine = try noteViewOver(() => Ref.get(held), (next) => Ref.set(held, next))
+  return {
+    state: () => machine.get(),
+    step: effect (event) => machine.send(event) catch () => undefined,
+  }
+}
+
+export interface NotesViewController extends NotesViewSession {
+  snapshot(): (NotesSnapshot | undefined)!!
+  bind(ownerId: number): (NoteView | undefined)!!
+  retire(): (NoteView | undefined)!!
+  refresh(signal?: AbortSignal): NoteView!!
+  invalidate(revision: number): (NoteView | undefined)!!
+  openDraft(token: number, authored: boolean): (NoteView | undefined)!!
+  editDraft(authored: boolean): (NoteView | undefined)!!
+  closeDraft(): (NoteView | undefined)!!
+  save(capability: string, params?: Record<string, unknown>, signal?: AbortSignal): NoteView!!
+}
+
+export effect function notesViewController(client: NotesClient): NotesViewController!! {
+  const session = try notesViewSession()
+  const keptSnapshot = try Ref.make<NotesSnapshot | undefined>(undefined)
+
+  effect function refresh(signal?: AbortSignal): NoteView!! {
+    const started = try session.step({ type: "refresh" })
+    const before = started ?? (try session.state())
+    if (before.status !== "Loading") return before
+    const { owner, ticket } = before
+    const fetched = tryPromise(() => client.readState(signal)) catch () => undefined
+    const finished = try session.step({
+      type: "finishRead",
+      ownerId: owner,
+      ticket,
+      revision: fetched?.revision ?? -1,
+      success: fetched !== undefined,
+    })
+    if (finished !== undefined && finished.status === "Ready" && fetched !== undefined) {
+      try Ref.set(keptSnapshot, fetched)
+    }
+    return finished ?? (try session.state())
+  }
+
+  effect function save(capability: string, params?: Record<string, unknown>, signal?: AbortSignal): NoteView!! {
+    const started = try session.step({ type: "save" })
+    const before = started ?? (try session.state())
+    if (before.status !== "Saving" || started === undefined) return before
+    const { owner, ticket } = before
+    const replied = tryPromise(() => client.interact(capability, params, signal)) catch () => undefined
+    const finished = try session.step({
+      type: "finishSave",
+      ownerId: owner,
+      ticket,
+      revision: replied?.state.revision ?? -1,
+      target: replied?.target?.id ?? "",
+      observed: replied !== undefined,
+    })
+    if (finished !== undefined && (finished.status === "Ready" || finished.status === "Saving") && replied !== undefined) {
+      try Ref.set(keptSnapshot, replied.state)
+    }
+    return finished ?? (try session.state())
+  }
+
+  return {
+    state: session.state,
+    step: session.step,
+    snapshot: () => Ref.get(keptSnapshot),
+    bind: (ownerId) => effect {
+      const next = try session.step({ type: "bind", ownerId })
+      if (next !== undefined) try Ref.set(keptSnapshot, undefined)
+      return next
+    },
+    retire: () => effect {
+      const next = try session.step({ type: "retire" })
+      if (next !== undefined) try Ref.set(keptSnapshot, undefined)
+      return next
+    },
+    refresh,
+    invalidate: (revision) => session.step({ type: "invalidate", revision }),
+    openDraft: (token, authored) => session.step({ type: "openDraft", token, authored }),
+    editDraft: (authored) => session.step({ type: "editDraft", authored }),
+    closeDraft: () => session.step({ type: "closeDraft" }),
+    save,
+  }
+}
+
 export interface NoteOrigin {
   version: 1
   noteId: string
@@ -170,9 +265,34 @@ export type NoteOriginKind = "event" | "reminder"
 
 export type NoteLinkResolution = { status: "missing" } | { status: "found"; origin: NoteLink; note: Record<string, unknown> }
 
+function hasControlChar(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
+function replaceControlsWithSpace(text: string): string {
+  let result = ""
+  let inRun = false
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 32 || code === 127) {
+      if (!inRun) {
+        result += " "
+        inRun = true
+      }
+    } else {
+      result += text[index]
+      inRun = false
+    }
+  }
+  return result
+}
+
 function controlFree(value: unknown, max: number): value is string {
-  // eslint-disable-next-line no-control-regex -- Notes receipt identifiers exclude C0 controls and DEL.
-  return typeof value === "string" && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
+  return typeof value === "string" && value.length > 0 && value.length <= max && !hasControlChar(value)
 }
 
 const hexRevision = /^[a-f0-9]{64}$/
@@ -224,8 +344,7 @@ export function resolveNoteLink(value: unknown, notes: readonly unknown[]): Note
 
 export function noteOriginTitle(note: unknown, fallback = "Voice note"): string {
   const title = typeof note === "object" && note !== null && "title" in note && typeof note.title === "string" ? note.title : ""
-  // eslint-disable-next-line no-control-regex -- Note list titles replace each consecutive run of C0 controls and DEL.
-  return title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120) || fallback
+  return replaceControlsWithSpace(title).trim().slice(0, 120) || fallback
 }
 
 export type NoteScheduleKind = "event" | "reminder"

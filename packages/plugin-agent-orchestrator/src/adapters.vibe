@@ -31,6 +31,7 @@ import {
   type CodingAgentSelection,
   type IAgentRuntime,
 } from "@elizaos/core"
+import { cerebrasChatCompletion, hasCerebrasKey } from "@elizaos/plugin-openai"
 import {
   resolveBackendPrecedence,
   type BackendId,
@@ -48,10 +49,7 @@ import {
   type KnownAdapterId,
   type SubscriptionExecutionMode,
 } from "./types.vibe"
-import {
-  safeFetch,
-  subscriptionExecutionAuthorizationFromMetadata,
-} from "./security.vibe"
+import { subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
 
 export const KNOWN_ADAPTER_TYPES: ReadonlySet<KnownAdapterId> = new Set([
   "elizaos",
@@ -450,23 +448,21 @@ export function resolveCodingBackendLogged(args: CodingBackendResolveArgs): Codi
 export interface FastEvalRoute {
   readonly lane: EvalModelLane
   readonly provider: "cerebras" | "runtime_text_small" | "runtime_text_large"
-  readonly baseUrl?: string
   readonly model: string
   readonly cacheBlockTokens: number
 }
 
 export function resolveFastEvalTarget(
   kind: EvalTaskKind,
+  cerebrasAvailable: boolean,
   env: Readonly<Record<string, string | undefined>> = readHostEnv(),
 ): FastEvalRoute {
-  const cerebrasAvailable = Boolean(env.CEREBRAS_API_KEY?.trim())
   const lane = selectEvalModelLane(kind, cerebrasAvailable)
   if (lane === "LaneCerebrasFast") {
     const route = PI_PROVIDER_ROUTES["cerebras-fast"]
     return {
       lane,
       provider: "cerebras",
-      baseUrl: env.CEREBRAS_BASE_URL?.trim() || route.baseUrl,
       model: env.ELIZA_CEREBRAS_EVAL_MODEL?.trim() || route.defaultModel,
       cacheBlockTokens: route.cacheBlockTokens,
     }
@@ -496,36 +492,24 @@ export effect function runFastCodeEval(args: {
   readonly runtime?: IAgentRuntime
   readonly env?: Readonly<Record<string, string | undefined>>
 }): FastEvalResponse!FastEvalFailure {
-  const env = args.env ?? readHostEnv()
-  const target = resolveFastEvalTarget(args.kind, env)
+  const target = resolveFastEvalTarget(args.kind, args.runtime !== undefined && hasCerebrasKey(args.runtime), args.env ?? readHostEnv())
   const startedAt = Date.now()
-  if (target.provider === "cerebras" && target.baseUrl && env.CEREBRAS_API_KEY?.trim()) {
-    const endpoint = `${target.baseUrl.replace(/\/+$/u, "")}/chat/completions`
-    const response = timeout(safeFetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${env.CEREBRAS_API_KEY.trim()}`,
-      },
-      body: JSON.stringify({
-        model: target.model,
-        temperature: 0,
-        max_tokens: args.maxTokens,
-        messages: [
-          { role: "system", content: args.systemPrefix },
-          { role: "user", content: args.userPayload },
-        ],
-      }),
-    }), Duration.millis(15_000)) catch () => undefined
-    if (response !== undefined && response.ok) {
-      const json = tryPromise({
-        try: () => response.json() as Promise<Record<string, unknown>>,
-        catch: () => new FastEvalFailure({ reason: "Invalid Cerebras response JSON" }),
-      }) catch () => undefined
-      const choices = Array.isArray(json?.choices) ? json.choices as Record<string, unknown>[] : []
+  if (target.provider === "cerebras" && args.runtime !== undefined) {
+    const json = cerebrasChatCompletion(args.runtime, {
+      model: target.model,
+      temperature: 0,
+      max_tokens: args.maxTokens,
+      messages: [
+        { role: "system", content: args.systemPrefix },
+        { role: "user", content: args.userPayload },
+      ],
+    }, 15_000) catch () => undefined
+    if (typeof json === "object" && json !== null) {
+      const reply = json as Record<string, unknown>
+      const choices = Array.isArray(reply.choices) ? reply.choices as Record<string, unknown>[] : []
       const firstMsg = choices[0]?.message as Record<string, unknown> | undefined
       const content = typeof firstMsg?.content === "string" ? firstMsg.content : ""
-      const usage = json?.usage as Record<string, unknown> | undefined
+      const usage = reply.usage as Record<string, unknown> | undefined
       const details = usage?.prompt_tokens_details as Record<string, unknown> | undefined
       const cached = typeof details?.cached_tokens === "number" ? details.cached_tokens : 0
       if (content) {

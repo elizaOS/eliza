@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { Driver } from "../../gen/_conformance.ts";
 import type { Options } from "../../gen/os__agentService__lifecycle.conformance.ts";
-import type { AfterExit, AgentService, Child, Event, FailureCause, NoticeChannel, Review, ServiceEffect, ServicePhase, UpdateHold } from "../../gen/os__agentService__lifecycle.ts";
+import type { AfterExit, AgentService, Child, Event, FailureCause, NoticeChannel, Review, ServiceEffect, ServicePhase, UpdateHold, StartStep } from "../../gen/os__agentService__lifecycle.ts";
 import { answerDriverLines, jvmDriver } from "./jvm-adapter.ts";
 
 const KEY = "device";
@@ -25,7 +25,7 @@ interface TokenWire {
 
 type AdapterPhase =
   | { readonly tag: "Stopped" | "Running" | "Stopping" }
-  | { readonly tag: "Starting"; readonly stage: "Checking" | "Spawned" }
+  | { readonly tag: "Starting"; readonly stage: StartStep }
   | { readonly tag: "Failed"; readonly cause: FailureCause };
 
 type AdapterAfterExit =

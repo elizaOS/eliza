@@ -1,0 +1,203 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import type { IAgentRuntime } from "@elizaos/core"
+import {
+  enabled as coordEnabled,
+  initial as initialCoord,
+  MAX_LEASE_GENERATIONS as SPEC_MAX_LEASE_GENERATIONS,
+  step as coordStep,
+  type CoordinationSlot,
+  type Event as CoordinationEvent,
+} from "../gen/discord__coordination.effect.vibe"
+import { sha256Hex } from "./native.vibe"
+import { parseBoolSetting, parseIntSetting, parseStringListSetting } from "./types.vibe"
+
+export const MAX_LEASE_GENERATIONS = SPEC_MAX_LEASE_GENERATIONS
+export const DEFAULT_SPEAKER_LEASE_MS = 180_000
+export const DEFAULT_BOT_REPLY_BUDGET = 1
+export const DISCORD_COORDINATION_AUDIT_SCOPE = "discord:coordination.audit"
+
+export interface GroupCoordinationConfig {
+  readonly enabled: boolean
+  readonly leaseMs: number
+  readonly botReplyBudget: number
+  readonly trustRoster: ReadonlySet<string>
+}
+
+export interface SpeakerLease {
+  readonly slotKey: string
+  readonly holder: string
+  readonly generation: number
+  readonly claimedAt: number
+  readonly expiresAt: number
+}
+
+export type SpeakerLeaseClaimOutcome = "won" | "renewed" | "reclaimed" | "lost"
+
+export interface SpeakerLeaseClaimResult {
+  readonly outcome: SpeakerLeaseClaimOutcome
+  readonly lease: SpeakerLease | null
+  readonly state: CoordinationSlot
+}
+
+export interface HumanEdgeRecord {
+  readonly channelId: string
+  readonly lastHumanMessageId: string
+  readonly lastHumanUserId: string
+  readonly observedAt: number
+}
+
+export interface CoordinationReceipt {
+  readonly kind: "claim" | "renew" | "release" | "reclaim" | "sweep" | "suppress"
+  readonly slotKey: string
+  readonly contender: string
+  readonly generation: number
+  readonly at: number
+}
+
+export function getGroupCoordinationConfig(runtime: IAgentRuntime): GroupCoordinationConfig {
+  return {
+    enabled: parseBoolSetting(runtime.getSetting("DISCORD_GROUP_COORDINATION_ENABLED"), false),
+    leaseMs: parseIntSetting(runtime.getSetting("DISCORD_SPEAKER_LEASE_MS"), DEFAULT_SPEAKER_LEASE_MS, 5_000, 600_000),
+    botReplyBudget: parseIntSetting(runtime.getSetting("DISCORD_BOT_REPLY_BUDGET"), DEFAULT_BOT_REPLY_BUDGET, 1, 10),
+    trustRoster: new Set(parseStringListSetting(runtime.getSetting("DISCORD_COORDINATION_TRUST_ROSTER"))),
+  }
+}
+
+export function speakerLeaseId(accountId: string, channelId: string, anchorMessageId: string): string {
+  return `${accountId}:${channelId}:${anchorMessageId}`
+}
+
+export function deterministicDiscordNonce(seed: string): string {
+  return sha256Hex(seed).slice(0, 24)
+}
+
+export function compareDiscordSnowflake(a: string, b: string): number {
+  const cleanA = a.trim()
+  const cleanB = b.trim()
+  if (cleanA.length !== cleanB.length) return cleanA.length < cleanB.length ? -1 : 1
+  if (cleanA < cleanB) return -1
+  if (cleanA > cleanB) return 1
+  return 0
+}
+
+export class DiscordGroupCoordinator {
+  private readonly slots = new Map<string, CoordinationSlot>()
+  private readonly leases = new Map<string, SpeakerLease>()
+  private readonly humanEdges = new Map<string, HumanEdgeRecord>()
+  private readonly receipts: CoordinationReceipt[] = []
+  private readonly maxReceipts = 256
+
+  private slotOf(slotKey: string): CoordinationSlot {
+    const existing = this.slots.get(slotKey)
+    if (existing) return existing
+    this.slots.set(slotKey, initialCoord)
+    return initialCoord
+  }
+
+  private emit(receipt: CoordinationReceipt): void {
+    this.receipts.push(receipt)
+    if (this.receipts.length > this.maxReceipts) {
+      this.receipts.splice(0, this.receipts.length - this.maxReceipts)
+    }
+  }
+
+  stepMachine(slotKey: string, event: CoordinationEvent): { readonly accepted: boolean; readonly state: CoordinationSlot } {
+    const current = this.slotOf(slotKey)
+    if (!coordEnabled(current, event)) return { accepted: false, state: current }
+    const next = coordStep(current, event)
+    this.slots.set(slotKey, next)
+    return { accepted: true, state: next }
+  }
+
+  getMachineState(slotKey: string): CoordinationSlot {
+    return this.slotOf(slotKey)
+  }
+
+  recordHumanEdge(channelId: string, messageId: string, userId: string, now = Date.now()): void {
+    const prev = this.humanEdges.get(channelId)
+    if (!prev || compareDiscordSnowflake(messageId, prev.lastHumanMessageId) >= 0) {
+      this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
+    }
+    this.stepMachine(channelId, { type: "recordHumanEdge" })
+  }
+
+  getHumanEdge(channelId: string): HumanEdgeRecord | undefined {
+    return this.humanEdges.get(channelId)
+  }
+
+  claimLease(slotKey: string, contender: string, leaseMs = DEFAULT_SPEAKER_LEASE_MS, now = Date.now()): SpeakerLeaseClaimResult {
+    const existingLease = this.leases.get(slotKey)
+    if (existingLease && existingLease.expiresAt <= now) {
+      this.stepMachine(slotKey, { type: "expireLease" })
+    }
+    const current = this.slotOf(slotKey)
+    if (current.status === "LeaseHeld" && current.holder === contender) {
+      this.stepMachine(slotKey, { type: "renewLease", contender })
+      const renewed: SpeakerLease = {
+        slotKey,
+        holder: contender,
+        generation: current.generation,
+        claimedAt: existingLease?.claimedAt ?? now,
+        expiresAt: now + leaseMs,
+      }
+      this.leases.set(slotKey, renewed)
+      this.emit({ kind: "renew", slotKey, contender, generation: renewed.generation, at: now })
+      return { outcome: "renewed", lease: renewed, state: this.slotOf(slotKey) }
+    }
+    if (current.status === "LeaseExpired") {
+      const res = this.stepMachine(slotKey, { type: "reclaimLease", contender })
+      if (res.accepted) {
+        const reclaimed: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + leaseMs }
+        this.leases.set(slotKey, reclaimed)
+        this.emit({ kind: "reclaim", slotKey, contender, generation: reclaimed.generation, at: now })
+        return { outcome: "reclaimed", lease: reclaimed, state: res.state }
+      }
+    }
+    const res = this.stepMachine(slotKey, { type: "claimLease", contender })
+    if (res.accepted) {
+      const lease: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + leaseMs }
+      this.leases.set(slotKey, lease)
+      this.emit({ kind: "claim", slotKey, contender, generation: lease.generation, at: now })
+      return { outcome: "won", lease, state: res.state }
+    }
+    this.emit({ kind: "suppress", slotKey, contender, generation: current.generation, at: now })
+    return { outcome: "lost", lease: existingLease ?? null, state: current }
+  }
+
+  releaseLease(slotKey: string, contender: string, now = Date.now()): boolean {
+    const res = this.stepMachine(slotKey, { type: "releaseLease", contender })
+    if (!res.accepted) return false
+    this.leases.delete(slotKey)
+    this.emit({ kind: "release", slotKey, contender, generation: res.state.generation, at: now })
+    return true
+  }
+
+  sweepExpired(now = Date.now()): string[] {
+    const swept: string[] = []
+    for (const [slotKey, lease] of this.leases) {
+      if (lease.expiresAt <= now) {
+        this.stepMachine(slotKey, { type: "expireLease" })
+        const res = this.stepMachine(slotKey, { type: "sweepExpired" })
+        if (res.accepted) {
+          this.leases.delete(slotKey)
+          swept.push(slotKey)
+          this.emit({ kind: "sweep", slotKey, contender: lease.holder, generation: res.state.generation, at: now })
+        }
+      }
+    }
+    return swept
+  }
+
+  shouldSuppressBotReply(slotKey: string): boolean {
+    const slot = this.slotOf(slotKey)
+    return slot.botRepliesSinceHuman >= slot.botReplyBudget
+  }
+
+  activeLeases(): SpeakerLease[] {
+    return Array.from(this.leases.values())
+  }
+
+  recentReceipts(limit = 20): readonly CoordinationReceipt[] {
+    return this.receipts.slice(-Math.max(1, limit))
+  }
+}

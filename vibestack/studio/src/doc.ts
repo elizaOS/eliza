@@ -38,7 +38,7 @@ export interface Change {
   key: string;
   /** What happened to it: "renamed from …", "prose", "quint", "moved", … */
   what: string[];
-  /** What the agent must do about it, in the words of the sync skill. */
+  /** What the agent must do about it. */
   todo: string[];
 }
 export interface Manifest {
@@ -67,9 +67,9 @@ const TODO = {
   ruleDeleted: "Check that no story still depends on it",
 };
 
-const specsOf = (root: string, texts: Record<string, string>): Spec[] => {
+const specsOf = (root: string, texts: Record<string, string>, specDir: string): Spec[] => {
   try { return readSpecs(root, texts); } catch {
-    return Object.entries(texts).flatMap(([file, text]) => { try { return [parseSpec(root, file, text)]; } catch { return []; } });
+    return Object.entries(texts).flatMap(([file, text]) => { try { return [parseSpec(root, file, text, specDir)]; } catch { return []; } });
   }
 };
 
@@ -136,7 +136,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
   }
 
   // Rules that relied on the Quint of a rule that changed or went: their sentences may no longer be true.
-  const baseSpecs = specsOf(root, baseline);
+  const baseSpecs = specsOf(root, baseline, specDir);
   for (const spec of baseSpecs) for (const rule of spec.rules) {
     const relied = dependencies(spec, rule, baseSpecs).filter((d) => quintChanged.has(nodeId(d.spec.file, d.rule.key)));
     if (!relied.length) continue;
@@ -150,7 +150,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
   }
 
   // Every spec whose text changed is generated again, and every spec that imports one of those.
-  const specs = specsOf(root, current);
+  const specs = specsOf(root, current, specDir);
   const regenerate: Manifest["regenerate"] = [];
   const edited = Object.keys(current).filter((f) => current[f] !== baseline[f]);
   const visit = (spec: Spec, why: string) => {
@@ -159,12 +159,13 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
     for (const s of specs) if (s.imports.includes(spec.name)) visit(s, `imports ${spec.name}`);
   };
   for (const s of specs) if (edited.includes(s.file)) visit(s, "edited");
-  const modules = new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map((f) => specName(f, specDir))));
-  const code = codeDirs(root).flatMap((dir) => [`${dir}src`, `${dir}test`]).flatMap((dir) => filesUnder(root, dir))
+  const modules = [...new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map((f) => specName(f, specDir))))];
+  const generatedSuffixes = [".ts", ".effect.vibe", ".effect.ts", ".store.ts", ".react.ts", ".conformance.ts"];
+  const code = modules.length === 0 ? [] : codeDirs(root).flatMap((dir) => [`${dir}src`, `${dir}test`]).flatMap((dir) => filesUnder(root, dir))
     .filter((f) => {
       if (!/\.(?:[cm]?tsx?|vibe)$/.test(f)) return false;
       const text = fs.readFileSync(path.join(root, f), "utf8");
-      return [...modules].some((m) => [".ts", ".effect.vibe", ".conformance.ts"].some((ext) => text.includes(`gen/${m}${ext}`)));
+      return modules.some((m) => generatedSuffixes.some((ext) => text.includes(`gen/${m}${ext}`)));
     });
   let citations: string[] = [];
   try { citations = codeDirs(root).flatMap((dir) => danglingCitations(root, specs, dir)); } catch { /* no code to read */ }
@@ -174,11 +175,11 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
 // --- the prompt ---------------------------------------------------------------------------------
 
 /** The sync request for an agent, at most `limit` characters; the whole manifest is in `.studio/manifest.json`. @throws {never} */
-export function promptFor(m: Manifest | undefined, { skill, check }: { skill: string; check: string }, limit = Infinity): string {
+export function promptFor(m: Manifest | undefined, { check }: { check: string }, limit = Infinity): string {
   const head = [
-    `Sync the specs: follow the sync skill in ${skill}, after reading AGENTS.md in full.`,
+    "Sync the specs, as AGENTS.md says: story to rules, rule to Quint, changed Quint to prose, counterexample to rule.",
     m ? "I published these changes from Vibestack Studio; the full manifest, with what each asks of you, is in .studio/manifest.json." : "",
-    `Run \`${check}\` until the only failures left are obligations you could not prove and the review items that wait on them or on a sign-off, then stop and report as the skill says. Do not run accept, and do not edit .studio/.`,
+    `Run \`${check}\` until the only failures left are obligations you could not prove and the review items that wait on them or on a sign-off, then stop and report which rules you added, changed or could not prove. Do not run accept, and do not edit .studio/.`,
   ].filter(Boolean).join("\n");
   if (!m) return head;
   const lines = [

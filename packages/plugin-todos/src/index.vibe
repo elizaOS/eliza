@@ -1,12 +1,154 @@
-// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"
-import { findOwnerTodo, listOwnerTodos, type TodoListFilter, type TodoViewRow } from "../gen/todos.effect.vibe"
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import {
+  defineAction,
+  defineProvider,
+  isAffirmativeConfirmationReply,
+  Service,
+  type IAgentRuntime,
+  type IDatabaseAdapter,
+  type Plugin,
+} from "@elizaos/core"
+import {
+  apply,
+  currentTodosProvider as currentTodosProviderInstance,
+  initial,
+  matching,
+  nearMiss,
+  Schemas,
+  type Event,
+  type Todo,
+  type Todos,
+  type TodoStatus,
+} from "../gen/assistant__todos.effect.vibe"
+import {
+  findOwnerTodo,
+  listOwnerTodos,
+  todoAction as todoActionInstance,
+  type TodoListFilter,
+  type TodoViewRow,
+} from "../gen/todos.effect.vibe"
 
 export error TodoStoreUnavailable { reason: string }
 export error MultipleTodoRows { ownerId: string; todoId: number }
+export error TodoMutationRejected { ownerId: string; reason: string }
 
 export service TodoStore {
   list(ownerId: string): TodoViewRow[]!TodoStoreUnavailable
   find(ownerId: string, todoId: number): TodoViewRow[]!TodoStoreUnavailable
+  loadState(ownerId: string): Todos!TodoStoreUnavailable
+  mutate(ownerId: string, event: Event): Todos!(TodoStoreUnavailable | TodoMutationRejected)
+}
+
+const decodeTodos = Schema.decodeUnknownOption(Schemas.Todos)
+
+const statusMarks: Readonly<Record<TodoStatus, string>> = {
+  TodoPending: "[ ]",
+  TodoInProgress: "[→]",
+  TodoCompleted: "[x]",
+  TodoCancelled: "[-]",
+}
+
+function toViewRows(ownerId: string, state: Todos): TodoViewRow[] {
+  return state.todos.map((value) => ({ listOwner: ownerId, value }))
+}
+
+export function renderTodos(todos: readonly Todo[], includeClosed: boolean): string {
+  const shown = todos.filter((todo) => includeClosed || todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress")
+  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
+}
+
+export function normalizeTodoText(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/gu, " ").trim()
+}
+
+function wordsOf(text: string): Set<string> {
+  return new Set(normalizeTodoText(text).split(" ").filter((word) => word !== ""))
+}
+
+export function nearMissTodos(list: Todos, target: string): readonly Todo[] {
+  const askedWords = wordsOf(target)
+  const matches: Todo[] = []
+  for (const item of list.todos) {
+    const itemWords = wordsOf(item.content)
+    let shared = 0
+    for (const token of askedWords) {
+      if (itemWords.has(token)) shared += 1
+    }
+    if (nearMiss(shared, askedWords.size, itemWords.size)) matches.push(item)
+  }
+  return matches
+}
+
+export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}): TodoStore.Shape {
+  const states = new Map<string, Todos>(Object.entries(seed))
+  const get = (ownerId: string): Todos => states.get(ownerId) ?? initial
+  return {
+    effect list(ownerId: string) {
+      return toViewRows(ownerId, get(ownerId))
+    },
+    effect find(ownerId: string, todoId: number) {
+      return findOwnerTodo(toViewRows(ownerId, get(ownerId)), ownerId, todoId)
+    },
+    effect loadState(ownerId: string) {
+      return get(ownerId)
+    },
+    effect mutate(ownerId: string, event: Event) {
+      const current = get(ownerId)
+      const next = apply(current, event) catch effect () => {
+        throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
+      }
+      states.set(ownerId, next)
+      return next
+    },
+  }
+}
+
+export function makeMemoryTodoStoreLayer(seed: Readonly<Record<string, Todos>> = {}) {
+  return Layer.succeed(TodoStore, makeMemoryTodoStore(seed))
+}
+
+export type TodoCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
+
+export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
+  const load = effect (ownerId: string): Todos!TodoStoreUnavailable => {
+    const key = `${keyPrefix}${ownerId}`
+    const map = try tryPromise({
+      try: () => adapter.getCaches<unknown>([key]),
+      catch: () => new TodoStoreUnavailable({ reason: "Failed to read todos from database cache" }),
+    })
+    const raw = map.get(key)
+    if (raw === undefined) return initial
+    const decoded = decodeTodos(raw)
+    if (Option.isNone(decoded)) throw new TodoStoreUnavailable({ reason: "Stored todos state failed schema validation" })
+    return decoded.value
+  }
+
+  return {
+    effect list(ownerId: string) {
+      return toViewRows(ownerId, try load(ownerId))
+    },
+    effect find(ownerId: string, todoId: number) {
+      return findOwnerTodo(toViewRows(ownerId, try load(ownerId)), ownerId, todoId)
+    },
+    effect loadState(ownerId: string) {
+      return try load(ownerId)
+    },
+    effect mutate(ownerId: string, event: Event) {
+      const current = try load(ownerId)
+      const next = apply(current, event) catch effect () => {
+        throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
+      }
+      try tryPromise({
+        try: () => adapter.setCaches([{ key: `${keyPrefix}${ownerId}`, value: next }]),
+        catch: () => new TodoStoreUnavailable({ reason: "Failed to persist todos to database cache" }),
+      })
+      return next
+    },
+  }
+}
+
+export function makeDatabaseTodoStoreLayer(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:") {
+  return Layer.succeed(TodoStore, makeDatabaseTodoStore(adapter, keyPrefix))
 }
 
 export effect function listTodos(ownerId: string, filter: TodoListFilter) {
@@ -22,3 +164,318 @@ export effect function findTodo(ownerId: string, todoId: number) {
   if (rows.length > 1) throw new MultipleTodoRows({ ownerId, todoId })
   return rows[0]
 }
+
+export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
+}
+
+export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
+}
+
+export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
+}
+
+export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
+}
+
+export effect function previewClearTodos(ownerId: string, key: string) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "previewClear", key })
+}
+
+export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
+  const store = try TodoStore
+  return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
+}
+
+function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
+  const trimmed = target.trim()
+  const refMatch = /^t-(\d+)$/u.exec(trimmed)
+  if (refMatch) {
+    const parsed = Number(refMatch[1])
+    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
+  }
+  const normalized = normalizeTodoText(trimmed)
+  const looseMatches = [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
+  if (looseMatches.length === 1) return { content: looseMatches[0], todoId: 0 }
+  return { content: trimmed, todoId: 0 }
+}
+
+function statusFilterOf(raw: string): TodoListFilter {
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
+  if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
+  if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
+  if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
+  return { tag: "EveryTodo" }
+}
+
+const runtimeTodoServices = new WeakMap<IAgentRuntime, TodosService>()
+
+export class TodosService extends Service {
+  static override serviceType = "todos"
+  capabilityDescription = "Owner-scoped persistent to-do list backed by the idempotent assistant to-do machine"
+
+  private readonly store: TodoStore.Shape
+
+  constructor(runtime?: IAgentRuntime, store?: TodoStore.Shape) {
+    super(runtime)
+    const adapter = runtime?.adapter
+    this.store = store ?? (adapter ? makeDatabaseTodoStore(adapter) : makeMemoryTodoStore())
+    if (runtime) runtimeTodoServices.set(runtime, this)
+  }
+
+  static override start(runtime: IAgentRuntime): Promise<TodosService> {
+    const existing = runtimeTodoServices.get(runtime)
+    if (existing) return Promise.resolve(existing)
+    return Promise.resolve(new TodosService(runtime))
+  }
+
+  override stop(): Promise<void> {
+    if (this.runtime) runtimeTodoServices.delete(this.runtime)
+    return Promise.resolve()
+  }
+
+  getStore(): TodoStore.Shape {
+    return this.store
+  }
+
+  effect step(ownerId: string, event: Event) {
+    return try this.store.mutate(ownerId, event)
+  }
+
+  effect getState(ownerId: string) {
+    return try this.store.loadState(ownerId)
+  }
+
+  list(ownerId: string, filter: TodoListFilter = { tag: "EveryTodo" }): Promise<TodoViewRow[]> {
+    return runPromise(Effect.provideService(listTodos(ownerId, filter), TodoStore, this.store))
+  }
+
+  find(ownerId: string, todoId: number): Promise<TodoViewRow | undefined> {
+    return runPromise(Effect.provideService(findTodo(ownerId, todoId), TodoStore, this.store))
+  }
+
+  create(ownerId: string, key: string, content: string, affirmed = false): Promise<Todos> {
+    return runPromise(Effect.provideService(createTodoItem(ownerId, key, content, affirmed), TodoStore, this.store))
+  }
+
+  setStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()): Promise<Todos> {
+    return runPromise(Effect.provideService(setTodoItemStatus(ownerId, key, target, todoId, status, at), TodoStore, this.store))
+  }
+
+  rename(ownerId: string, key: string, target: string, todoId: number, renamed: string): Promise<Todos> {
+    return runPromise(Effect.provideService(renameTodoItem(ownerId, key, target, todoId, renamed), TodoStore, this.store))
+  }
+
+  delete(ownerId: string, key: string, target: string, todoId: number): Promise<Todos> {
+    return runPromise(Effect.provideService(deleteTodoItem(ownerId, key, target, todoId), TodoStore, this.store))
+  }
+
+  previewClear(ownerId: string, key: string): Promise<Todos> {
+    return runPromise(Effect.provideService(previewClearTodos(ownerId, key), TodoStore, this.store))
+  }
+
+  confirmClear(ownerId: string, key: string, affirmed: boolean): Promise<Todos> {
+    return runPromise(Effect.provideService(confirmClearTodos(ownerId, key, affirmed), TodoStore, this.store))
+  }
+}
+
+function getService(runtime: IAgentRuntime): TodosService | undefined {
+  return runtimeTodoServices.get(runtime)
+}
+
+function ownerOf(runtime: IAgentRuntime): string {
+  const configured = runtime.getSetting?.("ELIZA_OWNER_ID")
+  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+}
+
+async function withOwnerTodos<R>(
+  runtime: IAgentRuntime,
+  run: (service: TodosService, ownerId: string) => Promise<R>,
+): Promise<R | { readonly refused: string }> {
+  const service = getService(runtime)
+  if (!service) return { refused: "Todos service is unavailable." }
+  return run(service, ownerOf(runtime))
+}
+
+async function runTodoTargetMutation(
+  runtime: IAgentRuntime,
+  messageId: string | undefined,
+  actionTag: string,
+  target: string,
+  mutate: (ctx: {
+    readonly service: TodosService
+    readonly ownerId: string
+    readonly before: Todos
+    readonly content: string
+    readonly todoId: number
+    readonly key: string
+  }) => Promise<Todos>,
+  formatSuccess: (content: string) => string,
+  suggestNearMiss = false,
+) {
+  return withOwnerTodos(runtime, async (service, ownerId) => {
+    const before = await runPromise(service.getState(ownerId))
+    const { content, todoId } = parseTarget(target, before)
+    const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const after = await mutate({ service, ownerId, before, content, todoId, key })
+    if (after.lastOutcome === "Missed") {
+      if (suggestNearMiss) {
+        const offered = nearMissTodos(before, content)
+        if (offered.length > 0) {
+          return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
+        }
+      }
+      return { refused: `No to-do matches "${target}".` }
+    }
+    return { filed: [] as const, text: formatSuccess(content), data: { outcome: after.lastOutcome } }
+  })
+}
+
+export const todosAction = defineAction(todoActionInstance, {
+  description: "Owner's persistent to-do list. Supports create, start, complete, cancel, reopen, rename, delete, list_todos, and two-step clear.",
+  similes: ["TODOS", "CREATE_TODO", "COMPLETE_TODO", "CANCEL_TODO", "RENAME_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
+  describe: {
+    action: "To-do operation to perform.",
+    content: "To-do item text for create or rename.",
+    target: "Item text or t-N reference to update or delete.",
+    status: "Optional status filter (pending, in_progress, completed, cancelled).",
+    confirmed: "Explicit owner confirmation when completing a previewed clear.",
+  },
+  handle: {
+    Create: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const content = input.content.trim()
+        if (content === "") return { refused: "To-do content cannot be blank." }
+        const key = `${tools.message.id ?? "msg"}:create:${content}`
+        const affirmed = isAffirmativeConfirmationReply(tools.message)
+        const after = await service.create(ownerId, key, content, affirmed)
+        if (after.lastOutcome === "Duplicate") {
+          return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
+        }
+        return { filed: [] as const, text: `Added "${content}".`, data: { outcome: "applied", count: after.todos.length } }
+      }),
+    Start: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "start",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoInProgress", Date.now()),
+        (content) => `"${content}" is now in progress.`,
+        true,
+      ),
+    Complete: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "complete",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCompleted", Date.now()),
+        (content) => `"${content}" is now completed.`,
+      ),
+    Cancel: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "cancel",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCancelled", Date.now()),
+        (content) => `"${content}" is now cancelled.`,
+      ),
+    Reopen: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "reopen",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoPending", Date.now()),
+        (content) => `"${content}" is open again.`,
+      ),
+    Rename: (input, tools) => {
+      const renamed = input.content.trim()
+      if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
+      return runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "rename",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
+        (content) => `Renamed "${content}" to "${renamed}".`,
+      )
+    },
+    Delete: (input, tools) =>
+      runTodoTargetMutation(
+        tools.runtime,
+        tools.message.id,
+        "delete",
+        input.target,
+        ({ service, ownerId, key, content, todoId }) => service.delete(ownerId, key, content, todoId),
+        (content) => `Deleted "${content}".`,
+      ),
+    ListTodos: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
+        const rows = await service.list(ownerId, filter)
+        const todos = rows.map((r) => r.value)
+        return {
+          filed: [] as const,
+          text: renderTodos(todos, true) || "Your to-do list is empty.",
+          data: { count: todos.length },
+        }
+      }),
+    Clear: (input, tools) =>
+      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+        const before = await runPromise(service.getState(ownerId))
+        const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
+        if (!before.clearPreviewed) {
+          const previewed = await service.previewClear(ownerId, key)
+          return {
+            asked: `This clears ${previewed.previewIds.length} to-dos. Reply yes to confirm.`,
+            data: { outcome: "preview", count: previewed.previewIds.length },
+          }
+        }
+        const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
+        const after = await service.confirmClear(ownerId, key, affirmed)
+        return {
+          filed: [] as const,
+          text: affirmed ? `Cleared ${before.todos.length - after.todos.length} to-dos.` : "Kept your to-do list as it was.",
+          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.length },
+        }
+      }),
+  },
+})
+
+export const currentTodosProvider = defineProvider(currentTodosProviderInstance, {
+  description: "Surfaces the owner's pending and in-progress to-dos with t-N references.",
+  dynamic: true,
+  private: true,
+  get: async (runtime) => {
+    const service = getService(runtime)
+    if (!service) return { text: "", data: { todos: [] } }
+    const ownerId = ownerOf(runtime)
+    const rows = await service.list(ownerId, { tag: "EveryTodo" })
+    const todos = rows.map((r) => r.value)
+    return { text: renderTodos(todos, false), data: { count: todos.length } }
+  },
+})
+
+export const todosPlugin: Plugin = {
+  name: "@elizaos/plugin-todos",
+  description: "Owner-scoped persistent to-dos with CRUD, TODO umbrella action, and currentTodosProvider",
+  services: [TodosService],
+  actions: [todosAction],
+  providers: [currentTodosProvider],
+}
+
+export default todosPlugin
+
+export { matching, type Todo, type TodoListFilter, type Todos, type TodoStatus, type TodoViewRow }

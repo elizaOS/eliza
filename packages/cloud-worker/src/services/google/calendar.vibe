@@ -1,22 +1,24 @@
 // spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { type Rejected, type NotAState, apply, decodeState, initial, isUnknown, canElapse, canReceiveReply, canResolve, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
-import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime, type CalendarRole, type RecurrenceFit, type RevisionHeader, type WriteOp } from "../../../gen/cloud__services__google__calendar.effect.vibe"
+import { apply as applyCalendarWrite, calendarStaleAfter, decodeState as decodeCalendarWrite, feedByteLimit, initial as initialCalendarWrite, requestFit, rowAccess, writeLifetime, type CalendarRole, type Event as CalendarEvent, type RecurrenceFit, type RevisionHeader, type WriteOp } from "../../../gen/cloud__services__google__calendar.effect.vibe"
 import { calendarListGranted, type GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
 import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
-import { requestDigest } from "../../shared/dispatch-once.vibe"
+import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
 import { knownScopes, useGrant } from "./grant-access.vibe"
+import { parseCalendarWindowBound } from "./calendar-time.vibe"
+import { googleRefused } from "./mail-read.vibe"
 
 type WriteKind = "create" | "change" | "delete"
-type WritePhase = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
+type WritePhase = ReceiptWirePhase
 type Outcome = "not_accepted" | "unknown"
 
 interface Owner {
@@ -199,19 +201,7 @@ function rowKey(kind: WriteKind, owner: Owner, id: string): string {
 }
 
 function phaseOf(receipt: Receipt): WritePhase {
-  const status = receiptStatus(receipt)
-  switch (status) {
-    case "StatusAbsent":
-    case "StatusPrepared": return "prepared"
-    case "StatusDispatched": return "dispatched"
-    case "StatusUnknown": return "outcome-unknown"
-    case "StatusSucceeded": return "succeeded"
-    case "StatusRejected": return "rejected"
-    default: {
-      const _exhaustive: never = status
-      return _exhaustive
-    }
-  }
+  return receiptWirePhase(receiptStatus(receipt))
 }
 
 function at(receipt: Receipt, now: number): Event | undefined {
@@ -281,14 +271,8 @@ function matches(wanted: EventBody, seen: GoogleEvent): boolean {
     && (wanted.reminders === undefined || seen.reminders?.useDefault === wanted.reminders.useDefault)
 }
 
-function readRefusal(failure: { readonly _tag: string }): Refused {
-  switch (failure._tag) {
-    case "NotFound": return refused("NotFound")
-    case "InvalidGrant": return refused("GoogleReauthRequired")
-    case "ContentTooLarge": return refused("ContentTooLarge")
-    case "InvalidResponse": return refused("ProviderInvalidResponse")
-    default: return refused("ProviderUnavailable")
-  }
+function readRefusal(failure: GoogleFailure): Refused {
+  return googleRefused(failure)
 }
 
 function google(grant: Grant, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, options: { readonly body?: unknown; readonly ifMatch?: string } = {}) {
@@ -487,7 +471,9 @@ effect function feedRoute(context: RouteContext) {
   const timeMin = context.query.get("timeMin") ?? ""
   const timeMax = context.query.get("timeMax") ?? ""
   const timeZone = context.query.get("timeZone") ?? "UTC"
-  if (!isoDateTime.test(timeMin) || !isoDateTime.test(timeMax) || !(Date.parse(timeMin) < Date.parse(timeMax)) || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
+  const earliest = parseCalendarWindowBound(timeMin, 9)
+  const latest = parseCalendarWindowBound(timeMax, 9)
+  if (earliest === undefined || latest === undefined || earliest >= latest || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
   const events: Array<Card> = []
@@ -792,3 +778,67 @@ export const calendarRoutes: ReadonlyArray<Route> = [
 export const calendarSweeps: ReadonlyArray<Sweep> = [
   { name: "calendar writes past their stale time", everyMs: 60 * millisPerSecond, run: sweepStaleWrites() }
 ]
+
+const writeKindOfOp: Readonly<Record<Exclude<WriteOp, "NoWrite">, WriteKind>> = {
+  CreateEvent: "create",
+  ChangeEvent: "change",
+  RemoveEvent: "delete"
+}
+
+const opOfWriteKind: Readonly<Record<string, WriteOp>> = {
+  create: "CreateEvent",
+  change: "ChangeEvent",
+  delete: "RemoveEvent"
+}
+
+export effect function readCalendarWriteState(tx: Tx, key: string, fallbackNow = 0) {
+  const row: Row | undefined = (try tx.query("SELECT state, grant_id, kind, calendar_id, event_id, if_match, etag FROM calendar_writes WHERE key = $1", [key]))[0]
+  if (row === undefined) {
+    if (fallbackNow <= 0) return initialCalendarWrite
+    return {
+      ...initialCalendarWrite,
+      receipt: { ...initialCalendarWrite.receipt, session: { ...initialCalendarWrite.receipt.session, now: fallbackNow } }
+    }
+  }
+  const receipt = try decodeState(row.state)
+  const op = opOfWriteKind[toText(row.kind) ?? ""] ?? "NoWrite"
+  const resultEtag = toText(row.etag) ?? ""
+  return try decodeCalendarWrite({
+    op,
+    grantId: toText(row.grant_id) ?? "",
+    calendarId: toText(row.calendar_id) ?? "",
+    eventId: toText(row.event_id) ?? "",
+    expectedEtag: toText(row.if_match) ?? "",
+    resultEtag,
+    receipt
+  })
+}
+
+export effect function stepCalendarWriteState(tx: Tx, key: string, event: CalendarEvent, by: Sender<SessionOwner>, fallbackNow = 0) {
+  const current = try readCalendarWriteState(tx, key, fallbackNow)
+  const next = try applyCalendarWrite(current, event, by)
+  if (next.op === "NoWrite") return next
+  const kind = writeKindOfOp[next.op]
+  const now = next.receipt.session.now
+  const phase = phaseOf(next.receipt)
+  const staleAfter = next.receipt.claimedAt > 0 && next.receipt.settlement === "Unsettled" ? Math.max(now, next.receipt.claimedAt) + next.receipt.staleAfter : null
+  const existing = try tx.query("SELECT revision FROM calendar_writes WHERE key = $1 FOR UPDATE", [key])
+  const revision = existing.length === 0 ? 1 : Number(existing[0]?.revision ?? 0) + 1
+  if (existing.length === 0) {
+    try tx.query(
+      `INSERT INTO calendar_writes (key, state, revision, organization_id, user_id, grant_id, idempotency_key, request_digest, kind, calendar_id, event_id, if_match, request, etag, rejection, phase, stale_after, updated_at)
+       VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, $13, NULL, $14, $15, $16)`,
+      [
+        key, JSON.stringify(next.receipt), revision, next.receipt.session.owner.agentId, next.receipt.session.owner.actorId,
+        next.grantId, key, next.receipt.digest, kind, next.calendarId, next.eventId,
+        next.expectedEtag === "" ? null : next.expectedEtag, next.resultEtag === "" ? null : next.resultEtag, phase, staleAfter, now
+      ]
+    )
+  } else {
+    try tx.query(
+      "UPDATE calendar_writes SET state = $2::jsonb, revision = $3, etag = $4, phase = $5, stale_after = $6, updated_at = $7 WHERE key = $1",
+      [key, JSON.stringify(next.receipt), revision, next.resultEtag === "" ? null : next.resultEtag, phase, staleAfter, now]
+    )
+  }
+  return next
+}

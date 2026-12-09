@@ -1,0 +1,373 @@
+// spec/imessage/index.md, "The Blooio key and webhook secret leave only to Blooio's API and the signature check"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
+import { ElizaError } from "@elizaos/core"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import {
+  imessageCanDispatchWebhook,
+  imessageReceiptDecision,
+  type IMessageReceipt,
+  type SecretBlooioCredential,
+} from "../gen/imessage.effect.vibe"
+import { blooioAuthorized, verifyBlooioBody } from "./blooio.egress.vibe"
+import { hasC0Control, IMessageUnavailable, type IMessageSendResult } from "./types.vibe"
+
+export const BLOOIO_RECEIPT_CACHE_NAMESPACE = "imessage:blooio-receipt:v1"
+export const BLOOIO_RECEIPT_CLEANUP_TASK_NAME = "IMESSAGE_BLOOIO_RECEIPT_CLEANUP"
+export const BLOOIO_RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+export const BLOOIO_RECEIPT_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
+const SIGNATURE_TOLERANCE_SECONDS = 300
+const BLOOIO_API_DEFAULT_BASE = "https://api.blooio.com"
+
+module node {
+  import { createHash, randomUUID } from "node:crypto"
+
+  export const WebResponse = globalThis.Response
+
+  export function sha256Hex(parts: readonly string[]): string {
+    const hash = createHash("sha256")
+    for (const part of parts) hash.update(part)
+    return hash.digest("hex")
+  }
+
+  export function randomId(): string {
+    return randomUUID()
+  }
+}
+
+import { randomId, sha256Hex, WebResponse } from node
+
+export { WebResponse }
+
+export function blooioReceiptCacheKey(channelId: string, messageId: string): string {
+  const digest = sha256Hex([channelId, "\0", messageId])
+  return `${BLOOIO_RECEIPT_CACHE_NAMESPACE}:${digest}`
+}
+
+export function newIMessageEffectId(): string {
+  return `imessage-effect:${randomId()}`
+}
+
+export function verifyBlooioSignature(
+  secret: Redacted.Redacted<SecretBlooioCredential>,
+  signatureHeader: string | undefined,
+  rawBody: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!signatureHeader) return false
+  return verifyBlooioBody(secret, signatureHeader, rawBody, nowSeconds)
+}
+
+export function isAllowedBlooioMediaUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      (url.hostname === "blooio.com" || url.hostname.endsWith(".blooio.com"))
+    )
+  } catch {
+    return false
+  }
+}
+
+schema BlooioAttachmentObjectSchema {
+  readonly url: string
+  readonly name?: string | null
+}
+
+schema BlooioAttachmentSchema = string | BlooioAttachmentObjectSchema
+
+schema BlooioEnvelopeDataSchema {
+  readonly id?: string | null
+  readonly message_id?: string | null
+  readonly chat_id?: string | null
+  readonly channel_id: string
+  readonly sender: string
+  readonly text?: string | null
+  readonly reply_to_message_id?: string | null
+  readonly is_group?: boolean | null
+  readonly group?: Schema.Unknown
+  readonly attachments?: readonly BlooioAttachmentSchema[] | null
+}
+
+schema BlooioEnvelopePayloadSchema {
+  readonly id: string
+  readonly type: string
+  readonly created_at: number
+  readonly data: BlooioEnvelopeDataSchema
+}
+
+const BlooioEnvelopeSchema = Schema.fromJsonString(BlooioEnvelopePayloadSchema)
+
+schema BlooioSendReceiptSchema {
+  readonly id?: string | null
+  readonly message_id?: string | null
+  readonly error?: Schema.Unknown
+  readonly success?: boolean
+}
+
+schema BlooioChannelDataSchema {
+  readonly channel_id: string
+  readonly type: "blooio"
+}
+
+schema BlooioChannelSettingsSchema {
+  readonly data: BlooioChannelDataSchema
+}
+
+export interface BlooioInboundMessage {
+  readonly messageId: string
+  readonly sender: string
+  readonly chatId: string
+  readonly channelId: string
+  readonly text: string
+  readonly timestamp: number
+  readonly isGroup: boolean
+  readonly replyToMessageId?: string
+  readonly attachments: ReadonlyArray<{ readonly url: string; readonly name?: string }>
+}
+
+export effect function parseBlooioInboundEffect(
+  rawBody: string,
+  expectedChannelId: string,
+): (BlooioInboundMessage | null)!! {
+  const envelope = Schema.decodeUnknownEffect(BlooioEnvelopeSchema)(rawBody) catch () => undefined
+  if (!envelope || envelope.type.trim() !== "message.received") return null
+  const data = envelope.data
+  const channelId = data.channel_id.trim()
+  if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
+  const messageId = (data.message_id ?? data.id ?? "").trim()
+  const sender = data.sender.trim()
+  if (!messageId || !sender) return null
+  const attachments: Array<{ readonly url: string; readonly name?: string }> = []
+  for (const item of data.attachments ?? []) {
+    const url = typeof item === "string" ? item : item.url
+    const name = typeof item === "string" ? undefined : item.name?.trim() || undefined
+    if (isAllowedBlooioMediaUrl(url)) {
+      attachments.push(name ? { url, name } : { url })
+    }
+  }
+  const text = data.text ?? ""
+  if (!text.trim() && attachments.length === 0) return null
+  const rawTs = envelope.created_at
+  const timestamp = rawTs < 100_000_000_000 ? rawTs * 1000 : rawTs
+  const replyTo = data.reply_to_message_id?.trim() || undefined
+  return {
+    messageId,
+    sender,
+    chatId: data.chat_id?.trim() || sender,
+    channelId,
+    text,
+    timestamp,
+    isGroup: data.is_group ?? data.group != null,
+    ...(replyTo ? { replyToMessageId: replyTo } : {}),
+    attachments,
+  }
+}
+
+export function parseBlooioInbound(
+  rawBody: string,
+  expectedChannelId: string,
+): BlooioInboundMessage | null {
+  return runSync(parseBlooioInboundEffect(rawBody, expectedChannelId))
+}
+
+export interface BlooioDispatchReceipt {
+  readonly version: 1
+  readonly acceptedAt: number
+  readonly cleanupTaskId?: string
+}
+
+export type BlooioReceiptState =
+  | { readonly kind: "absent" }
+  | { readonly kind: "processed"; readonly receipt: BlooioDispatchReceipt }
+  | { readonly kind: "expired"; readonly receipt: BlooioDispatchReceipt }
+  | { readonly kind: "future-version"; readonly version: number }
+  | { readonly kind: "malformed" }
+
+export function toSpecReceipt(value: unknown): IMessageReceipt {
+  if (value === undefined) return { tag: "IMessageAbsent" }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { tag: "IMessageReceiptRecord", version: 0, acceptedAt: 0, cleanupValid: false }
+  }
+  const rec = value as Record<string, unknown>
+  const version = typeof rec.version === "number" && Number.isSafeInteger(rec.version) ? rec.version : 0
+  const acceptedAt = typeof rec.acceptedAt === "number" && Number.isSafeInteger(rec.acceptedAt) ? rec.acceptedAt : 0
+  const cleanupValid = rec.cleanupTaskId === undefined ||
+    (typeof rec.cleanupTaskId === "string" && rec.cleanupTaskId.trim().length > 0)
+  return { tag: "IMessageReceiptRecord", version, acceptedAt, cleanupValid }
+}
+
+export function classifyBlooioDispatchReceipt(value: unknown, now: number): BlooioReceiptState {
+  if (value === undefined) return { kind: "absent" }
+  const specReceipt = toSpecReceipt(value)
+  const decision = imessageReceiptDecision(specReceipt, now)
+  if (specReceipt.tag !== "IMessageReceiptRecord") return { kind: "absent" }
+  if (specReceipt.version > 1) return { kind: "future-version", version: specReceipt.version }
+  const rec = value as Partial<BlooioDispatchReceipt>
+  const validShape = specReceipt.version === 1 &&
+    specReceipt.acceptedAt > 0 &&
+    specReceipt.acceptedAt <= now + BLOOIO_RECEIPT_MAX_FUTURE_SKEW_MS &&
+    specReceipt.cleanupValid
+  if (!validShape) return { kind: "malformed" }
+  const receipt: BlooioDispatchReceipt = {
+    version: 1,
+    acceptedAt: specReceipt.acceptedAt,
+    ...(typeof rec.cleanupTaskId === "string" && rec.cleanupTaskId.trim()
+      ? { cleanupTaskId: rec.cleanupTaskId }
+      : {}),
+  }
+  if (decision === "IMessageClearReceipt") return { kind: "expired", receipt }
+  return { kind: "processed", receipt }
+}
+
+export function canDispatchVerifiedBlooioWebhook(input: {
+  readonly expectedChannel: string
+  readonly eventChannel: string
+  readonly providerMessageId: string
+  readonly verifiedSignature: boolean
+  readonly receipt: IMessageReceipt
+  readonly nowMs: number
+}): boolean {
+  return imessageCanDispatchWebhook(
+    {
+      expectedChannel: input.expectedChannel,
+      eventChannel: input.eventChannel,
+      providerMessageId: input.providerMessageId,
+      verifiedSignature: input.verifiedSignature,
+    },
+    input.receipt,
+    input.nowMs,
+  )
+}
+
+export interface VerifyBlooioChannelInput {
+  readonly apiKey: Redacted.Redacted<SecretBlooioCredential>
+  readonly fromNumber: string
+  readonly channelId: string
+  readonly apiBaseUrl?: string
+}
+
+effect function executeBlooioHttp(request: HttpClientRequest.HttpClientRequest) {
+  return try timeout(
+    Effect.provide(
+      Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, {
+        redirect: "error",
+      }),
+      FetchHttpClient.layer,
+    ),
+    "30 seconds",
+  )
+}
+
+export effect function verifyBlooioChannelEffect(
+  input: VerifyBlooioChannelInput,
+): void!ElizaError {
+  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
+  const url = `${baseUrl}/v4/channels/${encodeURIComponent(input.fromNumber)}/settings`
+  const request = blooioAuthorized(HttpClientRequest.get(url), input.apiKey)
+  const response = executeBlooioHttp(request) catch effect (cause) => {
+    throw new ElizaError("Blooio channel verification failed; check connectivity and retry", {
+      code: "BLOOIO_CHANNEL_UNAVAILABLE",
+      cause,
+    })
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new ElizaError("Blooio rejected channel verification; check the API key and sender access", {
+      code: "BLOOIO_CHANNEL_ACCESS_DENIED",
+      context: { status: response.status },
+    })
+  }
+  const payload = response.json catch effect (cause) => {
+    throw new ElizaError("Blooio returned invalid channel settings", {
+      code: "BLOOIO_CHANNEL_RESPONSE_INVALID",
+      cause,
+    })
+  }
+  const parsed = Schema.decodeUnknownEffect(BlooioChannelSettingsSchema)(payload) catch () => undefined
+  if (!parsed || parsed.data.channel_id.trim() !== input.channelId) {
+    throw new ElizaError("Blooio sender does not match the configured channel; review sender settings", {
+      code: "BLOOIO_CHANNEL_IDENTITY_MISMATCH",
+    })
+  }
+}
+
+export async function verifyBlooioChannel(input: VerifyBlooioChannelInput): Promise<void> {
+  await runPromise(verifyBlooioChannelEffect(input))
+}
+
+export interface SendBlooioMessageInput {
+  readonly apiKey: Redacted.Redacted<SecretBlooioCredential>
+  readonly from: string
+  readonly to: string
+  readonly text: string
+  readonly idempotencyKey?: string
+  readonly apiBaseUrl?: string
+}
+
+export effect function sendBlooioMessageEffect(
+  input: SendBlooioMessageInput,
+): IMessageSendResult!IMessageUnavailable {
+  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
+  const chat = input.to.startsWith("chat_id:") ? input.to.slice("chat_id:".length) : ""
+  const url = chat === ""
+    ? `${baseUrl}/v4/messages`
+    : `${baseUrl}/v4/chats/${encodeURIComponent(chat)}/messages`
+  const key = input.idempotencyKey ?? `imessage-${try Effect.try({ try: () => randomId(), catch: () => new IMessageUnavailable({ stage: "id" }) })}`
+  const body = JSON.stringify(
+    chat === "" ? { to: input.to, from: input.from, text: input.text } : { text: input.text },
+  )
+  const request = blooioAuthorized(
+    HttpClientRequest.post(url).pipe(
+      HttpClientRequest.setHeaders({ "Idempotency-Key": key }),
+      HttpClientRequest.bodyText(body, "application/json"),
+    ),
+    input.apiKey,
+  )
+  const response = executeBlooioHttp(request) catch effect () => {
+    throw new IMessageUnavailable({ stage: "delivery-unknown" })
+  }
+  if (response.status < 200 || response.status >= 300) {
+    return {
+      success: false,
+      chatId: input.to,
+      error: `Blooio API rejected message with HTTP ${response.status}`,
+    }
+  }
+  const receiptBody = response.json catch effect () => {
+    throw new IMessageUnavailable({ stage: "delivery-unknown" })
+  }
+  const receipt = Schema.decodeUnknownEffect(BlooioSendReceiptSchema)(receiptBody) catch effect () => {
+    throw new IMessageUnavailable({ stage: "delivery-unknown" })
+  }
+  const id = (receipt.id ?? receipt.message_id ?? "").trim()
+  if (
+    id === "" ||
+    id.length > 256 ||
+    hasC0Control(id) ||
+    receipt.success === false ||
+    receipt.error != null
+  ) {
+    throw new IMessageUnavailable({ stage: "delivery-unknown" })
+  }
+  return {
+    success: true,
+    messageId: id,
+    messageIds: [id],
+    chatId: input.to,
+  }
+}
+
+export async function sendBlooioMessage(input: SendBlooioMessageInput): Promise<IMessageSendResult> {
+  return runPromise(
+    effect {
+      return sendBlooioMessageEffect(input) catch (err) => ({
+        success: false,
+        chatId: input.to,
+        error: `Blooio delivery uncertain (${err.stage})`,
+      })
+    },
+  )
+}
+
+export const BLOOIO_SIGNATURE_TOLERANCE_SECONDS = SIGNATURE_TOLERANCE_SECONDS

@@ -174,6 +174,24 @@
         "09af2cc06426",
         "7d1822c636b8",
         "60786b4cd473"
+      ],
+      "## Story: Reach the shop over HTTP": [
+        "987d7c070ff8"
+      ],
+      "Story: Reach the shop over HTTP / An order can be read by anyone who has its address": [
+        "e3b0c44298fc",
+        "74647e4837ec",
+        "e5a159acca1d"
+      ],
+      "Story: Reach the shop over HTTP / Each thing a shopper does to an order has a route of its own, sent as the shopper": [
+        "e3b0c44298fc",
+        "516454bde916",
+        "8122726a79bd"
+      ],
+      "Story: Reach the shop over HTTP / Holding an order and releasing it each have a route of their own, sent as staff": [
+        "e3b0c44298fc",
+        "83804323f02e",
+        "8122726a79bd"
       ]
     }
   },

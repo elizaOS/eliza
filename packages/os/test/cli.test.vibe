@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { beforeAll } from "vitest"
 import { buildApk, testSigner, type AndroidTools } from "./support/android-tools.ts"
 import { device, fakeAdb } from "./support/fake-adb.ts"
+import { embeddedApks, matchingEmbeddedApks } from "../src/image/signing-apex.vibe"
 import { scratch, scratchRepo, writeTree, type Tree } from "./support/scratch.vibe"
 
 module node {
@@ -95,7 +96,7 @@ module node {
   export function extensionAssets(packageDir: string): Promise<readonly string[]> {
     return import(path.join(packageDir, "browser/chromium/component/chromium-component.mjs")).then((component: { assetNames: readonly string[] }) => component.assetNames)
   }
-  async function zip(root: string, name: string, entries: Readonly<Record<string, string | Uint8Array>>) {
+  export async function zip(root: string, name: string, entries: Readonly<Record<string, string | Uint8Array>>) {
     const work = await mkdtemp(path.join(root, "files-"))
     const output = path.join(root, name)
     for (const [entry, bytes] of Object.entries(entries)) {
@@ -108,71 +109,164 @@ module node {
     return { file: output, sha256 }
   }
 
-  function releaseRecordBoot() {
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 4096 })
-    const publicKeyBytes = encodeAvbPublicKey(publicKey)
+  const stallionChains = { vbmeta_system: 1, boot: 2, vbmeta_vendor: 3, init_boot: 4 }
+  const firmwareNames = ["abl", "bl1", "bl2", "bl31", "gcf", "gsa", "gsa_bl1", "ldfw", "pbl", "tzsw"]
+  const firmwareBytes = (name: string) => Buffer.from(`signed stock firmware for ${name}`)
+  type BootVariant = "valid" | "two-chains" | "stale-location" | "swapped-chains" | "changed-firmware" | "changed-carrier" | "changed-boot" | "invalid-footer"
+
+  function releaseRecordBoot(separateChildKey = false) {
+    const signer = () => {
+      const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 4096 })
+      return { privateKey, publicKeyBytes: encodeAvbPublicKey(publicKey) }
+    }
+    const rootKey = signer()
+    const childKey = separateChildKey ? signer() : rootKey
+    const aligned = (length: number, boundary: number) => Math.ceil(length / boundary) * boundary
+    const descriptor = (tag: bigint, length: number) => {
+      const buffer = Buffer.alloc(aligned(length, 8))
+      buffer.writeBigUInt64BE(tag)
+      buffer.writeBigUInt64BE(BigInt(buffer.length - 16), 8)
+      return buffer
+    }
     const chain = (partition: string, location: number) => {
       const name = Buffer.from(partition)
-      const size = Math.ceil((76 + name.length + publicKeyBytes.length) / 8) * 8
-      const descriptor = Buffer.alloc(16 + size)
-      descriptor.writeBigUInt64BE(4n, 0)
-      descriptor.writeBigUInt64BE(BigInt(size), 8)
-      descriptor.writeUInt32BE(location, 16)
-      descriptor.writeUInt32BE(name.length, 20)
-      descriptor.writeUInt32BE(publicKeyBytes.length, 24)
-      name.copy(descriptor, 92)
-      publicKeyBytes.copy(descriptor, 92 + name.length)
-      return descriptor
+      const { publicKeyBytes } = childKey
+      const bytes = descriptor(4n, 92 + name.length + publicKeyBytes.length)
+      bytes.writeUInt32BE(location, 16)
+      bytes.writeUInt32BE(name.length, 20)
+      bytes.writeUInt32BE(publicKeyBytes.length, 24)
+      name.copy(bytes, 92)
+      publicKeyBytes.copy(bytes, 92 + name.length)
+      return bytes
     }
-    const image = (descriptors: Buffer = Buffer.alloc(0)) => {
+    const hash = (partition: string, payload: Buffer) => {
+      const name = Buffer.from(partition)
+      const salt = createHash("sha256").update(partition).digest()
+      const digest = createHash("sha256").update(salt).update(payload).digest()
+      const bytes = descriptor(2n, 132 + name.length + salt.length + digest.length)
+      bytes.writeBigUInt64BE(BigInt(payload.length), 16)
+      bytes.write("sha256", 24)
+      bytes.writeUInt32BE(name.length, 56)
+      bytes.writeUInt32BE(salt.length, 60)
+      bytes.writeUInt32BE(digest.length, 64)
+      Buffer.concat([name, salt, digest]).copy(bytes, 132)
+      return bytes
+    }
+    const image = (rollback: number, descriptors: Buffer[], key: typeof rootKey | null) => {
+      const publicKeyBytes = key?.publicKeyBytes ?? Buffer.alloc(0)
+      const encoded = Buffer.concat(descriptors)
+      const auxiliary = Buffer.alloc(aligned(publicKeyBytes.length + encoded.length, 64))
+      publicKeyBytes.copy(auxiliary)
+      encoded.copy(auxiliary, publicKeyBytes.length)
       const header = Buffer.alloc(256)
-      const auxiliary = Buffer.concat([publicKeyBytes, descriptors])
       header.write("AVB0")
       header.writeUInt32BE(1, 4)
-      header.writeBigUInt64BE(576n, 12)
       header.writeBigUInt64BE(BigInt(auxiliary.length), 20)
+      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 72)
+      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 96)
+      header.writeBigUInt64BE(BigInt(encoded.length), 104)
+      header.writeBigUInt64BE(BigInt(rollback), 112)
+      if (key === null) return Buffer.concat([header, auxiliary])
+      header.writeBigUInt64BE(576n, 12)
       header.writeUInt32BE(2, 28)
       header.writeBigUInt64BE(32n, 40)
       header.writeBigUInt64BE(32n, 48)
       header.writeBigUInt64BE(512n, 56)
-      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 72)
-      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 96)
-      header.writeBigUInt64BE(BigInt(descriptors.length), 104)
       const data = Buffer.concat([header, auxiliary])
-      return Buffer.concat([header, createHash("sha256").update(data).digest(), sign("sha256", data, privateKey), Buffer.alloc(32), auxiliary])
+      return Buffer.concat([header, createHash("sha256").update(data).digest(), sign("sha256", data, key.privateKey), Buffer.alloc(32), auxiliary])
+    }
+    const bootPartition = (name: string, rollback: number) => {
+      const payload = Buffer.from(`test kernel payload for ${name}`)
+      const metadata = image(rollback, [hash(name, payload)], childKey)
+      const bytes = Buffer.alloc(3 * 4096)
+      payload.copy(bytes)
+      metadata.copy(bytes, 4096)
+      const footer = bytes.subarray(-64)
+      footer.write("AVBf")
+      footer.writeUInt32BE(1, 4)
+      footer.writeBigUInt64BE(BigInt(payload.length), 12)
+      footer.writeBigUInt64BE(4096n, 20)
+      footer.writeBigUInt64BE(BigInt(metadata.length), 28)
+      return bytes
     }
     return {
-      publicKeySha256: createHash("sha256").update(publicKeyBytes).digest("hex"),
-      images: {
-        "IMAGES/vbmeta.img": image(Buffer.concat([chain("vbmeta_system", 1), chain("vbmeta_vendor", 2)])),
-        "IMAGES/vbmeta_system.img": image(),
-        "IMAGES/vbmeta_vendor.img": image(),
+      publicKeySha256: createHash("sha256").update(rootKey.publicKeyBytes).digest("hex"),
+      images(factory: boolean, variant: BootVariant = "valid"): Record<string, Buffer> {
+        const locations = variant === "swapped-chains" ? { ...stallionChains, boot: 3, vbmeta_vendor: 2 } : stallionChains
+        const index = (location: number) => 100 + location * 7 + (factory ? 0 : 1)
+        if (variant === "two-chains") return {
+          "IMAGES/vbmeta.img": image(index(0), [chain("vbmeta_system", 1), chain("vbmeta_vendor", 2)], rootKey),
+          "IMAGES/vbmeta_system.img": image(index(1), [], childKey),
+          "IMAGES/vbmeta_vendor.img": image(index(2), [], childKey),
+        }
+        const chains = Object.entries(locations).map(([name, location]) => chain(name, location))
+        const firmware = firmwareNames.map((name) => hash(name, firmwareBytes(name)))
+        const boot = bootPartition("boot", index(2))
+        const initBoot = bootPartition("init_boot", index(4))
+        if (variant === "changed-boot") boot.writeUInt8(boot.readUInt8(0) ^ 1)
+        if (variant === "invalid-footer") initBoot.writeBigUInt64BE(BigInt(initBoot.length), initBoot.length - 64 + 20)
+        const images: Record<string, Buffer> = {
+          "vbmeta.img": image(index(0), [...chains, ...firmware], rootKey),
+          "vbmeta_system.img": image(index(1), [], childKey),
+          "vbmeta_vendor.img": image(variant === "stale-location" ? index(3) - 2 : index(3), [], childKey),
+          "boot.img": boot,
+          "init_boot.img": initBoot,
+        }
+        const target = Object.fromEntries(Object.entries(images).map(([name, bytes]) => [factory ? name : `IMAGES/${name}`, bytes]))
+        if (!factory) {
+          const carrier = variant === "changed-carrier" ? firmwareNames.map((name) => hash(name, name === "gsa" ? Buffer.from("different stock gsa") : firmwareBytes(name))) : firmware
+          target["RADIO/alpha-stallion-stock-firmware.avbmeta"] = image(0, carrier, null)
+        }
+        for (const name of firmwareNames) {
+          target[`${factory ? "" : "RADIO/"}${name}.img`] = variant === "changed-firmware" && name === "gsa" ? Buffer.from("altered gsa firmware") : firmwareBytes(name)
+        }
+        return target
       },
     }
   }
 
   export async function splitReleaseRecords(root: string, certificate: string) {
     const boot = releaseRecordBoot()
+    const stock = releaseRecordBoot(true)
+    const factoryPack = await zip(root, "image-stallion-cp2a.260605.016.zip", stock.images(true))
+    const stockFiles = { [`stallion-cp2a.260605.016/${path.basename(factoryPack.file)}`]: await readFile(factoryPack.file) }
+    const factory = await zip(root, "stock.zip", stockFiles)
+    const otherFactory = await zip(await mkdtemp(path.join(root, "other-stock-")), "stock.zip", { ...stockFiles, "stallion-cp2a.260605.016/flash-all.sh": "exit 0\n" })
     const channel = { schema: 1, channel: "stable", product: "acme_stallion_phone", device: "stallion", otaCertificateSha256: certificate,
-      avbPublicKeySha256: boot.publicKeySha256, downgradeAllowed: false, recovery: { stockFactoryImage: { filename: "stock.zip", sha256: certificate } } }
+      avbPublicKeySha256: boot.publicKeySha256, downgradeAllowed: false, recovery: { stockFactoryImage: { filename: "stock.zip", sha256: factory.sha256 } } }
     const channelFile = path.join(root, "channel.json")
     await writeFile(channelFile, JSON.stringify(channel))
-    const fingerprint = (incremental: string) => `Acme/${channel.product}/stallion:17/CP2A.260605.016/${incremental}:user/release-keys`
+    const virtual = { ...channel, device: "vsoc_x86_64", product: "acme_cf_x86_64_phone" }
+    const virtualFile = path.join(root, "cuttlefish-channel.json")
+    await writeFile(virtualFile, JSON.stringify(virtual))
+    const fingerprint = (incremental: string, identity = channel) => `Acme/${identity.product}/${identity.device}:17/CP2A.260605.016/${incremental}:user/release-keys`
     const generic = (incremental: string) => `Android/generic_system/generic:17/CP2A.260605.016/${incremental}:user/release-keys`
     const patch = "2026-06-05"
-    const build = (name: string, incremental: string, timestamp: string, unsafe = false) => zip(root, name, {
-      ...boot.images,
+    const build = (name: string, incremental: string, timestamp: string, options: { unsafe?: boolean; identity?: typeof channel; variant?: BootVariant } = {}) => zip(root, name, {
+      ...boot.images(false, options.variant),
       "META/misc_info.txt": "avb_vbmeta_algorithm=SHA256_RSA4096\n",
       "SYSTEM/bin/[": "test binary",
       "SYSTEM/framework/oat/arm64/apex@com.android.adservices@javalib@service.jar@classes.odex": "test precompiled class",
-      ...(unsafe ? { "SYSTEM/control\nbyte": "invalid ZIP path" } : {}),
+      ...(options.unsafe ? { "SYSTEM/control\nbyte": "invalid ZIP path" } : {}),
       "SYSTEM/build.prop": `ro.system.build.fingerprint=${generic(incremental)}\nro.build.id=CP2A.260605.016\nro.build.version.release=17\nro.build.version.release_or_codename=17\nro.build.version.incremental=${incremental}\nro.build.type=user\nro.build.tags=release-keys\nro.build.date.utc=${timestamp}\nro.build.version.security_patch=${patch}\n`,
-      "PRODUCT/etc/build.prop": `ro.product.product.brand=Acme\nro.product.product.name=${channel.product}\nro.product.product.device=stallion\nro.product.build.fingerprint=${fingerprint(incremental)}\n`,
+      "PRODUCT/etc/build.prop": `ro.product.product.brand=Acme\nro.product.product.name=${(options.identity ?? channel).product}\nro.product.product.device=${(options.identity ?? channel).device}\nro.product.build.fingerprint=${fingerprint(incremental, options.identity)}\n`,
     })
+    await zip(root, "signed-image.zip", Object.fromEntries(
+      Object.entries(boot.images(false)).filter(([name]) => name.startsWith("IMAGES/")).map(([name, bytes]) => [path.basename(name), bytes]),
+    ))
     const target = await build("target.zip", "101", "1794629999")
     const previous = await build("previous.zip", "100", "1794629998")
-    const unsafe = await build("unsafe.zip", "101", "1794629999", true)
+    const unsafe = await build("unsafe.zip", "101", "1794629999", { unsafe: true })
+    const cuttlefish = await build("cuttlefish-target.zip", "101", "1794629999", { identity: virtual, variant: "two-chains" })
+    const variants: BootVariant[] = ["two-chains", "stale-location", "swapped-chains", "changed-firmware", "changed-carrier", "changed-boot", "invalid-footer"]
+    const invalid = await Promise.all(variants.map(async (name) => ({
+      name, post: fingerprint("101"), pre: null, expected: null, target: await build(`${name}-target.zip`, "101", "1794629999", { variant: name }),
+    })))
     const cases = [
+      ...invalid,
+      { name: "cuttlefish", post: fingerprint("101", virtual), pre: null, expected: fingerprint("101", virtual), target: cuttlefish },
+      { name: "foreign-factory", post: fingerprint("101"), pre: null, expected: null, target },
+      { name: "installed", post: fingerprint("100"), pre: null, expected: fingerprint("100"), target: previous },
       { name: "full", post: fingerprint("101"), pre: null, expected: fingerprint("101"), target },
       { name: "incremental", post: fingerprint("101"), pre: fingerprint("100"), expected: fingerprint("101"), target },
       { name: "wrong-output", post: generic("101"), pre: null, expected: null, target },
@@ -182,20 +276,22 @@ module node {
     return Promise.all(cases.map(async ({ name, post, pre, expected, target }) => {
       const payload = "a digest-bound test payload"
       const hash = createHash("sha256").update(payload).digest("base64")
+      const timestamp = name === "installed" ? "1794629998" : "1794629999"
       const ota = await zip(root, `${name}.zip`, { "payload.bin": payload, "payload_properties.txt": `FILE_HASH=${hash}\nFILE_SIZE=${payload.length}\n`,
-        "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=1794629999\npost-security-patch-level=${patch}\npre-device=stallion\n${pre === null ? "" : `pre-build=${pre}\n`}` })
+        "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=${timestamp}\npost-security-patch-level=${patch}\npre-device=${name === "cuttlefish" ? virtual.device : channel.device}\n${pre === null ? "" : `pre-build=${pre}\n`}` })
       const out = path.join(root, `${name}-release.json`)
       const file = path.join(root, `${name}-request.json`)
-      const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: channelFile, certificates: { releasekey: certificate },
+      const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: name === "cuttlefish" ? virtualFile : channelFile, ...(name === "cuttlefish" ? {} : { factory: name === "foreign-factory" ? otherFactory.file : factory.file }), certificates: { releasekey: certificate, platform: certificate },
         inputs: { unsignedTargetFilesSha256: target.sha256, productDescriptorSha256: certificate, sourceLockSha256: certificate, signingMode: "key-files" },
         androidRelease: "17", ...(pre === null ? {} : { incrementalFrom: previous }) }
       await writeFile(file, JSON.stringify(request))
-      return { name, out, file, expected }
+      return { name, out, file, expected, ota: ota.file }
     }))
   }
 }
-import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, type CompiledCli, type Run } from node
+import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, zip, type CompiledCli, type Run } from node
 import { qualificationGateProblems } from "../src/image/index.vibe"
+import { knownGoodRecoveryPlan } from "../src/image/ota-retention.vibe"
 
 export error ChildFailed { step: string; cause: unknown }
 
@@ -335,6 +431,46 @@ it.live("Generate test release keys and decrypt them again (spec/os/image/signin
   assert.notStrictEqual(again.status, 0)
   assert.notStrictEqual(again.status, 2)
   assert.strictEqual(again.stdout, "")
+}))
+
+it.live.skipIf(TOOLS.kind === "missing")("Verify the APK inside a compressed module before building the OTA (spec/os/image/signing.md, \"The update package is built only after every re-signed APK and APEX verifies with a release certificate\")", () => journey(effect {
+  if (TOOLS.kind !== "present") return
+  const tools = TOOLS
+  const root = try scratch("embedded-release")
+  const files = try FileSystem.FileSystem
+  const cert = try Effect.try({ try: () => testSigner(tools, root, "module"), catch: failed("make the module signer") })
+  const built = try Effect.try({ try: () => buildApk(tools, { directory: `${root}/app`, manifest: '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.module"><application android:hasCode="false"/></manifest>',
+    signer: cert, name: "module" }), catch: failed("build the embedded APK") })
+  const member = "priv-app/Module/Module.apk"
+  const bytes = try files.readFile(built.apk)
+  const pack = (name: string, entries: Readonly<Record<string, Uint8Array>>) => tryPromise({ try: () => zip(root, name, entries), catch: failed("pack the module") })
+  const apex = try pack("module.apex", { [member]: bytes })
+  const capex = try pack("module.capex", { original_apex: try files.readFile(apex.file) })
+  const entry = "SYSTEM/apex/module.capex"
+  const target = try pack("target-files.zip", { [entry]: try files.readFile(capex.file) })
+  try writeTree(root, { deapexer: { kind: "executable", content: '#!/bin/sh\nset -eu\ntest "$5" = extract\nmkdir "$7"\nunzip -qq "$6" -d "$7"\n' } })
+  const source = "packages/modules/Module/cert"
+  const rows = new Map([["Module.apk", { certificate: `${source}.x509.pem`, private_key: `${source}.pk8` }]])
+  const options = { apksigner: tools.apksigner, releasetools: root, apkSourceCertificateSha256: { [source]: cert.certificateSha256 } }
+  const input = try embeddedApks(target.file, entry, rows, options)
+  assert.deepStrictEqual([...input.keys()], [member])
+  const keyMap = { [source]: "module" }
+  try matchingEmbeddedApks(entry, input, input, keyMap, new Map([["module", cert.certificateSha256]]))
+  const changed = try Effect.try({ try: () => buildApk(tools, { directory: `${root}/changed`, manifest: '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.module"><application android:hasCode="false"/></manifest>',
+    signer: cert, name: "module", assets: { "new-content": "changed application data" } }), catch: failed("build the substituted APK") })
+  const changedPayload = try pack("changed.apex", { [member]: try files.readFile(changed.apk) })
+  const changedEntry = "SYSTEM/apex/module.apex"
+  const changedTarget = try pack("changed-target.zip", { [changedEntry]: try files.readFile(changedPayload.file) })
+  const substitute = try embeddedApks(changedTarget.file, changedEntry, rows, options)
+  const changedOutput = (matchingEmbeddedApks(entry, input, substitute, keyMap, new Map([["module", cert.certificateSha256]]))
+    |> map(%, () => "")) catch (error) => error.reason
+  assert.include(changedOutput, "changed or incorrectly signed APK")
+  const wrongInput = (embeddedApks(target.file, entry, rows, { ...options, apkSourceCertificateSha256: { [source]: CERTIFICATE } })
+    |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+  assert.include(wrongInput, "differs from its reviewed source certificate")
+  const wrongOutput = (matchingEmbeddedApks(entry, input, input, keyMap, new Map([["module", CERTIFICATE]]))
+    |> map(%, () => "")) catch (error) => error.reason
+  assert.include(wrongOutput, "incorrectly signed APK")
 }))
 
 effect function admission(tools: Extract<AndroidTools, { kind: "present" }>) {
@@ -512,7 +648,7 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
   assert.include(refusedFallback.stderr, "Fallback is not done")
 }), 120_000)
 
-it.live("Fall back to the original slot from an unconfirmed update by cable (spec/os/update/operator.md, \"Story: Get back if the update fails\")", () => journey(effect {
+it.live('Fall back to the original slot from an unconfirmed update by cable (spec/os/update/operator.md, "Story: Get back if the update fails")', () => journey(effect {
   const root = try scratch("cli-ota-fallback")
   const files = try FileSystem.FileSystem
   const serial = "FAKE0002"
@@ -603,7 +739,7 @@ it.live("Refuse a malformed signing request and judge the release gates by their
   assert.deepStrictEqual(consistent.gates, ["sourceAdmission", "apkVariants", "cuttlefishBoot", "physicalDevice", "signedUpdateRecovery", "userAcceptance"])
 }))
 
-it.live("Record full and incremental OTA identity for a branded product on a generic system (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\")", () => journey(effect {
+it.live('Record full and incremental OTA identity and report where a failed apply can resume (spec/os/update/operator.md, "Story: Get back if the update fails"; spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"; spec/os/update/operator.md, "Story: Update a device by cable")', () => journey(effect {
   const root = try scratch("cli-release-fingerprint")
   const files = try FileSystem.FileSystem
   const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
@@ -611,8 +747,87 @@ it.live("Record full and incremental OTA identity for a branded product on a gen
     const result = try run("release-record", "--request", file)
     assert.strictEqual(result.status, expected === null ? 1 : 0, `${name}: ${result.stderr}`)
     if (expected === null) assert.strictEqual(try files.exists(out), false)
-    else assert.nestedPropertyVal(try readJson(out), "build.fingerprint", expected)
+    else {
+      const record = try readJson(out)
+      assert.nestedPropertyVal(record, "build.fingerprint", expected)
+      if (name === "full" || name === "cuttlefish") {
+        const boot = (record as { verifiedBoot: { rollbackIndexes: Array<{ partition: string; location: number; index: string }> } }).verifiedBoot
+        const locations = name === "full" ? { vbmeta: 0, vbmeta_system: 1, boot: 2, vbmeta_vendor: 3, init_boot: 4 } : { vbmeta: 0, vbmeta_system: 1, vbmeta_vendor: 2 }
+        assert.sameDeepMembers(boot.rollbackIndexes, Object.entries(locations).map(([partition, location]) => ({ partition, location, index: String(101 + location * 7) })))
+      }
+    }
   }, { concurrency: 4, discard: true })
+  const installed = cases.find((entry) => entry.name === "installed")
+  const candidate = cases.find((entry) => entry.name === "full")
+  const fingerprint = installed?.expected ?? ""
+  if (installed === undefined || fingerprint === "" || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
+  const knownGood = `${root}/retained`
+  const retain = () => run("ota", "retain-known-good", "--channel", `${root}/channel.json`,
+    "--record", installed.out, "--signed-target-files", `${root}/previous.zip`, "--signed-image", `${root}/signed-image.zip`, "--archive-dir", knownGood)
+  try files.makeDirectory(knownGood, { mode: 0o700 })
+  assert.strictEqual((try retain()).status, 1)
+  assert.deepStrictEqual(try files.readDirectory(knownGood), [])
+  try files.remove(knownGood, { recursive: true })
+  const concurrent = try all([retain(), retain()], { concurrency: 2 })
+  assert.deepStrictEqual(concurrent.map((result) => result.status).sort(), [0, 1], concurrent.map((result) => result.stderr).join("\n"))
+  assert.strictEqual((try files.stat(knownGood)).mode & 0o777, 0o555)
+  const entries = try files.readDirectory(knownGood)
+  assert.deepStrictEqual([...entries].sort(), ["installed-release.json", "known-good.json", "previous.zip", "signed-image.zip"])
+  for (const entry of entries) assert.strictEqual((try files.stat(`${knownGood}/${entry}`)).mode & 0o222, 0)
+  const currentArchive = `${root}/current-recovery`
+  try files.symlink(knownGood, currentArchive)
+  const recovered = try knownGoodRecoveryPlan(`${root}/channel.json`, currentArchive)
+  assert.strictEqual(recovered.executed, false)
+  assert.strictEqual(recovered.fingerprint, fingerprint)
+  const replacement = `${root}/later-release`
+  try files.makeDirectory(replacement)
+  try files.writeFileString(`${replacement}/signed-image.zip`, "different recovery image")
+  try files.symlink(replacement, `${root}/next-recovery`)
+  try files.rename(`${root}/next-recovery`, currentArchive)
+  const plannedImage = recovered.steps.at(-1)?.at(-1)
+  if (plannedImage === undefined) assert.fail("The recovery plan must name its verified factory image")
+  assert.deepStrictEqual(try files.readFile(plannedImage), try files.readFile(`${root}/signed-image.zip`))
+  assert.strictEqual((try retain()).status, 1)
+  try files.chmod(knownGood, 0o700)
+  assert.strictEqual((try Effect.flip(knownGoodRecoveryPlan(`${root}/channel.json`, knownGood)))._tag, "OtaRefused")
+  assert.strictEqual((try retain()).status, 1)
+  assert.strictEqual((try files.stat(knownGood)).mode & 0o777, 0o700)
+  const historical = (file: string) => effect {
+    const record = (try readJson(file)) as { verifiedBoot: { images: Record<string, string>; rollbackIndexes: Array<{ partition: string; location: number; index: string }> } }
+    const boot = record.verifiedBoot
+    const old = {
+      ...boot, chainedPartitions: ["vbmeta_system", "vbmeta_vendor"],
+      images: { vbmeta: boot.images.vbmeta, vbmeta_system: boot.images.vbmeta_system, vbmeta_vendor: boot.images.vbmeta_vendor },
+      rollbackIndexes: boot.rollbackIndexes.filter((row) => row.partition === "vbmeta" || row.partition === "vbmeta_system" || row.partition === "vbmeta_vendor")
+        .map((row) => row.partition === "vbmeta_vendor" ? { ...row, location: 2, index: "100" } : row),
+    }
+    const output = `${file}.historical.json`
+    try files.writeFileString(output, JSON.stringify({ ...record, verifiedBoot: old }))
+    return output
+  }
+  const historicalInstalled = try historical(installed.out)
+  const historicalCandidate = try historical(candidate.out)
+  const serial = "FAKE0003"
+  const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, {
+    image: { selinux: "Enforcing", props: {
+      "sys.boot_completed": "1", "ro.product.device": "stallion", "ro.build.fingerprint": fingerprint,
+      "ro.boot.flash.locked": "1", "ro.boot.slot_suffix": "_a", "ro.boot.verifiedbootstate": "green",
+    } },
+    scripted: [{ tool: "adb", args: ["-s", serial, "reboot", "recovery"], answer: { status: 1, stderr: "Recovery reboot refused" } }],
+  })), catch: failed("start the fake adb") })
+  const deviceArgs = ["--serial", serial, "--journal", `${root}/journal.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
+  const refused = try run("ota", "apply", ...deviceArgs, "--channel", `${root}/channel.json`,
+    "--from", historicalInstalled, "--to", historicalCandidate, "--ota", candidate.ota, "--execute", "--confirm-update")
+  assert.strictEqual(refused.status, 1)
+  assert.notInclude(refused.stderr, "Recovery reboot refused")
+  assert.strictEqual(try files.exists(`${root}/journal.json`), false)
+  const result = try run("ota", "apply", ...deviceArgs, "--channel", `${root}/channel.json`,
+    "--from", historicalInstalled, "--to", candidate.out, "--ota", candidate.ota, "--execute", "--confirm-update")
+  assert.strictEqual(result.status, 1, result.stderr)
+  assert.include(result.stderr, "Recovery reboot refused")
+  assert.include(result.stderr, "The journal is AwaitingSideload and the device next needs Retry")
+  const status = try run("ota", "status", ...deviceArgs)
+  assert.deepNestedInclude(try parsed("ota status after refused recovery reboot", status), { next: "retry", "state.phase": "AwaitingSideload" })
 }), 90_000)
 
 it.live("Prepare the owned browser's component against the pinned sources (spec/os/browser/chromium.md, \"Story: Use the owned browser only with its expected identity\")", () => journey(effect {

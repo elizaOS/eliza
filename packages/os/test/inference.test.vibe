@@ -1,13 +1,13 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"
 import { assert, it } from "@effect/vitest"
 import { androidInferenceEngine, androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel } from "../src/inference/index.vibe"
+import { bgeModel as bge } from "./support/inference-host.ts"
 
 module host {
   import { Buffer } from "node:buffer"
-  import { mkdtempSync } from "node:fs"
-  import { createServer, type Server, type Socket } from "node:net"
-  import { tmpdir } from "node:os"
-  import { join } from "node:path"
+  import type { Socket } from "node:net"
+  import { floatsToBase64 } from "../src/inference/socket.vibe"
+  import { encodeFrame, listenInferenceSocket } from "./support/inference-host.ts"
 
   export interface Host {
     readonly path: string
@@ -17,19 +17,13 @@ module host {
     close(): Promise<void>
   }
 
-  /** @throws {never} */
-  function frame(value: unknown): Buffer {
-    const body = Buffer.from(JSON.stringify(value), "utf8")
-    const head = Buffer.alloc(4)
-    head.writeInt32BE(body.length)
-    return Buffer.concat([head, body])
-  }
-
-  /** @throws {never} */
-  function floats(samples: readonly number[]): string {
-    const bytes = Buffer.alloc(samples.length * 4)
-    samples.forEach((sample, index) => bytes.writeFloatLE(sample, index * 4))
-    return bytes.toString("base64")
+  function writeSpeechFrame(socket: Socket, response: Buffer): void {
+    const parts = [response.subarray(0, 3), response.subarray(3, 9), response.subarray(9, 27), response.subarray(27)]
+    const writeNext = (failure?: Error | null) => {
+      const part = parts.shift()
+      if (part !== undefined && !failure && !socket.destroyed) socket.write(part, writeNext)
+    }
+    writeNext()
   }
 
   /** @throws {never} */
@@ -44,7 +38,7 @@ module host {
       case "capabilities": return { ok: true, synthesis: true, transcription: true }
       case "load": case "unload": case "warmEmbedding": return { ok: true }
       case "embed": return { ok: true, embedding: [0.6, 0.8] }
-      case "synthesize": return { ok: true, sampleRate: 24000, pcmBase64: floats([0.25, -0.5]) }
+      case "synthesize": return { ok: true, sampleRate: 24000, pcmBase64: floatsToBase64(new Float32Array([0.25, -0.5])) }
       case "transcribe": return { ok: true, text: ` heard ${heard(String(request.pcmBase64)).length} samples at ${String(request.sampleRate)} ` }
       case "endOfTurn": return { ok: true, available: true, milli: String(request.transcript).endsWith(".") ? 820 : 310 }
       default: return { ok: false, code: "OP_REFUSED", error: "the operation is not offered" }
@@ -53,14 +47,9 @@ module host {
 
   /** @throws {never} */
   export async function startHost(): Promise<Host> {
-    const path = join(mkdtempSync(join(tmpdir(), "eliza-inference-")), "host.sock")
-    const state: Host = {
-      path,
-      requests: [],
-      hangUps: 0,
-      reply: undefined,
-      close: () => new Promise((resolve) => server.close(() => resolve())),
-    }
+    const requests: Record<string, unknown>[] = []
+    let hangUps = 0
+    let reply: Host["reply"]
     const serve = (socket: Socket) => {
       let pending = Buffer.alloc(0)
       let answered = false
@@ -68,30 +57,30 @@ module host {
         pending = Buffer.concat([pending, chunk])
         if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
         const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
-        state.requests.push(request)
+        requests.push(request)
         if (request.op === "synthesize" && String(request.text).startsWith("hold")) return
         answered = true
-        socket.write(frame(state.reply === undefined ? answer(request) : state.reply(request)))
+        const response = encodeFrame(reply === undefined ? answer(request) : reply(request))
+        if (request.op === "synthesize" && reply === undefined) writeSpeechFrame(socket, response)
+        else socket.write(response)
       })
-      socket.on("close", () => { if (!answered) state.hangUps++ })
+      socket.on("close", () => { if (!answered) hangUps++ })
       socket.on("error", () => undefined)
     }
-    const server: Server = createServer(serve)
-    await new Promise<void>((resolve) => server.listen(path, () => resolve()))
-    return state
+    const listener = await listenInferenceSocket("eliza-inference-", serve)
+    return {
+      path: listener.path,
+      requests,
+      get hangUps() { return hangUps },
+      set hangUps(v) { hangUps = v },
+      get reply() { return reply },
+      set reply(v) { reply = v },
+      close: listener.close,
+    }
   }
 }
 import { startHost } from host
 
-const bge: InstalledModel = {
-  model: {
-    name: "bge-small-en-v1.5",
-    source: { kind: "pinned", files: [{ path: "bge-small-en-v1.5-f16.gguf", sha256: "f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999" }] },
-    embedding: { space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 2, pooling: "ClsPooling" } },
-  },
-  directory: "/data/models/model2",
-  files: ["/data/models/model2/bge-small-en-v1.5-f16.gguf"],
-}
 const bundled: InstalledModel = { model: { name: "eliza-1-2b", source: { kind: "bundle" } }, directory: "/data/models/model1", files: ["/data/models/model1/text/eliza-1-2b.gguf"] }
 
 type Outcome<A> = { readonly value?: A; readonly failed?: string }

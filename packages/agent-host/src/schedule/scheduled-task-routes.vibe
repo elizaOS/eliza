@@ -1,9 +1,9 @@
-// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/access/routes.md, "A request matches a route by method, delivery, every segment and every query key"
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/access/routes.md, "A request matches a route by method, delivery, every segment and every query key"
 import {
   fireReplyCarriesTheRow, wellFormedVerb,
   type FireOutcome, type RefusalReason, type RequestKey, type TaskStatus, type Verb,
 } from "../../gen/agent__schedule__scheduledTasks.effect.vibe"
-import { Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { Service, serviceContractKey, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import type { LocalRoute } from "@elizaos/agent"
 import type { AgentModule, AgentPlugin, ModuleContext, ModuleFactory, ModuleRefused } from "../host/module.vibe"
 import {
@@ -235,6 +235,18 @@ export interface ScheduledTasksApi extends Service {
   applyVerb(taskId: string, request: VerbRequest, key: RequestKey, seenRevision?: number): Promise<VerbResult>
   fire(taskId: string, seenRevision?: number): Promise<FireResult>
 }
+
+function isScheduledTasksApi(found: unknown): found is ScheduledTasksApi {
+  return typeof found === "object" && found !== null
+    && "create" in found && typeof found.create === "function"
+    && "deliverKind" in found && typeof found.deliverKind === "function"
+    && "get" in found && typeof found.get === "function"
+    && "list" in found && typeof found.list === "function"
+    && "applyVerb" in found && typeof found.applyVerb === "function"
+    && "fire" in found && typeof found.fire === "function"
+}
+
+export const scheduledTasksServiceKey = serviceContractKey(scheduledTasksServiceType, isScheduledTasksApi)
 
 function scheduledTasksApi(tasks: ScheduledTasks): ServiceClass {
   return class ScheduledTasksModule extends Service implements ScheduledTasksApi {

@@ -1,7 +1,6 @@
-// spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
-import type { Action, ActionResult, RoleGateRole } from "@elizaos/core"
-import { calculateAction as calculateDecl } from "../../gen/agent__plugins__profile.effect.vibe"
-import type { Role } from "../../gen/core__authorization.effect.vibe"
+// spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
+import { defineAction, type Handled, type Refused } from "@elizaos/core"
+import { calculateAction as calculateInstance } from "../../gen/agent__plugins__profile.effect.vibe"
 import type { AgentModule, ModuleFactory } from "../host/module.vibe"
 
 export const basicActionsModuleName = "@elizaos/agent/basic-actions"
@@ -169,46 +168,33 @@ export effect function calculate(expression: string): Calculation!ExpressionRefu
   return { expression, value: String(Number(result.value.toPrecision(15))), exact: false }
 }
 
-export const gateRoles: Partial<Record<Role, RoleGateRole>> = { Guest: "GUEST", User: "USER", Admin: "ADMIN", Owner: "OWNER" }
+const calculateName = calculateInstance.instance.name
 
-function expressionOf(options: unknown): string {
-  const parameters = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
-  const raw = typeof parameters === "object" && parameters !== null && "expression" in parameters ? parameters.expression : undefined
-  return typeof raw === "string" ? raw.trim() : ""
-}
-
-async function evaluate(options: unknown): Promise<ActionResult> {
-  const expression = expressionOf(options)
+async function evaluate(given: string): Promise<Handled<readonly []> | Refused> {
+  const expression = given.trim()
   if (expression === "") {
-    return { success: false, text: `${calculateDecl.name} needs an expression, such as "3847 * 292".`, data: { expression, refusal: "MissingExpression" } }
+    return { refused: `${calculateName} needs an expression, such as "3847 * 292".`, data: { expression, refusal: "MissingExpression" } }
   }
   const calculated = await runPromise(Effect.result(calculate(expression)))
   if (Result.isFailure(calculated)) {
     const { refusal } = calculated.failure
     const owner = unanswerable(refusal)
     return {
-      success: false,
-      text: `${calculateDecl.name} could not evaluate "${expression}": ${refusalText(refusal)}. Supported: numbers with + - * / % ^ and parentheses.`,
+      refused: `${calculateName} could not evaluate "${expression}": ${refusalText(refusal)}. Supported: numbers with + - * / % ^ and parentheses.`,
       ...(owner === undefined ? {} : { userFacingText: owner, verifiedUserFacing: true }),
       data: { expression, refusal: refusal.kind },
     }
   }
   const { value, exact } = calculated.success
-  return { success: true, text: `${expression} = ${value}${exact ? "" : " (floating point, 15 significant digits)"}`, data: { expression, value, exact } }
+  return { text: `${expression} = ${value}${exact ? "" : " (floating point, 15 significant digits)"}`, data: { expression, value, exact }, filed: [] }
 }
 
-const calculateAction: Action = {
-  name: calculateDecl.name,
+const calculateAction = defineAction(calculateInstance, {
   description: "Exact arithmetic: evaluates a numeric expression (+ - * / % ^, parentheses, decimals, unary minus) deterministically. Use it for any multi-digit arithmetic instead of computing it yourself; integer results are exact.",
   similes: ["MATH", "COMPUTE", "ARITHMETIC", "MULTIPLY", "DIVIDE"],
-  parameters: [{
-    name: "expression", required: true, schema: { type: "string" },
-    description: 'The bare numeric expression, such as "3847 * 292" or "(12.5 + 3) / 4". Numbers and + - * / % ^ ( ) only: no words, no variables.',
-  }],
-  roleGate: { minRole: gateRoles[calculateDecl.minRole] ?? "OWNER" },
-  validate: async () => true,
-  handler: async (_runtime, _message, _state, options) => evaluate(options),
-}
+  describe: { expression: 'The bare numeric expression, such as "3847 * 292" or "(12.5 + 3) / 4". Numbers and + - * / % ^ ( ) only: no words, no variables.' },
+  handle: { Calculate: ({ expression }) => evaluate(expression) },
+})
 
 export const basicActionsModule: ModuleFactory<never> = effect () => {
   return {

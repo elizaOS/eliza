@@ -1,0 +1,925 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, describe, it } from "@effect/vitest"
+import { KeyValueStore } from "effect/persistence"
+import { Layer } from "effect"
+import {
+  AgentRuntime,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  type AccessContext,
+  type IAgentRuntime,
+  type MeetingEndReason,
+  type MeetingPlatform,
+  type Memory,
+  type Service,
+  type ServiceTypeName,
+  type State,
+  type UUID,
+} from "@elizaos/core"
+import {
+  activeMeetingsProvider,
+  buildPromotedMeetingActions,
+  buildZoomBotMeetingArtifact,
+  captureMeeting,
+  classifyZoomImportError,
+  classifyZoomPage,
+  concatFloat32,
+  createMeetingTranscriptionPipeline,
+  createMsTeamsStrategies,
+  delayMs,
+  DisclosureAuditTracker,
+  finishMeeting,
+  float32ToWav,
+  formatBoundedTranscriptWindow,
+  getMeetingTranscript,
+  getMeetingTranscriptAction,
+  GoogleSpeakerIdentity,
+  importZoomCloudMeeting,
+  isHallucination,
+  joinMeetingAction,
+  keepTranscriptSegment,
+  leaveMeetingAction,
+  meetingCapabilitiesProvider,
+  MEETINGS_PARITY_MATRIX,
+  meetingsAction,
+  meetingsPlugin,
+  meetingsRoutes,
+  MeetingEventEmitter,
+  MeetingJoinError,
+  MeetingService,
+  MeetingTransport,
+  MocapEngine,
+  parseWebVtt,
+  PulsePcmCapture,
+  readTranscriptRow,
+  redactMeetingUrl,
+  resolveMeetingRuntimeSupport,
+  s16leToFloat32,
+  selectSessionForViewer,
+  SpeakerStreamManager,
+  TeamsCaptionRouter,
+  VoteLockTable,
+  wavToFloat32,
+  ZoomCloudImportError,
+  ZoomSpeakerAttributor,
+  type AsrBackend,
+  type MeetingBotSession,
+  type MeetingPlatformAdapter,
+  type MeetingRequest,
+} from "../src/index.vibe"
+import {
+  createTempStateDir,
+  listMediaFiles,
+  loopbackFetch,
+  makeRouteInput,
+  removeTempDir,
+  startLoopbackZoomServer,
+} from "./support/zoom-server.ts"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const GUEST_ID = "00000000-0000-4000-8000-000000000003" as UUID
+
+effect function makeRuntime(settings: Record<string, string | boolean | number> = {}) {
+  const memories = new Map<string, Memory>()
+  const broadcasts: object[] = []
+  const docs: Array<Record<string, unknown>> = []
+  const events: Array<{ name: string; payload: unknown }> = []
+  const services = new Map<string, unknown>([
+    ["connector-setup", { broadcastWs: (data: object) => broadcasts.push(data) }],
+    [
+      "documents",
+      {
+        addDocument: async (opts: Record<string, unknown>) => {
+          docs.push(opts)
+          return { storedDocumentMemoryId: "00000000-0000-4000-8000-000000000099" as UUID }
+        },
+      },
+    ],
+  ])
+  const stringSettings: Record<string, string> = {}
+  for (const [k, v] of Object.entries(settings)) {
+    stringSettings[k] = String(v)
+  }
+  const base = try Effect.try(() =>
+    new AgentRuntime({
+      agentId: AGENT_ID,
+      character: { name: "Eliza", bio: ["Meetings test"] },
+      settings: stringSettings,
+      enableAutonomy: false,
+    }),
+  )
+  for (const [name, svc] of services) {
+    base.services.set(name as ServiceTypeName, [svc as Service])
+  }
+  const runtime: IAgentRuntime = Object.assign(base, {
+    getSetting: (key: string) => {
+      const value = settings[key]
+      if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") return value
+      return null
+    },
+    getService: <T extends Service>(name: string) => (services.get(name) ?? null) as T | null,
+    getModelRegistrations: () => [],
+    ensureWorldExists: async () => undefined,
+    ensureRoomExists: async () => undefined,
+    createEntity: async () => true,
+    createMemory: async (memory: Memory) => {
+      if (memory.id) memories.set(memory.id, memory)
+      return (memory.id ?? AGENT_ID) as UUID
+    },
+    getMemoryById: async (id: UUID) => memories.get(id) ?? null,
+    updateMemory: async (patch: Partial<Memory> & { id: UUID }) => {
+      const existing = memories.get(patch.id)
+      if (!existing) return false
+      memories.set(patch.id, { ...existing, ...patch })
+      return true
+    },
+    emitEvent: async (name: string, payload: unknown) => {
+      events.push({ name, payload })
+    },
+    reportError: () => undefined,
+  })
+  return {
+    runtime,
+    memories,
+    broadcasts,
+    docs,
+    events,
+    registerService: (name: string, svc: unknown) => {
+      services.set(name, svc)
+      base.services.set(name as ServiceTypeName, [svc as Service])
+    },
+  }
+}
+
+describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', () => {
+  it.effect('Join a meeting as a disclosed transcription guest (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', () =>
+    effect {
+      const savedTranscripts: unknown[] = []
+      const transport = Layer.succeed(MeetingTransport, {
+        waitForAdmission: () => Effect.succeed(true),
+        disclose: () => Effect.succeed(true),
+        stop: () => Effect.void,
+        saveTranscript: (_req, transcript) =>
+          Effect.sync(() => {
+            savedTranscripts.push(transcript)
+          }),
+      })
+      const request: MeetingRequest = {
+        ownerId: "owner-1",
+        sessionKey: "run-1",
+        provider: "GoogleMeet",
+        verifiedJoinUrl: "https://meet.google.com/abc-defg-hij",
+      }
+      provide Layer.merge(KeyValueStore.layerMemory, transport) {
+        const capturing = try captureMeeting(request)
+        try Effect.try(() => assert.strictEqual(capturing.capturePhase, "Capturing"))
+        try Effect.try(() => assert.strictEqual(capturing.disclosed, true))
+        const afterSeg = try keepTranscriptSegment("owner-1", "run-1", {
+          seq: 1,
+          speaker: "Jordan",
+          fromMs: 0,
+          toMs: 1200,
+          words: "Welcome to the architecture review",
+        })
+        try Effect.try(() => assert.strictEqual(afterSeg.transcript.length, 1))
+        const finished = try finishMeeting(request)
+        try Effect.try(() => assert.strictEqual(finished.capturePhase, "CompleteMeeting"))
+        const readBack = try getMeetingTranscript("owner-1", "run-1")
+        try Effect.try(() => assert.strictEqual(readBack.length, 1))
+        try Effect.try(() => assert.strictEqual(savedTranscripts.length, 1))
+      }
+    },
+  )
+
+  it.effect('Enforce single-bot attendance, capture policy, and monotonic session lifecycle (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const { runtime, memories, docs, events, broadcasts, registerService } = try makeRuntime()
+      let releaseAdapter: ((reason: MeetingEndReason) => void) | null = null
+      let capturedBotSession: MeetingBotSession | null = null
+      const scriptedMeetAdapter: MeetingPlatformAdapter = {
+        platform: "google_meet",
+        run: (session) =>
+          new Promise<MeetingEndReason>((resolve) => {
+            capturedBotSession = session
+            session.reportStatus("joining")
+            session.reportStatus("awaiting_admission")
+            session.reportStatus("active")
+            session.sink.participantJoined({ id: "p-1", displayName: "Mina Chen", joinedAtMs: 100 })
+            session.sink.setSpeakerName("track-0", "Mina Chen")
+            const pcm = new Float32Array(16000)
+            for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i / 20) * 0.3
+            session.sink.pushSpeakerAudio("track-0", pcm)
+            releaseAdapter = resolve
+            session.signal.addEventListener("abort", () => resolve("requested_stop"), { once: true })
+          }),
+      }
+      const fakeAsr: AsrBackend = {
+        transcribe: async () => ({
+          text: "Hello everyone I'm Mina Chen and we are shipping meetings parity today.",
+          words: [
+            { text: "Hello", startMs: 0, endMs: 200 },
+            { text: "everyone", startMs: 250, endMs: 600 },
+          ],
+        }),
+      }
+      const service = new MeetingService(runtime, {
+        adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([["google_meet", scriptedMeetAdapter]]),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts, fakeAsr),
+      })
+      registerService("meetings", service)
+
+      const session = try Effect.tryPromise(() =>
+        service.requestJoin({
+          platform: "google_meet",
+          meetingUrl: "https://meet.google.com/abc-defg-hij",
+          botName: "Eliza Bot",
+          retainAudio: true,
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(session.platform, "google_meet"))
+      try Effect.try(() => assert.strictEqual(session.nativeMeetingId, "abc-defg-hij"))
+
+      const expectJoinError = (svc: MeetingService, req: Parameters<MeetingService["requestJoin"]>[0]) =>
+        Effect.tryPromise(() => svc.requestJoin(req).then(() => null, (err: unknown) => err))
+
+      const dupErr = try expectJoinError(service, { platform: "google_meet", meetingUrl: "https://meet.google.com/abc-defg-hij" })
+      try Effect.try(() => assert.ok(dupErr instanceof MeetingJoinError && dupErr.code === "already_joined"))
+
+      const discordErr = try expectJoinError(service, { platform: "discord", meetingUrl: "https://meet.google.com/xyz-abcd-efg" })
+      try Effect.try(() => assert.ok(discordErr instanceof MeetingJoinError && discordErr.code === "unsupported_platform"))
+
+      const stopped = service.stopSession(session.id as UUID)
+      try Effect.try(() => assert.strictEqual(stopped, true))
+      if (releaseAdapter) (releaseAdapter as (r: MeetingEndReason) => void)("requested_stop")
+      const completed = try Effect.tryPromise(() => service.waitForSessionCompletion(session.id as UUID))
+      try Effect.try(() => assert.strictEqual(completed.status, "ended"))
+      try Effect.try(() => assert.strictEqual(service.pendingSessionWorkCount(), 0))
+      try Effect.try(() => assert.ok(capturedBotSession !== null))
+      try Effect.try(() => assert.ok(broadcasts.length > 0))
+      try Effect.try(() => assert.strictEqual(events.length, 1))
+      const row = memories.get(session.transcriptId ?? "")
+      const parsedTranscript = row ? readTranscriptRow(row) : null
+      try Effect.try(() => assert.ok(parsedTranscript !== null && parsedTranscript.status === "ready"))
+      try Effect.try(() => assert.ok(parsedTranscript !== null && parsedTranscript.segments.length >= 1))
+      try Effect.try(() => assert.strictEqual(docs.length, 1))
+
+      const cloudEnv = try makeRuntime({ ELIZAOS_CLOUD_ENABLED: true })
+      const cloudSvc = new MeetingService(cloudEnv.runtime, {
+        adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([["google_meet", scriptedMeetAdapter]]),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts, fakeAsr),
+      })
+      const policyErr = try expectJoinError(cloudSvc, { platform: "google_meet", meetingUrl: "https://meet.google.com/abc-defg-hij" })
+      try Effect.try(() => assert.ok(policyErr instanceof MeetingJoinError && policyErr.code === "policy_blocked"))
+
+      const capErr = try expectJoinError(service, { platform: "google_meet", meetingUrl: "https://meet.google.com/zzz-yyyy-xxx", maxDurationMs: -5 })
+      try Effect.try(() => assert.ok(capErr instanceof MeetingJoinError && capErr.code === "invalid_duration_cap"))
+
+      try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation (spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation")', () =>
+    effect {
+      let nowMs = 1000
+      const confirmed: Array<{ text: string; startMs: number; endMs: number }> = []
+      const readyCalls: Array<{ purpose: string; gen: number; len: number }> = []
+      const manager = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 2,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => nowMs,
+      })
+      manager.onSegmentReady = (_key, _name, audio, purpose, gen) => {
+        readyCalls.push({ purpose, gen, len: audio.length })
+      }
+      manager.onSegmentConfirmed = (ev) => {
+        confirmed.push({ text: ev.text, startMs: ev.startMs, endMs: ev.endMs })
+      }
+      manager.addSpeaker("s1", "Alice")
+      manager.feedAudio("s1", new Float32Array(2500))
+      manager.tickSpeaker("s1")
+      try Effect.try(() => assert.strictEqual(readyCalls.length, 1))
+      try Effect.try(() => assert.strictEqual(readyCalls[0]?.purpose, "final"))
+      manager.feedAudio("s1", new Float32Array(500))
+      nowMs = 3500
+      manager.handleTranscriptionResult("s1", "First long utterance past hard cap", undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(confirmed.length, 1))
+      try Effect.try(() => assert.ok((confirmed[0]?.endMs ?? 0) >= (confirmed[0]?.startMs ?? 0)))
+
+      try Effect.tryPromise(() => manager.flushSpeaker("s1"))
+      nowMs = 4500
+      manager.handleTranscriptionResult("s1", "Second utterance after cap flush", undefined, undefined, 0)
+      manager.handleTranscriptionResult("s1", "Stale ghost reply from old generation", undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(confirmed.length, 2))
+      manager.removeAll()
+
+      const repeated: Array<{ text: string; startMs: number }> = []
+      let repeatNowMs = 1000
+      const repeatManager = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 30,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => repeatNowMs,
+      })
+      repeatManager.onSegmentReady = () => undefined
+      repeatManager.onSegmentConfirmed = (ev) => {
+        repeated.push({ text: ev.text, startMs: ev.startMs })
+      }
+      repeatManager.addSpeaker("s1", "Alice")
+      const repeatedText = "We agreed to migrate meetings onto Vibestack."
+      repeatManager.feedAudio("s1", new Float32Array(2500))
+      repeatManager.tickSpeaker("s1")
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(repeated.length, 1))
+      repeatNowMs = 6000
+      repeatManager.feedAudio("s1", new Float32Array(2500))
+      repeatManager.tickSpeaker("s1")
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(repeated.length, 2))
+      try Effect.try(() => assert.ok((repeated[1]?.startMs ?? 0) > (repeated[0]?.startMs ?? 0)))
+      repeatManager.removeAll()
+
+      try Effect.try(() => assert.strictEqual(isHallucination("Thanks for watching!"), true))
+      try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
+      try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
+      try Effect.try(() => assert.strictEqual(isHallucination("We agreed to migrate meetings onto Vibestack."), false))
+
+      const raw = try Effect.try(() => concatFloat32([new Float32Array([0.25, -0.5]), new Float32Array([0.75])]))
+      const wav = try Effect.try(() => float32ToWav(raw, 16000))
+      const decoded = try Effect.try(() => wavToFloat32(wav))
+      try Effect.try(() => assert.strictEqual(decoded.sampleRate, 16000))
+      try Effect.try(() => assert.strictEqual(decoded.samples.length, 3))
+      const s16 = try Effect.try(() => s16leToFloat32(new Uint8Array([0, 0, 0xff, 0x7f])))
+      try Effect.try(() => assert.strictEqual(s16.length, 2))
+
+      const lockTable = new VoteLockTable()
+      try Effect.try(() => assert.strictEqual(lockTable.recordVote(0, "Alice", 1.0), null))
+      try Effect.try(() => assert.strictEqual(lockTable.recordVote(0, "Alice", 1.0), "Alice"))
+      try Effect.try(() => assert.strictEqual(lockTable.isNameTaken("Alice", 1), true))
+
+      const routed: Array<{ speaker: string; chunks: number }> = []
+      const teamsRouter = new TeamsCaptionRouter({
+        botName: "Eliza Bot",
+        sink: {
+          pushSpeakerAudio: (speaker) => routed.push({ speaker, chunks: 1 }),
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: () => undefined,
+          participantLeft: () => undefined,
+        },
+        now: () => 5000,
+      })
+      teamsRouter.onAudioChunk(new Float32Array(128), 4800)
+      teamsRouter.onCaption("Bob", "Starting the quarterly sync now")
+      teamsRouter.finalize()
+      try Effect.try(() => assert.ok(routed.some((r) => r.speaker === "Bob")))
+
+      const zoomAttr = new ZoomSpeakerAttributor({
+        sink: {
+          pushSpeakerAudio: () => undefined,
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: () => undefined,
+          participantLeft: () => undefined,
+        },
+      })
+      zoomAttr.onActiveSpeakerPoll("Dana")
+      try Effect.try(() => assert.strictEqual(zoomAttr.currentSpeaker, "Dana"))
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "Please wait, the meeting host will let you in soon.",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "waiting_room",
+        ),
+      )
+
+      const pulseCapture = new PulsePcmCapture({
+        device: "sink0",
+        chunkSamples: 2,
+        onChunk: () => undefined,
+        spawn: () => ({
+          stdout: null,
+          stderr: null,
+          on: () => undefined,
+          kill: () => true,
+        }),
+      })
+      try Effect.try(() => assert.strictEqual(pulseCapture.start(), false))
+      const mocap = new MocapEngine()
+      try Effect.try(() => assert.ok(mocap.size > 100))
+    },
+  )
+
+  it.effect('Enforce fail-closed transcript disclosure on session reads (spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads")', () =>
+    effect {
+      const { runtime, memories, registerService } = try makeRuntime()
+      const transcriptId = "00000000-0000-4000-8000-000000000055" as UUID
+      const session = {
+        id: "00000000-0000-4000-8000-000000000054",
+        platform: "google_meet" as const,
+        meetingUrl: "https://meet.google.com/abc-defg-hij",
+        nativeMeetingId: "abc-defg-hij",
+        botName: "Eliza",
+        status: "ended" as const,
+        requestedAt: 1000,
+        transcriptId,
+        participants: [],
+      }
+      const audit = new DisclosureAuditTracker()
+      const guestCtx: AccessContext = { requesterEntityId: GUEST_ID, role: "GUEST", isOwner: false }
+      const ownerCtx: AccessContext = { requesterEntityId: OWNER_ID, role: "OWNER", isOwner: true }
+
+      const missingRowView = try Effect.tryPromise(() => selectSessionForViewer(runtime, guestCtx, session, audit))
+      try Effect.try(() => assert.strictEqual(missingRowView.transcriptId, undefined))
+
+      memories.set(transcriptId, {
+        id: transcriptId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: { text: "corrupt", transcript: "{invalid-json" },
+        metadata: { type: "custom", source: "transcript" },
+      })
+      const corruptRowView = try Effect.tryPromise(() => selectSessionForViewer(runtime, guestCtx, session, audit))
+      try Effect.try(() => assert.strictEqual(corruptRowView.transcriptId, undefined))
+
+      memories.set(transcriptId, {
+        id: transcriptId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: { text: "ok", transcript: JSON.stringify({ id: transcriptId, scope: "owner-private", segments: [] }) },
+        metadata: { type: "custom", source: "transcript" },
+      })
+      const privateGuestView = try Effect.tryPromise(() => selectSessionForViewer(runtime, guestCtx, session, audit))
+      try Effect.try(() => assert.strictEqual(privateGuestView.transcriptId, undefined))
+
+      const ownerView = try Effect.tryPromise(() => selectSessionForViewer(runtime, ownerCtx, session, audit))
+      try Effect.try(() => assert.strictEqual(ownerView.transcriptId, transcriptId))
+      try Effect.try(() => assert.strictEqual(audit.getState(session.id).totalReads, 4))
+
+      const service = new MeetingService(runtime, {
+        adapters: new Map(),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
+      })
+      registerService("meetings", service)
+      const routes = meetingsRoutes(() => service)
+      const postRoute = routes.find((r) => r.method === "POST" && r.path === "/api/meetings")
+      const badPost = try Effect.tryPromise(async () => await postRoute!.handler(makeRouteInput({ body: { meetingUrl: "https://example.com/nope" } })))
+      try Effect.try(() => assert.strictEqual((badPost as { status: number }).status, 400))
+      const mismatchPost = try Effect.tryPromise(
+        async () => await postRoute!.handler(makeRouteInput({ body: { meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "zoom" } })),
+      )
+      try Effect.try(() => assert.strictEqual((mismatchPost as { status: number }).status, 400))
+      const getMissing = routes.find((r) => r.method === "GET" && r.path === "/api/meetings/{id}")
+      const notFound = try Effect.tryPromise(async () => await getMissing!.handler(makeRouteInput({ params: { id: transcriptId } })))
+      try Effect.try(() => assert.strictEqual((notFound as { status: number }).status, 404))
+      const offlineRoutes = meetingsRoutes(() => undefined)
+      const offlineList = offlineRoutes.find((r) => r.method === "GET" && r.path === "/api/meetings")
+      const svcDown = try Effect.tryPromise(async () => await offlineList!.handler(makeRouteInput({})))
+      try Effect.try(() => assert.strictEqual((svcDown as { status: number }).status, 503))
+    },
+  )
+
+  it.effect('Enforce byte limits, atomic validation before media persistence, and bounded transcript windows (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () =>
+    effect {
+      const stateDir = try Effect.try(() => createTempStateDir())
+      const vttBody = [
+        "WEBVTT",
+        "",
+        "1",
+        "00:00:01.000 --> 00:00:03.500",
+        "Alice: Welcome to the sprint review.",
+        "",
+        "1",
+        "00:00:04.000 --> 00:00:07.000",
+        "Bob: All formal proofs are green.",
+      ].join("\n")
+      const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04])
+      const server = try Effect.tryPromise(() =>
+        startLoopbackZoomServer((req, res, baseUrl) => {
+          const url = req.url ?? ""
+          res.setHeader("x-zm-trackingid", "req-zoom-1")
+          if (url.startsWith("/past_meetings/123456789/participants")) {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }] }))
+            return
+          }
+          if (url === "/past_meetings/123456789") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ id: "123456789", uuid: "uuid-123", topic: "Sprint Review" }))
+            return
+          }
+          if (url === "/meetings/123456789/recordings") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "123456789",
+                recording_files: [
+                  { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: `${baseUrl}/files/transcript.vtt` },
+                  { id: "f-audio", file_type: "M4A", file_extension: "M4A", recording_type: "audio_only", download_url: `${baseUrl}/files/audio.m4a` },
+                ],
+              }),
+            )
+            return
+          }
+          if (url === "/files/transcript.vtt") {
+            res.writeHead(200, { "content-type": "text/vtt" })
+            res.end(vttBody)
+            return
+          }
+          if (url === "/files/audio.m4a") {
+            res.writeHead(200, { "content-type": "audio/mp4" })
+            res.end(audioBytes)
+            return
+          }
+          res.writeHead(404)
+          res.end("not found")
+        }),
+      )
+      const body = effect {
+        const imported = try Effect.tryPromise(() =>
+          importZoomCloudMeeting({
+            meetingId: "123456789",
+            accessToken: "tok-secret-123",
+            apiBaseUrl: server.baseUrl,
+            fetchImpl: loopbackFetch,
+            stateDir,
+          }),
+        )
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 2))
+        try Effect.try(() => assert.notStrictEqual(imported.artifact.transcriptSpans[0]?.id, imported.artifact.transcriptSpans[1]?.id))
+        const mediaFiles = try Effect.try(() => listMediaFiles(stateDir))
+        try Effect.try(() => assert.strictEqual(mediaFiles.length, 2))
+
+        const { runtime: zoomRuntime } = try makeRuntime({ ELIZA_ZOOM_ACCESS_TOKEN: "tok-secret-from-runtime" })
+        const zoomService = new MeetingService(zoomRuntime, {
+          adapters: new Map(),
+          createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
+          importZoomCloudMeeting: (opts) =>
+            importZoomCloudMeeting({
+              ...opts,
+              apiBaseUrl: server.baseUrl,
+              fetchImpl: loopbackFetch,
+              stateDir,
+            }),
+        })
+        const importedFromSecret = try Effect.tryPromise(() =>
+          zoomService.importZoomMeeting({ meetingId: "123456789" }),
+        )
+        try Effect.try(() => assert.strictEqual(importedFromSecret.transcript.segments.length, 2))
+
+        const tooBigErr = try Effect.tryPromise(async () => {
+          try {
+            await importZoomCloudMeeting({
+              meetingId: "123456789",
+              accessToken: "tok-secret-123",
+              maxFileBytes: 10,
+              apiBaseUrl: server.baseUrl,
+              fetchImpl: loopbackFetch,
+              stateDir,
+            })
+            return null
+          } catch (err) {
+            return err
+          }
+        })
+        try Effect.try(() => assert.ok(tooBigErr instanceof ZoomCloudImportError && tooBigErr.code === "max_bytes"))
+
+        const cues = parseWebVtt(vttBody)
+        try Effect.try(() => assert.strictEqual(cues.length, 2))
+        const botArtifact = try Effect.try(() =>
+          buildZoomBotMeetingArtifact({
+            artifactId: "zoom-bot:1",
+            meetingId: "123456789",
+            title: "Zoom Sync",
+            participants: [{ id: "u1", displayName: "Alice" }],
+            segments: [{ id: "seg-1", speakerLabel: "Alice", startMs: 0, endMs: 1000, text: "Hello", words: [] }],
+            audio: { id: "a".repeat(64), url: `/api/media/${"a".repeat(64)}.wav`, checksum: "a".repeat(64), mimeType: "audio/wav" },
+          }),
+        )
+        try Effect.try(() => assert.strictEqual(botArtifact.transcriptSpans.length, 1))
+        try Effect.try(() => assert.strictEqual(classifyZoomImportError({ status: 401 })?.reason, "revoked_access"))
+
+        const longSegments = Array.from({ length: 100 }, (_, i) => ({
+          id: `seg-${i}`,
+          speakerLabel: i % 2 === 0 ? "Alice" : "Bob",
+          startMs: i * 1000,
+          endMs: (i + 1) * 1000,
+          text: `Statement number ${i} discussing meeting action items and architecture details.`,
+          words: [],
+        }))
+        const bounded = formatBoundedTranscriptWindow(longSegments, { offset: 10, limit: 50, maxChars: 400 })
+        try Effect.try(() => assert.ok(bounded.text.length <= 400))
+        try Effect.try(() => assert.strictEqual(bounded.window.hasMore, true))
+        try Effect.try(() => assert.ok(bounded.nextOffset !== null && bounded.nextOffset > 10))
+      }
+      const cleanup = Effect.ignore(
+        Effect.andThen(
+          Effect.promise(() => server.close()),
+          Effect.sync(() => removeTempDir(stateDir)),
+        ),
+      )
+      try Effect.ensuring(body, cleanup)
+    },
+  )
+
+  it.effect('Optimized actions, providers, URL redaction, and autoEnable mobile veto (spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts")', () =>
+    effect {
+      const promoted = buildPromotedMeetingActions()
+      try Effect.try(() => assert.strictEqual(promoted[0]?.name, "MEETINGS"))
+      try Effect.try(() => assert.strictEqual(promoted[0]?.private, true))
+      try Effect.try(() => assert.strictEqual(promoted.slice(1).every((a) => !a.private), true))
+      try Effect.try(() => assert.strictEqual(promoted.length, 6))
+      for (const action of [meetingsAction, joinMeetingAction, leaveMeetingAction, getMeetingTranscriptAction]) {
+        const names = (action.parameters ?? []).map((p) => p.name)
+        const sorted = [...names].sort()
+        try Effect.try(() => assert.deepStrictEqual(names, sorted))
+        try Effect.try(() => assert.strictEqual(action.toolSchemaStrict, true))
+        try Effect.try(() => assert.strictEqual(action.modelClass, "TEXT_SMALL"))
+        try Effect.try(() => assert.ok(typeof action.summarize === "function"))
+      }
+      try Effect.try(() =>
+        assert.strictEqual(
+          redactMeetingUrl("https://app.zoom.us/wc/84512339087/join?pwd=TopSecret123&foo=bar"),
+          "https://app.zoom.us/wc/84512339087/join?pwd=[redacted]&foo=bar",
+        ),
+      )
+      const { runtime, registerService } = try makeRuntime()
+      const service = new MeetingService(runtime, {
+        adapters: new Map(),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
+      })
+      registerService("meetings", service)
+      const cap = try Effect.tryPromise(() => meetingCapabilitiesProvider.get(runtime, {} as Memory, {} as never))
+      try Effect.try(() => assert.strictEqual(meetingCapabilitiesProvider.cacheStable, true))
+      try Effect.try(() => assert.ok((cap.discoveryText ?? "").includes("Meetings(")))
+      const emptyActive = try Effect.tryPromise(() => activeMeetingsProvider.get(runtime, {} as Memory, {} as never))
+      try Effect.try(() => assert.strictEqual(emptyActive.text, ""))
+
+      const mobileSupport = try Effect.try(() => resolveMeetingRuntimeSupport(runtime, { CAPACITOR_PLATFORM: "ios" }, "darwin"))
+      try Effect.try(() => assert.strictEqual(mobileSupport.supported, false))
+      try Effect.try(() => assert.strictEqual(meetingsPlugin.autoEnable?.shouldEnable?.({}, { features: { meetings: true } }), true))
+      try Effect.try(() => assert.strictEqual(meetingsPlugin.autoEnable?.shouldEnable?.({ CAPACITOR_PLATFORM: "android" }, { features: { meetings: true } }), false))
+      try Effect.try(() => assert.ok(MEETINGS_PARITY_MATRIX.routes.length === 5))
+
+      const emitter = new MeetingEventEmitter(runtime)
+      emitter.disposeAll()
+    },
+  )
+
+  it.effect('Regression coverage: Chromium probe, GoogleSpeakerIdentity, cap teardown, validation, disclosureGate, route 403, audit cap, and zero-budget Zoom (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const { runtime, memories, registerService } = try makeRuntime()
+
+      const linuxNoBrowser = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" },
+          "linux",
+          () => false,
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxNoBrowser.supported, false))
+      try Effect.try(() => assert.strictEqual(linuxNoBrowser.headless, true))
+
+      const linuxSystemChrome = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { PLAYWRIGHT_BROWSERS_PATH: "/nonexistent-eliza-test-browsers" },
+          "linux",
+          (candidate) => candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxSystemChrome.supported, true))
+      try Effect.try(() => assert.strictEqual(linuxSystemChrome.chromiumPath, "/usr/bin/google-chrome"))
+
+      const linuxBadOverride = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { ELIZA_MEETINGS_CHROMIUM_PATH: "/nonexistent-eliza-chromium" },
+          "linux",
+          (candidate) => candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxBadOverride.supported, false))
+      try Effect.try(() => assert.ok((linuxBadOverride.reason ?? "").includes("ELIZA_MEETINGS_CHROMIUM_PATH")))
+
+      const linuxOverride = try Effect.try(() =>
+        resolveMeetingRuntimeSupport(
+          runtime,
+          { ELIZA_MEETINGS_CHROMIUM_PATH: "/custom/chrome" },
+          "linux",
+          (candidate) => candidate === "/custom/chrome" || candidate === "/usr/bin/google-chrome",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(linuxOverride.supported, true))
+      try Effect.try(() => assert.strictEqual(linuxOverride.chromiumPath, "/custom/chrome"))
+
+      const joined: string[] = []
+      const left: string[] = []
+      const named: Array<{ key: string; name: string }> = []
+      let nowMs = 1000
+      let domState: { names: string[]; speaking: string[] } = { names: ["Priya"], speaking: ["Priya"] }
+      const identity = new GoogleSpeakerIdentity(
+        {} as never,
+        {
+          pushSpeakerAudio: () => undefined,
+          setSpeakerName: (key, name) => named.push({ key, name }),
+          flushSpeaker: () => undefined,
+          participantJoined: (p) => joined.push(p.displayName),
+          participantLeft: (id) => left.push(id),
+        },
+        "Eliza Bot",
+        { readState: async () => domState, now: () => nowMs },
+      )
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.tryPromise(() => identity.observeAudio("0"))
+      nowMs = 2000
+      try Effect.tryPromise(() => identity.observeAudio("0"))
+      try Effect.try(() => assert.deepStrictEqual(joined, ["Priya"]))
+      try Effect.try(() => assert.ok(named.some((n) => n.key === "0" && n.name === "Priya")))
+      domState = { names: [], speaking: [] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.deepStrictEqual(left, ["Priya"]))
+      identity.stop()
+
+      let cleanupFinished = false
+      const slowCleanupAdapter: MeetingPlatformAdapter = {
+        platform: "google_meet",
+        run: async (session) => {
+          session.reportStatus("joining")
+          session.reportStatus("awaiting_admission")
+          session.reportStatus("active")
+          await delayMs(500, session.signal)
+          await delayMs(35)
+          cleanupFinished = true
+          return "requested_stop"
+        },
+      }
+      const service = new MeetingService(runtime, {
+        adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([["google_meet", slowCleanupAdapter]]),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
+      })
+      registerService("meetings", service)
+      const capSession = try Effect.tryPromise(() =>
+        service.requestJoin({
+          platform: "google_meet",
+          meetingUrl: "https://meet.google.com/cap-test-abc",
+          maxDurationMs: 25,
+        }),
+      )
+      const capDone = try Effect.tryPromise(() => service.waitForSessionCompletion(capSession.id as UUID))
+      try Effect.try(() => assert.strictEqual(cleanupFinished, true))
+      try Effect.try(() => assert.strictEqual(capDone.endReason, "duration_cap_reached"))
+
+      const badArtifactErr = try Effect.try(() => {
+        try {
+          buildZoomBotMeetingArtifact({
+            artifactId: "",
+            meetingId: "",
+            title: "",
+            participants: [],
+            segments: [],
+            audio: { id: "bad", url: "", checksum: "", mimeType: "audio/wav" },
+          })
+          return null
+        } catch (err) {
+          return err
+        }
+      })
+      try Effect.try(() => assert.ok(badArtifactErr instanceof ZoomCloudImportError && badArtifactErr.code === "invalid_response"))
+
+      const promoted = buildPromotedMeetingActions()
+      for (const action of [...promoted, joinMeetingAction, leaveMeetingAction, getMeetingTranscriptAction]) {
+        try Effect.try(() => assert.deepStrictEqual(action.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE))
+      }
+      const guestCtx = { requesterEntityId: GUEST_ID, role: "GUEST", isOwner: false } as AccessContext
+      const ownerCtx = { requesterEntityId: OWNER_ID, role: "OWNER", isOwner: true } as AccessContext
+      const txId = capDone.transcriptId as UUID
+      memories.set(txId, {
+        id: txId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: { text: "private", transcript: JSON.stringify({ id: txId, scope: "owner-private", segments: [] }) },
+        metadata: { type: "custom", source: "transcript" },
+      })
+      const guestState: State & { readonly accessContext: AccessContext } = { values: {}, data: {}, text: "", accessContext: guestCtx }
+      const ownerState: State & { readonly accessContext: AccessContext } = { values: {}, data: {}, text: "", accessContext: ownerCtx }
+      const statusGuest = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "status" } } as Memory, guestState, { parameters: { op: "status" } }),
+      )
+      const guestSessions = (statusGuest as { data?: { sessions?: Array<{ transcriptId: string | null }> } }).data?.sessions ?? []
+      try Effect.try(() => assert.strictEqual(guestSessions[0]?.transcriptId, null))
+      const statusOwner = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "status" } } as Memory, ownerState, { parameters: { op: "status" } }),
+      )
+      const ownerSessions = (statusOwner as { data?: { sessions?: Array<{ transcriptId: string | null }> } }).data?.sessions ?? []
+      try Effect.try(() => assert.strictEqual(ownerSessions[0]?.transcriptId, txId))
+
+      const routes = meetingsRoutes(() => service)
+      const postJoin = routes.find((r) => r.method === "POST" && r.path === "/api/meetings")!
+      const postImport = routes.find((r) => r.method === "POST" && r.path === "/api/meetings/import/zoom")!
+      const delSession = routes.find((r) => r.method === "DELETE" && r.path === "/api/meetings/{id}")!
+      const r1 = try Effect.tryPromise(async () => await postJoin.handler(makeRouteInput({ body: { meetingUrl: "https://meet.google.com/abc-defg-hij" }, accessContext: guestCtx })))
+      const r2 = try Effect.tryPromise(async () => await postImport.handler(makeRouteInput({ body: { meetingId: "123" }, accessContext: guestCtx })))
+      const r3 = try Effect.tryPromise(async () => await delSession.handler(makeRouteInput({ params: { id: capDone.id }, accessContext: guestCtx })))
+      try Effect.try(() => assert.strictEqual((r1 as { status: number }).status, 403))
+      try Effect.try(() => assert.strictEqual((r2 as { status: number }).status, 403))
+      try Effect.try(() => assert.strictEqual((r3 as { status: number }).status, 403))
+
+      const abortController = new AbortController()
+      abortController.abort()
+      const teamsMonitorResult = try Effect.tryPromise(() =>
+        createMsTeamsStrategies().startRemovalMonitor({ isClosed: () => false } as never, {
+          id: "s1",
+          config: {} as never,
+          sink: {} as never,
+          signal: abortController.signal,
+          reportStatus: () => undefined,
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(teamsMonitorResult, "requested_stop"))
+
+      const boundedAudit = new DisclosureAuditTracker(2)
+      boundedAudit.stepMachine("a", { type: "recordRead", viewerSessionId: "a", verdict: "FullDisclosure" })
+      boundedAudit.stepMachine("b", { type: "recordRead", viewerSessionId: "b", verdict: "FullDisclosure" })
+      boundedAudit.stepMachine("c", { type: "recordRead", viewerSessionId: "c", verdict: "FullDisclosure" })
+      try Effect.try(() => assert.strictEqual(boundedAudit.size(), 2))
+
+      let audioFetchCount = 0
+      const zeroBudgetServer = try Effect.tryPromise(() =>
+        startLoopbackZoomServer((req, res, baseUrl) => {
+          const url = req.url ?? ""
+          if (url.startsWith("/past_meetings/999/participants")) {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ participants: [] }))
+            return
+          }
+          if (url === "/past_meetings/999") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(JSON.stringify({ id: "999", topic: "Zero Budget" }))
+            return
+          }
+          if (url === "/meetings/999/recordings") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "999",
+                recording_files: [
+                  { id: "f1", file_type: "TRANSCRIPT", file_extension: "VTT", download_url: `${baseUrl}/f1.vtt` },
+                  { id: "f2", file_type: "M4A", file_extension: "M4A", download_url: `${baseUrl}/f2.m4a` },
+                ],
+              }),
+            )
+            return
+          }
+          if (url === "/f1.vtt") {
+            res.writeHead(200, { "content-type": "text/vtt" })
+            res.end("WEBVTT\n\n")
+            return
+          }
+          if (url === "/f2.m4a") {
+            audioFetchCount += 1
+            res.writeHead(200, { "content-type": "audio/mp4" })
+            res.end(new Uint8Array([1, 2, 3, 4]))
+            return
+          }
+          res.writeHead(404)
+          res.end("not found")
+        }),
+      )
+      const zeroBudgetBody = effect {
+        const zbErr = try Effect.tryPromise(async () => {
+          try {
+            await importZoomCloudMeeting({
+              meetingId: "999",
+              accessToken: "tok",
+              maxFileBytes: 8,
+              maxTotalBytes: 8,
+              apiBaseUrl: zeroBudgetServer.baseUrl,
+              fetchImpl: loopbackFetch,
+            })
+            return null
+          } catch (err) {
+            return err
+          }
+        })
+        try Effect.try(() => assert.ok(zbErr instanceof ZoomCloudImportError && zbErr.code === "max_bytes"))
+        try Effect.try(() => assert.strictEqual(audioFetchCount, 0))
+      }
+      try Effect.ensuring(zeroBudgetBody, Effect.ignore(Effect.promise(() => zeroBudgetServer.close())))
+    },
+  )
+})

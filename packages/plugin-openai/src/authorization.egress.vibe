@@ -1,0 +1,34 @@
+// spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
+module node {
+  import { Redacted } from "effect"
+  import { fetchWithConfidentialInference } from "@elizaos/core"
+  import { credentialMayAuthorizeOrigin, declassifyToOpenAiAuthorization } from "../gen/openai.effect.vibe"
+  import { credentialOrigin, type OpenAiCredential } from "./config.vibe"
+
+  export function postConfidential(
+    url: string,
+    credential: OpenAiCredential | undefined,
+    headers: Record<string, string>,
+    body: string | FormData,
+    signal: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<Response> {
+    if (credential !== undefined && !credentialMayAuthorizeOrigin(credential.origin, credentialOrigin(url))) {
+      throw new Error("The OpenAI API key is not configured for the selected endpoint.")
+    }
+    const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    return fetchWithConfidentialInference(
+      url,
+      {
+        method: "POST",
+        redirect: "error",
+        signal: combinedSignal,
+        headers: { ...(credential === undefined ? {} : { Authorization: `Bearer ${declassifyToOpenAiAuthorization(Redacted.value(credential.key))}` }), ...headers },
+        body,
+      },
+      globalThis.fetch,
+    )
+  }
+}
+
+export { postConfidential } from node

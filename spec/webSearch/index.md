@@ -118,3 +118,20 @@ pure def sourceBoundEvidence(link: SearchLink, resultSource: str, resultText: st
 pure def lawEvidenceCannotBorrowSource(link: SearchLink, resultSource: str, resultText: str, visited: int): bool =
   link.destination != resultSource implies not(sourceBoundEvidence(link, resultSource, resultText, visited))
 ```
+
+### WEB_SEARCH searches the public web for any caller
+
+WEB_SEARCH takes a `query` and, where the host opted in to its alternate
+search, a `provider`: `default`, or `fallback` for that alternate. The host
+that offers no alternate does not advertise `provider`, and refuses
+`fallback` as the edge policy says. The browser-first plugin and the edge
+plugin offer the same action through different searches. A search reads
+public results and files no effect.
+
+```quint
+import agent.* from "../kinds/agent"
+type SearchProvider = Default | Fallback
+type MaybeSearchProvider = NoSearchProvider | SomeSearchProvider({ given: SearchProvider })
+type WebSearchInput = SearchQuery({ provider: MaybeSearchProvider, query: str })
+pure val webSearch: Action = { name: "WEB_SEARCH", contexts: Set(C::General, C::Research, C::Web, C::Code), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+```

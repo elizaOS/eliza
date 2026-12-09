@@ -1,0 +1,174 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, type IAgentRuntime } from "@elizaos/core"
+import { compactMailSnippet } from "@elizaos/plugin-inbox-client"
+import { parseFlagsEffect } from "./priority-flags.vibe"
+
+export type PriorityCategory = "important" | "planning" | "casual"
+
+export interface PriorityScore {
+  readonly score: number
+  readonly category: PriorityCategory
+  readonly flags: readonly string[]
+}
+
+export interface PriorityScoringMessage {
+  readonly id: string
+  readonly senderName: string
+  readonly channel: string
+  readonly chatType?: "dm" | "group" | "channel"
+  readonly participantCount?: number
+  readonly subject?: string | null
+  readonly snippet: string
+}
+
+export interface ScoreInboxMessagesOptions {
+  readonly ownerName?: string | null
+  readonly topRelationships?: readonly string[]
+  readonly model?: string | null
+  readonly concurrency?: number
+}
+
+const BATCH_SIZE = 10
+const DEFAULT_CONCURRENCY = 4
+const CACHE_MAX_ENTRIES = 5_000
+const VALID_CATEGORIES = new Set<PriorityCategory>(["important", "planning", "casual"])
+
+const runtimeCaches = new WeakMap<IAgentRuntime, Map<string, PriorityScore>>()
+
+function cacheFor(runtime: IAgentRuntime): Map<string, PriorityScore> {
+  const existing = runtimeCaches.get(runtime)
+  if (existing !== undefined) return existing
+  const created = new Map<string, PriorityScore>()
+  runtimeCaches.set(runtime, created)
+  return created
+}
+
+function cacheGet(runtime: IAgentRuntime, key: string): PriorityScore | undefined {
+  const scoreCache = cacheFor(runtime)
+  const value = scoreCache.get(key)
+  if (value !== undefined) {
+    scoreCache.delete(key)
+    scoreCache.set(key, value)
+  }
+  return value
+}
+
+function cacheSet(runtime: IAgentRuntime, key: string, value: PriorityScore): void {
+  const scoreCache = cacheFor(runtime)
+  if (scoreCache.size >= CACHE_MAX_ENTRIES) {
+    const dropCount = Math.floor(CACHE_MAX_ENTRIES * 0.2)
+    let dropped = 0
+    for (const k of scoreCache.keys()) {
+      scoreCache.delete(k)
+      dropped += 1
+      if (dropped >= dropCount) break
+    }
+  }
+  scoreCache.set(key, value)
+}
+
+function contentHash(text: string): string {
+  let h = 5381
+  for (let i = 0; i < text.length; i += 1) {
+    h = ((h << 5) + h + text.charCodeAt(i)) | 0
+  }
+  return (h >>> 0).toString(36)
+}
+
+function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, modelId: string, opts: ScoreInboxMessagesOptions): string {
+  const input = JSON.stringify([
+    opts.ownerName ?? null,
+    opts.topRelationships ?? null,
+    message.senderName,
+    message.channel,
+    message.chatType ?? "dm",
+    message.participantCount ?? null,
+    message.subject ?? null,
+    message.snippet,
+  ])
+  return `${String(runtime.agentId)}::${modelId}::${message.id}::${contentHash(input)}`
+}
+
+function buildPriorityPrompt(batch: readonly PriorityScoringMessage[], opts: ScoreInboxMessagesOptions): string {
+  const lines: string[] = [
+    "Score each inbox message. Return JSON object {\"scores\": [{\"id\": string, \"score\": 0..100, \"category\": \"important\"|\"planning\"|\"casual\", \"flags\": string[]}]}.",
+    "Allowed flags: mention, question, deadline, meeting, money, urgent, group_call, ask.",
+  ]
+  if (opts.ownerName) lines.push(`Owner: ${opts.ownerName}`)
+  if (opts.topRelationships && opts.topRelationships.length > 0) {
+    lines.push(`Key relationships: ${opts.topRelationships.slice(0, 12).join(", ")}`)
+  }
+  lines.push("Messages:")
+  for (const msg of batch) {
+    const subject = msg.subject ? ` subj="${compactMailSnippet(msg.subject, 80)}"` : ""
+    const snippet = compactMailSnippet(msg.snippet, 160)
+    lines.push(`- id=${msg.id} ch=${msg.channel} type=${msg.chatType ?? "dm"} from="${msg.senderName}"${subject} text="${snippet}"`)
+  }
+  return lines.join("\n")
+}
+
+effect function scoreBatch(
+  runtime: IAgentRuntime,
+  batch: readonly PriorityScoringMessage[],
+  modelId: string,
+  opts: ScoreInboxMessagesOptions,
+): Map<string, PriorityScore | null>!! {
+  const out = new Map<string, PriorityScore | null>()
+  for (const msg of batch) out.set(msg.id, null)
+  const prompt = buildPriorityPrompt(batch, opts)
+  const raw = tryPromise({
+    try: () => Promise.resolve(runWithTrajectoryPurpose("inbox_priority_scoring", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt, ...(opts.model ? { model: opts.model } : {}) }))),
+    catch: () => null,
+  }) catch () => null
+  if (typeof raw !== "string" || raw.trim() === "") return out
+  const parsed = parseJsonModelRecord<Record<string, unknown>>(raw)
+  const rows = parsed && Array.isArray(parsed.scores) ? parsed.scores : null
+  if (!rows) return out
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue
+    const rec = row as Record<string, unknown>
+    const id = typeof rec.id === "string" ? rec.id : null
+    if (!id || !out.has(id)) continue
+    const rawScore = typeof rec.score === "number" ? rec.score : typeof rec.score === "string" ? Number(rec.score) : Number.NaN
+    const cat = typeof rec.category === "string" ? rec.category.trim().toLowerCase() as PriorityCategory : null
+    if (!Number.isFinite(rawScore) || !cat || !VALID_CATEGORIES.has(cat)) continue
+    const flags = parseFlagsEffect(rec.flags) catch () => null
+    if (flags === null) continue
+    const scored: PriorityScore = { score: Math.max(0, Math.min(100, Math.round(rawScore))), category: cat, flags }
+    out.set(id, scored)
+    const target = batch.find((m) => m.id === id)
+    if (target) cacheSet(runtime, cacheKey(runtime, target, modelId, opts), scored)
+  }
+  return out
+}
+
+export effect function scoreInboxMessages(
+  runtime: IAgentRuntime,
+  messages: readonly PriorityScoringMessage[],
+  opts: ScoreInboxMessagesOptions = {},
+): Map<string, PriorityScore | null>!! {
+  const results = new Map<string, PriorityScore | null>()
+  if (messages.length === 0) return results
+  const modelId = opts.model ?? "TEXT_SMALL"
+  const uncached: PriorityScoringMessage[] = []
+  for (const msg of messages) {
+    const cached = cacheGet(runtime, cacheKey(runtime, msg, modelId, opts))
+    if (cached !== undefined) results.set(msg.id, cached)
+    else uncached.push(msg)
+  }
+  if (uncached.length === 0) return results
+  const batches: PriorityScoringMessage[][] = []
+  for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
+    batches.push(uncached.slice(i, i + BATCH_SIZE))
+  }
+  const concurrency = Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)))
+  const scoredBatches = try Effect.forEach(batches, (batch) => scoreBatch(runtime, batch, modelId, opts), { concurrency })
+  for (const map of scoredBatches) {
+    for (const [id, score] of map) results.set(id, score)
+  }
+  return results
+}
+
+export function clearPriorityScoreCacheForRuntime(runtime: IAgentRuntime): void {
+  runtimeCaches.delete(runtime)
+}

@@ -1,0 +1,217 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import { mmsBinding, normalizePhoneNumber, operationIdOf, smsBindingHash, type TelephonyStatus } from "@elizaos/os-bridges"
+import {
+  NativeMessageSendRefused,
+  classifyNativeSendParts,
+  inspectSmsSendStatus,
+  messagesClient,
+  sendNativeMms,
+  sendNativeSms,
+  type DirectSmsReview,
+  type MessagesNativePlugin,
+  type MmsReview,
+  type SmsSendPart,
+  type SmsSendStatus,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly sendSms?: "granted" | "denied" } = {}): TelephonyStatus {
+  const sendSms = options.sendSms ?? "granted"
+  const ownsSmsRole = options.ownsSmsRole ?? true
+  return {
+    version: 2,
+    voiceCapable: true,
+    smsCapable: true,
+    permissions: {
+      contacts: "granted",
+      phoneState: "granted",
+      sms: "granted",
+      sendSms,
+      callLog: "granted",
+    },
+    sendMode: sendSms === "granted" ? "direct" : "handoff",
+    mmsSend: sendSms === "granted" && ownsSmsRole,
+    roles: {
+      dialer: { available: true, held: false, eligible: true },
+      sms: { available: true, held: ownsSmsRole, eligible: true },
+    },
+    defaultDialer: "com.android.dialer",
+    defaultSms: ownsSmsRole ? "ai.eliza.app" : "com.other.sms",
+    subscriptions: [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }],
+    defaultSmsSubscriptionId: 1,
+  }
+}
+
+function createFakeMessagesBridge(options: {
+  readonly status: TelephonyStatus
+  readonly smsStatus?: SmsSendStatus
+  readonly smsParts?: readonly SmsSendPart[]
+  readonly mmsStatus?: "sent" | "submitted" | "failed" | "unknown"
+}) {
+  const calls = { sendSms: 0, sendMms: 0, smsSendResult: 0 }
+
+  const plugin: MessagesNativePlugin = {
+    status: async () => options.status,
+    composeSms: async () => ({ status: "handed-off", target: "sms", handler: "com.android.messaging", message: "Opened" }),
+    listThreads: async () => ({ threads: [], nextCursor: null }),
+    listMessages: async () => ({ messages: [], nextCursor: null }),
+    latestIncomingSender: async () => ({ status: "empty" }),
+    markThreadRead: async () => ({ defaultSmsApp: options.status.roles.sms.held, updated: 0 }),
+    deleteMessage: async () => ({ status: "not-found", deleteStatus: "NotFound" }),
+    deleteThread: async () => ({ status: "not-found", deleteStatus: "NotFound" }),
+    observeMessages: async () => ({}),
+    sendSms: async (input) => {
+      calls.sendSms += 1
+      const recipients = input.recipients.flatMap((raw) => {
+        const parsed = normalizePhoneNumber(raw)
+        return parsed === null ? [] : [parsed]
+      })
+      const hash = await smsBindingHash({ recipients, body: input.body, subscriptionId: input.subscriptionId })
+      const parts: SmsSendPart[] = options.smsParts !== undefined ? [...options.smsParts] : [
+        { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+        { index: 1, recipientIndex: 0, partIndex: 1, sent: "success", delivery: "unknown" },
+      ]
+      return {
+        kind: "sms-send",
+        operationId: input.operationId,
+        subscriptionId: input.subscriptionId,
+        bindingHash: hash,
+        status: options.smsStatus ?? "sent",
+        parts,
+        createdAt: 1700000000000,
+      }
+    },
+    sendMms: async (input) => {
+      calls.sendMms += 1
+      const recipients = input.recipients.flatMap((raw) => {
+        const parsed = normalizePhoneNumber(raw)
+        return parsed === null ? [] : [parsed]
+      })
+      const bytes = new Uint8Array([1, 2, 3, 4])
+      const { hash } = await mmsBinding({
+        recipients,
+        body: input.body,
+        attachments: input.attachments.map((one) => ({ contentType: one.contentType, name: one.name, bytes })),
+        subscriptionId: input.subscriptionId,
+      })
+      return {
+        kind: "mms-send",
+        operationId: input.operationId,
+        subscriptionId: input.subscriptionId,
+        bindingHash: hash,
+        status: options.mmsStatus ?? "sent",
+        createdAt: 1700000000000,
+      }
+    },
+    cancelSmsReview: async () => ({}),
+    smsSendHistory: async () => ({ receipts: [] }),
+    smsSendResult: async (input) => {
+      calls.smsSendResult += 1
+      const recipient = normalizePhoneNumber("+14155550101")!
+      const hash = await smsBindingHash({ recipients: [recipient], body: "Two-part check", subscriptionId: 1 })
+      return {
+        kind: "sms-send",
+        operationId: input.operationId,
+        subscriptionId: 1,
+        bindingHash: hash,
+        status: options.smsStatus ?? "failed",
+        parts: options.smsParts !== undefined ? [...options.smsParts] : [
+          { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+          { index: 1, recipientIndex: 0, partIndex: 1, sent: "failed", delivery: "unknown" },
+        ],
+        createdAt: 1700000000000,
+      }
+    },
+    mmsSendResult: async () => ({}),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+
+  return { client: messagesClient(plugin), calls }
+}
+
+it.effect('Confirmed SMS and MMS sends succeed only with provider authority and report full multi-part send evidence (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const smsReview: DirectSmsReview = { recipients: [recipient], body: "Two-part check", subscriptionId: 1 }
+  const mmsReview: MmsReview = {
+    recipients: [recipient],
+    body: "Photo update",
+    attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+    subscriptionId: 1,
+  }
+
+  const ok = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true }) })
+  const smsSent = try sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-1")!, confirmedExactContent: true }, ok.client)
+  const mmsSent = try sendNativeMms({ review: mmsReview, operationId: operationIdOf("op-mms-1")!, confirmedExactContent: true }, ok.client)
+
+  const partialBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "failed",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "failed", delivery: "unknown" },
+    ],
+  })
+  const partialStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-2")! }, partialBridge.client)
+
+  const sending = classifyNativeSendParts({ expectedParts: 2, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
+  const unknown = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
+  const notSent = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false })
+  const overflowUnknown = classifyNativeSendParts({ expectedParts: 2, appliedParts: 3, rejectedParts: 0, providerAccepted: true })
+
+  try equal({
+    smsStatus: smsSent.sendStatus,
+    mmsStatus: mmsSent.sendStatus,
+    partialStatus: partialStatus.sendStatus,
+    sending,
+    unknown,
+    notSent,
+    overflowUnknown,
+    calls: ok.calls,
+  }, {
+    smsStatus: "MessageSent",
+    mmsStatus: "MessageSent",
+    partialStatus: "MessagePartiallySent",
+    sending: "MessageSending",
+    unknown: "MessageUnknown",
+    notSent: "MessageNotSent",
+    overflowUnknown: "MessageUnknown",
+    calls: { sendSms: 1, sendMms: 1, smsSendResult: 0 },
+  })
+})
+
+it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refused before reaching the native bridge (spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const smsReview: DirectSmsReview = { recipients: [recipient], body: "Hello", subscriptionId: 1 }
+  const mmsReview: MmsReview = {
+    recipients: [recipient],
+    body: "Photo",
+    attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+    subscriptionId: 1,
+  }
+
+  const noSmsRole = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: false }) })
+  const mmsWithoutRole = sendNativeMms({ review: mmsReview, operationId: operationIdOf("op-mms-2")!, confirmedExactContent: true }, noSmsRole.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const unconfirmedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-3")!, confirmedExactContent: false }, noSmsRole.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+
+  const noGrant = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, sendSms: "denied" }) })
+  const deniedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-4")!, confirmedExactContent: true }, noGrant.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+
+  try equal({
+    mmsWithoutRole,
+    unconfirmedSms,
+    deniedSms,
+    noRoleCalls: noSmsRole.calls,
+    noGrantCalls: noGrant.calls,
+  }, {
+    mmsWithoutRole: "NativeMms",
+    unconfirmedSms: "NativeSms",
+    deniedSms: "NativeSms",
+    noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+    noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+  })
+})

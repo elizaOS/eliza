@@ -1,7 +1,16 @@
-// spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything"; spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/library.md, "A selection reads its file only while the file still has the revision it selected"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again"; spec/files/library.md, "A workflow reads its Files source whole and unchanged, or not at all"; spec/files/library.md, "An imported folder arrives whole under a name not yet used, or not at all"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
+// spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything"; spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel"; spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/images.md, "Story: Refuse an image before it can exhaust the device"; spec/files/library.md, "A selection reads its file only while the file still has the revision it selected"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again"; spec/files/library.md, "A workflow reads its Files source whole and unchanged, or not at all"; spec/files/library.md, "An imported folder arrives whole under a name not yet used, or not at all"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
 module browser {
-  export function engineUrl(failing: boolean): string {
-    const script = failing ? "onmessage = () => { throw new Error('engine down') }" : `
+  export function engineUrl(mode: "ok" | "failing" | "hanging"): string {
+    const script = mode === "failing"
+      ? "onmessage = () => { throw new Error('engine down') }"
+      : mode === "hanging"
+        ? `
+      onmessage = ({ data }) => {
+        const reply = (status, body) => postMessage({ workerId: data.workerId, jobId: data.jobId, action: data.action, status, data: body })
+        if (data.action !== "recognize") return reply("resolve", {})
+        reply("progress", { status: "recognizing text", progress: 0.4 })
+      }`
+        : `
       onmessage = ({ data }) => {
         const reply = (status, body) => postMessage({ workerId: data.workerId, jobId: data.jobId, action: data.action, status, data: body })
         if (data.action !== "recognize") return reply("resolve", {})
@@ -15,6 +24,10 @@ module browser {
   export function unsupportedImage(): Blob {
     return new Blob(["GIF89a"], { type: "image/gif" })
   }
+
+  export function emptyPng(): Blob {
+    return new Blob([], { type: "image/png" })
+  }
 }
 import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
@@ -22,8 +35,8 @@ import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRo
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
-import { encoded, rasterOf } from "../src/documents/images.vibe"
-import { engineUrl, unsupportedImage } from browser
+import { decodedImage, encoded, fittedSize, imageAdmitted, pageSetAdmitted, rasterOf } from "../src/documents/images.vibe"
+import { emptyPng, engineUrl, unsupportedImage } from browser
 
 const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
 const reason = <A, E extends { readonly reason: string }>(plan: A!E) => map(Effect.flip(plan), (error) => error.reason)
@@ -95,10 +108,9 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
     try importLibraryFile("Download", { name: "memo.txt", mimeType: "text/plain", bytes: bytes("memo") })
     try importLibraryFile("Download", { name: "note.txt", mimeType: "text/plain", bytes: bytes("note") })
     try importLibraryFile("Download", { name: "old.txt", mimeType: "text/plain", bytes: bytes("old") })
-    const [lease, memo, note, old] = try volume.trash({ paths: ["Download/lease.pdf", "Download/memo.txt", "Download/note.txt", "Download/old.txt"] })
-    const torn = lease.to ?? ""
-    const gone = note.to ?? ""
-    const stale = old.to ?? ""
+    const trashPaths = ["Download/lease.pdf", "Download/memo.txt", "Download/note.txt", "Download/old.txt"]
+    const [lease, memo, note, old] = try volume.trash({ paths: trashPaths })
+    const [torn, memoId, gone, stale] = [lease, memo, note, old].map((item) => item.to ?? "")
     const tornBytes = bytes("{not json")
     const text = (rows: readonly LibraryRow[], name: string) => {
       const row = rows.find((found) => found.name === name)
@@ -109,7 +121,7 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
       remove: rows.filter((row) => row.name === gone).map((row) => row.id),
     }))
     const listed = try volume.trashList()
-    const restored = try volume.restore([torn, gone, memo.to ?? "", "not-a-trash-id"])
+    const restored = try volume.restore([torn, gone, memoId, "not-a-trash-id"])
     const afterRestore = try store.rows()
     const survived = [text(afterRestore, `${torn}.json`), text(afterRestore, torn), text(afterRestore, `${gone}.json`)]
     const stillListed = try volume.trashList()
@@ -137,9 +149,8 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
       unreadableLast: [false, false, true, true],
       unreadable: byId([{ id: torn, name: torn, unreadable: true }, { id: gone, name: gone, unreadable: true }]),
       restored: [
-        { path: torn, status: "failed" },
-        { path: gone, status: "failed" },
-        { path: memo.to ?? "", status: "restored", to: "Download/memo.txt" },
+        ...[torn, gone].map((path) => ({ path, status: "failed" })),
+        { path: memoId, status: "restored", to: "Download/memo.txt" },
         { path: "not-a-trash-id", status: "missing" },
       ],
       survived: ["{not json", "%PDF-1.7", "{not json"],
@@ -236,9 +247,9 @@ it.effect('Let a workflow save and read my browser files without repeating or ha
   }, libraryVolume()).pipe(Effect.provide(tab))
 })
 
-it.effect('Recognize a scan on the device and keep it to its review (spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review")', effect () => {
+it.effect('Read the selected image on device and stop the worker when I cancel (spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel")', effect () => {
   const image = try orDie(encoded(try orDie(rasterOf(undefined, 40, 20)), "image/png"))
-  const config = { workerUrl: try Effect.try(() => engineUrl(false)), assetsUrl: "/ocr/", language: "eng" }
+  const config = { workerUrl: try Effect.try(() => engineUrl("ok")), assetsUrl: "/ocr/", language: "eng" }
   const progress: OcrProgress[] = []
   const recognized = try recognizeLocalText(config, image, (value) => { progress.push(value) }, true)
   assert.equal(recognized.text, "Total 12")
@@ -246,6 +257,25 @@ it.effect('Recognize a scan on the device and keep it to its review (spec/files/
   assert.equal(recognized.lines?.[0]?.text, "Total 12")
   assert.deepEqual(progress, [{ status: "recognizing text", progress: 1 }])
   assert.equal(try reason(recognizeLocalText(config, image, () => {}, false, () => false)), "not-current")
-  assert.equal(try reason(recognizeLocalText({ ...config, workerUrl: try Effect.try(() => engineUrl(true)) }, image)), "engine-start")
+  assert.equal(try reason(recognizeLocalText({ ...config, workerUrl: try Effect.try(() => engineUrl("failing")) }, image)), "engine-start")
   assert.equal(try reason(recognizeLocalText(config, try Effect.try(unsupportedImage))), "unsupported")
+  const started = try Deferred.make<void>()
+  const running = try fork recognizeLocalText(
+    { ...config, workerUrl: try Effect.try(() => engineUrl("hanging")) },
+    image,
+    () => { Effect.runSync(Deferred.succeed(started, undefined)) },
+  )
+  try Deferred.await(started)
+  try Fiber.interrupt(running)
+  const outcome = try Fiber.await(running)
+  assert.isTrue(Exit.isFailure(outcome))
+})
+
+it.effect('Refuse an image before it can exhaust the device (spec/files/images.md, "Story: Refuse an image before it can exhaust the device")', effect () => {
+  assert.equal(try reason(scoped(decodedImage(try Effect.try(emptyPng)))), "unsupported")
+  assert.equal(try reason(scoped(decodedImage(try Effect.try(unsupportedImage)))), "unsupported")
+  assert.isFalse(imageAdmitted({ type: "image/jpeg", size: 16 * 1024 * 1024 + 1 }))
+  assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
+  assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
+  assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
 })

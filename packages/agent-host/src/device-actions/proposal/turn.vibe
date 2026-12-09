@@ -2,13 +2,14 @@
 module node {
   import { AsyncLocalStorage } from "node:async_hooks"
   import { Effect } from "effect"
-  import { extractUserText, getTrajectoryContext, readViewInteractionClientId, unwrapUserMessageText, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import { extractUserText, getTrajectoryContext, readSystemNotice, readViewInteractionClientId, unwrapUserMessageText, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
   import { capabilityName, isRefused } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { navigationCompletes } from "../../../gen/agent__deviceActions__surfaces.ts"
   import { type RouteInput, readTurnContext, capabilitiesHeader, negotiation, validate } from "@elizaos/agent"
+  import { storedText } from "../../conversation/history.vibe"
   import type { DeviceEnrollment } from "../enrollment.vibe"
   import { viewProfile } from "../store.vibe"
-  import type { DeviceTurn } from "./family.vibe"
+  import type { DeviceTurn, ReplyBefore } from "./family.vibe"
   import { deviceOutcomesNote, earlierRequests, outcomesUnchecked } from "./receipts.vibe"
   import { offeredForms } from "./registry.vibe"
 
@@ -56,6 +57,19 @@ module node {
     return live.has(turn) && !turn.signal.aborted
   }
 
+  const unread: ReplyBefore = { kind: "Unread" }
+
+  async function replyBefore(runtime: AgentRuntime, message: Memory & { readonly id: UUID }, startedAt: number): Promise<ReplyBefore> {
+    const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, agentId: runtime.agentId, end: startedAt, count: 4, orderBy: "createdAt", orderDirection: "desc" })
+    const [newest] = recent
+      .filter((memory) => memory.id !== message.id && memory.roomId === message.roomId && typeof memory.createdAt === "number" && memory.createdAt <= startedAt)
+      .filter((memory) => memory.entityId !== runtime.agentId || readSystemNotice(memory.content.systemNotice) === undefined)
+      .toSorted((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+    if (newest?.entityId !== runtime.agentId) return unread
+    const text = await storedText(runtime.adapter, newest)
+    return text.trim() === "" ? unread : { kind: "Read", text }
+  }
+
   export function deviceTurnFor(runtime: IAgentRuntime, message: Memory): DeviceTurn | undefined {
     const turn = bound.getStore()
     return turn !== undefined && turnLive(turn) && turn.runtime === runtime && message.id !== undefined && turn.message.id === message.id ? turn : undefined
@@ -64,15 +78,21 @@ module node {
   export function deviceTurnPort(runtime: AgentRuntime, sender: DeviceEnrollment["deviceSender"], options: DeviceTurnOptions): DeviceTurnPort {
     return {
       begin: async ({ headers, conversationId, requestId, message, signal }) => {
-        const by = await Effect.runPromise(sender({ headers }))
-        if (by === undefined) return undefined
         const negotiated = negotiation(true, headers.get(capabilitiesHeader))
         const context = readTurnContext(message)
-        const profile = await Effect.runPromise(Effect.orElseSucceed(viewProfile(runtime.adapter), () => undefined))
+        const startedAt = message.createdAt ?? Date.now()
+        const asks = context.screen?.controls.some(({ answers }) => answers === true) === true
+        const [by, profile, before] = await Promise.all([
+          Effect.runPromise(sender({ headers })),
+          Effect.runPromise(Effect.orElseSucceed(viewProfile(runtime.adapter), () => undefined)),
+          asks ? replyBefore(runtime, message, startedAt).catch(() => unread) : Promise.resolve(unread),
+        ])
+        if (by === undefined) return undefined
         const turn: DeviceTurn = {
           runtime, by, negotiation: negotiated, message, conversationId, requestId, signal,
           capabilities: negotiated.tag === "Negotiated" ? negotiated.capabilities.map(capabilityName) : [],
           ownerText: ownerWords(message),
+          replyBefore: before,
           observation: context.observation,
           completedActionNavigation: navigationCompletes(completedActionRenderer(message) !== undefined, options.viewsAllowed),
           completesReads: options.completesReads,
@@ -80,7 +100,7 @@ module node {
           get swapped() {
             return getTrajectoryContext()?.secretSwapSession?.entries ?? []
           },
-          startedAt: message.createdAt ?? Date.now(),
+          startedAt,
           timeZone: context.observation?.timeZone ?? context.voiceUi?.uiTimeZone,
           ...(profile === undefined ? {} : { viewProfile: profile }),
           admit: (operation) => validate(operation, negotiated, "NoBinding"),
@@ -89,8 +109,10 @@ module node {
         }
         live.add(turn)
         const described = !isRefused(negotiated) && offeredForms(runtime, turn).length > 0
-        const note = await deviceOutcomesNote(turn, described).catch(() => outcomesUnchecked)
-        const retire = await options.agenda?.(turn)
+        const [note, retire] = await Promise.all([
+          deviceOutcomesNote(turn, described).catch(() => outcomesUnchecked),
+          options.agenda?.(turn),
+        ])
         return {
           context: note,
           run: (work) => bound.run(turn, work),

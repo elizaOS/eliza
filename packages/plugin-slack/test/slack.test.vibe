@@ -1,18 +1,36 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"; spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
-import { ChannelType, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
+import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type Memory, type TargetInfo } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
-import { SlackAccountsWire, SlackDraftWire, slackAgent, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
-import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { SlackAccountsWire, SlackDraftWire, slackAgent, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
+import {
+  SlackWebhookReplayGuard,
+  computeSlackV0Signature,
+  createSlackInbound,
+  decodeSlackText,
+  fetchSlackFileBytes,
+  isTrustedSlackFileUrl,
+  slackConversationOf,
+  slackModuleWith,
+  slackUserScopes,
+  slackWriteRetries,
+  verifySlackWebhookRequest,
+  type SlackChannelRecord,
+  type SlackConnection,
+} from "../src/index.vibe"
+import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
-import { act, call, decoded, hostFor, keptAccounts, offered, serve } from "./slack-host.ts"
+import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
-  import { Redacted } from "effect"
+  import { Redacted, Schema } from "effect"
+  import { AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import type { FetchLike } from "@elizaos/core-node"
+  import { Schemas, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
   export type FirstAnswer = "502" | "reset" | "429"
   export interface SlackApi { readonly apiUrl: string; readonly kept: string[]; close(): void }
@@ -58,37 +76,76 @@ module node {
     return work().then(() => "accepted" as const, () => "failed" as const)
   }
 
-  export function secret(value: string): Redacted.Redacted<string> {
-    return Redacted.make(value)
+  export function slackToken(value: string): Redacted.Redacted<SecretSlackToken> {
+    return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretSlackToken)(value))
+  }
+
+  /** @throws {never} */
+  export function makeMockFileFetch(
+    mode: "ok" | "html" | "redirect-login" | "forbidden" | "oversized",
+    authHeaders: (string | null)[],
+  ): FetchLike {
+    return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers)
+      authHeaders.push(headers.get("authorization"))
+      if (mode === "ok") {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "image/png; charset=binary" },
+        })
+      }
+      if (mode === "html") {
+        return new Response("<html><body>Sign in to Slack</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        })
+      }
+      if (mode === "redirect-login") {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (target.startsWith("https://files.slack.com/")) {
+          return new Response(null, { status: 302, headers: { location: "https://slack.com/signin" } })
+        }
+        return new Response("ok", { status: 200, headers: { "content-type": "application/octet-stream" } })
+      }
+      if (mode === "forbidden") {
+        return new Response("forbidden", { status: 403 })
+      }
+      return new Response(new Uint8Array(64), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      })
+    }
+  }
+  /** @throws {never} */
+  export function slackRuntime(handled: Memory[]): IAgentRuntime {
+    const memories = new Map<string, Memory>()
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "SlackTest", bio: [] }, logLevel: "fatal" })
+    runtime.ensureConnection = async () => undefined
+    runtime.createMemory = async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) }
+    runtime.getMemoryById = async (id: UUID) => memories.get(id) ?? null
+    runtime.messageService = {
+      handleMessage: async (_rt, memory, callback) => {
+        handled.push(memory)
+        if (callback) await callback({ text: `ack:${memory.content.text ?? ""}` })
+        return { outcome: { status: "completed", effects: [] }, didRespond: true, responseContent: null, responseMessages: [], mode: "simple" }
+      },
+      shouldRespond: () => ({ shouldRespond: true, skipEvaluation: true, reason: "test" }),
+      deleteMessage: async () => undefined,
+      clearChannel: async () => undefined,
+    }
+    return runtime
   }
 }
-import { noteBytes, outcome, secret, slackApi, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
 
-function slackRuntime(handled: Memory[]): IAgentRuntime {
-  const memories = new Map<string, Memory>()
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
-    ensureConnection: async () => undefined,
-    createMemory: async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory); return memory.id ?? ("00000000-0000-4000-8000-000000000099" as UUID) },
-    getMemoryById: async (id: UUID) => memories.get(id) ?? null,
-    messageService: {
-      handleMessage: async (_rt: IAgentRuntime, memory: Memory, callback: (reply: Content) => Promise<Memory[]>) => {
-        handled.push(memory)
-        await callback({ text: `ack:${memory.content.text ?? ""}` })
-      },
-    },
-  }
-  return runtime as unknown as IAgentRuntime
-}
-
 function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
   return {
     accountId: "acct-1",
-    botToken: secret("xoxb-test"),
-    appToken: secret("xapp-test"),
+    botToken: slackToken("xoxb-test"),
+    appToken: slackToken("xapp-test"),
     channels: new Set(),
     directUsers: new Set(),
     allowBots: false,
@@ -188,8 +245,18 @@ async function refused(work: unknown!SlackAgentFailed): Promise<string> {
   return (await Effect.runPromise(Effect.flip(work))).code
 }
 
+const runAgent = <A, E>(work: A!E) => runPromise(work)
+const refusedAgent = (work: unknown!SlackAgentFailed) => runPromise(Effect.match(work, {
+  onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+  onSuccess: () => ({ status: 200, code: "ok" }),
+}))
+const openServedAgent = (routes: Parameters<typeof serve>[0]) => effect {
+  const served = try promise(() => serve(routes))
+  return { served, agent: slackAgent({ base: served.base }, FetchHttpClient.layer) }
+}
+
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
-  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
+  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\"; spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\"; spec/slack/reviewedSend.md, \"Story: Send what I approved to Slack, once, and tell me what happened\"; spec/slack/activity.md, \"Story: Be told when someone needs me on Slack\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const defaultRedirect = "app.example://slack/oauth/callback"
@@ -248,8 +315,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const kept = keptAccounts(host)
       assert.ok(kept.startsWith("sealed:v1:") && !kept.includes("xoxp"))
 
+      slack.refuseIn("conversations.info", "CDESIGN", "channel_not_found")
       const unread = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
+      const countReads = () => slack.calls.filter((method) => method === "conversations.info").length
+      const readsBeforeRelist = countReads()
+      const relisted = await run(agent.conversations("T1", "all", ""))
+      assert.deepEqual([countReads() - readsBeforeRelist, relisted.conversations.find((c) => c.id === "CDESIGN")?.counted], [0, false])
+      slack.refuseIn("conversations.info", "CDESIGN", undefined)
       await run(agent.markRead("T1", "CGENERAL", "1700000200.000000"))
       const afterPartialMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterPartialMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 1, 1]])
@@ -414,6 +487,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await vi.waitFor(async () => { assert.deepEqual(await shown(), []) })
       assert.equal(host.withdrawn.at(-1), "slack:T1:DBOB")
 
+      const astralTs = slack.post("UBOB", "DBOB", `${"x".repeat(199)}\u{1F600}${"y".repeat(50)}`)
+      await arrived(astralTs)
+      const astralBody = (await unread()).filter((notice) => notice.groupKey === "slack:T1:DBOB").map((notice) => notice.body)
+      assert.deepEqual(astralBody, ["x".repeat(199)])
+      assert.equal(astralBody[0], astralBody[0]?.toWellFormed())
+      slack.readElsewhere("DBOB", astralTs)
+      await vi.waitFor(async () => { assert.deepEqual(await shown(), []) })
+
       const byId = (await run(agent.drafts())).find((draft) => draft.text === "Found by ID" && draft.phase === "open")
       assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
       const handed = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T1", channelId: "CGENERAL" } as TargetInfo, { text: "Standup moved to 10" } as Content)
@@ -492,16 +573,129 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     }
   }))
 
-  it.live("resolves group and self DM titles, mentions, bot and deactivated senders, chronological threads, idempotent reactions, and search polish", () => scoped(effect {
+  it.live("reads connected workspaces in a scheduled recap and keeps interactive workspace selection (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
+    const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize })(host.context)
+    try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    try promise(async () => {
+      const beta = { id: "T2", name: "Beta", user: "UBETA" }
+      slack.addUser({ id: beta.user, name: "beta-owner" })
+      slack.addChannel({ id: "CBETA", name: "beta", kind: "channel", members: [beta.user] })
+      const connect = async (workspace?: typeof beta) => {
+        const started = await Effect.runPromise(agent.startSignIn())
+        const callback = new URL(started.authorizeUrl).searchParams
+        const code = slack.consent(callback.get("code_challenge") ?? "", callback.get("redirect_uri") ?? "", workspace)
+        await Effect.runPromise(agent.finishSignIn(code, started.state))
+      }
+      await connect()
+      await connect(beta)
+      slack.postRaw("CGENERAL", { ts: "1793505600.000000", user: slack.owner, text: "Acme exact start" })
+      slack.postRaw("CBETA", { ts: "1793505601.000000", user: beta.user, text: `Beta excerpt ${"x".repeat(1600)}` })
+      slack.postRaw("CBETA", { ts: "1793595600.000000", user: beta.user, text: "Beta next day" })
+      const search = plugin.actions?.find(({ name }) => name === "SLACK_SEARCH_MESSAGES")
+      if (search === undefined) throw new Error("Slack search missing")
+      const parameters = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z", limit: 25 }
+      const scheduled = { ...ownerTurn, content: { ...ownerTurn.content, source: MESSAGE_SOURCE_TRIGGER_PROMPT } }
+      const forged = await search.handler(host.runtime, scheduled, undefined, {
+        parameters: { ...parameters, executionPurpose: "scheduled-communications-recap" },
+      })
+      const wrongTurn = await search.handler(host.runtime, ownerTurn, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      assert.deepEqual([forged?.data?.refusal, wrongTurn?.data?.refusal, slack.searchQueries], ["several-workspaces", "invalid-recap", []])
+
+      const exchangesBefore = slack.calls.filter((method) => method === "oauth.v2.access").length
+      slack.expireAccess()
+      const recap = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      assert.equal(slack.calls.filter((method) => method === "oauth.v2.access").length - exchangesBefore, 2)
+      const evidence = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({
+          workspace: Schema.String, coverage: Schema.String, incompleteBodies: Schema.Int,
+          matches: Schema.Array(Schema.Struct({ text: Schema.String })),
+        })),
+      }), recap?.data)
+      assert.deepEqual(evidence.workspaces.map(({ workspace, coverage, incompleteBodies }) => [workspace, coverage, incompleteBodies]), [
+        ["Acme", "complete", 0], ["Beta", "partial", 1],
+      ])
+      assert.deepEqual([recap?.success, evidence.complete, evidence.skippedWorkspaces], [true, false, 0])
+      assert.deepEqual(slack.searchQueries, ["after:2026-10-30 before:2026-11-04", "after:2026-10-30 before:2026-11-04"])
+      const observed = JSON.stringify(evidence)
+      assert.include(observed, "Acme exact start")
+      assert.include(observed, "Beta excerpt ")
+      assert.notInclude(observed, "Beta next day")
+      assert.isAtMost(observed.length, 5_250)
+
+      const selected = await search.handler(host.runtime, ownerTurn, undefined, { parameters: { ...parameters, workspace: "Beta" } })
+      assert.include(selected?.text, "Beta excerpt")
+      assert.notInclude(JSON.stringify(selected), "Acme exact start")
+
+      const held = slack.holdNextReplyOf("search.messages", "T2")
+      const previousConnection = search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      await held.started
+      try {
+        await connect(beta)
+      } finally {
+        held.finish()
+      }
+      const changed = await previousConnection
+      const changedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), changed?.data)
+      assert.isFalse(changedCoverage.complete)
+      assert.deepEqual(changedCoverage.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "complete"], ["Beta", "unavailable"],
+      ])
+      assert.notInclude(JSON.stringify(changed?.data), "Beta excerpt ")
+
+      slack.refuseIn("search.messages", "T1", "internal_error")
+      const partial = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const missing = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), partial?.data)
+      assert.isFalse(missing.complete)
+      assert.deepEqual(missing.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "unavailable"], ["Beta", "partial"],
+      ])
+
+      for (const index of [3, 4, 5]) {
+        await connect({ id: `T${index}`, name: `Workspace ${index}`, user: `UTEAM${index}` })
+      }
+      slack.refuseIn("search.messages", "T1", undefined)
+      const previousReads = slack.searchQueries.length
+      const bounded = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const boundedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String })),
+      }), bounded?.data)
+      assert.deepEqual([
+        boundedCoverage.complete, boundedCoverage.skippedWorkspaces, boundedCoverage.workspaces.map(({ workspace }) => workspace),
+        slack.searchQueries.length - previousReads,
+      ], [false, 1, ["Acme", "Beta", "Workspace 3", "Workspace 4"], 4])
+      assert.isAtMost(JSON.stringify(bounded?.data).length, 10_250)
+    })
+  }))
+
+  it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
     const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
-    const routes = built.plugin.routes ?? []
-    const actions = built.plugin.actions ?? []
-    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const { routes = [], actions = [], init } = built.plugin
+    try promise(() => Promise.resolve(init?.({}, host.runtime)))
     const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
     const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
-    const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+    const run = runAgent
 
     try promise(async () => {
       slack.addUser({ id: "UDAVE", name: "dave.former", real_name: "Dave Former", deleted: true })
@@ -600,6 +794,102 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         [["Bob Stone", "Bob Stone"]],
       )
 
+      const search = (query: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50 })
+      const coverage = (answer: Awaited<ReturnType<typeof search>>) => {
+        const { total, coverage, omittedMatches, incompleteBodies, matches } = answer?.data ?? {}
+        return [answer?.success, total, coverage, omittedMatches, incompleteBodies, Array.isArray(matches) ? matches.length : undefined]
+      }
+      const complete = await search("handover")
+      assert.deepEqual(coverage(complete), [true, 1, "complete", 0, 0, 1])
+      assert.include(complete?.text, "DM with Dave Former Dave Former: handover docs")
+
+      for (let index = 1; index <= 7; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000040${index}.000000`, user: "UBOB", text: `recap provider page ${index}` })
+      }
+      const providerPage = await search("recap provider page")
+      assert.deepEqual(coverage(providerPage), [true, 7, "partial", 1, 0, 6])
+      assert.include(providerPage?.text, "Slack reported 7 matches. Showing 6.")
+      assert.include(providerPage?.text, "recap provider page 6")
+      assert.notInclude(providerPage?.text, "recap provider page 7")
+      assert.equal(slack.searchQueries.at(-1), "recap provider page")
+
+      slack.postRaw("CGENERAL", { ts: "1700000410.000000", user: "UBOB", text: `recap clipping ${"\"🌙\n".repeat(1_100)}hidden ending` })
+      slack.postRaw("CGENERAL", { ts: "1700000411.000000", user: "UBOB", text: "recap clipping short follow-up" })
+      const clipped = await search("recap clipping")
+      assert.deepEqual(coverage(clipped), [true, 2, "partial", 0, 1, 2])
+      assert.include(clipped?.text, "Text was shortened")
+      assert.include(clipped?.text, "recap clipping short follow-up")
+      assert.notInclude(JSON.stringify(clipped), "hidden ending")
+      assert.isAtMost(JSON.stringify(clipped).length, 3_600)
+
+      for (let index = 1; index <= 3; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000042${index}.000000`, user: "UBOB", text: `recap crowded ${index} ${"a".repeat(1_450)}` })
+      }
+      const crowded = await search("recap crowded")
+      assert.deepEqual(coverage(crowded), [true, 3, "partial", 2, 0, 1])
+      assert.include(crowded?.text, "Slack reported 3 matches. Showing 1.")
+      assert.notInclude(JSON.stringify(crowded), "recap crowded 2")
+      assert.isAtMost(JSON.stringify(crowded).length, 3_600)
+
+      const window = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z" }
+      const timedSearch = (query?: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50, ...window })
+      for (const [ts, label] of [
+        ["1793505599.999999", "before start"], ["1793505600.000000", "inclusive start"],
+        ["1793505601.000000", "inside"], ["1793595599.999999", "before cutoff"],
+        ["1793595600.000000", "exact cutoff"], ["1793595601.000000", "past cutoff"],
+      ]) {
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap bounds ${label}` })
+      }
+      const scoped = await timedSearch("recap bounds")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds after:2026-10-30 before:2026-11-04")
+      assert.deepEqual(coverage(scoped), [true, 3, "complete", 0, 0, 3])
+      assert.deepEqual(scoped?.data?.scope, {
+        kind: "indexed-search-page", startAt: "2026-11-01T04:00:00.000Z", endAt: "2026-11-02T05:00:00.000Z",
+        reportedCandidates: 6, returnedCandidates: 6, outsideWindow: 3, invalidTimestamps: 0,
+      })
+      assert.include(scoped?.text, "inclusive start")
+      assert.include(scoped?.text, "before cutoff")
+      for (const excluded of ["before start", "exact cutoff", "past cutoff"]) {
+        assert.notInclude(JSON.stringify(scoped), excluded)
+      }
+      assert.include(scoped?.text, "indexed search evidence only")
+
+      const phrase = '"status on:today"'
+      assert.equal((await search(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phrase)
+      assert.equal((await timedSearch(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), `${phrase} after:2026-10-30 before:2026-11-04`)
+      const phraseWithFilter = `${phrase} on:2026-11-01`
+      assert.equal((await timedSearch(phraseWithFilter))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phraseWithFilter)
+
+      const filtered = await timedSearch("recap bounds on:2026-11-01")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds on:2026-11-01")
+      assert.deepEqual(coverage(filtered), coverage(scoped))
+      assert.equal((await timedSearch())?.success, true)
+      assert.equal(slack.searchQueries.at(-1), "after:2026-10-30 before:2026-11-04")
+
+      for (let index = 1; index <= 7; index++) {
+        const ts = index === 1 ? "1793505600.000000.broken" : index === 2 ? "1793595600.000000" : `179350560${index}.000000`
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap candidates ${index}` })
+      }
+      const truncated = await timedSearch("recap candidates")
+      assert.deepEqual(coverage(truncated), [true, 4, "partial", 0, 0, 4])
+      assert.deepEqual(truncated?.data?.scope, {
+        ...(scoped?.data?.scope as object), reportedCandidates: 7, returnedCandidates: 6, outsideWindow: 1, invalidTimestamps: 1,
+      })
+      assert.include(truncated?.text, "Showing 4 of 4 returned matches inside the UTC window")
+      assert.include(truncated?.text, "reported and returned candidate counts differ")
+      assert.include(truncated?.text, "lacked a usable timestamp")
+      for (const excluded of ["recap candidates 1", "recap candidates 2", "recap candidates 7"]) {
+        assert.notInclude(JSON.stringify(truncated), excluded)
+      }
+      assert.isAtMost(JSON.stringify(truncated).length, 3_600)
+
+      const priorQueries = slack.searchQueries.length
+      const invalidWindow = await act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query: "recap bounds", limit: 50, ...window, startAt: "2026-10-30T04:00:00Z" })
+      assert.deepEqual([invalidWindow?.success, invalidWindow?.data?.refusal, slack.searchQueries.length], [false, "invalid-range", priorQueries])
+
       const threadRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 })
       const lines = (threadRead?.text ?? "").split("\n").slice(2)
       assert.deepEqual(
@@ -664,4 +954,537 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       })
     })
   }))
+
+  it.effect("Upload photos and files to Slack channels and threads with strict payload, scope, and error checks (spec/slack/screen.md, \"Story: Browse my Slack workspaces from the device\"; spec/slack/accounts.md, \"Slack requests explain a missing connection and act only while a workspace is connected\")", () => effect {
+    assert.include(slackUserScopes.split(","), "files:write")
+    const slack = try promise(() => startFakeSlack())
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const uploadRoute = routes.find((route) => route.method === "POST" && route.path === "/api/slack/accounts/{accountId}/channels/{channelId}/files")
+    assert.equal(uploadRoute?.maxBodyBytes, slackUploadMaxBodyBytes)
+    const { served, agent } = try openServedAgent(routes)
+    const run = runAgent
+    const refused = refusedAgent
+    try promise(async () => {
+      try {
+        const started = await run(agent.startSignIn())
+        const challenge = new URL(started.authorizeUrl).searchParams.get("code_challenge") ?? ""
+        await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
+
+        const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+        const pngBase64 = Base64.encode(pngBytes)
+        const photo = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: pngBase64,
+          fileName: "launch-photo.png",
+          mimeType: "IMAGE/PNG",
+          comment: "Ship screenshot",
+        }))
+        assert.deepEqual(
+          [photo.ok, photo.fileName, photo.mimeType, photo.size, photo.channelId, photo.threadTs],
+          [true, "launch-photo.png", "image/png", pngBytes.byteLength, "CGENERAL", undefined],
+        )
+        assert.isDefined(photo.fileId)
+        assert.isDefined(photo.permalink)
+        assert.isDefined(photo.ts)
+        const recordedPhoto = slack.uploadedFiles.at(-1)
+        assert.deepEqual(
+          [recordedPhoto?.fileName, recordedPhoto?.mimeType, recordedPhoto?.comment, recordedPhoto?.hadAuthHeader, recordedPhoto?.size],
+          ["launch-photo.png", "image/png", "Ship screenshot", false, pngBytes.byteLength],
+        )
+        assert.deepEqual(recordedPhoto === undefined ? undefined : Array.from(recordedPhoto.bytes), Array.from(pngBytes))
+
+        const textBytes = new TextEncoder().encode("release checklist\n")
+        const threadUpload = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: Base64.encode(textBytes),
+          fileName: "checklist.txt",
+          mimeType: "text/plain",
+          initialComment: "Thread notes",
+          threadTs: "1700000200.000000",
+        }))
+        assert.deepEqual(
+          [threadUpload.ok, threadUpload.fileName, threadUpload.mimeType, threadUpload.threadTs],
+          [true, "checklist.txt", "text/plain", "1700000200.000000"],
+        )
+        const threadPage = await run(agent.replies("T1", "CGENERAL", "1700000200.000000"))
+        assert.ok(threadPage.messages.some((message) => message.ts === threadUpload.ts && message.text === "Thread notes"))
+
+        const callsBeforeBad = slack.calls.length
+        const oversizedBase64 = Base64.encode(new Uint8Array(slackUploadMaxBytes + 1))
+        for (const badBody of [
+          { base64: oversizedBase64, fileName: "huge.bin", mimeType: "application/octet-stream" },
+          { base64: "not-valid-base64!!!", fileName: "note.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "spoofed.png", mimeType: "image/png" },
+          { base64: Base64.encode(textBytes), fileName: "../escape.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "dir/file.txt", mimeType: "text/plain" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "bad mime" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", threadTs: "not-a-ts" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", comment: "one", initialComment: "two" },
+          { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "text/plain", comment: "x".repeat(40_001) },
+        ]) {
+          assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/channels/CGENERAL/files", badBody)).status, 400)
+        }
+        assert.equal(slack.calls.length, callsBeforeBad)
+
+        assert.deepEqual(await refused(agent.uploadFile("T_MISSING", "CGENERAL", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 404, code: "SlackNoAccount" })
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CRANDOM", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 422, code: "not_in_channel" })
+
+        slack.failNext("files.getUploadURLExternal", ["missing_scope"])
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "a.png", mimeType: "image/png" })), { status: 422, code: "missing_scope" })
+
+        slack.limitNext("files.getUploadURLExternal")
+        const afterRateLimit = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "retry.png", mimeType: "image/png" }))
+        assert.equal(afterRateLimit.ok, true)
+
+        slack.expireAccess()
+        const afterRefresh = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "refreshed.png", mimeType: "image/png" }))
+        assert.equal(afterRefresh.ok, true)
+
+        const jpegWithTrailer = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9, 0x01, 0x02])
+        const jpegUpload = await run(agent.uploadFile("T1", "CGENERAL", {
+          base64: Base64.encode(jpegWithTrailer),
+          fileName: "motion.jpg",
+          mimeType: "image/jpeg",
+        }))
+        assert.deepEqual([jpegUpload.ok, jpegUpload.mimeType, jpegUpload.size], [true, "image/jpeg", jpegWithTrailer.byteLength])
+
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com/upload/v1/abc"))
+        assert.isTrue(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack-gov.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "http://files.slack.com/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+
+        const fakePort = new URL(slack.origin).port
+        for (const rogueUrl of [
+          "https://evil.example/upload",
+          "https://slack.com.evil.example/upload",
+          "https://files.slack.com@evil.example/upload",
+          `http://localhost:${fakePort}/external-upload/rogue`,
+        ]) {
+          const uploadsBeforeRogue = slack.calls.filter((method) => method === "external-upload").length
+          slack.overrideNextUploadUrl(rogueUrl)
+          assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "blocked.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+          assert.equal(slack.calls.filter((method) => method === "external-upload").length, uploadsBeforeRogue)
+        }
+
+        slack.returnEmptyNextCompleteUpload()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "empty-complete.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+
+        const completesBeforeLost = slack.calls.filter((method) => method === "files.completeUploadExternal").length
+        slack.loseNextAnswerOf("files.completeUploadExternal")
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "lost.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+        assert.equal(slack.calls.filter((method) => method === "files.completeUploadExternal").length, completesBeforeLost + 1)
+
+        slack.revokeAll()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "revoked.png", mimeType: "image/png" })), { status: 401, code: "token_revoked" })
+      } finally {
+        served.close()
+        slack.close()
+      }
+    })
+  })
+
+  it.effect("Expose rich Slack blocks, link unfurls, file previews, profile metadata, and built-in slash commands with strict HTTPS URL filtering (spec/slack/rich.md, \"Story: Show rich Slack messages and run built-in workspace commands\"; spec/slack/rich.md, \"Only verified HTTPS links and images appear in rich Slack blocks, attachments, and files\"; spec/slack/rich.md, \"Only built-in user-scope slash commands execute, and commands that take text require non-empty input\")", () => effect {
+    const slack = try promise(() => startFakeSlack())
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "20 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const { served, agent } = try openServedAgent(routes)
+    const run = runAgent
+    const refused = refusedAgent
+    try promise(async () => {
+      try {
+        slack.addUser({
+          id: "UPRO",
+          name: "priya",
+          real_name: "Priya Dev",
+          is_bot: false,
+          profile: {
+            display_name: "Priya",
+            real_name: "Priya Dev",
+            image_72: "https://avatars.slack-edge.com/priya_72.png",
+            title: "Staff Engineer",
+            status_text: "Shipping Slack parity",
+            status_emoji: ":rocket:",
+          },
+        })
+        slack.addUser({
+          id: "UBOT1",
+          name: "deploybot",
+          real_name: "Deploy Bot",
+          is_bot: true,
+          profile: { display_name: "Deploy Bot", image_72: "http://insecure.example/bot.png" },
+        })
+        slack.addChannel({
+          id: "CRELEASE",
+          name: "release-ops",
+          kind: "channel",
+          members: [slack.owner, "UBOB", "UPRO"],
+          topic: "Track release builds",
+          purpose: "Automated deploys and alerts",
+          numMembers: 14,
+          lastRead: { [slack.owner]: "0" },
+        })
+        const started = await run(agent.startSignIn())
+        const challenge = new URL(started.authorizeUrl).searchParams.get("code_challenge") ?? ""
+        await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
+
+        const people = await run(agent.users("T1", "Priya"))
+        assert.deepEqual(people, [{
+          id: "UPRO",
+          name: "Priya",
+          realName: "Priya Dev",
+          image: "https://avatars.slack-edge.com/priya_72.png",
+          title: "Staff Engineer",
+          statusText: "Shipping Slack parity",
+          statusEmoji: ":rocket:",
+        }])
+        const bots = await run(agent.users("T1", "Deploy Bot"))
+        assert.deepEqual(bots, [{ id: "UBOT1", name: "Deploy Bot", realName: "Deploy Bot", isBot: true }])
+        assert.deepEqual(await run(agent.users("T1", "deploybot")), bots)
+        assert.deepEqual(await run(agent.users("T1", "@deploybot")), bots)
+
+        const conversations = await run(agent.conversations("T1", "all", ""))
+        const dmBob = conversations.conversations.find((item) => item.id === "DBOB")
+        const releaseChan = conversations.conversations.find((item) => item.id === "CRELEASE")
+        assert.deepEqual(
+          [dmBob?.peer, dmBob?.peerImage, releaseChan?.topic, releaseChan?.purpose, releaseChan?.memberCount],
+          ["UBOB", "https://avatars.slack-edge.com/bob_72.png", "Track release builds", "Automated deploys and alerts", 14],
+        )
+
+        const richTs = slack.postRaw("CRELEASE", {
+          bot_id: "BDEPLOY",
+          subtype: "bot_message",
+          username: "Deploy Bot",
+          bot_profile: { name: "Deploy Bot", icons: { image_72: "https://avatars.slack-edge.com/deploy_72.png" } },
+          text: "",
+          permalink: "https://acme.slack.com/archives/CRELEASE/p1700001000",
+          blocks: [
+            { type: "header", block_id: "h1", text: { type: "plain_text", text: "Release 1.4 ready" } },
+            {
+              type: "section",
+              block_id: "s1",
+              text: { type: "mrkdwn", text: "Ping <@UPRO> in <#CRELEASE>" },
+              fields: [{ type: "mrkdwn", text: "*Status:* Green" }],
+              accessory: { type: "image", image_url: "https://cdn.example/badge.png", alt_text: "Build badge" },
+            },
+            { type: "divider" },
+            {
+              type: "context",
+              elements: [
+                { type: "image", image_url: "http://insecure.example/drop.png", alt_text: "Dropped" },
+                { type: "mrkdwn", text: "Triggered by <@UBOB>" },
+              ],
+            },
+            { type: "image", image_url: "javascript:alert(1)", alt_text: "Blocked" },
+            { type: "image", image_url: "https://cdn.example/preview.png", alt_text: "Release chart", title: { type: "plain_text", text: "Metrics" } },
+            {
+              type: "actions",
+              block_id: "a1",
+              elements: [
+                {
+                  type: "button",
+                  action_id: "approve_release",
+                  text: { type: "plain_text", text: "Approve" },
+                  value: "rel-14",
+                  style: "primary",
+                  confirm: {
+                    title: { type: "plain_text", text: "Confirm deploy" },
+                    text: { type: "mrkdwn", text: "Ship to production?" },
+                    confirm: { type: "plain_text", text: "Ship" },
+                    deny: { type: "plain_text", text: "Cancel" },
+                  },
+                },
+                {
+                  type: "button",
+                  action_id: "open_logs",
+                  text: { type: "plain_text", text: "View logs" },
+                  url: "https://ci.example/runs/14",
+                },
+                {
+                  type: "button",
+                  action_id: "bad_url",
+                  text: { type: "plain_text", text: "Unsafe link" },
+                  url: "https://user:secret@evil.example/phish",
+                },
+              ],
+            },
+          ],
+          attachments: [
+            {
+              color: "2eb886",
+              service_name: "GitHub",
+              service_icon: "https://github.example/icon.png",
+              author_name: "Priya",
+              author_link: "https://github.example/priya",
+              author_icon: "http://insecure.example/avatar.png",
+              title: "PR #99",
+              title_link: "https://github.example/org/repo/pull/99",
+              text: "Reviewed by <@UPRO>",
+              from_url: "https://github.example/org/repo/pull/99",
+              thumb_url: "https://github.example/thumb.png",
+              footer: "Alpha CI",
+              fields: [{ title: "Checks", value: "All green", short: true }],
+            },
+            {
+              color: "expression(alert(1))",
+              title: "Sanitized color",
+              title_link: "javascript:alert(1)",
+            },
+          ],
+          files: [
+            {
+              id: "F99",
+              name: "release-notes.png",
+              title: "Release notes",
+              mimetype: "image/png",
+              filetype: "png",
+              size: 12345,
+              permalink: "https://acme.slack.com/files/F99",
+              thumb_480: "http://insecure.example/thumb480.png",
+              thumb_360: "https://files.slack.com/thumb360.png",
+              original_w: 800,
+              original_h: 600,
+            },
+          ],
+        })
+
+        const history = await run(agent.history("T1", "CRELEASE"))
+        const richMessage = history.messages.find((item) => item.ts === richTs)
+        assert.isDefined(richMessage)
+        assert.equal(richMessage?.userImage, "https://avatars.slack-edge.com/deploy_72.png")
+        assert.equal(richMessage?.permalink, "https://acme.slack.com/archives/CRELEASE/p1700001000")
+        assert.include(richMessage?.text ?? "", "Release 1.4 ready")
+        assert.include(richMessage?.text ?? "", "<@UPRO|Priya Dev>")
+        assert.include(richMessage?.text ?? "", "<#CRELEASE|release-ops>")
+        assert.equal(richMessage?.blocks?.length, 6)
+        assert.deepEqual(richMessage?.blocks?.[0], { type: "header", blockId: "h1", text: "Release 1.4 ready" })
+        assert.deepEqual(richMessage?.blocks?.[3], {
+          type: "context",
+          elements: [{ type: "text", text: "Triggered by <@UBOB|Bob Stone>" }],
+        })
+        assert.deepEqual(richMessage?.blocks?.[4], {
+          type: "image",
+          imageUrl: "https://cdn.example/preview.png",
+          altText: "Release chart",
+          title: "Metrics",
+        })
+        assert.deepEqual(richMessage?.blocks?.[5], {
+          type: "actions",
+          blockId: "a1",
+          elements: [
+            {
+              type: "button",
+              actionId: "approve_release",
+              text: "Approve",
+              value: "rel-14",
+              style: "primary",
+              confirm: {
+                title: "Confirm deploy",
+                text: "Ship to production?",
+                confirm: "Ship",
+                deny: "Cancel",
+              },
+            },
+            {
+              type: "button",
+              actionId: "open_logs",
+              text: "View logs",
+              url: "https://ci.example/runs/14",
+            },
+            {
+              type: "button",
+              actionId: "bad_url",
+              text: "Unsafe link",
+            },
+          ],
+        })
+        assert.equal(richMessage?.attachments?.length, 2)
+        assert.deepEqual(
+          [richMessage?.attachments?.[0]?.color, richMessage?.attachments?.[0]?.authorIcon, richMessage?.attachments?.[0]?.text, richMessage?.attachments?.[1]?.color, richMessage?.attachments?.[1]?.titleLink],
+          ["#2eb886", undefined, "Reviewed by <@UPRO|Priya Dev>", undefined, undefined],
+        )
+        assert.deepEqual(richMessage?.files, [{
+          id: "F99",
+          name: "release-notes.png",
+          title: "Release notes",
+          mimeType: "image/png",
+          fileType: "png",
+          size: 12345,
+          permalink: "https://acme.slack.com/files/F99",
+          thumbUrl: "https://files.slack.com/thumb360.png",
+          width: 800,
+          height: 600,
+        }])
+
+        const catalog = await run(agent.commands("T1"))
+        assert.deepEqual(catalog.map((entry) => entry.name), ["me", "shrug", "topic", "leave", "mute", "unmute"])
+        assert.deepEqual(await refused(agent.commands("T_MISSING")), { status: 404, code: "SlackNoAccount" })
+
+        const meResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/me", text: "checks the deploy" }))
+        assert.deepEqual([meResult.ok, meResult.kind], [true, "posted"])
+        assert.isDefined(meResult.ts)
+
+        const shrugResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "shrug", text: "works on my box", threadTs: richTs }))
+        assert.deepEqual([shrugResult.ok, shrugResult.kind], [true, "posted"])
+        assert.ok(slack.messages("CRELEASE").some((msg) => msg.ts === shrugResult.ts && msg.thread_ts === richTs && msg.text.includes("works on my box")))
+
+        const topicResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/topic", text: "Release 1.4 shipped" }))
+        assert.deepEqual([topicResult.ok, topicResult.kind], [true, "updated"])
+        const updatedInfo = await run(agent.info("T1", "CRELEASE"))
+        assert.equal(updatedInfo.topic, "Release 1.4 shipped")
+
+        const muteResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/mute" }))
+        assert.deepEqual([muteResult.ok, muteResult.kind], [true, "muted"])
+        assert.equal((await run(agent.info("T1", "CRELEASE"))).muted, true)
+        const unmuteResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/unmute" }))
+        assert.deepEqual([unmuteResult.ok, unmuteResult.kind], [true, "muted"])
+        assert.equal((await run(agent.info("T1", "CRELEASE"))).muted, false)
+
+        const callsBeforeBadCmd = slack.calls.length
+        for (const badCmd of [
+          { channel: "CRELEASE", command: "/unknown", text: "hi" },
+          { channel: "", command: "/me", text: "hi" },
+          { channel: "CRELEASE", command: "/me", text: "   " },
+          { channel: "CRELEASE", command: "/me", text: "waves", threadTs: richTs },
+          { channel: "CRELEASE", command: "/shrug", text: "" },
+          { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_991) },
+          { channel: "CRELEASE", command: "/topic" },
+          { channel: "CRELEASE", command: "/shrug", text: "hi", threadTs: "bad-ts" },
+          { channel: "CRELEASE", command: "/me", text: "x".repeat(40_001) },
+        ]) {
+          assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/commands", badCmd)).status, 400)
+        }
+        assert.equal(slack.calls.length, callsBeforeBadCmd)
+
+        const maxShrugResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_990) }))
+        assert.deepEqual([maxShrugResult.ok, maxShrugResult.kind], [true, "posted"])
+        assert.ok(slack.messages("CRELEASE").some((msg) => msg.ts === maxShrugResult.ts && msg.text.length === 40_000))
+
+        const leaveResult = await run(agent.runCommand("T1", { channel: "CRELEASE", command: "/leave" }))
+        assert.deepEqual([leaveResult.ok, leaveResult.kind], [true, "left"])
+        const afterLeave = await run(agent.conversations("T1", "all", ""))
+        assert.isUndefined(afterLeave.conversations.find((item) => item.id === "CRELEASE"))
+
+        await run(agent.front())
+        slack.postRaw("CGENERAL", {
+          bot_id: "BDEPLOY",
+          subtype: "bot_message",
+          username: "Deploy Bot",
+          text: "",
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: "<@UOWNER> rollout complete" } }],
+        })
+        await vi.waitFor(() => {
+          const notice = host.notices.find((item) => item.title === "Deploy Bot in #general")
+          assert.isDefined(notice)
+          assert.include(notice?.body ?? "", "@Ana Owner rollout complete")
+        })
+      } finally {
+        await run(agent.signOut("T1")).catch(() => undefined)
+        served.close()
+        slack.close()
+      }
+    })
+  })
+})
+
+describe('Slack security hardening for webhooks and inbound file downloads (spec/slack/security.md, "Story: Reject forged, stale, or replayed Slack webhooks and untrusted inbound Slack file downloads")', () => {
+  it('verifies Slack v0 HMAC-SHA256 signatures, enforces timestamp freshness, and evicts bounded replay keys (spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection")', () => {
+    const secret = "test-slack-signing-secret"
+    const body = JSON.stringify({ type: "event_callback", event_id: "Ev1" })
+    const nowSec = 1_700_000_000
+    const tsHeader = String(nowSec - 10)
+    const validSig = computeSlackV0Signature(secret, tsHeader, body)
+    const guard = new SlackWebhookReplayGuard()
+
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: "", rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, nowSec }, guard),
+      { verified: false, reason: "missing_headers" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: "not-a-ts", signatureHeader: validSig, nowSec }, guard),
+      { verified: false, reason: "invalid_timestamp" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: String(nowSec - 600), signatureHeader: computeSlackV0Signature(secret, String(nowSec - 600), body), eventId: "EvStale", nowSec }, guard),
+      { verified: false, reason: "stale_timestamp", replayKey: "EvStale" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: "v0=0000", eventId: "EvBadSig", nowSec }, guard),
+      { verified: false, reason: "invalid_signature", replayKey: "EvBadSig" },
+    )
+    assert.deepStrictEqual(guard.getState().seenKeys, [])
+
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
+      { verified: true, replayKey: "ev1" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
+      { verified: false, reason: "replayed", replayKey: "ev1" },
+    )
+
+    for (const eventId of ["ev2", "ev3", "ev4"]) {
+      assert.deepStrictEqual(
+        verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId, nowSec }, guard),
+        { verified: true, replayKey: eventId },
+      )
+    }
+    assert.deepStrictEqual(guard.getState(), {
+      maxWindowSec: 300,
+      maxSeen: 3,
+      seenKeys: ["ev2", "ev3", "ev4"],
+      acceptedCount: 4,
+      rejectedCount: 3,
+    })
+
+    guard.reset()
+    assert.deepStrictEqual(guard.getState().seenKeys, [])
+  })
+
+  it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
+    assert.deepStrictEqual(
+      [
+        isTrustedSlackFileUrl("https://files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://files.slack-gov.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("http://files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://evil.example/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("not-a-url"),
+      ],
+      [true, true, false, false, false, false],
+    )
+
+    const authHeaders: (string | null)[] = []
+    const downloaded = try fetchSlackFileBytes(
+      "https://files.slack.com/files-pri/T1-F1/report.png",
+      Redacted.make("xoxb-secret-token"),
+      { maxBytes: 1024, fetchImpl: makeMockFileFetch("ok", authHeaders) },
+    )
+    assert.deepStrictEqual(
+      [Array.from(downloaded.buffer), downloaded.contentType, authHeaders],
+      [[1, 2, 3, 4], "image/png", ["Bearer xoxb-secret-token"]],
+    )
+
+    const failureCode = (url: string, mode?: "ok" | "html" | "redirect-login" | "forbidden" | "oversized", maxBytes = 1024, expectedMimeType?: string) =>
+      Effect.match(
+        fetchSlackFileBytes(url, "xoxb-test", {
+          maxBytes,
+          ...(mode === undefined ? {} : { fetchImpl: makeMockFileFetch(mode, []) }),
+          ...(expectedMimeType === undefined ? {} : { expectedMimeType }),
+        }),
+        { onFailure: (error) => error.code, onSuccess: () => "OK" as const },
+      )
+
+    assert.strictEqual(try failureCode("not-a-url"), "SLACK_FILE_URL_INVALID")
+    assert.strictEqual(try failureCode("http://files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://evil.example/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html"), "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html"), "OK")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
+    assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
+  })
 })

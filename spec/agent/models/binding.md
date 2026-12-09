@@ -7,7 +7,7 @@ an OpenAI-compatible endpoint, or none ([launch](../host/launch.md)). An
 account, backend or embeddings change is a new launch, decided by the host.
 Retry, fallback and cancellation are core [models](../../core/models.md):
 the cloud and own-key text handlers are each registered twice, so core
-retries a transient refusal once. A rate-limited call is re-sent once by the
+retries a transient refusal once, after an outage at the time it names. A rate-limited call is re-sent once by the
 turn that made it, never by the transport ([planning](../conversation/planning.md)).
 This spec decides which handler a backend serves, what a call sends, how a
 cloud refusal maps onto core's outcomes and onto the account state, how long
@@ -180,6 +180,44 @@ pure def lawABare5xxKeepsItsKey(refusalStatus: int, freshKeyTaken: bool): bool =
 pure def lawAnOwnKeyRefusalKeepsItsKey(refusalStatus: int, bodyCode: str, freshKeyTaken: bool): bool = retryKey(false, refusalStatus, bodyCode, freshKeyTaken) == SameKey
 ```
 
+### The retry after an outage waits for the time the outage names, at least one second and at most five
+
+A call refused with an outage (`CloudUnavailable`: a 5xx the cloud client
+does not read as a provider issue) is retried on the next registration
+only once the outage's retry time has come: the `retryAt` of its refusal
+body, or its `Retry-After` header, counted from when the refusal was read,
+at least one second and at most five, and one second when it names none.
+A cloud that is still checking the account after idle answers that it is
+unavailable and when to ask again; a retry sent at once would meet the same
+check. Only the first outage of a call delays its retry, so a call waits at
+most five seconds in all, and the number of attempts stays as it was. The
+wait ends with the call's cancellation, and a call that ends at its outage
+waits for nothing. Every other refusal core retries is retried at once.
+
+```quint
+pure val outageWaitMinMs = 1000
+pure val outageWaitMaxMs = 5000
+pure def outageRetryAt(e: C::CloudError): int = match e { | CloudUnavailable(x) => x.retryAfter | _ => -1 }
+pure def outageRetryWait(e: C::CloudError, refusedAt: int, waited: bool): int =
+  if (waited or outageRetryAt(e) < 0) 0
+  else if (outageRetryAt(e) - refusedAt < outageWaitMinMs) outageWaitMinMs
+  else if (outageRetryAt(e) - refusedAt > outageWaitMaxMs) outageWaitMaxMs
+  else outageRetryAt(e) - refusedAt
+pure val outageValues = Set(C::CloudUnavailable({ retryAfter: 0 }), C::CloudUnavailable({ retryAfter: 3500 }), C::CloudUnavailable({ retryAfter: 90000 }),
+  C::CloudNetwork, C::CloudProviderIssue, C::CloudRateLimited({ retryAt: 3500 }))
+pure val refusedAtValues = Set(0, 1000, 2000)
+pure def lawOnlyAnOutageDelaysItsRetry(outage: C::CloudError, refusedAt: int): bool =
+  (outageRetryWait(outage, refusedAt, false) > 0) iff (outageRetryAt(outage) >= 0)
+pure def lawAnOutageRetryWaitsAtLeastOneSecondAndAtMostFive(outage: C::CloudError, refusedAt: int, waited: bool): bool =
+  outageRetryWait(outage, refusedAt, waited) == 0 or
+    (outageRetryWait(outage, refusedAt, waited) >= outageWaitMinMs and outageRetryWait(outage, refusedAt, waited) <= outageWaitMaxMs)
+pure def lawAnOutageRetryWaitsUntilTheNamedTimeWithinTheBounds(outage: C::CloudError, refusedAt: int): bool =
+  val named = outageRetryAt(outage)
+  (named >= 0 and named >= refusedAt + outageWaitMinMs and named <= refusedAt + outageWaitMaxMs)
+    implies refusedAt + outageRetryWait(outage, refusedAt, false) == named
+pure def lawACallWaitsForAnOutageOnce(outage: C::CloudError, refusedAt: int): bool = outageRetryWait(outage, refusedAt, true) == 0
+```
+
 ### A tool call the provider could not parse, or a streamed answer silent for a minute, ends the call without a retry
 
 A refusal body that says the provider could not parse a tool call out of
@@ -324,23 +362,23 @@ pure def lawTheOwnersDeclarationDecides(control: SamplingControl, byId: Sampling
 pure def lawAnUndeclaredModelIsReadByItsId(byId: SamplingControl): bool = samplingControl(SamplingUndeclared, byId) == byId
 ```
 
-### A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one
+### A call on a Cerebras route sends the prompt cache key its caller names, and no call invents one
 
-A caller names its prompt cache key (the planner's is its agent's) in
-`providerOptions.cerebras.promptCacheKey`. It is sent as
-`prompt_cache_key` only on the routes that take reasoning hints (the cloud,
-and an own-key endpoint whose host is `cerebras.ai` or under it) and only
-for `qwen-3.8-27b`, read as the hint rule reads the id, so the cloud's
-`cerebras/qwen-3.8-27b` sends it too. Any other model or endpoint sends no
-key, and a call whose caller names none sends none: the provider then
-chooses its own cache affinity.
+A caller names its prompt cache key (the planner's is its agent's, or its
+agent and room in multi-party rooms) in `providerOptions.cerebras.promptCacheKey`.
+It is sent as `prompt_cache_key` on the routes that take reasoning hints (the
+cloud, and an own-key endpoint whose host is `cerebras.ai` or under it) for
+every model family so both planner (`TEXT_LARGE`) and evaluator (`TEXT_SMALL`)
+calls share stable KV-cache routing. An endpoint off those routes sends no key,
+and a call whose caller names none sends none: the provider then chooses its
+own cache affinity.
 
 ```quint
 pure def cacheKeySent(family: ReasoningFamily, cerebrasRoute: bool, named: bool): bool =
-  named and cerebrasRoute and family == QwenReasoning
+  named and cerebrasRoute
 pure def lawNoKeyIsInvented(family: ReasoningFamily, cerebrasRoute: bool): bool = not(cacheKeySent(family, cerebrasRoute, false))
-pure def lawOnlyQwenOnACerebrasRouteSendsTheKey(family: ReasoningFamily, cerebrasRoute: bool): bool =
-  cacheKeySent(family, cerebrasRoute, true) iff (cerebrasRoute and family == QwenReasoning)
+pure def lawAnyModelOnACerebrasRouteSendsTheKey(family: ReasoningFamily, cerebrasRoute: bool): bool =
+  cacheKeySent(family, cerebrasRoute, true) iff cerebrasRoute
 ```
 
 ### A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool

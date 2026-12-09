@@ -5,7 +5,9 @@ import {
   ModelType,
   registerProviderModels,
   type IAgentRuntime,
+  type ImageDescriptionParams,
   type Plugin,
+  type TranscriptionParams,
 } from "@elizaos/core"
 import { openAiSupportsCapability, type OpenAiOperation } from "../gen/openai.effect.vibe"
 import {
@@ -14,6 +16,7 @@ import {
   getFilenameForMimeType,
   handleTextToSpeech,
   handleTranscription,
+  isBlobInstance,
   normalizeAudioMimeType,
   type AudioMimeType,
   type ExtendedTextToSpeechParams,
@@ -23,19 +26,18 @@ import {
 } from "./audio.vibe"
 import {
   buildPluginConfig,
+  openAiSettings,
   DEFAULT_CEREBRAS_TEXT_MODEL,
   DEFAULT_EVOLINK_TEXT_MODEL,
   DEFAULT_OPENAI_LARGE_MODEL,
   DEFAULT_OPENAI_SMALL_MODEL,
   getActionPlannerModel,
   getApiKey,
-  getAuthHeader,
   getBaseURL,
   getEmbeddingApiKey,
   getEmbeddingBaseURL,
   getEmbeddingModel,
   getImageDescriptionApiKey,
-  getImageDescriptionAuthHeader,
   getImageDescriptionBaseURL,
   getImageDescriptionModel,
   getImageModel,
@@ -56,6 +58,7 @@ import {
   getTTSModel,
   getTTSVoice,
   getUsageProvider,
+  hasCerebrasKey,
   hasNonEmptySetting,
   isCerebrasMode,
   isEvoLinkMode,
@@ -116,6 +119,7 @@ import {
   type WireProviderExtraFields,
 } from "./schema.vibe"
 import {
+  createOpenAiSession,
   handleActionPlanner,
   handleReasoningLarge,
   handleReasoningSmall,
@@ -125,6 +129,8 @@ import {
   handleTextMega,
   handleTextNano,
   handleTextSmall,
+  type OpenAiRunEvent,
+  type OpenAiRunSession,
 } from "./text.vibe"
 import {
   handleTokenizerDecode,
@@ -135,7 +141,7 @@ import {
   type BpeEncoder,
   type SupportedTiktokenEncoding,
 } from "./tokenizer.vibe"
-import { preconnectProvider } from "./transport.vibe"
+import { cerebrasChatCompletion, preconnectProvider } from "./transport.vibe"
 
 const PLUGIN_NAME = "@elizaos/plugin-openai"
 
@@ -243,11 +249,91 @@ const openaiTextModelMetadata: NonNullable<Plugin["modelMetadata"]> = {
   },
 }
 
+type MediaRegistrationHandler = Parameters<typeof registerProviderModels>[2][number]["handler"]
+type MediaRegistrationParams = Parameters<MediaRegistrationHandler>[1]
+type MediaRegistrationResult = Awaited<ReturnType<MediaRegistrationHandler>>
+
+function invokeImageGeneration(
+  runtime: IAgentRuntime,
+  params: MediaRegistrationParams,
+): Promise<MediaRegistrationResult> {
+  const parsed: ExtendedImageGenerationParams = {
+    prompt: typeof params.prompt === "string" ? params.prompt : "",
+    ...(typeof params.count === "number" ? { count: params.count } : {}),
+    ...(typeof params.size === "string" ? { size: params.size } : {}),
+    ...(params.quality === "standard" || params.quality === "hd" ? { quality: params.quality } : {}),
+    ...(params.style === "vivid" || params.style === "natural" ? { style: params.style } : {}),
+  }
+  return handleImageGeneration(runtime, parsed)
+}
+
+function invokeImageDescription(
+  runtime: IAgentRuntime,
+  params: MediaRegistrationParams,
+): Promise<MediaRegistrationResult> {
+  const parsed: ImageDescriptionParams = {
+    imageUrl: typeof params.imageUrl === "string" ? params.imageUrl : "",
+    ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
+    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
+  }
+  return handleImageDescription(runtime, parsed)
+}
+
+function isTtsFormat(value: unknown): value is TTSOutputFormat {
+  return value === "mp3" || value === "opus" || value === "aac" || value === "flac" || value === "wav" || value === "pcm"
+}
+
+function isTranscriptionResponseFormat(value: unknown): value is LocalTranscriptionParams["responseFormat"] {
+  return value === "json" || value === "text" || value === "srt" || value === "verbose_json" || value === "vtt"
+}
+
+function invokeTranscription(
+  runtime: IAgentRuntime,
+  params: MediaRegistrationParams,
+): Promise<MediaRegistrationResult> {
+  const common = {
+    ...(typeof params.model === "string" ? { model: params.model } : {}),
+    ...(typeof params.language === "string" ? { language: params.language } : {}),
+    ...(isTranscriptionResponseFormat(params.responseFormat) ? { responseFormat: params.responseFormat } : {}),
+    ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
+    ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
+    ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
+    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
+  }
+  const audio = params.audio
+  if (isBlobInstance(audio) || audio instanceof Uint8Array || audio instanceof ArrayBuffer) {
+    const localParams: LocalTranscriptionParams = { audio, ...common }
+    return handleTranscription(runtime, localParams)
+  }
+  const urlParams: TranscriptionParams = {
+    audioUrl: typeof params.audioUrl === "string" ? params.audioUrl : "",
+    ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
+    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
+  }
+  return handleTranscription(runtime, urlParams)
+}
+
+function invokeTextToSpeech(
+  runtime: IAgentRuntime,
+  params: MediaRegistrationParams,
+): Promise<MediaRegistrationResult> {
+  const parsed: ExtendedTextToSpeechParams = {
+    text: typeof params.text === "string" ? params.text : "",
+    ...(typeof params.voice === "string" ? { voice: params.voice } : {}),
+    ...(typeof params.model === "string" ? { model: params.model } : {}),
+    ...(isTtsFormat(params.format) ? { format: params.format } : {}),
+    ...(typeof params.instructions === "string" ? { instructions: params.instructions } : {}),
+    ...(typeof params.speed === "number" ? { speed: params.speed } : {}),
+    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
+  }
+  return handleTextToSpeech(runtime, parsed)
+}
+
 interface MediaRegistrationSpec {
   readonly modelType: string
   readonly operation: OpenAiOperation
   readonly overrideKeys: readonly string[]
-  readonly handler: Parameters<IAgentRuntime["registerModel"]>[1]
+  readonly handler: MediaRegistrationHandler
 }
 
 const MEDIA_REGISTRATIONS: readonly MediaRegistrationSpec[] = [
@@ -255,25 +341,25 @@ const MEDIA_REGISTRATIONS: readonly MediaRegistrationSpec[] = [
     modelType: ModelType.IMAGE,
     operation: "CreateImage",
     overrideKeys: [],
-    handler: handleImageGeneration as unknown as Parameters<IAgentRuntime["registerModel"]>[1],
+    handler: invokeImageGeneration,
   },
   {
     modelType: ModelType.IMAGE_DESCRIPTION,
     operation: "DescribeImage",
     overrideKeys: ["OPENAI_IMAGE_DESCRIPTION_BASE_URL"],
-    handler: handleImageDescription as unknown as Parameters<IAgentRuntime["registerModel"]>[1],
+    handler: invokeImageDescription,
   },
   {
     modelType: ModelType.TRANSCRIPTION,
     operation: "TranscribeAudio",
     overrideKeys: [],
-    handler: handleTranscription as unknown as Parameters<IAgentRuntime["registerModel"]>[1],
+    handler: invokeTranscription,
   },
   {
     modelType: ModelType.TEXT_TO_SPEECH,
     operation: "SpeakText",
     overrideKeys: [],
-    handler: handleTextToSpeech as unknown as Parameters<IAgentRuntime["registerModel"]>[1],
+    handler: invokeTextToSpeech,
   },
 ]
 
@@ -303,6 +389,7 @@ export const plugin: Plugin = {
     shouldEnable: (env) => shouldEnable(env),
   },
   config: buildPluginConfig(),
+  settings: openAiSettings,
   events: {
     [EventType.MESSAGE_RECEIVED]: [async ({ runtime }) => { preconnectProvider(runtime) }],
     [EventType.VOICE_MESSAGE_RECEIVED]: [async ({ runtime }) => { preconnectProvider(runtime) }],
@@ -334,7 +421,9 @@ export default plugin
 
 export {
   CEREBRAS_SCHEMA_UNBOUNDED,
+  cerebrasChatCompletion,
   cerebrasReasoningContent,
+  createOpenAiSession,
   createStructuredOutputProgressTracker,
   DEFAULT_CEREBRAS_TEXT_MODEL,
   DEFAULT_EVOLINK_TEXT_MODEL,
@@ -346,7 +435,6 @@ export {
   factorResponseSchema,
   getActionPlannerModel,
   getApiKey,
-  getAuthHeader,
   getBaseURL,
   getEmbeddingApiKey,
   getEmbeddingBaseURL,
@@ -354,7 +442,6 @@ export {
   getExtensionForMimeType,
   getFilenameForMimeType,
   getImageDescriptionApiKey,
-  getImageDescriptionAuthHeader,
   getImageDescriptionBaseURL,
   getImageDescriptionModel,
   getImageModel,
@@ -392,6 +479,7 @@ export {
   handleTokenizerDecode,
   handleTokenizerEncode,
   handleTranscription,
+  hasCerebrasKey,
   isCerebrasMode,
   isCerebrasReasoningPart,
   isCerebrasSchemaUnbounded,
@@ -438,6 +526,8 @@ export {
   type ExtendedTextToSpeechParams,
   type LocalTranscriptionParams,
   type ModelRetryTelemetry,
+  type OpenAiRunEvent,
+  type OpenAiRunSession,
   type OpenAiUsageProvider,
   type SupportedTiktokenEncoding,
   type TranscriptionInput,

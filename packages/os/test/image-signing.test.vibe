@@ -1,0 +1,469 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { decrypt, generate, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
+import { properties } from "../src/image/signing-archive.vibe"
+import { loadProfile } from "../src/image/source-lock.vibe"
+import { pinnedCheckout, scratch, writeTree } from "./support/scratch.vibe"
+
+module node {
+  import { execFile } from "node:child_process"
+  import { createHash, X509Certificate } from "node:crypto"
+  import { createReadStream } from "node:fs"
+  import { copyFile, mkdir, readFile, stat, truncate, writeFile } from "node:fs/promises"
+  import { availableParallelism } from "node:os"
+  import path from "node:path"
+  import { promisify } from "node:util"
+
+  /** @throws {never} */
+  export function sha256(bytes: string | Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex")
+  }
+
+  /** @throws {Error} */
+  export function certificateSha256(pem: Uint8Array): string {
+    return new X509Certificate(Buffer.from(pem)).fingerprint256.replaceAll(":", "").toLowerCase()
+  }
+
+  /** @throws {Error} */
+  export function certificateHex(pem: Uint8Array): string {
+    return new X509Certificate(Buffer.from(pem)).raw.toString("hex")
+  }
+
+  export async function sourceCertificate(file: string): Promise<Uint8Array> {
+    await mkdir(path.dirname(file), { recursive: true })
+    await promisify(execFile)("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=Android",
+      "-days", "1", "-keyout", "/dev/null", "-out", file])
+    return readFile(file)
+  }
+
+  /** @throws {never} */
+  export function expectedDefaultKeyFileThreads(): number {
+    try {
+      return Math.min(8, Math.max(1, availableParallelism()))
+    } catch {
+      return 1
+    }
+  }
+
+  export async function stageLargeLauncher(root: string, target: string, payloadBytes: number) {
+    const relativeApk = "PRODUCT/priv-app/FixtureHome/FixtureHome.apk"
+    const directory = path.join(root, "stage-launcher")
+    const stagedTarget = path.join(root, "stage-large-target")
+    const apk = path.join(stagedTarget, relativeApk)
+    const payload = path.join(directory, "payload")
+    await mkdir(path.dirname(apk), { recursive: true })
+    await copyFile(path.join(root, "launcher.apk"), apk)
+    await writeFile(payload, "")
+    await truncate(payload, payloadBytes)
+    const run = promisify(execFile)
+    await run("zip", ["-0", "-q", apk, "payload"], { cwd: directory })
+    await run("zip", ["-1", "-q", "-n", ":", target, relativeApk], { cwd: stagedTarget })
+    const hash = createHash("sha256")
+    for await (const chunk of createReadStream(target)) hash.update(chunk)
+    return { targetFilesSha256: hash.digest("hex"), launcherBytes: (await stat(apk)).size }
+  }
+
+  export async function packArchive(stageDir: string, destination: string, entries: readonly (readonly [string, string | Uint8Array])[]) {
+    await Promise.all(entries.map(async ([relativePath, content]) => {
+      const absolutePath = path.join(stageDir, relativePath)
+      await mkdir(path.dirname(absolutePath), { recursive: true })
+      await writeFile(absolutePath, content)
+    }))
+    await promisify(execFile)("zip", ["-q", destination, ...entries.map(([relativePath]) => relativePath)], { cwd: stageDir })
+    const raw = await readFile(destination)
+    return { file: destination, sha256: createHash("sha256").update(raw).digest("hex") }
+  }
+}
+import { certificateHex, certificateSha256, expectedDefaultKeyFileThreads, packArchive, sha256, sourceCertificate, stageLargeLauncher } from node
+
+const LAUNCHER_CERT = "a".repeat(64)
+const FACTORY_SHA256 = "b".repeat(64)
+const VIRTUAL_PRODUCT_NAME = "fixture_cf_x86_64_phone"
+const PLATFORM_SOURCE = "build/make/target/product/security/platform"
+const MAC_PERMISSIONS = ["SYSTEM/etc/selinux/plat_mac_permissions.xml", "VENDOR/etc/selinux/vendor_mac_permissions.xml"]
+const KEY_MANIFEST = {
+  schemaVersion: 1,
+  keys: [
+    { name: "releasekey", kind: "x509-pk8", bits: 4096 },
+    { name: "platform", kind: "x509-pk8", bits: 4096 },
+    { name: "avb", kind: "avb-rsa", bits: 4096 },
+  ],
+}
+
+function threadsFlagValue(args: readonly string[]): string | undefined {
+  const index = args.indexOf("--threads")
+  return index === -1 ? undefined : args[index + 1]
+}
+
+effect function signingFixture() {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const root = try scratch("signing-threads")
+  const checkout = path.join(root, "aosp")
+  try files.makeDirectory(checkout, { recursive: true })
+  const sourcePlatform = try tryPromise(() => sourceCertificate(path.join(root, "source-platform.x509.pem")))
+  const vendorCertificate = try tryPromise(() => sourceCertificate(path.join(root, "vendor.x509.pem")))
+  const partnerCertificate = try tryPromise(() => sourceCertificate(path.join(root, "partner.x509.pem")))
+  const makeProfile = try pinnedCheckout(checkout, { "build/make": { "target/product/security/platform.x509.pem": new TextDecoder().decode(sourcePlatform) } })
+  const lockFile = path.join(root, "aosp.lock.json")
+  const lockText = JSON.stringify({
+    schemaVersion: 1,
+    profiles: { cuttlefish: makeProfile(["cf_x86_64_phone"], false) },
+  })
+  try writeTree(root, {
+    "aosp.lock.json": lockText,
+    "product.json": JSON.stringify({
+      brand: "Fixture",
+      launcher: { moduleName: "FixtureHome", packageName: "com.fixture.home" },
+      manufacturer: "Fixture",
+      model: "Fixture Virtual",
+      productName: VIRTUAL_PRODUCT_NAME,
+      releaseConfig: "bp4a",
+      schemaVersion: 1,
+      sourceProfile: "cuttlefish",
+      target: "cuttlefish_x86_64",
+      vendorDirectory: "fixture",
+    }),
+    "keys-manifest.json": JSON.stringify(KEY_MANIFEST),
+  })
+  const secretDir = path.join(root, "secret")
+  try files.makeDirectory(secretDir, { mode: 0o700 })
+  const passphraseFile = path.join(secretDir, "passphrase")
+  try files.writeFileString(passphraseFile, "signing-threads-test-passphrase-2026\n", { mode: 0o600 })
+  const encryptedDir = path.join(root, "encrypted-keys")
+  const keysDir = path.join(root, "decrypted-keys")
+  try generate({
+    output: encryptedDir,
+    passphraseFile,
+    manifest: path.join(root, "keys-manifest.json"),
+    organization: "Acme Release",
+    testKeys: false,
+  })
+  try decrypt({ input: encryptedDir, output: keysDir, passphraseFile })
+  const releaseCertBytes = try files.readFile(path.join(keysDir, "releasekey.x509.pem"))
+  const platformCertBytes = try files.readFile(path.join(keysDir, "platform.x509.pem"))
+  const releaseCertSha256 = try Effect.try(() => certificateSha256(releaseCertBytes))
+  const platformCertSha256 = try Effect.try(() => certificateSha256(platformCertBytes))
+  const avbPublicKeyBytes = try files.readFile(path.join(keysDir, "avb_pkmd.bin"))
+  const avbPublicKeySha256 = sha256(avbPublicKeyBytes)
+  const managedKeysDir = path.join(root, "managed-keys")
+  try files.makeDirectory(managedKeysDir, { mode: 0o700 })
+  for (const name of ["releasekey.x509.pem", "platform.x509.pem", "avb.pub.pem", "avb_pkmd.bin"]) {
+    try files.copyFile(path.join(keysDir, name), path.join(managedKeysDir, name))
+  }
+  try files.copyFile(path.join(keysDir, "avb.pub.pem"), path.join(managedKeysDir, "avb.pem"))
+  const managedDir = path.join(root, "managed-tools")
+  const pkcs11Config = path.join(managedDir, "pkcs11.cfg")
+  const avbSigningHelper = path.join(managedDir, "avb-helper")
+  const payloadSigner = path.join(managedDir, "payload-signer")
+  try writeTree(managedDir, {
+    "pkcs11.cfg": "name=test-token\n",
+    "avb-helper": { kind: "executable", content: "#!/bin/sh\nexit 0\n" },
+    "payload-signer": { kind: "executable", content: "#!/bin/sh\nexit 0\n" },
+  })
+  const profile = try loadProfile({ name: "cuttlefish", lockFile })
+  const descriptor = {
+    schema: 1,
+    product: VIRTUAL_PRODUCT_NAME,
+    device: { codename: "vsoc_x86_64_only", androidRelease: "17" },
+    signer: {
+      applicationCertificateSha256: LAUNCHER_CERT,
+      platformCertificateSha256: platformCertSha256,
+    },
+    avb: {
+      algorithm: "SHA256_RSA4096",
+      chainedPartitions: ["vbmeta_system", "vbmeta_vendor"],
+      vbmetaKey: "avb.pem",
+      publicKeyMetadata: "avb_pkmd.bin",
+      publicKeySha256: avbPublicKeySha256,
+    },
+    sourceLock: { sha256: profile.sha256 },
+  }
+  const channel = {
+    schema: 1,
+    channel: "stable",
+    product: VIRTUAL_PRODUCT_NAME,
+    device: "vsoc_x86_64_only",
+    otaCertificateSha256: releaseCertSha256,
+    avbPublicKeySha256: avbPublicKeySha256,
+    downgradeAllowed: false,
+    recovery: { stockFactoryImage: { filename: "factory.zip", sha256: FACTORY_SHA256 } },
+  }
+  const launcherApk = try tryPromise(() => packArchive(path.join(root, "stage-launcher"), path.join(root, "launcher.apk"), [["CERT", LAUNCHER_CERT]]))
+  const settingsApk = try tryPromise(() => packArchive(path.join(root, "stage-settings"), path.join(root, "settings.apk"), [["CERT", platformCertSha256]]))
+  const launcherApkBytes = try files.readFile(launcherApk.file)
+  const settingsApkBytes = try files.readFile(settingsApk.file)
+  const vendorHex = try Effect.try(() => certificateHex(vendorCertificate))
+  const partnerHex = try Effect.try(() => certificateHex(partnerCertificate))
+  const platformHex = try Effect.try(() => certificateHex(sourcePlatform))
+  const macPermissions = `<?xml version="1.0" encoding="utf-8"?>
+<policy>
+  <signer signature="${platformHex}"><seinfo value="platform" /></signer>
+  <signer signature="${vendorHex}"><package name="com.example.one"><seinfo value="vendor_one" /></package><package name="com.example.two"><seinfo value="vendor_two" /></package></signer>
+  <signer signature="${vendorHex}"><seinfo value="vendor_default" /></signer>
+  <signer signature="${partnerHex}"><cert signature="${platformHex}" /><seinfo value="shared_label" /></signer>
+</policy>\n`
+  const policyTarget = (name: string, policy: string) => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
+    ["META/apkcerts.txt", [
+      'name="FixtureHome.apk" certificate="PRESIGNED" private_key=""',
+      'name="Settings.apk" certificate="build/make/target/product/security/platform.x509.pem" private_key="build/make/target/product/security/platform.pk8"',
+    ].join("\n") + "\n"],
+    ["META/misc_info.txt", [
+      "avb_vbmeta_algorithm=SHA256_RSA4096",
+      "avb_vbmeta_system_key_path=test",
+      "avb_vbmeta_vendor_key_path=test",
+    ].join("\n") + "\n"],
+    ["PRODUCT/priv-app/FixtureHome/FixtureHome.apk", launcherApkBytes],
+    ["SYSTEM/priv-app/Settings/Settings.apk", settingsApkBytes],
+    ["SYSTEM/build.prop", "ro.system.build.fingerprint=fixture/release\nro.build.date.utc=1\n"],
+    ...MAC_PERMISSIONS.map((entry): readonly [string, string] => [entry, policy]),
+  ]))
+  const targetFiles = try policyTarget("target-files", macPermissions)
+  const scopedPlatformTarget = policyTarget("scoped-platform-target", macPermissions.replace('<seinfo value="platform" />', '<package name="com.example.one"><seinfo value="platform" /></package>'))
+  const toolsDir = path.join(root, "releasetools", "bin")
+  const argvLog = path.join(root, "sign-argv.json")
+  try writeTree(toolsDir, {
+    sign_target_files_apks: {
+      kind: "executable",
+      content: `#!/usr/bin/env node\nconst fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(process.argv.slice(2)));\nprocess.stderr.write("captured-sign-argv\\n");\nprocess.exit(1);\n`,
+    },
+    ota_from_target_files: { kind: "executable", content: "#!/bin/sh\nexit 0\n" },
+  })
+  try writeTree(root, {
+    "descriptor.json": JSON.stringify(descriptor),
+    "different-launcher-signer.json": JSON.stringify({ ...descriptor, signer: { ...descriptor.signer, applicationCertificateSha256: "f".repeat(64) } }),
+    "channel.json": JSON.stringify(channel),
+  })
+  const baseRequest = {
+    descriptor: path.join(root, "descriptor.json"),
+    product: path.join(root, "product.json"),
+    channel: path.join(root, "channel.json"),
+    source: { profile, sourceRoot: checkout },
+    keyManifest: path.join(root, "keys-manifest.json"),
+    keysDir,
+    releasetools: toolsDir,
+    targetFiles: targetFiles.file,
+    targetFilesSha256: targetFiles.sha256,
+    out: path.join(root, "out-default"),
+    keyMap: { [PLATFORM_SOURCE]: "platform" },
+  }
+  const managed = {
+    pkcs11Config,
+    avbSigningHelper,
+    payloadSigner,
+    payloadSignerSignatureSize: 512,
+  }
+  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget, platformCertSha256 }
+}
+
+it.live("preserves the entire large presigned launcher and checks its enrolled certificate before building an OTA (spec/os/image/signing.md, \"The update package is built only after every re-signed APK and APEX verifies with a release certificate\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const fixture = try signingFixture()
+      const doubles = try path.fromFileUrl(new URL("./fixtures/aosp-releasetools/", import.meta.url))
+      const tools = path.join(fixture.root, "launcher-releasetools", "bin")
+      for (const name of ["sign_target_files_apks", "ota_from_target_files", "apksigner"]) {
+        try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
+      }
+      const signed = (targetFilesSha256: string, out: string, change?: string, descriptor = fixture.baseRequest.descriptor) => effect {
+        try writeTree(tools, { "mock.json": JSON.stringify(change === undefined ? {} : { changePresigned: { "FixtureHome.apk": change } }) })
+        const options = try signReleaseRequest({ ...fixture.baseRequest, targetFilesSha256, descriptor, releasetools: tools,
+          apksigner: path.join(tools, "apksigner"), out: path.join(fixture.root, out) }, false)
+        return (signRelease(options) |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+      }
+      const small = fixture.baseRequest.targetFilesSha256
+      for (const change of ["different", "shorter"]) {
+        assert.strictEqual(try signed(small, change, change), "Signing changed presigned package FixtureHome.apk")
+      }
+      assert.include(try signed(small, "longer", "longer"), "Signing enlarged presigned package ")
+      const target = fixture.baseRequest.targetFiles
+      const formerBufferLimit = 512 * 1024 * 1024
+      const large = try tryPromise(() => stageLargeLauncher(fixture.root, target, formerBufferLimit + 1))
+      assert.isAbove(large.launcherBytes, formerBufferLimit)
+      assert.strictEqual(try signed(large.targetFilesSha256, "wrong-signer", undefined, path.join(fixture.root, "different-launcher-signer.json")),
+        "Staged application certificate differs from the reviewed release descriptor")
+      assert.match(try signed(large.targetFilesSha256, "preserved"), /^vbmeta refused/)
+      const calls = try files.readFileString(path.join(tools, "calls.jsonl"))
+      assert.notInclude(calls, "ota_from_target_files")
+    })
+  }
+}, 120_000)
+
+it.live("passes bounded default --threads for key-files and 1 for managed signing, honors valid overrides, and refuses invalid thread counts (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const fixture = try signingFixture()
+    const expectedKeyFileThreads = expectedDefaultKeyFileThreads()
+    assert.isAtLeast(expectedKeyFileThreads, 1)
+    assert.isAtMost(expectedKeyFileThreads, 8)
+
+    const defaultKeyFiles = try signRelease(try signReleaseRequest(fixture.baseRequest, true))
+    assert.strictEqual(defaultKeyFiles.signingMode, "key-files")
+    assert.strictEqual(defaultKeyFiles.commands.length, 2)
+    assert.isTrue(defaultKeyFiles.commands[0]?.tool.endsWith("sign_target_files_apks") ?? false)
+    assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[0]?.args ?? []), String(expectedKeyFileThreads))
+    assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[1]?.args ?? []), undefined)
+
+    const defaultManaged = try signRelease(try signReleaseRequest({
+      ...fixture.baseRequest,
+      keysDir: fixture.managedKeysDir,
+      managed: fixture.managed,
+      out: path.join(fixture.root, "out-managed-default"),
+    }, true))
+    assert.strictEqual(defaultManaged.signingMode, "managed")
+    assert.strictEqual(threadsFlagValue(defaultManaged.commands[0]?.args ?? []), "1")
+    assert.strictEqual(threadsFlagValue(defaultManaged.commands[1]?.args ?? []), undefined)
+
+    const explicitKeyFiles = try signRelease(try signReleaseRequest({
+      ...fixture.baseRequest,
+      threads: 4,
+      out: path.join(fixture.root, "out-keyfiles-4"),
+    }, true))
+    assert.strictEqual(threadsFlagValue(explicitKeyFiles.commands[0]?.args ?? []), "4")
+
+    const explicitMax = try signRelease(try signReleaseRequest({
+      ...fixture.baseRequest,
+      threads: 64,
+      out: path.join(fixture.root, "out-keyfiles-64"),
+    }, true))
+    assert.strictEqual(threadsFlagValue(explicitMax.commands[0]?.args ?? []), "64")
+
+    const explicitManaged = try signRelease(try signReleaseRequest({
+      ...fixture.baseRequest,
+      keysDir: fixture.managedKeysDir,
+      managed: fixture.managed,
+      threads: 4,
+      out: path.join(fixture.root, "out-managed-4"),
+    }, true))
+    assert.strictEqual(threadsFlagValue(explicitManaged.commands[0]?.args ?? []), "4")
+
+    const executedFailure = (signRelease(try signReleaseRequest({
+      ...fixture.baseRequest,
+      threads: 6,
+      out: path.join(fixture.root, "out-executed"),
+    }, false)) |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+    assert.include(executedFailure, "captured-sign-argv")
+    const argvText = try files.readFileString(fixture.argvLog)
+    const invokedArgs = try Effect.try(() => JSON.parse(argvText) as readonly string[])
+    assert.strictEqual(threadsFlagValue(invokedArgs), "6")
+
+    const invalidRequestValues: readonly unknown[] = [0, -1, 1.5, 65, Number.NaN, Number.POSITIVE_INFINITY, "4", null]
+    for (const invalid of invalidRequestValues) {
+      const reason = (signReleaseRequest({ ...fixture.baseRequest, threads: invalid }, true) |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.include(reason, "Invalid signing request")
+    }
+
+    const invalidDirectValues: readonly number[] = [0, -2, 2.5, 65, Number.NaN, Number.POSITIVE_INFINITY]
+    for (const invalid of invalidDirectValues) {
+      const directOptions: SignReleaseOptions = { ...fixture.baseRequest, threads: invalid, dryRun: true }
+      const reason = (signRelease(directOptions) |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.include(reason, "Invalid signing threads")
+    }
+    })
+  }
+}, 120_000)
+
+it.live("accepts identical repeated properties in VENDOR/build.prop while refusing conflicting duplicates or malformed lines (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const path = try Path.Path
+      const root = try scratch("signing-properties")
+      const identicalArchive = try tryPromise(() => packArchive(path.join(root, "stage-identical"), path.join(root, "identical.zip"), [
+        ["VENDOR/build.prop", [
+          "# stock vendor build properties",
+          "ro.product.vendor.device=stallion",
+          "ro.build.expect.baseband=g5400i-260604-260807-B-16035863",
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.baseband=g5400i-260604-260807-B-16035863",
+        ].join("\n") + "\n"],
+      ]))
+      const parsed = try properties(identicalArchive.file, "VENDOR/build.prop")
+      assert.deepStrictEqual(parsed, {
+        "ro.product.vendor.device": "stallion",
+        "ro.build.expect.baseband": "g5400i-260604-260807-B-16035863",
+        "ro.build.expect.bootloader": "stallion-17.0-15819938",
+      })
+
+      const conflictingArchive = try tryPromise(() => packArchive(path.join(root, "stage-conflict"), path.join(root, "conflict.zip"), [
+        ["VENDOR/build.prop", [
+          "ro.build.expect.bootloader=stallion-17.0-15819938",
+          "ro.build.expect.bootloader=stallion-17.0-99999999",
+        ].join("\n") + "\n"],
+      ]))
+      const conflictFailure = (properties(conflictingArchive.file, "VENDOR/build.prop") |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.strictEqual(conflictFailure, "Invalid or duplicate property in VENDOR/build.prop")
+
+      const malformedArchive = try tryPromise(() => packArchive(path.join(root, "stage-malformed"), path.join(root, "malformed.zip"), [
+        ["VENDOR/build.prop", "ro.build.expect.bootloader=stallion-17.0-15819938\nnot-a-valid-property-line\n"],
+      ]))
+      const malformedFailure = (properties(malformedArchive.file, "VENDOR/build.prop") |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.strictEqual(malformedFailure, "Invalid or duplicate property in VENDOR/build.prop")
+    })
+  }
+}, 60_000)
+
+it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP platform certificate, and look each source certificate up in the source root (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const fixture = try signingFixture()
+      const doubles = try path.fromFileUrl(new URL("./fixtures/aosp-releasetools/", import.meta.url))
+      const tools = path.join(fixture.root, "aosp-releasetools", "bin")
+      for (const name of ["sign_target_files_apks", "ota_from_target_files", "apksigner"]) {
+        try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
+      }
+      const request = { ...fixture.baseRequest, releasetools: tools, apksigner: path.join(tools, "apksigner") }
+      const signed = (mock: object, out: string, target = { file: request.targetFiles, sha256: request.targetFilesSha256 }, apkSourcePin?: string) => effect {
+        try writeTree(tools, { "mock.json": JSON.stringify(mock) })
+        return (signRelease(try signReleaseRequest({ ...request, targetFiles: target.file, targetFilesSha256: target.sha256, out: path.join(fixture.root, out),
+          ...(apkSourcePin === undefined ? {} : { apkSourceCertificateSha256: { [PLATFORM_SOURCE]: apkSourcePin } }) }, false)) |> map(%, () => "")) catch (error) =>
+          error._tag === "SigningRefused" ? error.reason : error._tag
+      }
+      const calls = effect {
+        const log = path.join(tools, "calls.jsonl")
+        return (try files.exists(log)) ? (try files.readFileString(log)).split("\n").filter((line) => line.startsWith('["sign_target_files_apks"')).length : 0
+      }
+
+      assert.strictEqual(try signed({ keepMacCertificates: true }, "out-kept"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 1)
+
+      assert.match(try signed({}, "out-replaced"), /^vbmeta refused/)
+      assert.strictEqual(try calls, 2)
+
+      assert.strictEqual(try signed({ swapMacLabels: true }, "out-swapped"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 3)
+      assert.strictEqual(try signed({ loseMacSelector: true }, "out-selector"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 4)
+      assert.strictEqual(try signed({ conflictingVendorLabel: true }, "out-conflict"),
+        "Conflicting SELinux mac_permissions assignments in VENDOR/etc/selinux/vendor_mac_permissions.xml")
+      assert.strictEqual(try calls, 5)
+      assert.strictEqual(try signed({}, "out-only-scoped-platform", try fixture.scopedPlatformTarget),
+        "SELinux mac_permissions do not trust exactly the release certificates: no global release platform signer")
+      assert.strictEqual(try calls, 6)
+      assert.strictEqual(try signed({}, "out-conflicting-source-key", undefined, fixture.platformCertSha256),
+        `Source certificate differs from its reviewed APK signer: ${PLATFORM_SOURCE}`)
+      assert.strictEqual(try calls, 6)
+      assert.match(try signed({ macSignerOrder: "packageFirst" }, "out-equivalent-order"), /^vbmeta refused/)
+      assert.strictEqual(try signed({ macSignerOrder: "reverse" }, "out-changed-precedence"),
+        `SELinux mac_permissions do not trust exactly the release certificates: ${MAC_PERMISSIONS.join(", ")}`)
+      assert.strictEqual(try calls, 8)
+      try files.remove(path.join(fixture.checkout, `${PLATFORM_SOURCE}.x509.pem`))
+      assert.strictEqual(try signed({}, "out-missing"), "Release source changed or does not match its lock")
+      assert.strictEqual(try calls, 8)
+    })
+  }
+}, 120_000)

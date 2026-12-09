@@ -8,9 +8,10 @@ import { opaqueId } from node
 
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
-  Machine, canAnswerHeldPull, canCancel, canCloseConnection, canConnect, canLapse, canReply, canSend, currentConnection, handedOver, hasWork, isCurrent, machine,
+  Machine, canAnswerHeldPull, canCancel, canCloseConnection, canConnect, canLapse, canReply, canSend, currentConnection, enabled, handedOver, hasWork, isCurrent, machine,
   type Channel, type ChannelStep, type Event, type Outcome,
 } from "../../gen/agent__surfaceChannel.effect.vibe"
+import { fileReceipt } from "../../gen/_machine.ts"
 import type { LocalRoute, RouteInput } from "@elizaos/agent"
 import type { AgentModule, ModuleFactory } from "../host/module.vibe"
 
@@ -43,6 +44,8 @@ export interface SurfaceChannel {
   currentConnection(): (string | null)!!
   send(command: SurfaceCommand): SurfaceAnswer!SurfaceRefused
   shutdown(): void!!
+  step(event: Event): (ChannelStep | undefined)!!
+  state(): Channel!!
   readonly routes: readonly LocalRoute[]
   readonly run: Run
 }
@@ -139,7 +142,9 @@ export effect function openSurfaceChannel() {
     for (const { id, result } of next.out) {
       const waiting = queued.get(id)
       queued.delete(id)
-      if (waiting !== undefined) try Deferred.succeed(waiting.answer, answerOf(result))
+      if (waiting === undefined) continue
+      try Deferred.succeed(waiting.answer, answerOf(result))
+      fileReceipt("agent__surfaceChannel", "Settlement", next)
     }
     const kept = new Set([...next.state.pending.map((command) => command.id), ...next.state.cancellations])
     for (const [id, wire] of [...wireIds]) {
@@ -306,6 +311,13 @@ export effect function openSurfaceChannel() {
         if (!state.closed) try stepped({ type: "shutdown" })
       })
     },
+    step: effect (event: Event) => {
+      return try serial(effect {
+        if (!enabled(try model.get(), event)) return undefined
+        return try stepped(event)
+      })
+    },
+    state: () => model.get(),
     routes: [
       route("/api/surface/connect", connect),
       route("/api/surface/pull", pull),

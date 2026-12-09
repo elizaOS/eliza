@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -54,7 +55,7 @@ function pagePort(previous: unknown) {
     webNavigation: { onCommitted: event, onHistoryStateUpdated: event, onErrorOccurred: event, getFrame: () => Promise.resolve({ documentId: "page", url: page }) },
     scripting: { executeScript: ({ args }: { args: [unknown] }) => { drawn.push(args[0]); return Promise.resolve([{ frameId: 0, documentId: "page" }]); } },
   };
-  return { chrome, drawn: () => drawn.at(-1), saved: () => protection };
+  return { chrome, drawn: () => drawn.at(-1), saved: () => protection, rules: () => rules };
 }
 
 async function pageAdvice(protection: unknown): Promise<unknown> {
@@ -67,7 +68,15 @@ async function pageAdvice(protection: unknown): Promise<unknown> {
   return page.drawn();
 }
 
-async function installedAdvice(caseId: string, fetchImpl: typeof fetch) {
+async function installedAdvice(
+  caseId: string,
+  fetchImpl: typeof fetch,
+  afterLoad?: (context: {
+    refresh: () => Promise<unknown>;
+    saved: () => unknown;
+    rules: () => readonly { readonly id: number }[];
+  }) => Promise<void>,
+) {
   const page = pagePort(undefined);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
@@ -84,9 +93,11 @@ async function installedAdvice(caseId: string, fetchImpl: typeof fetch) {
     const { advisory } = protection;
     if (!(typeof advisory === "object" && advisory !== null && "refreshAll" in advisory && typeof advisory.refreshAll === "function"))
       throw Error("Missing installed advisory");
-    await (protection.refresh as () => Promise<unknown>)();
+    const refresh = protection.refresh as () => Promise<unknown>;
+    await refresh();
     await (advisory.refreshAll as () => Promise<unknown>)();
-    return { drawn: page.drawn(), saved: page.saved() };
+    if (afterLoad) await afterLoad({ refresh, saved: page.saved, rules: page.rules });
+    return { drawn: page.drawn(), saved: page.saved(), rules: page.rules() };
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -137,31 +148,107 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     });
     expect(requests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
     expect(requests.filter((url) => [primary, commits, mirror].includes(url))).toEqual([primary, commits, mirror]);
-    const savedMirror: unknown = JSON.parse(await readFile(join(cacheDir, "phishing.json"), "utf8"));
+    const phishingCache = join(cacheDir, "phishing.json");
+    const phishingCacheText = await readFile(phishingCache, "utf8");
+    const savedMirror: unknown = JSON.parse(phishingCacheText);
     expect(savedMirror).toMatchObject({ publishedAt: Date.parse(published), downloadedAt: now });
     const certCache = join(cacheDir, "cert-polska.json");
     const certCacheText = await readFile(certCache, "utf8");
     const savedCert: unknown = JSON.parse(certCacheText);
     expect(savedCert).toMatchObject({ url: certEndpoint, publishedAt: Date.parse(certPublished), downloadedAt: now });
+    const malformedMirrorFetch = (seen: string[]): typeof fetch => (url, init) => {
+      const target = feedUrl(url);
+      if (target === mirror) {
+        seen.push(target);
+        expect(init?.redirect).toBe("error");
+        return Promise.resolve(new Response("only-one.example.test\nnot valid host\n", { status: 200 }));
+      }
+      return fromFeeds(threatsPublished, seen)(url, init);
+    };
+    const malformedRequests: string[] = [];
+    const afterBadMirror = createWebsiteReputation({
+      feeds,
+      cacheDir,
+      now: () => now + refreshAge,
+      fetchImpl: malformedMirrorFetch(malformedRequests),
+    });
+    await afterBadMirror.warmup();
+    expect(malformedRequests.filter((url) => [primary, commits, mirror].includes(url))).toEqual([primary, commits, mirror]);
+    await expect(afterBadMirror("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
+    await expect(afterBadMirror("https://only-one.example.test/")).resolves.toMatchObject({ status: "no-known-threat" });
+    await expect(readFile(phishingCache, "utf8")).resolves.toBe(phishingCacheText);
+    const tamperedCacheDir = await mkdtemp(join(tmpdir(), "eliza-protection-tampered-"));
+    try {
+      const badBody = "only-one.example.test\nnot valid host\n";
+      await writeFile(
+        join(tamperedCacheDir, "phishing.json"),
+        JSON.stringify({
+          version: 1,
+          url: primary,
+          publishedAt: Date.parse(published),
+          downloadedAt: now,
+          sha256: createHash("sha256").update(badBody).digest("hex"),
+          body: badBody,
+        }),
+      );
+      const fromTampered = createWebsiteReputation({
+        feeds: [feeds[0]],
+        cacheDir: tamperedCacheDir,
+        now: () => now,
+        fetchImpl: offlineFetch([]),
+      });
+      await expect(fromTampered("https://only-one.example.test/")).resolves.toEqual({
+        status: "unavailable",
+        reason: "feed-unavailable",
+      });
+    } finally {
+      await rm(tamperedCacheDir, { recursive: true, force: true });
+    }
     const offlineRequests: string[] = [];
-    const offline = createWebsiteReputation({ feeds, cacheDir, now: () => now + refreshAge, fetchImpl: offlineFetch(offlineRequests) });
+    const offline = createWebsiteReputation({ feeds, cacheDir, now: () => now + 2 * refreshAge, fetchImpl: offlineFetch(offlineRequests) });
     await offline.warmup();
     expect(offlineRequests.filter((url) => url === certEndpoint)).toEqual([certEndpoint]);
     await expect(offline("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
     await expect(offline("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(offline("https://0.cert.test/")).resolves.toEqual(certBlock);
-    await expect(readFile(certCache, "utf8")).resolves.toBe(certCacheText);
+    await expect(readFile(phishingCache, "utf8")).resolves.toBe(phishingCacheText);
     const stale = createWebsiteReputation({ feeds, cacheDir, now: () => now + 8 * day, fetchImpl: offlineFetch([]) });
     await stale.warmup();
     await expect(stale("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(stale("https://unlisted.example.test/")).resolves.toEqual({ status: "unavailable", reason: "feed-stale" });
+    const futureDated = createWebsiteReputation({ feeds, cacheDir, now: () => now + 9 * day, fetchImpl: fromFeeds("1 Jan 2030 00:00 UTC") });
+    await futureDated.warmup();
+    await expect(futureDated("https://unlisted.example.test/")).resolves.toMatchObject({ status: "no-known-threat" });
+    const futureStale = createWebsiteReputation({ feeds, cacheDir, now: () => now + 17 * day, fetchImpl: offlineFetch([]) });
+    await futureStale.warmup();
+    await expect(futureStale("https://unlisted.example.test/")).resolves.toEqual({ status: "unavailable", reason: "feed-stale" });
     const loadedAt = Date.now();
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt, publishedAt: loadedAt - day, ruleCount: 2 })).toBeNull();
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt, publishedAt: loadedAt - 8 * day, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt - 8 * day, publishedAt: null, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });
     const browserRequests: string[] = [];
-    const mixed = await installedAdvice("mixed", fromFeeds(threatsPublished, browserRequests));
-    expect(browserRequests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
+    let failMirror = false;
+    const mixed = await installedAdvice(
+      "mixed",
+      (url, init) => {
+        if (failMirror && feedUrl(url) === mirror) {
+          browserRequests.push(feedUrl(url));
+          return Promise.resolve(new Response("only-one.example.test\nnot valid host\n", { status: 200 }));
+        }
+        return fromFeeds(threatsPublished, browserRequests)(url, init);
+      },
+      async ({ refresh, saved, rules }) => {
+        expect(browserRequests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
+        const beforeRules = rules();
+        const beforeSaved = saved();
+        failMirror = true;
+        vi.setSystemTime(now + refreshAge + 1);
+        await refresh();
+        expect(rules()).toEqual(beforeRules);
+        expect(saved()).toEqual(beforeSaved);
+      },
+    );
+    expect(browserRequests.filter((url) => url === mirror)).toEqual([mirror, mirror]);
     expect(mixed.saved).toMatchObject({ status: "current", publishedAt: Date.parse(published), ruleCount: 4 });
     expect(mixed.drawn).toBeNull();
     const undated = await installedAdvice("undated", fromFeeds(undefined));

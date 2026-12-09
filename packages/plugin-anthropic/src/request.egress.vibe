@@ -1,0 +1,32 @@
+// spec/anthropic/index.md, "The API key leaves only in the x-api-key header of a request to the selected endpoint"
+module node {
+  import { Redacted } from "effect"
+  import { fetchWithConfidentialInference } from "@elizaos/core"
+  import { declassifyToAnthropicApiKeyHeader } from "../gen/anthropic.effect.vibe"
+  import type { AnthropicApiKey } from "./config.vibe"
+
+  /** @throws {unknown} */
+  export function anthropicFetch(
+    url: string,
+    headers: Record<string, string>,
+    apiKey: AnthropicApiKey | undefined,
+    body: string | undefined,
+    method: "GET" | "POST",
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<Response> {
+    return fetchWithConfidentialInference(
+      url,
+      {
+        method,
+        redirect: "error",
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+        headers: { ...headers, ...(apiKey === undefined ? {} : { "x-api-key": declassifyToAnthropicApiKeyHeader(Redacted.value(apiKey)) }) },
+        ...(body !== undefined ? { body } : {}),
+      },
+      globalThis.fetch,
+    )
+  }
+}
+
+export { anthropicFetch } from node

@@ -1,5 +1,6 @@
 // spec/cloud/identity/signInMethods.md, "Story: Review, link and remove my sign-in methods"
-import { Rejected, apply, decodeState, initial, isFreshReview, isRemovable, reviewExpiresAt, reviewRefusal, type Attempt, type Event, type LinkProof, type Methods, type MethodsEffect, type NotAState, type SubjectHolder } from "../../gen/cloud__identity__signInMethods.effect.vibe"
+import { Rejected, apply, decodeState, initial, isFreshReview, isRemovable, reviewExpiresAt, reviewRefusal, type Attempt, type Event, type LinkProof, type Methods, type MethodsEffect, type NotAState, type SubjectHolder, type MethodsStep } from "../../gen/cloud__identity__signInMethods.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { refused, Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
@@ -26,7 +27,7 @@ const methodsOf = {
   google: { provider: "google", method: "GoogleSignIn" }
 } as const satisfies Record<MethodKind, { readonly provider: string; readonly method: Identity["method"] }>
 
-export const reviewRows = outputRows<Methods, Event, MethodsEffect[], Rejected, NotAState>("method_reviews", { initial, decodeState, apply })
+export const reviewRows = outputRows<Methods, Event, Proven<MethodsStep, "cloud__identity__signInMethods", Event>, Rejected, NotAState>("method_reviews", { initial, decodeState, apply })
 
 schema PhoneSend { phone: string; clientId: string; codeChallenge: string; codeChallengeMethod: "S256" }
 schema PhoneVerify { reviewId: string; phone: string; code: string; clientId: string; codeVerifier: string }
@@ -140,7 +141,10 @@ effect function attemptLink(caller: MethodsCaller, reviewId: string, entry: Entr
   return store.transaction(effect (tx) => {
     const observed = proof.tag === "ProvenThisAttempt" ? try holderOf(tx, caller, entry) : { holder: "NobodyHolds" as SubjectHolder, kindHeld: false }
     const stepped = try stepReview(tx, caller.userId, { type: "link", reviewId, now, proof, holder: observed.holder, kindHeld: observed.kindHeld })
-    for (const action of stepped.out.out) try perform(tx, action, caller, identity, now)
+    for (const action of stepped.out.out) {
+      try perform(tx, action, caller, identity, now)
+      fileReceipt("cloud__identity__signInMethods", action, stepped.out)
+    }
     return stepped.state.outcome
   }) catch effect (failure) => {
     if (failure instanceof Refused) try useUpOnRefusal(caller, reviewId, failure, now)
@@ -154,7 +158,12 @@ effect function attemptUnlink(caller: MethodsCaller, kind: MethodKind | undefine
     const entries = try entriesOf(tx, caller.userId, true)
     const target = entries.find((entry) => entry.kind === kind)
     const stepped = try stepReview(tx, caller.userId, { type: "unlink", reviewId, now, held: target !== undefined, others: entries.filter((entry) => entry !== target).length })
-    if (target !== undefined) for (const action of stepped.out.out) try perform(tx, action, caller, { method: methodsOf[target.kind].method, subject: target.subject }, now)
+    if (target !== undefined) {
+      for (const action of stepped.out.out) {
+        try perform(tx, action, caller, { method: methodsOf[target.kind].method, subject: target.subject }, now)
+        fileReceipt("cloud__identity__signInMethods", action, stepped.out)
+      }
+    }
     return stepped.state.outcome
   })
 }

@@ -1,0 +1,111 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { telegramMediaMaxBytes, type TelegramMediaMime, type TelegramProfilePhotoMime, type TelegramSendMediaKind, type TelegramSendMediaMime } from "@elizaos/plugin-telegram-client"
+
+const allowedDownloadMimes: ReadonlySet<TelegramMediaMime> = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif",
+  "application/pdf", "text/plain", "text/csv", "application/json",
+])
+
+const photoUploadMimes: ReadonlySet<TelegramSendMediaMime> = new Set(["image/jpeg", "image/png", "image/webp"])
+
+const voiceUploadMimes: ReadonlySet<TelegramSendMediaMime> = new Set([
+  "audio/ogg", "audio/opus", "audio/mpeg", "audio/mp4", "audio/webm",
+])
+
+const extensionByMime: Readonly<Record<TelegramSendMediaMime, string>> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "application/json": "json",
+  "audio/ogg": "ogg",
+  "audio/opus": "ogg",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/webm": "webm",
+}
+
+export function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
+  return allowedDownloadMimes.has(mime as TelegramMediaMime)
+}
+
+export function isJpegBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 5 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return false
+  for (let at = bytes.length - 2; at >= 3; at -= 1) {
+    if (bytes[at] === 0xff && bytes[at + 1] === 0xd9) return true
+  }
+  return false
+}
+
+function isPngBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+}
+
+function isGifBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+}
+
+function isWebpBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+}
+
+export function detectImageMediaMime(bytes: Uint8Array): TelegramMediaMime | undefined {
+  if (bytes.length === 0 || bytes.length > telegramMediaMaxBytes) return undefined
+  if (isJpegBytes(bytes)) return "image/jpeg"
+  if (isPngBytes(bytes)) return "image/png"
+  if (isWebpBytes(bytes)) return "image/webp"
+  if (isGifBytes(bytes)) return "image/gif"
+  return undefined
+}
+
+export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8Array): boolean {
+  if (bytes.length === 0 || bytes.length > telegramMediaMaxBytes) return false
+  switch (mime) {
+    case "image/jpeg": return isJpegBytes(bytes)
+    case "image/png": return isPngBytes(bytes)
+    case "image/gif": return isGifBytes(bytes)
+    case "image/webp": return isWebpBytes(bytes)
+    case "application/pdf": return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+    case "text/plain":
+    case "text/csv":
+    case "application/json": return !bytes.includes(0)
+    case "audio/ogg":
+    case "audio/opus": return bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+    case "audio/mpeg": return (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+    case "audio/mp4": return bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+    case "audio/webm": return bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
+  }
+}
+
+export function isMimeAllowedForKind(kind: TelegramSendMediaKind, mime: TelegramSendMediaMime): boolean {
+  if (kind === "photo") return photoUploadMimes.has(mime)
+  if (kind === "voice") return voiceUploadMimes.has(mime)
+  return true
+}
+
+export function decodeValidatedMedia(mime: TelegramSendMediaMime, base64: string): Uint8Array | undefined {
+  const decoded = Base64.decode(base64)
+  if (!Result.isSuccess(decoded)) return undefined
+  return validMediaPayloadBytes(mime, decoded.success) ? decoded.success : undefined
+}
+
+export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base64: string): Uint8Array | undefined {
+  return decodeValidatedMedia(mime, base64)
+}
+
+export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
+  if (fileName === undefined) return undefined
+  const trimmed = fileName.trim()
+  if (trimmed === "" || trimmed.length > 255 || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("\0") || trimmed === "." || trimmed === "..") return undefined
+  return trimmed
+}
+
+export function defaultUploadFileName(kind: TelegramSendMediaKind, mime: TelegramSendMediaMime): string {
+  const ext = extensionByMime[mime]
+  if (kind === "photo") return `photo.${ext}`
+  if (kind === "voice") return `voice.${ext}`
+  return `file.${ext}`
+}

@@ -1,4 +1,4 @@
-// spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone"
+// spec/calendar/actions.md, "A new event the owner put on the phone's own calendar is proposed on the phone"; spec/calendar/actions.md, "The next event and free time are read on the phone where the phone offers those reads"
 import type { IAgentRuntime, Memory } from "@elizaos/core"
 import { deviceTurnFor } from "@elizaos/agent-host"
 import { CALENDAR_CAPABILITY } from "@elizaos/plugin-calendar-client"
@@ -9,4 +9,8 @@ export function phoneCalendarOffered(runtime: IAgentRuntime, message: Memory): b
 
 export function calendarDraftOffered(runtime: IAgentRuntime, message: Memory): boolean {
   return deviceTurnFor(runtime, message)?.capabilities.includes("calendar.draft.v1") === true
+}
+
+export function phoneReadOffered(runtime: IAgentRuntime, message: Memory, capability: string): boolean {
+  return deviceTurnFor(runtime, message)?.capabilities.includes(capability) === true
 }

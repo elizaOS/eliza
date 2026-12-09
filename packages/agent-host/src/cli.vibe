@@ -1,4 +1,5 @@
 // spec/agent/plugins/bundle.md, "A bundle is built only when its load smoke registered each action once under a non-empty name, each promoted action under a listed top-level umbrella"; spec/agent/host/process.md, "The exit code is the boot failure's code, else 0 after a clean release and 1 after a failed one"; spec/agent/host/process.md, "The first signal stops the runtime at once, and a repeated signal joins that stop"; spec/agent/host/launch.md, "Each boot failure has one exit code, and every code outside the table is a crash"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service"
+// spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"; spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -6,12 +7,14 @@ import { Stdio } from "effect/Stdio"
 installNodeRuntimeAdapters()
 import { AGENT_EXIT_CODES, exitCode, readLaunch, LaunchCredentialMissing } from "./host/launch.vibe"
 import { LaunchDocumentRejected } from "@elizaos/agent"
-import { startAgent, AgentBootFailed, AgentStoppedInBoot } from "./host/process.vibe"
+import { startAgent, AgentBootFailed, AgentStoppedInBoot, type AgentStatus, type SwapReport } from "./host/process.vibe"
+import type { PluginReload } from "./host/compose.vibe"
 import { configureMobileDns } from "./host/mobile-dns.vibe"
 import { bundledPluginMap, BundleEntryRefused, type BundledEntry } from "./plugins/profile.vibe"
 import type { ModuleContext, ModuleFactory } from "./host/module.vibe"
 import type { ServiceClass } from "@elizaos/core"
 import { smokeBoot, SmokeNotReleased } from "./bundle/smoke.vibe"
+import { socketScheduledMessagesReader } from "./schedule/scheduled-messages-transport.vibe"
 
 const crashed = 2
 
@@ -63,10 +66,17 @@ export interface ResidentHost {
   readonly environment: Readonly<Record<string, string>>
 }
 
+export interface ReloadChannel {
+  readonly requests: Stream.Stream<PluginReload>
+  serving(status: AgentStatus): void
+  report(report: SwapReport): void
+}
+
 interface AgentCliEntries {
   readonly bundled: readonly BundledEntry[]
   readonly productPlugin?: string | undefined
   readonly runtimeServices?: (host: ResidentHost) => readonly ServiceClass[]
+  readonly reloads?: ReloadChannel | undefined
 }
 
 export type AgentCli<R = never> = AgentCliEntries & (
@@ -94,6 +104,9 @@ let released: number | undefined
 effect function serve<R>(cli: AgentCli<R>) {
   configureMobileDns() catch effect () => { throw new AgentBootFailed({ phase: "Config" }) }
   const input = try readLaunch()
+  const descriptor = input.binding.kind === "socket" && input.launch.callerRole === "owner" && input.launch.account !== undefined
+    ? input.authority.nativeScheduledMessages : undefined
+  const scheduledMessagesReader = descriptor === undefined ? undefined : socketScheduledMessagesReader(descriptor)
   const resident: ResidentHost = { stateDirectory: input.stateDirectory, environment: input.launch.environment ?? {} }
   const hostModules = residentModules(cli, resident)
   const runtimeServices = cli.runtimeServices?.(resident)
@@ -103,11 +116,20 @@ effect function serve<R>(cli: AgentCli<R>) {
     catch: () => new AgentBootFailed({ phase: "Storage" }),
   })
   const agent = try acquireRelease(
-    startAgent({ ...input, bundled, ...(hostModules === undefined ? {} : { hostModules }), ...(runtimeServices === undefined ? {} : { runtimeServices }), ...(snapshot === undefined ? {} : { snapshot }) }),
+    startAgent({
+      ...input, bundled, ...(hostModules === undefined ? {} : { hostModules }),
+      ...(runtimeServices === undefined ? {} : { runtimeServices }), ...(snapshot === undefined ? {} : { snapshot }),
+      ...(scheduledMessagesReader === undefined ? {} : { scheduledMessagesReader }),
+    }),
     (agent) => map(promise(() => agent.stop()), (code) => { released = code }),
     { interruptible: true },
   )
   try sync(() => publishBundleActions(agent.runtime.actions))
+  const reloads = cli.reloads
+  if (reloads !== undefined) {
+    try sync(() => reloads.serving(agent.status))
+    try forkScoped(Stream.runForEach(reloads.requests, (reload) => map(promise(() => agent.swap(reload)), (report) => reloads.report(report))))
+  }
   try never
 }
 

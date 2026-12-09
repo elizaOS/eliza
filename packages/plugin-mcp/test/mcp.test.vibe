@@ -1,15 +1,84 @@
-// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { type Action, type ActionParameters, actionToTool, AgentRuntime, stringToUuid, validateToolArgs } from "@elizaos/core"
-import { McpConnectionPolicy, mcpToolActions, mcpToolParameters } from "../src/index.vibe"
+import { type Action, type ActionParameters, actionToTool, AgentRuntime, serviceOf, type ServiceTypeName, stringToUuid, validateToolArgs } from "@elizaos/core"
+import defaultMcpPlugin, {
+  callMcpTool,
+  createMcpConnectionPolicy,
+  createMcpPlugin,
+  filterMcpEnv,
+  listMcpTools,
+  McpConnectionPolicy,
+  mcpPlugin,
+  mcpProvider,
+  McpRefused,
+  McpService,
+  mcpServiceKey,
+  mcpToolActions,
+  mcpToolParameters,
+  projectMcpSchema,
+  validateMcpHttpUrl,
+} from "../src/index.vibe"
 
 module node {
   import { once } from "node:events"
+  import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer } from "node:http"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
   import { Server } from "@modelcontextprotocol/sdk/server/index.js"
   import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
   import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
   import { Ajv } from "ajv"
+
+  export const nodeExecPath = process.execPath
+
+  export async function writeStdioFixture(): Promise<{ readonly scriptPath: string; readonly cleanup: () => Promise<void> }> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-mcp-stdio-"))
+    const scriptPath = join(dir, "stdio-mcp-server.mjs")
+    const source = [
+      'import readline from "node:readline"',
+      'let callCount = 0',
+      'const tools = [',
+      '  { name: "inspect_env", description: "Read requested environment variables", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"], additionalProperties: false } },',
+      '  { name: "add_pair", description: "Add two integers", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
+      ']',
+      'const send = (payload) => process.stdout.write(JSON.stringify(payload) + "\\n")',
+      'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })',
+      'rl.on("line", (line) => {',
+      '  const trimmed = line.trim()',
+      '  if (!trimmed) return',
+      '  const msg = JSON.parse(trimmed)',
+      '  if (msg.id === undefined) return',
+      '  if (msg.method === "initialize") {',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: msg.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "stdio-fixture", version: "1.0.0" } } })',
+      '    return',
+      '  }',
+      '  if (msg.method === "tools/list") {',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { tools } })',
+      '    return',
+      '  }',
+      '  if (msg.method === "tools/call") {',
+      '    callCount += 1',
+      '    const args = msg.params?.arguments ?? {}',
+      '    if (msg.params?.name === "inspect_env") {',
+      '      const out = Object.fromEntries((args.keys ?? []).map((key) => [key, Object.hasOwn(process.env, key) ? process.env[key] : null]))',
+      '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify(out) }] } })',
+      '      return',
+      '    }',
+      '    if (msg.params?.name === "add_pair") {',
+      '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({ sum: args.a + args.b, callCount }) }] } })',
+      '      return',
+      '    }',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "unknown tool" }] } })',
+      '  }',
+      '})',
+    ].join("\n")
+    await writeFile(scriptPath, source, "utf8")
+    return {
+      scriptPath,
+      cleanup: () => rm(dir, { recursive: true, force: true }),
+    }
+  }
 
   const text = { type: "string" }
   export const deep = (levels: number, leaf: object = { type: "integer" }): object => levels === 0 ? leaf : { type: "object", properties: { next: deep(levels - 1, leaf) }, required: ["next"] }
@@ -17,6 +86,13 @@ module node {
 
   const deep7 = deep(7)
   const deep4 = deep(4)
+  export const payloadWithRequiredAdditionalName = {
+    type: "object",
+    description: "Payload",
+    properties: { a: text },
+    required: ["a", "b"],
+    additionalProperties: true,
+  }
 
   const tools = [
     { name: "push_files", inputSchema: { type: "object", properties: { branch: text, files: { type: "array", items: { type: "object", properties: { path: text, content: text }, required: ["path", "content"], additionalProperties: false } } }, required: ["branch", "files"] } },
@@ -79,12 +155,13 @@ module node {
         required: ["target"],
       },
     },
+    { name: "set_payload", inputSchema: { type: "object", properties: { payload: payloadWithRequiredAdditionalName }, required: ["payload"] } },
   ]
 
   export async function startServer(signal: AbortSignal): Promise<{ connection: { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch }; called: string[]; delivered: unknown[]; stop(): Promise<void> }> {
     const called: string[] = []
     const delivered: unknown[] = []
-    const ajv = new Ajv({ strict: true })
+    const ajv = new Ajv({ strict: true, strictRequired: false })
     const http = createServer((request, response) => {
       const server = new Server({ name: "nested-shape-server", version: "1.0.0" }, { capabilities: { tools: {} } })
       server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
@@ -106,7 +183,7 @@ module node {
     return { connection: { kind: "http", url: new URL(`http://127.0.0.1:${address.port}/mcp`), fetch }, called, delivered, stop: () => new Promise<void>((resolve) => http.close(() => resolve())) }
   }
 }
-import { deep, deepArray, startServer } from node
+import { deep, deepArray, nodeExecPath, payloadWithRequiredAdditionalName, startServer, writeStdioFixture } from node
 
 const server = { serverId: "peer", serverEpoch: 1, transport: "HttpTransport" as const, enabled: true }
 const nested = (levels: number, leaf: unknown): unknown => levels === 0 ? leaf : { next: nested(levels - 1, leaf) }
@@ -145,6 +222,8 @@ const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string | n
   ["resolve_target", { target: { slug: "core" } }, null, true],
   ["resolve_target", { target: {} }, "Argument 'target' did not satisfy any anyOf branch", false],
   ["resolve_target", { target: { issue: "42" } }, "Argument 'target' did not satisfy any anyOf branch", false],
+  ["set_payload", { payload: { a: "present", b: true } }, null, true],
+  ["set_payload", { payload: { a: "present" } }, null, false],
 ]
 
 it.live("An MCP tool's nested argument shapes and omitted schema constraints reach the planner and the server (spec/mcp/index.md, \"A tool's parameters keep the nested shape of its input schema down to a fixed depth\"; spec/mcp/index.md, \"Provider schema projections retain the meaning of omitted constraints in the prompt\")", () => scoped(effect {
@@ -180,6 +259,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const createPage = try planned("create_page")
   const queryItems = try planned("query_items")
   const resolveTarget = try planned("resolve_target")
+  const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
   const shapes = {
     pushFiles,
@@ -200,9 +280,10 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     queryTagsAnyOf: queryItems?.properties.tags?.anyOf,
     queryFlexArrayLevels: arrayLevels(queryItems?.properties.flex),
     resolveTargetAnyOf: resolveTarget?.properties.target?.anyOf,
+    payload: setPayload?.properties.payload,
   }
   try Effect.try(() => {
-    assert.deepStrictEqual(actions.map((entry) => entry.name), ["MCP_PEER_PUSH_FILES", "MCP_PEER_CREATE_PAGE", "MCP_PEER_SUM_IDS", "MCP_PEER_ECHO_VALUE", "MCP_PEER_SET_LABELS", "MCP_PEER_SET_FLAGS", "MCP_PEER_NEST", "MCP_PEER_QUERY_ITEMS", "MCP_PEER_RESOLVE_TARGET"])
+    assert.deepStrictEqual(actions.map((entry) => entry.name), ["MCP_PEER_PUSH_FILES", "MCP_PEER_CREATE_PAGE", "MCP_PEER_SUM_IDS", "MCP_PEER_ECHO_VALUE", "MCP_PEER_SET_LABELS", "MCP_PEER_SET_FLAGS", "MCP_PEER_NEST", "MCP_PEER_QUERY_ITEMS", "MCP_PEER_RESOLVE_TARGET", "MCP_PEER_SET_PAYLOAD"])
     assert.deepStrictEqual(shapes, {
       pushFiles: {
         type: "object",
@@ -240,8 +321,240 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
         { type: "object", properties: { issue: { type: "integer" } }, required: ["issue"], additionalProperties: false },
         { type: "object", properties: { slug: { type: "string" } }, required: ["slug"], additionalProperties: false },
       ],
+      payload: {
+        type: "object",
+        properties: { a: { type: "string" } },
+        required: ["a"],
+        additionalProperties: true,
+        description: `Payload JSON schema: ${JSON.stringify(payloadWithRequiredAdditionalName)}`,
+      },
     })
     assert.deepStrictEqual(outcomes, cases.map(([tool, , refused, delivered]) => ({ tool, refused, called: delivered, delivered })))
     assert.deepStrictEqual(fixture.delivered, cases.filter(([, , , delivered]) => delivered).map(([tool, args]) => ({ [tool]: args })))
+  })
+}), 30_000)
+
+it.live('Stdio transport connects via allowlisted executable, strips dangerous environment variables, and forwards only safe declared environment entries (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => scoped(effect {
+  const fixture = try acquireRelease(tryPromise(() => writeStdioFixture()), (entry) => promise(() => entry.cleanup()))
+  const declaredEnv: Record<string, string> = {
+    MCP_SAFE_MODE: "readonly",
+    NODE_OPTIONS: "--require=./evil.cjs",
+    LD_PRELOAD: "/tmp/evil.so",
+    DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
+    BASH_ENV: "/tmp/evil.sh",
+    HTTP_PROXY: "http://proxy.evil:8080",
+    NPM_CONFIG_REGISTRY: "http://registry.evil",
+    PATH: "/tmp/hijack",
+    BAD_NULL: "bad\0value",
+  }
+  const filtered = filterMcpEnv(declaredEnv)
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      localStdio: {
+        transport: "StdioTransport",
+        command: nodeExecPath,
+        args: [fixture.scriptPath],
+        env: declaredEnv,
+      },
+    },
+  })
+  const stdioServer = { serverId: "localStdio", serverEpoch: 1, transport: "StdioTransport" as const, enabled: true }
+  provide McpConnectionPolicy = policy {
+    const listed = try listMcpTools(stdioServer)
+    const inspected = try callMcpTool(stdioServer, "inspect_env", [
+      { keys: ["MCP_SAFE_MODE", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "HTTP_PROXY", "NPM_CONFIG_REGISTRY", "BAD_NULL"] },
+    ])
+    const textPart = Array.isArray(inspected.content) ? inspected.content[0] : undefined
+    const seenEnv = textPart !== undefined && typeof textPart === "object" && textPart !== null && "text" in textPart && typeof textPart.text === "string"
+      ? try Effect.try(() => JSON.parse(textPart.text) as Record<string, string | null>)
+      : {}
+    try Effect.try(() => {
+      assert.deepStrictEqual(filtered.env, { MCP_SAFE_MODE: "readonly" })
+      assert.ok(filtered.blocked.includes("NODE_OPTIONS"))
+      assert.ok(filtered.blocked.includes("LD_PRELOAD"))
+      assert.ok(filtered.blocked.includes("DYLD_INSERT_LIBRARIES"))
+      assert.ok(filtered.blocked.includes("BASH_ENV"))
+      assert.ok(filtered.blocked.includes("HTTP_PROXY"))
+      assert.ok(filtered.blocked.includes("NPM_CONFIG_REGISTRY"))
+      assert.ok(filtered.blocked.includes("PATH"))
+      assert.ok(filtered.blocked.includes("BAD_NULL"))
+      assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair"])
+      assert.deepStrictEqual(seenEnv, {
+        MCP_SAFE_MODE: "readonly",
+        NODE_OPTIONS: null,
+        LD_PRELOAD: null,
+        DYLD_INSERT_LIBRARIES: null,
+        BASH_ENV: null,
+        HTTP_PROXY: null,
+        NPM_CONFIG_REGISTRY: null,
+        BAD_NULL: null,
+      })
+    })
+  }
+}), 30_000)
+
+it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, disabled servers, and unsafe HTTP URLs (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      shellBin: { transport: "StdioTransport", command: "/bin/sh", args: ["-c", "echo pwn"] },
+      unlisted: { transport: "StdioTransport", command: "curl", args: ["https://example.com"] },
+      nodeEval: { transport: "StdioTransport", command: "node", args: ["-e", "process.exit(0)"] },
+      nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
+      pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
+      denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
+      disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
+      plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
+      credHttp: { transport: "HttpTransport", url: "https://user:secret@mcp.example.com/rpc" },
+      metaHttp: { transport: "HttpTransport", url: "https://169.254.169.254/latest/meta-data" },
+      privateHttp: { transport: "HttpTransport", url: "https://10.0.0.12/mcp" },
+      loopbackHttp: { transport: "HttpTransport", url: "http://127.0.0.1:9999/mcp" },
+      safeHttps: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+    },
+  })
+  effect function attempt(serverId: string, transport: "StdioTransport" | "HttpTransport", enabled = true) {
+    return (effect {
+      const admitted = try policy.admit({ serverId, serverEpoch: 1, transport, enabled })
+      return { admitted: admitted !== undefined, reason: "" }
+    }) catch (error) => ({ admitted: false, reason: error instanceof McpRefused ? error.reason : "unexpected" })
+  }
+
+  const shellResult = try attempt("shellBin", "StdioTransport")
+  const unlistedResult = try attempt("unlisted", "StdioTransport")
+  const evalResult = try attempt("nodeEval", "StdioTransport")
+  const requireResult = try attempt("nodeRequire", "StdioTransport")
+  const pythonResult = try attempt("pythonInline", "StdioTransport")
+  const denoResult = try attempt("denoEval", "StdioTransport")
+  const disabledResult = try attempt("disabledSrv", "StdioTransport")
+  const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
+  const plainHttpResult = try attempt("plainHttp", "HttpTransport")
+  const credHttpResult = try attempt("credHttp", "HttpTransport")
+  const metaHttpResult = try attempt("metaHttp", "HttpTransport")
+  const privateHttpResult = try attempt("privateHttp", "HttpTransport")
+  const loopbackHttpResult = try attempt("loopbackHttp", "HttpTransport")
+  const safeHttpsResult = try attempt("safeHttps", "HttpTransport")
+  const localOptIn = validateMcpHttpUrl("http://127.0.0.1:9999/mcp", true)
+
+  try Effect.try(() => {
+    assert.strictEqual(shellResult.admitted, false)
+    assert.strictEqual(unlistedResult.admitted, false)
+    assert.strictEqual(evalResult.admitted, false)
+    assert.strictEqual(requireResult.admitted, false)
+    assert.strictEqual(pythonResult.admitted, false)
+    assert.strictEqual(denoResult.admitted, false)
+    assert.strictEqual(disabledResult.admitted, false)
+    assert.strictEqual(flagDisabledResult.admitted, false)
+    assert.strictEqual(plainHttpResult.admitted, false)
+    assert.strictEqual(credHttpResult.admitted, false)
+    assert.strictEqual(metaHttpResult.admitted, false)
+    assert.strictEqual(privateHttpResult.admitted, false)
+    assert.strictEqual(loopbackHttpResult.admitted, false)
+    assert.strictEqual(safeHttpsResult.admitted, true)
+    assert.ok("url" in localOptIn && localOptIn.url.hostname === "127.0.0.1")
+  })
+})
+
+it.live('An invocation repairs invalid arguments within the bounded attempts and refuses once attempts are exhausted (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', () => scoped(effect {
+  const fixture = try acquireRelease(tryPromise(() => writeStdioFixture()), (entry) => promise(() => entry.cleanup()))
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      math: {
+        transport: "StdioTransport",
+        command: nodeExecPath,
+        args: [fixture.scriptPath],
+      },
+    },
+  })
+  const mathServer = { serverId: "math", serverEpoch: 1, transport: "StdioTransport" as const, enabled: true }
+  provide McpConnectionPolicy = policy {
+    const repaired = try callMcpTool(mathServer, "add_pair", [
+      { a: "not-an-int", b: 2 },
+      { a: 4, b: 5 },
+    ])
+    const textPart = Array.isArray(repaired.content) ? repaired.content[0] : undefined
+    const parsed = textPart !== undefined && typeof textPart === "object" && textPart !== null && "text" in textPart && typeof textPart.text === "string"
+      ? try Effect.try(() => JSON.parse(textPart.text) as { sum: number; callCount: number })
+      : { sum: 0, callCount: 0 }
+
+    const exhausted = (effect {
+      try callMcpTool(mathServer, "add_pair", [
+        { a: "bad-1", b: 1 },
+        { a: "bad-2", b: 2 },
+        { a: "bad-3", b: 3 },
+        { a: 10, b: 20 },
+      ])
+      return { refused: false, reason: "" }
+    }) catch (error) => ({ refused: error instanceof McpRefused, reason: error instanceof McpRefused ? error.reason : "" })
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(parsed, { sum: 9, callCount: 1 })
+      assert.strictEqual(exhausted.refused, true)
+      assert.strictEqual(exhausted.reason, "invalid tool arguments")
+    })
+  }
+}), 30_000)
+
+it.live('projectMcpSchema partitions wire and instruction constraints and McpService/mcpProvider/mcpPlugin expose live lifecycle and reconnect (spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => scoped(effect {
+  const fixture = try acquireRelease(tryPromise((signal) => startServer(signal)), (entry) => promise(() => entry.stop()))
+  const projection = projectMcpSchema({
+    type: "object",
+    properties: {
+      slug: { type: "string", pattern: "^[a-z]+$", format: "hostname", minLength: 3 },
+    },
+    required: ["slug"],
+  })
+  const plugin = createMcpPlugin({
+    servers: {
+      peer: {
+        transport: "HttpTransport",
+        url: fixture.connection.url.toString(),
+        fetch: fixture.connection.fetch,
+      },
+    },
+    allowLocalHttp: true,
+  })
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+  const serviceClass = plugin.services?.[0]
+  if (serviceClass === undefined) {
+    try Effect.try(() => assert.fail("Expected mcpPlugin service"))
+    return
+  }
+  const started = try tryPromise(() => serviceClass.start(runtime))
+  runtime.services.set(McpService.serviceType as ServiceTypeName, [started])
+  const loaded = serviceOf(runtime, mcpServiceKey)
+  const ownerId = try Effect.try(() => stringToUuid("owner"))
+  const roomId = try Effect.try(() => stringToUuid("room"))
+  const message = { entityId: ownerId, roomId, content: { text: "status" } }
+  const initialState = { values: {}, data: {}, text: "" }
+  const providerBefore = try tryPromise(() => mcpProvider.get(runtime, message, initialState))
+  const directService = McpService.create({
+    servers: {
+      peer: {
+        transport: "HttpTransport",
+        url: fixture.connection.url.toString(),
+        fetch: fixture.connection.fetch,
+      },
+    },
+    allowLocalHttp: true,
+  })
+  const connected = try tryPromise(() => directService.connect("peer"))
+  const reconnected = try tryPromise(() => directService.reconnect("peer"))
+  try tryPromise(() => directService.stop())
+  const afterStop = directService.getServers()
+  try Effect.try(() => {
+    assert.strictEqual(defaultMcpPlugin, mcpPlugin)
+    assert.strictEqual(mcpPlugin.name, "@elizaos/plugin-mcp")
+    assert.strictEqual(mcpProvider.name, "MCP_SERVERS")
+    assert.deepStrictEqual(mcpProvider.roleGate, { minRole: "ADMIN" })
+    assert.deepStrictEqual(mcpProvider.contexts, ["connectors"])
+    assert.deepStrictEqual(projection.wireConstraints, ["RequiredConstraint"])
+    assert.deepStrictEqual([...projection.instructionConstraints].sort(), ["BoundsConstraint", "FormatConstraint", "PatternConstraint"])
+    assert.strictEqual(loaded?.getServers().length, 1)
+    assert.ok(providerBefore.text?.includes("peer (connected, epoch 1)"))
+    assert.strictEqual(connected?.status, "connected")
+    assert.strictEqual(connected?.server.serverEpoch, 1)
+    assert.strictEqual(reconnected?.status, "connected")
+    assert.strictEqual(reconnected?.server.serverEpoch, 2)
+    assert.strictEqual(reconnected?.reconnectAttempts, 1)
+    assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)

@@ -32,7 +32,7 @@ public final class AgentConfig {
   private static final Pattern VIEW_ID = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
   private static final Pattern VIEW_PATH = Pattern.compile("/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+");
   private static final Pattern VIEW_ALIAS = Pattern.compile("[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?");
-  private static final int MAX_VIEWS = 32, MAX_VIEW_BYTES = 16384;
+  private static final int MAX_VIEWS = 64, MAX_VIEW_BYTES = 16384;
   private static final int OWN_KEY_MAX_UNITS = 1024;
   private static final BigDecimal SAFE_INTEGER = BigDecimal.valueOf(9007199254740991L);
   private static final Set<String> HOST_KEYS = Set.of("schema", "service", "notification", "routes", "nativeRoutes", "cloud", "model", "embeddings",
@@ -294,7 +294,7 @@ public final class AgentConfig {
 
   private static List<Object> views(Object value) throws Refused {
     List<Object> views = list(value);
-    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 32");
+    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 64");
     Set<String> names = new HashSet<>(), paths = new HashSet<>();
     List<Object> out = new ArrayList<>();
     for (Object item : views) {

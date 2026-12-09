@@ -366,8 +366,9 @@ The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
 the Worker's other bindings, and its database from Hyperdrive. The standalone
 Eliza Worker uses `cachedCloudWorker` in staging and production. Before
-chat, batch speech or realtime speech reaches a provider, it records durable
-dispatch with the exact public supplier permit. A realtime window records
+chat, batch speech, realtime speech or a map tile reaches a provider, it
+records durable dispatch, with the exact public supplier permit for chat and
+speech. A realtime window records
 both directions before starting either provider. Clef records each provider
 attempt before calling the model. These rules apply to account-funded and
 sponsored work.
@@ -378,8 +379,8 @@ to include its Google mount. Those Workers dispatch after one read-only
 cache decision and schedule validation and usage recording outside the
 response path. Concurrent paid requests can spend against the same
 observation and a terminated Worker can lose a receipt. Chat, model
-discovery, batch speech, the speech relay and Clef use the deployment’s
-shared Redis-compatible cache.
+discovery, batch speech, the speech relay, Clef and map tiles use the
+deployment’s shared Redis-compatible cache.
 The Worker reads a credential decision once and schedules revalidation with
 its own database connection. Identity, price and funding refreshes and usage
 receipts run under the Worker lifetime. A miss returns a retry time while

@@ -112,7 +112,7 @@ lemma PipelineSnapshotFold(first: seq<Hook>, second: seq<Hook>, cursor: Pipeline
   requires cursor.matches && 0 <= cursor.position && cursor.position + |first| <= |second|
   requires forall i :: 0 <= i < |first| ==> first[i] == second[cursor.position+i]
   ensures Std.Collections.Seq.FoldLeft((point: PipelineOrderCheck, entry: Hook) =>
-    PipelineOrderCheck(point.position+1,point.matches && samePipelineHook(entry,(if 0 <= point.position < |second| then second[point.position] else missingHook))),cursor,first).matches
+    PipelineOrderCheck(point.position+1,point.matches && samePipelineHook(entry,nthOr0_core__hooks(second, point.position, missingHook))),cursor,first).matches
   decreases |first|
 {
   reveal Std.Collections.Seq.FoldLeft();

@@ -1,5 +1,6 @@
 // spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
-import { Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { Service, serviceKey, serviceOf, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { notesRecordingCleanupVerifierService, notesService } from "../gen/notes__audioCustody.effect.vibe"
 import { sourceStillExact } from "../gen/notes__records.effect.vibe"
 import { cleanupVerifier, mayAcknowledgeCleanup, verifierProvedErase, type VerifierAnswer } from "../gen/notes__trash.effect.vibe"
 import {
@@ -47,17 +48,31 @@ module edge {
 import { isoOf, newUuid, priorNotesFile, readPriorNotes, sourceHash } from edge
 import { runNotesEffect as run } from "@elizaos/plugin-notes-client"
 
-const notesServiceType = "notes"
-
-const notesRecordingCleanupVerifierServiceType = "notes-recording-cleanup-verifier"
+const notesServiceType = notesService.instance.key
 
 const notesTrashRetentionSetting = "ELIZA_NOTES_TRASH_RETENTION_DAYS"
 
 export const notesStateUpdatedEvent = "notes:state-updated"
 
-interface NotesRecordingCleanupVerifier {
-  verifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
+abstract class NotesRecordingCleanupVerifierService extends Service {
+  static override readonly serviceType = notesRecordingCleanupVerifierService.instance.key
+  static override readonly allowsMultiple = notesRecordingCleanupVerifierService.instance.allowsMultiple
+  abstract verifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
 }
+
+abstract class NotesServiceBase extends Service implements NotesRecordingCleanupHost {
+  static override readonly serviceType = notesService.instance.key
+  static override readonly allowsMultiple = notesService.instance.allowsMultiple
+  abstract snapshot(): Promise<NotesSnapshot>
+  abstract matchesSavedEditor(noteId: string, query: string): Promise<boolean>
+  abstract canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
+  abstract acknowledgeTrashRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
+  abstract sourceReference(note: StickyNote): NoteSourceReference
+  abstract assertSourceReference(reference: unknown): Promise<void>
+}
+
+const notesServiceKey = serviceKey(notesService.instance, NotesServiceBase)
+const notesRecordingCleanupVerifierKey = serviceKey(notesRecordingCleanupVerifierService.instance, NotesRecordingCleanupVerifierService)
 
 export type VerifyRecordingCleanup = (receipt: NotesTrashRecordingCleanup, signal?: AbortSignal) => Promise<unknown>
 
@@ -66,15 +81,8 @@ export interface NotesRecordingCleanupHost {
   acknowledgeTrashRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
 }
 
-function isRecordingCleanupHost(value: unknown): value is NotesRecordingCleanupHost {
-  return typeof value === "object" && value !== null
-    && "canVerifyRecordingCleanup" in value && typeof value.canVerifyRecordingCleanup === "function"
-    && "acknowledgeTrashRecordingCleanup" in value && typeof value.acknowledgeTrashRecordingCleanup === "function"
-}
-
 export function notesRecordingCleanupHost(runtime: IAgentRuntime): NotesRecordingCleanupHost | undefined {
-  const found: unknown = runtime.getService(notesServiceType)
-  return isRecordingCleanupHost(found) ? found : undefined
+  return serviceOf(runtime, notesServiceKey) ?? undefined
 }
 
 export interface NoteSourceReference {
@@ -273,10 +281,6 @@ export function notesCollection(host: NotesHost): NotesCollection {
   }
 }
 
-function isVerifier(value: unknown): value is NotesRecordingCleanupVerifier {
-  return typeof value === "object" && value !== null && "verifyRecordingCleanup" in value && typeof value.verifyRecordingCleanup === "function"
-}
-
 export interface NotesOptions {
   readonly stateDirectory?: string
   readonly verifyRecordingCleanup?: VerifyRecordingCleanup
@@ -297,16 +301,17 @@ export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions =
     newOperationId: newUuid,
     ...(options.verifyRecordingCleanup === undefined ? {} : { verifyRecordingCleanup: options.verifyRecordingCleanup }),
     registeredVerifier: () => {
-      const found: unknown = runtime.getService(notesRecordingCleanupVerifierServiceType)
-      return isVerifier(found) ? (receipt, signal) => found.verifyRecordingCleanup(receipt, signal) : undefined
+      const found = serviceOf(runtime, notesRecordingCleanupVerifierKey)
+      return found !== null ? (receipt, signal) => found.verifyRecordingCleanup(receipt, signal) : undefined
     },
     ...(options.publish === undefined ? {} : { published: options.publish }),
   }
 }
 
 export function notesServiceClass(notes: NotesCollection): ServiceClass {
-  return class NotesService extends Service implements NotesRecordingCleanupHost {
-    static override serviceType = notesServiceType
+  return class NotesService extends NotesServiceBase {
+    static override readonly serviceType = notesServiceType
+    static override readonly allowsMultiple = notesService.instance.allowsMultiple
     override capabilityDescription = "The owner's durable Notes: saved notes, Trash and recording cleanup"
     readonly notes: NotesCollection = notes
 
@@ -314,28 +319,28 @@ export function notesServiceClass(notes: NotesCollection): ServiceClass {
       return Promise.resolve(new NotesService(runtime))
     }
 
-    snapshot(): Promise<NotesSnapshot> {
+    override snapshot(): Promise<NotesSnapshot> {
       return run(notes.snapshot())
     }
 
-    async matchesSavedEditor(noteId: string, query: string): Promise<boolean> {
+    override async matchesSavedEditor(noteId: string, query: string): Promise<boolean> {
       const { notes: matches } = await run(notes.list(query.trim() === noteId ? { noteId } : { content: query }))
       return matches.length === 1 && matches[0]?.id === noteId
     }
 
-    canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
+    override canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
       return run(notes.canVerifyRecordingCleanup(receipt, signal))
     }
 
-    acknowledgeTrashRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
+    override acknowledgeTrashRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
       return run(notes.acknowledgeTrashRecordingCleanup(receipt, signal))
     }
 
-    sourceReference(note: StickyNote): NoteSourceReference {
+    override sourceReference(note: StickyNote): NoteSourceReference {
       return notes.sourceReference(note)
     }
 
-    assertSourceReference(reference: unknown): Promise<void> {
+    override assertSourceReference(reference: unknown): Promise<void> {
       return run(notes.assertSourceReference(reference))
     }
 

@@ -1,7 +1,8 @@
 // spec/core/services.md, "Story: Acquire a declared service"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { isPassiveConnectorSource } from "../connectors.vibe"
 import { foreign, foreignSync, promised } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import type { MessageEventData } from "../types/agent-event.vibe"
 import type { ActionEventPayload, EvaluatorEventPayload, MessagePayload, RunEventPayload } from "../types/events.vibe"
@@ -49,7 +50,7 @@ function reportBridgeFailure(
     {
       src: "agent-event-bridge",
       scope,
-      err: errorText(error),
+      err: formatError(error),
       ...context,
     },
     message,
@@ -98,17 +99,23 @@ function readAttachments(value: unknown): boolean {
   )
 }
 
+const bridgeAgentEventServiceKey = serviceContractKey(
+  ServiceType.AGENT_EVENT,
+  (found): found is AgentEventService =>
+    typeof found === "object" && found !== null && typeof (found as AgentEventService).emitActionStart === "function",
+)
+
+const bridgeNotificationServiceKey = serviceContractKey(
+  ServiceType.NOTIFICATION,
+  (found): found is NotificationServiceLike =>
+    typeof found === "object" && found !== null && typeof (found as Partial<NotificationServiceLike>).notify === "function",
+)
+
 function resolveAgentEventService(
   runtime: RuntimeServiceHost,
 ): AgentEventService | null {
   try {
-    const service = runtime.getService(ServiceType.AGENT_EVENT)
-    if (
-      service
-      && typeof (service as AgentEventService).emitActionStart === "function"
-    ) {
-      return service as AgentEventService
-    }
+    return serviceOf(runtime, bridgeAgentEventServiceKey)
   } catch (error) {
     reportBridgeError(
       runtime,
@@ -123,11 +130,7 @@ function resolveNotificationService(
   runtime: RuntimeServiceHost,
 ): NotificationServiceLike | null {
   try {
-    const service = runtime.getService(ServiceType.NOTIFICATION)
-    const candidate = service as Partial<NotificationServiceLike>
-    if (candidate && typeof candidate.notify === "function") {
-      return candidate as NotificationServiceLike
-    }
+    return serviceOf(runtime, bridgeNotificationServiceKey)
   } catch (error) {
     reportBridgeError(
       runtime,

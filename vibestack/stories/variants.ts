@@ -12,7 +12,7 @@ export interface Story {
 /** A story as the generated file writes it: `args` is source text. */
 /** `refuses`: the story renders the component disabled or loading, so its generated `play` checks nothing it was handed fires. */
 interface Planned { export: string; args: string; play?: string; refuses: boolean }
-export interface Plan { id: string; title: string; base: string; samples: number; stories: Planned[]; catalog: Story[]; diagnostics: string[] }
+export interface Plan { id: string; title: string; base: string; samples: number; usesFn: boolean; stories: Planned[]; catalog: Story[]; diagnostics: string[] }
 
 /** Source text standing for a value, such as `fn()`; the catalog leaves it out. */
 class Code {
@@ -72,17 +72,20 @@ export function plan(c: Found, cap: number): Plan {
   }
   const plain = { ...base, ...args };
   const result = { id, title, samples: meta?.schema ? SAMPLES : 0, base: `{ ${[...fields(base), ...(meta?.schema ? ["...samples[0]"] : []), ...(meta ? ["...given.args"] : [])].join(", ")} }` };
+  const baseUsesFn = Object.values(base).some((value) => value instanceof Code && value.text === "fn()");
   // A part is shown by the stories of the component it belongs to, unless it describes itself.
-  if (c.part && !meta && !c.manual) return { ...result, stories: [], catalog: [], diagnostics: [] };
-  if (diagnostics.length) return { ...result, stories: [], catalog: [], diagnostics };
+  if (c.part && !meta && !c.manual) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics: [] };
+  if (diagnostics.length) return { ...result, usesFn: false, stories: [], catalog: [], diagnostics };
 
-  const all: { name: string; kind: Story["kind"]; code: string; shown: Record<string, unknown>; refuses: boolean }[] = [];
+  const all: { name: string; kind: Story["kind"]; code: string; shown: Record<string, unknown>; refuses: boolean; usesFn: boolean }[] = [];
   const add = (label: string, kind: Story["kind"], set: Record<string, unknown>, from = ["base"], shown: Record<string, unknown> = { ...plain, ...set }) => {
-    // A disabled or loading story gets a spy for the click every element can take, unless the type gave one already.
+    // A disabled or loading story gets a spy for the click every element can take, unless the type or metadata gave one already.
     const refuses = shown.disabled === true || shown.loading === true;
-    const spied = refuses && !(base.onClick instanceof Code) ? { ...set, onClick: new Code("fn()") } : set;
+    const hasClick = (from.includes("base") && (base.onClick instanceof Code || "onClick" in args)) || "onClick" in shown;
+    const addSpy = refuses && !hasClick;
+    const spied = addSpy ? { ...set, onClick: new Code("fn()") } : set;
     const code = `{ ${[...from.map((f) => `...${f}`), ...fields(spied)].join(", ")} }`;
-    if (!all.some((s) => s.name === pascal(label))) all.push({ name: pascal(label), kind, code, shown, refuses });
+    if (!all.some((s) => s.name === pascal(label))) all.push({ name: pascal(label), kind, code, shown, refuses, usesFn: addSpy });
   };
   const prop = (...names: string[]) => c.props.find((p) => names.includes(p.name));
 
@@ -133,6 +136,7 @@ export function plan(c: Found, cap: number): Plan {
   if (manual && !theirs) diagnostics.push(`${c.name}: ${basename(manual.file)} needs \`title: "${title}"\` in its default export to sit with the generated stories`);
   return {
     ...result,
+    usesFn: baseUsesFn || kept.some((s) => s.usesFn),
     diagnostics,
     stories: kept.map((s) => ({ export: s.name, args: s.code, play: meta?.play.find((key) => pascal(key) === s.name), refuses: s.refuses })),
     catalog: [

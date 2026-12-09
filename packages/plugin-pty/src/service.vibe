@@ -1,21 +1,23 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 
 module node {
-  import { ElizaError, type IAgentRuntime, logger, Service } from "@elizaos/core"
+  import { ElizaError, type IAgentRuntime, logger, Service, serviceContractKey } from "@elizaos/core"
   import { validIdleTimeoutMs } from "../gen/pty__policy.ts"
   import {
     PtyConsoleBridge,
     PtySessionStore,
+    type PoolProof,
     type PtySessionStoreOptions,
     type PtySpawnResolver,
+    type SentAndWaited,
   } from "./session-store.vibe"
+  import type { StoreDriver } from "./senders.auth.vibe"
   import type {
     BoundedOutputOptions,
     BoundedOutputResult,
     PtySessionInfo,
     PtySpawnSpec,
     SendAndWaitOptions,
-    SendAndWaitResult,
   } from "./types.vibe"
 
   const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -94,13 +96,13 @@ module node {
       return this.store.start(spec)
     }
 
-    async stopSession(sessionId: string): Promise<void> {
-      return this.store.stop(sessionId)
+    async stopSession(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+      return this.store.stop(sessionId, by)
     }
 
     /** @throws {ElizaError} */
-    resizeSession(sessionId: string, cols: number, rows: number): void {
-      this.store.resize(sessionId, cols, rows)
+    resizeSession(sessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
+      return this.store.resize(sessionId, cols, rows, by)
     }
 
     /** @throws {never} */
@@ -123,8 +125,8 @@ module node {
       return this.store.readBoundedOutput(sessionId, opts)
     }
 
-    async sendAndWait(sessionId: string, input: string, opts?: SendAndWaitOptions): Promise<SendAndWaitResult | undefined> {
-      return this.store.sendAndWait(sessionId, input, opts)
+    async sendAndWait(sessionId: string, input: string, by: StoreDriver, opts?: SendAndWaitOptions): Promise<SentAndWaited | undefined> {
+      return this.store.sendAndWait(sessionId, input, by, opts)
     }
 
     async stop(): Promise<void> {
@@ -132,7 +134,12 @@ module node {
       logger.info("[plugin-pty] PTY_SERVICE stopped; all sessions killed")
     }
   }
+
+  export const ptyServiceKey = serviceContractKey(
+    PtyService.serviceType,
+    (found: unknown): found is PtyService => found instanceof PtyService,
+  )
 }
 
-import { PtyService, resolveIdleTimeoutMs } from node
-export { PtyService, resolveIdleTimeoutMs }
+import { PtyService, ptyServiceKey, resolveIdleTimeoutMs } from node
+export { PtyService, ptyServiceKey, resolveIdleTimeoutMs }

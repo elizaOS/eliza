@@ -4,6 +4,7 @@ import { host, startInProcess, SupportFailed } from "./support/kernel.vibe"
 
 module node {
   import { createServer, type ServerResponse } from "node:http"
+  import { Effect } from "effect"
   import { createRuntimeJsonClient, RuntimeRequestError, type RuntimeJsonBridge, type RuntimeStatus, type RuntimeStream, type RuntimeStreamFrame } from "@elizaos/agent"
 
   const failure = (error: unknown) => error instanceof RuntimeRequestError
@@ -119,7 +120,7 @@ module node {
       start() {
         calls.push("start")
         phase = "starting"
-        setTimeout(() => { phase = "running" }, 20)
+        Effect.runFork(Effect.sleep("20 millis").pipe(Effect.andThen(Effect.sync(() => { phase = "running" }))))
         return Promise.resolve({ available: true, state: phase })
       },
       restart() {
@@ -182,7 +183,7 @@ module node {
       const whole = await client.stream("/whole", { text: "hi" }, undefined, { "x-eliza-device-capabilities": "notes.query.v1" })
       const read = { status: whole.status, run: whole.headers["x-run"], text: await readAll(whole) }
       const refreshed = await firstThen(await client.stream("/held", { text: "hi" }), () => client.refreshNativeAccount())
-      for (let tries = 0; tries < 50 && aborts.length === 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+      for (let tries = 0; tries < 50 && aborts.length === 0; tries += 1) await Effect.runPromise(Effect.sleep("10 millis"))
       return { read, refreshed, aborts }
     } finally {
       for (const response of open) response.destroy()

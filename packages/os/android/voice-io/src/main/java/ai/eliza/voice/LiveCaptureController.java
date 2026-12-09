@@ -1,4 +1,4 @@
-// spec/os/voice/microphone.md, "Story: Share the microphone between live capture and dictation"; spec/os/voice/microphone.md, "Story: Dictate a draft while live capture was running"; spec/os/voice/liveCapture.md, "A routed capture sends its segments only to the owner's agent, in order and bounded, and a stop cuts them off"
+// spec/os/voice/microphone.md, "Story: Share the microphone between live capture and dictation"; spec/os/voice/microphone.md, "Story: Dictate a draft while live capture was running"; spec/os/voice/liveCapture.md, "A routed capture sends its segments only to the owner's agent, in order and bounded, and a stop cuts them off"; spec/os/voice/liveCapture.md, "Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported"
 // Copied from eliza-develop plugins/plugin-local-inference/native/android/src/main/java/ai/eliza/voice/LiveCaptureController.java
 package ai.eliza.voice;
 
@@ -68,17 +68,23 @@ public final class LiveCaptureController {
  public interface Sink {
   void frames(String captureId,JSONArray frames,JSONArray vad,float peak);
   void ended(String captureId,String error);
-  /** Speech sustained for the capture's barge-in run; false asks again on the next window of the run. */
-  default boolean bargeIn(String captureId,long atMs){return true;}
+  /** A reply is still playing over this capture, which is routed to the owner's agent, and no ask for the words heard so far waits for its answer. Runs on the capture thread. */
+  default boolean canHearSoFar(String captureId){return false;}
+  /** Asks the owner's agent for the words heard so far, after every frame already delivered; false when the capture is not routed or an ask still waits. */
+  default boolean hearSoFar(String captureId){return false;}
  }
  /** The bounded route of one capture's VAD segments to the owner's agent. */
  public interface Pipe {
-  interface Sink {void result(JSONObject value);void failed(String code);}
+  interface Sink {void result(JSONObject value);void failed(String code);default void soFar(JSONObject value){}}
   boolean start(Executor executor);
   CompletableFuture<Boolean> ready();
   /** The warm-up deadline passed: fail once as {@code TRANSPORT} unless {@link #ready} already succeeded or the pipe was cancelled or finished. */
   void expire();
   boolean offer(JSONArray frames,JSONArray vad);
+  /** No ask waits for its answer, and the pipe is neither cut off nor closing. */
+  boolean canHearSoFar();
+  /** Asks for the words heard so far after every frame offered; false while an ask waits, after the cutoff, or once closing. */
+  boolean hearSoFar();
   void cutoff(double atMs);
   CompletableFuture<Boolean> close(boolean discard,double atMs);
  }
@@ -90,14 +96,16 @@ public final class LiveCaptureController {
   /** Runs on the serial capture worker immediately before native acquisition.
    * Hosts release another microphone mode here, or throw to refuse the start. */
   default void beforeCapture(long epoch,boolean reopen)throws Exception{}
-  /** The capture for {@code id} with the gate timing, barge-in reports and reopen flag of {@code options}. */
+  /** The capture for {@code id} with the gate timing, so-far asks and reopen flag of {@code options}. */
   Capture capture(String id,Sink sink,LiveCaptureOptions options)throws Exception;
   void frames(String id,JSONArray frames,JSONArray vad,float peak);
   void ended(String id,String error);
   /** A piped final transcript ({@code error} null) or a pipe failure code ({@code value} null). */
   default void transcript(String id,JSONObject value,String error){}
-  /** Sustained speech on a barge-in capture; see {@link Sink#bargeIn}. Runs on the capture thread. */
-  default boolean bargeIn(String id,long atMs){return true;}
+  /** A reply is still playing; see {@link Sink#canHearSoFar}. Runs on the capture thread. */
+  default boolean replying(String id){return false;}
+  /** The words the owner's agent heard so far in the open segment of capture {@code id}: {@code {turnId, text, heardMs, levelDbfs}}. */
+  default void heardSoFar(String id,JSONObject value){}
  }
  /** Opens the owner-bound pipe for one capture; throws when no owner is enrolled. */
  public interface Route { Pipe open(Pipe.Sink sink,String id,String roomId)throws Exception; }
@@ -148,7 +156,7 @@ public final class LiveCaptureController {
   * user-initiated start clears that.
   */
  public void start(LiveCaptureAdmission.Ticket ticket,boolean echoCancel,Route route,String roomId,boolean reopen,Started result){start(ticket,LiveCaptureOptions.of(echoCancel),route,roomId,reopen,result);}
- /** As above, with the gate timing and barge-in reports of {@code options}. */
+ /** As above, with the gate timing and so-far asks of {@code options}. */
  public void start(LiveCaptureAdmission.Ticket ticket,LiveCaptureOptions options,Route route,String roomId,boolean reopen,Started result){
   final String id=ticket.id;final long epoch=ticket.epoch;
   submit(worker,()->{
@@ -162,6 +170,7 @@ public final class LiveCaptureController {
    final Pipe pipe;
    final Pipe.Sink pipeSink=new Pipe.Sink(){
     public void result(JSONObject value){if(host.open(epoch)&&admission.events(ticket))host.transcript(id,value,null);}
+    public void soFar(JSONObject value){if(host.open(epoch)&&admission.events(ticket))host.heardSoFar(id,value);}
     public void failed(String code){
      if(!admission.events(ticket))return;
      boolean asr="ASR_FAILED".equals(code);
@@ -195,7 +204,8 @@ public final class LiveCaptureController {
      private boolean admitted(){return host.open(epoch)&&admission.events(ticket);}
      public void frames(String captureId,JSONArray frames,JSONArray vad,float peak){if(!admitted())return;host.frames(captureId,pipe==null?frames:new JSONArray(),vad,peak);if(pipe!=null)pipe.offer(frames,vad);}
      public void ended(String captureId,String error){if(!host.open(epoch)||!admission.end(ticket))return;host.ended(captureId,error);if(error!=null&&pipe!=null)pipe.close(true,now());}
-     public boolean bargeIn(String captureId,long atMs){return admitted()&&host.bargeIn(captureId,atMs);}
+     public boolean canHearSoFar(String captureId){return admitted()&&pipe!=null&&pipe.canHearSoFar()&&host.replying(captureId);}
+     public boolean hearSoFar(String captureId){return admitted()&&pipe!=null&&pipe.hearSoFar();}
     },options.reopening(reopen));
    }catch(Exception|Error unavailable){closePipe(id,true,now());result.refused("Live capture could not start",CAPTURE);return;}
    // Publish cancellation before native startup. The callback only marks and schedules: no join on the caller.

@@ -1,3 +1,81 @@
-// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
 export { phoneClient, telephonyPlugin, TELEPHONY_CALL_LOG_MAX } from "@elizaos/os-bridges"
 export type { PhoneNumber, VoicemailId, TelephonyPermissionState, TelephonyRole, TelephonyAccessKind, TelephonyRoleState, TelephonySubscription, TelephonyStatus, ImageCapability, TelephonyCallType, TelephonyCallLogEntry, RecentCallsAsk, RecentCallsPage, RecentCallsRefusal, TelephonyHandoffStatus, TelephonyHandoffResult, DialReport, PlaceCallStatus, PlaceCallResult, PlaceReport, PhoneNetworkType, PhoneLine, PhoneInfo, VoicemailCarrierState, VoicemailStatus, VoicemailEntry, VoicemailList, ListedVoicemail, VoicemailListing, VoicemailFetchStatus, VoicemailAudio, VoicemailPcm, VoicemailWriteStatus, VoicemailDeletionReport, VoicemailWriteReport, VoicemailRefusalReason, PhoneNativePlugin, PhoneClient } from "@elizaos/os-bridges"
+export type { PhoneAuthority, PhoneOperation } from "../gen/nativePhone.effect.vibe"
+
+import { phoneClient, TELEPHONY_CALL_LOG_MAX } from "@elizaos/os-bridges"
+import type { PhoneClient, RecentCallsAsk, TelephonyStatus } from "@elizaos/os-bridges"
+import { mayUseNativePhone, type PhoneAuthority, type PhoneOperation } from "../gen/nativePhone.effect.vibe"
+
+export error NativePhoneRefused { operation: PhoneOperation; authority: PhoneAuthority }
+
+export interface PhoneAuthorityOptions {
+  readonly owner?: boolean
+  readonly callGrant?: boolean
+  readonly telecomAvailable?: boolean
+}
+
+export function phoneAuthorityFromStatus(status: TelephonyStatus, options: PhoneAuthorityOptions = {}): PhoneAuthority {
+  return {
+    supported: status.voiceCapable,
+    dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
+    telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
+    callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
+    historyGrant: status.permissions.callLog === "granted",
+    owner: options.owner ?? true,
+  }
+}
+
+effect function requirePhoneAuthority(authority: PhoneAuthority, operation: PhoneOperation): void!NativePhoneRefused {
+  if (!mayUseNativePhone(authority, operation)) {
+    throw new NativePhoneRefused({ operation, authority })
+  }
+}
+
+effect function authorizePhoneOperation(
+  device: PhoneClient,
+  options: PhoneAuthorityOptions,
+  operation: PhoneOperation,
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = phoneAuthorityFromStatus(status, options)
+  try requirePhoneAuthority(authority, operation)
+  return { status, authority }
+}
+
+export effect function readNativePhoneStatus(
+  device: PhoneClient = phoneClient(),
+  options: PhoneAuthorityOptions = {},
+) {
+  return try authorizePhoneOperation(device, options, "PhoneStatus")
+}
+
+export effect function openNativePhoneDialer(
+  number: string,
+  device: PhoneClient = phoneClient(),
+  options: PhoneAuthorityOptions = {},
+) {
+  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  return try tryPromise(() => device.dial(number))
+}
+
+export effect function placeNativePhoneCall(
+  number: string,
+  device: PhoneClient = phoneClient(),
+  options: PhoneAuthorityOptions = {},
+) {
+  try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  return try tryPromise(() => device.placeCall(number))
+}
+
+export effect function readNativeCallHistory(
+  ask: RecentCallsAsk = {},
+  device: PhoneClient = phoneClient(),
+  options: PhoneAuthorityOptions = {},
+) {
+  const { authority } = try authorizePhoneOperation(device, options, "ReadCallHistory")
+  if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
+    throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
+  }
+  return try tryPromise(() => device.recentCalls(ask))
+}

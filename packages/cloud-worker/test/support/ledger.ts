@@ -6,6 +6,11 @@ import { manualClock } from "./clock.ts";
 
 export type Settled<A> = { readonly kind: "done"; readonly value: A } | { readonly kind: "failed"; readonly tag: string; readonly error: unknown };
 
+export function mustSettled<A>(what: string, done: Settled<A>): A {
+  if (done.kind === "failed") throw new Error(`${what} failed with ${done.tag}`, { cause: done.error });
+  return done.value;
+}
+
 export interface Ledger {
   at(milliseconds: number): void;
   run<A, E>(program: Effect.Effect<A, E, Store>): Promise<Settled<A>>;

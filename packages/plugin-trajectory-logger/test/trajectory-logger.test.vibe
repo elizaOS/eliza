@@ -1,0 +1,152 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"; spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase"; spec/trajectoryLogger/index.md, "An active turn highlights only its latest completed phase before evaluation"; spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import {
+  handleTrajectoryInspectorRequest,
+  trajectoryInspectorRoutes,
+  TrajectoryLoggerService,
+  trajectoryLoggerPlugin,
+  type TrajectoryInspection,
+} from "../src/index.vibe"
+
+it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases and inspect via HTTP routes (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+
+  service.logProviderAccess({
+    stepId,
+    providerName: "CURRENT_TODOS",
+    purpose: "compose_state",
+    data: { count: 2 },
+    durationMs: 12,
+    runId,
+  })
+  service.logLlmCall({
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    purpose: "reasoning",
+    promptTokens: 120,
+    completionTokens: 40,
+    latencyMs: 85,
+    runId,
+  })
+
+  const midTurn = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/current" })
+  try Effect.try(() => {
+    assert.strictEqual(midTurn.status, 200)
+    const body = midTurn.body as TrajectoryInspection
+    assert.strictEqual(body.runId, "turn-1")
+    assert.strictEqual(body.status.handling, "PhaseDone")
+    assert.strictEqual(body.status.planning, "PhaseActive")
+    assert.strictEqual(body.status.acting, "PhaseIdle")
+    assert.strictEqual(body.groups.HandlePhase.length, 1)
+    assert.strictEqual(body.groups.PlanPhase.length, 1)
+  })
+
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1.0)
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "reflection" })
+  try tryPromise(() => service.endTrajectory(runId, "completed"))
+
+  const detailResp = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-1" })
+  try Effect.try(() => {
+    assert.strictEqual(detailResp.status, 200)
+    const payload = detailResp.body as { inspection: TrajectoryInspection }
+    assert.strictEqual(payload.inspection.status.handling, "PhaseDone")
+    assert.strictEqual(payload.inspection.status.planning, "PhaseDone")
+    assert.strictEqual(payload.inspection.status.acting, "PhaseDone")
+    assert.strictEqual(payload.inspection.status.evaluating, "PhaseDone")
+    assert.strictEqual(payload.inspection.groups.ActionPhase.length, 1)
+    assert.strictEqual(payload.inspection.groups.EvaluatePhase.length, 1)
+    assert.strictEqual(trajectoryLoggerPlugin.name, "@elizaos/plugin-trajectory-logger")
+  })
+})
+
+it.effect(`Enforce bounded active and completed ring-buffer capacity with FIFO eviction (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 1, maxCompleted: 2 })
+  const first = service.startTrajectory("agent-1", { trajectoryId: "r1" })
+  const overflow = service.startTrajectory("agent-1", { trajectoryId: "r-overflow" })
+  try Effect.try(() => {
+    assert.strictEqual(first, "r1")
+    assert.strictEqual(overflow, "")
+  })
+  try tryPromise(() => service.endTrajectory("r1", "completed"))
+
+  service.startTrajectory("agent-1", { trajectoryId: "r2" })
+  try tryPromise(() => service.endTrajectory("r2", "completed"))
+
+  service.startTrajectory("agent-1", { trajectoryId: "r3" })
+  try tryPromise(() => service.endTrajectory("r3", "error"))
+
+  const listed = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories" })
+  try Effect.try(() => {
+    assert.strictEqual(listed.status, 200)
+    const data = listed.body as { trajectories: Array<{ id: string }>; buffer: { completedCount: number; totalEvicted: number } }
+    assert.strictEqual(data.buffer.completedCount, 2)
+    assert.strictEqual(data.buffer.totalEvicted, 1)
+    assert.deepStrictEqual(data.trajectories.map((t) => t.id), ["r2", "r3"])
+  })
+
+  const cleared = handleTrajectoryInspectorRequest(service, { method: "DELETE", path: "/api/trajectories" })
+  try Effect.try(() => {
+    assert.strictEqual(cleared.status, 200)
+    assert.strictEqual(service.listTrajectories().length, 0)
+  })
+})
+
+it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STARTED/RUN_ENDED lifecycle hooks (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  try tryPromise(async () => {
+    assert.strictEqual(trajectoryLoggerPlugin.routes, trajectoryInspectorRoutes)
+    assert.deepStrictEqual(
+      trajectoryLoggerPlugin.routes.map((r) => `${r.method} ${r.path}`),
+      [
+        "GET /api/trajectories",
+        "GET /api/trajectories/current",
+        "GET /api/trajectories/:id",
+        "DELETE /api/trajectories",
+      ],
+    )
+
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await TrajectoryLoggerService.start(runtime)
+    const runStarted = trajectoryLoggerPlugin.events?.RUN_STARTED?.[0]
+    const runEnded = trajectoryLoggerPlugin.events?.RUN_ENDED?.[0]
+    assert.isDefined(runStarted)
+    assert.isDefined(runEnded)
+
+    const runIdOk = "00000000-0000-4000-8000-000000000101" as UUID
+    const runIdErr = "00000000-0000-4000-8000-000000000102" as UUID
+    const runIdTimeout = "00000000-0000-4000-8000-000000000103" as UUID
+    const roomId = "00000000-0000-4000-8000-000000000201" as UUID
+    const entityId = "00000000-0000-4000-8000-000000000202" as UUID
+    const msgId = "00000000-0000-4000-8000-000000000203" as UUID
+
+    await runStarted!({ runtime, source: "chat", runId: runIdOk, messageId: msgId, roomId, entityId, startTime: 1000, status: "started" })
+    assert.strictEqual(service.getTrajectory(runIdOk)?.status, "active")
+    assert.strictEqual(service.getTrajectory(runIdOk)?.source, "chat")
+
+    const currentViaRoute = trajectoryLoggerPlugin.routes[1].handler(service, { method: "GET", path: "/api/trajectories/current" })
+    assert.strictEqual(currentViaRoute.status, 200)
+    assert.strictEqual((currentViaRoute.body as TrajectoryInspection).runId, runIdOk)
+
+    await runEnded!({ runtime, source: "chat", runId: runIdOk, messageId: msgId, roomId, entityId, startTime: 1000, endTime: 1200, duration: 200, status: "completed" })
+    assert.strictEqual(service.getTrajectory(runIdOk)?.status, "completed")
+    assert.strictEqual(service.getTrajectory(runIdOk)?.errored, false)
+
+    await runStarted!({ runtime, source: "task", runId: runIdErr, messageId: msgId, roomId, entityId, startTime: 1300, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdErr, messageId: msgId, roomId, entityId, startTime: 1300, endTime: 1400, duration: 100, status: "completed", error: "boom" })
+    assert.strictEqual(service.getTrajectory(runIdErr)?.status, "error")
+    assert.strictEqual(service.getTrajectory(runIdErr)?.errored, true)
+
+    await runStarted!({ runtime, source: "task", runId: runIdTimeout, messageId: msgId, roomId, entityId, startTime: 1500, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdTimeout, messageId: msgId, roomId, entityId, startTime: 1500, endTime: 2500, duration: 1000, status: "timeout" })
+    assert.strictEqual(service.getTrajectory(runIdTimeout)?.status, "timeout")
+    assert.strictEqual(service.getTrajectory(runIdTimeout)?.errored, true)
+
+    await service.stop()
+    await runtime.stop()
+  })
+})

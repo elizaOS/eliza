@@ -1,6 +1,6 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/accounts.md, "Slack's agent actions are offered exactly while a workspace is connected"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/accounts.md, "Slack requests explain a missing connection and act only while a workspace is connected"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"
 import { FetchHttpClient, type HttpClient } from "effect/http"
-import { ServiceType, type NotificationService, createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type MessageConnectorTarget, type NotificationInput, type Plugin, type SendHandlerOutcome } from "@elizaos/core"
+import { createUniqueUuid, notificationServiceKey, serviceOf, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type MessageConnectorTarget, type NotificationInput, type Plugin, type SendHandlerOutcome } from "@elizaos/core"
 import { ModuleRefused, showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
 import { slackDraftDeepLink, type SlackMessageView } from "@elizaos/plugin-slack-client"
 import { slackConversationShade, slackDraftShade } from "../../gen/slack__activity.effect.vibe"
@@ -45,7 +45,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
     }) catch effect (failure) => { throw new ModuleRefused({ module: "@elizaos/plugin-slack", reason: failure.message }) }
     const workspaces = slackWorkspaces(web, accounts)
     const publish = (stream: string, payload: unknown) => sync(() => context.publishEvent?.(stream, payload))
-    const notices = () => runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
+    const notices = () => serviceOf(runtime, notificationServiceKey)
     const notify = (input: NotificationInput) => effect {
       const service = notices()
       if (service !== null) tryPromise(() => service.notify(input)) catch () => undefined

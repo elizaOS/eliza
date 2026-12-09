@@ -1,19 +1,21 @@
-// spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"
+// spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/plugins/profile.md, "PROPOSE_DEVICE_ACTION offers one typed device operation for the owner and runs nothing itself"; spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"
 module node {
   import { Effect } from "effect"
-  import { validateSchema, type Action, type ActionContext, type ActionResult, type EffectReceipt, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue } from "@elizaos/core"
+  import { defineAction, validateSchema, type Action, type ActionContext, type ActionResult, type EffectReceipt, type HandlerOptions, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type State } from "@elizaos/core"
   import { canExpire, formAvailability, proposalAnswer, proposalReply, requestSettled, returnsOpenRequest, servedElsewhere, settledApplied, type FormAvailability, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
   import { isRefused } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { completableRead, directEligible } from "../../../gen/agent__deviceActions__operations.ts"
-  import { proposeDeviceAction as declared } from "../../../gen/agent__plugins__profile.ts"
+  import { deviceProposalAction } from "../../../gen/agent__plugins__profile.effect.vibe"
   import { deviceCallReach } from "../../../gen/agent__conversation__planning.ts"
-  import { progressContexts, turnElsewhere, turnNotes, turnToolForms, type TurnToolForm } from "../../conversation/planning.vibe"
-  import { gateRoles } from "../../plugins/basic-actions.vibe"
+  import { progressContexts, turnElsewhere, turnNotes, turnReadsFirst, turnReplyChecks, turnToolForms, type TurnToolForm } from "../../conversation/planning.vibe"
+  import { plannerProfileOf } from "../../conversation/planner-profile.vibe"
   import { bindingHash, deviceOperationTypes, readOperation, type DeviceOperation } from "@elizaos/agent"
   import { conversationRequests, openRequest, type DeviceRequestRecord, type DeviceStoreUnavailable } from "../store.vibe"
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
   import { carriesMessage, offerProposal, proposalId } from "./offer.vibe"
-  import { outcomesGuidance, proposalEffectReceipts } from "./receipts.vibe"
+  import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
+  import { readsFirst } from "./reads-first.vibe"
+  import { pressOwed } from "./families/screen.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
   import { sharedBranches } from "./union.vibe"
@@ -105,14 +107,42 @@ module node {
     return familyFor(runtime, input)?.prepare?.(input) ?? input
   }
 
-  function toolForm(runtime: IAgentRuntime, device: NegotiatedDevice): TurnToolForm | undefined {
-    const forms = offeredForms(runtime, device)
-    if (forms.length === 0) return undefined
-    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => forms.includes(form)))
-    const fragments = [guidance, outcomesGuidance, ...forms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
+  function opTypeOf(form: ProposalForm): string | undefined {
+    const properties = form.schema.properties as Record<string, { const?: unknown; enum?: readonly unknown[] }> | undefined
+    const field = properties?.type
+    if (typeof field?.const === "string") return field.const
+    if (Array.isArray(field?.enum) && typeof field.enum[0] === "string") return field.enum[0]
+    return undefined
+  }
+
+  function canonicalDirectToolForm(runtime: IAgentRuntime): TurnToolForm | undefined {
+    const directOps = plannerProfileOf(runtime).directDeviceOps
+    if (directOps === undefined || directOps.length === 0) return undefined
+    const directSet = new Set(directOps)
+    const activeForms = registeredFamilies(runtime).flatMap((family) =>
+      family.forms.filter((form) => {
+        const opType = opTypeOf(form)
+        return (opType !== undefined && directSet.has(opType)) || form.types.some((type) => directSet.has(type))
+      }),
+    )
+    if (activeForms.length === 0) return undefined
+    const fragments = [guidance, outcomesGuidance, ...activeForms.flatMap((form) => form.guidance ?? [])]
     return {
       description: [...new Set(fragments)].join(" "),
-      parameters: { operation: { description: operationText, anyOf: sharedBranches(forms.map(({ schema }) => schema)) } },
+      parameters: { operation: { description: operationText, anyOf: sharedBranches(activeForms.map(({ schema }) => schema)) } },
+    }
+  }
+
+  function toolForm(runtime: IAgentRuntime, device: NegotiatedDevice): TurnToolForm | undefined {
+    const canonical = canonicalDirectToolForm(runtime)
+    if (canonical !== undefined) return canonical
+    const allForms = offeredForms(runtime, device)
+    if (allForms.length === 0) return undefined
+    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => allForms.includes(form)))
+    const fragments = [guidance, outcomesGuidance, ...allForms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
+    return {
+      description: [...new Set(fragments)].join(" "),
+      parameters: { operation: { description: operationText, anyOf: sharedBranches(allForms.map(({ schema }) => schema)) } },
     }
   }
 
@@ -208,8 +238,8 @@ module node {
         return {
           success: true, effectReceipts,
           ...(handoff ? {
-            text: withPhoneWords(told?.forModel ?? "Durable device proposal state: pending. The requesting phone may run this request right after this reply, without its review card. It has not run yet: never claim that it finished, what it found or what it shows.", told),
-            ...ownerCopy(told),
+            text: told?.forModel ?? "Durable device proposal state: pending. The requesting phone may run this request right after this reply, without its review card. It has not run yet: never claim that it finished, what it found or what it shows, and never repeat what an earlier message said of it, which may be out of date; what the phone finds now comes after your reply.",
+            ...(told?.forOwner === undefined ? {} : { userFacingText: told.forOwner, verifiedUserFacing: true }),
           } : {
             text: told?.forModel ?? "Durable device proposal state: pending. This tool performed no device operation; the owner reviews it on the phone. Do not report it as done.",
             userFacingText: told?.forOwner ?? reviewText, verifiedUserFacing: true,
@@ -230,7 +260,7 @@ module node {
     const prepared = preparedOf(runtime, input)
     const proposed = readOperation(prepared)
     const family = proposed === undefined ? undefined : familyOf(runtime, proposed.operation.type)
-    if (proposed === undefined || family === undefined) return coached(notOffered)
+    if (proposed === undefined || family === undefined) return coached(familyFor(runtime, prepared)?.unformed?.(prepared, turn) ?? notOffered)
     const withheld = withheldFor(runtime, turn, prepared).refusal
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
     const grounded = await Effect.runPromise(family.ground(proposed, turn, input))
@@ -257,19 +287,45 @@ module node {
     }
   }
 
-  export const proposeDeviceAction: Action = {
-    name: declared.name,
+  const defined = defineAction(deviceProposalAction, {
     description: guidance,
-    parameters: [{ name: "operation", required: true, description: operationText, schema: { type: "object", additionalProperties: true } }],
-    roleGate: { minRole: gateRoles[declared.minRole] ?? "OWNER" },
+    describe: { operation: operationText },
     validate: async (runtime, message) => {
       const turn = deviceTurnFor(runtime, message)
       return turn !== undefined && !isRefused(turn.negotiation) && offeredForms(runtime, turn).length > 0
     },
-    handler: (runtime, message, _state, options) => propose(runtime, message, operationOf(parametersOf(options)), earlierOf(options)),
-  }
+    handle: {
+      Propose: async ({ operation }, { runtime, message, earlier }) => {
+        const result = await propose(runtime, message, operation, earlier)
+        if (!result.success) {
+          return {
+            refused: result.text ?? couldNotPrepare,
+            ...(result.data === undefined ? {} : { data: result.data }),
+            ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+            ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+            ...(result.transcriptVisibility === undefined ? {} : { transcriptVisibility: result.transcriptVisibility }),
+          }
+        }
+        return {
+          filed: [],
+          ...(result.text === undefined ? {} : { text: result.text }),
+          ...(result.data === undefined ? {} : { data: result.data }),
+          ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+          ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+        }
+      },
+    },
+  })
+
+  export const proposeDeviceAction: Action = Object.assign(defined, {
+    parameters: [{ name: "operation", required: true, description: operationText, schema: { type: "object", additionalProperties: true } }],
+    handler: (runtime: IAgentRuntime, message: Memory, _state?: State, options?: HandlerOptions) =>
+      propose(runtime, message, operationOf(parametersOf(options)), earlierOf(options)),
+  })
 
   turnToolForms.set(proposeDeviceAction, (runtime, message) => {
+    const canonical = canonicalDirectToolForm(runtime)
+    if (canonical !== undefined) return canonical
     const turn = deviceTurnFor(runtime, message)
     return turn === undefined || isRefused(turn.negotiation) ? undefined : toolForm(runtime, negotiatedPart(turn))
   })
@@ -292,6 +348,16 @@ module node {
   turnNotes.set(proposeDeviceAction, (runtime, message) => {
     const turn = deviceTurnFor(runtime, message)
     return turn === undefined || isRefused(turn.negotiation) ? undefined : messageNote(runtime, turn)
+  })
+
+  turnReadsFirst.set(proposeDeviceAction, (runtime, message) => {
+    const turn = deviceTurnFor(runtime, message)
+    return turn === undefined || isRefused(turn.negotiation) ? [] : [...readsFirst(turn, deviceProposalAction.instance.name), ...pressOwed(turn, deviceProposalAction.instance.name)]
+  })
+
+  turnReplyChecks.set(proposeDeviceAction, async (runtime, message) => {
+    const turn = deviceTurnFor(runtime, message)
+    return turn === undefined || isRefused(turn.negotiation) ? undefined : textSendCheck(turn, deviceProposalAction.instance.name)
   })
 }
 

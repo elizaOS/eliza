@@ -1,0 +1,16 @@
+// spec/console/index.md, "Story: See each saved change reach my running agent"
+module node {
+  import type { ViteDevServer } from "vite"
+
+  export function closeOnInterrupt(server: ViteDevServer): void {
+    process.once("SIGINT", () => void server.close().finally(() => process.exit()))
+  }
+}
+
+import { closeOnInterrupt } from node
+import { serveConsole } from "./dev/environment.vibe"
+
+const root = new URL("..", import.meta.url)
+const { server } = await serveConsole({ root, launch: new URL("launch.json", root) })
+closeOnInterrupt(server)
+server.printUrls()

@@ -1,0 +1,356 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import type { IAgentRuntime, Memory, Service } from "@elizaos/core"
+import type { SecretDiscordToken } from "../gen/discord.effect.vibe"
+
+export type DiscordJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly DiscordJsonValue[]
+  | { readonly [key: string]: DiscordJsonValue }
+
+export const DISCORD_SERVICE_NAME = "discord"
+export const DISCORD_LOCAL_SERVICE_NAME = "discord-local"
+export const DISCORD_OWNER_PAIRING_SERVICE_TYPE = "OWNER_PAIRING_DISCORD"
+export const DISCORD_USER_ACCOUNT_SCRAPER_SERVICE_TYPE = "DISCORD_USER_ACCOUNT_SCRAPER"
+export const DISCORD_PROVIDER_ID = "discord"
+
+export const MAX_MESSAGE_LENGTH = 2000
+export const MAX_ATTACHMENTS_PER_MESSAGE = 10
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+
+export const DISCORD_DEFAULTS = {
+  DM_POLICY: "pairing" as DiscordDmPolicy,
+  GROUP_POLICY: "allowlist" as DiscordGroupPolicy,
+  SYNC_PROFILE: true,
+  DEBOUNCE_MS: 3_000,
+  STALENESS_THRESHOLD: 2,
+  TEXT_CHUNK_LIMIT: 2000,
+  MAX_LINES_PER_MESSAGE: 17,
+  MEDIA_MAX_MB: 8,
+  HISTORY_LIMIT: 20,
+  DM_HISTORY_LIMIT: 12,
+} as const
+
+export type DiscordDmPolicy = "open" | "disabled" | "allowlist" | "pairing"
+export type DiscordGroupPolicy = "open" | "disabled" | "allowlist"
+export type DiscordTokenSource = "env" | "config" | "character" | "none"
+export type DiscordReactionNotificationMode = "off" | "own" | "all" | "allowlist"
+export type DiscordStalenessBehavior = "tag" | "skip" | "ignore"
+
+export const DiscordEventTypes = {
+  MESSAGE_RECEIVED: "DISCORD_MESSAGE_RECEIVED",
+  MESSAGE_SENT: "DISCORD_MESSAGE_SENT",
+  REACTION_RECEIVED: "DISCORD_REACTION_RECEIVED",
+  REACTION_REMOVED: "DISCORD_REACTION_REMOVED",
+  WORLD_JOINED: "DISCORD_WORLD_JOINED",
+  WORLD_CONNECTED: "DISCORD_WORLD_CONNECTED",
+  ENTITY_JOINED: "DISCORD_ENTITY_JOINED",
+  ENTITY_LEFT: "DISCORD_ENTITY_LEFT",
+  VOICE_STATE_CHANGED: "DISCORD_VOICE_STATE_CHANGED",
+  LISTEN_CHANNEL_MESSAGE: "DISCORD_LISTEN_CHANNEL_MESSAGE",
+  NOT_IN_CHANNELS_MESSAGE: "DISCORD_NOT_IN_CHANNELS_MESSAGE",
+  SLASH_COMMAND_RECEIVED: "DISCORD_SLASH_COMMAND_RECEIVED",
+  PERMISSION_CHANGED: "DISCORD_PERMISSION_CHANGED",
+} as const
+
+export type DiscordEventType = (typeof DiscordEventTypes)[keyof typeof DiscordEventTypes]
+
+export interface DiscordPluralKitConfig {
+  readonly enabled?: boolean
+  readonly detectProxied?: boolean
+  readonly cacheUsers?: boolean
+}
+
+export interface DiscordDmConfig {
+  readonly enabled?: boolean
+  readonly policy?: DiscordDmPolicy
+  readonly allowFrom?: ReadonlyArray<string | number>
+  readonly groupEnabled?: boolean
+  readonly groupChannels?: ReadonlyArray<string | number>
+}
+
+export interface DiscordGuildChannelConfig {
+  readonly allow?: boolean
+  readonly requireMention?: boolean
+  readonly skills?: readonly string[]
+  readonly enabled?: boolean
+  readonly users?: ReadonlyArray<string | number>
+  readonly systemPrompt?: string
+  readonly autoThread?: boolean
+}
+
+export interface DiscordGuildEntry {
+  readonly slug?: string
+  readonly requireMention?: boolean
+  readonly reactionNotifications?: DiscordReactionNotificationMode
+  readonly users?: ReadonlyArray<string | number>
+  readonly channels?: Readonly<Record<string, DiscordGuildChannelConfig>>
+}
+
+export interface DiscordActionConfig {
+  readonly reactions?: boolean
+  readonly stickers?: boolean
+  readonly polls?: boolean
+  readonly permissions?: boolean
+  readonly messages?: boolean
+  readonly threads?: boolean
+  readonly pins?: boolean
+  readonly search?: boolean
+  readonly memberInfo?: boolean
+  readonly roleInfo?: boolean
+  readonly roles?: boolean
+  readonly channelInfo?: boolean
+  readonly voiceStatus?: boolean
+  readonly events?: boolean
+  readonly moderation?: boolean
+  readonly emojiUploads?: boolean
+  readonly channels?: boolean
+  readonly invites?: boolean
+  readonly templates?: boolean
+}
+
+export interface DiscordIntentsConfig {
+  readonly presence?: boolean
+  readonly guildMembers?: boolean
+  readonly messageContent?: boolean
+}
+
+export interface DiscordExecApprovalConfig {
+  readonly enabled?: boolean
+  readonly approvers?: readonly string[]
+  readonly target?: "dm" | "channel" | "both"
+}
+
+export interface DiscordAccountConfig {
+  readonly name?: string
+  readonly enabled?: boolean
+  readonly token?: string
+  readonly allowBots?: boolean
+  readonly groupPolicy?: DiscordGroupPolicy
+  readonly textChunkLimit?: number
+  readonly maxLinesPerMessage?: number
+  readonly mediaMaxMb?: number
+  readonly historyLimit?: number
+  readonly dmHistoryLimit?: number
+  readonly dm?: DiscordDmConfig
+  readonly guilds?: Readonly<Record<string, DiscordGuildEntry>>
+  readonly guildIds?: readonly string[]
+  readonly channelIds?: readonly string[]
+  readonly allowedChannelIds?: readonly string[]
+  readonly listenChannelIds?: readonly string[]
+  readonly shouldIgnoreBotMessages?: boolean
+  readonly shouldIgnoreDirectMessages?: boolean
+  readonly shouldRespondOnlyToMentions?: boolean
+  readonly allowAutoThreads?: boolean
+  readonly actions?: DiscordActionConfig
+  readonly pluralKit?: DiscordPluralKitConfig
+  readonly intents?: DiscordIntentsConfig
+  readonly execApprovals?: DiscordExecApprovalConfig
+}
+
+export interface DiscordMultiAccountConfig extends DiscordAccountConfig {
+  readonly accounts?: Readonly<Record<string, DiscordAccountConfig>>
+}
+
+export interface DiscordTokenResolution {
+  readonly token: string
+  readonly secretToken?: Redacted.Redacted<SecretDiscordToken>
+  readonly source: DiscordTokenSource
+}
+
+export interface ResolvedDiscordAccount {
+  readonly accountId: string
+  readonly enabled: boolean
+  readonly name?: string
+  readonly token: string
+  readonly secretToken?: Redacted.Redacted<SecretDiscordToken>
+  readonly tokenSource: DiscordTokenSource
+  readonly config: DiscordAccountConfig
+}
+
+export interface DiscordSettings {
+  readonly allowedChannelIds?: readonly string[]
+  readonly listenChannelIds?: readonly string[]
+  readonly guildIds?: readonly string[]
+  readonly shouldIgnoreBotMessages: boolean
+  readonly shouldIgnoreDirectMessages: boolean
+  readonly shouldRespondOnlyToMentions: boolean
+  readonly dmPolicy: DiscordDmPolicy
+  readonly groupPolicy: DiscordGroupPolicy
+  readonly dmAllowFrom: readonly string[]
+  readonly allowAutoThreads: boolean
+  readonly textChunkLimit: number
+  readonly maxLinesPerMessage: number
+  readonly mediaMaxMb: number
+  readonly historyLimit: number
+  readonly dmHistoryLimit: number
+  readonly stalenessBehavior: DiscordStalenessBehavior
+  readonly stalenessThreshold: number
+  readonly debounceMs: number
+  readonly coalesceEnabled: boolean
+  readonly syncProfile: boolean
+  readonly voiceTranscripts: boolean
+  readonly guilds?: Readonly<Record<string, DiscordGuildEntry>>
+  readonly actions?: DiscordActionConfig
+}
+
+export interface PermissionState {
+  readonly allow: readonly string[]
+  readonly deny: readonly string[]
+}
+
+export interface PermissionDiff {
+  readonly addedAllow: readonly string[]
+  readonly removedAllow: readonly string[]
+  readonly addedDeny: readonly string[]
+  readonly removedDeny: readonly string[]
+}
+
+export interface DiscordRouteRequest {
+  readonly method: string
+  readonly url?: string
+  readonly params?: Readonly<Record<string, string>>
+  readonly query?: Readonly<Record<string, string | undefined>>
+  readonly body?: unknown
+  readonly headers?: Readonly<Record<string, string | string[] | undefined>>
+}
+
+export interface DiscordRouteResponse {
+  status(code: number): DiscordRouteResponse
+  json(payload: unknown): void
+  send?(payload: unknown): void
+}
+
+export interface DiscordHttpRoute {
+  readonly type: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+  readonly path: string
+  readonly rawPath?: boolean
+  readonly public?: boolean
+  readonly handler: (
+    req: DiscordRouteRequest,
+    res: DiscordRouteResponse,
+    runtime: IAgentRuntime,
+  ) => Promise<void> | void
+}
+
+export interface DiscordMessageReceivedPayload {
+  readonly runtime: IAgentRuntime
+  readonly message: Memory
+  readonly channelId: string
+  readonly guildId?: string
+  readonly accountId: string
+  readonly providerMessageId: string
+}
+
+export interface DiscordMessageSentPayload {
+  readonly runtime: IAgentRuntime
+  readonly channelId: string
+  readonly accountId: string
+  readonly messageIds: readonly string[]
+}
+
+export interface DiscordReactionPayload {
+  readonly runtime: IAgentRuntime
+  readonly channelId: string
+  readonly messageId: string
+  readonly userId: string
+  readonly emoji: string
+  readonly accountId: string
+}
+
+export interface DiscordServerPayload {
+  readonly runtime: IAgentRuntime
+  readonly guildId: string
+  readonly guildName: string
+  readonly accountId: string
+}
+
+export interface DiscordUserJoinedPayload {
+  readonly runtime: IAgentRuntime
+  readonly guildId: string
+  readonly userId: string
+  readonly username: string
+  readonly accountId: string
+}
+
+export interface DiscordUserLeftPayload {
+  readonly runtime: IAgentRuntime
+  readonly guildId: string
+  readonly userId: string
+  readonly accountId: string
+}
+
+export interface DiscordVoiceStateChangedPayload {
+  readonly runtime: IAgentRuntime
+  readonly guildId: string
+  readonly channelId?: string
+  readonly userId: string
+  readonly accountId: string
+}
+
+export interface DiscordConnectorSummary {
+  readonly accountId: string
+  readonly connected: boolean
+  readonly guilds: number
+  readonly channels: number
+  readonly voiceClaims: number
+  readonly metadata?: Readonly<Record<string, DiscordJsonValue>>
+}
+
+const SNOWFLAKE_RE = /^\d{15,22}$/
+
+export function isValidSnowflake(value: unknown): value is string {
+  return typeof value === "string" && SNOWFLAKE_RE.test(value.trim())
+}
+
+export function normalizeSnowflake(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined
+  const trimmed = String(value).trim()
+  return SNOWFLAKE_RE.test(trimmed) ? trimmed : undefined
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined
+  return value as Record<string, unknown>
+}
+
+export function parseBoolSetting(value: unknown, fallback: boolean): boolean {
+  if (typeof value === "boolean") return value
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase()
+    if (lower === "true" || lower === "yes" || lower === "1" || lower === "on") return true
+    if (lower === "false" || lower === "no" || lower === "0" || lower === "off") return false
+  }
+  return fallback
+}
+
+export function parseIntSetting(value: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value.trim()) : NaN
+  if (!Number.isFinite(num)) return fallback
+  const rounded = Math.trunc(num)
+  return Math.max(min, Math.min(max, rounded))
+}
+
+export function parseStringListSetting(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => (typeof entry === "string" || typeof entry === "number" ? String(entry).trim() : ""))
+      .filter((entry) => entry.length > 0)
+  }
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+  }
+  return []
+}
+
+export function lookupRuntimeServices(runtime: IAgentRuntime, name: string): readonly Service[] {
+  for (const [key, list] of runtime.services) {
+    if (key === name) return list
+  }
+  return []
+}

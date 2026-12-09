@@ -1,19 +1,22 @@
-// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"; spec/os/image/signing.md, "Every certificate signing uses is pinned: the release and platform keys by the channel and descriptor, every other one by the enrollment"; spec/os/image/signing.md, "Under managed signing the key directory holds no .pk8 private key file, and every key handed to avbtool is a public key that encodes to its reviewed metadata"
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"; spec/os/image/signing.md, "Every certificate signing uses is pinned: the release and platform keys by the channel and descriptor, every other one by the enrollment"; spec/os/image/signing.md, "Under managed signing the key directory holds no .pk8 private key file, and every key handed to avbtool is a public key that encodes to its reviewed metadata"; spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
 import {
-  bootChainAdmitted, certificatePinFor, certificatesPinned, channelSigningProblems, keyStoreAdmitted, managedKeyFilesAdmitted, signingPlanAdmitted,
-  unmappedKeys, updatePackageAdmitted,
-  type CertificateUse, type PackageCheck,
+  bootChainAdmitted, certificatePinFor, certificatesPinned, channelSigningProblems, keyStoreAdmitted, macPermissionsAdmitted, macPermissionsMatch, macSignerAdmitted,
+  managedKeyFilesAdmitted, signingPlanAdmitted, unmappedKeys, updatePackageAdmitted,
+  type CertificateUse, type MacPermissions, type PackageCheck,
 } from "../../gen/os__image__signing.effect.vibe"
+import type { Project } from "../../gen/os__image__sourceLock.effect.vibe"
 import { deviceName } from "../../gen/os__image__product.effect.vibe"
 import { isDigest } from "../../gen/os__image__apk.effect.vibe"
-import { readAndroidArtifactEntryBuffers, readApkSigner, type Environment } from "./apk.vibe"
-import { readArtifact } from "./artifact.vibe"
+import { readAndroidArtifactEntryBuffers, readApkSigner, readApkSignerDigest, type Environment } from "./apk.vibe"
+import { observeCommittedEntry, readArtifact } from "./artifact.vibe"
 import { productDescriptor } from "./compose-product.vibe"
 import { captureCommand } from "./device.vibe"
 import { outsideGit, ownerDirectory, type GenerateOptions } from "./key-ceremony.vibe"
-import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, verifiedBoot } from "./signing-archive.vibe"
-import { keyName, loadKeyManifest, readSigningJson, SigningRefused, type KeyManifestRow } from "./signing-keys.vibe"
-import { channelDistributionProblems, compatibilityRecord, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
+import { apkSource, embeddedApks, matchingEmbeddedApks, packageBytes, presigned, safeSource, type EmbeddedApk } from "./signing-apex.vibe"
+import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, stallionSigningMetadata, stockBootAuthority, verifiedBoot } from "./signing-archive.vibe"
+import { canonicalDirectives, macDirectives } from "./signing-mac.vibe"
+import { loadKeyManifest, readSigningJson, SigningRefused, type KeyManifestRow } from "./signing-keys.vibe"
+import { channelDistributionProblems, compatibilityRecord, recordWithAuthority, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 
 export { generate, decrypt } from "./key-ceremony.vibe"
@@ -23,6 +26,7 @@ export { channelDistributionProblems, compatibilityRecord, qualificationGateProb
 module node {
   import { Buffer } from "node:buffer"
   import { X509Certificate, createHash, createPublicKey } from "node:crypto"
+  import { availableParallelism } from "node:os"
   import { encodeAvbPublicKey } from "./signing-keys.vibe"
 
   export function certificate(bytes: Uint8Array): { sha256: string; testOnly: boolean } {
@@ -38,8 +42,17 @@ module node {
   export function sha256(bytes: Uint8Array): string {
     return createHash("sha256").update(bytes).digest("hex")
   }
+
+  /** @throws {never} */
+  export function defaultKeyFileThreads(max: number): number {
+    try {
+      return Math.min(max, Math.max(1, availableParallelism()))
+    } catch {
+      return 1
+    }
+  }
 }
-import { avbKey, certificate, sha256 } from node
+import { avbKey, certificate, defaultKeyFileThreads, sha256 } from node
 
 interface ManagedSigning {
   readonly pkcs11Config: string
@@ -61,21 +74,24 @@ export interface SignReleaseOptions {
   readonly targetFilesSha256: string
   readonly out: string
   readonly keyMap: Readonly<Record<string, string>>
+  readonly apkSourceCertificateSha256?: Readonly<Record<string, string>>
   readonly apexKeys?: Readonly<Record<string, { readonly container: string; readonly payload: string }>>
   readonly apksigner?: string
   readonly env?: Environment
   readonly managed?: ManagedSigning
   readonly incrementalFrom?: { readonly file: string; readonly sha256: string }
+  readonly threads?: number
   readonly dryRun?: boolean
 }
 
 type PackageSource =
   | { readonly kind: "Presigned"; readonly entry: string; readonly name: string }
   | { readonly kind: "Apk"; readonly entry: string; readonly name: string; readonly certificate: string }
-  | { readonly kind: "Apex"; readonly entry: string; readonly name: string }
+  | { readonly kind: "Apex"; readonly entry: string; readonly name: string; readonly apks: ReadonlyMap<string, EmbeddedApk> }
 interface Operation {
   readonly tool: string
   readonly args: readonly string[]
+  readonly cwd: string
 }
 
 const label = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/))
@@ -90,11 +106,19 @@ const required = Schema.decodeUnknownEffect(Schema.Struct({
 const keyUsage = "Supply --output NEW_DIRECTORY, --passphrase-file FILE, and --manifest FILE"
 const secretLimit = 1024 * 1024
 const toolTimeout = 2 * 60 * 60_000
+const minSigningThreads = 1
+const maxSigningThreads = 64
+const defaultMaxKeyFileThreads = 8
 const rowText = new TextEncoder()
 const shlex = /^[A-Za-z0-9_@%+=:,./-]+$/
-const safeSource = /^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/
-const presigned = new Set(["PRESIGNED", "EXTERNAL"])
 const keyOptions = new Set(["--output", "--passphrase-file", "--organization", "--manifest", "--only"])
+const defaultDevCertificate = "build/make/target/product/security/testkey"
+const defaultKeyMappings = { testkey: "releasekey", devkey: "releasekey", media: "media", shared: "shared", platform: "platform", networkstack: "networkstack", sdk_sandbox: "sdk_sandbox" }
+const macPermissionsFile = /\/etc\/selinux\/\w*mac_permissions\.xml$/
+const runtimeMacFiles = {
+  plat: ["SYSTEM"], system_ext: ["SYSTEM_EXT", "SYSTEM/system_ext"], product: ["PRODUCT", "SYSTEM/product"],
+  vendor: ["VENDOR", "SYSTEM/vendor"], odm: ["ODM", "VENDOR/odm", "SYSTEM/vendor/odm"],
+}
 
 export effect function parseArgs(argv: readonly string[]) {
   const values = new Map<string, string>()
@@ -121,7 +145,12 @@ export effect function parseArgs(argv: readonly string[]) {
 }
 
 const pathText = Schema.String.check(Schema.isMinLength(1))
-const pinnedFile = Schema.Struct({ file: pathText, sha256: digest })
+const signingThreads = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(minSigningThreads),
+  Schema.isLessThanOrEqualTo(maxSigningThreads),
+)
+schema pinnedFile { readonly file: pathText; readonly sha256: digest }
 const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   descriptor: pathText, product: pathText, channel: pathText, keyManifest: pathText, keysDir: pathText, releasetools: pathText,
   targetFiles: pathText, targetFilesSha256: digest, out: pathText,
@@ -131,14 +160,16 @@ const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
     patches: Schema.optionalKey(Schema.Array(Schema.Struct({ name: pathText, manifestFile: pathText, manifestSha256: digest, patchFile: pathText }))),
   }),
   keyMap: Schema.Record(Schema.String, Schema.String),
+  apkSourceCertificateSha256: Schema.optionalKey(Schema.Record(Schema.String, digest)),
   apexKeys: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ container: Schema.String, payload: Schema.String }))),
   apksigner: Schema.optionalKey(pathText),
   managed: Schema.optionalKey(Schema.Struct({ pkcs11Config: pathText, avbSigningHelper: pathText, payloadSigner: pathText,
     payloadSignerSignatureSize: Schema.Number, payloadSignerArgs: Schema.optionalKey(Schema.Array(Schema.String)) })),
   incrementalFrom: Schema.optionalKey(pinnedFile),
+  threads: Schema.optionalKey(signingThreads),
 }), { onExcessProperty: "error" })
 const decodeRecordRequest = Schema.decodeUnknownEffect(Schema.Struct({
-  unsignedTargetFiles: pathText, signedTargetFiles: pathText, ota: pathText, channel: pathText, out: pathText,
+  factory: Schema.optionalKey(pathText), unsignedTargetFiles: pathText, signedTargetFiles: pathText, ota: pathText, channel: pathText, out: pathText,
   certificates: Schema.Record(Schema.String, digest),
   inputs: Schema.Struct({ unsignedTargetFilesSha256: digest, productDescriptorSha256: digest, sourceLockSha256: digest, signingMode: Schema.Literals(["managed", "key-files"]) }),
   incrementalFrom: Schema.optionalKey(pinnedFile),
@@ -158,6 +189,7 @@ export effect function writeReleaseRecord(raw: unknown) {
   const record = try compatibilityRecord({
     unsignedTargetFiles: request.unsignedTargetFiles, signedTargetFiles: request.signedTargetFiles, ota: request.ota, channel,
     certificates: request.certificates, inputs: request.inputs,
+    ...(request.factory === undefined ? {} : { factory: request.factory }),
     ...(request.incrementalFrom === undefined ? {} : { incrementalFrom: request.incrementalFrom }),
     ...(request.androidRelease === undefined ? {} : { androidRelease: request.androidRelease }),
   })
@@ -182,7 +214,7 @@ effect function ownerKey(file: string) {
   }
 }
 
-effect function sourcePackages(zip: string, keysDir?: string) {
+effect function sourcePackages(zip: string, options: SignReleaseOptions, keysDir?: string) {
   const path = try Path.Path
   const entries = try archiveEntries(zip)
   const apkRows = try packageRows(zip, "META/apkcerts.txt")
@@ -201,15 +233,20 @@ effect function sourcePackages(zip: string, keysDir?: string) {
     if (presigned.has(certificate)) {
       packages.push({ kind: "Presigned", entry, name })
     } else if (isApk) {
-      const source = certificate.replace(/\.x509\.pem$/, "")
-      const relative = safeSource.test(source) && source.split("/").every((part) => part !== "." && part !== "..")
-      const enrolled = keysDir !== undefined && keyName.test(path.basename(source)) && path.join(keysDir, path.basename(source)) === source
-      if (source === certificate || (!relative && !enrolled)) {
-        throw new SigningRefused({ reason: `Unrecognized APK source key for ${name}` })
+      const source = try apkSource(name, certificate, keysDir)
+      if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined) {
+        const files = try FileSystem.FileSystem
+        const signer = try scoped(effect {
+          const work = try files.makeTempDirectoryScoped()
+          const file = path.join(work, "input.apk")
+          try files.writeFile(file, try packageBytes(zip, entry), { mode: 0o600, flag: "wx" })
+          return try readApkSignerDigest(file, options)
+        })
+        if (signer !== options.apkSourceCertificateSha256[source]) throw new SigningRefused({ reason: `APK ${entry} differs from its reviewed source certificate` })
       }
       packages.push({ kind: "Apk", entry, name, certificate: source })
     } else {
-      packages.push({ kind: "Apex", entry, name: row.name ?? name })
+      packages.push({ kind: "Apex", entry, name: row.name ?? name, apks: try embeddedApks(zip, entry, byApk, options, keysDir) })
     }
   }
   if (packages.length === 0) throw new SigningRefused({ reason: "Target files contain no APKs or APEX packages" })
@@ -229,37 +266,36 @@ effect function matchingPackages(unsigned: string, signed: string, packages: rea
   return try scoped(effect {
     const work = try files.makeTempDirectoryScoped()
     const checks: PackageCheck[] = []
-    const declared = new Map((try sourcePackages(signed, keysDir)).map((pkg) => [pkg.entry, pkg]))
+    const declared = new Map((try sourcePackages(signed, options, keysDir)).map((pkg) => [pkg.entry, pkg]))
     for (const [index, pkg] of packages.entries()) {
+      const info = declared.get(pkg.entry)
+      const packagePath = path.join(work, `package-${index}.${pkg.entry.endsWith(".apk") ? "apk" : "apex"}`)
+      let kind: PackageCheck["kind"] = { tag: "ApkPackage" }
       if (pkg.kind === "Presigned") {
         const before = try archiveDigest(unsigned, pkg.entry)
-        const after = try archiveDigest(signed, pkg.entry)
-        if (before.sha256 !== after.sha256) throw new SigningRefused({ reason: `Signing changed presigned package ${pkg.name}` })
-        if (pkg.entry !== application.entry) continue
+        const launcher = pkg.entry === application.entry
+        const after = try archiveDigest(signed, pkg.entry, launcher ? { file: packagePath, sizeBytes: before.sizeBytes } : undefined)
+        if (before.sizeBytes !== after.sizeBytes || before.sha256 !== after.sha256) throw new SigningRefused({ reason: `Signing changed presigned package ${pkg.name}` })
+        if (!launcher) continue
+        if (info?.kind !== "Presigned") throw new SigningRefused({ reason: "Signed target metadata no longer preserves the launcher certificate" })
+      } else {
+        const artifact = try packageBytes(signed, pkg.entry)
+        try files.writeFile(packagePath, artifact, { flag: "wx", mode: 0o600 })
+        if (pkg.kind === "Apex") {
+          try matchingEmbeddedApks(pkg.entry, pkg.apks, info?.kind === "Apex" ? info.apks : undefined, options.keyMap, certificates)
+          const [actual] = try readAndroidArtifactEntryBuffers(packagePath, ["apex_pubkey"], { artifactBytes: artifact, label: "APEX payload key" })
+          const expected = payloads.get(pkg.name)
+          kind = { tag: "ApexPackage", payloadKeyMatches: actual !== undefined && expected !== undefined && actual.length === expected.length &&
+            actual.every((byte, offset) => byte === expected[offset]) }
+        }
       }
-      const mapping = pkg.kind === "Apk" ? options.keyMap[pkg.certificate] : pkg.kind === "Apex" ? options.apexKeys?.[pkg.name]?.container : undefined
-      const info = declared.get(pkg.entry)
-      let artifact: Uint8Array = try archiveEntry(signed, pkg.entry, 512 * 1024 * 1024)
-      const packagePath = path.join(work, `package-${index}.${pkg.entry.endsWith(".apk") ? "apk" : "apex"}`)
-      if (pkg.entry.endsWith(".capex")) {
-        const [unwrapped] = try readAndroidArtifactEntryBuffers(packagePath, ["original_apex"], { artifactBytes: artifact, label: "compressed APEX" })
-        if (unwrapped === undefined) throw new SigningRefused({ reason: `Cannot open compressed APEX ${pkg.name}` })
-        artifact = unwrapped
-      }
-      try files.writeFile(packagePath, artifact, { flag: "wx", mode: 0o600 })
       const signer = try readApkSigner(packagePath, { ...(options.apksigner === undefined ? {} : { apksigner: options.apksigner }), ...(options.env === undefined ? {} : { env: options.env }) })
       if (pkg.entry === application.entry && (signer.tag !== "OneSigner" || signer.certificate.tag !== "Sha256" || signer.certificate.hex !== application.certificate)) {
         throw new SigningRefused({ reason: "Staged application certificate differs from the reviewed release descriptor" })
       }
       if (pkg.kind === "Presigned") continue
+      const mapping = pkg.kind === "Apk" ? options.keyMap[pkg.certificate] : options.apexKeys?.[pkg.name]?.container
       const certificate = mapping === undefined ? undefined : certificates.get(mapping)
-      let kind: PackageCheck["kind"] = { tag: "ApkPackage" }
-      if (pkg.kind === "Apex") {
-        const [actual] = try readAndroidArtifactEntryBuffers(packagePath, ["apex_pubkey"], { artifactBytes: artifact, label: "APEX payload key" })
-        const expected = payloads.get(pkg.name)
-        kind = { tag: "ApexPackage", payloadKeyMatches: actual !== undefined && expected !== undefined && actual.length === expected.length &&
-          actual.every((byte, offset) => byte === expected[offset]) }
-      }
       checks.push({ presigned: false, listed: info !== undefined && info.kind !== "Presigned", verified: signer.tag === "OneSigner",
         releaseSigned: signer.tag === "OneSigner" && signer.certificate.tag === "Sha256" && signer.certificate.hex === certificate, kind })
     }
@@ -267,14 +303,107 @@ effect function matchingPackages(unsigned: string, signed: string, packages: rea
   })
 }
 
+effect function sourceReplacements(sourceRoot: string, projects: readonly Project[], devCertificate: string, mappedSources: readonly string[], keyMap: Readonly<Record<string, string>>,
+  certificates: ReadonlyMap<string, string>, keys: ReadonlyMap<string, KeyManifestRow>, dir: string, sourcePins?: Readonly<Record<string, string>>) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const devKeys = path.dirname(devCertificate)
+  if (!safeSource.test(devKeys) || devKeys.split("/").some((part) => part === "." || part === "..")) throw new SigningRefused({ reason: "Target files name an unsafe default development certificate" })
+  const mapped = new Map<string, string>([...Object.entries(defaultKeyMappings).map(([name, key]): [string, string] => [`${devKeys}/${name}`, key]),
+    ...mappedSources.map((source): [string, string] => [source, keyMap[source] ?? ""])])
+  const replacements = new Map<string, string | undefined>()
+  for (const [source, key] of mapped) {
+    const file = path.join(sourceRoot, `${source}.x509.pem`)
+    if (!(try files.exists(file))) {
+      if (mappedSources.includes(source)) throw new SigningRefused({ reason: `The source root has no certificate for mapped key ${source}` })
+      continue
+    }
+    const actual = try files.realPath(file)
+    const relative = path.relative(sourceRoot, actual)
+    const project = projects.filter((candidate) => relative.startsWith(candidate.path + "/")).sort((a, b) => b.path.length - a.path.length)[0]
+    if (!project || !projects.some((candidate) => source.startsWith(candidate.path + "/"))) throw new SigningRefused({ reason: `The source certificate is outside the admitted projects: ${source}` })
+    const within = relative.slice(project.path.length + 1)
+    const saved = try captureCommand("git", ["--no-replace-objects", "--literal-pathspecs", "-C", path.join(sourceRoot, project.path), "ls-tree", project.revision, "--", within], toolTimeout)
+    const blob = try tryPromise({ try: () => observeCommittedEntry(path.join(sourceRoot, project.path), { path: within, mode: "RegularEntry" }, secretLimit), catch: refused })
+    const listing = new TextDecoder().decode(saved.stdout)
+    if (saved.code !== 0 || blob.kind !== "RegularFile" || !["100644", "100755"].some((mode) => listing === `${mode} blob ${blob.gitBlobSha1}\t${within}\n`)) {
+      throw new SigningRefused({ reason: `Source certificate differs from the admitted project: ${source}` })
+    }
+    const pem = try publicFile(actual)
+    if ((try Effect.try({ try: () => sha256(pem), catch: refused })) !== blob.sha256) throw new SigningRefused({ reason: `Source certificate changed during signing admission: ${source}` })
+    const cert = (try Effect.try({ try: () => certificate(pem), catch: refused })).sha256
+    if (sourcePins?.[source] !== undefined && sourcePins[source] !== cert) throw new SigningRefused({ reason: `Source certificate differs from its reviewed APK signer: ${source}` })
+    const row = keys.get(key)
+    const known = certificates.get(key) ?? (row?.kind === "x509-pk8" ? row.certificateSha256 : undefined)
+    if (known !== undefined && !certificates.has(key) && (try certificateOf(path.join(dir, `${key}.x509.pem`))) !== known) {
+      throw new SigningRefused({ reason: `SELinux replacement certificate differs from its enrollment: ${key}` })
+    }
+    if (replacements.has(cert) && replacements.get(cert) !== known) {
+      throw new SigningRefused({ reason: `The same source certificate maps to different release certificates: ${source}` })
+    }
+    replacements.set(cert, known)
+  }
+  return replacements
+}
+
+effect function certificateOf(file: string) {
+  const bytes = try publicFile(file)
+  return (try Effect.try({ try: () => certificate(bytes), catch: refused })).sha256
+}
+
+effect function macPermissionsSigners(zip: string, entry: string) {
+  const bytes = try archiveEntry(zip, entry)
+  return try Effect.try({ try: () => ({ directives: macDirectives(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), digest: sha256(bytes) }), catch: refused })
+}
+
+effect function trustedMacPermissions(unsigned: string, signed: string, replacements: ReadonlyMap<string, string | undefined>, platform: string) {
+  const before = (try archiveEntries(unsigned)).filter((name) => macPermissionsFile.test(name)).sort()
+  const after = (try archiveEntries(signed)).filter((name) => macPermissionsFile.test(name)).sort()
+  if (before.length !== after.length || before.some((name, index) => name !== after[index])) throw new SigningRefused({ reason: "Signing changed the set of SELinux mac_permissions files" })
+  const runtime = Object.entries(runtimeMacFiles).map(([name, roots]) => roots.map((root) => `${root}/etc/selinux/${name}_mac_permissions.xml`).filter((entry) => before.includes(entry)))
+  if (!before.includes("SYSTEM/etc/selinux/plat_mac_permissions.xml") || runtime.some((matches) => matches.length > 1) || runtime.flat().length !== before.length) {
+    throw new SigningRefused({ reason: "Target files have a missing platform policy, duplicate placement or an unrecognized SELinux mac_permissions location" })
+  }
+  const checks: (MacPermissions & { readonly entry: string; readonly digest: string })[] = []
+  const assigned = new Map<string, string>()
+  for (const entry of before) {
+    const trusted = try macPermissionsSigners(signed, entry)
+    const prior = try macPermissionsSigners(unsigned, entry)
+    const expected = try Effect.try({ try: () => canonicalDirectives(prior.directives, replacements), catch: refused })
+    const observed = try Effect.try({ try: () => canonicalDirectives(trusted.directives, new Map()), catch: refused })
+    for (const { selectors, assignments } of trusted.directives) {
+      const keys = [...selectors].sort()
+      for (const { scope, seinfo } of assignments) {
+        const selector = JSON.stringify([keys, scope])
+        const previous = assigned.get(selector)
+        if (previous !== undefined && previous !== seinfo) throw new SigningRefused({ reason: `Conflicting SELinux mac_permissions assignments in ${entry}` })
+        assigned.set(selector, seinfo)
+      }
+    }
+    checks.push({ entry, digest: trusted.digest, expected, observed,
+      signers: trusted.directives.flatMap(({ selectors, assignments }) => selectors.map((selector) => ({
+        sourceCertificate: replacements.has(selector), platform: assignments.some((grant) => grant.seinfo === "platform"),
+        releasePlatform: selectors.length === 1 && selector === platform,
+      }))) })
+  }
+  if (!macPermissionsAdmitted(checks)) {
+    const stale = checks.filter((check) => !macPermissionsMatch(check) || !check.signers.every((signer) => macSignerAdmitted(signer))).map((check) => check.entry)
+    throw new SigningRefused({ reason: `SELinux mac_permissions do not trust exactly the release certificates: ${stale.length === 0 ? "no global release platform signer" : stale.join(", ")}` })
+  }
+  return Object.fromEntries(checks.map(({ entry, digest }) => [entry, digest]))
+}
+
 effect function execute(operation: Operation) {
-  const result = try captureCommand(operation.tool, operation.args, toolTimeout)
+  const result = try captureCommand(operation.tool, operation.args, toolTimeout, operation.cwd)
   if (result.code !== 0) throw new SigningRefused({ reason: `${operation.tool} exited ${result.code}: ${result.stderr.trim().slice(-2048)}` })
 }
 
 export effect function signRelease(options: SignReleaseOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
+  if (options.threads !== undefined && (!Number.isSafeInteger(options.threads) || options.threads < minSigningThreads || options.threads > maxSigningThreads)) {
+    throw new SigningRefused({ reason: `Invalid signing threads: expected an integer between ${minSigningThreads} and ${maxSigningThreads}` })
+  }
   const dir = try files.realPath(options.keysDir)
   const managed = options.managed
   const managedValues = [managed?.pkcs11Config, managed?.avbSigningHelper, managed?.payloadSigner, managed?.payloadSignerSignatureSize]
@@ -315,7 +444,7 @@ export effect function signRelease(options: SignReleaseOptions) {
   const channelDocument = (try readSigningJson(options.channel)).value
   const { model: channel } = try releaseChannel(channelDocument)
   const refusals = [...review.problems, ...channelSigningProblems(channel, composition, review.descriptor)]
-  if (refusals.length !== 0 || !bootChainAdmitted(descriptor.avb.algorithm, [...descriptor.avb.chainedPartitions]) ||
+  if (refusals.length !== 0 || !bootChainAdmitted(channel.device, descriptor.avb.algorithm, [...descriptor.avb.chainedPartitions]) ||
       descriptor.avb.chainedPartitions.length !== new Set(descriptor.avb.chainedPartitions).size) {
     throw new SigningRefused({ reason: refusals.length === 0 ? "The verified-boot algorithm or chain differs" : refusals.join(", ") })
   }
@@ -323,16 +452,17 @@ export effect function signRelease(options: SignReleaseOptions) {
       channel.stockFactoryImage.hex !== verifiedSource.lock.device.archive)) throw new SigningRefused({ reason: "The stock factory archive differs from the release source pin" })
   const input = try releaseArtifact(options.targetFiles)
   if (input.sha256 !== options.targetFilesSha256) throw new SigningRefused({ reason: "Target files changed before signing" })
-  const packages = try sourcePackages(options.targetFiles)
+  const packages = try sourcePackages(options.targetFiles, options)
   const launchers = packages.filter(({ name, entry }) => name === `${composition.launcherModule}.apk` && entry.endsWith(".apk"))
   const launcher = launchers[0]
   const application = review.descriptor.applicationCertificate
-  if (launchers.length !== 1 || launcher === undefined || application.tag !== "Sha256") {
+  if (launchers.length !== 1 || launcher === undefined || (channel.device === "stallion" && launcher.kind !== "Presigned") || application.tag !== "Sha256") {
     throw new SigningRefused({ reason: "Target files do not name exactly one reviewed launcher APK" })
   }
   const misc = try properties(options.targetFiles, "META/misc_info.txt")
-  if (!bootChainAdmitted(misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
-  const requiredApk = packages.flatMap((pkg) => pkg.kind === "Apk" ? [pkg.certificate] : [])
+  if (!bootChainAdmitted(channel.device, misc.avb_vbmeta_algorithm ?? "", chainedPartitions(misc, channel.device))) throw new SigningRefused({ reason: "Target files use a different verified-boot chain" })
+  const requiredApk = packages.flatMap((pkg) => pkg.kind === "Apk" ? [pkg.certificate]
+    : pkg.kind === "Apex" ? [...pkg.apks.values()].flatMap((apk) => apk.kind === "Apk" ? [apk.source] : []) : [])
   const mappedApk = Object.entries(options.keyMap).filter(([source, name]) => safeSource.test(source) && keys.get(name)?.kind === "x509-pk8").map(([source]) => source)
   if (!signingPlanAdmitted(requiredApk, mappedApk)) throw new SigningRefused({ reason: `Unmapped APK keys: ${unmappedKeys(requiredApk, mappedApk).join(", ")}` })
   const certificates = new Map<string, string>()
@@ -397,6 +527,9 @@ export effect function signRelease(options: SignReleaseOptions) {
   }
   const previous = options.incrementalFrom
   if (previous !== undefined && (try releaseArtifact(previous.file)).sha256 !== previous.sha256) throw new SigningRefused({ reason: "Previous target files differ from their reviewed digest" })
+  const sourceRoot = try files.realPath(options.source.sourceRoot)
+  const replacements = try sourceReplacements(sourceRoot, verifiedSource.lock.projects, misc.default_system_dev_certificate ?? defaultDevCertificate,
+    [...new Set(requiredApk)], options.keyMap, certificates, keys, dir, options.apkSourceCertificateSha256)
   const tools = try files.realPath(options.releasetools)
   for (const tool of ["sign_target_files_apks", "ota_from_target_files"]) {
     const info = files.stat(path.join(tools, tool)) catch () => undefined
@@ -406,13 +539,19 @@ export effect function signRelease(options: SignReleaseOptions) {
   const distributionProblems = channelDistributionProblems(channelDocument, marker)
   return try scoped(effect {
     const scratch = try files.makeTempDirectoryScoped({ directory: parent, prefix: ".android-signing-" })
-    const unsigned = options.dryRun === true ? options.targetFiles : path.join(scratch, "unsigned-target_files.zip")
+    const unsigned = options.dryRun === true ? path.resolve(options.targetFiles) : path.join(scratch, "unsigned-target_files.zip")
     if (options.dryRun !== true) {
       if (marker) throw new SigningRefused({ reason: "Test keys cannot sign a release" })
       try files.copyFile(options.targetFiles, unsigned)
       if ((try releaseArtifact(unsigned)).sha256 !== input.sha256) throw new SigningRefused({ reason: "Target files changed while taking custody" })
     }
     const work = options.dryRun === true ? output : scratch
+    const authority = try stockBootAuthority(channel.device, options.source.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
+    if (channel.device === "stallion") {
+      const unsignedBoot = try verifiedBoot(unsigned, channel.device, undefined, descriptor.avb.algorithm, authority)
+      const root = unsignedBoot.rollbackIndexes.find((row) => row.partition === "vbmeta")
+      if (root === undefined || !stallionSigningMetadata(misc, root.index, composition.vendorDirectory)) throw new SigningRefused({ reason: "Compiler AVB arguments differ from the verified root and stock partition locations" })
+    }
     const signed = path.join(work, "signed-target_files.zip")
     const ota = path.join(work, previous === undefined ? "ota.zip" : "incremental-ota.zip")
     const otaKey = path.join(dir, "releasekey")
@@ -432,19 +571,21 @@ export effect function signRelease(options: SignReleaseOptions) {
     const apexArgs = [...apex].flatMap(([name, key]) => ["--extra_apex_payload_key", `${name}=${path.join(dir, `${key.payload}.pem`)}`,
       "--extra_apks", `${name}=${path.join(dir, key.container)}`])
     const apexHelper = managed === undefined || apex.size === 0 ? [] : ["--avb_apex_extra_args", `--signing_helper_with_files ${managed.avbSigningHelper}`]
-    const sign: Operation = { tool: path.join(tools, "sign_target_files_apks"), args: ["-p", path.dirname(tools), ...token, "-o", "-d", dir, ...apkArgs, ...apexArgs, ...apexHelper, ...boot,
-      "--package_key", otaKey, ...signerArgs, unsigned, signed] }
+    const threads = options.threads ?? (managed === undefined ? defaultKeyFileThreads(defaultMaxKeyFileThreads) : minSigningThreads)
+    const sign: Operation = { tool: path.join(tools, "sign_target_files_apks"), args: ["-p", path.dirname(tools), "--threads", String(threads), ...token, "-o", "-d", dir, ...apkArgs, ...apexArgs, ...apexHelper, ...boot,
+      "--package_key", otaKey, ...signerArgs, unsigned, signed], cwd: sourceRoot }
     const pack: Operation = { tool: path.join(tools, "ota_from_target_files"), args: ["-p", path.dirname(tools), ...token, "-k", otaKey, ...signerArgs,
-      ...(previous === undefined ? [] : ["-i", previous.file]), signed, ota] }
+      ...(previous === undefined ? [] : ["-i", path.resolve(previous.file)]), signed, ota], cwd: sourceRoot }
     const commands = [sign, pack]
     if (options.dryRun === true) return { ran: false, dryRun: true, commands, signingMode, distributionProblems, record: null }
     try execute(sign)
+    const macPermissions = try trustedMacPermissions(unsigned, signed, replacements, certificates.get("platform") ?? "")
     try matchingPackages(unsigned, signed, packages, certificates, options, payloads, dir, { entry: launcher.entry, certificate: application.hex })
-    try verifiedBoot(signed, descriptor.avb.publicKeySha256, descriptor.avb.algorithm)
+    try verifiedBoot(signed, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
     try execute(pack)
-    const record = try compatibilityRecord({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates),
+    const record = try recordWithAuthority({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates), macPermissions,
       inputs: { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
-      androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) })
+      androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) }, authority)
     try files.writeFile(path.join(scratch, "avb_pkmd.bin"), avb, { mode: 0o600, flag: "wx" })
     try files.writeFile(path.join(scratch, "release-record.json"), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
     try files.makeDirectory(output, { mode: 0o700 })

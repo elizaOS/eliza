@@ -3,6 +3,7 @@ import {
   apply, challengeRefusal, decodeState, enrollmentOf, factorCodeAccepted, hasFactor, initial, isConfirmed, mayChangeFactors, noTotpStep, setupLive, totpStepAt, totpWindow,
   type NotAState, Rejected, type Event, type FactorMethod, type FactorStep, type SecondFactor
 } from "../../gen/cloud__identity__secondFactor.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { decodeState as decodeFamily, elapse, initial as noFamily, signIn, type Family } from "../../gen/cloud__identity__sessions.effect.vibe"
 import { sendLimits, sendPerDestination, smsBudgetRefusal, smsSendBudget, verifyPerDestination, verifyPerIp } from "../../gen/cloud__identity__codeChallenges.effect.vibe"
 import { refused, Refused, type Refusal } from "../http/refusal.vibe"
@@ -115,9 +116,11 @@ const wireOf: Readonly<Record<FactorMethod, WireMethod>> = { Totp: "totp", Sms: 
 const factorMethods: ReadonlyArray<FactorMethod> = ["Totp", "Sms"]
 const missed: Observed = { codeMatches: false, matchedStep: noTotpStep }
 
-export const storedFactorRows = outputRows<SecondFactor, Event, FactorStep["out"], Rejected, NotAState>("second_factors", { initial, decodeState, apply })
+type FactorStepped = Proven<FactorStep, "cloud__identity__secondFactor", Event>
 
-function factorRows(caller: Family, personEpoch: number): MachineRows<SecondFactor, Event, FactorStep, Rejected, NotAState> {
+export const storedFactorRows = outputRows<SecondFactor, Event, FactorStepped, Rejected, NotAState>("second_factors", { initial, decodeState, apply })
+
+function factorRows(caller: Family, personEpoch: number): MachineRows<SecondFactor, Event, FactorStepped, Rejected, NotAState> {
   return {
     table: "second_factors",
     initial: { ...initial, caller, personEpoch },
@@ -305,6 +308,7 @@ effect function completeMfa(context: RouteContext) {
     const started = stepped.out.out.find((step) => step.tag === "StartSession")
     if (started?.tag !== "StartSession") return { kind: "refused", refusal: challengeRefusal(stepped.state, method) } satisfies Outcome<never>
     const session = try issueSession(tx, { userId: who.userId, organizationId: who.organizationId, assurance: started.assurance, accountCreated: false, now: context.now })
+    fileReceipt("cloud__identity__secondFactor", started.tag, stepped.out)
     return { kind: "done", value: session } as const
   })
   return sessionReply(context, try settled(outcome))

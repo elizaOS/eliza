@@ -1,0 +1,177 @@
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
+import { assert, it } from "@effect/vitest"
+import type { ActionJournalClient, ActionJournalEntry } from "@elizaos/os-bridges"
+import {
+  ActionJournalRefused,
+  currentJournalEntry,
+  finishJournalEntry,
+  markJournalEntryApplying,
+  nativeActionJournalMachine,
+  readJournalEntry,
+  receiveJournalEvent,
+  reserveJournalEntry,
+  type Receipt,
+  type Reservation,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeFakeJournalClient() {
+  const rows = new Map<string, ActionJournalEntry>()
+  const calls: string[] = []
+  const keyOf = (scope: string, proposalId: string) => `${scope}:${proposalId}`
+  const baseRow = (scope: string, proposalId: string) => {
+    const existing = rows.get(keyOf(scope, proposalId))
+    return {
+      scope,
+      proposalId,
+      operationId: existing?.operationId ?? "op",
+      operationHash: existing?.operationHash ?? "hash",
+      record: existing?.record ?? {},
+      createdAt: existing?.createdAt ?? 1,
+    }
+  }
+  const client: ActionJournalClient = {
+    async reserve(input) {
+      calls.push(`reserve:${input.scope}:${input.proposalId}`)
+      const k = keyOf(input.scope, input.proposalId)
+      const existing = rows.get(k)
+      if (existing !== undefined) return { created: false, entry: existing }
+      const entry: ActionJournalEntry = {
+        phase: "reserved",
+        scope: input.scope,
+        proposalId: input.proposalId,
+        operationId: input.operationId,
+        operationHash: input.operationHash,
+        record: input.record,
+        createdAt: 1,
+      }
+      rows.set(k, entry)
+      return { created: true, entry }
+    },
+    async markApplying(input) {
+      calls.push(`markApplying:${input.attemptId}`)
+      const next: ActionJournalEntry = {
+        phase: "applying",
+        ...baseRow(input.scope, input.proposalId),
+        attemptId: input.attemptId,
+      }
+      rows.set(keyOf(input.scope, input.proposalId), next)
+      return next
+    },
+    async finish(input) {
+      calls.push(`finish:${input.status}`)
+      const next: ActionJournalEntry = {
+        phase: "terminal",
+        ...baseRow(input.scope, input.proposalId),
+        status: input.status,
+        summary: input.summary,
+        ...(input.result === undefined ? {} : { result: input.result }),
+      }
+      rows.set(keyOf(input.scope, input.proposalId), next)
+      return next
+    },
+    async get(input) {
+      return rows.get(keyOf(input.scope, input.proposalId)) ?? null
+    },
+    async list(scope) {
+      return [...rows.values()].filter((row) => row.scope === scope)
+    },
+  }
+  return { client, calls }
+}
+
+const sampleReservation: Reservation = {
+  ownerScope: "owner-1",
+  proposalId: "prop-42",
+  operationId: "op-42",
+  operationHash: "sha256:op42",
+  recordDigest: "sha256:rec42",
+}
+
+it.effect('Reserving, applying, finishing, replaying, and scope-filtering a journal entry enforce durable receipt immutability (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const { client, calls } = makeFakeJournalClient()
+  provide nativeActionJournalMachine() {
+    const emptyRead = try readJournalEntry("owner-1", "prop-42")
+    const invalidReserve = reserveJournalEntry({ ...sampleReservation, ownerScope: "" }, client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const reserved = try reserveJournalEntry(sampleReservation, client, { action: "send" })
+    const replayedReserve = try reserveJournalEntry(sampleReservation, client)
+    const conflictingReserve = reserveJournalEntry({ ...sampleReservation, operationHash: "sha256:tampered" }, client) catch (error) => error instanceof ActionJournalRefused ? "conflict" : "other"
+    const wrongScopeRead = try readJournalEntry("other-owner", "prop-42")
+    const ownScopeRead = try readJournalEntry("owner-1", "prop-42")
+    const emptyAttempt = markJournalEntryApplying("", client) catch (error) => error instanceof ActionJournalRefused ? "empty-attempt" : "other"
+    const applying = try markJournalEntryApplying("attempt-1", client)
+    const receipt: Receipt = {
+      reserved: sampleReservation,
+      terminal: "JournalSucceeded",
+      summaryDigest: "sha256:sum",
+      resultDigest: "sha256:res",
+    }
+    const finished = try finishJournalEntry(receipt, client, { delivered: true })
+    const replayedFinish = try finishJournalEntry(receipt, client)
+    const mutatedFinish = finishJournalEntry({ ...receipt, terminal: "JournalFailed" }, client) catch (error) => error instanceof ActionJournalRefused ? "immutable" : "other"
+    const malformed = receiveJournalEvent({ type: "reserve", held: null }) catch (error) => error instanceof ActionJournalRefused ? "malformed" : "other"
+    const finalEntry = try currentJournalEntry()
+
+    try equal({
+      emptyRead: Option.isNone(emptyRead),
+      invalidReserve,
+      reservedTag: reserved.tag,
+      replayedTag: replayedReserve.tag,
+      conflictingReserve,
+      wrongScopeRead: Option.isNone(wrongScopeRead),
+      ownScopeRead: Option.isSome(ownScopeRead),
+      emptyAttempt,
+      applyingTag: applying.tag,
+      finishedTag: finished.tag,
+      replayedFinishTag: replayedFinish.tag,
+      mutatedFinish,
+      malformed,
+      finalTag: finalEntry.tag,
+      calls,
+    }, {
+      emptyRead: true,
+      invalidReserve: "refused",
+      reservedTag: "Reserved",
+      replayedTag: "Reserved",
+      conflictingReserve: "conflict",
+      wrongScopeRead: true,
+      ownScopeRead: true,
+      emptyAttempt: "empty-attempt",
+      applyingTag: "Applying",
+      finishedTag: "Terminal",
+      replayedFinishTag: "Terminal",
+      mutatedFinish: "immutable",
+      malformed: "malformed",
+      finalTag: "Terminal",
+      calls: [
+        "reserve:owner-1:prop-42",
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+        "finish:succeeded",
+        "finish:succeeded",
+      ],
+    })
+  }
+})
+
+it.effect('A reserved entry can finish directly as cancelled or unknown but never as succeeded without applying (spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity")', effect () => {
+  const { client } = makeFakeJournalClient()
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(sampleReservation, client)
+    const prematureSuccess = finishJournalEntry({
+      reserved: sampleReservation,
+      terminal: "JournalSucceeded",
+      summaryDigest: "s",
+      resultDigest: "r",
+    }, client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const cancelled = try finishJournalEntry({
+      reserved: sampleReservation,
+      terminal: "JournalCancelled",
+      summaryDigest: "cancelled-by-owner",
+      resultDigest: "none",
+    }, client)
+
+    try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
+  }
+})

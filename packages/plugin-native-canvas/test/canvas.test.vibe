@@ -1,0 +1,207 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  CanvasLayerUnavailable,
+  CanvasOperationRefused,
+  clearCanvas,
+  drawCanvasLayer,
+  observeCanvasRender,
+  observeCanvasTouch,
+  pushCanvasUi,
+  resetCanvasUi,
+  snapshotCanvas,
+  type A2UIActionEvent,
+  type CanvasFrame,
+  type CanvasPlugin,
+  type CanvasRenderEvent,
+  type CanvasTouchEvent,
+  type DeepLinkEvent,
+  type NavigationErrorEvent,
+  type WebViewReadyEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface CanvasListenerMap {
+  touch: CanvasTouchEvent
+  render: CanvasRenderEvent
+  webViewReady: WebViewReadyEvent
+  navigationError: NavigationErrorEvent
+  deepLink: DeepLinkEvent
+  a2uiAction: A2UIActionEvent
+}
+
+type CanvasSubscription = {
+  [K in keyof CanvasListenerMap]: [eventName: K, listener: (event: CanvasListenerMap[K]) => void]
+}[keyof CanvasListenerMap]
+
+function createFakeCanvas(initialLayers: readonly string[]) {
+  const calls: string[] = []
+  let touchHandler: ((event: CanvasTouchEvent) => void) | undefined
+  let renderHandler: ((event: CanvasRenderEvent) => void) | undefined
+  let touchRemoved = 0
+  let renderRemoved = 0
+
+  async function addListener(...args: CanvasSubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "touch") {
+      touchHandler = args[1]
+      return { remove: async () => { touchRemoved += 1; touchHandler = undefined } }
+    }
+    if (args[0] === "render") {
+      renderHandler = args[1]
+      return { remove: async () => { renderRemoved += 1; renderHandler = undefined } }
+    }
+    return { remove: async () => {} }
+  }
+
+  const port: CanvasPlugin = {
+    create: async () => ({ canvasId: "drawing" }),
+    destroy: async () => {},
+    attach: async () => {},
+    detach: async () => {},
+    resize: async () => {},
+    clear: async ({ canvasId, layerId }) => {
+      calls.push(`clear:${canvasId}:${layerId ?? "all"}`)
+    },
+    createLayer: async () => ({ layerId: "layer_1" }),
+    updateLayer: async () => {},
+    deleteLayer: async () => {},
+    getLayers: async ({ canvasId }) => {
+      calls.push(`getLayers:${canvasId}`)
+      return {
+        layers: initialLayers.map((id, index) => ({ id, visible: true, opacity: 1, zIndex: index })),
+      }
+    },
+    drawRect: async () => {},
+    drawEllipse: async () => {},
+    drawLine: async () => {},
+    drawPath: async () => {},
+    drawText: async () => {},
+    drawImage: async () => {},
+    drawBatch: async ({ canvasId, commands }) => {
+      calls.push(`drawBatch:${canvasId}:${commands.length}`)
+    },
+    getPixelData: async () => ({ data: new Uint8ClampedArray(0), width: 0, height: 0 }),
+    toImage: async () => ({ base64: "", format: "png", width: 800, height: 600 }),
+    setTransform: async () => {},
+    resetTransform: async () => {},
+    setTouchEnabled: async () => {},
+    navigate: async () => {},
+    eval: async () => ({ result: "" }),
+    snapshot: async () => {
+      calls.push("snapshot")
+      return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
+    },
+    a2uiPush: async () => {
+      calls.push("a2uiPush")
+    },
+    a2uiReset: async () => {
+      calls.push("a2uiReset")
+    },
+    addListener,
+    removeAllListeners: async () => {},
+  }
+
+  return {
+    port,
+    calls,
+    emitTouch: (event: CanvasTouchEvent) => { touchHandler?.(event) },
+    emitRender: (event: CanvasRenderEvent) => { renderHandler?.(event) },
+    counts: () => ({ touchRemoved, renderRemoved }),
+  }
+}
+
+it.effect('Detached live canvas supports draw, clear, snapshot, A2UI, and render observation while refusing touch input (spec/nativeCanvas/index.md, "Visual operations use live layers and input requires an attached canvas")', effect () => {
+  const { port, calls, emitRender, counts } = createFakeCanvas(["fg"])
+  const detachedFrame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  const rendered: CanvasRenderEvent[] = []
+
+  try drawCanvasLayer({
+    frame: detachedFrame,
+    canvasId: "drawing",
+    layerId: "fg",
+    commands: [{ type: "clear", args: { layerId: "fg" } }],
+  }, port)
+  try clearCanvas({ frame: detachedFrame, canvasId: "drawing", layerId: "fg" }, port)
+  const snap = try snapshotCanvas({ frame: detachedFrame, canvasId: "drawing", options: { maxWidth: 400 } }, port)
+  try pushCanvasUi({ frame: detachedFrame, canvasId: "drawing", options: { jsonl: "{}" } }, port)
+  try resetCanvasUi({ frame: detachedFrame, canvasId: "drawing" }, port)
+
+  const touchRefused = scoped(effect {
+    try observeCanvasTouch(() => detachedFrame, "drawing", () => {}, port)
+  }) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  let currentFrame = detachedFrame
+  try scoped(effect {
+    try observeCanvasRender(() => currentFrame, "drawing", (event) => { rendered.push(event) }, port)
+    emitRender({ timestamp: 1000, frameNumber: 1, fps: 60 })
+    currentFrame = { ...detachedFrame, live: false }
+    emitRender({ timestamp: 1016, frameNumber: 2, fps: 60 })
+  })
+
+  try equal({
+    calls,
+    snapFormat: snap.format,
+    touchRefused,
+    rendered,
+    removed: counts().renderRemoved,
+  }, {
+    calls: [
+      "getLayers:drawing",
+      "drawBatch:drawing:1",
+      "getLayers:drawing",
+      "clear:drawing:fg",
+      "snapshot",
+      "a2uiPush",
+      "a2uiReset",
+    ],
+    snapFormat: "png",
+    touchRefused: "ObserveCanvasTouch",
+    rendered: [{ timestamp: 1000, frameNumber: 1, fps: 60 }],
+    removed: 1,
+  })
+})
+
+it.effect('Attached touch listener forwards only while attached and enabled, and retired or invalid-size canvases refuse all operations (spec/nativeCanvas/index.md, "Visual operations use live layers and input requires an attached canvas")', effect () => {
+  const { port, emitTouch, counts } = createFakeCanvas(["fg"])
+  const attachedFrame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const retiredFrame: CanvasFrame = { ...attachedFrame, live: false }
+  const invalidSizeFrame: CanvasFrame = { ...attachedFrame, widthPx: 0 }
+  const touches: CanvasTouchEvent[] = []
+  let activeFrame = attachedFrame
+
+  try scoped(effect {
+    try observeCanvasTouch(() => activeFrame, "drawing", (event) => { touches.push(event) }, port)
+    emitTouch({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 })
+    activeFrame = { ...attachedFrame, attached: false }
+    emitTouch({ type: "move", touches: [{ id: 1, x: 15, y: 25 }], timestamp: 516 })
+  })
+
+  const missingLayer = drawCanvasLayer({
+    frame: attachedFrame,
+    canvasId: "drawing",
+    layerId: "missing",
+    commands: [],
+  }, port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+
+  const retiredSnap = snapshotCanvas({ frame: retiredFrame, canvasId: "drawing" }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badSizeClear = clearCanvas({ frame: invalidSizeFrame, canvasId: "drawing" }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const wrongIdPush = pushCanvasUi({ frame: attachedFrame, canvasId: "other", options: { jsonl: "{}" } }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  try equal({
+    touches,
+    touchRemoved: counts().touchRemoved,
+    missingLayer,
+    retiredSnap,
+    badSizeClear,
+    wrongIdPush,
+  }, {
+    touches: [{ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 }],
+    touchRemoved: 1,
+    missingLayer: "layer-refused",
+    retiredSnap: "ReadCanvasPixels",
+    badSizeClear: "ClearCanvas",
+    wrongIdPush: "PushCanvasUi",
+  })
+})

@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as TS from "typescript";
 import { loadConfig } from "./config.ts";
+import { lasting } from "./installed.ts";
 import { readSpecs, isStd, bareQuint as bare, heading, type Import, type Spec, type Story, type Rule } from "./parse.ts";
-import { short, readSrc, indent, writeWhole, citations, tsApi, type Citation, type SrcFile } from "./util.ts";
+import { sha, short, readSrc, indent, writeWhole, citations, tsApi, type Citation, type SrcFile } from "./util.ts";
 import { DECLASSIFY } from "./gen/secrecy.ts";
 
 /**
@@ -16,7 +17,9 @@ export interface Accepted { text: string; unproved: string[] }
 export interface ReviewLock { version: 1; specs: Record<string, Lock>; contracts: Record<string, string>; unproved: Record<string, Accepted> }
 export const ledgerFile = (root: string) => path.join(root, loadConfig(root).spec.dir, "lock.json");
 const emptyLock = (): ReviewLock => ({ version: 1, specs: {}, contracts: {}, unproved: {} });
-export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "stories" | "uses">;
+export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "stories" | "uses"> & Partial<Pick<Spec, "kinds" | "instances">>;
+/** Every spec a spec imports: those whose definitions its module takes, and the kinds its instances are of. */
+const importsOf = (spec: ReviewSpec): Import[] => (spec.kinds?.length ? [...spec.uses, ...spec.kinds] : spec.uses);
 
 /** One versioned ledger owns review and proof acceptance for the entire spec tree. A check reads it once and passes it on. */
 export function readReviewLock(root: string): ReviewLock {
@@ -43,7 +46,7 @@ export function changesLedger(root: string, lock: ReviewLock): boolean {
   return !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== lockText(lock);
 }
 /** Publish all sections together; an interrupted write cannot leave half a ledger, and an unchanged one is left as it is. */
-function writeReviewLock(root: string, lock: ReviewLock) {
+export function writeReviewLock(root: string, lock: ReviewLock) {
   if (changesLedger(root, lock)) writeWhole(ledgerFile(root), lockText(lock));
 }
 /** Prose may be re-wrapped without becoming a different sentence. Code may not: a line break can end a comment. */
@@ -66,18 +69,36 @@ function mentions(code: string): { bare: Set<string>; qualified: [string, string
   const rest = bare(code).replace(/([A-Za-z_]\w*)\s*::\s*([A-Za-z_]\w*)/g, (_, q, n) => { qualified.push([q, n]); return " "; });
   return { bare: new Set(rest.match(/[A-Za-z_]\w*/g) ?? []), qualified };
 }
+const definesCache = new WeakMap<Rule, string[]>();
 /** The names a rule's Quint defines: its definitions and types, and the variants of its sum types. */
 export function defines(rule: Rule): string[] {
+  let cached = definesCache.get(rule);
+  if (cached) return cached;
   const variants: string[] = [];
-  let inType = false;
+  let typeBody: string[] | undefined;
+  const flushType = () => {
+    if (!typeBody) return;
+    const joined = typeBody.join("\n");
+    if (joined.includes("|") || joined.includes("(")) {
+      for (const line of typeBody) {
+        for (const m of line.matchAll(/(?:^|\|)\s*([A-Z]\w*)\s*(?=\(|\||$)/g)) variants.push(m[1]);
+      }
+    }
+    typeBody = undefined;
+  };
   for (const line of bare(rule.code).split("\n")) {
     const declared = line.match(/^\s*(?:pure\s+)?(?:def|val|type|import|var|const)\b/);
-    if (declared) inType = /^\s*type\s+\w+\s*=/.test(line);
-    if (!inType) continue;
-    const after = declared ? line.slice(line.indexOf("=") + 1) : line;
-    for (const m of after.matchAll(/(?:^|\|)\s*([A-Z]\w*)\s*(?=\(|\||$)/g)) variants.push(m[1]);
+    if (declared) {
+      flushType();
+      if (/^\s*type\s+\w+\s*=/.test(line)) typeBody = [line.slice(line.indexOf("=") + 1)];
+      continue;
+    }
+    if (typeBody) typeBody.push(line);
   }
-  return [...rule.defs, ...variants];
+  flushType();
+  cached = [...rule.defs, ...variants];
+  definesCache.set(rule, cached);
+  return cached;
 }
 const definedIn = new WeakMap<ReviewSpec, Map<string, Rule[]>>();
 function namesOf(spec: ReviewSpec): Map<string, Rule[]> {
@@ -124,7 +145,7 @@ function usesOf(spec: ReviewSpec): UseIndex {
     const stars: Import[] = [];
     const byName = new Map<string, Import[]>();
     const byAlias = new Map<string, Import[]>();
-    for (const u of spec.uses) {
+    for (const u of importsOf(spec)) {
       if (u.star) stars.push(u);
       else {
         for (const n of u.names) {
@@ -144,24 +165,24 @@ function usesOf(spec: ReviewSpec): UseIndex {
   return index;
 }
 
-const dependenciesCache = new WeakMap<readonly ReviewSpec[], WeakMap<ReviewSpec, WeakMap<Rule, Dependency[]>>>();
+interface DirectDep { key: string; spec: ReviewSpec; rule: Rule; names: string[] }
+type RuleCache<T> = WeakMap<readonly ReviewSpec[], WeakMap<ReviewSpec, WeakMap<Rule, T>>>;
+const directDepsCache: RuleCache<DirectDep[]> = new WeakMap();
+const dependenciesCache: RuleCache<Dependency[]> = new WeakMap();
 
-/**
- * The rules whose Quint `rule` relies on, directly or through others, in its own spec and in the specs it imports.
- * A bare name is looked up first in the spec that mentions it, then in the specs that one imports with `.*` or by that
- * name; `A::n` only in the spec imported as `A` (or, if no import is called `A`, as a bare name would be). The scan is
- * conservative: an identifier that happens to share a definition's name counts as a use of it.
- */
-export function dependencies(spec: ReviewSpec, rule: Rule, specs: readonly ReviewSpec[]): Dependency[] {
-  let bySpec = dependenciesCache.get(specs);
-  if (!bySpec) dependenciesCache.set(specs, bySpec = new WeakMap());
+function ruleCacheFor<T>(root: RuleCache<T>, specs: readonly ReviewSpec[], spec: ReviewSpec): WeakMap<Rule, T> {
+  let bySpec = root.get(specs);
+  if (!bySpec) root.set(specs, bySpec = new WeakMap());
   let byRule = bySpec.get(spec);
   if (!byRule) bySpec.set(spec, byRule = new WeakMap());
+  return byRule;
+}
+
+function directDependencies(spec: ReviewSpec, rule: Rule, specs: readonly ReviewSpec[], byName: Map<string, ReviewSpec>): DirectDep[] {
+  const byRule = ruleCacheFor(directDepsCache, specs, spec);
   const cached = byRule.get(rule);
   if (cached) return cached;
 
-  const byName = specsByName(specs);
-  const found = new Map<string, Dependency>();
   const homes = (from: readonly Import[], n: string) => {
     const out: (readonly [ReviewSpec, Rule])[] = [];
     for (const u of from) {
@@ -171,32 +192,74 @@ export function dependencies(spec: ReviewSpec, rule: Rule, specs: readonly Revie
     }
     return out;
   };
+  const { bare: names, qualified } = ruleMentions(rule);
+  const sNames = namesOf(spec);
+  const sUses = usesOf(spec);
+  const unqualified = (n: string) => {
+    const own = sNames.get(n);
+    if (own) return own.map((x) => [spec, x] as const);
+    const named = sUses.byName.get(n);
+    if (!sUses.stars.length) return named ? homes(named, n) : [];
+    if (!named) return homes(sUses.stars, n);
+    return [...homes(sUses.stars, n), ...homes(named, n)];
+  };
+  const edges = new Map<string, { spec: ReviewSpec; rule: Rule; names: Set<string> }>();
+  const add = (n: string, at: readonly (readonly [ReviewSpec, Rule])[]) => {
+    for (const [ds, dr] of at) {
+      if (dr === rule) continue;
+      const key = `${ds.file}\0${dr.key}`;
+      const existing = edges.get(key);
+      if (existing) existing.names.add(n);
+      else edges.set(key, { spec: ds, rule: dr, names: new Set([n]) });
+    }
+  };
+  for (const n of names) add(n, unqualified(n));
+  for (const [q, n] of qualified) {
+    const via = sUses.byAlias.get(q);
+    add(`${q}::${n}`, via ? homes(via, n) : [...unqualified(n), ...homes(importsOf(spec), n)]);
+  }
+  // An instance must meet every rule of its kind, whichever it names: a change to any of them is a change to what it means.
+  for (const instance of spec.instances ?? []) if (rule.defs.includes(instance.name)) for (const kind of spec.kinds ?? []) {
+    const of = byName.get(kind.module);
+    if (of && namesOf(of).has(instance.type.split("::").pop()!)) add(instance.type, of.rules.map((x) => [of, x] as const));
+  }
+  const result = [...edges].map(([key, e]): DirectDep => ({ key, spec: e.spec, rule: e.rule, names: [...e.names] }));
+  byRule.set(rule, result);
+  return result;
+}
+
+/**
+ * The rules whose Quint `rule` relies on, directly or through others, in its own spec and in the specs it imports.
+ * A bare name is looked up first in the spec that mentions it, then in the specs that one imports with `.*` or by that
+ * name; `A::n` only in the spec imported as `A` (or, if no import is called `A`, as a bare name would be). The scan is
+ * conservative: an identifier that happens to share a definition's name counts as a use of it.
+ */
+export function dependencies(spec: ReviewSpec, rule: Rule, specs: readonly ReviewSpec[]): Dependency[] {
+  const byRule = ruleCacheFor(dependenciesCache, specs, spec);
+  const cached = byRule.get(rule);
+  if (cached) return cached;
+
+  const byName = specsByName(specs);
+  const found = new Map<string, Dependency>();
+  const addFound = (key: string, ds: ReviewSpec, dr: Rule, names: Iterable<string>): boolean => {
+    if (dr === rule) return false;
+    const seen = found.get(key);
+    if (seen) {
+      for (const n of names) seen.names.add(n);
+      return false;
+    }
+    found.set(key, { spec: ds, rule: dr, names: new Set(names) });
+    return true;
+  };
   const visit = (s: ReviewSpec, r: Rule) => {
-    const { bare: names, qualified } = ruleMentions(r);
-    const sNames = namesOf(s);
-    const sUses = usesOf(s);
-    const unqualified = (n: string) => {
-      const own = sNames.get(n);
-      if (own) return own.map((x) => [s, x] as const);
-      const named = sUses.byName.get(n);
-      if (!sUses.stars.length) return named ? homes(named, n) : [];
-      if (!named) return homes(sUses.stars, n);
-      return [...homes(sUses.stars, n), ...homes(named, n)];
-    };
-    const record = (n: string, at: readonly (readonly [ReviewSpec, Rule])[]) => {
-      for (const [ds, dr] of at) {
-        if (dr === r || dr === rule) continue;
-        const key = `${ds.file}\0${dr.key}`;
-        const seen = found.get(key);
-        if (seen) { seen.names.add(n); continue; }
-        found.set(key, { spec: ds, rule: dr, names: new Set([n]) });
-        visit(ds, dr);
+    for (const edge of directDependencies(s, r, specs, byName)) {
+      if (!addFound(edge.key, edge.spec, edge.rule, edge.names)) continue;
+      const subCached = dependenciesCache.get(specs)?.get(edge.spec)?.get(edge.rule);
+      if (subCached && !subCached.some((d) => d.rule === rule)) {
+        for (const dep of subCached) addFound(`${dep.spec.file}\0${dep.rule.key}`, dep.spec, dep.rule, dep.names);
+      } else {
+        visit(edge.spec, edge.rule);
       }
-    };
-    for (const n of names) record(n, unqualified(n));
-    for (const [q, n] of qualified) {
-      const via = sUses.byAlias.get(q);
-      record(`${q}::${n}`, via ? homes(via, n) : [...unqualified(n), ...homes(s.uses, n)]);
     }
   };
   visit(spec, rule);
@@ -315,8 +378,10 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
         : was[1] === code ? (was.length < 3 ? " (what it relies on was not recorded before)" : " through a definition it relies on") : undefined;
     }
     // A way out for a secret is named whenever it is new or changed (gen/secrecy.ts).
-    const outlet = rule.defs.filter((d) => DECLASSIFY.test(d));
-    if (status && outlet.length) note = `${note ?? ""}, and declassifies a secret through ${outlet.join(", ")}`;
+    if (status) {
+      const outlet = rule.defs.filter((d) => DECLASSIFY.test(d));
+      if (outlet.length) note = `${note ?? ""}, and declassifies a secret through ${outlet.join(", ")}`;
+    }
     // A rule whose meaning moved is read again with the tests and shell code that cite it, in every package.
     const cited = status?.includes("changed") ? citedAt(spec.file, heading(rule)) : [];
     if (status) out.push({ where: `${spec.file}:${rule.line}  ${rule.key}`, rule, status, note, ...cited.length ? { cited } : {} });
@@ -364,21 +429,41 @@ export const reviewedLock = (root: string, specs: Spec[], src: SrcFile[], lock: 
   contracts: contractLedger(contracts(root, src)),
 });
 
-/** Atomically record what `accept`, or a check that needs no sign-off, checked. */
-export function acceptAllReviews(root: string, specs: Spec[], src = readSrc(root), lock = readReviewLock(root)) {
-  writeReviewLock(root, reviewedLock(root, specs, src, lock));
-}
-
 // --- the contracts of hand-written verified code ------------------------------------
+
+const SOURCE_FILE_CACHE_LIMIT = 64;
+const sourceFileCache = new Map<string, TS.SourceFile>();
+
+export function parsedSourceFile(file: string, code: string): TS.SourceFile {
+  const key = sha(file, code);
+  const cached = sourceFileCache.get(key);
+  if (cached) return cached;
+  const ts = tsApi();
+  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  if (sourceFileCache.size >= SOURCE_FILE_CACHE_LIMIT) {
+    const oldest = sourceFileCache.keys().next().value;
+    if (oldest !== undefined) sourceFileCache.delete(oldest);
+  }
+  sourceFileCache.set(key, sf);
+  return sf;
+}
 
 /**
  * The contract of a file: every `//@` comment line, under the declarations it sits in (`f: //@ requires …`), so that
  * moving an annotation from one function to another changes it. Keep every line containing `//@`, including an
  * annotation after code on the same line; source validation rejects occurrences in strings or block comments.
  */
-function contractOf(file: string, code: string): string[] {
+function contractOf(file: string, code: string, absFile?: string): string[] {
+  const contentKey = sha("contract-v1", file, code);
+  const { value, keep } = lasting(`contract-v1 ${absFile ?? file}`, absFile ? [absFile] : [], contentKey);
+  if (value !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed) && parsed.every((line) => typeof line === "string")) return parsed;
+    } catch { /* recompute below */ }
+  }
   const ts = tsApi();
-  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const sf = parsedSourceFile(file, code);
   const named = (n: TS.Node): string | undefined =>
     // A local variable is not a declaration a contract is about; a constant of the file is.
     ts.isVariableStatement(n) ? (ts.isSourceFile(n.parent) ? n.declarationList.declarations.map((d) => d.name.getText(sf)).join(", ") : undefined)
@@ -405,6 +490,7 @@ function contractOf(file: string, code: string): string[] {
     }
     at += line.length + 1;
   }
+  keep(JSON.stringify(out));
   return out;
 }
 const contractCache = new WeakMap<object, string[]>();
@@ -412,7 +498,7 @@ const contractCache = new WeakMap<object, string[]>();
 export const contracts = (root: string, src = readSrc(root)) => new Map(src.filter((u) => u.ts).map((u) => {
   let cached = contractCache.get(u);
   if (!cached) {
-    cached = contractOf(u.file, u.code);
+    cached = contractOf(u.file, u.code, path.join(root, u.file));
     contractCache.set(u, cached);
   }
   return [u.file, cached] as const;

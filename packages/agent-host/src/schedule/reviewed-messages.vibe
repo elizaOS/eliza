@@ -1,0 +1,296 @@
+// spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
+import { firstOfLocalDay, knownZone, type LocalRoute } from "@elizaos/agent"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import type { NativeMessagesReviews, VerifiedMessagesReview } from "../access/auth.vibe"
+import type { ConversationStore } from "../conversation/conversations.vibe"
+import {
+  admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesOccurrence,
+} from "../../gen/agent__schedule__triggers.effect.vibe"
+import { getTrigger } from "./store.vibe"
+import type { ReviewedPhoneMessages, ScheduledMessagesReader } from "./scheduled-messages-reader.vibe"
+export type { ReviewedPhoneMessages, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { Schema } from "effect"
+  import type { IDatabaseAdapter } from "@elizaos/core"
+  import { admitsScheduledMessages, scheduledMessagesReviewFor, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence } from "../../gen/agent__schedule__triggers.ts"
+  import type { NativeMessagesReviewTerms, VerifiedMessagesPreparation, VerifiedMessagesReview } from "../access/auth.vibe"
+  import { enrollmentIncarnationIn } from "../device-actions/store.vibe"
+  import { withinTransaction, type Sql } from "../storage/transaction.vibe"
+  import { triggerIn, type StoredTrigger } from "./store.vibe"
+
+  export type MessagesReviewScope = Pick<VerifiedMessagesReview, "ownerId" | "organizationId" | "deviceId" | "enrollmentId" | "ownerGeneration">
+  export type MessagesReaderOwner = Pick<MessagesReviewScope, "ownerId" | "deviceId" | "ownerGeneration">
+  export type MessagesReviewWrite = { readonly kind: "granted"; readonly grant: ScheduledMessagesGrant } | { readonly kind: "revoked" }
+
+  export interface ScheduledMessagesRead {
+    readonly grant: ScheduledMessagesGrant
+    readonly scheduledAt: number
+    readonly timeZone: string
+  }
+
+  const Grant = Schema.Struct({
+    grantId: Schema.NonEmptyString, triggerId: Schema.NonEmptyString, revision: Schema.Int, conversationId: Schema.NonEmptyString,
+    ownerId: Schema.NonEmptyString, deviceId: Schema.NonEmptyString, enrollmentId: Schema.NonEmptyString, ownerGeneration: Schema.Int,
+    reviewedAt: Schema.Int, expiresAt: Schema.Int,
+  })
+  const decodeGrant = Schema.decodeUnknownSync(Grant)
+
+  export function scheduledMessagesReviewDigest(trigger: StoredTrigger, previousGrantId: string | undefined): string {
+    const { details, state } = trigger
+    return createHash("sha256").update(JSON.stringify(["messages", trigger.id, state.revision, state.room, details.displayName,
+      details.instructions, details.timezone, details.cronExpression, previousGrantId ?? null])).digest("hex")
+  }
+
+  async function grantIn(sql: Sql, id: string): Promise<ScheduledMessagesGrant | undefined> {
+    const { rows: [row] } = await sql.query<{ data: unknown }>("SELECT data FROM schedule_messages_grants WHERE trigger_id = $1", [id])
+    return row === undefined ? undefined : decodeGrant(row.data)
+  }
+
+  export function readMessagesGrant(adapter: IDatabaseAdapter, id: string): Promise<ScheduledMessagesGrant | undefined> {
+    return withinTransaction(adapter, "scheduled Messages review", (sql) => grantIn(sql, id))
+  }
+
+  async function deviceEnrollmentId(sql: Sql, deviceId: string, ownerId: string): Promise<string | undefined> {
+    const enrolled = await enrollmentIncarnationIn(sql)
+    return enrolled?.owner.agentId === deviceId && enrolled.owner.connector === deviceId && enrolled.owner.actorId === ownerId
+      ? enrolled.id : undefined
+  }
+
+  export function reviewedOccurrence(
+    adapter: IDatabaseAdapter, occurrence: ScheduledMessagesOccurrence, owner: MessagesReaderOwner, serving: () => boolean, time: () => number,
+  ): Promise<ScheduledMessagesRead | undefined> {
+    return withinTransaction(adapter, "scheduled Messages occurrence", async (sql) => {
+      if (!serving()) return undefined
+      const trigger = await triggerIn(sql, occurrence.triggerId, true)
+      if (trigger?.details.program !== "communications-recap-v1") return undefined
+      const enrollmentId = await deviceEnrollmentId(sql, owner.deviceId, owner.ownerId)
+      if (enrollmentId === undefined) return undefined
+      const grant = await grantIn(sql, occurrence.triggerId)
+      if (grant === undefined || !serving()) return undefined
+      const authority = { tag: "CurrentMessagesAuthority", ...owner, grantId: grant.grantId, enrollmentId, conversationId: occurrence.conversationId } as const
+      return admitsScheduledMessages({ ...trigger.state, now: time() }, { tag: "ReviewedMessages", grant }, authority, occurrence)
+        ? { grant, scheduledAt: occurrence.scheduledAt, timeZone: trigger.details.timezone } : undefined
+    })
+  }
+
+  export function prepareMessagesReview(adapter: IDatabaseAdapter, prepare: VerifiedMessagesPreparation, deviceId: string): Promise<{
+    readonly terms: NativeMessagesReviewTerms; readonly name: string; readonly cron: string; readonly timeZone: string;
+  } | undefined> {
+    return withinTransaction(adapter, "prepare scheduled Messages review", async (sql) => {
+      const trigger = await triggerIn(sql, prepare.triggerId, true)
+      if (trigger === undefined || trigger.details.program !== "communications-recap-v1" || trigger.details.cronExpression === undefined ||
+          !scheduledMessagesReviewFor(trigger.state, prepare.revision, prepare.conversationId)) return undefined
+      const enrollmentId = await deviceEnrollmentId(sql, deviceId, prepare.ownerId)
+      if (enrollmentId === undefined) return undefined
+      const previous = await grantIn(sql, prepare.triggerId)
+      const grantExpiresAt = prepare.decision === "authorize" ? prepare.grantExpiresAt : previous?.expiresAt
+      if (grantExpiresAt === undefined) return undefined
+      return {
+        terms: { ...prepare, enrollmentId, grantExpiresAt, digest: scheduledMessagesReviewDigest(trigger, previous?.grantId) },
+        name: trigger.details.displayName, cron: trigger.details.cronExpression, timeZone: trigger.details.timezone,
+      }
+    })
+  }
+
+  export function commitMessagesReview(
+    adapter: IDatabaseAdapter, review: VerifiedMessagesReview, scope: () => MessagesReviewScope | undefined, time: () => number,
+    nativeDevice?: string,
+  ): Promise<MessagesReviewWrite | undefined> {
+    return withinTransaction(adapter, "scheduled Messages review", async (sql) => {
+      const currentTrigger = await triggerIn(sql, review.triggerId, true)
+      if (currentTrigger === undefined || !scheduledMessagesReviewFor(currentTrigger.state, review.revision, review.conversationId)) return undefined
+      if (nativeDevice !== undefined) {
+        if (currentTrigger.details.program !== "communications-recap-v1") return undefined
+        if (await deviceEnrollmentId(sql, nativeDevice, review.ownerId) !== review.enrollmentId) return undefined
+      }
+      const previous = await grantIn(sql, review.triggerId)
+      const current = () => {
+        const now = time()
+        const authority = scope()
+        return authority !== undefined && authority.ownerId === review.ownerId && authority.organizationId === review.organizationId &&
+          authority.deviceId === review.deviceId && authority.enrollmentId === review.enrollmentId && authority.ownerGeneration === review.ownerGeneration &&
+          now >= 0 && now < review.expiresAt
+      }
+      const reviewedAt = time()
+      if (!current() || review.digest !== scheduledMessagesReviewDigest(currentTrigger, previous?.grantId) ||
+          (review.decision === "authorize" ? reviewedAt >= review.grantExpiresAt : previous?.expiresAt !== review.grantExpiresAt)) return undefined
+      await sql.query("DELETE FROM schedule_messages_review_receipts WHERE expires_at <= $1", [reviewedAt])
+      const receipt = await sql.query("INSERT INTO schedule_messages_review_receipts (id, expires_at) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [review.id, review.expiresAt])
+      if (receipt.affectedRows !== 1) return undefined
+      if (review.decision === "revoke") {
+        await sql.query("DELETE FROM schedule_messages_grants WHERE trigger_id = $1", [review.triggerId])
+        if (!current()) throw new Error("The Messages review scope changed before revocation")
+        return { kind: "revoked" }
+      }
+      const grant: ScheduledMessagesGrant = {
+        grantId: review.id, triggerId: review.triggerId, revision: review.revision, conversationId: review.conversationId,
+        ownerId: review.ownerId, deviceId: review.deviceId, enrollmentId: review.enrollmentId,
+        ownerGeneration: review.ownerGeneration, reviewedAt, expiresAt: review.grantExpiresAt,
+      }
+      await sql.query(`INSERT INTO schedule_messages_grants (trigger_id, data) VALUES ($1, $2::jsonb)
+        ON CONFLICT (trigger_id) DO UPDATE SET data = EXCLUDED.data`, [review.triggerId, JSON.stringify(grant)])
+      if (!current()) throw new Error("The Messages review scope changed before approval")
+      return { kind: "granted", grant }
+    })
+  }
+}
+
+import { commitMessagesReview, prepareMessagesReview, readMessagesGrant, reviewedOccurrence, type MessagesReaderOwner, type MessagesReviewScope, type MessagesReviewWrite, type ScheduledMessagesRead } from node
+export { scheduledMessagesReviewDigest } from node
+
+const NativeScope = {
+  id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String,
+  ownerGeneration: Schema.Int, triggerId: Schema.String, revision: Schema.Int, conversationId: Schema.String,
+  decision: Schema.Literals(["authorize", "revoke"]), grantExpiresAt: Schema.Int, expiresAt: Schema.Int,
+}
+const NativeReview = Schema.Struct({ terms: Schema.Struct({ ...NativeScope, enrollmentId: Schema.String, digest: Schema.String }), proof: Schema.String })
+const NativePrepare = Schema.Struct({ terms: Schema.Struct(NativeScope), proof: Schema.String })
+const decodeNativeReview = Schema.decodeUnknownOption(NativeReview, { onExcessProperty: "error" })
+const decodeNativePrepare = Schema.decodeUnknownOption(NativePrepare, { onExcessProperty: "error" })
+
+function verifiedReviewRoute<T extends { readonly deviceId: string }, V>(
+  path: string,
+  decode: (input: unknown) => Option.Option<{ readonly terms: T; readonly proof: string }>,
+  deviceId: string,
+  verify: (terms: T, proof: string, now: number) => V | undefined,
+  serving: () => boolean,
+  handle: (claim: { readonly terms: T; readonly proof: string }, verified: V, active: () => boolean) => Promise<{ readonly status: number; readonly body: object }>,
+): LocalRoute {
+  return {
+    method: "POST", path, maxBodyBytes: 4096,
+    async handler(input) {
+      const claim = Option.getOrUndefined(decode(input.body))
+      if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
+      const active = () => serving() && !input.signal.aborted
+      const verified = active() && claim.terms.deviceId === deviceId ? verify(claim.terms, claim.proof, Date.now()) : undefined
+      if (verified === undefined) return { status: 403, body: { error: "native_review_refused" } }
+      try {
+        return await handle(claim, verified, active)
+      } catch {
+        return { status: 503, body: { error: "native_review_unavailable" } }
+      }
+    },
+  }
+}
+
+export function nativeMessagesReviewPrepareRoute(
+  adapter: IDatabaseAdapter, deviceId: string, verify: NativeMessagesReviews["prepare"], serving: () => boolean,
+  findConversation: ConversationStore["find"],
+): LocalRoute {
+  return verifiedReviewRoute("/api/host/scheduled-messages-review/prepare", decodeNativePrepare, deviceId, verify, serving, async (claim, verified, active) => {
+    const prepared = await prepareMessagesReview(adapter, verified, deviceId)
+    const conversation = prepared === undefined ? undefined : await findConversation(prepared.terms.conversationId)
+    if (prepared === undefined || conversation === undefined || !knownZone(prepared.timeZone) ||
+        !active() || verify(claim.terms, claim.proof, Date.now()) === undefined)
+      return { status: 409, body: { error: "native_review_stale" } }
+    return { status: 200, body: {
+      terms: prepared.terms,
+      display: {
+        workflowName: prepared.name, cronExpression: prepared.cron, timeZone: prepared.timeZone,
+        conversation: { id: conversation.id, title: conversation.title },
+        source: "sent-and-received-phone-sms-and-mms", window: "local-midnight-to-scheduled-time",
+        processing: "configured-ai-writes-recap-from-message-text", delivery: "originating-conversation",
+      },
+    } }
+  })
+}
+
+export function nativeMessagesReviewRoute(
+  adapter: IDatabaseAdapter, deviceId: string,
+  verify: NativeMessagesReviews["commit"], serving: () => boolean,
+): LocalRoute {
+  return verifiedReviewRoute("/api/host/scheduled-messages-review", decodeNativeReview, deviceId, verify, serving, async (_claim, verified, active) => {
+    const written = await commitMessagesReview(adapter, verified, () => active() ? verified : undefined, Date.now, deviceId)
+    return written === undefined ? { status: 409, body: { error: "native_review_stale" } }
+      : { status: 200, body: { status: written.kind } }
+  })
+}
+
+error MessagesReviewCallFailed { cause: unknown }
+
+export effect function commitScheduledMessagesReview(
+  adapter: IDatabaseAdapter, review: VerifiedMessagesReview, currentScope: () => MessagesReviewScope | undefined,
+): (MessagesReviewWrite | undefined)!! {
+  const clock = try Clock.Clock
+  const written = tryPromise({ try: () => commitMessagesReview(adapter, review, currentScope, () => clock.currentTimeMillisUnsafe()), catch: (cause) => new MessagesReviewCallFailed({ cause }) })
+  return written catch () => undefined
+}
+
+export effect function savedScheduledMessagesSource(adapter: IDatabaseAdapter, id: string): ScheduledCommunicationsSource!! {
+  const read = tryPromise({ try: () => readMessagesGrant(adapter, id), catch: (cause) => new MessagesReviewCallFailed({ cause }) })
+  const grant = read catch () => undefined
+  return grant === undefined ? { tag: "OrdinaryPrompt" } : { tag: "ReviewedMessages", grant }
+}
+
+export effect function authorizeScheduledMessagesRead(
+  adapter: IDatabaseAdapter,
+  occurrence: ScheduledMessagesOccurrence,
+  source: ScheduledCommunicationsSource,
+  currentAuthority: () => ScheduledMessagesAuthority,
+): (ScheduledMessagesRead | undefined)!! {
+  if (source.tag !== "ReviewedMessages") return undefined
+  const stored = getTrigger(adapter, occurrence.triggerId) catch () => undefined
+  if (stored === undefined) return undefined
+  const now = try Clock.currentTimeMillis
+  const authority = Effect.try(currentAuthority) catch () => ({ tag: "NoMessagesAuthority" as const })
+  const state = { ...stored.state, now }
+  if (!admitsScheduledMessages(state, source, authority, occurrence)) return undefined
+  return {
+    grant: source.grant, scheduledAt: occurrence.scheduledAt, timeZone: stored.details.timezone,
+  }
+}
+
+export type ScheduledMessagesOccurrenceReader = (occurrence: ScheduledMessagesOccurrence, signal: AbortSignal) => Promise<ReviewedPhoneMessages>
+
+export function reviewedMessagesReader(
+  adapter: IDatabaseAdapter, reader: ScheduledMessagesReader, owner: MessagesReaderOwner, serving: () => boolean,
+): ScheduledMessagesOccurrenceReader {
+  return (occurrence, signal) => runPromise(effect {
+    const clock = try Clock.Clock
+    const admit = effect () => {
+      const check = tryPromise({
+        try: () => reviewedOccurrence(adapter, occurrence, owner, () => serving() && !signal.aborted, () => clock.currentTimeMillisUnsafe()),
+        catch: (cause) => new MessagesReviewCallFailed({ cause }),
+      })
+      return check catch () => undefined
+    }
+    return try readAdmittedMessages(admit, reader, signal)
+  }, { signal })
+}
+
+export effect function readScheduledMessagesOccurrence(
+  adapter: IDatabaseAdapter, occurrence: ScheduledMessagesOccurrence, currentAuthority: () => ScheduledMessagesAuthority,
+  reader: ScheduledMessagesReader, signal: AbortSignal,
+): ReviewedPhoneMessages!! {
+  return try readAdmittedMessages(effect () => {
+    const source = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
+    return try authorizeScheduledMessagesRead(adapter, occurrence, source, currentAuthority)
+  }, reader, signal)
+}
+
+effect function readAdmittedMessages(
+  admit: () => (ScheduledMessagesRead | undefined)!!, reader: ScheduledMessagesReader, signal: AbortSignal,
+): ReviewedPhoneMessages!! {
+  const unavailable = { kind: "Unavailable" } as const
+  if (signal.aborted) return unavailable
+  const admitted = try admit()
+  if (admitted === undefined || !knownZone(admitted.timeZone)) return unavailable
+  const endAt = admitted.scheduledAt
+  const civil = new Date(endAt).toLocaleDateString("en-CA", { timeZone: admitted.timeZone })
+  const startAt = firstOfLocalDay(Date.parse(civil), admitted.timeZone)
+  if (!Number.isSafeInteger(startAt) || startAt < 0 || endAt < startAt || endAt - startAt > 26 * 3_600_000) return unavailable
+  const isCurrent = effect () => {
+    if (signal.aborted) return false
+    const live = try admit()
+    return !signal.aborted && live?.grant.grantId === admitted.grant.grantId
+  }
+  if (startAt === endAt) return (try isCurrent()) ? { kind: "Read", texts: [], partial: false } : unavailable
+  const result = tryPromise({
+    try: () => reader({ startAt, endAt }, () => Effect.runPromise(isCurrent()), signal),
+    catch: (cause) => new MessagesReviewCallFailed({ cause }),
+  }) catch () => unavailable
+  if (result.kind !== "Read" || !result.texts.every(({ date }) => Number.isSafeInteger(date) && date >= startAt && date < endAt)) return unavailable
+  return (try isCurrent()) ? result : unavailable
+}

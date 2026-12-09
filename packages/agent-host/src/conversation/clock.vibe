@@ -1,6 +1,6 @@
-// spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"; spec/agent/conversation/planning.md, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"
+// spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"; spec/agent/conversation/planning.md, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort"
 import type { ActionResult, Memory } from "@elizaos/core"
-import { clockSource, eventTimeIsUngrounded, eventTimeMatches, statedTimeIsUngrounded, type EventTimeClaim, type LocalClock, type StatedTime } from "../../gen/agent__conversation__planning.ts"
+import { answerRepeatsTheOld, clockSource, eventTimeIsUngrounded, eventTimeMatches, statedTimeIsUngrounded, type EventTimeClaim, type LocalClock, type StatedTime } from "../../gen/agent__conversation__planning.ts"
 import { knownZone, readTurnContext } from "@elizaos/agent"
 
 export interface TurnClock {
@@ -249,5 +249,22 @@ export function ungroundedEventReply(reply: string, request: string, results: re
   return {
     note: `The calendar change this turn applied reports ${JSON.stringify(event.words)}, and the reply gave that event another ${claim}. State the time the change reports.`,
     fixed: event.words,
+  }
+}
+
+const checkingWords = "Your phone is checking that now."
+
+function waitsForThePhone(result: ActionResult): boolean {
+  const data = record(result.data)
+  return result.success === true && data?.directRequest === true && data.state === "pending"
+}
+
+export function repeatedPhoneAnswer(reply: string, results: readonly ActionResult[], earlierAnswers: readonly string[]): Ungrounded | undefined {
+  const waiting = results.find(waitsForThePhone)
+  const repeated = earlierAnswers.find((answer) => answer.trim() !== "" && reply.includes(answer.trim()))
+  if (!answerRepeatsTheOld(waiting !== undefined, repeated !== undefined)) return undefined
+  return {
+    note: "The phone has not run this message's request yet, and the reply repeats an earlier answer the phone gave, which may no longer hold. Say only that you are doing it now; the phone's own answer follows your reply.",
+    fixed: waiting?.userFacingText?.trim() || checkingWords,
   }
 }

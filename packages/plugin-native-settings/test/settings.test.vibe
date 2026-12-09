@@ -1,0 +1,168 @@
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"; spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import type { SystemHostPlugin, SystemPlugin } from "@elizaos/os-bridges"
+import {
+  DeviceSettingRefused,
+  applyBrightness,
+  applyVolume,
+  openProtectedSettings,
+  systemClient,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeSettingsBridge(options: {
+  readonly canWriteSettings?: boolean
+  readonly loseWriteOnApply?: boolean
+  readonly readbackDrift?: boolean
+  readonly failHandoff?: boolean
+} = {}) {
+  const calls = { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, openSettingsPage: 0 }
+  const noop = async () => undefined
+  let getSettingsCount = 0
+
+  const plugin: SystemPlugin & SystemHostPlugin = {
+    listLauncherApps: async () => ({ apps: [] }),
+    launchApp: noop,
+    addListener: async () => ({ remove: noop }),
+    resolveDefaultApp: async () => ({ role: "dial", available: false }),
+    openDefaultApp: noop,
+    getStatus: async () => ({ packageName: "ai.eliza.app", roles: [] }),
+    requestRole: async ({ role }) => ({ role, held: false, resultCode: 0 }),
+    openSettings: async () => {
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+    },
+    openNetworkSettings: noop,
+    getDeviceSettings: async () => {
+      getSettingsCount += 1
+      const canWrite = options.loseWriteOnApply === true && getSettingsCount > 1
+        ? false
+        : (options.canWriteSettings ?? true)
+      return {
+        brightness: 0.5,
+        brightnessMode: "manual",
+        canWriteSettings: canWrite,
+        volumes: [
+          { stream: "music", current: 7, max: 15 },
+          { stream: "ring", current: 5, max: 7 },
+        ],
+      }
+    },
+    setScreenBrightness: async ({ brightness }) => {
+      calls.setScreenBrightness += 1
+      return {
+        brightness: options.readbackDrift === true ? 0.1 : brightness,
+        brightnessMode: "manual",
+        canWriteSettings: true,
+        volumes: [],
+      }
+    },
+    setVolume: async ({ stream, volume }) => {
+      calls.setVolume += 1
+      return {
+        stream,
+        current: options.readbackDrift === true ? 0 : volume,
+        max: stream === "music" ? 15 : 7,
+      }
+    },
+    setFlashlight: async ({ enabled }) => ({ available: true, enabled }),
+    openWriteSettings: async () => {
+      calls.openWriteSettings += 1
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+    },
+    openDisplaySettings: async () => {
+      calls.openDisplaySettings += 1
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+    },
+    openSoundSettings: async () => {
+      calls.openSoundSettings += 1
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+    },
+    getSystemFacts: async () => ({}),
+    openSettingsPage: async ({ page }) => {
+      calls.openSettingsPage += 1
+      if (options.failHandoff === true) throw new Error("UNAVAILABLE")
+      return { status: "opened", page, specific: true }
+    },
+    openNotificationShade: async () => ({ status: "opened" }),
+    getBuildInfo: async () => ({ launcher: true, version: "4.0.0" }),
+    getLaunchInfo: async () => ({ assistant: false }),
+    getLocaleInfo: async () => ({ locale: "en-US", hour24: false }),
+    openAppInfo: noop,
+    openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
+    crashLog: async () => ({ entries: [], exitHistory: false }),
+    recordRendererFailure: noop,
+    clearCrashLog: noop,
+  }
+
+  return { client: systemClient(plugin), calls }
+}
+
+it.effect('In-range brightness and volume writes confirm applied or unconfirmed readback, while protected handoffs report SettingsOpened (spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay")', effect () => {
+  const ok = createFakeSettingsBridge()
+  const brightnessApplied = try applyBrightness(128, ok.client)
+  const volumeApplied = try applyVolume("music", 10, ok.client)
+  const writeHandoff = try openProtectedSettings("write-settings", ok.client)
+  const displayHandoff = try openProtectedSettings("display", ok.client)
+  const wifiPageHandoff = try openProtectedSettings("wifi", ok.client)
+
+  const drift = createFakeSettingsBridge({ readbackDrift: true })
+  const brightnessUnconfirmed = try applyBrightness(200, drift.client)
+  const volumeUnconfirmed = try applyVolume("music", 12, drift.client)
+
+  const revokedMidWrite = createFakeSettingsBridge({ loseWriteOnApply: true })
+  const brightnessFallbackToSettings = try applyBrightness(180, revokedMidWrite.client)
+
+  try equal({
+    brightnessApplied,
+    volumeApplied,
+    writeHandoffOutcome: writeHandoff.outcome,
+    displayHandoffOutcome: displayHandoff.outcome,
+    wifiPageHandoffOutcome: wifiPageHandoff.outcome,
+    brightnessUnconfirmed,
+    volumeUnconfirmed,
+    brightnessFallbackToSettings,
+    revokedWriteSettingsCalls: revokedMidWrite.calls.openWriteSettings,
+    okCalls: ok.calls,
+  }, {
+    brightnessApplied: "SettingApplied",
+    volumeApplied: "SettingApplied",
+    writeHandoffOutcome: "SettingsOpened",
+    displayHandoffOutcome: "SettingsOpened",
+    wifiPageHandoffOutcome: "SettingsOpened",
+    brightnessUnconfirmed: "SettingUnconfirmed",
+    volumeUnconfirmed: "SettingUnconfirmed",
+    brightnessFallbackToSettings: "SettingsOpened",
+    revokedWriteSettingsCalls: 1,
+    okCalls: { setScreenBrightness: 1, setVolume: 1, openWriteSettings: 1, openDisplaySettings: 1, openSoundSettings: 0, openSettingsPage: 1 },
+  })
+})
+
+it.effect('Out-of-range levels, missing write grants, and refused settings handoffs never claim a setting was applied (spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level")', effect () => {
+  const noWrite = createFakeSettingsBridge({ canWriteSettings: false, failHandoff: true })
+  const deniedBrightness = applyBrightness(100, noWrite.client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
+  const overMaxBrightness = applyBrightness(256, noWrite.client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
+  const negativeVolume = applyVolume("music", -1, noWrite.client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
+  const missingStream = applyVolume("alarm", 3, noWrite.client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
+  const refusedHandoff = try openProtectedSettings("sound", noWrite.client)
+
+  try equal({
+    deniedBrightness,
+    overMaxBrightness,
+    negativeVolume,
+    missingStream,
+    refusedHandoffOutcome: refusedHandoff.outcome,
+    calls: noWrite.calls,
+  }, {
+    deniedBrightness: 100,
+    overMaxBrightness: 256,
+    negativeVolume: -1,
+    missingStream: 3,
+    refusedHandoffOutcome: "SettingDenied",
+    calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openSettingsPage: 0 },
+  })
+})

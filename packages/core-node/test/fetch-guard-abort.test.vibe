@@ -1,0 +1,106 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { fetchWithSsrfGuard } from "../src/network/fetch-guard.vibe"
+
+module node {
+  import type { LookupFn } from "@elizaos/core"
+  import type { FetchLike } from "../src/media/fetch.vibe"
+  import type { PinnedLookupFetchLike } from "../src/network/fetch-guard.vibe"
+
+  export function makeAbortFixture(reason: unknown) {
+    const controller = new AbortController()
+    controller.abort(reason)
+    return controller.signal
+  }
+
+  export function makeDeferredAbortFetch(reason: unknown): { signal: AbortSignal; fetchImpl: FetchLike } {
+    const controller = new AbortController()
+    const fetchImpl: FetchLike = (_input, init) => new Promise((_resolve, reject) => {
+      const sig = init?.signal
+      if (sig?.aborted) {
+        reject(sig.reason)
+        return
+      }
+      sig?.addEventListener("abort", () => reject(sig.reason), { once: true })
+      controller.abort(reason)
+    })
+    return { signal: controller.signal, fetchImpl }
+  }
+
+  export function makeCountingLookup(calls: string[]): LookupFn {
+    return (async (hostname: string) => {
+      calls.push(hostname)
+      return [{ address: "93.184.216.34", family: 4 }]
+    }) as unknown as LookupFn
+  }
+
+  export function makeUnexpectedPinnedFetch(): PinnedLookupFetchLike {
+    return async () => {
+      throw new Error("pinnedFetch must not be called")
+    }
+  }
+}
+import { makeAbortFixture, makeCountingLookup, makeDeferredAbortFetch, makeUnexpectedPinnedFetch } from node
+
+describe("fetchWithSsrfGuard abort handling (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  it.effect("does not invoke lookupFn on an already-aborted signal", () => effect {
+    const customReason = new Error("caller cancelled before lookup")
+    const signal = try Effect.try(() => makeAbortFixture(customReason))
+    const calls: string[] = []
+    const lookupFn = try Effect.try(() => makeCountingLookup(calls))
+    const pinnedFetchImpl = try Effect.try(() => makeUnexpectedPinnedFetch())
+
+    const error = try Effect.flip(fetchWithSsrfGuard({
+      url: "https://example.com/file.png",
+      lookupFn,
+      pinnedFetchImpl,
+      signal,
+    }))
+    try Effect.yieldNow
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, [])
+      assert.strictEqual(error._tag, "Foreign")
+      if (error._tag === "Foreign") {
+        assert.strictEqual(error.cause, customReason)
+      }
+    })
+  })
+
+  it.effect("preserves caller abort signal reason when combined with timeoutMs", () => effect {
+    const preReason = new Error("pre-aborted with timeoutMs")
+    const preSignal = try Effect.try(() => makeAbortFixture(preReason))
+    const calls: string[] = []
+    const lookupFn = try Effect.try(() => makeCountingLookup(calls))
+    const pinnedFetchImpl = try Effect.try(() => makeUnexpectedPinnedFetch())
+
+    const preError = try Effect.flip(fetchWithSsrfGuard({
+      url: "https://example.com/pre.png",
+      lookupFn,
+      pinnedFetchImpl,
+      timeoutMs: 5_000,
+      signal: preSignal,
+    }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, [])
+      assert.strictEqual(preError._tag, "Foreign")
+      if (preError._tag === "Foreign") {
+        assert.strictEqual(preError.cause, preReason)
+      }
+    })
+
+    const liveReason = new Error("aborted in flight with timeoutMs")
+    const deferred = try Effect.try(() => makeDeferredAbortFetch(liveReason))
+    const liveError = try Effect.flip(fetchWithSsrfGuard({
+      url: "https://example.com/live.png",
+      fetchImpl: deferred.fetchImpl,
+      timeoutMs: 5_000,
+      signal: deferred.signal,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(liveError._tag, "Foreign")
+      if (liveError._tag === "Foreign") {
+        assert.strictEqual(liveError.cause, liveReason)
+      }
+    })
+  })
+})

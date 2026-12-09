@@ -1,0 +1,187 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+import {
+  countsAsScreenUse,
+  intervalCoverage,
+  observationsFor,
+  validHealthWindow,
+  type HealthObservation,
+  type HealthWindow,
+  type ScreenSignal,
+} from "../gen/health.effect.vibe"
+
+export schema ScreenEventInput {
+  readonly platform?: string
+  readonly appId?: string
+  readonly bundleId?: string
+  readonly processName?: string
+  readonly classification?: string
+  readonly screenOn?: boolean
+  readonly deviceLocked?: boolean
+  readonly foreground?: boolean
+}
+
+export schema RecordedScreenEvent {
+  readonly subjectId: string
+  readonly sourceId: string
+  readonly fromMs: number
+  readonly untilMs: number
+  readonly platform?: string
+  readonly appId?: string
+  readonly bundleId?: string
+  readonly processName?: string
+  readonly classification?: string
+  readonly screenOn?: boolean
+  readonly deviceLocked?: boolean
+  readonly foreground?: boolean
+}
+
+export interface ScreenSignalCounts {
+  readonly ForegroundUse: number
+  readonly DeviceLocked: number
+  readonly ScreenBlank: number
+  readonly InactivityPlaceholder: number
+  readonly UnconfirmedUse: number
+}
+
+export interface ScreenTimeBreakdown {
+  readonly ownerId: string
+  readonly window: HealthWindow
+  readonly activeMs: number
+  readonly activeObservations: readonly HealthObservation[]
+  readonly signalCounts: ScreenSignalCounts
+  readonly excludedCount: number
+  readonly sources: readonly string[]
+}
+
+const lockedAppIds = new Set([
+  "com.apple.springboard.lockscreen",
+  "com.apple.loginwindow",
+  "com.apple.screenlock",
+  "com.android.systemui.keyguard",
+  "com.android.keyguard",
+  "lockapp",
+  "lockapp.exe",
+  "logonui",
+  "logonui.exe",
+  "screenlock",
+  "keyguard",
+])
+
+const blankScreenAppIds = new Set([
+  "com.apple.screensaver",
+  "com.apple.screensaver.engine",
+  "screensaverengine",
+  "com.android.dreams.basic",
+  "com.android.dreams.phototable",
+  "scrnsave.scr",
+  "screensaver",
+  "display_sleep",
+])
+
+const inactivityAppIds = new Set([
+  "com.apple.idle",
+  "com.apple.springboard.home",
+  "com.apple.springboard.idle",
+  "com.android.systemui",
+  "com.android.launcher",
+  "com.android.launcher3",
+  "com.google.android.apps.nexuslauncher",
+  "idle",
+  "system_idle",
+  "system_idle_process",
+  "desktop_window_manager",
+  "dwm.exe",
+  "inactivity",
+  "inactivity_placeholder",
+])
+
+const lockedLabels = new Set(["locked", "device_locked", "keyguard", "lockscreen", "lock_screen"])
+const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "asleep"])
+const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
+const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
+
+function normalizedTokens(input: ScreenEventInput): readonly string[] {
+  return [input.appId, input.bundleId, input.processName]
+    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+    .map((value) => value.trim().toLowerCase())
+}
+
+function normalizedClassification(raw: string | undefined): string {
+  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+}
+
+export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
+  const label = normalizedClassification(input.classification)
+  const tokens = normalizedTokens(input)
+
+  if (input.deviceLocked === true || lockedLabels.has(label) || tokens.some((token) => lockedAppIds.has(token))) {
+    return "DeviceLocked"
+  }
+  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token))) {
+    return "ScreenBlank"
+  }
+  if (inactivityLabels.has(label) || tokens.some((token) => inactivityAppIds.has(token))) {
+    return "InactivityPlaceholder"
+  }
+  if (input.foreground === true || foregroundLabels.has(label)) {
+    return "ForegroundUse"
+  }
+  return "UnconfirmedUse"
+}
+
+export function screenSignalIsActive(signal: ScreenSignal): boolean {
+  return countsAsScreenUse(signal)
+}
+
+export function screenEventToObservation(event: RecordedScreenEvent): HealthObservation | undefined {
+  const signal = classifyScreenSignal(event)
+  if (!countsAsScreenUse(signal)) return undefined
+  if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) return undefined
+  const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
+  if (!validHealthWindow(span) || event.subjectId.trim() === "" || event.sourceId.trim() === "") return undefined
+  return {
+    subjectId: event.subjectId.trim(),
+    sourceId: event.sourceId.trim(),
+    kind: "ScreenInterval",
+    span,
+  }
+}
+
+export function screenBreakdown(
+  ownerId: string,
+  window: HealthWindow,
+  events: readonly RecordedScreenEvent[],
+): ScreenTimeBreakdown {
+  const counts = {
+    ForegroundUse: 0,
+    DeviceLocked: 0,
+    ScreenBlank: 0,
+    InactivityPlaceholder: 0,
+    UnconfirmedUse: 0,
+  }
+  if (ownerId === "" || !validHealthWindow(window)) {
+    return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
+  }
+  const activeCandidates: HealthObservation[] = []
+  let excludedCount = 0
+  for (const event of events) {
+    if (event.subjectId !== ownerId) continue
+    if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) continue
+    const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
+    if (!validHealthWindow(span) || span.fromMs >= window.untilMs || span.untilMs <= window.fromMs) continue
+    const signal = classifyScreenSignal(event)
+    counts[signal] += 1
+    if (countsAsScreenUse(signal)) {
+      if (event.sourceId.trim() !== "") {
+        activeCandidates.push({ subjectId: event.subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+      }
+    } else {
+      excludedCount += 1
+    }
+  }
+  const activeObservations = observationsFor(activeCandidates, ownerId, window, "ScreenInterval")
+  const orderedSpans = activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
+  const activeMs = intervalCoverage(orderedSpans, window)
+  const sources = [...new Set(activeObservations.map((item) => item.sourceId))].sort()
+  return { ownerId, window, activeMs, activeObservations, signalCounts: counts, excludedCount, sources }
+}

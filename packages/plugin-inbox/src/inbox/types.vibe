@@ -1,0 +1,228 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+import type { UUID } from "@elizaos/core"
+
+export type TriageClassification = "ignore" | "info" | "notify" | "needs_reply" | "urgent"
+
+export type TriageUrgency = "low" | "medium" | "high"
+
+export type OwnerAction = "confirmed" | "reclassified" | "edited_draft" | "ignored"
+
+export const INBOX_PLATFORMS = ["gmail", "slack", "discord", "telegram", "imessage", "whatsapp"] as const
+
+export type InboxPlatform = (typeof INBOX_PLATFORMS)[number]
+
+export interface InboundMessage {
+  readonly id: string
+  readonly source: string
+  readonly roomId?: string
+  readonly entityId?: string
+  readonly xConversationId?: string
+  readonly xParticipantId?: string
+  readonly senderName: string
+  readonly senderEmail?: string
+  readonly channelName: string
+  readonly channelType: "dm" | "group"
+  readonly text: string
+  readonly snippet: string
+  readonly timestamp: number
+  readonly deepLink?: string
+  readonly threadMessages?: readonly string[]
+  readonly subject?: string
+  readonly gmailMessageId?: string
+  readonly gmailIsImportant?: boolean
+  readonly gmailLikelyReplyNeeded?: boolean
+  readonly gmailIsUnread?: boolean
+  readonly threadId?: string
+  readonly gmailAccountId?: string
+  readonly gmailAccountEmail?: string
+  readonly phoneAccountId?: string
+  readonly phoneAccountLabel?: string
+  readonly phoneNumber?: string
+  readonly lastSeenAt?: string
+  readonly repliedAt?: string
+  readonly priorityScore?: number
+  readonly chatType?: "dm" | "group" | "channel"
+  readonly participantCount?: number
+}
+
+export interface TriageEntry {
+  readonly id: string
+  readonly agentId: string
+  readonly source: string
+  readonly sourceRoomId: string | null
+  readonly sourceEntityId: string | null
+  readonly sourceMessageId: string | null
+  readonly channelName: string
+  readonly channelType: string
+  readonly deepLink: string | null
+  readonly classification: TriageClassification
+  readonly urgency: TriageUrgency
+  readonly confidence: number
+  readonly snippet: string
+  readonly senderName: string | null
+  readonly threadContext: readonly string[] | null
+  readonly triageReasoning: string | null
+  readonly suggestedResponse: string | null
+  readonly draftResponse: string | null
+  readonly autoReplied: boolean
+  readonly snoozedUntil: string | null
+  readonly resolved: boolean
+  readonly resolvedAt: string | null
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface TriageExample {
+  readonly id: string
+  readonly agentId: string
+  readonly source: string
+  readonly snippet: string
+  readonly classification: TriageClassification
+  readonly ownerAction: OwnerAction
+  readonly ownerClassification: TriageClassification | null
+  readonly contextJson: Readonly<Record<string, unknown>>
+  readonly createdAt: string
+}
+
+export interface TriageResult {
+  readonly classification: TriageClassification
+  readonly urgency: TriageUrgency
+  readonly confidence: number
+  readonly reasoning: string
+  readonly suggestedResponse?: string
+}
+
+export interface DeferredInboxDraft {
+  readonly triageEntryId: string
+  readonly source: string
+  readonly targetRoomId?: UUID
+  readonly targetEntityId?: UUID
+  readonly gmailMessageId?: string
+  readonly xConversationId?: string
+  readonly xParticipantId?: string
+  readonly approvalRequestId?: string
+  readonly draftText: string
+  readonly deepLink: string | null
+  readonly channelName: string
+  readonly senderName: string
+}
+
+export interface InboxAutoReplyConfig {
+  readonly enabled: boolean
+  readonly confidenceThreshold: number
+  readonly senderWhitelist: readonly string[]
+  readonly channelWhitelist: readonly string[]
+  readonly maxAutoRepliesPerHour: number
+}
+
+export interface InboxTriageRules {
+  readonly alwaysUrgent: readonly string[]
+  readonly alwaysIgnore: readonly string[]
+  readonly alwaysNotify: readonly string[]
+}
+
+export interface InboxTriageConfig {
+  readonly enabled: boolean
+  readonly triageCron: string
+  readonly digestCron: string
+  readonly digestTimezone?: string
+  readonly channels: readonly string[]
+  readonly prioritySenders: readonly string[]
+  readonly priorityChannels: readonly string[]
+  readonly autoReply: InboxAutoReplyConfig
+  readonly triageRules: InboxTriageRules
+  readonly digestDeliveryChannel: string
+  readonly retentionDays: number
+}
+
+export interface InboxItem {
+  readonly id: string
+  readonly platform: InboxPlatform
+  readonly channel: string
+  readonly senderName: string
+  readonly senderIdentifier?: string
+  readonly snippet: string
+  readonly receivedAt: string
+  readonly threadTopic?: string
+  readonly threadKey?: string
+  readonly deepLink?: string
+  readonly unread?: boolean
+}
+
+export interface InboxSummaryEntry {
+  readonly platform: InboxPlatform
+  readonly count: number
+  readonly latestAt: string | null
+}
+
+export interface InboxDegradedPlatform {
+  readonly platform: InboxPlatform
+  readonly error: string
+}
+
+export type EmailUnsubscribeMethod = "http_one_click" | "http_post" | "http_get" | "mailto" | "manual_only"
+
+export type EmailUnsubscribeStatus = "succeeded" | "failed" | "blocked_no_mechanism" | "manual_required"
+
+export interface EmailSubscriptionSender {
+  readonly senderEmail: string
+  readonly senderDisplay: string
+  readonly senderDomain: string | null
+  readonly listId: string | null
+  readonly messageCount: number
+  readonly firstSeenAt: string
+  readonly latestSeenAt: string
+  readonly unsubscribeMethod: EmailUnsubscribeMethod
+  readonly unsubscribeHttpUrl: string | null
+  readonly unsubscribeMailto: string | null
+  readonly listUnsubscribePost: string | null
+  readonly sampleSubjects: readonly string[]
+  readonly latestMessageId: string
+  readonly latestThreadId: string
+  readonly allMessageIds: readonly string[]
+  readonly allThreadIds: readonly string[]
+}
+
+export interface EmailSubscriptionScanSummary {
+  readonly scannedMessageCount: number
+  readonly uniqueSenderCount: number
+  readonly oneClickEligibleCount: number
+  readonly mailtoOnlyCount: number
+  readonly manualOnlyCount: number
+}
+
+export interface EmailSubscriptionScanResult {
+  readonly syncedAt: string
+  readonly query: string
+  readonly summary: EmailSubscriptionScanSummary
+  readonly senders: readonly EmailSubscriptionSender[]
+}
+
+export interface EmailUnsubscribeRecord {
+  readonly id: string
+  readonly agentId: string
+  readonly senderEmail: string
+  readonly senderDisplay: string
+  readonly senderDomain: string | null
+  readonly listId: string | null
+  readonly method: EmailUnsubscribeMethod
+  readonly status: EmailUnsubscribeStatus
+  readonly httpStatusCode: number | null
+  readonly httpFinalUrl: string | null
+  readonly filterCreated: boolean
+  readonly filterId: string | null
+  readonly threadsTrashed: number
+  readonly errorMessage: string | null
+  readonly metadata: Readonly<Record<string, unknown>>
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface EmailUnsubscribeRequest {
+  readonly senderEmail: string
+  readonly listId?: string | null
+  readonly blockAfter?: boolean | null
+  readonly trashExisting?: boolean | null
+  readonly userAuthorization?: boolean | null
+  readonly confirmed?: boolean | null
+}

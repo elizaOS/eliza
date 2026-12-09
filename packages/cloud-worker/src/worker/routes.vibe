@@ -1,4 +1,4 @@
-// spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/deployment.md, "A scheduled tick runs each sweep whose period ends within the tick"
+// spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/deployment.md, "A scheduled tick runs each sweep whose period ends within the tick"
 import { sweepDue, workerAnswer, type WorkerAnswer } from "../../gen/cloud__deployment.effect.vibe"
 import { matchRoute, type Area, type Route, type Sweep } from "../http/routes.vibe"
 import { area as billing } from "../http/routes/billing.vibe"
@@ -12,13 +12,14 @@ import { area as nativeClients } from "../http/routes/native-clients.vibe"
 import { area as operator } from "../http/routes/operator.vibe"
 import { area as providerEvents } from "../http/routes/provider-events.vibe"
 import { area as speech } from "../http/routes/speech.vibe"
+import { tileRoute } from "../services/maps.vibe"
 import { relaySpeechRoutes } from "../services/speech-relay.vibe"
 
 const workerAreas: ReadonlyArray<Area> = [foundation, identity, nativeClients, checkout, providerEvents, billing, inference, speech, maps, google, operator]
 
 export const workerRoutes: ReadonlyArray<Route> = workerAreas.flatMap((each) => each.routes)
 
-export const computeRoutes = [...inference.routes, ...speech.routes]
+export const computeRoutes = [...inference.routes, ...speech.routes, tileRoute]
 
 export function ownsComputePath(method: string, path: string): boolean {
   return matchRoute(computeRoutes, method, path).kind !== "none"

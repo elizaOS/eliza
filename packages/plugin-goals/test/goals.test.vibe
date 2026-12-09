@@ -1,0 +1,248 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, State, UUID } from "@elizaos/core"
+import type { GoalReviewEntry, GoalViewRow } from "../gen/goals.effect.vibe"
+import {
+  createGoalsPlugin,
+  createMemoryGoalCache,
+  goalViewsAction,
+  goalsOverviewProvider,
+  goalsPlugin,
+  importLegacyGoal,
+  inMemoryGoalDirectoryLayer,
+  listGoalHistory,
+  listGoals,
+  runtimeGoalDirectoryFor,
+  runtimeGoalDirectoryLayer,
+} from "../src/index.vibe"
+
+const testIds = {
+  owner: "00000000-0000-4000-8000-0000000000aa" as UUID,
+  other: "00000000-0000-4000-8000-0000000000bb" as UUID,
+  room: "00000000-0000-4000-8000-0000000000cc" as UUID,
+}
+const { owner: ownerId, other: otherId, room: roomId } = testIds
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    const entries = new Map<string, unknown>()
+    const rt = new AgentRuntime({
+      character: { name: "GoalsTestAgent", bio: ["Goals test agent"], settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId } },
+    })
+    rt.deleteCache = async (key: string) => entries.delete(key)
+    rt.getCache = async <T>(key: string) => entries.get(key) as T | undefined
+    rt.setCache = async <T>(key: string, value: T) => { entries.set(key, value); return true }
+    return rt
+  }
+}
+import { makeRuntime } from node
+
+const messageFrom = (entityId: UUID, text: string): Memory => ({
+  id: "00000000-0000-4000-8000-000000000099", entityId, roomId, content: { text, source: "client_chat" },
+})
+
+const sampleGoals: readonly GoalViewRow[] = [
+  { ownerId, goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" },
+  { ownerId, goalId: "goal-run", title: "Run half marathon", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+  { ownerId, goalId: "goal-paused", title: "Learn Japanese", goalStatus: "GoalPaused", goalReview: "AtRisk" },
+  { ownerId, goalId: "goal-deleted", title: "Old draft", goalStatus: "GoalDeleted", goalReview: "ReviewIdle" },
+  { ownerId: otherId, goalId: "goal-other", title: "Other owner goal", goalStatus: "GoalActive", goalReview: "OnTrack" },
+]
+
+const sampleCheckins: readonly GoalReviewEntry[] = [
+  { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 2000, reviewText: "Played scales cleanly" },
+  { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" },
+  { reviewOwner: otherId, reviewGoal: "goal-piano", recordedAt: 1500, reviewText: "Other owner entry" },
+  { reviewOwner: ownerId, reviewGoal: "goal-run", recordedAt: 1200, reviewText: "5k tempo run" },
+]
+
+describe("Goals directory views and check-in history (spec/goals/index.md, \"Story: Review my goals and check-in history\")", () => {
+  it.effect("Filters goals strictly by owner and status group while excluding deleted rows (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+    const layer = inMemoryGoalDirectoryLayer({ goals: sampleGoals, checkins: sampleCheckins })
+    provide layer {
+      const active = try listGoals(ownerId, "ActiveGoals")
+      const archived = try listGoals(ownerId, "ArchivedGoals")
+      const all = try listGoals(ownerId, "AllGoals")
+      const emptyOwner = try listGoals("", "AllGoals")
+      try Effect.try(() => {
+        assert.deepStrictEqual(active.map((row) => row.goalId), ["goal-piano"])
+        assert.deepStrictEqual(archived.map((row) => row.goalId), ["goal-run"])
+        assert.deepStrictEqual(all.map((row) => row.goalId), ["goal-piano", "goal-run", "goal-paused"])
+        assert.deepStrictEqual(emptyOwner, [])
+      })
+    }
+  })
+
+  it.effect("Scopes check-in history to exact owner and goal identifier and enforces import eligibility (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const cache = createMemoryGoalCache()
+    const layer = runtimeGoalDirectoryLayer(cache)
+    provide layer {
+      const imported = try importLegacyGoal(ownerId, {
+        ownerId,
+        goalId: "goal-legacy-1",
+        title: "Write technical book",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      })
+      const duplicate = try importLegacyGoal(ownerId, {
+        ownerId,
+        goalId: "goal-legacy-1",
+        title: "Duplicate id",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const wrongOwner = try importLegacyGoal(ownerId, {
+        ownerId: otherId,
+        goalId: "goal-other-import",
+        title: "Cross-owner import",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const blankTitle = try importLegacyGoal(ownerId, {
+        ownerId,
+        goalId: "goal-blank",
+        title: "",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const deletedStatus = try importLegacyGoal(ownerId, {
+        ownerId,
+        goalId: "goal-del",
+        title: "Deleted goal",
+        goalStatus: "GoalDeleted",
+        goalReview: "ReviewIdle",
+      })
+      const visible = try listGoals(ownerId, "ActiveGoals")
+      try Effect.try(() => {
+        assert.strictEqual(imported, true)
+        assert.strictEqual(duplicate, false)
+        assert.strictEqual(wrongOwner, false)
+        assert.strictEqual(blankTitle, false)
+        assert.strictEqual(deletedStatus, false)
+        assert.deepStrictEqual(visible.map((row) => row.goalId), ["goal-legacy-1"])
+      })
+    }
+
+    const seeded = inMemoryGoalDirectoryLayer({ goals: sampleGoals, checkins: sampleCheckins })
+    provide seeded {
+      const pianoHistory = try listGoalHistory(ownerId, "goal-piano")
+      const emptyHistory = try listGoalHistory(ownerId, "")
+      try Effect.try(() => {
+        assert.deepStrictEqual(pianoHistory.map((entry) => [entry.recordedAt, entry.reviewText]), [
+          [1000, "Started chord drills"],
+          [2000, "Played scales cleanly"],
+        ])
+        assert.deepStrictEqual(emptyHistory, [])
+      })
+    }
+  })
+
+  it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const plugin = createGoalsPlugin()
+    const uninitializedRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const beforeInit = uninitializedRoute === undefined
+      ? undefined
+      : try tryPromise(() => uninitializedRoute.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+    try Effect.try(() => {
+      assert.strictEqual(goalsPlugin.name, "@elizaos/plugin-goals")
+      assert.strictEqual(beforeInit?.status, 503)
+    })
+
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+    try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: 5000,
+      reviewText: "Practiced etude",
+    })
+
+    const ownerMsg = messageFrom(ownerId, "import and list my goals")
+    const otherMsg = messageFrom(otherId, "list owner goals")
+
+    const refusedOther = try tryPromise(() => goalViewsAction.handler(runtime, otherMsg, undefined, { parameters: { action: "list_goals" } }))
+    const importedResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+      parameters: {
+        action: "import_goal",
+        goalId: "goal-piano",
+        title: "Practice piano",
+        status: "goal_active",
+        review: "on_track",
+      },
+    }))
+    const duplicateResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+      parameters: {
+        action: "import_goal",
+        goalId: "goal-piano",
+        title: "Practice piano again",
+      },
+    }))
+    const listedResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const historyResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "goal_history", goalId: "goal-piano" },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, ownerMsg, emptyState))
+
+    const importRoute = plugin.routes.find((route) => route.path === "/api/goals/import")
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const historyRoute = plugin.routes.find((route) => route.path === "/api/goals/{goalId}/history")
+
+    const routeImport = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-archive-1", title: "Finish marathon", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+    }))
+    const routeConflict = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-archive-1", title: "Finish marathon" },
+    }))
+    const routeBadBody = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { title: "Missing id" },
+    }))
+    const routeArchived = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "archived"]]),
+      body: undefined,
+    }))
+    const routeBadFilter = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "invalid"]]),
+      body: undefined,
+    }))
+    const routeHistory = try tryPromise(() => historyRoute!.handler({
+      parameters: new Map([["goalId", "goal-piano"]]),
+      query: new Map(),
+      body: undefined,
+    }))
+
+    try Effect.try(() => {
+      assert.strictEqual(refusedOther.success, false)
+      assert.strictEqual(importedResult.success, true)
+      assert.strictEqual(importedResult.effectReceipts?.length, 1)
+      assert.strictEqual(importedResult.effectReceipts?.[0]?.operation, "goals.import")
+      assert.strictEqual(duplicateResult.success, false)
+      assert.strictEqual(listedResult.success, true)
+      assert.ok(listedResult.text?.includes("Practice piano"))
+      assert.strictEqual(historyResult.success, true)
+      assert.ok(historyResult.text?.includes("Practiced etude"))
+      assert.strictEqual(goalsOverviewProvider.disclosureGate?.require, "owner_exclusive")
+      assert.ok(overview.text?.includes("Practice piano"))
+      assert.strictEqual(routeImport.status, 201)
+      assert.strictEqual(routeConflict.status, 409)
+      assert.strictEqual(routeBadBody.status, 400)
+      assert.strictEqual(routeArchived.status, 200)
+      assert.strictEqual(routeBadFilter.status, 400)
+      assert.strictEqual(routeHistory.status, 200)
+    })
+  })
+})

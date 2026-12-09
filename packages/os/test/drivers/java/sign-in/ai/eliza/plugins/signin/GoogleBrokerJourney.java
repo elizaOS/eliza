@@ -125,7 +125,7 @@ public final class GoogleBrokerJourney {
     };
     try (GoogleBrokerHost broker = new GoogleBrokerHost(reads, failure -> reported.add(failure.getMessage()))) {
       GoogleBroker.Endpoint first = broker.open(OWNER);
-      answer.set(new CloudRequests.Answered(200, null, "application/json", null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
+      answer.set(new CloudRequests.Answered(200, null, "application/json", null, null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
       seen.add(take("accounts", read(first, ACCOUNTS)));
       seen.add(take("search", read(first, SEARCH)));
       seen.add(take("messageRead", read(first, "/api/v1/eliza/google/gmail/read?messageId=m1")));
@@ -165,10 +165,10 @@ public final class GoogleBrokerJourney {
       seen.add(take("offline", read(second, ACCOUNTS)));
       answer.set(new CloudRequests.Failed(CloudRequests.Failure.REPLY_TOO_LARGE));
       seen.add(take("oversize", read(second, ACCOUNTS)));
-      answer.set(new CloudRequests.Answered(401, null, "application/json", null,
+      answer.set(new CloudRequests.Answered(401, null, "application/json", null, null,
         "{\"error\":\"authentication_required\",\"reason\":\"credential_revoked\"}".getBytes(StandardCharsets.UTF_8), null));
       seen.add(take("cloudRefusal", read(second, ACCOUNTS)));
-      answer.set(new CloudRequests.Answered(200, null, "application/json", null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
+      answer.set(new CloudRequests.Answered(200, null, "application/json", null, null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
       List<String> unclosed = new CopyOnWriteArrayList<>();
       AtomicInteger relaunches = new AtomicInteger();
       BrokerLaunches launches = new BrokerLaunches(failure -> unclosed.add(failure.getMessage()));

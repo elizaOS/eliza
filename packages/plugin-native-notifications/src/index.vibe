@@ -1,3 +1,97 @@
-// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
 export { noticesClient, notificationsPlugin, resolveNoticeTap, workflowApprovalNoticeIdentity } from "@elizaos/os-bridges"
 export type { NoticeOwnerIdentity, WorkflowNoticeRoute, NoticeTapNotice, PendingNoticeTap, NoticeTapBinding, NoticeTapResolution, SuspendedApprovalNotice, ApprovalNoticeIdentity, WorkflowApprovalNoticeReads, ApprovalNoticeDecision, NoticeFenceOperations, NoticeFenceUpdater, WorkflowNoticeStatus, NoticeOwnerFenceReply, DeliveryChannel, DeliveryStatus, MirrorApp, MirrorStatus, MirrorChoice, MirrorPolicyChange, MirrorHistoryRow, NoticeSourceKind, NoticeRow, NoticeRowRef, NotificationsNativePlugin, NoticesClientOptions, NoticesClient } from "@elizaos/os-bridges"
+export type { MirrorListResult, NativeNoticeFence, NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
+
+import { noticesClient } from "@elizaos/os-bridges"
+import type { MirrorStatus, NoticeRow, NoticesClient } from "@elizaos/os-bridges"
+import { mayExposeNoticePreview, mirrorListOutcome, type MirrorListResult, type NativeNoticeFence, type NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
+
+export error MirrorActionRefused { action: "open" | "dismiss"; rowId: string }
+
+export interface MirrorDisplayContext {
+  readonly unlocked: boolean
+  readonly foreground: boolean
+  readonly previewsEnabled?: boolean
+  readonly rowAccess?: (row: NoticeRow) => NoticeRowAccess
+}
+
+export interface MirroredNotificationsResult {
+  readonly outcome: MirrorListResult
+  readonly items: readonly NoticeRow[]
+  readonly scope: string
+  readonly totalRows: number
+}
+
+function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayContext): NativeNoticeFence {
+  return {
+    optedIn: status.enabled,
+    listenerGranted: status.accessGranted,
+    listenerConnected: status.connected,
+    paused: status.paused,
+    unlocked: context.unlocked,
+    foreground: context.foreground,
+  }
+}
+
+function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
+  return {
+    liveHandle: row.id.length > 0 && row.revision.length > 0,
+    sameUser: true,
+    signerMatches: true,
+    ownPostingUid: true,
+    secretNotice: row.redacted === true,
+  }
+}
+
+function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
+  if (!previewsEnabled) return false
+  if (row.source === "own") return true
+  const matched = status.apps.find((app) => app.label === row.appLabel)
+  return matched === undefined ? true : matched.available && matched.preview
+}
+
+export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {
+  if (mayExposeNoticePreview(access, previewsEnabled)) return row
+  return { ...row, text: "", redacted: true }
+}
+
+export effect function listMirroredNotifications(
+  context: MirrorDisplayContext,
+  device: NoticesClient = noticesClient(),
+): MirroredNotificationsResult!Cause.UnknownError {
+  const status = try tryPromise(() => device.mirrorStatus())
+  const fence = noticeFenceFromStatus(status, context)
+  if (mirrorListOutcome(fence, 0) !== "MirrorRows") {
+    return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
+  }
+  const listed = try tryPromise(() => device.list())
+  const outcome = mirrorListOutcome(fence, listed.items.length)
+  if (outcome !== "MirrorRows") {
+    return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
+  }
+  const previewsEnabled = context.previewsEnabled !== false
+  const items = listed.items.map((row) => {
+    const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
+    return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
+  })
+  return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
+}
+
+export effect function actOnMirroredNotification(
+  input: { readonly row: NoticeRow; readonly action: "open" | "dismiss"; readonly context: MirrorDisplayContext },
+  device: NoticesClient = noticesClient(),
+) {
+  const status = try tryPromise(() => device.mirrorStatus())
+  const fence = noticeFenceFromStatus(status, input.context)
+  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
+    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  }
+  const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
+  if (input.action === "open") {
+    try tryPromise(() => device.open(ref))
+    return { action: "open" as const, row: ref }
+  }
+  try tryPromise(() => device.dismiss(ref))
+  return { action: "dismiss" as const, row: ref }
+}

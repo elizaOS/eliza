@@ -76,8 +76,8 @@ const moduleOf = (spec: string) => spec.replace(/^(\.\/)?spec\//, "").replace(/\
  * The generated module of `spec`: in the component's own package, or, for a shared package such as a component
  * library, in the spec's owner, else the root's (SPEC.md, "One spec tree").
  */
-export const modelFile = (abs: string, spec: string, observe?: (file: string) => void): string | undefined => {
-  const own = packageOf(dirname(abs)).dir, name = `${moduleOf(spec)}.ts`;
+export const modelFile = (abs: string, spec: string, observe?: (file: string) => void, ownDir?: string): string | undefined => {
+  const own = ownDir ?? packageOf(dirname(abs)).dir, name = `${moduleOf(spec)}.ts`;
   const parents = ancestors(own);
   const root = parents.find((dir) => existsSync(join(dir, spec)));
   if (observe) {
@@ -95,14 +95,16 @@ export const modelFile = (abs: string, spec: string, observe?: (file: string) =>
   });
 };
 const ancestors = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...ancestors(dirname(dir))]);
-export const modelTag = (text: string) => /@model\s+(\S+)/.exec(text)?.[1];
+export const modelTags = (text: string) => [...new Set([...text.matchAll(/@model\s+(\S+)/g)].map((m) => m[1]))];
 
 const skippedSource = /(^|\/)(node_modules|\.[^/]+)\/|\.(test|spec|stories|meta)\.tsx?$|\.d\.ts$/;
 export const isComponentSource = (file: string) => file.endsWith(".tsx") && !skippedSource.test(file);
 
+const EXCLUDED_DIRS = ["**/node_modules/**", "**/dist/**", "**/generated/**", "**/.git/**", "**/.cache/**", "**/.vibe/**", "**/storybook-static/**"];
+
 /** The component files the globs name, sorted: never tests, stories, metadata or anything installed. */
 export function sources(root: string, globs: string[]): string[] {
-  return globSync(globs, { cwd: root }).map((file) => file.replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
+  return globSync(globs, { cwd: root, exclude: EXCLUDED_DIRS }).map((file) => file.replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
 }
 
 /** Plain order of text, the same on every machine. */
@@ -114,9 +116,11 @@ const sibling = (abs: string, name: string, kind: "meta" | "stories") => ["tsx",
 /** The files beside a component that change its stories, present or not: metadata, hand-written stories, its model. */
 export function beside(abs: string, names: string[], sourceText?: string): string[] {
   const content = sourceText ?? (existsSync(abs) ? readFileSync(abs, "utf8") : undefined);
-  const spec = content ? modelTag(content) : undefined;
-  const model = spec && modelFile(abs, spec);
-  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...(model ? [model] : [])];
+  const models = content ? [...new Set(modelTags(content).flatMap((spec) => {
+    const file = modelFile(abs, spec);
+    return file ? [file] : [];
+  }))] : [];
+  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...models];
 }
 
 /**
@@ -176,8 +180,10 @@ export function programs(root: string, configs: Map<string, string | undefined>,
   const imports = new Map<string, Imports>();
   const installed = (file: string) => /(^|[\\/])node_modules([\\/]|$)/.test(file);
   const links = new Map<string, string | undefined>();
-  let moduleCache: TS.ModuleResolutionCache;
-  let projectModuleCache = new Map<string, { result: TS.ResolvedModuleWithFailedLookupLocations; deps: string[]; probes: Lookup[] }>();
+  let moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  const projectModuleCache = new Map<string, { result: TS.ResolvedModuleWithFailedLookupLocations; deps: string[]; probes: Lookup[] }>();
+  let activeValid: ((lookup: Lookup) => boolean) | undefined;
+  let activeRead: ((file: string) => string | undefined) | undefined;
   host.resolveModuleNameLiterals = (literals, from, redirected, options, source) => {
     const dependencies = new Set<string>();
     const probes = new Map<string, Lookup>();
@@ -202,7 +208,11 @@ export function programs(root: string, configs: Map<string, string | undefined>,
       if (internal) return ts.resolveModuleName(literal.text, from, options, host, moduleCache, redirected, mode);
       const cacheKey = redirected ? undefined : `${fromDir}\0${literal.text}\0${mode ?? ""}`;
       const cached = cacheKey ? projectModuleCache.get(cacheKey) : undefined;
-      if (cached) {
+      if (
+        cached
+        && (!activeValid || cached.probes.every(activeValid))
+        && cached.deps.every((dep) => (activeRead ? activeRead(dep) !== undefined : existsSync(dep)))
+      ) {
         for (const dep of cached.deps) dependencies.add(dep);
         for (const op of cached.probes) record(op);
         return cached.result;
@@ -257,10 +267,14 @@ export function programs(root: string, configs: Map<string, string | undefined>,
     return modules;
   };
   let last: TS.Program | undefined;
-  return (files: string[], reset: boolean, readSource?: (file: string) => string | undefined) => {
-    links.clear();
-    projectModuleCache = new Map();
-    moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  return (files: string[], reset: boolean, readSource?: (file: string) => string | undefined, valid?: (lookup: Lookup) => boolean) => {
+    activeRead = readSource;
+    activeValid = valid;
+    if (reset || !valid) {
+      links.clear();
+      projectModuleCache.clear();
+      moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+    }
     if (reset) imports.clear();
     const metas = [...new Set(files.map(dirname))].flatMap((dir) => readdirSync(dir).filter((name) => /\.meta\.tsx?$/.test(name)).map((name) => join(dir, name)));
     const models = files.flatMap((file) => beside(file, [], readSource?.(file)).filter((input) => input.endsWith(".ts") && existsSync(input)));
@@ -345,8 +359,8 @@ function readMeta(ts: typeof TS, checker: TS.TypeChecker, file: TS.SourceFile): 
   };
 }
 
-function readManual(ts: typeof TS, file: string): Manual {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+function readManual(ts: typeof TS, built: TS.Program, file: string): Manual {
+  const source = built.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const main = record(literal(ts, source.statements.find(ts.isExportAssignment)?.expression));
   const names = source.statements.flatMap((s) => (!exported(ts, s) ? [] : ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : ts.isFunctionDeclaration(s) && s.name ? [s.name.text] : []));
   return { file, id: typeof main.id === "string" ? main.id : undefined, title: typeof main.title === "string" ? main.title : undefined, exports: names };
@@ -377,7 +391,8 @@ function shape(ts: typeof TS, checker: TS.TypeChecker, type: TS.Type, text: stri
   if (whole.getCallSignatures().length) return { kind: "function" };
   if (checker.isArrayType(whole) || checker.isTupleType(whole)) return { kind: "array" };
   if (parts.some((t) => /^(ReactElement|ReactPortal|Element)$/.test((t.aliasSymbol ?? t.symbol)?.name ?? ""))) return { kind: "node" };
-  if (all(ts.TypeFlags.BooleanLike)) return { kind: "boolean" };
+  if (all(ts.TypeFlags.BooleanLike) && (parts.some((t) => Boolean(t.flags & ts.TypeFlags.Boolean))
+    || (parts.some((t) => checker.typeToString(t) === "true") && parts.some((t) => checker.typeToString(t) === "false")))) return { kind: "boolean" };
   if (all(ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral)) {
     const options = parts.map((t) => (t.isLiteral() ? (t.value as string | number) : checker.typeToString(t) === "true"));
     const at = (option: unknown) => {
@@ -464,9 +479,16 @@ export function analyze(built: TS.Program, abs: string): Found[] {
   const module = file && checker.getSymbolAtLocation(file);
   if (!file || !module) return [];
   const own = (d: TS.Declaration) => !built.isSourceFileFromExternalLibrary(d.getSourceFile()) && !built.isSourceFileDefaultLibrary(d.getSourceFile());
-  const spec = modelTag(file.text);
-  const model = spec && modelFile(abs, spec);
-  const gen = model && built.getSourceFile(model);
+  const pkg = packageOf(dirname(abs));
+  const fallbackSpec = modelTags(file.text)[0];
+  const gens = new Map<string, TS.SourceFile | undefined>();
+  const genFor = (spec: string) => {
+    if (!gens.has(spec)) {
+      const model = modelFile(abs, spec, undefined, pkg.dir);
+      gens.set(spec, model ? built.getSourceFile(model) : undefined);
+    }
+    return gens.get(spec);
+  };
   const citations = readCitations(file.text);
   const uses = genUses(ts, file);
 
@@ -481,7 +503,10 @@ export function analyze(built: TS.Program, abs: string): Found[] {
     const metaSource = sibling(abs, exportOf.name, "meta").map((path) => built.getSourceFile(path)).find(Boolean);
     const meta = metaSource && readMeta(ts, checker, metaSource);
     const manual = sibling(abs, exportOf.name, "stories").find(existsSync);
-    const { model, state } = (gen && tags("model").length ? readModel(ts, checker, gen, spec) : undefined) ?? {};
+    const modelTagList = tags("model");
+    const spec = modelTagList.length ? (modelTagList[0]?.split(/\s+/)[0] || fallbackSpec) : undefined;
+    const gen = spec ? genFor(spec) : undefined;
+    const { model, state } = (gen && spec ? readModel(ts, checker, gen, spec) : undefined) ?? {};
 
     const binding = body(ts, decl)?.parameters[0]?.name;
     const taken = new Map((binding && ts.isObjectBindingPattern(binding) ? binding.elements : []).filter((e) => !e.dotDotDotToken).map((e) => [(e.propertyName ?? e.name).getText(), e.initializer]));
@@ -516,12 +541,12 @@ export function analyze(built: TS.Program, abs: string): Found[] {
       file: abs,
       line: file.getLineAndCharacterOfPosition(decl.getStart()).line + 1,
       description: ts.displayPartsToString(symbol.getDocumentationComment(checker)),
-      package: packageOf(dirname(abs)).name,
+      package: pkg.name,
       props,
       meta,
-      manual: manual ? readManual(ts, manual) : undefined,
+      manual: manual ? readManual(ts, built, manual) : undefined,
       model,
-      ...(gen && tags("model").length && !model ? { unlinked: `@model ${spec} has no state to show: ${moduleOf(spec!)}.ts exports no \`initial\`; name the spec whose model holds what it shows` } : {}),
+      ...(gen && spec && !model ? { unlinked: `@model ${spec} has no state to show: ${moduleOf(spec)}.ts exports no \`initial\`; name the spec whose model holds what it shows` } : {}),
       design: tags("design"),
       inherited: symbols.filter((p) => !p.declarations?.some(own)).map((p) => p.name),
       ...(children.length ? { children } : {}),

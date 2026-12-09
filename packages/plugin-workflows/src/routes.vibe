@@ -103,7 +103,7 @@ export function workflowRoutes(target: WorkflowRouteTarget): LocalRoute[] {
       service.evaluationSuite(id(input), Math.max(1, Math.min(100, Number(input.query.get("limit")) || 20))),
     { query: [{ key: "limit", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } }] }),
     route("GET", "/api/workflow/executions/{id}", (input, { service }) => service.execution(id(input))),
-    route("POST", "/api/workflow/executions/{id}/cancel", (input, { service }) => service.cancel(id(input)), { status: 202 }),
+    route("POST", "/api/workflow/executions/{id}/cancel", (input, { service }) => map(service.cancel(id(input)), ({ execution }) => ({ execution })), { status: 202 }),
     route("GET", "/api/workflow/executions/{id}/approvals", (input, { service }) => service.approvals(id(input))),
     route("POST", "/api/workflow/executions/{id}/approvals/{nodeId}/{iteration}",
       (input, { service }) => service.decide(id(input), param(input, "nodeId"), /^\d{1,9}$/.test(param(input, "iteration")) ? Number(param(input, "iteration")) : -1, input.body), { status: 202 }),

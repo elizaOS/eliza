@@ -129,8 +129,9 @@ effect function applyUpdate(args: Arguments, options: OperatorOptions) {
   }
   return try scoped(effect {
     const session = try openOperatorJournal(journalFile, tool.serial, binding, options.leaseDirectory, adoption)
+    let observed: DeviceObservation = { tag: "Unreachable" }
     const operation = effect {
-      let observed = try observeDevice(tool)
+      observed = try observeDevice(tool)
       if (session.state().phase === "Unstarted") {
         if (!canBegin(session.state(), input.channel, input.fromRelease, input.toRelease, observed)) {
           throw new OtaRefused({ reason: "Booted Android is not the installed release on a known slot with enforcing SELinux" })
@@ -177,7 +178,11 @@ effect function applyUpdate(args: Arguments, options: OperatorOptions) {
       return { observed, next, sent }
     } catch effect (failure) => {
       try session.finish()
-      throw failure
+      const state = session.state()
+      if (state.phase === "Unstarted") throw failure
+      const reason = failure._tag === "OtaRefused" ? failure.reason : failure.message
+      const next = fallingBackOrAfter(state.phase) ? "Refuse" : nextStep(state.start, observed)
+      throw new OtaRefused({ reason: `${reason}. The journal is ${state.phase} and the device next needs ${next}. Run status.` })
     }
     try session.finish()
     return { executed: true, ...operation, state: session.state(), events: session.history(), ota: inspected }

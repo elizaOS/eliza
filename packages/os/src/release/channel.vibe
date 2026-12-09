@@ -1,0 +1,320 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import {
+  MAX_MANIFEST_BYTES,
+  validateApkReleaseManifest,
+  validateOsOtaManifest,
+  validateOtaUrl,
+  type ApkManifestPolicy,
+  type ApkReleaseManifest,
+  type OsManifestPolicy,
+  type OsOtaManifest,
+  type ValidationResult,
+} from "./manifest.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import http from "node:http"
+  import https from "node:https"
+
+  const MAX_REDIRECTS = 5
+
+  export interface FetchResult {
+    readonly status: number
+    readonly finalUrl: string
+    readonly sha256: string
+    readonly sizeBytes: number
+    readonly body?: Buffer
+    readonly acceptRanges?: string
+    readonly contentRange?: string
+  }
+
+  function requestOnce(
+    urlText: string,
+    options: { readonly range?: string; readonly timeoutMs: number },
+  ): Promise<{ readonly status: number; readonly headers: http.IncomingHttpHeaders; readonly stream: http.IncomingMessage }> {
+    return new Promise((resolve, reject) => {
+      const parsed = new URL(urlText)
+      const transport = parsed.protocol === "https:" ? https : http
+      const req = transport.request(
+        parsed,
+        {
+          method: "GET",
+          headers: options.range === undefined ? {} : { Range: options.range },
+          timeout: options.timeoutMs,
+        },
+        (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res }),
+      )
+      req.on("timeout", () => req.destroy(new Error(`OTA request timed out: ${urlText}`)))
+      req.on("error", reject)
+      req.end()
+    })
+  }
+
+  export async function fetchConstrained(
+    initialUrl: string,
+    checkUrl: (url: string) => readonly string[],
+    options: {
+      readonly maxBytes: number
+      readonly collectBody: boolean
+      readonly range?: string
+      readonly timeoutMs?: number
+    },
+  ): Promise<FetchResult> {
+    const timeoutMs = options.timeoutMs ?? 15_000
+    let currentUrl = initialUrl
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+      const urlProblems = checkUrl(currentUrl)
+      if (urlProblems.length > 0) throw new Error(urlProblems.join("; "))
+      const res = await requestOnce(currentUrl, { range: options.range, timeoutMs })
+      if (res.status >= 300 && res.status < 400 && typeof res.headers.location === "string") {
+        res.stream.resume()
+        if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects")
+        currentUrl = new URL(res.headers.location, currentUrl).toString()
+        continue
+      }
+      const hash = createHash("sha256")
+      const chunks: Buffer[] = []
+      let sizeBytes = 0
+      for await (const chunk of res.stream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        sizeBytes += buf.byteLength
+        if (sizeBytes > options.maxBytes) {
+          res.stream.destroy()
+          throw new Error(`Response exceeded max size of ${options.maxBytes} bytes`)
+        }
+        hash.update(buf)
+        if (options.collectBody) chunks.push(buf)
+      }
+      return {
+        status: res.status,
+        finalUrl: currentUrl,
+        sha256: hash.digest("hex"),
+        sizeBytes,
+        ...(options.collectBody ? { body: Buffer.concat(chunks) } : {}),
+        ...(typeof res.headers["accept-ranges"] === "string" ? { acceptRanges: res.headers["accept-ranges"] } : {}),
+        ...(typeof res.headers["content-range"] === "string" ? { contentRange: res.headers["content-range"] } : {}),
+      }
+    }
+    throw new Error("Redirect limit exceeded")
+  }
+}
+import { fetchConstrained } from node
+
+export interface VerifyApkChannelOptions {
+  readonly manifestUrl: string
+  readonly policy: ApkManifestPolicy
+  readonly verifyArtifact?: boolean
+  readonly checkRange?: boolean
+  readonly timeoutMs?: number
+}
+
+export interface VerifyOsChannelOptions {
+  readonly manifestUrl: string
+  readonly policy: OsManifestPolicy
+  readonly verifyArtifact?: boolean
+  readonly checkRange?: boolean
+  readonly timeoutMs?: number
+}
+
+export interface ChannelVerificationReport<T> {
+  readonly ok: boolean
+  readonly manifestUrl: string
+  readonly manifest?: T
+  readonly artifactVerified: boolean
+  readonly rangeSupported?: boolean
+  readonly problems: readonly string[]
+}
+
+export interface DoctorCheck {
+  readonly name: string
+  readonly ok: boolean
+  readonly problems: readonly string[]
+}
+
+export interface OtaDoctorReport {
+  readonly healthy: boolean
+  readonly checks: readonly DoctorCheck[]
+}
+
+async function verifyArtifactDownload(
+  artifactUrl: string,
+  expectedSha256: string,
+  expectedSizeBytes: number,
+  allowedHosts: readonly string[],
+  allowLoopbackHttp: boolean,
+  checkRange: boolean,
+  timeoutMs: number | undefined,
+): Promise<{ readonly problems: readonly string[]; readonly rangeSupported?: boolean }> {
+  const problems: string[] = []
+  const checkUrl = (url: string) => validateOtaUrl(url, allowedHosts, allowLoopbackHttp)
+  try {
+    const full = await fetchConstrained(artifactUrl, checkUrl, {
+      maxBytes: expectedSizeBytes,
+      collectBody: false,
+      timeoutMs,
+    })
+    if (full.status !== 200) {
+      problems.push(`artifact download returned HTTP ${full.status}`)
+    } else {
+      if (full.sizeBytes !== expectedSizeBytes) {
+        problems.push(`artifact size ${full.sizeBytes} does not match manifest sizeBytes ${expectedSizeBytes}`)
+      }
+      if (full.sha256 !== expectedSha256) {
+        problems.push(`artifact sha256 ${full.sha256} does not match manifest sha256 ${expectedSha256}`)
+      }
+    }
+    if (checkRange && expectedSizeBytes > 1) {
+      const probe = await fetchConstrained(artifactUrl, checkUrl, {
+        maxBytes: 1,
+        collectBody: false,
+        range: "bytes=0-0",
+        timeoutMs,
+      })
+      const rangeSupported = probe.status === 206 && probe.sizeBytes === 1
+      if (!rangeSupported) problems.push(`artifact endpoint did not honor Range bytes=0-0 (HTTP ${probe.status})`)
+      return { problems, rangeSupported }
+    }
+    return { problems }
+  } catch (cause) {
+    problems.push(cause instanceof Error ? cause.message : String(cause))
+    return { problems }
+  }
+}
+
+async function verifyChannel<T>(options: {
+  readonly manifestUrl: string
+  readonly allowedHosts: readonly string[]
+  readonly allowLoopbackHttp: boolean
+  readonly verifyArtifact: boolean
+  readonly checkRange: boolean
+  readonly timeoutMs: number | undefined
+  readonly validate: (raw: unknown) => ValidationResult<T>
+  readonly artifactSpec: (manifest: T) => { readonly url: string; readonly sha256: string; readonly sizeBytes: number }
+}): Promise<ChannelVerificationReport<T>> {
+  const checkUrl = (url: string) => validateOtaUrl(url, options.allowedHosts, options.allowLoopbackHttp)
+  let rawJson: unknown
+  try {
+    const fetched = await fetchConstrained(options.manifestUrl, checkUrl, {
+      maxBytes: MAX_MANIFEST_BYTES,
+      collectBody: true,
+      timeoutMs: options.timeoutMs,
+    })
+    if (fetched.status !== 200 || fetched.body === undefined) {
+      return {
+        ok: false,
+        manifestUrl: options.manifestUrl,
+        artifactVerified: false,
+        problems: [`manifest fetch returned HTTP ${fetched.status}`],
+      }
+    }
+    rawJson = JSON.parse(fetched.body.toString("utf8"))
+  } catch (cause) {
+    return {
+      ok: false,
+      manifestUrl: options.manifestUrl,
+      artifactVerified: false,
+      problems: [cause instanceof Error ? cause.message : String(cause)],
+    }
+  }
+  const verdict = options.validate(rawJson)
+  if (!verdict.ok) {
+    return {
+      ok: false,
+      manifestUrl: options.manifestUrl,
+      artifactVerified: false,
+      problems: verdict.problems,
+    }
+  }
+  if (!options.verifyArtifact) {
+    return {
+      ok: true,
+      manifestUrl: options.manifestUrl,
+      manifest: verdict.value,
+      artifactVerified: false,
+      problems: [],
+    }
+  }
+  const spec = options.artifactSpec(verdict.value)
+  const artifact = await verifyArtifactDownload(
+    spec.url,
+    spec.sha256,
+    spec.sizeBytes,
+    options.allowedHosts,
+    options.allowLoopbackHttp,
+    options.checkRange,
+    options.timeoutMs,
+  )
+  return {
+    ok: artifact.problems.length === 0,
+    manifestUrl: options.manifestUrl,
+    manifest: verdict.value,
+    artifactVerified: artifact.problems.length === 0,
+    ...(artifact.rangeSupported === undefined ? {} : { rangeSupported: artifact.rangeSupported }),
+    problems: artifact.problems,
+  }
+}
+
+function runChannelVerification<T>(
+  options: {
+    readonly manifestUrl: string
+    readonly policy: { readonly allowedHosts: readonly string[]; readonly allowLoopbackHttp?: boolean }
+    readonly verifyArtifact?: boolean
+    readonly checkRange?: boolean
+    readonly timeoutMs?: number
+  },
+  validate: (raw: unknown) => ValidationResult<T>,
+  artifactSpec: (manifest: T) => { readonly url: string; readonly sha256: string; readonly sizeBytes: number },
+) {
+  return verifyChannel<T>({
+    manifestUrl: options.manifestUrl,
+    allowedHosts: options.policy.allowedHosts,
+    allowLoopbackHttp: options.policy.allowLoopbackHttp === true,
+    verifyArtifact: options.verifyArtifact === true,
+    checkRange: options.checkRange === true,
+    timeoutMs: options.timeoutMs,
+    validate,
+    artifactSpec,
+  })
+}
+
+export effect function verifyApkChannel(options: VerifyApkChannelOptions) {
+  return try tryPromise(() =>
+    runChannelVerification<ApkReleaseManifest>(
+      options,
+      (raw) => validateApkReleaseManifest(raw, options.policy),
+      (manifest) => ({ url: manifest.apkUrl, sha256: manifest.sha256, sizeBytes: manifest.sizeBytes }),
+    ),
+  )
+}
+
+export effect function verifyOsChannel(options: VerifyOsChannelOptions) {
+  return try tryPromise(() =>
+    runChannelVerification<OsOtaManifest>(
+      options,
+      (raw) => validateOsOtaManifest(raw, options.policy),
+      (manifest) => ({ url: manifest.url, sha256: manifest.sha256, sizeBytes: manifest.sizeBytes }),
+    ),
+  )
+}
+
+export effect function otaDoctor(options: {
+  readonly apk?: VerifyApkChannelOptions
+  readonly os?: VerifyOsChannelOptions
+}): OtaDoctorReport!unknown {
+  const checks: DoctorCheck[] = []
+  if (options.apk !== undefined) {
+    const apk = try verifyApkChannel(options.apk)
+    checks.push({ name: "apk-channel", ok: apk.ok, problems: apk.problems })
+  }
+  if (options.os !== undefined) {
+    const os = try verifyOsChannel(options.os)
+    checks.push({ name: "os-channel", ok: os.ok, problems: os.problems })
+  }
+  if (checks.length === 0) {
+    checks.push({ name: "configuration", ok: false, problems: ["At least one of apk or os channel must be configured"] })
+  }
+  return {
+    healthy: checks.every((check) => check.ok),
+    checks,
+  }
+}

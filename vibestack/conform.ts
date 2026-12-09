@@ -3,15 +3,17 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import readline from "node:readline";
 import { pathToFileURL } from "node:url";
-import { canonical, check, compareObservation, ConformanceError, departure, planModel, replay, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
+import { serialize } from "node:v8";
+import { withTracesTools } from "./cache.ts";
+import type { ResolvedDriverConfig, ResolvedOwnerConfig } from "./config.ts";
+import { canonical, compareObservation, departure, planModel, receiptProblem, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
 import type { Model } from "./gen.ts";
 import { heading, type Spec } from "./parse.ts";
 import { exec, startGroup } from "./run.ts";
 import type { Step } from "./simulate.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
-import { cachedFileData, COUNTEREXAMPLES, DRIVERS, fileDigest, filesUnder, indent, invalidateCheckInputs, packageCode, sha, testInputs, TRACES, workspacePackages, type Remember, type Reported } from "./util.ts";
+import { cachedFileData, COUNTEREXAMPLES, DRIVERS, fileDigest, filesUnder, indent, invalidateCheckInputs, packageRunsFormalTools, readCargoPackageName, sha, testInputs, TRACES, workspacePackages, type Remember, type Reported } from "./util.ts";
 
 export type Simulated = Found<any> & { traces: Sent<any>[][] };
 export interface Machine { domain: Oracle<any, any>; model: Model; found: Simulated }
@@ -81,42 +83,347 @@ export function writeConformance(model: Model, write: (name: string, text: strin
     `type State = typeof oracle.initial;`,
     `type Event = Parameters<typeof oracle.step>[1];`,
     `export type Driver<V = State> = Reaching<Event, V>;`,
-    `export type Options<V = State> = Choosing<State, V>;`,
+    `export type Options<V = State> = Choosing<State, V, Event>;`,
     "",
   ].join("\n"));
 }
 
-const ANSWER_WITHIN = 10_000;
+const DEFAULT_ANSWER_TIMEOUT_MS = 10_000;
+const MAX_ANSWER_TIMEOUT_MS = 300_000;
+const MAX_DRIVER_STDERR_BYTES = 65_536;
+const MAX_DRIVER_LINE_BYTES = 4 * 1024 * 1024;
+const ALLOWED_RESPONSE_KEYS = new Set(["state", "out", "receipts", "outcome"]);
 
-/** A real program, one JSON answer for each reset/event request. */
-function driver(root: string, command: string) {
-  const { child, stop } = startGroup(command, root);
+const bigintReplacer = (_key: string, value: unknown) => (typeof value === "bigint" ? value.toString() : value);
+const stringifyWire = (value: unknown) => JSON.stringify(value, bigintReplacer);
+
+export interface ExternalDriverEntry {
+  readonly specName: string;
+  readonly label: string;
+  readonly config?: ResolvedDriverConfig;
+}
+
+export function resolveExternalDrivers(
+  ownerDrivers?: Readonly<Record<string, ResolvedDriverConfig>>,
+  scripts?: Readonly<Record<string, unknown>>,
+): ExternalDriverEntry[] {
+  const merged = new Map<string, ExternalDriverEntry>();
+  if (scripts) {
+    for (const [scriptName, command] of Object.entries(scripts)) {
+      if (!scriptName.startsWith("driver:")) continue;
+      const specName = scriptName.slice("driver:".length);
+      merged.set(specName, {
+        specName,
+        label: `script ${scriptName}`,
+        config: typeof command === "string"
+          ? { command, timeoutMs: DEFAULT_ANSWER_TIMEOUT_MS, cache: true, probeRaw: false, cwd: "." }
+          : undefined,
+      });
+    }
+  }
+  if (ownerDrivers) {
+    for (const [specName, config] of Object.entries(ownerDrivers)) {
+      merged.set(specName, {
+        specName,
+        label: `driver ${specName}`,
+        config,
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
+interface DriverRequest {
+  reset?: true;
+  keys?: string[];
+  event?: unknown;
+  raw?: unknown;
+  by?: unknown;
+  key?: string;
+}
+
+interface DriverResponse {
+  state: unknown;
+  out?: unknown;
+  receipts?: unknown;
+  outcome?: "accepted" | "refused";
+}
+
+function createBoundedLineReader(stream: NodeJS.ReadableStream, maxLineBytes: number) {
+  const queued: string[] = [];
+  let pendingBytes = 0;
+  let chunks: Buffer[] = [];
+  let done = false;
+  let failure: Error | undefined;
+  let waiter: { resolve: (res: IteratorResult<string, undefined>) => void; reject: (err: Error) => void } | undefined;
+
+  const flush = () => {
+    if (!waiter) return;
+    if (queued.length) {
+      const next = waiter;
+      waiter = undefined;
+      next.resolve({ value: queued.shift()!, done: false });
+      return;
+    }
+    if (failure) {
+      const next = waiter;
+      waiter = undefined;
+      next.reject(failure);
+      return;
+    }
+    if (done) {
+      const next = waiter;
+      waiter = undefined;
+      next.resolve({ value: undefined, done: true });
+    }
+  };
+
+  const failStream = (err: Error) => {
+    if (failure) return;
+    failure = err;
+    done = true;
+    chunks = [];
+    pendingBytes = 0;
+    flush();
+  };
+
+  stream.on("data", (chunk: Buffer | string) => {
+    if (failure || done) return;
+    let buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    while (buf.length > 0) {
+      const nl = buf.indexOf(0x0a);
+      if (nl === -1) {
+        pendingBytes += buf.length;
+        if (pendingBytes > maxLineBytes) {
+          failStream(new Error(`the driver output line exceeded ${Math.round(maxLineBytes / (1024 * 1024))} MiB`));
+          return;
+        }
+        chunks.push(buf);
+        return;
+      }
+      const piece = buf.subarray(0, nl);
+      if (pendingBytes + piece.length > maxLineBytes) {
+        failStream(new Error(`the driver output line exceeded ${Math.round(maxLineBytes / (1024 * 1024))} MiB`));
+        return;
+      }
+      chunks.push(piece);
+      let line = Buffer.concat(chunks, pendingBytes + piece.length).toString("utf8");
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      chunks = [];
+      pendingBytes = 0;
+      queued.push(line);
+      flush();
+      buf = buf.subarray(nl + 1);
+    }
+  });
+
+  stream.on("end", () => {
+    if (!failure && pendingBytes > 0) {
+      let line = Buffer.concat(chunks, pendingBytes).toString("utf8");
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      chunks = [];
+      pendingBytes = 0;
+      queued.push(line);
+    }
+    done = true;
+    flush();
+  });
+
+  stream.on("error", (err: Error) => failStream(err));
+
+  return {
+    next(): Promise<IteratorResult<string, undefined>> {
+      if (queued.length) return Promise.resolve({ value: queued.shift()!, done: false });
+      if (failure) return Promise.reject(failure);
+      if (done) return Promise.resolve({ value: undefined, done: true });
+      return new Promise((resolve, reject) => { waiter = { resolve, reject }; });
+    },
+    close() {
+      done = true;
+      chunks = [];
+      pendingBytes = 0;
+      flush();
+    },
+  };
+}
+
+/** A real program, one JSON answer for each reset/event/raw request (JSONL v1/v2). */
+function driver(root: string, cfg: ResolvedDriverConfig) {
+  const resolvedRoot = path.resolve(root);
+  const driverCwd = cfg.cwd && cfg.cwd !== "." ? path.resolve(resolvedRoot, cfg.cwd) : resolvedRoot;
+  if (driverCwd !== resolvedRoot && !driverCwd.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error(`driver cwd "${cfg.cwd}" escapes project root`);
+  }
+  const timeoutMs = Math.min(MAX_ANSWER_TIMEOUT_MS, Math.max(100, cfg.timeoutMs || DEFAULT_ANSWER_TIMEOUT_MS));
+  const { child, stop } = startGroup(cfg.command, driverCwd);
   let stderr = "";
   let launchError: Error | undefined;
   child.on("error", (error) => { launchError = error; });
-  child.stderr.on("data", (data) => { stderr = (stderr + data).slice(-65_536); });
+  child.stderr.on("data", (data) => { stderr = (stderr + data).slice(-MAX_DRIVER_STDERR_BYTES); });
   child.stdin.on("error", () => {});
-  const lines = readline.createInterface({ input: child.stdout });
-  const answers = lines[Symbol.asyncIterator]();
-  const ask = async (request: Line): Promise<Pick<Line, "state" | "out">> => {
+  const reader = createBoundedLineReader(child.stdout, MAX_DRIVER_LINE_BYTES);
+  const ask = async (request: DriverRequest): Promise<DriverResponse> => {
     if (launchError) throw launchError;
-    child.stdin.write(`${JSON.stringify(request)}\n`);
+    const reqText = stringifyWire(request);
+    child.stdin.write(`${reqText}\n`);
     let timer: NodeJS.Timeout | undefined;
-    const answer = await Promise.race([answers.next(), new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ANSWER_WITHIN); })]);
+    let answer: IteratorResult<string, undefined> | undefined;
+    try {
+      answer = await Promise.race([
+        reader.next(),
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+      ]);
+    } catch (error) {
+      clearTimeout(timer);
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(`${msg} to ${reqText}${stderr ? `; stderr: ${stderr}` : ""}`, { cause: error });
+    }
     clearTimeout(timer);
-    const fail = (message: string): never => { throw new Error(`${message} to ${JSON.stringify(request)}${stderr ? `; stderr: ${stderr}` : ""}`); };
-    if (!answer || answer.done) return fail((launchError as Error | undefined)?.message ?? (answer ? "the driver ended without an answer" : `the driver did not answer within ${ANSWER_WITHIN / 1000} seconds`));
+    const fail = (message: string): never => { throw new Error(`${message} to ${reqText}${stderr ? `; stderr: ${stderr}` : ""}`); };
+    if (!answer || answer.done) {
+      return fail((launchError as Error | undefined)?.message ?? (answer ? "the driver ended without an answer" : `the driver did not answer within ${timeoutMs / 1000} seconds`));
+    }
     let value: any;
     try { value = JSON.parse(answer.value); } catch { return fail("the driver did not answer with JSON"); }
-    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "state") || Object.keys(value).some((key) => key !== "state" && key !== "out"))
-      return fail("the driver must answer with {state: ..., out?: ...}");
-    return value;
+    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "state")
+      || Object.keys(value).some((key) => !ALLOWED_RESPONSE_KEYS.has(key))) {
+      return fail("the driver must answer with {state: ..., out?: ..., receipts?: ..., outcome?: \"accepted\" | \"refused\"}");
+    }
+    if (Object.hasOwn(value, "outcome") && value.outcome !== "accepted" && value.outcome !== "refused") {
+      return fail("the driver outcome must be \"accepted\" or \"refused\"");
+    }
+    return value as DriverResponse;
   };
-  return { ask, end: async () => { lines.close(); await stop(); } };
+  return { ask, end: async () => { reader.close(); await stop(); } };
 }
 
-async function drive(root: string, machine: Machine, command: string): Promise<string | undefined> {
+type ExternalTraceStep = [key: string, payload: Record<string, unknown>];
+
+async function executeExternalStep(
+  program: ReturnType<typeof driver>,
+  machine: Machine,
+  states: Map<string, unknown>,
+  key: string,
+  payload: Record<string, unknown>,
+  multiEntity: boolean,
+  lines: Record<string, unknown>[],
+  traceLabel: string,
+): Promise<string | undefined> {
   const { domain, model, found } = machine;
+  if (!states.has(key)) states.set(key, domain.initial);
+  const current = states.get(key)!;
+  if (Object.hasOwn(payload, "__raw")) {
+    const req: DriverRequest = {
+      raw: payload.__raw,
+      ...(model.sender ? { by: payload.by } : {}),
+      ...(multiEntity ? { key } : {}),
+    };
+    const answer = await program.ask(req);
+    lines.push({ ...req, ...answer });
+    if (answer.outcome !== undefined && answer.outcome !== "refused") {
+      return `${traceLabel}, line ${lines.length}: malformed raw input was ${answer.outcome}, expected refused\n${lines.map(stringifyWire).join("\n")}`;
+    }
+    const problem = compareObservation(domain, found, current, answer.state);
+    if (problem) return `${traceLabel}, line ${lines.length}: malformed raw input changed state: ${problem}\n${lines.map(stringifyWire).join("\n")}`;
+    return undefined;
+  }
+  const { by, ...event } = payload;
+  const req: DriverRequest = {
+    event,
+    ...(model.sender ? { by } : {}),
+    ...(multiEntity ? { key } : {}),
+  };
+  const answer = await program.ask(req);
+  const line = { ...req, ...answer };
+  lines.push(line);
+  const applied = transition(domain, found, current, event, by);
+  if (typeof applied === "string") return applied;
+  if (answer.outcome !== undefined && applied.allowed !== (answer.outcome === "accepted")) {
+    return `${traceLabel}, line ${lines.length}: the spec ${applied.allowed ? "allows" : "refuses"} it, the driver ${answer.outcome} it\n${lines.map(stringifyWire).join("\n")}`;
+  }
+  states.set(key, applied.after);
+  if (Object.hasOwn(answer, "out")) {
+    if (!found.outputShape) return `${traceLabel}, line ${lines.length}: this spec does not emit effects\n${lines.map(stringifyWire).join("\n")}`;
+    if (canonical(answer.out, found.outputShape) !== canonical(applied.out, found.outputShape)) {
+      return `${traceLabel}, line ${lines.length}: emitted effects differ from the spec\n${lines.map(stringifyWire).join("\n")}`;
+    }
+  }
+  const filed = Object.hasOwn(answer, "receipts") && receiptProblem(domain, found, applied.event, applied.allowed, answer.receipts);
+  if (filed) return `${traceLabel}, line ${lines.length}: ${filed}\n${lines.map(stringifyWire).join("\n")}`;
+  const problem = compareObservation(domain, found, applied.after, answer.state);
+  if (problem) return `${traceLabel}, line ${lines.length}: ${problem}\n${lines.map(stringifyWire).join("\n")}`;
+  return undefined;
+}
+
+async function replayExternalTrace(
+  program: ReturnType<typeof driver>,
+  machine: Machine,
+  keys: readonly string[],
+  multiEntity: boolean,
+  steps: readonly ExternalTraceStep[],
+  traceLabel: string,
+): Promise<string | undefined> {
+  const { domain, found } = machine;
+  const resetReq: DriverRequest = multiEntity ? { reset: true, keys: [...keys] } : {};
+  const initial = await program.ask(resetReq);
+  const lines: Record<string, unknown>[] = [{ state: initial.state }];
+  const resetProblem = compareObservation(domain, found, domain.initial, initial.state);
+  if (resetProblem) return `${traceLabel}: reset ${resetProblem}`;
+  const states = new Map<string, unknown>(keys.map((k) => [k, domain.initial]));
+  for (const [key, payload] of steps) {
+    const problem = await executeExternalStep(program, machine, states, key, payload, multiEntity, lines, traceLabel);
+    if (problem) return problem;
+  }
+  return undefined;
+}
+
+async function shrinkExternalTrace(
+  program: ReturnType<typeof driver>,
+  machine: Machine,
+  keys: readonly string[],
+  multiEntity: boolean,
+  steps: readonly ExternalTraceStep[],
+  initialWhy: string,
+): Promise<{ trace: ExternalTraceStep[]; why: string }> {
+  let shrunk = [...steps];
+  let why = initialWhy;
+  for (let i = shrunk.length - 1; i >= 0; i--) {
+    const candidate = shrunk.toSpliced(i, 1);
+    const nextWhy = await replayExternalTrace(program, machine, keys, multiEntity, candidate, "trace shrink");
+    if (nextWhy) {
+      shrunk = candidate;
+      why = nextWhy;
+    }
+  }
+  return { trace: shrunk, why };
+}
+
+function malformedProbesFor(found: Found<any>): unknown[] {
+  const probes: unknown[] = [null, "not-an-event", { type: "__vibestack_invalid_event__" }];
+  const sample = found.events[0] as Record<string, unknown> | undefined;
+  if (sample && typeof sample === "object") {
+    const { by: _by, ...event } = sample;
+    const keys = Object.keys(event).filter((k) => k !== "type");
+    if (keys.length) {
+      const missing = { ...event };
+      delete missing[keys[0]];
+      probes.push(missing);
+    }
+  }
+  return probes;
+}
+
+async function drive(
+  root: string,
+  machine: Machine,
+  cfg: ResolvedDriverConfig,
+  wrote: Map<string, string>,
+  mode: TestProfile,
+): Promise<string | undefined> {
+  const { domain, model, found } = machine;
+  const keys = cfg.keys && cfg.keys.length > 0 ? cfg.keys : ["a"];
+  const multiEntity = Boolean(cfg.keys && cfg.keys.length > 0);
+  const resetReq: DriverRequest = multiEntity ? { reset: true, keys: [...keys] } : {};
   const plan = planModel(domain, found.events, found.shape, {
     strategy: "transitions",
     includeRefusals: false,
@@ -129,7 +436,7 @@ async function drive(root: string, machine: Machine, command: string): Promise<s
     orderedTraces.set(canonical(trace, "scalar"), trace);
   }
   const requests = found.events.map(({ by, ...event }: any): Line => model.sender ? { event, by } : { event });
-  const program = driver(root, command);
+  const program = driver(root, cfg);
   const MAX_INLINE_REFUSALS = 64;
   const emittedRefusedTypes = new Set<string>();
   const emittedModeRefusals = new Set<string>();
@@ -141,44 +448,79 @@ async function drive(root: string, machine: Machine, command: string): Promise<s
     if (list) list.push(req);
     else eventsByType.set(type, [req]);
   }
-  const modeKeyOf = (state: unknown) => transitionNames.map((name) =>
-    (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+  const modeCache = new WeakMap<object, string>();
+  const modeKeyOf = (state: unknown) => {
+    if (state !== null && typeof state === "object") {
+      const cached = modeCache.get(state);
+      if (cached !== undefined) return cached;
+      const computed = transitionNames.map((name) =>
+        (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+      modeCache.set(state, computed);
+      return computed;
+    }
+    return transitionNames.map((name) =>
+      (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+  };
   let totalRefusals = 0;
   let refusalOffset = 0;
+  const savedDirRel = `${COUNTEREXAMPLES}/${model.name}`;
+  const savedDirAbs = path.join(root, savedDirRel);
+  const { seed } = profile(mode);
+
+  const persistShrunk = async (executed: ExternalTraceStep[], rawWhy: string, label: string): Promise<string> => {
+    const { trace: shrunk, why } = await shrinkExternalTrace(program, machine, keys, multiEntity, executed, rawWhy);
+    const traceHash = createHash("sha256").update(stringifyWire(shrunk)).digest("hex").slice(0, 12);
+    const relFile = `${savedDirRel}/${traceHash}.json`;
+    const absFile = path.join(root, relFile);
+    const payload = `${JSON.stringify({ origin: label, seed, trace: shrunk }, bigintReplacer, 2)}\n`;
+    fs.mkdirSync(savedDirAbs, { recursive: true });
+    fs.writeFileSync(absFile, payload);
+    wrote.set(absFile, payload);
+    return `trace ${label}, shrunk to ${shrunk.length} events: ${why}\nSeed: ${seed}\nSaved as ${relFile}, which is replayed first from now on.`;
+  };
+
   try {
+    // 1. Replay saved counterexamples first.
+    if (fs.existsSync(savedDirAbs)) {
+      const savedFiles = fs.readdirSync(savedDirAbs).filter((f) => f.endsWith(".json")).sort();
+      for (const file of savedFiles) {
+        const savedPath = path.join(savedDirAbs, file);
+        const parsed = JSON.parse(fs.readFileSync(savedPath, "utf8")) as { trace?: ExternalTraceStep[] };
+        if (!Array.isArray(parsed.trace)) continue;
+        const problem = await replayExternalTrace(program, machine, keys, multiEntity, parsed.trace, `trace ${savedDirRel}/${file}`);
+        if (problem) return problem;
+      }
+    }
+
+    // 2. Planned traces + inline refusals (with optional multi-entity key interleaving).
     for (const [n, events] of [...orderedTraces.values()].entries()) {
-      const initial = await program.ask({});
-      const lines: Line[] = [{ state: initial.state }];
+      const traceLabel = `trace ${n + 1}`;
+      const initial = await program.ask(resetReq);
+      const lines: Record<string, unknown>[] = [{ state: initial.state }];
       const resetProblem = compareObservation(domain, found, domain.initial, initial.state);
-      if (resetProblem) return `trace ${n + 1}: reset ${resetProblem}`;
-      let current = domain.initial;
-      const request = ({ by, ...event }: any): Line => model.sender ? { event, by } : { event };
-      const sendAndCheck = async (input: Line): Promise<string | undefined> => {
-        const answer = await program.ask(input);
-        const line: Line = { ...input, ...answer };
-        lines.push(line);
-        const applied = transition(domain, found, current, input.event, input.by);
-        if (typeof applied === "string") return applied;
-        current = applied.after;
-        if (Object.hasOwn(line, "out")) {
-          if (!found.outputShape) return `trace ${n + 1}, line ${lines.length}: this spec does not emit effects\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
-          if (canonical(line.out, found.outputShape) !== canonical(applied.out, found.outputShape)) {
-            return `trace ${n + 1}, line ${lines.length}: emitted effects differ from the spec\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
-          }
-        }
-        const problem = compareObservation(domain, found, current, line.state);
-        if (problem) return `trace ${n + 1}, line ${lines.length}: ${problem}\n${lines.map((l) => JSON.stringify(l)).join("\n")}`;
+      if (resetProblem) return await persistShrunk([], `${traceLabel}: reset ${resetProblem}`, String(n + 1));
+      const states = new Map<string, unknown>(keys.map((k) => [k, domain.initial]));
+      const executed: ExternalTraceStep[] = [];
+      const activeKey = (idx: number) => keys[idx % keys.length];
+
+      const sendAndRecord = async (key: string, payload: Record<string, unknown>): Promise<string | undefined> => {
+        executed.push([key, payload]);
+        const problem = await executeExternalStep(program, machine, states, key, payload, multiEntity, lines, traceLabel);
+        if (problem) return await persistShrunk(executed, problem, String(n + 1));
+        return undefined;
       };
-      const refuse = async (): Promise<string | undefined> => {
+
+      const refuse = async (key: string): Promise<string | undefined> => {
         if (!requests.length || totalRefusals >= MAX_INLINE_REFUSALS) return undefined;
-        const mode = modeKeyOf(current);
+        const current = states.get(key)!;
+        const modeKey = modeKeyOf(current);
         let sentCount = 0;
         const seenTypes = new Set<string>();
         for (let k = 0; k < requests.length && sentCount < 2 && totalRefusals < MAX_INLINE_REFUSALS; k++) {
           const idx = (refusalOffset + k) % requests.length;
           const line = requests[idx];
           const type = String((line.event as { type?: unknown })?.type ?? "");
-          const modePair = `${mode}\0${type}`;
+          const modePair = `${modeKey}\0${type}`;
           if (seenTypes.has(type) || (emittedRefusedTypes.has(type) && emittedModeRefusals.has(modePair)) || domain.enabled(current, line.event, line.by)) continue;
           seenTypes.add(type);
           emittedRefusedTypes.add(type);
@@ -186,39 +528,187 @@ async function drive(root: string, machine: Machine, command: string): Promise<s
           refusalOffset = (idx + 1) % requests.length;
           sentCount++;
           totalRefusals++;
-          const problem = await sendAndCheck(line);
+          const payload = model.sender ? { ...(line.event as Record<string, unknown>), by: line.by } : { ...(line.event as Record<string, unknown>) };
+          const problem = await sendAndRecord(key, payload);
           if (problem) return problem;
         }
+        return undefined;
       };
-      for (const sent of events) {
-        const refuseProblem = await refuse();
+
+      for (let stepIdx = 0; stepIdx < events.length; stepIdx++) {
+        const key = multiEntity ? activeKey(stepIdx) : keys[0];
+        const refuseProblem = await refuse(key);
         if (refuseProblem) return refuseProblem;
-        const stepProblem = await sendAndCheck(request(sent));
+        const sent = events[stepIdx] as Record<string, unknown>;
+        const stepProblem = await sendAndRecord(key, sent);
         if (stepProblem) return stepProblem;
       }
-      const tailRefuse = await refuse();
+      const tailRefuse = await refuse(keys[0]);
       if (tailRefuse) return tailRefuse;
+    }
+
+    // 3. Optional raw wire probing (JSONL v2).
+    if (cfg.probeRaw) {
+      const probes = malformedProbesFor(found);
+      const sampleSender = model.sender ? (found.events[0] as Record<string, unknown> | undefined)?.by : undefined;
+      const initial = await program.ask(resetReq);
+      const lines: Record<string, unknown>[] = [{ state: initial.state }];
+      const resetProblem = compareObservation(domain, found, domain.initial, initial.state);
+      if (resetProblem) return await persistShrunk([], `trace raw: reset ${resetProblem}`, "raw");
+      const states = new Map<string, unknown>(keys.map((k) => [k, domain.initial]));
+      const executed: ExternalTraceStep[] = [];
+      for (const raw of probes) {
+        const payload: Record<string, unknown> = model.sender ? { __raw: raw, by: sampleSender } : { __raw: raw };
+        executed.push([keys[0], payload]);
+        const problem = await executeExternalStep(program, machine, states, keys[0], payload, multiEntity, lines, "trace raw");
+        if (problem) return await persistShrunk(executed, problem, "raw");
+      }
     }
   } finally { await program.end(); }
 }
 
+function stripScriptComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+}
+
+const readCargoCrateName = readCargoPackageName;
+
+function normalizeShellModuleName(raw: string): string | undefined {
+  if (!raw || raw === "_machine" || raw === "_conformance" || raw === "_emulate" || raw === "prelude" || raw === "self" || raw === "super") {
+    return undefined;
+  }
+  if (raw.endsWith("_kinds") || raw.endsWith("_strategies") || raw.startsWith("test_")) return undefined;
+  if (raw.endsWith("_machine")) {
+    const base = raw.slice(0, -"_machine".length);
+    return base || undefined;
+  }
+  return raw;
+}
+
+function stripSimpleComments(text: string, kind: "c" | "py"): string {
+  if (kind === "py") return text.replace(/#[^\n]*/g, "");
+  return text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
+}
+
+function collectPythonShellFiles(root: string): string[] {
+  const out: string[] = [];
+  if (fs.existsSync(path.join(root, "src"))) {
+    out.push(...filesUnder(root, "src").filter((f) => f.endsWith(".py")));
+  }
+  if (fs.existsSync(path.join(root, "pyproject.toml"))) {
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        if (["gen", "src", "test", "tests", "spec", "emulators", "venv", "__pycache__", "node_modules"].includes(entry.name)) continue;
+        if (fs.existsSync(path.join(root, entry.name, "__init__.py"))) {
+          out.push(...filesUnder(root, entry.name).filter((f) => f.endsWith(".py")));
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return [...new Set(out)].sort();
+}
+
 /**
- * The machines whose Effect adapter `apply` the package's `src/` imports: a shell that keeps the machine's state
- * itself, which only a driver compares with the spec. The generated `machine()` needs none: it is the spec's own.
+ * The machines whose generated adapter/module the package's `src/` shells (TS/VibeLang `.effect`/`.store` `apply`,
+ * Rust `<gen>::<m>` / `<m>_machine`, Python `gen.<m>`, or Solidity `is I<Name>`): a shell that keeps the
+ * machine's state itself, which only a driver compares with the spec.
  */
-function shelled(root: string): Set<string> {
+export function shelled(root: string): Set<string> {
   const names = new Set<string>();
-  for (const file of filesUnder(root, "src").filter((f) => /\.(?:[mc]?tsx?|vibex?)$/.test(f))) {
+  const srcFiles = filesUnder(root, "src");
+
+  for (const file of srcFiles.filter((f) => /\.(?:[mc]?tsx?|vibex?)$/.test(f))) {
     const found = cachedFileData<string[]>(path.join(root, file), "shelled", (bytes) => {
-      if (!bytes.includes(".effect.vibe")) return [];
+      if (!bytes.includes(".effect.") && !bytes.includes(".store.ts")) return [];
+      const text = stripScriptComments(bytes.toString("utf8"));
       const out: string[] = [];
-      for (const [, imported, name] of bytes.toString("utf8").matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*["'][^"']*\bgen\/(\w+)\.effect\.vibe["']/g)) {
+      for (const [, imported, name] of text.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*["'][^"']*\bgen\/(\w+)\.(?:effect\.(?:vibe|ts)|store\.ts)["']/g)) {
         if (imported.split(",").some((part) => /^apply\b/.test(part.trim()))) out.push(name);
+      }
+      for (const [, alias, name] of text.matchAll(/\bimport\s*\*\s*as\s+(\w+)\s+from\s*["'][^"']*\bgen\/(\w+)\.(?:effect\.(?:vibe|ts)|store\.ts)["']/g)) {
+        if (new RegExp(`\\b${alias}\\.apply\\b`).test(text)) out.push(name);
       }
       return out;
     });
     for (const name of found) names.add(name);
   }
+
+  const rustFiles = srcFiles.filter((f) => f.endsWith(".rs") && !/^src\/bin\/driver[^/]*\.rs$/.test(f));
+  if (rustFiles.length > 0) {
+    const genCrate = readCargoCrateName(path.join(root, "gen", "Cargo.toml"));
+    const isGenCrate = (crate: string) => crate === "gen" || crate === genCrate || crate.endsWith("_gen");
+    for (const file of rustFiles) {
+      const clean = stripSimpleComments(fs.readFileSync(path.join(root, file), "utf8"), "c");
+      for (const m of clean.matchAll(/\buse\s+([A-Za-z_][A-Za-z0-9_]*)::(?:\{([^}]+)\}|([A-Za-z_][A-Za-z0-9_]*))/g)) {
+        if (!isGenCrate(m[1]!)) continue;
+        if (m[2]) {
+          for (const part of m[2].split(",")) {
+            const seg = part.trim().split("::")[0]?.split(/\s+as\s+/)[0]?.trim();
+            const norm = seg ? normalizeShellModuleName(seg) : undefined;
+            if (norm) names.add(norm);
+          }
+        } else if (m[3]) {
+          const norm = normalizeShellModuleName(m[3]);
+          if (norm) names.add(norm);
+        }
+      }
+      for (const m of clean.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)::/g)) {
+        if (!isGenCrate(m[1]!)) continue;
+        const norm = normalizeShellModuleName(m[2]!);
+        if (norm) names.add(norm);
+      }
+      for (const m of clean.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)_machine::/g)) {
+        const norm = normalizeShellModuleName(`${m[1]!}_machine`);
+        if (norm) names.add(norm);
+      }
+    }
+  }
+
+  for (const file of collectPythonShellFiles(root)) {
+    const found = cachedFileData<string[]>(path.join(root, file), "shelled", (bytes) => {
+      const raw = bytes.toString("utf8");
+      if (!raw.includes("gen")) return [];
+      const clean = stripSimpleComments(raw, "py");
+      const out: string[] = [];
+      for (const m of clean.matchAll(/^\s*from\s+gen\.([A-Za-z_][A-Za-z0-9_]*)\s+import\b/gm)) {
+        const norm = normalizeShellModuleName(m[1]!);
+        if (norm) out.push(norm);
+      }
+      for (const m of clean.matchAll(/^\s*import\s+gen\.([A-Za-z_][A-Za-z0-9_]*)/gm)) {
+        const norm = normalizeShellModuleName(m[1]!);
+        if (norm) out.push(norm);
+      }
+      for (const m of clean.matchAll(/^\s*from\s+gen\s+import\s+([^\n]+)/gm)) {
+        for (const part of m[1]!.replace(/[()]/g, "").split(",")) {
+          const item = part.trim().split(/\s+as\s+/i, 1)[0]?.trim();
+          const norm = item ? normalizeShellModuleName(item) : undefined;
+          if (norm) out.push(norm);
+        }
+      }
+      return [...new Set(out)];
+    });
+    for (const name of found) names.add(name);
+  }
+
+  for (const file of srcFiles.filter((f) => f.endsWith(".sol") && !f.startsWith("src/gen/"))) {
+    const found = cachedFileData<string[]>(path.join(root, file), "shelled", (bytes) => {
+      const clean = stripSimpleComments(bytes.toString("utf8"), "c");
+      const out: string[] = [];
+      for (const m of clean.matchAll(/\bcontract\s+[A-Za-z_][A-Za-z0-9_]*\s+is\s+([^{]+)/g)) {
+        for (const base of m[1]!.split(",")) {
+          const iface = /^\s*I([A-Z][A-Za-z0-9_]*)\b/.exec(base);
+          if (iface) {
+            const raw = iface[1]!;
+            out.push(raw[0]!.toLowerCase() + raw.slice(1));
+          }
+        }
+      }
+      return [...new Set(out)];
+    });
+    for (const name of found) names.add(name);
+  }
+
   return names;
 }
 
@@ -242,35 +732,11 @@ export const driver: Driver = {
 
 type DriverVerdict = { summary: string; problem?: never } | { problem: string; summary?: never };
 
+const WORKER_SCRIPT = path.join(import.meta.dirname, `conform-worker${path.extname(import.meta.filename)}`);
+const VIBE_SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".spec-cache", ".cache", ".turbo", ".alchemy", ".studio"]);
+
 function problemText(text: string): string {
   return text.trim() ? text : "the driver failed without an error message";
-}
-
-function errorDetail(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  try {
-    const text = JSON.stringify(value);
-    return text && text.length <= 160 ? text : `${(text ?? String(value)).slice(0, 157)}...`;
-  } catch {
-    return String(value);
-  }
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.message.trim()) return error.message;
-    const tag = "_tag" in error && typeof error._tag === "string" && error._tag.trim() ? error._tag.trim() : "";
-    const label = tag || (error.name && error.name !== "Error" ? error.name : "");
-    if (!label) return "";
-    const details = Object.entries(error)
-      .filter(([key, value]) => key !== "_tag" && key !== "message" && !(key === "name" && (!tag || value === tag || value === "Error")) && value !== undefined)
-      .slice(0, 4)
-      .map(([key, value]) => `${key}=${errorDetail(value)}`)
-      .join(", ");
-    return details ? `${label}: ${details}` : label;
-  }
-  return String(error);
 }
 
 function readDriverVerdict(stdout: string): DriverVerdict | undefined {
@@ -293,9 +759,19 @@ function resolveVibeRegister(root: string): string | undefined {
   }
 }
 
+function hasVibeFile(dir: string): boolean {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+  for (const entry of entries) {
+    if (entry.isFile() && /\.vibex?$/.test(entry.name)) return true;
+    if (entry.isDirectory() && !VIBE_SKIP_DIRS.has(entry.name) && hasVibeFile(path.join(dir, entry.name))) return true;
+  }
+  return false;
+}
+
 function packageUsesVibe(root: string): boolean {
   for (const { directory } of workspacePackages(root)) {
-    if (packageCode(directory).some((f) => /\.vibex?$/.test(f))) return true;
+    if (hasVibeFile(directory)) return true;
   }
   return false;
 }
@@ -312,17 +788,11 @@ function counterexamplesDigest(root: string, name: string): string {
   return hash.digest("hex");
 }
 
-async function driven(root: string, name: string, machine: Machine, mode: TestProfile, wrote: Map<string, string>, vibeRegister: string | undefined): Promise<DriverVerdict> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spec-driver-")), found = path.join(dir, "found.json"), saved = `${COUNTEREXAMPLES}/${name}`;
+async function driven(root: string, name: string, foundData: Uint8Array, mode: TestProfile, wrote: Map<string, string>, vibeRegister: string | undefined): Promise<DriverVerdict> {
+  const saved = `${COUNTEREXAMPLES}/${name}`;
   const before = new Set(filesUnder(root, saved));
-  let r: Awaited<ReturnType<typeof exec>>;
-  try {
-    fs.writeFileSync(found, JSON.stringify(machine.found));
-    const nodeArgs = [...(vibeRegister ? ["--import", pathToFileURL(vibeRegister).href] : []), import.meta.filename, name, found, mode];
-    r = await exec(process.execPath, nodeArgs, root, { ...process.env, NODE_COMPILE_CACHE: driverCompileCacheDir() });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const nodeArgs = [...(vibeRegister ? ["--import", pathToFileURL(vibeRegister).href] : []), WORKER_SCRIPT, name, "-", mode];
+  const r = await exec(process.execPath, nodeArgs, root, { ...process.env, NODE_COMPILE_CACHE: driverCompileCacheDir() }, foundData);
   for (const file of filesUnder(root, saved).filter((file) => !before.has(file))) wrote.set(path.join(root, file), fs.readFileSync(path.join(root, file), "utf8"));
   const verdict = r.stopped ? undefined : readDriverVerdict(r.stdout);
   if (verdict && (verdict.problem !== undefined || r.status === 0)) return verdict;
@@ -330,61 +800,41 @@ async function driven(root: string, name: string, machine: Machine, mode: TestPr
   return { problem: `${DRIVERS}/${name}.ts did not finish: ${reason}\n${`${r.stdout}${r.stderr}`.trim().split("\n").slice(-40).join("\n")}` };
 }
 
-/** In the driver's own Node, in its package: replay what was saved, then check; a new disagreement is saved. */
-async function main(name: string, foundFile: string, mode: TestProfile) {
-  const root = process.cwd(), saved = `${COUNTEREXAMPLES}/${name}`;
-  const found: Found<any> = JSON.parse(fs.readFileSync(foundFile, "utf8"));
-  const oracle: Oracle<any, any> = await import(pathToFileURL(path.join(root, "gen", `${name}.ts`)).href);
-  const { driver, options = {} } = await import(pathToFileURL(path.join(root, DRIVERS, `${name}.ts`)).href);
-  if (!driver) throw new Error(`${DRIVERS}/${name}.ts exports no \`driver\``);
-  const { seed, runs } = profile(mode), walks = Math.min(options.walks ?? Infinity, runs);
-  try {
-    const files = fs.existsSync(path.join(root, saved)) ? fs.readdirSync(path.join(root, saved)).filter((f) => f.endsWith(".json")).sort() : [];
-    for (const file of files) await replay(oracle, found, driver, JSON.parse(fs.readFileSync(path.join(root, saved, file), "utf8")).trace, options, `${saved}/${file}`);
-    const { plans, journeys, probes, coverage } = await check(oracle, found, driver, { ...options, seed, walks });
-    const parts = [
-      [files.length, "saved counterexamples"],
-      [plans, plans === 1 ? "model path" : "model paths"],
-      [journeys, "journeys"],
-      [probes, "malformed inputs"],
-      [walks, `walks of seed ${seed}`],
-    ].filter(([n]) => n).map((p) => p.join(" "));
-    const cov = coverage.total
-      ? `(${coverage.accepted.length}/${coverage.total} transitions accepted, ${coverage.refused.length}/${coverage.total} refused${coverage.uncovered.length ? `; uncovered: ${coverage.uncovered.join(", ")}` : ""})`
-      : "";
-    return [parts.join(", "), cov].filter(Boolean).join(" ") || "driver comparisons";
-  } catch (error) {
-    if (!(error instanceof ConformanceError) || error.origin === "replay") throw error;
-    const file = `${saved}/${createHash("sha256").update(JSON.stringify(error.trace)).digest("hex").slice(0, 12)}.json`;
-    fs.mkdirSync(path.join(root, saved), { recursive: true });
-    fs.writeFileSync(path.join(root, file), `${JSON.stringify({ origin: error.origin, seed, trace: error.trace }, null, 2)}\n`);
-    throw new Error(`${error.message}\nSeed: ${seed}\nSaved as ${file}, which is replayed first from now on.`, { cause: error });
-  } finally {
-    await driver[Symbol.asyncDispose]?.();
-  }
-}
-
-if (import.meta.main) {
-  const verdict = await main(process.argv[2], process.argv[3], process.argv[4] === "nightly" ? "nightly" : "normal").then((summary) => ({ summary }), (error) => ({ problem: problemText(errorText(error)) }));
-  if ("problem" in verdict) process.exitCode ||= 1;
-  // The last line is the verdict, whatever the driver wrote; a driver may leave a server or a timer running.
-  process.stdout.write(`\n${JSON.stringify(verdict)}\n`, () => process.exit());
+export interface ConformanceOptions {
+  owner?: ResolvedOwnerConfig;
+  inputFingerprint?: (kind: "driver", mode: TestProfile) => string | undefined;
 }
 
 /**
  * Every driver, configured program and recorded trace of the package `root`. A driver's pass is remembered until what
- * its run reads changes: the package's tests, drivers, counterexamples and code (util.ts, `testInputs`), and the
- * events the simulator found; a failure, or a run during which what it reads changed, runs again. A `driver:` program may be anything, so it runs every time. A shell
- * with no driver gets one to fill in; what the stage writes is added to `wrote`.
+ * External drivers configured via `vibestack.json` `drivers` or `package.json#scripts["driver:*"]` are cached by input
+ * hash when `cache !== false`. A shell with no driver gets one to fill in; what the stage writes is added to `wrote`.
  */
-export async function conformance(root: string, machines: Map<string, Machine>, scripts: Record<string, string>, remember: Remember, wrote: Map<string, string>, mode: TestProfile = "normal"): Promise<Reported<"traces">[]> {
+export async function conformance(
+  root: string,
+  machines: Map<string, Machine>,
+  scripts: Record<string, string>,
+  remember: Remember,
+  wrote: Map<string, string>,
+  mode: TestProfile = "normal",
+  options?: ConformanceOptions,
+): Promise<Reported<"traces">[]> {
   const results: Reported<"traces">[] = [];
   const add = (where: string, machine: Machine | undefined, problem: string | undefined, subject: string) => results.push([!problem, "traces",
     `${where}: ${problem ? /^(?:conformance to|trace|line) /.test(problem) ? "the program departs from the spec" : "the run did not get as far as comparing" : `${subject} agree with ${machine!.model.source}${machine!.found.outputShape ? "; effects checked where out is reported" : ""}`}`,
     problem ? indent(problem) : "", where]);
+  const ownerLang = options?.owner?.lang;
+  const isPolyglotOwner = Boolean(ownerLang && ownerLang !== "vibelang" && ownerLang !== "ts");
   for (const name of shelled(root)) {
-    const file = path.join(root, DRIVERS, `${name}.ts`), model = machines.get(name)?.model;
-    if (model && !fs.existsSync(file)) {
+    const machine = machines.get(name);
+    const model = machine?.model;
+    if (!model) continue;
+    const hasConfiguredDriver = Boolean(options?.owner?.drivers?.[name]) || (`driver:${name}` in scripts);
+    const file = path.join(root, DRIVERS, `${name}.ts`);
+    if (hasConfiguredDriver || fs.existsSync(file)) continue;
+    if (isPolyglotOwner) {
+      add(`driver ${name}`, machine, `src/ shells ${model.source} without a configured conformance driver: configure drivers.${name} in vibestack.json`, "conformance driver");
+    } else {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const text = stub(name, model);
       fs.writeFileSync(file, text);
@@ -393,6 +843,7 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
   }
   const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f));
   const inputs = drivers.length ? testInputs(root, mode, "driver") : undefined;
+  const runsTools = drivers.length ? packageRunsFormalTools(root, "traces") : false;
   let vibeRegisterResolved = false;
   let cachedVibeRegister: string | undefined;
   const getVibeRegister = () => {
@@ -413,6 +864,7 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
     const name = path.basename(file, ".ts"), machine = machines.get(name);
     if (!machine) return { file, machine: undefined, problem: "no state-machine spec has this name", summary: "" };
     const beforeCe = counterexamplesDigest(root, name);
+    const foundData = serialize(machine.found);
     let driverWave: DriverWave | undefined;
     const run = async () => {
       if (!activeWave) {
@@ -425,14 +877,19 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
       wave.inFlight++;
       let verdict: DriverVerdict;
       try {
-        verdict = await driven(root, name, machine, mode, wrote, getVibeRegister());
+        verdict = await driven(root, name, foundData, mode, wrote, getVibeRegister());
       } finally {
         wave.inFlight--;
         if (wave.inFlight === 0) {
-          invalidateCheckInputs();
-          wave.afterInputs = inputs === undefined ? undefined : testInputs(root, mode, "driver", { fresh: true });
-          if (activeWave === wave) activeWave = undefined;
-          wave.resolve();
+          try {
+            invalidateCheckInputs(root);
+            wave.afterInputs = inputs === undefined ? undefined : testInputs(root, mode, "driver", { fresh: true });
+          } catch {
+            wave.afterInputs = undefined;
+          } finally {
+            if (activeWave === wave) activeWave = undefined;
+            wave.resolve();
+          }
         }
       }
       await wave.done;
@@ -440,11 +897,11 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
     };
     const { problem, summary } = await (inputs === undefined
       ? run()
-      : remember(
-        JSON.stringify([name, inputs, beforeCe, sha(JSON.stringify(machine.found))]),
+      : withTracesTools(runsTools, () => remember(
+        JSON.stringify(["typed-driver-v1", name, inputs, beforeCe, createHash("sha256").update(foundData).digest("hex")]),
         run,
         (r) => !r.problem && driverWave?.afterInputs === inputs && counterexamplesDigest(root, name) === beforeCe,
-      ));
+      )));
     return { file, machine, problem, summary: summary ?? "" };
   }));
   for (const { file, machine, problem, summary } of driverOutcomes) add(file, machine, problem, summary);
@@ -456,10 +913,36 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
     const off = machine && departure(machine.domain, machine.found, lines);
     add(`${TRACES}/${file}`, machine, machine ? off && `line ${off.line}: ${off.why}` : "no state-machine spec has this name", `${lines.length} recorded lines`);
   }
-  for (const [name, command] of Object.entries(scripts).filter(([name]) => name.startsWith("driver:"))) {
-    const machine = machines.get(name.slice("driver:".length));
-    const problem = machine && typeof command === "string" ? await drive(root, machine, command).catch((error: Error) => error.message) : "no state-machine spec has this name, or its driver is not a command";
-    add(`script ${name}`, machine, problem, "simulated states and refused events");
+  const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts);
+  const extRunsTools = externalDrivers.length ? packageRunsFormalTools(root, "traces") : false;
+  for (const { specName, label, config } of externalDrivers) {
+    const machine = machines.get(specName);
+    if (!machine || !config) {
+      add(label, machine, "no state-machine spec has this name, or its driver is not a command", "simulated states and refused events");
+      continue;
+    }
+    const beforeCe = counterexamplesDigest(root, specName);
+    const foundJson = stringifyWire(machine.found);
+    const extInputs = config.cache
+      ? (options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver"))
+      : undefined;
+    let afterInputs: string | undefined;
+    const runExt = async (): Promise<{ problem?: string }> => {
+      const problem = await drive(root, machine, config, wrote, mode).catch((error: Error) => error.message);
+      if (extInputs !== undefined) {
+        invalidateCheckInputs(root);
+        afterInputs = options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver", { fresh: true });
+      }
+      return problem ? { problem } : {};
+    };
+    const outcome = await (config.cache && extInputs !== undefined
+      ? withTracesTools(extRunsTools, () => remember(
+        JSON.stringify(["ext-driver-v2", specName, config, extInputs, beforeCe, sha(foundJson)]),
+        runExt,
+        (r) => !r.problem && afterInputs === extInputs && counterexamplesDigest(root, specName) === beforeCe,
+      ))
+      : runExt());
+    add(label, machine, outcome.problem, "simulated states and refused events");
   }
   return results;
 }

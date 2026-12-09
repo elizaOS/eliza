@@ -2,8 +2,7 @@
 import { foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { guardOutboundEnvelopeText } from "../security/outbound-envelope-guard.vibe"
-import type { PseudonymSession } from "../security/pii-pseudonymizer.vibe"
-import type { SecretSwapSession } from "../security/secret-swap.vibe"
+import { restoreOwnerReplyText } from "../security/owner-reply.vibe"
 import { sanitizeOutboundText } from "../security/outbound-sanitize.vibe"
 import { ensureAgentVoice } from "../security/voice-gate.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
@@ -261,22 +260,13 @@ export effect function sendMessageToTarget(
       text: guardOutboundEnvelopeText(
         tables.runtime,
         try sanitizeOutboundText(
-          restoredOutboundText(turn?.piiSwapSession, turn?.secretSwapSession, voicedContent.text),
+          restoreOwnerReplyText(turn?.piiSwapSession, turn?.secretSwapSession, voicedContent.text),
         ),
         "sendMessageToTarget",
       ),
     }
     : voicedContent
   return try foreign(() => handler(tables.runtime, target, outboundContent))
-}
-
-function restoredOutboundText(
-  pii: PseudonymSession | undefined,
-  secrets: SecretSwapSession | undefined,
-  text: string,
-): string {
-  const named = pii ? pii.restoreText(text) : text
-  return secrets ? secrets.redactRestoredSecretValues(named) : named
 }
 
 effect function requireConnectorHook<K extends keyof MessageConnector>(

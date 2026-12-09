@@ -1,4 +1,4 @@
-// spec/os/android/media/trash.md, "Story: Delete only the trash I confirmed"; spec/os/android/media/catalog.md, "Story: Page my photos without repeats"; spec/os/android/media/editCopy.md, "Story: Save an edited copy exactly once"; spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+// spec/os/android/media/trash.md, "Story: Delete only the trash I confirmed"; spec/os/android/media/catalog.md, "Story: Page my photos without repeats"; spec/os/android/media/editCopy.md, "Story: Save an edited copy exactly once"; spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"; spec/os/android/media/videoPlayback.md, "Story: Play a video only for the page I granted"; spec/os/android/media/videoPlayback.md, "Story: Seek within the granted video"
 import { assert, it } from "@effect/vitest"
 
 module node {
@@ -19,8 +19,17 @@ module node {
     if (count === null) throw new Error(`${check} reported no passed checks: ${answer}`)
     return Number(count[1] ?? count[2])
   }
+
+  export async function videoPlaybackPassed(): Promise<number> {
+    const main = "ai.eliza.plugins.media.VideoPlaybackJourney"
+    const classpath = await orgJsonAdapterClasspath(main, ["android/media/src/main/java", "test/fixtures/video-playback"])
+    const answer = execFileSync(java, ["-cp", classpath, main], { encoding: "utf8", timeout: 120_000 })
+    const count = /^(\d+) [\w ]*passed/m.exec(answer)
+    if (count === null) throw new Error(`VideoPlaybackJourney reported no passed checks: ${answer}`)
+    return Number(count[1])
+  }
 }
-import { passed, type Check } from node
+import { passed, videoPlaybackPassed, type Check } from node
 
 effect function checked(check: Check) {
   const count = try tryPromise(() => passed(check))
@@ -65,4 +74,9 @@ it.effect('An export is verified by exact readback or answered unverified, and P
 
 it.effect(`A capture is admitted only as a bounded JPEG and owned-media selections stay within their own rows (spec/os/android/camera.md, "A capture, a viewfinder control and a recording share one slot"; spec/os/android/media/catalog.md, "A query applies the catalog's filters and provider bounds")`, effect () => {
   try checked("OwnedCapturesTest")
+}, 180_000)
+
+it.effect(`Video playback capabilities stay scoped to the WebView origin, serve supported byte ranges, evict past 32 grants and stop revoked or locked streams (spec/os/android/media/videoPlayback.md, "Story: Play a video only for the page I granted"; spec/os/android/media/videoPlayback.md, "A capability is scoped to the WebView origin and its current grant"; spec/os/android/media/videoPlayback.md, "The registry keeps at most 32 grants and evicts the oldest"; spec/os/android/media/videoPlayback.md, "A revoked grant never serves again, even to a stream it already opened"; spec/os/android/media/videoPlayback.md, "Story: Seek within the granted video"; spec/os/android/media/videoPlayback.md, "A supported byte range advertises its bounds and the loader seeks once")`, effect () => {
+  const count = try tryPromise(() => videoPlaybackPassed())
+  try Effect.try(() => assert.isAbove(count, 0))
 }, 180_000)

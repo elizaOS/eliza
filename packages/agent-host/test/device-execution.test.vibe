@@ -1,8 +1,8 @@
-// spec/agent/deviceActions/execution.md, "Story: Approve a device operation on the screen that reviewed it"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"
+// spec/agent/deviceActions/execution.md, "Story: Approve a device operation on the screen that reviewed it"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"; spec/agent/deviceActions/direct.md, "Story: Let the agent show me things without asking each time"; spec/agent/deviceActions/direct.md, "Story: One operation at a time"
 import { assert, it } from "@effect/vitest"
 import type { ReviewOutcome } from "../gen/agent__deviceActions.effect.vibe"
 import {
-  DeviceExecution, NOT_DISPATCHED, type DeviceReceipt, type DeviceAgent, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReview, type ExecutorCall, type JournalIdentity, type ScreenCheck, readOperation, receiptOutcome, type DeviceOperation,
+  DeviceExecution, NOT_DISPATCHED, type ApproveResult, type CheckedOperation, type DeviceReceipt, type DeviceAgent, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReview, type ExecutorCall, type JournalIdentity, type ScreenCheck, capabilityNamesOf, readOperation, receiptOutcome, type DeviceOperation,
 } from "@elizaos/agent"
 import { changeEnrollment, offerRequest, openRequest, recordRequestDecision, recordRequestClaim, recordRequestReceipt, type RequestTerms } from "../src/device-actions/store.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
@@ -14,6 +14,7 @@ const capability = "create_note"
 const owner = deviceOwner("agent-1", "owner-1")
 const identity: JournalIdentity = { ownerId: "owner-1", agentId: "agent-1", origin: "http://127.0.0.1:31337", installationId: "agent-1", enrollmentId: "enrollment-1" }
 const note = { type: "create_note", title: "Groceries", body: "Milk and bread" }
+const page = { type: "browser_navigate", url: "https://example.com/menu" }
 const reviewed: ScreenCheck = { live: true, nonsensitive: true, exact: true, forceReview: true, requestEligible: true, reviewed: true }
 const reviews = { applied: "ReviewedApplied", not_applied: "ReviewedNotApplied", unresolved: "ReviewedUnresolved" } as const satisfies Record<DeviceReview, ReviewOutcome>
 
@@ -37,18 +38,20 @@ effect function rigged(name: string) {
     host("open the store", () => openDeviceStorage({ stateDirectory: state.file("memory"), persistMemory: false, account: null, embeddingDimensions: 0 })),
     (opened) => orDie(host("close the store", () => opened.adapter.close())),
   )
-  try changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-hash-1", capabilities: [capability], workflowProtocol: 1 }, owner)
   const checked = readOperation(note)
-  if (checked === undefined) return try die(new Error("The note operation is not valid"))
+  const opened = readOperation(page)
+  if (checked === undefined || opened === undefined) return try die(new Error("The note or page operation is not valid"))
+  try changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-hash-1", capabilities: [capability, ...capabilityNamesOf(opened).required], workflowProtocol: 1 }, owner)
   const faults: Faults = { decides: 0, receipts: 0, withWireAttempt: false, beforeClaim: () => Promise.resolve() }
   const device: Device = { calls: [], receipts: [], reply: () => Promise.resolve({ kind: "applied" }), readBack: () => Promise.resolve(undefined) }
-  return { adapter, checked, faults, device, directory: state.file("journal") }
+  const operations = new Map<string, CheckedOperation>()
+  return { adapter, checked, operations, faults, device, directory: state.file("journal") }
 }
 
 type Rig = Effect.Success<ReturnType<typeof rigged>>
 
 function agentOver(rig: Rig): DeviceAgent {
-  const { adapter, checked, faults, device } = rig
+  const { adapter, checked, operations, faults, device } = rig
   return {
     decide: async (proposalId, body) => {
       faults.decides -= 1
@@ -77,7 +80,7 @@ function agentOver(rig: Rig): DeviceAgent {
       }
       device.receipts.push(body.receipt)
       const { reported, code, ...evidence } = body.receipt
-      const verdict = receiptOutcome(checked, { ...evidence, outcome: reported, ...(code === undefined ? {} : { code }) }, proposalId)
+      const verdict = receiptOutcome(operations.get(proposalId) ?? checked, { ...evidence, outcome: reported, ...(code === undefined ? {} : { code }) }, proposalId)
       if (verdict.kind === "refused") throw new Error("The agent refused the receipt")
       const kept = await runPromise(recordRequestReceipt(adapter, {
         proposalId, by: owner, providerReceipt: verdict.receipt,
@@ -108,14 +111,16 @@ effect function deviceFor(rig: Rig, wrap: (journal: FileJournal) => DeviceJourna
   return { execution: new DeviceExecution(ports), journal }
 }
 
-effect function offered(rig: Rig, proposalId: string) {
+effect function offered(rig: Rig, proposalId: string, requestMessageId?: string, operation: object = note) {
   const now = try Clock.currentTimeMillis
-  const terms: RequestTerms = { operation: rig.checked.operation, binding: "NoBinding", boundProfile: { tag: "NoRevisionRead" }, need: rig.checked.need }
+  const checked = readOperation(operation) ?? rig.checked
+  rig.operations.set(proposalId, checked)
+  const terms: RequestTerms = { operation: checked.operation, binding: "NoBinding", boundProfile: { tag: "NoRevisionRead" }, need: checked.need }
   try offerRequest(rig.adapter, {
-    type: "offer", proposalId, digest: `digest-${proposalId}`, capability, expiresAt: now + 600_000, readBack: false,
+    type: "offer", proposalId, digest: `digest-${proposalId}`, capability: capabilityNamesOf(checked).required[0] ?? capability, expiresAt: now + 600_000, readBack: false,
     origin: { requestId: "", conversationId: "", inReplyTo: "" },
   }, owner, terms)
-  const proposal: DeviceProposal = { id: proposalId, digest: `digest-${proposalId}`, expiresAt: now + 600_000, operation: note }
+  const proposal: DeviceProposal = { id: proposalId, digest: `digest-${proposalId}`, expiresAt: now + 600_000, operation, ...(requestMessageId === undefined ? {} : { requestMessageId }) }
   return proposal
 }
 
@@ -123,6 +128,10 @@ effect function phase(rig: Rig, proposalId: string) {
   const record = try openRequest(rig.adapter, proposalId)
   if (record === undefined) return try die(new Error(`No device request ${proposalId}`))
   return (try record.machine.get()).phase
+}
+
+function outcome(ran: ApproveResult): string {
+  return ran.kind === "settled" ? ran.result.tag : ran.kind
 }
 
 effect function acknowledged(journal: { get(proposalId: string): Promise<unknown> }, proposalId: string) {
@@ -244,9 +253,82 @@ it.live('Approve a device operation on the screen that reviewed it, once (spec/a
   const repeated = try host("approve a settled proposal", () => execution.approve(proposal, reviewed))
   assert.deepStrictEqual([repeated.kind, rig.device.calls.length], ["history", 1])
 
-  const direct = try offered(rig, "proposal-2")
-  const ran = try host("run the current request directly", () => execution.approve(direct, { ...reviewed, forceReview: false, reviewed: false }))
-  assert.deepStrictEqual([ran, rig.device.calls.length], [{ kind: "settled", result: { tag: "Applied" }, synced: true }, 2])
+  const directly: ScreenCheck = { ...reviewed, forceReview: false, reviewed: false }
+  effect function run(proposalId: string, requestMessageId?: string, operation: object = note) {
+    const proposal = try offered(rig, proposalId, requestMessageId, operation)
+    return outcome(try host(`run ${proposalId} directly`, () => execution.approve(proposal, directly)))
+  }
+  effect function started(proposalId: string, requestMessageId: string) {
+    const proposal = try offered(rig, proposalId, requestMessageId)
+    return try fork(host(`start ${proposalId} directly`, () => execution.approve(proposal, directly)))
+  }
+  const unbound = try run("unbound")
+  // spec/agent/deviceActions/direct.md, "A message runs at most four operations directly, at most one of them opening a web page, never after a newer message did, and none once one of its direct runs failed"
+  const first = [try run("m1-page", "m1", page), try run("m1-page-again", "m1", page), try run("m1-a", "m1"), try run("m1-b", "m1"), try run("m1-c", "m1"), try run("m1-fifth", "m1")]
+  // spec/agent/deviceActions/direct.md, "A direct run that does not apply ends its message's direct runs: the rest of the message waits for review"
+  rig.device.reply = () => Promise.resolve({ kind: "refused", code: "NOTES_UNAVAILABLE" })
+  const failed = try run("m2-refused", "m2")
+  rig.device.reply = () => Promise.resolve({ kind: "applied" })
+  const second = [failed, try run("m2-after", "m2"), try run("m1-late", "m1"), try run("m3", "m3")]
+  assert.deepStrictEqual({ unbound, first, second, calls: rig.device.calls.length }, {
+    unbound: "noAuthority",
+    first: ["Applied", "noAuthority", "Applied", "Applied", "Applied", "noAuthority"],
+    second: ["NoEffect", "noAuthority", "noAuthority", "Applied"],
+    calls: 7,
+  })
+
+  // spec/agent/deviceActions/direct.md, "A direct run that does not apply ends its message's direct runs: the rest of the message waits for review"; spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"
+  const failing = Promise.withResolvers<unknown>()
+  rig.device.reply = () => failing.promise
+  const raceA = try started("m4-a", "m4")
+  const raceB = try started("m4-b", "m4")
+  while (rig.device.calls.length === 7) try sleep("5 millis")
+  try sleep("100 millis")
+  failing.resolve({ kind: "refused", code: "NOTES_UNAVAILABLE" })
+  const raced = [outcome(try Fiber.join(raceA)), outcome(try Fiber.join(raceB))].sort()
+  assert.deepStrictEqual({ raced, calls: rig.device.calls.length }, { raced: ["NoEffect", "noAuthority"], calls: 8 })
+
+  // spec/agent/deviceActions/direct.md, "An older message never runs anything directly once a newer one has"
+  rig.device.reply = () => Promise.resolve({ kind: "applied" })
+  const older = try run("m5-a", "m5")
+  const holding = Promise.withResolvers<unknown>()
+  rig.device.reply = () => holding.promise
+  const newer = try started("m6-a", "m6")
+  while (rig.device.calls.length === 9) try sleep("5 millis")
+  const queued = try started("m5-b", "m5")
+  try sleep("100 millis")
+  holding.resolve({ kind: "applied" })
+  const overtaken = [older, outcome(try Fiber.join(newer)), outcome(try Fiber.join(queued))]
+  assert.deepStrictEqual({ overtaken, calls: rig.device.calls.slice(8).map((call) => call.proposalId) }, {
+    overtaken: ["Applied", "Applied", "noAuthority"], calls: ["m5-a", "m6-a"],
+  })
+})
+
+it.live('The device carries out one operation at a time, whether reviewed or direct (spec/agent/deviceActions/direct.md, "Story: One operation at a time")', effect () => {
+  const rig = try rigged("device-execution-one-at-a-time")
+  const { execution } = try deviceFor(rig)
+  const held = Promise.withResolvers<unknown>()
+  rig.device.reply = () => held.promise
+  const slow = try offered(rig, "slow")
+  const waiting = try offered(rig, "waiting", "m1")
+  const expiringBase = try offered(rig, "expiring", "m1")
+  const slowRun = try fork(host("approve the slow operation", () => execution.approve(slow, reviewed)))
+  while (rig.device.calls.length === 0) try sleep("5 millis")
+  rig.device.reply = () => Promise.resolve({ kind: "applied" })
+  const directScreen: ScreenCheck = { ...reviewed, forceReview: false, reviewed: false }
+  // spec/agent/deviceActions/execution.md, "An effect needs review unless the current request may act directly"
+  const expiringAt = (try Clock.currentTimeMillis) + 150
+  const expiring: DeviceProposal = { ...expiringBase, expiresAt: expiringAt }
+  const expiringRun = try fork(host("run the expiring operation directly", () => execution.approve(expiring, directScreen)))
+  const waitingRun = try fork(host("run the waiting operation directly", () => execution.approve(waiting, directScreen)))
+  while ((try Clock.currentTimeMillis) <= expiringAt) try sleep("15 millis")
+  // spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"
+  const whileHeld = { calls: rig.device.calls.map((call) => call.proposalId), waiting: (try phase(rig, "waiting")).tag, expiring: (try phase(rig, "expiring")).tag }
+  held.resolve({ kind: "applied" })
+  const results = [try Fiber.join(slowRun), try Fiber.join(expiringRun), try Fiber.join(waitingRun)].map(outcome)
+  assert.deepStrictEqual({ whileHeld, results, calls: rig.device.calls.map((call) => call.proposalId) }, {
+    whileHeld: { calls: ["slow"], waiting: "Offered", expiring: "Offered" }, results: ["Applied", "noAuthority", "Applied"], calls: ["slow", "waiting"],
+  })
 })
 
 it.live('A refused, lost or retired call reports exactly what happened (spec/agent/deviceActions/execution.md, "No effect needs a trusted refusal or no call")', effect () => {

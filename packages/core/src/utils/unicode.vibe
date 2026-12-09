@@ -159,15 +159,15 @@ module walk {
     return (changed ? clone : value) as T
   }
 
-  function walkDeep<T>(
-    value: T,
+  function walkDeepValue(
+    value: unknown,
     depth: number,
     ctx: WalkCtx,
     visitAlreadyReserved = false,
-  ): T {
+  ): unknown {
     if (!visitAlreadyReserved) reserveVisits(ctx, 1)
     if (typeof value === "string") {
-      return toWellFormedUnicode(value) as unknown as T
+      return toWellFormedUnicode(value)
     }
     if (Array.isArray(value)) {
       enterContainer(value, depth, ctx)
@@ -175,13 +175,13 @@ module walk {
         reserveVisits(ctx, value.length)
         let changed = false
         const next = value.map((item) => {
-          const sanitized = walkDeep(item, depth + 1, ctx, true)
+          const sanitized = walkDeepValue(item, depth + 1, ctx, true)
           if (sanitized !== item) {
             changed = true
           }
           return sanitized
         })
-        return (changed ? next : value) as T
+        return changed ? next : value
       } finally {
         ctx.visiting.delete(value)
       }
@@ -240,12 +240,21 @@ module walk {
         }
 
         Object.setPrototypeOf(next, proto)
-        return (changed ? next : value) as T
+        return changed ? next : value
       } finally {
         ctx.visiting.delete(value)
       }
     }
     return value
+  }
+
+  function walkDeep<T>(
+    value: T,
+    depth: number,
+    ctx: WalkCtx,
+    visitAlreadyReserved = false,
+  ): T {
+    return walkDeepValue(value, depth, ctx, visitAlreadyReserved) as T
   }
 
   /** @throws {ElizaError} */
@@ -306,15 +315,15 @@ module walk {
     "prefixItems",
   ])
 
-  function walkSchemaStrings<T>(
-    value: T,
+  function walkSchemaValue(
+    value: unknown,
     depth: number,
     ctx: SchemaWalkCtx,
     visitAlreadyReserved = false,
-  ): T {
+  ): unknown {
     if (!visitAlreadyReserved) reserveVisits(ctx, 1)
     if (typeof value === "string") {
-      return toWellFormedUnicode(value) as unknown as T
+      return toWellFormedUnicode(value)
     }
     if (!value || typeof value !== "object") {
       return value
@@ -329,7 +338,7 @@ module walk {
     try {
       if (Array.isArray(value)) {
         reserveVisits(ctx, value.length)
-        return walkSchemaItems(value, depth, ctx) as unknown as T
+        return walkSchemaItems(value, depth, ctx)
       }
       return walkSchemaEntries(value, isAnnotationKey, (key, entry) => {
         if (
@@ -348,11 +357,20 @@ module walk {
         ) {
           return walkSchemaArrayEntry(entry, depth, ctx)
         }
-        return walkSchemaStrings(entry, depth + 1, ctx)
-      }) as unknown as T
+        return walkSchemaValue(entry, depth + 1, ctx)
+      })
     } finally {
       ctx.visiting.delete(value)
     }
+  }
+
+  function walkSchemaStrings<T>(
+    value: T,
+    depth: number,
+    ctx: SchemaWalkCtx,
+    visitAlreadyReserved = false,
+  ): T {
+    return walkSchemaValue(value, depth, ctx, visitAlreadyReserved) as T
   }
 
   /** @throws {ElizaError} */

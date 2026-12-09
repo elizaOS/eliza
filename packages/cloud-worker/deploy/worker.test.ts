@@ -9,8 +9,10 @@ import * as Alchemy from "alchemy"
 import { SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as ManagedRuntime from "effect/ManagedRuntime"
+import { Client } from "pg"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect, test as vitestTest } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
+import { coreDeploymentChecks } from "./checks.ts"
 import { addCredits } from "../dist/src/billing/funds.js"
 import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
@@ -249,12 +251,15 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
 }
 
 vitestBeforeAll(async () => {
-  const database = await openBackupDatabase()
-  resources.defer(database.close)
-  await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
-  await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
-  speech = await prepareCachedSpeech(database)
-  partial = await prepareCachedSpeech(database, transcriptionOnly)
+  const openWorkerDatabase = async () => {
+    const database = await openBackupDatabase()
+    resources.defer(database.close)
+    await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
+    await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
+    return database
+  }
+  speech = await prepareCachedSpeech(await openWorkerDatabase())
+  partial = await prepareCachedSpeech(await openWorkerDatabase(), transcriptionOnly)
 }, 60_000)
 
 vitestAfterAll(async () => { await resources.disposeAsync() })
@@ -313,38 +318,11 @@ test(
       verifyDeploymentEndpoints(
         url,
         [
-          {
-            path: "/api/health",
-            expectedStatus: 200,
-            expectJson: (parsed) =>
-              typeof parsed === "object" && parsed !== null && (parsed as { status?: unknown }).status === "ok"
-                ? true
-                : "health response missing status=ok",
-          },
-          {
-            path: "/api/public/service",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { success?: unknown; version?: unknown } | null
-              return typeof body === "object" && body !== null && body.success === true && body.version === 1
-                ? true
-                : "public service response invalid"
-            },
-          },
-          {
-            path: "/api/v1/auth/methods",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { email?: unknown; sms?: unknown; google?: unknown } | null
-              return typeof body === "object"
-                && body !== null
-                && body.email === true
-                && body.sms === false
-                && body.google === true
-                ? true
-                : `unexpected auth methods: ${JSON.stringify(parsed)}`
-            },
-          },
+          ...coreDeploymentChecks({
+            publicServiceError: "public service response invalid",
+            authMethodsCheck: (body) => body.email === true && body.sms === false && body.google === true,
+            authMethodsError: (parsed) => `unexpected auth methods: ${JSON.stringify(parsed)}`,
+          }),
           {
             path: "/api/v1/subscriptions/checkout/payer?outcome=paid",
             expectedStatus: 404,
@@ -618,5 +596,48 @@ vitestTest('concurrent public issuers retain lost work and reconcile each paid a
     expect(failedRuns).toBe(1)
   } finally {
     await runtime.dispose()
+  }
+})
+
+vitestTest('offline PGlite socket fixture serializes concurrent parameterized queries across connections (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', async () => {
+  const database = await openBackupDatabase()
+  try {
+    await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
+    let polling = true
+    const poll = (async () => {
+      while (polling) {
+        const result = await database.db.query(
+          "SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits WHERE $1=ANY(scopes) GROUP BY maximum ORDER BY maximum",
+          ["org/concurrent-check"],
+        )
+        expect(result.rows).toEqual([])
+      }
+    })()
+    try {
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let step = 0; step < 15; step += 1) {
+          const client = new Client({ connectionString: database.databaseUrl, connectionTimeoutMillis: 5000, statement_timeout: 15000 })
+          try {
+            await client.connect()
+            const identity = await client.query(
+              "SELECT 1 FROM public.cloud_identity WHERE singleton AND digest = $1 AND environment = $2",
+              [testDatabaseIdentity, "staging"],
+            )
+            expect(identity.rowCount).toBe(1)
+            await client.query("BEGIN")
+            const txCheck = await client.query("SELECT 1 FROM public.cloud_identity WHERE digest = $1", [testDatabaseIdentity])
+            expect(txCheck.rowCount).toBe(1)
+            await client.query("COMMIT")
+          } finally {
+            await client.end().catch(() => undefined)
+          }
+        }
+      }))
+    } finally {
+      polling = false
+      await poll
+    }
+  } finally {
+    await database.close()
   }
 })

@@ -67,6 +67,7 @@ module node {
 }
 import { biomeFormatJson, check, exists, exitFailed, joinPath, listDirectory, readFileIfPresent, readJsonFile, writeFile } from node
 
+const CORE_NODE_ROOT = joinPath(import.meta.dirname, "..", "..")
 const PACKAGE_ROOT = joinPath(import.meta.dirname, "..", "..", "..", "core")
 const HERE = joinPath(PACKAGE_ROOT, "src", "catalog")
 const REPO_ROOT = joinPath(PACKAGE_ROOT, "..", "..")
@@ -198,7 +199,7 @@ effect function main() {
     [PROVIDER_MAP_PATH, next.providers],
     [SHORTID_MAP_PATH, next.shortIds],
   ] as const) {
-    artifacts.push([path, try biomeFormatJson(PACKAGE_ROOT, content, path)])
+    artifacts.push([path, try biomeFormatJson(CORE_NODE_ROOT, content, path)])
   }
   if (check) {
     for (const [path, expected] of artifacts) {

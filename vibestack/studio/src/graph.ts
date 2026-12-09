@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "../../config.ts";
+import { Worker } from "node:worker_threads";
 import { specName } from "../../parse.ts";
+import { escapeRegex } from "../../run.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
-import { short, type Citation } from "../../util.ts";
+import { codeDirs, short, type Citation } from "../../util.ts";
 import { itemsOf, outlineOf, ruleKey, storyKey } from "./markdown.ts";
 
 export type RuleRole =
@@ -73,6 +75,7 @@ export interface SpecModelGraph {
   stateType?: string;
   stateFields: { name: string; type: string }[];
   roles: string[];
+  roleType?: string;
   projectionKind: "enum" | "projected" | "topology" | "library";
   projectionLabel: string;
   statusField?: string;
@@ -183,7 +186,11 @@ function stripComments(text: string): string {
     else if (mode === "" && ch === "/" && text[i + 1] === "/") { mode = "//"; i++; }
     else if (mode === "" && ch === "/" && text[i + 1] === "*") { mode = "/*"; i++; }
     else if (mode === "") out += ch;
-    else if (mode === '"') { out += ch; if (ch === '"') mode = ""; }
+    else if (mode === '"') {
+      out += ch;
+      if (ch === "\\" && i + 1 < text.length) { out += text[++i]; }
+      else if (ch === '"') mode = "";
+    }
     else if (mode === "//" && ch === "\n") { mode = ""; out += "\n"; }
     else if (mode === "/*" && ch === "*" && text[i + 1] === "/") { mode = ""; i++; }
     else if (mode === "/*" && ch === "\n") out += "\n";
@@ -191,13 +198,20 @@ function stripComments(text: string): string {
   return out;
 }
 
+function skipQuotedString(text: string, openAt: number): number {
+  for (let i = openAt + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === '"') return i;
+  }
+  return text.length - 1;
+}
+
 function scanTopLevel(text: string, onTop: (index: number) => boolean | void): void {
   let depth = 0;
-  let inStr = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (inStr) { if (ch === '"') inStr = false; continue; }
-    if (ch === '"') { inStr = true; continue; }
+    if (ch === '"') { i = skipQuotedString(text, i); continue; }
     if (ch === "(" || ch === "[" || ch === "{") depth++;
     else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
     else if (depth === 0 && onTop(i) === true) return;
@@ -221,11 +235,9 @@ function splitTopLevel(text: string, sep: string): string[] {
 
 function findMatching(text: string, openAt: number, open: string, close: string): number {
   let depth = 0;
-  let inStr = false;
   for (let i = openAt; i < text.length; i++) {
     const ch = text[i];
-    if (inStr) { if (ch === '"') inStr = false; continue; }
-    if (ch === '"') { inStr = true; continue; }
+    if (ch === '"') { i = skipQuotedString(text, i); continue; }
     if (ch === open) depth++;
     else if (ch === close) {
       depth--;
@@ -314,10 +326,9 @@ function splitDeclarations(code: string): string[] {
     } else if (current.length || line.trim()) {
       current.push(line);
     }
-    let inStr = false;
-    for (const ch of line) {
-      if (inStr) { if (ch === '"') inStr = false; continue; }
-      if (ch === '"') { inStr = true; continue; }
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') { i = skipQuotedString(line, i); continue; }
       if (ch === "(" || ch === "[" || ch === "{") depth++;
       else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
     }
@@ -408,7 +419,7 @@ function extractSender(guardBody: string | undefined, roles: string[]): string |
 
 function extractFromStates(guardBody: string | undefined, stateParam: string, statusField: string, variants: string[]): string[] | undefined {
   if (!guardBody) return undefined;
-  const escaped = `${stateParam}\\.${statusField}`;
+  const escaped = `${escapeRegex(stateParam)}\\.${escapeRegex(statusField)}`;
   const eqMatches = [...guardBody.matchAll(new RegExp(`\\b${escaped}\\s*==\\s*([A-Z][A-Za-z0-9_]*)\\b`, "g"))]
     .map((m) => m[1]).filter((v) => variants.includes(v));
   const neqMatches = [...guardBody.matchAll(new RegExp(`\\b${escaped}\\s*!=\\s*([A-Z][A-Za-z0-9_]*)\\b`, "g"))]
@@ -490,7 +501,7 @@ function extractScopedStates(expr: string, statusField: string, variants: string
   const impliesAt = expr.indexOf("implies");
   if (impliesAt < 0) return [];
   const lhs = expr.slice(0, impliesAt);
-  const found = [...lhs.matchAll(new RegExp(`\\.${statusField}\\s*==\\s*([A-Z][A-Za-z0-9_]*)\\b`, "g"))]
+  const found = [...lhs.matchAll(new RegExp(`\\.${escapeRegex(statusField)}\\s*==\\s*([A-Z][A-Za-z0-9_]*)\\b`, "g"))]
     .map((m) => m[1]).filter((v) => variants.includes(v));
   return [...new Set(found)];
 }
@@ -581,10 +592,11 @@ function buildEnumProjection(
       globalInvariants.push({ name: def.name, heading: def.ruleHeading, expr, ruleKey: def.ruleKey });
     }
   }
+  const escapedStatus = escapeRegex(statusField);
   const goals = collectGoals(parsed.defs, nodeMap, (expr) => {
-    const pureMatch = expr.match(new RegExp(`^\\w+\\.${statusField}\\s*==\\s*([A-Z][A-Za-z0-9_]*)$`));
+    const pureMatch = expr.match(new RegExp(`^\\w+\\.${escapedStatus}\\s*==\\s*([A-Z][A-Za-z0-9_]*)$`));
     if (pureMatch) return { id: pureMatch[1], exact: true };
-    const anyMatch = expr.match(new RegExp(`\\b\\w+\\.${statusField}\\s*==\\s*([A-Z][A-Za-z0-9_]*)\\b`));
+    const anyMatch = expr.match(new RegExp(`\\b\\w+\\.${escapedStatus}\\s*==\\s*([A-Z][A-Za-z0-9_]*)\\b`));
     return anyMatch ? { id: anyMatch[1], exact: false } : undefined;
   });
 
@@ -593,6 +605,15 @@ function buildEnumProjection(
     if (!/^leadsTo[A-Z]/.test(def.name)) continue;
     for (const st of extractScopedStates(collapse(def.body), statusField, variants)) {
       livenessByFrom.set(st, { rule: def.name, within: parsed.withins.get(def.name) });
+    }
+  }
+
+  const fromCountByState = new Map<string, number>();
+  for (const u of transitions) {
+    const uFrom = extractFromStates(guards.get(u.name)?.body, u.params[0]?.name ?? "s", statusField, variants);
+    if (!uFrom) continue;
+    for (const st of new Set(uFrom)) {
+      fromCountByState.set(st, (fromCountByState.get(st) ?? 0) + 1);
     }
   }
 
@@ -607,8 +628,10 @@ function buildEnumProjection(
       ?? extractFromStates(collapse(tr.body), stateParam, statusField, variants);
 
     if (branches.some((b) => b.isParam) && enumParam) {
-      const forbid = guardExpr?.match(new RegExp(`not\\s*\\(\\s*${stateParam}\\.${statusField}\\s*==\\s*([A-Z]\\w*)\\s+and\\s+${enumParam}\\s*==\\s*([A-Z]\\w*)\\s*\\)`));
-      const noSame = Boolean(guardExpr && new RegExp(`${stateParam}\\.${statusField}\\s*!=\\s*${enumParam}`).test(guardExpr));
+      const sp = escapeRegex(stateParam);
+      const ep = escapeRegex(enumParam);
+      const forbid = guardExpr?.match(new RegExp(`not\\s*\\(\\s*${sp}\\.${escapedStatus}\\s*==\\s*([A-Z]\\w*)\\s+and\\s+${ep}\\s*==\\s*([A-Z]\\w*)\\s*\\)`));
+      const noSame = Boolean(guardExpr && new RegExp(`${sp}\\.${escapedStatus}\\s*!=\\s*${ep}`).test(guardExpr));
       for (const from of fromStates ?? variants) {
         for (const to of variants) {
           if (noSame && from === to) continue;
@@ -626,7 +649,7 @@ function buildEnumProjection(
         const to = branch.to === "__SELF__" ? from : branch.to;
         const fair = parsed.fairs.get(tr.name);
         const live = livenessByFrom.get(from);
-        const liveness = live && from !== to && (fair || transitions.filter((u) => extractFromStates(guards.get(u.name)?.body, u.params[0]?.name ?? "s", statusField, variants)?.includes(from)).length === 1)
+        const liveness = live && from !== to && (fair || fromCountByState.get(from) === 1)
           ? { rule: live.rule, ...(live.within !== undefined ? { within: live.within } : {}), ...(fair ? { fair } : {}) }
           : undefined;
         edges.push(makeEdge(tr, guardDef, roles, from, to, {
@@ -693,10 +716,12 @@ function buildProjectedProjection(
   const globalInvariants: SpecModelGraph["globalInvariants"] = parsed.defs
     .filter((d) => /^always[A-Z]/.test(d.name))
     .map((d) => ({ name: d.name, heading: d.ruleHeading, expr: collapse(d.body), ruleKey: d.ruleKey }));
+  const escBool = escapeRegex(boolField);
+  const escList = escapeRegex(listField);
   const goals = collectGoals(parsed.defs, nodeMap, (expr) => {
-    const negBool = new RegExp(`not\\s*\\(\\s*\\w+\\.${boolField}\\s*\\)`).test(expr);
-    const hasItems = new RegExp(`\\w+\\.${listField}\\.length\\(\\)\\s*(?:>|>=)\\s*[1-9]`).test(expr);
-    const noItems = new RegExp(`\\w+\\.${listField}\\.length\\(\\)\\s*==\\s*0`).test(expr);
+    const negBool = new RegExp(`not\\s*\\(\\s*\\w+\\.${escBool}\\s*\\)`).test(expr);
+    const hasItems = new RegExp(`\\w+\\.${escList}\\.length\\(\\)\\s*(?:>|>=)\\s*[1-9]`).test(expr);
+    const noItems = new RegExp(`\\w+\\.${escList}\\.length\\(\\)\\s*==\\s*0`).test(expr);
     const id = negBool ? (hasItems ? meta.ids.ft : meta.ids.ff) : noItems ? meta.ids.tf : hasItems ? meta.ids.tt : undefined;
     return id ? { id, exact: false } : undefined;
   });
@@ -707,9 +732,10 @@ function buildProjectedProjection(
     const guardDef = guards.get(tr.name);
     const guardExpr = guardDef ? collapse(guardDef.body) : undefined;
     const stateParam = tr.params[0]?.name ?? "c";
+    const sp = escapeRegex(stateParam);
 
-    const reqFalse = Boolean(guardExpr && new RegExp(`(?:not\\s*\\(\\s*${stateParam}\\.${boolField}\\s*\\)|${stateParam}\\.${boolField}\\s*==\\s*false)`).test(guardExpr));
-    const reqTrue = !reqFalse && Boolean(guardExpr && new RegExp(`\\b${stateParam}\\.${boolField}\\b`).test(guardExpr));
+    const reqFalse = Boolean(guardExpr && new RegExp(`(?:not\\s*\\(\\s*${sp}\\.${escBool}\\s*\\)|${sp}\\.${escBool}\\s*==\\s*false)`).test(guardExpr));
+    const reqTrue = !reqFalse && Boolean(guardExpr && new RegExp(`\\b${sp}\\.${escBool}\\b`).test(guardExpr));
     const boolInputs = reqTrue ? [true] : reqFalse ? [false] : [true, false];
 
     const boolAssign = extractFieldExpr(tr.body, boolField);
@@ -755,7 +781,7 @@ function chooseProjection(
   const enumFields = stateFields.filter((f) => parsed.enums.has(f.type));
   const guardBodies = [...guards.values()].map((g) => g.body);
   const pickedEnum = enumFields.find((f) => LIFECYCLE_FIELDS.has(f.name))
-    ?? enumFields.find((f) => guardBodies.some((b) => new RegExp(`\\.${f.name}\\b`).test(b)));
+    ?? enumFields.find((f) => guardBodies.some((b) => new RegExp(`\\.${escapeRegex(f.name)}\\b`).test(b)));
   if (pickedEnum) {
     return { kind: "enum", statusField: pickedEnum.name, enumType: pickedEnum.type, variants: parsed.enums.get(pickedEnum.type)! };
   }
@@ -799,29 +825,64 @@ function enrichMeta(
   const targetFile = normSpec(file);
   const allComponents = components?.components ?? [];
   const specCompsMap = new Map<string, { id: string; name: string; file: string }>();
+  const compsByCitedHeading = new Map<string, { id: string; name: string; file: string }[]>();
+  const sameSpecComps: { id: string; name: string; file: string; citedHeadings: Set<string>; uses: string[] }[] = [];
+
   for (const c of allComponents) {
-    const modelMatches = c.model && normSpec(c.model.spec) === targetFile;
-    const citMatches = c.citations?.some((cit) => normSpec(cit.spec) === targetFile);
-    if (modelMatches || citMatches) specCompsMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
+    const citedHeadings = new Set<string>();
+    for (const cit of c.citations ?? []) {
+      if (normSpec(cit.spec) === targetFile) {
+        citedHeadings.add(cit.heading);
+        let list = compsByCitedHeading.get(cit.heading);
+        if (!list) compsByCitedHeading.set(cit.heading, list = []);
+        list.push({ id: c.id, name: c.name, file: c.source.file });
+      }
+    }
+    const modelMatches = Boolean(c.model && normSpec(c.model.spec) === targetFile);
+    if (modelMatches || citedHeadings.size > 0) {
+      specCompsMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
+      sameSpecComps.push({ id: c.id, name: c.name, file: c.source.file, citedHeadings, uses: c.uses ?? [] });
+    }
   }
 
   const transSet = new Set(transitions.map((t) => t.name));
   const guardNameSet = new Set([...guards.values()].map((g) => g.name));
-  const cits = (allCitations ?? []).filter((c) => normSpec(c.spec) === targetFile);
-  const testFilesFor = (heading: string) => [...new Set(cits.filter((c) => c.heading === heading && isTestPath(c.at)).map((c) => c.at.replace(/:\d+$/, "")))];
+  const testFilesByHeading = new Map<string, Set<string>>();
+  for (const c of allCitations ?? []) {
+    if (normSpec(c.spec) !== targetFile || !isTestPath(c.at)) continue;
+    let set = testFilesByHeading.get(c.heading);
+    if (!set) testFilesByHeading.set(c.heading, set = new Set());
+    set.add(c.at.replace(/:\d+$/, ""));
+  }
+  const testFilesFor = (heading: string) => [...(testFilesByHeading.get(heading) ?? [])];
 
+  const firstEdgeByRuleKey = new Map<string, GraphEdge>();
+  const edgesByStory = new Map<string, GraphEdge[]>();
+  for (const e of edges) {
+    if (e.ruleKey && !firstEdgeByRuleKey.has(e.ruleKey)) firstEdgeByRuleKey.set(e.ruleKey, e);
+    if (e.story) {
+      let list = edgesByStory.get(e.story);
+      if (!list) edgesByStory.set(e.story, list = []);
+      list.push(e);
+    }
+  }
+
+  const blocksByStoryKey = new Map<string, ParsedRuleBlock[]>();
   const rules: Record<string, RuleMeta> = {};
   for (const block of parsed.ruleBlocks) {
+    let sb = blocksByStoryKey.get(block.storyKey);
+    if (!sb) blocksByStoryKey.set(block.storyKey, sb = []);
+    sb.push(block);
+
     const role = roleOfRule(block, transSet, guardNameSet);
-    const ruleEdges = edges.filter((e) => e.ruleKey === block.key);
-    const firstEdge = ruleEdges[0];
+    const firstEdge = firstEdgeByRuleKey.get(block.key);
+    const defsSet = new Set(block.defs);
     const linkedComps: RuleMeta["components"] = [];
-    for (const c of allComponents) {
-      const sameSpec = (c.model && normSpec(c.model.spec) === targetFile) || c.citations?.some((cit) => normSpec(cit.spec) === targetFile);
-      const citesRule = c.citations?.some((cit) => normSpec(cit.spec) === targetFile && cit.heading === block.heading);
-      const symbols = sameSpec ? (c.uses ?? []).filter((sym) => block.defs.includes(sym)) : [];
+    for (const c of sameSpecComps) {
+      const citesRule = c.citedHeadings.has(block.heading);
+      const symbols = c.uses.length > 0 ? c.uses.filter((sym) => defsSet.has(sym)) : [];
       if (citesRule || symbols.length > 0) {
-        linkedComps.push({ id: c.id, name: c.name, file: c.source.file, symbols });
+        linkedComps.push({ id: c.id, name: c.name, file: c.file, symbols });
       }
     }
     const firstLine = block.quint.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("//"));
@@ -832,7 +893,7 @@ function enrichMeta(
       role,
       defs: block.defs,
       ...(firstEdge ? { transition: { name: firstEdge.name, from: firstEdge.from, to: firstEdge.to, sender: firstEdge.sender, guard: firstEdge.guard } } : {}),
-      ...(firstLine ? { exprPreview: firstLine.slice(0, 120) } : {}),
+      ...(firstLine ? { exprPreview: Array.from(firstLine).slice(0, 120).join("") } : {}),
       components: linkedComps,
       tests: testFilesFor(block.heading),
     };
@@ -842,8 +903,8 @@ function enrichMeta(
   for (const story of outline.stories) {
     const title = story.title.trim();
     const sKey = storyKey(title);
-    const storyBlocks = parsed.ruleBlocks.filter((b) => b.storyKey === sKey);
-    const storyEdges = edges.filter((e) => e.story === title);
+    const storyBlocks = blocksByStoryKey.get(sKey) ?? [];
+    const storyEdges = edgesByStory.get(title) ?? [];
     const states = [...new Set(storyEdges.flatMap((e) => [e.from, e.to]))];
     const transNames = [...new Set(storyEdges.map((e) => e.name))];
     const allDefs = storyBlocks.flatMap((b) => b.defs);
@@ -851,10 +912,8 @@ function enrichMeta(
     for (const b of storyBlocks) {
       for (const c of rules[b.key]?.components ?? []) compMap.set(c.id, { id: c.id, name: c.name, file: c.file });
     }
-    for (const c of allComponents) {
-      if (c.citations?.some((cit) => normSpec(cit.spec) === targetFile && cit.heading === title)) {
-        compMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
-      }
+    for (const c of compsByCitedHeading.get(title) ?? []) {
+      compMap.set(c.id, c);
     }
     const tests = [...new Set([...testFilesFor(title), ...storyBlocks.flatMap((b) => rules[b.key]?.tests ?? [])])];
     stories[sKey] = {
@@ -923,6 +982,7 @@ export function graphOfSpec(
   }
   const senderParam = transitions.flatMap((t) => t.params.filter((p) => p.name === "by"))[0];
   const roles = (senderParam && parsed.enums.get(senderParam.type)) ?? [];
+  const roleType = roles.length > 0 ? senderParam?.type : undefined;
 
   const stepRules: SpecModelGraph["stepRules"] = parsed.defs
     .filter((d) => /^step[A-Z]/.test(d.name))
@@ -962,31 +1022,57 @@ export function graphOfSpec(
 
   const { stories, rules, specComponents } = enrichMeta(file, outline, parsed, edges, transitions, guards, components, allCitations);
   return {
-    file, module, ...(stateType ? { stateType } : {}), stateFields, roles,
+    file, module, ...(stateType ? { stateType } : {}), stateFields, roles, ...(roleType ? { roleType } : {}),
     projectionKind: proj.kind, projectionLabel, ...(statusField ? { statusField } : {}),
     ...(initialObj ? { initial: initialObj } : {}),
     nodes, edges, globalInvariants, stepRules, goals, stories, rules, components: specComponents, imports: parsed.imports,
   };
 }
 
-function locateGenModule(root: string, moduleName: string): string | undefined {
+function safeContainedFile(realRoot: string, baseDir: string, candidate: string): string | undefined {
+  if (!fs.existsSync(baseDir) || !fs.existsSync(candidate)) return undefined;
+  let realBase: string;
+  let realCandidate: string;
+  try {
+    realBase = fs.realpathSync(baseDir);
+    realCandidate = fs.realpathSync(candidate);
+  } catch {
+    return undefined;
+  }
+  if (realBase !== realRoot && !realBase.startsWith(`${realRoot}${path.sep}`)) return undefined;
+  if (realCandidate !== realBase && !realCandidate.startsWith(`${realBase}${path.sep}`)) return undefined;
+  return fs.statSync(realCandidate, { throwIfNoEntry: false })?.isFile() ? realCandidate : undefined;
+}
+
+export function locateGenModule(root: string, moduleName: string): string | undefined {
   if (!/^[A-Za-z0-9_]+$/.test(moduleName)) return undefined;
-  const direct = path.join(root, "gen", `${moduleName}.ts`);
-  if (fs.existsSync(direct)) return direct;
-  for (const group of ["apps", "packages"]) {
-    const dir = path.join(root, group);
-    if (!fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir)) {
-      const candidate = path.join(dir, entry, "gen", `${moduleName}.ts`);
-      if (fs.existsSync(candidate)) return candidate;
-    }
+  let realRoot: string;
+  try { realRoot = fs.realpathSync(root); } catch { return undefined; }
+
+  let cacheDir = ".spec-cache";
+  try { cacheDir = loadConfig(root).cacheDir; } catch { /* fall back to default cacheDir */ }
+  const oracleDir = path.join(root, cacheDir, "oracle");
+  const fromOracle = safeContainedFile(realRoot, oracleDir, path.join(oracleDir, `${moduleName}.ts`));
+  if (fromOracle) return fromOracle;
+
+  const directDir = path.join(root, "gen");
+  const direct = safeContainedFile(realRoot, directDir, path.join(directDir, `${moduleName}.ts`));
+  if (direct) return direct;
+
+  let dirs: string[];
+  try { dirs = codeDirs(root); } catch { dirs = []; }
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const ownerGenDir = path.join(root, dir, "gen");
+    const found = safeContainedFile(realRoot, ownerGenDir, path.join(ownerGenDir, `${moduleName}.ts`));
+    if (found) return found;
   }
   return undefined;
 }
 
 const SIM_GRAPH_CACHE_LIMIT = 64;
+const SIM_WORKER_RECYCLE_LIMIT = 48;
 const simSpecGraphCache = new Map<string, { hash: string; graph: SpecModelGraph }>();
-const simModuleCache = new Map<string, { hash: string; mod: Record<string, unknown> }>();
 
 function cachedSpecGraphForModule(root: string, specDir: string, moduleName: string): SpecModelGraph | undefined {
   const rel = `${specDir}/${moduleName.replaceAll("__", "/")}`;
@@ -1009,17 +1095,221 @@ function cachedSpecGraphForModule(root: string, specDir: string, moduleName: str
   return undefined;
 }
 
-async function loadGenModule(genFile: string): Promise<Record<string, unknown>> {
-  const hash = short(fs.readFileSync(genFile, "utf8"));
-  const hit = simModuleCache.get(genFile);
-  if (hit && hit.hash === hash) return hit.mod;
-  const mod = await import(`${pathToFileURL(genFile).href}?h=${hash}`) as Record<string, unknown>;
-  if (simModuleCache.size >= SIM_GRAPH_CACHE_LIMIT) {
-    const oldest = simModuleCache.keys().next().value;
-    if (oldest !== undefined) simModuleCache.delete(oldest);
+const SIM_WORKER_CODE = `
+import { parentPort } from "node:worker_threads";
+
+const modules = new Map();
+
+function serializeWire(value) {
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value)) return value.map(serializeWire);
+  if (value !== null && typeof value === "object") {
+    const out = Object.create(null);
+    for (const key of Object.keys(value)) {
+      out[key] = serializeWire(value[key]);
+    }
+    return out;
   }
-  simModuleCache.set(genFile, { hash, mod });
-  return mod;
+  return value;
+}
+
+function sampleParamValue(param, state, transName) {
+  const rec = state && typeof state === "object" && !Array.isArray(state) ? state : {};
+  if (param.type === "int") {
+    if (param.name === "amount") {
+      const due = typeof rec.due === "number" ? rec.due : 0;
+      const paid = typeof rec.paid === "number" ? rec.paid : 0;
+      if (transName === "takeBack") return paid > 0 ? paid : 1;
+      return due - paid > 0 ? due - paid : 5;
+    }
+    if (param.name === "seq") {
+      const pending = Array.isArray(rec.pending) ? rec.pending : [];
+      return pending[0]?.seq ?? 1;
+    }
+    if (param.name === "version") return typeof rec.seen === "number" ? rec.seen + 1 : 1;
+    return 1;
+  }
+  if (param.type === "bool") return true;
+  if (param.type === "str") return "Ada";
+  if (/^(?:List|Set)\\[/.test(param.type)) return [];
+  if (param.type === "Op") {
+    const made = typeof rec.made === "number" ? rec.made : 0;
+    return { tag: "Create", id: "sim-" + (made + 1), title: "Sample item" };
+  }
+  return "";
+}
+
+parentPort.on("message", async (req) => {
+  try {
+    let mod = modules.get(req.url);
+    if (!mod) {
+      mod = await import(req.url);
+      modules.set(req.url, mod);
+    }
+    if (mod.initial === undefined || typeof mod.step !== "function" || typeof mod.enabled !== "function") {
+      parentPort.postMessage({ id: req.id, result: { available: false, module: req.moduleName, error: "module has no state machine" } });
+      return;
+    }
+    const hasSender = typeof mod.parseSender === "function";
+    const parsedReqState = req.hasState && typeof mod.parseState === "function" ? mod.parseState(req.state) : undefined;
+    let state = req.hasState ? (parsedReqState !== undefined ? parsedReqState : req.state) : mod.initial;
+    if (req.hasEvent) {
+      const parsedReqEvent = typeof mod.parseEvent === "function" ? mod.parseEvent(req.event) : undefined;
+      const event = parsedReqEvent !== undefined ? parsedReqEvent : req.event;
+      const by = req.by ?? (hasSender ? req.roles[0] : undefined);
+      const next = hasSender ? mod.step(state, event, by) : mod.step(state, event);
+      state = next && typeof next === "object" && !Array.isArray(next) && "state" in next && "out" in next ? next.state : next;
+    }
+    const inv = typeof mod.inv === "function" ? Boolean(mod.inv(state)) : undefined;
+    const enabledEvents = [];
+    for (const edge of req.edges) {
+      const sampleEvent = { type: edge.name };
+      for (const p of edge.params) sampleEvent[p.name] = sampleParamValue(p, state, edge.name);
+      const senderCandidates = hasSender
+        ? [...new Set([req.by, edge.sender, ...req.roles].filter((v) => typeof v === "string"))]
+        : [undefined];
+      let allowed = false;
+      let chosenSender = edge.sender ?? (typeof req.by === "string" ? req.by : undefined);
+      for (const candidate of senderCandidates) {
+        try {
+          if (hasSender ? mod.enabled(state, sampleEvent, candidate) : mod.enabled(state, sampleEvent)) {
+            allowed = true;
+            chosenSender = candidate;
+            break;
+          }
+        } catch {}
+      }
+      if (!allowed && req.projectionKind === "enum" && edge.params.length === 1) {
+        for (const nodeId of req.nodeIds) {
+          const alt = { ...sampleEvent, [edge.params[0].name]: nodeId };
+          for (const candidate of senderCandidates) {
+            try {
+              if (hasSender ? mod.enabled(state, alt, candidate) : mod.enabled(state, alt)) {
+                allowed = true;
+                chosenSender = candidate;
+                sampleEvent[edge.params[0].name] = nodeId;
+                break;
+              }
+            } catch {}
+          }
+          if (allowed) break;
+        }
+      }
+      enabledEvents.push({ name: edge.name, allowed, ...(chosenSender ? { sender: chosenSender } : {}), sampleEvent: serializeWire(sampleEvent) });
+    }
+    parentPort.postMessage({
+      id: req.id,
+      result: {
+        available: true,
+        module: req.moduleName,
+        state: serializeWire(state),
+        initial: serializeWire(mod.initial),
+        inv,
+        enabledEvents,
+      },
+    });
+  } catch (e) {
+    parentPort.postMessage({
+      id: req.id,
+      result: { available: false, module: req.moduleName, error: e instanceof Error ? e.message : String(e) },
+    });
+  }
+});
+`;
+
+interface SimWorkerHandle {
+  worker: Worker;
+  loadedUrls: Set<string>;
+  loadedDeps: Map<string, string>;
+  pending: Map<number, (result: SimResult) => void>;
+  retiring: boolean;
+}
+
+const SIM_TIMEOUT_MS = 5000;
+
+let activeSimWorker: SimWorkerHandle | undefined;
+let simReqSeq = 0;
+
+export async function closeSimWorker(): Promise<void> {
+  simSpecGraphCache.clear();
+  const handle = activeSimWorker;
+  if (!handle) return;
+  activeSimWorker = undefined;
+  for (const [id, resolve] of handle.pending) {
+    handle.pending.delete(id);
+    resolve({ available: false, module: "", error: "simulation worker closed" });
+  }
+  await handle.worker.terminate().catch(() => undefined);
+}
+
+function computeGenModuleHash(genFile: string): { hash: string; deps: Map<string, string> } {
+  const deps = new Map<string, string>();
+  const parts: string[] = [];
+  const walk = (file: string) => {
+    const abs = path.resolve(file);
+    if (deps.has(abs)) return;
+    const text = fs.readFileSync(abs, "utf8");
+    deps.set(abs, short(text));
+    parts.push(`${abs}\0${text}`);
+    for (const match of text.matchAll(/(?:^|\n)\s*(?:import|export)\s+[\s\S]*?\bfrom\s+["'](\.[^"']+)["']/g)) {
+      const target = path.resolve(path.dirname(abs), match[1]);
+      if (fs.existsSync(target)) walk(target);
+    }
+  };
+  walk(genFile);
+  return { hash: short(parts.join("\0")), deps };
+}
+
+function workerHasStaleDep(handle: SimWorkerHandle, deps: ReadonlyMap<string, string>): boolean {
+  for (const [file, fileHash] of deps) {
+    const prev = handle.loadedDeps.get(file);
+    if (prev !== undefined && prev !== fileHash) return true;
+  }
+  return false;
+}
+
+function getSimWorker(moduleUrl: string, deps: ReadonlyMap<string, string>): SimWorkerHandle {
+  if (activeSimWorker) {
+    const staleDep = workerHasStaleDep(activeSimWorker, deps);
+    const overLimit = !activeSimWorker.loadedUrls.has(moduleUrl) && activeSimWorker.loadedUrls.size >= SIM_WORKER_RECYCLE_LIMIT;
+    if (staleDep || (overLimit && activeSimWorker.pending.size === 0)) {
+      const old = activeSimWorker;
+      activeSimWorker = undefined;
+      if (old.pending.size === 0) {
+        void old.worker.terminate();
+      } else {
+        old.retiring = true;
+      }
+    }
+  }
+  if (activeSimWorker) return activeSimWorker;
+  const worker = new Worker(SIM_WORKER_CODE, { eval: true });
+  worker.unref();
+  const handle: SimWorkerHandle = { worker, loadedUrls: new Set(), loadedDeps: new Map(), pending: new Map(), retiring: false };
+  worker.on("message", (msg: { id: number; result: SimResult }) => {
+    const resolve = handle.pending.get(msg.id);
+    if (resolve) {
+      handle.pending.delete(msg.id);
+      resolve(msg.result);
+    }
+    if (handle.retiring && handle.pending.size === 0) {
+      void handle.worker.terminate();
+    }
+  });
+  const failAll = (reason: string) => {
+    if (activeSimWorker === handle) activeSimWorker = undefined;
+    for (const [id, resolve] of handle.pending) {
+      handle.pending.delete(id);
+      resolve({ available: false, module: "", error: reason });
+    }
+  };
+  worker.on("error", (err: unknown) => failAll(err instanceof Error ? err.message : String(err)));
+  worker.on("exit", (code) => {
+    if (handle.pending.size > 0) failAll(`simulation worker exited (${code})`);
+    if (activeSimWorker === handle) activeSimWorker = undefined;
+  });
+  activeSimWorker = handle;
+  return handle;
 }
 
 function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): string | undefined {
@@ -1045,33 +1335,7 @@ function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): s
   return undefined;
 }
 
-function sampleParamValue(param: { name: string; type: string }, state: unknown, transName: string): unknown {
-  const rec = state && typeof state === "object" && !Array.isArray(state) ? (state as Record<string, unknown>) : {};
-  if (param.type === "int") {
-    if (param.name === "amount") {
-      const due = typeof rec.due === "number" ? rec.due : 0;
-      const paid = typeof rec.paid === "number" ? rec.paid : 0;
-      if (transName === "takeBack") return paid > 0 ? paid : 1;
-      return due - paid > 0 ? due - paid : 5;
-    }
-    if (param.name === "seq") {
-      const pending = Array.isArray(rec.pending) ? (rec.pending as { seq?: number }[]) : [];
-      return pending[0]?.seq ?? 1;
-    }
-    if (param.name === "version") return typeof rec.seen === "number" ? rec.seen + 1 : 1;
-    return 1;
-  }
-  if (param.type === "bool") return true;
-  if (param.type === "str") return "Ada";
-  if (/^(?:List|Set)\[/.test(param.type)) return [];
-  if (param.type === "Op") {
-    const made = typeof rec.made === "number" ? rec.made : 0;
-    return { tag: "Create", id: `sim-${made + 1}`, title: "Sample item" };
-  }
-  return "";
-}
-
-/** Dynamically load `gen/<moduleName>.ts` in Node 26 and run initial/step/inv/enabled. */
+/** Dynamically load `gen/<moduleName>.ts` in a recyclable Node 26 worker (preventing V8 ESM ModuleMap leaks) and run initial/step/inv/enabled. */
 export async function simulateModule(
   root: string,
   moduleName: string,
@@ -1080,66 +1344,52 @@ export async function simulateModule(
   const genFile = locateGenModule(root, moduleName);
   if (!genFile) return { available: false, module: moduleName };
   try {
-    const mod = await loadGenModule(genFile);
-    if (mod.initial === undefined || typeof mod.step !== "function" || typeof mod.enabled !== "function") {
-      return { available: false, module: moduleName, error: "module has no state machine" };
-    }
+    const { hash, deps } = computeGenModuleHash(genFile);
+    const url = `${pathToFileURL(genFile).href}?h=${hash}`;
     const graph = cachedSpecGraphForModule(root, specDirOf(root), moduleName);
-    const stepFn = mod.step as (s: unknown, e: unknown, by?: unknown) => unknown;
-    const enabledFn = mod.enabled as (s: unknown, e: unknown, by?: unknown) => boolean;
-    const invFn = typeof mod.inv === "function" ? (mod.inv as (s: unknown) => boolean) : undefined;
-    const hasSender = typeof mod.parseSender === "function";
-
-    let state: unknown = body.state !== undefined ? body.state : mod.initial;
-    if (body.event !== undefined) {
-      const by = body.by ?? (hasSender ? graph?.roles[0] : undefined);
-      const next = hasSender ? stepFn(state, body.event, by) : stepFn(state, body.event);
-      state = next && typeof next === "object" && !Array.isArray(next) && "state" in next && "out" in next
-        ? (next as { state: unknown }).state : next;
-    }
-
-    const inv = invFn ? Boolean(invFn(state)) : undefined;
-    const activeNode = resolveActiveNode(graph, state);
     const uniqueEdges = new Map<string, GraphEdge>();
     for (const edge of graph?.edges ?? []) if (!uniqueEdges.has(edge.name)) uniqueEdges.set(edge.name, edge);
-
-    const enabledEvents: NonNullable<SimResult["enabledEvents"]> = [];
-    for (const edge of uniqueEdges.values()) {
-      const sampleEvent: Record<string, unknown> = { type: edge.name };
-      for (const p of edge.params) sampleEvent[p.name] = sampleParamValue(p, state, edge.name);
-      const senderCandidates = hasSender
-        ? [...new Set([body.by, edge.sender, ...(graph?.roles ?? [])].filter((v): v is string => typeof v === "string"))]
-        : [undefined];
-      let allowed = false;
-      let chosenSender: string | undefined = edge.sender ?? (typeof body.by === "string" ? body.by : undefined);
-      for (const candidate of senderCandidates) {
-        try {
-          if (hasSender ? enabledFn(state, sampleEvent, candidate) : enabledFn(state, sampleEvent)) {
-            allowed = true;
-            chosenSender = candidate;
-            break;
-          }
-        } catch {
-          // Sample parameter shape did not match a custom type; try remaining candidates.
-        }
+    const handle = getSimWorker(url, deps);
+    handle.loadedUrls.add(url);
+    for (const [file, fileHash] of deps) handle.loadedDeps.set(file, fileHash);
+    const id = ++simReqSeq;
+    const raw = await new Promise<SimResult>((resolve) => {
+      let settled = false;
+      const finish = (res: SimResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        handle.pending.delete(id);
+        resolve(res);
+      };
+      const timer = setTimeout(() => {
+        if (activeSimWorker === handle) activeSimWorker = undefined;
+        void handle.worker.terminate().catch(() => undefined);
+        finish({ available: false, module: moduleName, error: "simulation timed out" });
+      }, SIM_TIMEOUT_MS);
+      timer.unref?.();
+      handle.pending.set(id, finish);
+      try {
+        handle.worker.postMessage({
+          id,
+          url,
+          moduleName,
+          hasState: body.state !== undefined,
+          state: body.state,
+          hasEvent: body.event !== undefined,
+          event: body.event,
+          by: body.by,
+          roles: graph?.roles ?? [],
+          projectionKind: graph?.projectionKind,
+          nodeIds: (graph?.nodes ?? []).map((n) => n.id),
+          edges: [...uniqueEdges.values()].map((e) => ({ name: e.name, params: e.params, sender: e.sender })),
+        });
+      } catch (postErr) {
+        finish({ available: false, module: moduleName, error: postErr instanceof Error ? postErr.message : String(postErr) });
       }
-      if (!allowed && graph?.projectionKind === "enum" && edge.params.length === 1) {
-        for (const node of graph.nodes) {
-          const alt = { ...sampleEvent, [edge.params[0].name]: node.id };
-          try {
-            if (hasSender ? enabledFn(state, alt, chosenSender) : enabledFn(state, alt)) {
-              allowed = true;
-              sampleEvent[edge.params[0].name] = node.id;
-              break;
-            }
-          } catch {
-            // Try next enum variant.
-          }
-        }
-      }
-      enabledEvents.push({ name: edge.name, allowed, ...(chosenSender ? { sender: chosenSender } : {}), sampleEvent });
-    }
-    return { available: true, module: moduleName, state, initial: mod.initial, inv, activeNode, enabledEvents };
+    });
+    if (!raw.available) return { ...raw, module: moduleName };
+    return { ...raw, activeNode: resolveActiveNode(graph, raw.state) };
   } catch (e) {
     return { available: false, module: moduleName, error: (e as Error).message };
   }

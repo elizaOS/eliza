@@ -1,8 +1,9 @@
 // spec/agent/access/auth.md, "Only the token of this launch makes a caller Root"; spec/agent/access/auth.md, "Auth status tells any caller only whether it holds the token and which start it reached"; spec/agent/access/auth.md, "The Root caller is the local owner of this agent"; spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"
+// spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review"
 module node {
   import { Redacted } from "effect"
   import { createHash, createHmac, timingSafeEqual } from "node:crypto"
-  import { consumeNativeWalletApproval, initialNativeWalletReplay, nativeWalletApprovalCurrent, nativeWalletOperationOf, nativeWalletPurpose, observeNativeWalletTime, type Caller, type NativeWalletFinish, type NativeWalletProof, type NativeWalletTarget } from "../../gen/agent__access__auth.ts"
+  import { consumeNativeWalletApproval, initialNativeWalletReplay, nativeMessagesReviewFresh, nativeMessagesReviewPreparePurpose, nativeMessagesReviewPurpose, nativeWalletApprovalCurrent, nativeWalletOperationOf, nativeWalletPurpose, observeNativeMessagesReviewTime, observeNativeWalletTime, type Caller, type NativeWalletFinish, type NativeWalletProof, type NativeWalletTarget } from "../../gen/agent__access__auth.ts"
   import type { NativeWalletAuthorizations, NativeWalletExportClaim, NativeWalletImportPreviewClaim } from "../host/module.vibe"
 
   const digest = (text: string): Buffer => createHash("sha256").update(text).digest()
@@ -22,6 +23,7 @@ module node {
 
   const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   const digestPattern = /^[0-9a-f]{64}$/
+  const scopePart = /^[A-Za-z0-9._:@-]{1,160}$/
   const finishAction = { commit: "CommitNativeWalletImport", cancel: "CancelNativeWalletImport", recover: "RecoverNativeWalletImport" } as const satisfies Record<"commit" | "cancel" | "recover", NativeWalletFinish>
   const walletAddress = {
     evm: /^0x[0-9a-fA-F]{40}$/,
@@ -30,6 +32,71 @@ module node {
 
   function validAddress({ family, address }: NativeWalletExportClaim): boolean {
     return (family === "evm" || family === "solana") && walletAddress[family].test(address)
+  }
+
+  export interface NativeMessagesPreparationTerms {
+    readonly id: string
+    readonly ownerId: string
+    readonly organizationId: string
+    readonly deviceId: string
+    readonly ownerGeneration: number
+    readonly triggerId: string
+    readonly revision: number
+    readonly conversationId: string
+    readonly decision: "authorize" | "revoke"
+    readonly grantExpiresAt: number
+    readonly expiresAt: number
+  }
+
+  export interface NativeMessagesReviewTerms extends NativeMessagesPreparationTerms {
+    readonly enrollmentId: string
+    readonly digest: string
+  }
+
+  declare const verifiedMessagesPreparation: unique symbol
+  declare const verifiedMessagesReview: unique symbol
+  export type VerifiedMessagesPreparation = NativeMessagesPreparationTerms & { readonly [verifiedMessagesPreparation]: true }
+  export type VerifiedMessagesReview = NativeMessagesReviewTerms & { readonly [verifiedMessagesReview]: true }
+
+  export interface NativeMessagesReviews {
+    readonly prepare: (terms: NativeMessagesPreparationTerms, proof: string, now: number) => VerifiedMessagesPreparation | undefined
+    readonly commit: (terms: NativeMessagesReviewTerms, proof: string, now: number) => VerifiedMessagesReview | undefined
+  }
+
+  export function nativeMessagesReviewAuthorizations(
+    key: Redacted.Redacted<string>, epoch: number, ownerId: string, organizationId: string, ownerGeneration: number,
+  ): NativeMessagesReviews | undefined {
+    const encoded = Redacted.value(key)
+    const secret = Buffer.from(encoded, "base64url")
+    if (secret.length !== 32 || secret.toString("base64url") !== encoded ||
+        !Number.isSafeInteger(epoch) || epoch <= 0 || !Number.isSafeInteger(ownerGeneration) || ownerGeneration <= 0 ||
+        ![ownerId, organizationId].every((part) => scopePart.test(part))) return undefined
+    let observedAt = 0
+    const current = (terms: NativeMessagesPreparationTerms, proof: string, now: number): boolean => {
+      if (!Number.isSafeInteger(now) || now < 0) return false
+      observedAt = observeNativeMessagesReviewTime(observedAt, now)
+      return terms.ownerId === ownerId && terms.organizationId === organizationId && terms.ownerGeneration === ownerGeneration &&
+        [terms.deviceId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) &&
+        Number.isSafeInteger(terms.revision) && terms.revision > 0 && Number.isSafeInteger(terms.grantExpiresAt) &&
+        Number.isSafeInteger(terms.expiresAt) && nativeMessagesReviewFresh(observedAt, terms.expiresAt) &&
+        (terms.decision === "authorize" || terms.decision === "revoke") && requestIdPattern.test(terms.id) && digestPattern.test(proof)
+    }
+    const authentic = (purpose: string, terms: NativeMessagesPreparationTerms, proof: string, enrollment: readonly string[], digest: readonly string[]): boolean => {
+      const scope = [purpose, epoch, ownerId, organizationId, terms.deviceId, ...enrollment, ownerGeneration,
+        terms.triggerId, terms.revision, terms.conversationId, ...digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt].join("\n")
+      const expected = createHmac("sha256", secret).update(scope).digest()
+      return timingSafeEqual(expected, Buffer.from(proof, "hex"))
+    }
+    return {
+      prepare: (terms, proof, now) => current(terms, proof, now) &&
+        (terms.decision === "authorize" ? terms.grantExpiresAt > observedAt : terms.grantExpiresAt === 0) &&
+        authentic(nativeMessagesReviewPreparePurpose, terms, proof, [], [])
+        ? Object.freeze({ ...terms }) as VerifiedMessagesPreparation : undefined,
+      commit: (terms, proof, now) => current(terms, proof, now) && terms.grantExpiresAt > 0 &&
+        scopePart.test(terms.enrollmentId) && digestPattern.test(terms.digest) &&
+        authentic(nativeMessagesReviewPurpose, terms, proof, [terms.enrollmentId], [terms.digest])
+        ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined,
+    }
   }
 
   export function nativeWalletAuthorizations({ nativeWalletKey, epoch, userId, organizationId }: NativeWalletBinding): NativeWalletAuthorizations | undefined {
@@ -64,7 +131,7 @@ module node {
 
 import { authMe, authStatus, type Caller } from "../../gen/agent__access__auth.ts"
 import type { LocalRoute, Route } from "@elizaos/agent"
-export { callerOf, nativeWalletAuthorizations } from node
+export { callerOf, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations, type NativeMessagesPreparationTerms, type NativeMessagesReviewTerms, type NativeMessagesReviews, type VerifiedMessagesPreparation, type VerifiedMessagesReview } from node
 
 export const authStatusRoute = { method: "GET", path: "/api/auth/status" } as const satisfies Route
 

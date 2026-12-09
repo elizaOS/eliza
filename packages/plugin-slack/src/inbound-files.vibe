@@ -1,0 +1,148 @@
+// spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages"
+import {
+  fetchWithSsrfGuard,
+  readResponseWithLimit,
+  type FetchLike,
+} from "@elizaos/core-node"
+import {
+  slackFileDownloadAccepted,
+  slackFileHostTrusted,
+} from "../gen/slack__security.effect.vibe"
+
+export error SlackFileDownloadFailed {
+  code:
+    | "SLACK_FILE_URL_INVALID"
+    | "SLACK_FILE_HOST_UNTRUSTED"
+    | "SLACK_FILE_REDIRECT_INSECURE"
+    | "SLACK_FILE_DOWNLOAD_FAILED"
+    | "SLACK_FILE_DOWNLOAD_UNAUTHORIZED"
+    | "SLACK_FILE_TOO_LARGE"
+    | "SLACK_FILE_DOWNLOAD_REJECTED"
+  message: string
+  host?: string
+  status?: number
+}
+
+export interface SlackFileBytes {
+  readonly buffer: Uint8Array
+  readonly contentType: string | undefined
+}
+
+export interface FetchSlackFileOptions {
+  readonly maxBytes: number
+  readonly expectedMimeType?: string
+  readonly fetchImpl?: FetchLike
+}
+
+export function isTrustedSlackFileUrl(raw: string): boolean {
+  const parsed = URL.parse(raw.trim())
+  if (parsed === null || parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+    return false
+  }
+  return slackFileHostTrusted(parsed.hostname.toLowerCase())
+}
+
+export effect function fetchSlackFileBytes(
+  url: string,
+  token: string | Redacted.Redacted<string>,
+  options: FetchSlackFileOptions,
+): SlackFileBytes!SlackFileDownloadFailed {
+  const parsed = URL.parse(url.trim())
+  if (parsed === null) {
+    throw new SlackFileDownloadFailed({
+      code: "SLACK_FILE_URL_INVALID",
+      message: "Slack file URL is malformed.",
+    })
+  }
+  const initialHost = parsed.hostname.toLowerCase()
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || !slackFileHostTrusted(initialHost)) {
+    throw new SlackFileDownloadFailed({
+      code: "SLACK_FILE_HOST_UNTRUSTED",
+      message: "Slack file URL is not on an allowlisted HTTPS Slack file host.",
+      host: initialHost,
+    })
+  }
+  const bearer = typeof token === "string" ? token : Redacted.value(token)
+  const guarded = try tryPromise({
+    try: () =>
+      fetchWithSsrfGuard({
+        url: parsed.href,
+        fetchImpl: options.fetchImpl,
+        timeoutMs: 30_000,
+        maxRedirects: 5,
+        init: { headers: { Authorization: `Bearer ${bearer}` } },
+      }),
+    catch: () =>
+      new SlackFileDownloadFailed({
+        code: "SLACK_FILE_DOWNLOAD_FAILED",
+        message: "Slack file download request failed.",
+        host: initialHost,
+      }),
+  })
+  return try ensuring(
+    effect {
+      const finalParsed = URL.parse(guarded.finalUrl)
+      if (finalParsed === null) {
+        throw new SlackFileDownloadFailed({
+          code: "SLACK_FILE_URL_INVALID",
+          message: "Slack file redirect URL is malformed.",
+        })
+      }
+      const finalHost = finalParsed.hostname.toLowerCase()
+      if (finalParsed.protocol !== "https:" || finalParsed.username !== "" || finalParsed.password !== "" || !slackFileHostTrusted(finalHost)) {
+        throw new SlackFileDownloadFailed({
+          code: finalParsed.protocol !== "https:" ? "SLACK_FILE_REDIRECT_INSECURE" : "SLACK_FILE_HOST_UNTRUSTED",
+          message: "Slack file redirect left the allowlisted HTTPS Slack file hosts.",
+          host: finalHost,
+        })
+      }
+      if (!guarded.response.ok) {
+        throw new SlackFileDownloadFailed({
+          code: "SLACK_FILE_DOWNLOAD_FAILED",
+          message: `Slack file download failed with HTTP ${guarded.response.status}.`,
+          host: finalHost,
+          status: guarded.response.status,
+        })
+      }
+      const contentType = guarded.response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || undefined
+      const responseIsHtml = contentType === "text/html"
+      const expectsHtml = options.expectedMimeType?.trim().toLowerCase() === "text/html"
+      if (responseIsHtml && !expectsHtml) {
+        throw new SlackFileDownloadFailed({
+          code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
+          message: "Slack returned an HTML page instead of file bytes; the token needs the files:read scope.",
+          host: finalHost,
+        })
+      }
+      const buffer = try tryPromise({
+        try: () => readResponseWithLimit(guarded.response, options.maxBytes),
+        catch: () =>
+          new SlackFileDownloadFailed({
+            code: "SLACK_FILE_TOO_LARGE",
+            message: "Slack file response exceeded the allowed byte limit.",
+            host: finalHost,
+          }),
+      })
+      const accepted = slackFileDownloadAccepted({
+        isHttps: finalParsed.protocol === "https:",
+        host: finalHost,
+        httpStatus: guarded.response.status,
+        responseIsHtml,
+        expectsHtml,
+        byteLength: buffer.byteLength,
+        maxBytes: options.maxBytes,
+      })
+      if (!accepted) {
+        throw new SlackFileDownloadFailed({
+          code: "SLACK_FILE_DOWNLOAD_REJECTED",
+          message: "Slack file download was rejected by the Slack file security guard.",
+          host: finalHost,
+        })
+      }
+      return { buffer, contentType }
+    },
+    effect {
+      tryPromise(() => guarded.release()) catch () => undefined
+    },
+  )
+}

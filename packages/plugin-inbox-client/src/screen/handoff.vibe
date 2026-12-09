@@ -1,6 +1,7 @@
 // spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
 import { type Mailbox, accessOf, readable } from "../../gen/inbox__screen.effect.vibe"
-import { type Composer, canStartedWith } from "../../gen/inbox__screen__drafts.effect.vibe"
+import { type Composer, canStartedWith, editable } from "../../gen/inbox__screen__drafts.effect.vibe"
+import { canPlace } from "../../gen/inbox__screen__shelf.effect.vibe"
 import { acceptable } from "./words.vibe"
 
 export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
@@ -137,6 +138,10 @@ export function decodeEmailDraftOffers(raw: string | undefined): ReadonlyArray<E
   })
 }
 
+function asideOnceKept(composer: Composer): boolean {
+  return editable(composer) && !composer.unkept && canPlace(composer.shelf, composer.letter)
+}
+
 export function emailDraftAvailability(mailbox: Mailbox | undefined, composer: Composer | undefined, ownerConfirmed: boolean): EmailDraftAvailability {
   if (mailbox === undefined || !mailbox.signedIn) return "signed-out"
   if (mailbox.accounts.status === "Idle" || mailbox.accounts.status === "Loading") return "checking"
@@ -144,7 +149,7 @@ export function emailDraftAvailability(mailbox: Mailbox | undefined, composer: C
   if (mailbox.connected.length === 0) return "not-connected"
   const account = mailbox.selected.account
   if (account <= 0 || !readable(mailbox)) return "choose-account"
-  if (composer === undefined || composer.open || !canStartedWith(composer, "Fresh", account)) return "draft-open"
+  if (composer === undefined || !(composer.open ? asideOnceKept(composer) : canStartedWith(composer, "Fresh", account))) return "draft-open"
   return "ready"
 }
 

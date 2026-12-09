@@ -1,0 +1,89 @@
+// spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/remoteControl.md, "A command is sent once, under the current grant, and never replayed"; spec/browser/remoteControl.md, "Only a verified completed result is success"
+import * as Remote from "../gen/browser__remoteControl.effect.vibe"
+import {
+  parsePairedResultBody,
+  type PairedBrowserCommand,
+  type PairedResultEnvelope,
+  type PairedStartReceipt,
+  type RemoteBrowserEvent,
+  type RemoteBrowserState,
+} from "@elizaos/plugin-browser-client"
+
+export interface RemoteEnqueueTransport {
+  enqueue(commandId: number, grantRevision: number, command: PairedBrowserCommand): boolean!!
+  persistReceipt(commandId: number, grantRevision: number): boolean!!
+}
+
+export interface RemoteEnvelopeVerifier {
+  verifyStart(commandId: number, receipt: PairedStartReceipt): boolean!!
+  verifyResult(commandId: number, envelope: PairedResultEnvelope): boolean!!
+}
+
+export type RemoteDispatchResult =
+  | { readonly ok: true; readonly commandId: number; readonly state: RemoteBrowserState }
+  | { readonly ok: false; readonly reason: "refused" | "not-verified"; readonly state: RemoteBrowserState }
+
+export type RemoteOutcomeResult =
+  | { readonly ok: true; readonly commandId: number; readonly body: Readonly<Record<string, unknown>>; readonly state: RemoteBrowserState }
+  | { readonly ok: false; readonly state: RemoteBrowserState }
+
+export interface PairedRemoteBrowserController {
+  state(): RemoteBrowserState!!
+  step(event: RemoteBrowserEvent): (RemoteBrowserState | undefined)!!
+  receive(input: unknown): (RemoteBrowserState | undefined)!!
+  pair(revision: number): (RemoteBrowserState | undefined)!!
+  revoke(): (RemoteBrowserState | undefined)!!
+  dispatch(command: PairedBrowserCommand, revision: number, transport: RemoteEnqueueTransport): RemoteDispatchResult!!
+  recoverPendingEnqueue(): (RemoteBrowserState | undefined)!!
+  handleStartReceipt(receipt: PairedStartReceipt, verifier: RemoteEnvelopeVerifier): (RemoteBrowserState | undefined)!!
+  handleResultEnvelope(envelope: PairedResultEnvelope, verifier: RemoteEnvelopeVerifier): RemoteOutcomeResult!!
+}
+
+import { openScopedMachine } from "./_machine.vibe"
+
+export effect function makePairedRemoteBrowserController(start: RemoteBrowserState = Remote.initial): PairedRemoteBrowserController!! {
+  const { machine, step, receive } = try openScopedMachine(Remote.machine(start), Remote.Machine)
+
+  effect function dispatch(command: PairedBrowserCommand, revision: number, transport: RemoteEnqueueTransport): RemoteDispatchResult!! {
+    const dispatched = try step({ type: "dispatchCommand", revision })
+    if (dispatched === undefined) return { ok: false, reason: "refused", state: try machine.get() }
+    if (dispatched.phase === "RemoteRefused") return { ok: false, reason: "refused", state: dispatched }
+    const enqueued = try transport.enqueue(dispatched.commandId, revision, command)
+    const persisted = enqueued && (try transport.persistReceipt(dispatched.commandId, revision))
+    const acknowledged = try step({ type: "acknowledgeEnqueue", persisted })
+    const after = acknowledged ?? (try machine.get())
+    if (after.phase === "RemoteEnqueued") return { ok: true, commandId: after.commandId, state: after }
+    return { ok: false, reason: "not-verified", state: after }
+  }
+
+  effect function handleStartReceipt(receipt: PairedStartReceipt, verifier: RemoteEnvelopeVerifier): (RemoteBrowserState | undefined)!! {
+    const current = try machine.get()
+    const verified = receipt.commandId === current.commandId && receipt.verified && (try verifier.verifyStart(current.commandId, receipt))
+    return try step({ type: "observeStart", verified })
+  }
+
+  effect function handleResultEnvelope(envelope: PairedResultEnvelope, verifier: RemoteEnvelopeVerifier): RemoteOutcomeResult!! {
+    const current = try machine.get()
+    const envelopeVerified = envelope.commandId === current.commandId && envelope.envelopeVerified && (try verifier.verifyResult(current.commandId, envelope))
+    const httpOk = envelope.httpStatus === 200
+    const parsed = parsePairedResultBody(envelope.rawBody)
+    const next = try step({ type: "observeResult", reported: envelope.status, envelopeVerified, httpOk, bodyParsed: parsed.ok })
+    const after = next ?? (try machine.get())
+    if (after.phase === "RemoteSucceeded" && parsed.ok) {
+      return { ok: true, commandId: after.commandId, body: parsed.body, state: after }
+    }
+    return { ok: false, state: after }
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    pair: (revision) => step({ type: "pairDevice", revision }),
+    revoke: () => step({ type: "revokeDevice" }),
+    dispatch,
+    recoverPendingEnqueue: () => step({ type: "recoverPendingEnqueue" }),
+    handleStartReceipt,
+    handleResultEnvelope,
+  }
+}

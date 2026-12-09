@@ -1,0 +1,84 @@
+// spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"
+import { assert, it } from "@effect/vitest"
+import { androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel } from "../src/inference/index.vibe"
+import { bgeModel as bge } from "./support/inference-host.ts"
+
+module host {
+  import { Buffer } from "node:buffer"
+  import type { Socket } from "node:net"
+  import { encodeFrame, listenInferenceSocket } from "./support/inference-host.ts"
+
+  export interface Host {
+    readonly path: string
+    reply: (request: Record<string, unknown>) => unknown
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startHost(): Promise<Host> {
+    let reply: Host["reply"] = () => ({ ok: true, embedding: [0.6, 0.8] })
+    const serve = (socket: Socket) => {
+      let pending = Buffer.alloc(0)
+      socket.on("data", (chunk: Buffer) => {
+        pending = Buffer.concat([pending, chunk])
+        if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
+        const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
+        socket.write(encodeFrame(reply(request)))
+      })
+      socket.on("error", () => undefined)
+    }
+    const listener = await listenInferenceSocket("eliza-inference-engine-", serve)
+    return {
+      path: listener.path,
+      get reply() { return reply },
+      set reply(next) { reply = next },
+      close: listener.close,
+    }
+  }
+}
+import { startHost } from host
+
+effect function outcome<A>(program: A!(EngineUnavailable | EngineFailed)) {
+  return map(program, (value) => ({ ok: true as const, value })) catch (failure) => ({ ok: false as const, tag: failure._tag, reason: failure.reason })
+}
+
+it.live('Enforce embeddingVerdict dimensions and non-zero vector checks in androidInferenceEngine (spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions")', () => effect {
+  const running = try promise(() => startHost())
+  const result = try ensuring(effect {
+    provide androidInferenceLayer(running.path) {
+      const engine = try AndroidInferenceEngine
+      running.reply = () => ({ ok: true, embedding: [0.6, 0.8] })
+      const valid = try outcome(engine.embed(bge, "hello"))
+
+      running.reply = () => ({ ok: true, embedding: [] })
+      const empty = try outcome(engine.embed(bge, "hello"))
+
+      running.reply = () => ({ ok: true, embedding: [0.6, 0.8, 0.0] })
+      const wrongDim = try outcome(engine.embed(bge, "hello"))
+
+      running.reply = () => ({ ok: true, embedding: [0, 0] })
+      const allZero = try outcome(engine.embed(bge, "hello"))
+
+      const invalidSpace: InstalledModel = {
+        ...bge,
+        model: { ...bge.model, embedding: { space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 0, pooling: "ClsPooling" } } },
+      }
+      const badDimensions = try outcome(engine.embed(invalidSpace, "hello"))
+
+      return { valid, empty, wrongDim, allZero, badDimensions }
+    }
+  }, promise(() => running.close()))
+
+  try Effect.try(() => {
+    assert.strictEqual(result.valid.ok, true)
+    assert.deepStrictEqual(result.valid.ok ? result.valid.value.values : [], [0.6, 0.8])
+    assert.strictEqual(result.empty.ok, false, "empty vector must fail with EngineFailed")
+    assert.strictEqual(result.empty.ok ? "" : result.empty.tag, "EngineFailed")
+    assert.strictEqual(result.wrongDim.ok, false, "wrong-dimension vector must fail with EngineFailed")
+    assert.strictEqual(result.wrongDim.ok ? "" : result.wrongDim.tag, "EngineFailed")
+    assert.strictEqual(result.allZero.ok, false, "all-zero vector must fail with EngineFailed")
+    assert.strictEqual(result.allZero.ok ? "" : result.allZero.tag, "EngineFailed")
+    assert.strictEqual(result.badDimensions.ok, false, "non-positive space.dimensions must fail with EngineFailed")
+    assert.strictEqual(result.badDimensions.ok ? "" : result.badDimensions.tag, "EngineFailed")
+  })
+})

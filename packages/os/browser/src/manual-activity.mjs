@@ -172,21 +172,24 @@ export function installManualActivity(bindingRevision, expiresAt) {
           bindingRevision,
           ...(credential ? { credential: true } : {}),
         });
-        controller.unconfirmed.add(eventId);
-        void sent.then(
+        const active = () => globalThis[key] ?? controller;
+        active().unconfirmed.add(eventId);
+        void Promise.resolve(sent).then(
           (reply) => {
-            controller.unconfirmed.delete(eventId);
+            const current = active();
+            current.unconfirmed.delete(eventId);
             // A credential field describes the form, not its effects.
             // A refused event remains a gap in the observed activity.
-            if (!reply?.recorded) controller.refused.add(eventId);
+            if (!reply?.recorded) current.refused.add(eventId);
           },
           // A lost reply stays unconfirmed: only the journal can say whether
           // the event arrived. A missing event is reported as a gap.
           () => {},
         );
       } catch {
-        controller.unconfirmed.delete(eventId);
-        controller.refused.add(eventId);
+        const current = globalThis[key] ?? controller;
+        current.unconfirmed.delete(eventId);
+        current.refused.add(eventId);
       }
     },
     options,

@@ -1,0 +1,538 @@
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form"; spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
+import type { Proven } from "../gen/_machine.ts"
+import {
+  decodeEvent,
+  decodeState,
+  eligibleCallbacks,
+  formSessionService,
+  initial,
+  Machine,
+  machineOver,
+  stored,
+  type Event,
+  type FormSession,
+  type SubmissionCallback,
+} from "../gen/form.effect.vibe"
+import {
+  evaluateFormVisibility,
+  resolveFormDefinition,
+  type FormDefinitionInput,
+  type ResolvedFormDefinition,
+} from "./definition.vibe"
+
+export error MissingFormIdentity { field: "owner" | "session" }
+export error MismatchedFormOwner { sessionId: string }
+export error FormStorageUnavailable { reason: string; cause?: unknown }
+export error FormCallbackInvalid { reason: string }
+
+export interface FormReference {
+  readonly ownerId: string
+  readonly sessionId: string
+}
+
+export type FormEdit =
+  | { readonly type: "recordAnswer"; readonly question: string; readonly answerText: string; readonly confirmed: boolean; readonly visible: string[]; readonly required: string[] }
+  | { readonly type: "confirmAnswer"; readonly question: string }
+  | { readonly type: "stashForm" | "resumeForm" | "cancelForm" | "submitForm" }
+
+export interface FormSessionRecord {
+  readonly sessionId: string
+  readonly session: FormSession
+}
+
+export interface CallbackDispatchResult {
+  readonly callbackId: string
+  readonly formId: string
+  readonly ok: boolean
+  readonly error?: string
+}
+
+export type SubmissionCallbackHandler = (payload: {
+  readonly sessionId: string
+  readonly session: FormSession
+  readonly answers: Readonly<Record<string, string>>
+}) => Promise<void> | void
+
+interface RegisteredCallbackEntry {
+  readonly meta: SubmissionCallback
+  readonly handler: SubmissionCallbackHandler
+}
+
+export interface FormStepResult<E extends Event = Event> {
+  readonly sessionId: string
+  readonly session: FormSession
+  readonly accepted: Proven<FormSession, "form", E>
+  readonly callbacks?: readonly CallbackDispatchResult[]
+}
+
+export interface FormServiceHost {
+  getCache<T>(key: string): Promise<T | undefined>
+  setCache<T>(key: string, value: T): Promise<boolean>
+  readonly now: number!!
+}
+
+const indexCacheKey = "form:sessions:index"
+
+effect function sessionKey(ref: FormReference) {
+  if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
+  if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
+  return "form:" + ref.ownerId.length + ":" + ref.ownerId + ":" + ref.sessionId
+}
+
+effect function verifyOwner(ref: FormReference, session: FormSession) {
+  if (session.ownerId !== "" && session.ownerId !== ref.ownerId) {
+    throw new MismatchedFormOwner({ sessionId: ref.sessionId })
+  }
+}
+
+export effect function readForm(ref: FormReference) {
+  const key = try sessionKey(ref)
+  provide stored(key) {
+    const session = try (try Machine).get()
+    try verifyOwner(ref, session)
+    return session
+  }
+}
+
+export effect function startFormSession(ref: FormReference, definition: {
+  readonly formId: string
+  readonly fields: readonly string[]
+  readonly required: readonly string[]
+  readonly deadline: number
+}) {
+  const key = try sessionKey(ref)
+  provide stored(key) {
+    return try (try Machine).receive({
+      type: "startForm",
+      ownerId: ref.ownerId,
+      formId: definition.formId,
+      visible: [...new Set(definition.fields)],
+      required: [...new Set(definition.required)],
+      deadline: definition.deadline,
+    })
+  }
+}
+
+export effect function editForm(ref: FormReference, version: number, edit: FormEdit) {
+  const key = try sessionKey(ref)
+  const at = try Clock.currentTimeMillis
+  provide stored(key) {
+    const machine = try Machine
+    try verifyOwner(ref, try machine.get())
+    return try machine.receive({ ...edit, ownerId: ref.ownerId, version, at })
+  }
+}
+
+export effect function expireFormSession(ref: FormReference) {
+  const key = try sessionKey(ref)
+  const at = try Clock.currentTimeMillis
+  provide stored(key) {
+    const machine = try Machine
+    try verifyOwner(ref, try machine.get())
+    return try machine.send({ type: "expireForm", at })
+  }
+}
+
+function memoryHost(now: number!! = Clock.currentTimeMillis): FormServiceHost {
+  const bucket = new Map<string, unknown>()
+  return {
+    now,
+    getCache: async <T,>(key: string) => bucket.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { bucket.set(key, value); return true },
+  }
+}
+
+function runtimeHost(runtime: IAgentRuntime | undefined): FormServiceHost {
+  return runtime === undefined
+    ? memoryHost()
+    : { getCache: (key) => runtime.getCache(key), setCache: (key, value) => runtime.setCache(key, value), now: Clock.currentTimeMillis }
+}
+
+schema SessionIndex = {
+  readonly entries: readonly { readonly ownerId: string; readonly sessionId: string }[]
+}
+
+const decodeIndex = Schema.decodeUnknownOption(SessionIndex)
+
+export interface RecordAnswerParams {
+  readonly question: string
+  readonly answerText: string
+  readonly confirmed?: boolean
+  readonly version?: number
+  readonly at?: number
+  readonly visible?: readonly string[]
+  readonly required?: readonly string[]
+}
+
+export interface SessionStepParams {
+  readonly version?: number
+  readonly at?: number
+}
+
+export class FormService extends Service {
+  static override readonly serviceType = formSessionService.instance.key
+  static override readonly allowsMultiple = formSessionService.instance.allowsMultiple
+  override capabilityDescription = "Conversational form sessions, composite control normalization, dependency graphs, and external submission callbacks"
+
+  private readonly host: FormServiceHost
+  private readonly lock = Semaphore.makeUnsafe(1)
+  private readonly definitions = new Map<string, ResolvedFormDefinition>()
+  private readonly callbacks = new Map<string, RegisteredCallbackEntry>()
+
+  constructor(runtime?: IAgentRuntime, host?: FormServiceHost) {
+    super(runtime)
+    this.host = host ?? runtimeHost(runtime)
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<Service> {
+    return new FormService(runtime)
+  }
+
+  override async stop(): Promise<void> {}
+
+  private serial<A, E>(work: A!E): A!E {
+    return this.lock.withPermits(1)(work)
+  }
+
+  private effect readStoredSession(ref: FormReference): FormSession!(MissingFormIdentity | MismatchedFormOwner | FormStorageUnavailable) {
+    const key = try sessionKey(ref)
+    const raw = try tryPromise({
+      try: () => this.host.getCache<unknown>(key),
+      catch: (cause) => new FormStorageUnavailable({ reason: "Could not read form session.", cause }),
+    })
+    if (raw === undefined) return initial
+    const decoded = decodeState(raw) catch effect (cause) => {
+      throw new FormStorageUnavailable({ reason: "Stored form session is malformed.", cause })
+    }
+    try verifyOwner(ref, decoded)
+    return decoded
+  }
+
+  private effect writeStoredSession(ref: FormReference, next: FormSession): void!(MissingFormIdentity | FormStorageUnavailable) {
+    const key = try sessionKey(ref)
+    const saved = try tryPromise({
+      try: () => this.host.setCache(key, next),
+      catch: (cause) => new FormStorageUnavailable({ reason: "Could not save form session.", cause }),
+    })
+    if (!saved) throw new FormStorageUnavailable({ reason: "Cache refused to store form session." })
+    try this.trackSession(ref)
+  }
+
+  private effect readIndex(): readonly { readonly ownerId: string; readonly sessionId: string }[]!FormStorageUnavailable {
+    const raw = try tryPromise({
+      try: () => this.host.getCache<unknown>(indexCacheKey),
+      catch: (cause) => new FormStorageUnavailable({ reason: "Could not read form session index.", cause }),
+    })
+    if (raw === undefined) return []
+    const parsed = decodeIndex(raw)
+    return Option.isSome(parsed) ? parsed.value.entries : []
+  }
+
+  private effect trackSession(ref: FormReference): void!FormStorageUnavailable {
+    const entries = try this.readIndex()
+    if (entries.some((e) => e.ownerId === ref.ownerId && e.sessionId === ref.sessionId)) return
+    const next = { entries: [...entries, { ownerId: ref.ownerId, sessionId: ref.sessionId }] }
+    try tryPromise({
+      try: () => this.host.setCache(indexCacheKey, next),
+      catch: (cause) => new FormStorageUnavailable({ reason: "Could not update form session index.", cause }),
+    })
+  }
+
+  private effect machineFor(ref: FormReference) {
+    return try machineOver(
+      () => this.readStoredSession(ref),
+      (next) => orDie(this.writeStoredSession(ref, next)),
+    )
+  }
+
+  effect registerDefinitionEffect(input: FormDefinitionInput) {
+    const resolved = try resolveFormDefinition(input)
+    this.definitions.set(resolved.formId, resolved)
+    return resolved
+  }
+
+  registerDefinition(input: FormDefinitionInput): Promise<ResolvedFormDefinition> {
+    return runPromise(this.registerDefinitionEffect(input))
+  }
+
+  getDefinition(formId: string): ResolvedFormDefinition | undefined {
+    return this.definitions.get(formId)
+  }
+
+  effect registerSubmissionCallbackEffect(
+    callbackId: string,
+    formId: string,
+    handler: SubmissionCallbackHandler,
+  ): SubmissionCallback!FormCallbackInvalid {
+    const cleanId = callbackId.trim()
+    const cleanForm = formId.trim()
+    if (cleanId === "") throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
+    if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
+    const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
+    this.callbacks.set(cleanId, { meta, handler })
+    return meta
+  }
+
+  registerSubmissionCallback(
+    callbackId: string,
+    formId: string,
+    handler: SubmissionCallbackHandler,
+  ): Promise<SubmissionCallback> {
+    return runPromise(this.registerSubmissionCallbackEffect(callbackId, formId, handler))
+  }
+
+  unregisterSubmissionCallback(callbackId: string): boolean {
+    const existing = this.callbacks.get(callbackId)
+    if (existing === undefined) return false
+    this.callbacks.set(callbackId, { ...existing, meta: { ...existing.meta, active: false } })
+    return true
+  }
+
+  listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
+    const all = [...this.callbacks.values()].map((entry) => entry.meta)
+    return formId === undefined ? all : all.filter((entry) => entry.formId === formId)
+  }
+
+  effect readSessionEffect(ref: FormReference) {
+    return try this.serial(this.readStoredSession(ref))
+  }
+
+  readSession(ref: FormReference): Promise<FormSession> {
+    return runPromise(this.readSessionEffect(ref))
+  }
+
+  effect listSessionsEffect(ownerId: string): readonly FormSessionRecord[]!FormStorageUnavailable {
+    return try this.serial(effect {
+      const entries = try this.readIndex()
+      const owned = entries.filter((entry) => entry.ownerId === ownerId)
+      const records: FormSessionRecord[] = []
+      for (const entry of owned) {
+        const session = this.readStoredSession(entry) catch () => undefined
+        if (session !== undefined && session.formPhase !== "UnstartedForm") {
+          records.push({ sessionId: entry.sessionId, session })
+        }
+      }
+      return records
+    })
+  }
+
+  listSessions(ownerId: string): Promise<readonly FormSessionRecord[]> {
+    return runPromise(this.listSessionsEffect(ownerId))
+  }
+
+  effect getActiveSessionEffect(ownerId: string): (FormSessionRecord | undefined)!FormStorageUnavailable {
+    const sessions = try this.listSessionsEffect(ownerId)
+    return sessions.find((record) => record.session.formPhase === "WorkingForm")
+  }
+
+  getActiveSession(ownerId: string): Promise<FormSessionRecord | undefined> {
+    return runPromise(this.getActiveSessionEffect(ownerId))
+  }
+
+  effect startSessionEffect(
+    ref: FormReference,
+    params: {
+      readonly formId: string
+      readonly visible?: readonly string[]
+      readonly required?: readonly string[]
+      readonly deadline?: number
+    },
+  ) {
+    return try this.serial(effect {
+      const definition = this.definitions.get(params.formId)
+      const now = try this.host.now
+      const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
+      const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
+      const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
+      const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
+      const machine = try this.machineFor(ref)
+      const accepted = try machine.send({
+        type: "startForm",
+        ownerId: ref.ownerId,
+        formId: params.formId,
+        visible,
+        required,
+        deadline,
+      })
+      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "startForm" }>>
+    })
+  }
+
+  startSession(
+    ref: FormReference,
+    params: {
+      readonly formId: string
+      readonly visible?: readonly string[]
+      readonly required?: readonly string[]
+      readonly deadline?: number
+    },
+  ) {
+    return runPromise(this.startSessionEffect(ref, params))
+  }
+
+  effect recordAnswerEffect(ref: FormReference, params: RecordAnswerParams) {
+    return try this.serial(effect {
+      const current = try this.readStoredSession(ref)
+      const at = params.at ?? (try this.host.now)
+      const version = params.version ?? current.revision
+      const definition = this.definitions.get(current.formId)
+      const fieldMeta = definition?.fieldMap.get(params.question)
+      const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
+      let visible: string[]
+      let required: string[]
+      if (params.visible !== undefined && params.required !== undefined) {
+        visible = [...new Set(params.visible)]
+        required = [...new Set(params.required)]
+      } else if (definition !== undefined) {
+        const nextAnswers = [
+          ...current.answers.filter((a) => a.question !== params.question),
+          { question: params.question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
+        ]
+        const recomputed = evaluateFormVisibility(definition, nextAnswers)
+        visible = recomputed.visible
+        required = recomputed.required
+      } else {
+        visible = [...current.visibleFields]
+        required = [...current.requiredFields]
+      }
+      const machine = try this.machineFor(ref)
+      const accepted = try machine.send({
+        type: "recordAnswer",
+        ownerId: ref.ownerId,
+        version,
+        at,
+        question: params.question,
+        answerText: params.answerText,
+        confirmed,
+        visible,
+        required,
+      })
+      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "recordAnswer" }>>
+    })
+  }
+
+  recordAnswer(ref: FormReference, params: RecordAnswerParams) {
+    return runPromise(this.recordAnswerEffect(ref, params))
+  }
+
+  effect confirmAnswerEffect(
+    ref: FormReference,
+    params: SessionStepParams & { readonly question: string },
+  ) {
+    return try this.serial(effect {
+      const current = try this.readStoredSession(ref)
+      const machine = try this.machineFor(ref)
+      const accepted = try machine.send({
+        type: "confirmAnswer",
+        ownerId: ref.ownerId,
+        version: params.version ?? current.revision,
+        at: params.at ?? (try this.host.now),
+        question: params.question,
+      })
+      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
+    })
+  }
+
+  confirmAnswer(ref: FormReference, params: SessionStepParams & { readonly question: string }) {
+    return runPromise(this.confirmAnswerEffect(ref, params))
+  }
+
+  private effect dispatchSubmissionCallbacks(sessionId: string, session: FormSession): readonly CallbackDispatchResult[]!! {
+    const metas = [...this.callbacks.values()].map((entry) => entry.meta)
+    const eligible = eligibleCallbacks(metas, session)
+    const answers = Object.fromEntries(session.answers.map((a) => [a.question, a.answerText] as const))
+    const results: CallbackDispatchResult[] = []
+    for (const cb of eligible) {
+      const registered = this.callbacks.get(cb.callbackId)
+      if (registered === undefined) continue
+      const ran = tryPromise(() => Promise.resolve(registered.handler({ sessionId, session, answers }))) catch (cause) => ({
+        failed: cause instanceof Error ? cause.message : String(cause),
+      })
+      if (ran !== undefined && typeof ran === "object" && "failed" in ran) {
+        results.push({ callbackId: cb.callbackId, formId: cb.formId, ok: false, error: ran.failed })
+      } else {
+        results.push({ callbackId: cb.callbackId, formId: cb.formId, ok: true })
+      }
+    }
+    return results
+  }
+
+  private effect runSimpleTransition<T extends "submitForm" | "stashForm" | "resumeForm" | "cancelForm">(
+    type: T,
+    ref: FormReference,
+    params?: SessionStepParams,
+  ) {
+    const current = try this.readStoredSession(ref)
+    const at = params?.at ?? (try this.host.now)
+    const version = params?.version ?? current.revision
+    const machine = try this.machineFor(ref)
+    const accepted = try machine.send({ type, ownerId: ref.ownerId, version, at } as Extract<Event, { readonly type: T }>)
+    return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: T }>>
+  }
+
+  effect submitSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(effect {
+      const step = try this.runSimpleTransition("submitForm", ref, params)
+      const callbacks = try this.dispatchSubmissionCallbacks(ref.sessionId, step.session)
+      return { ...step, callbacks }
+    })
+  }
+
+  submitSession(ref: FormReference, params?: SessionStepParams) {
+    return runPromise(this.submitSessionEffect(ref, params))
+  }
+
+  effect stashSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("stashForm", ref, params))
+  }
+
+  stashSession(ref: FormReference, params?: SessionStepParams) {
+    return runPromise(this.stashSessionEffect(ref, params))
+  }
+
+  effect resumeSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("resumeForm", ref, params))
+  }
+
+  resumeSession(ref: FormReference, params?: SessionStepParams) {
+    return runPromise(this.resumeSessionEffect(ref, params))
+  }
+
+  effect cancelSessionEffect(ref: FormReference, params?: SessionStepParams) {
+    return try this.serial(this.runSimpleTransition("cancelForm", ref, params))
+  }
+
+  cancelSession(ref: FormReference, params?: SessionStepParams) {
+    return runPromise(this.cancelSessionEffect(ref, params))
+  }
+
+  effect expireSessionEffect(ref: FormReference, params?: { readonly at?: number }) {
+    return try this.serial(effect {
+      const at = params?.at ?? (try this.host.now)
+      const machine = try this.machineFor(ref)
+      const accepted = try machine.send({ type: "expireForm", at })
+      return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "expireForm" }>>
+    })
+  }
+
+  expireSession(ref: FormReference, params?: { readonly at?: number }) {
+    return runPromise(this.expireSessionEffect(ref, params))
+  }
+
+  effect dispatchRawEvent(sessionId: string, input: unknown, knownOwner?: string) {
+    return try this.serial(effect {
+      const event = try decodeEvent(input)
+      const ownerId = knownOwner ?? (event.type === "startForm" && event.ownerId !== "" ? event.ownerId : "unstarted")
+      const ref: FormReference = { ownerId, sessionId }
+      const machine = try this.machineFor(ref)
+      const accepted = try machine.send(event)
+      if (accepted.formPhase === "SubmittedForm") {
+        try this.dispatchSubmissionCallbacks(sessionId, accepted)
+      }
+      return accepted
+    })
+  }
+}
+
+export const formServiceKey = serviceKey(formSessionService.instance, FormService)

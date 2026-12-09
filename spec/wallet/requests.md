@@ -2,7 +2,9 @@
 
 A transfer is asked for before it is reviewed. The owner asks from the
 wallet screen; the agent asks from a conversation. Either way the request
-waits here until the owner opens its review and decides it.
+waits here until the owner opens its review and decides it. The agent's
+wallet action is allowed in the general context as well as the wallet one,
+so a question about the wallet needs no earlier wallet turn.
 
 ## Story: Let the agent ask, and decide myself
 
@@ -107,4 +109,25 @@ pure def stepOnlyADecisionRemovesARequest(before: Desk, via: str, after: Desk): 
 pure def stepNumbersAreNeverReused(before: Desk, after: Desk): bool = after.issued >= before.issued
 pure def sometimesADecidedRequestLeaves(d: Desk): bool = d.issued > 0 and d.waiting.length() == 0
 pure val eval_witness_sometimesADecidedRequestLeaves = (("ask", W::EvmWallet, "1", ExactAccount({ address: "0xC3" }), "native", "ETH", "0xB2", "1.5", OwnerAsks), ("decideRequest", 1, true))
+```
+
+### WALLET reads the owner's wallet and asks for a transfer
+
+`WALLET` is offered in the wallet, finance, crypto and general contexts to the owner,
+and its handler serves the configured owner alone. It lists the accounts,
+reads the holdings, quotes a transfer, lists what waits on the desk, lists
+past transfers, or checks one transfer's outcome by its intent, and none of
+these changes anything. Asking for a transfer puts it on the desk as the
+agent's request, and the desk keeps it. A quote and a request name the chain
+family, the recipient and the amount, and the token where it is not the
+native coin.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type WalletChain = Evm | Solana
+type WalletActionInput = Accounts | Holdings | Quote({ chain: WalletChain, token: O::MaybeText, amount: str, recipient: str })
+  | Request({ chain: WalletChain, token: O::MaybeText, amount: str, recipient: str }) | Requests | Activity | Reconcile({ intentId: str })
+pure val walletAction: Action = { name: "WALLET", contexts: Set(C::Wallet, C::Finance, C::Crypto, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "wallet.request", on: "Request", resource: "wallet.request", binding: Step("ask"), commit: Durable } ] }
 ```

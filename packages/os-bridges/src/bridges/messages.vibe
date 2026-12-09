@@ -72,25 +72,20 @@ import { messagesPlugin } from capacitor
 export { messagesPlugin }
 
 module digest {
+  import { sha256Hex } from "./bridge.vibe"
   import { mmsBindingText, smsBindingText, type DirectSmsReview, type MmsBinding, type MmsReview } from "./definitions/messages.ts"
 
   /** @throws {never} */
-  async function sha256(bytes: Uint8Array): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
-  }
-
-  /** @throws {never} */
   export function smsBindingHash(review: DirectSmsReview): Promise<string> {
-    return sha256(new TextEncoder().encode(smsBindingText(review)))
+    return sha256Hex(new TextEncoder().encode(smsBindingText(review)))
   }
 
   /** @throws {never} */
   export async function mmsBinding(review: MmsReview): Promise<{ binding: MmsBinding; text: string; hash: string }> {
-    const attachments = await Promise.all(review.attachments.map(async (one) => ({ contentType: one.contentType, name: one.name, sha256: await sha256(one.bytes), size: one.bytes.length })))
+    const attachments = await Promise.all(review.attachments.map(async (one) => ({ contentType: one.contentType, name: one.name, sha256: await sha256Hex(one.bytes), size: one.bytes.length })))
     const binding = { recipients: review.recipients, body: review.body, attachments, subscriptionId: review.subscriptionId }
     const text = mmsBindingText(binding)
-    return { binding, text, hash: await sha256(new TextEncoder().encode(text)) }
+    return { binding, text, hash: await sha256Hex(new TextEncoder().encode(text)) }
   }
 
   /** @throws {never} */

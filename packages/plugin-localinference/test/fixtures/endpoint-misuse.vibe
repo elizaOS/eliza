@@ -1,0 +1,25 @@
+// spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
+import { localRead, localRoute } from "@elizaos/agent-host"
+import { activateRoute, deactivateRoute, instances, modelsRoute } from "../../gen/localInference__models.effect.vibe"
+import type { Stepped } from "../../src/models.vibe"
+
+export function fits(activated: Stepped<"activateModel">) {
+  return [
+    localRead(instances.Endpoint, modelsRoute, { read: () => succeed({}) }),
+    localRoute(instances.Endpoint, activateRoute, { maxBodyBytes: 4096, status: 202, handle: () => succeed({ done: {}, filed: activateRoute.receipt("answered", activated) }) }),
+  ]
+}
+
+export function misuses(activated: Stepped<"activateModel">, deactivated: Stepped<"deactivateModel">) {
+  return [
+    localRoute(instances.Endpoint, activateRoute, { handle: () => succeed({ done: {}, filed: deactivateRoute.receipt("answered", deactivated) }) }),
+    localRoute(instances.Endpoint, activateRoute, { handle: () => succeed({ done: {} }) }),
+    localRoute(instances.Endpoint, { ...activateRoute, instance: { ...activateRoute.instance, as: "Owner" } }, { handle: () => succeed({ done: {}, filed: activateRoute.receipt("answered", activated) }) }),
+    localRoute(instances.Endpoint, { ...activateRoute, instance: { ...activateRoute.instance, path: "/api/local-inference/elsewhere" } }, { handle: () => succeed({ done: {}, filed: activateRoute.receipt("answered", activated) }) }),
+    localRoute(instances.Endpoint, activateRoute, { method: "POST", handle: () => succeed({ done: {}, filed: activateRoute.receipt("answered", activated) }) }),
+    localRoute(instances.Endpoint, modelsRoute, { handle: () => succeed({ done: {}, filed: activateRoute.receipt("answered", activated) }) }),
+    localRead(instances.Endpoint, activateRoute, { read: () => succeed({}) }),
+    localRead(instances.Endpoint, { ...modelsRoute, instance: { ...modelsRoute.instance, path: "/api/local-inference/elsewhere" } }, { read: () => succeed({}) }),
+    localRead(instances.Endpoint, modelsRoute, { handle: () => succeed({}) }),
+  ]
+}

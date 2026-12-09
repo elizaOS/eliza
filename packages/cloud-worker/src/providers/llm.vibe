@@ -3,7 +3,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { noFault, passedFault, providerTimeout, readsFault, type ProviderFault } from "../../gen/cloud__services__inference.effect.vibe"
 import type { Millis } from "../../gen/cloud__shared__types.ts"
 import { type InferenceSettings, Deployment } from "@elizaos/cloud"
-import { WorkerResponse } from "../worker-platform.ts"
+import { WorkerResponse } from "../worker-platform.vibe"
 import { boundedText } from "./bounded-body.vibe"
 
 export type LlmProvider = (typeof InferenceSettings.Type)["providers"][number]
@@ -82,9 +82,14 @@ effect function refusalFault(response: HttpClientResponse.HttpClientResponse): P
   return passedFault(response.status, word(fields?.code), word(fields?.param))
 }
 
+function workersAiNoThinking(model: string, body: ChatBody): boolean {
+  return /^@cf\/qwen\/qwen3/i.test(model) && body.chat_template_kwargs === undefined && (body.reasoning_effort === undefined || body.reasoning_effort === "none")
+}
+
 effect function workersAiResponse<E>(name: string, { model, max_completion_tokens, ...body }: ProviderBody, beforeStart: void!E) {
   const binding = try orDie((try Deployment).workersAiBinding(name))
-  const input = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  const sized = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  const input = workersAiNoThinking(model, sized) ? { ...sized, chat_template_kwargs: { enable_thinking: false } } : sized
   try beforeStart
   const response = try tryPromise({ try: (signal) => binding.run(model, input, { returnRawResponse: true, signal }), catch: () => new ProviderUnreachable() })
   if (!(response instanceof WorkerResponse)) throw new ProviderInvalidResponse()

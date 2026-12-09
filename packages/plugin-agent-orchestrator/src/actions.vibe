@@ -1,7 +1,10 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/index.md, "Only the owner directs coding agents, and a message without a session id reaches only its own room's subagents"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"; spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
 import {
+  defineAction,
   hasOwnerAccess,
   promoteSubactionsToActions,
+  serviceContractKey,
+  serviceOf,
   type Action,
   type ActionParameter,
   type ActionResult,
@@ -11,10 +14,12 @@ import {
   type State,
 } from "@elizaos/core"
 import { implicitTargetReachable, taskOpAllowed } from "../gen/agentOrchestrator.effect.vibe"
+import { tasksAction as tasksActionSpec } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
 import {
   ACP_SUBPROCESS_SERVICE_TYPE,
   AcpService,
   acpChildAgentSessions,
+  isSessionPromptable,
   isSessionTerminal,
   sendChildDirective,
 } from "./acp.vibe"
@@ -30,13 +35,13 @@ import {
 } from "./workspace.vibe"
 import {
   WAVE_SUPERVISOR_SERVICE_TYPE,
+  WaveSupervisor,
   createDeterministicLanePlan,
   laneReadiness,
   pickSubAgentName,
   validateLaneDependencyGraph,
   type LanePlan,
   type LaneSpec,
-  type WaveSupervisor,
 } from "./routing.vibe"
 import {
   buildCompactSessionDigest,
@@ -160,19 +165,36 @@ export function normalizeTaskOp(bag: Bag): TaskOp {
   return matched ?? "create"
 }
 
+export const acpServiceKey = serviceContractKey(
+  ACP_SUBPROCESS_SERVICE_TYPE,
+  (svc: unknown): svc is AcpService => svc instanceof AcpService,
+)
+
+export const orchestratorTaskServiceKey = serviceContractKey(
+  ORCHESTRATOR_TASK_SERVICE_TYPE,
+  (svc: unknown): svc is OrchestratorTaskService => svc instanceof OrchestratorTaskService,
+)
+
+export const codingWorkspaceServiceKey = serviceContractKey(
+  CODING_WORKSPACE_SERVICE_TYPE,
+  (svc: unknown): svc is CodingWorkspaceService => svc instanceof CodingWorkspaceService,
+)
+
+export const waveSupervisorServiceKey = serviceContractKey(
+  WAVE_SUPERVISOR_SERVICE_TYPE,
+  (svc: unknown): svc is WaveSupervisor => svc instanceof WaveSupervisor,
+)
+
 export function getAcpService(runtime: IAgentRuntime): AcpService | undefined {
-  const svc: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
-  return svc instanceof AcpService ? svc : undefined
+  return serviceOf(runtime, acpServiceKey) ?? undefined
 }
 
 function getTaskService(runtime: IAgentRuntime): OrchestratorTaskService | undefined {
-  const svc: unknown = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
-  return svc instanceof OrchestratorTaskService ? svc : undefined
+  return serviceOf(runtime, orchestratorTaskServiceKey) ?? undefined
 }
 
 function getWorkspaceService(runtime: IAgentRuntime): CodingWorkspaceService | undefined {
-  const svc: unknown = runtime.getService(CODING_WORKSPACE_SERVICE_TYPE)
-  return svc instanceof CodingWorkspaceService ? svc : undefined
+  return serviceOf(runtime, codingWorkspaceServiceKey) ?? undefined
 }
 
 function buildReceipt(op: TaskOp, resourceId: string, outcome: "applied" | "noop" | "failed"): EffectReceipt {
@@ -315,7 +337,7 @@ async function handleCreate(
   const resolved = resolveCodingBackendLogged({ runtime, explicit: explicitBackend, tag, plannerGuess: "elizaos" })
   if (!resolved) return failResult("create", "BACKEND_NOT_ALLOWED", "No allowed coding backend matches this request; check the operator allow-list.")
   const agentType = resolved.agentType
-  const waves = runtime.getService(WAVE_SUPERVISOR_SERVICE_TYPE) as WaveSupervisor | null
+  const waves = serviceOf(runtime, waveSupervisorServiceKey)
   if (!waves) return failResult("create", "WAVE_SUPERVISOR_UNAVAILABLE", "The wave supervisor service is not running.")
   const requestedBudget = numParam(bag, "budgetCents")
   const plannedCost = plan.lanes.reduce((sum, lane) => sum + lane.estimatedCostCents, 0)
@@ -533,9 +555,11 @@ async function handleSpawnAgent(
   return {
     success: true,
     continueChain: false,
-    text: `Spawned ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}.`,
+    text: spawned.queued
+      ? `Queued ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}: all worker slots are busy, so no session has started yet.`
+      : `Spawned ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}${spawned.stopReason ? ` (${spawned.stopReason})` : ""}.`,
     effectReceipts: [buildReceipt("spawn_agent", spawned.sessionId, "applied")],
-    promptData: { op: "spawn_agent", sessionId: spawned.sessionId, label: spawned.label, agentType: spawned.agentType, status: spawned.status, taskId: doc?.task.id },
+    promptData: { op: "spawn_agent", sessionId: spawned.sessionId, label: spawned.label, agentType: spawned.agentType, status: spawned.status, stopReason: spawned.stopReason, taskId: doc?.task.id },
     promptDataMode: "replace-data",
     data: { session: spawned, taskId: doc?.task.id },
   }
@@ -623,6 +647,10 @@ async function handleStopOrCancel(
     })
     if ("failure" in routed) return failWith(runtime, op, "STOP_FAILED", routed.failure, "Could not stop the subagent")
     if (routed.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No running subagent in this room is addressed by this request.")
+    for (const id of routed) {
+      const live = acp.getSession(id)
+      if (live) tasks?.syncSessionStatus(id, live.status)
+    }
     return {
       success: true,
       text: `Stopped the current turn of ${routed.length} session(s): ${routed.join(", ")}`,
@@ -646,22 +674,49 @@ async function handleStopOrCancel(
             const single = sessionId ? acp.getSession(sessionId) : undefined
             return single && !isSessionTerminal(single.status) ? [single] : []
           })()
-  if (targets.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No active session to stop.")
+  const queuedTargets = op === "cancel" && !sessionId
+    ? acp.admissionQueue.filter((entry) => {
+        if (allFlag) return implicitTargetReachable(typeof entry.spawnOptions.metadata?.roomId === "string" ? entry.spawnOptions.metadata.roomId : "", message.roomId)
+        if (taskId) return entry.taskId === taskId
+        if (search) return implicitTargetReachable(typeof entry.spawnOptions.metadata?.roomId === "string" ? entry.spawnOptions.metadata.roomId : "", message.roomId) && `${entry.id} ${entry.spawnOptions.label ?? entry.agentType} ${entry.spawnOptions.workdir}`.toLowerCase().includes(search)
+        return false
+      })
+    : []
+  if (targets.length === 0 && queuedTargets.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No active session to stop.")
+  const cancelledQueueIds: string[] = []
+  const failedQueueIds: string[] = []
+  for (const entry of queuedTargets) {
+    const dequeued = await runPromise(effect { return acp.cancelQueued(entry.id) catch () => false })
+    if (dequeued) cancelledQueueIds.push(entry.id)
+    else failedQueueIds.push(entry.id)
+  }
   const stoppedIds: string[] = []
   const failed: string[] = []
   for (const s of targets) {
     const ok = await (op === "cancel" ? acp.cancelSession(s.id) : acp.stopSession(s.id))
     if (ok) stoppedIds.push(s.id)
     else failed.push(s.id)
+    const live = acp.getSession(s.id)
+    if (live) tasks?.syncSessionStatus(s.id, live.status)
   }
-  if (stoppedIds.length === 0) return failResult(op, "STOP_FAILED", `No session could be stopped: ${failed.join(", ")}`)
+  if (stoppedIds.length === 0 && cancelledQueueIds.length === 0) {
+    const failureText = [
+      ...(failed.length > 0 ? [`No session could be stopped: ${failed.join(", ")}`] : []),
+      ...(failedQueueIds.length > 0 ? [`No queued spawn could be cancelled: ${failedQueueIds.join(", ")}`] : []),
+    ].join("; ")
+    return failResult(op, "STOP_FAILED", failureText)
+  }
+  const textParts = [
+    ...(stoppedIds.length > 0 ? [`Stopped ${stoppedIds.length} session(s): ${stoppedIds.join(", ")}`] : []),
+    ...(cancelledQueueIds.length > 0 ? [`Cancelled ${cancelledQueueIds.length} queued spawn(s): ${cancelledQueueIds.join(", ")}`] : []),
+  ]
   return {
     success: true,
-    text: `Stopped ${stoppedIds.length} session(s): ${stoppedIds.join(", ")}${failed.length > 0 ? `; already ended: ${failed.join(", ")}` : ""}`,
-    effectReceipts: stoppedIds.map((id) => buildReceipt(op, id, "applied")),
-    promptData: { op, stoppedSessionIds: stoppedIds, notStoppedSessionIds: failed },
+    text: `${textParts.join("; ")}${failed.length > 0 ? `; already ended: ${failed.join(", ")}` : ""}${failedQueueIds.length > 0 ? `; no longer queued: ${failedQueueIds.join(", ")}` : ""}`,
+    effectReceipts: [...stoppedIds, ...cancelledQueueIds].map((id) => buildReceipt(op, id, "applied")),
+    promptData: { op, stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed, notCancelledQueueIds: failedQueueIds },
     promptDataMode: "replace-data",
-    data: { stoppedSessionIds: stoppedIds, notStoppedSessionIds: failed },
+    data: { stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed, notCancelledQueueIds: failedQueueIds },
   }
 }
 
@@ -702,13 +757,15 @@ function handleHistory(acp: AcpService, tasks: OrchestratorTaskService | undefin
     }
   }
   const nowMs = Date.now()
+  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
+  const sessionId = strParam(bag, "sessionId")
   const docs = tasks.listTasks({
     statuses,
     search: strParam(bag, "search"),
-    includeArchived: boolParam(bag, "includeArchived") === true,
+    includeArchived: boolParam(bag, "includeArchived") === true || taskId !== undefined || (metric === "detail" && sessionId !== undefined),
     projectId: strParam(bag, "projectId"),
-    sessionId: strParam(bag, "sessionId"),
-    taskId: strParam(bag, "taskId") ?? strParam(bag, "threadId"),
+    sessionId,
+    taskId,
     limit: 100,
   }).filter((d) => matchesHistoryWindow(d.task.lastActivityAt, window, nowMs)).slice(0, limit)
   const text = metric === "count"
@@ -733,14 +790,15 @@ function handleHistory(acp: AcpService, tasks: OrchestratorTaskService | undefin
 
 function handleListAgents(acp: AcpService): ActionResult {
   const sessions = acp.listSessions()
-  const lines = sessions.map((s) => buildCompactSessionDigest(s))
+  const queued = acp.admissionQueue.map((entry) => ({ id: entry.id, label: entry.spawnOptions.label ?? entry.agentType, agentType: entry.agentType, status: "blocked" as const, workdir: entry.spawnOptions.workdir }))
+  const lines = [...sessions.map((s) => buildCompactSessionDigest(s)), ...queued.map((q) => `[${q.label}] id=${q.id} adapter=${q.agentType} status=${q.status} queued dir=${q.workdir}`)]
   return {
     success: true,
     text: lines.length > 0 ? lines.join("\n") : "No coding sessions.",
     effectReceipts: [buildReceipt("list_agents", "sessions", "noop")],
-    promptData: { op: "list_agents", count: sessions.length, sessions: sessions.map((s) => ({ id: s.id, label: s.label, agentType: s.agentType, status: s.status })) },
+    promptData: { op: "list_agents", count: sessions.length + queued.length, sessions: [...sessions.map((s) => ({ id: s.id, label: s.label, agentType: s.agentType, status: s.status })), ...queued.map((q) => ({ id: q.id, label: q.label, agentType: q.agentType, status: q.status, queued: true }))] },
     promptDataMode: "replace-data",
-    data: { sessions, capacity: acp.getCapacity() },
+    data: { sessions, queued, capacity: acp.getCapacity() },
   }
 }
 
@@ -758,6 +816,24 @@ async function handleControl(
   if (!controlAction) return failResult(op, "CONTROL_ACTION_REQUIRED", "Specify controlAction: pause|resume|continue|stop|archive|reopen.")
   if (controlAction === "stop") return handleStopOrCancel(runtime, acp, tasks, "stop_agent", bag, message, requestText)
   if (!tasks || !taskId) return failResult(op, "TASK_ID_REQUIRED", "Provide taskId or threadId for lifecycle control.")
+  const instruction = strParam(bag, "instruction")
+  let resumeSessionId: string | undefined
+  if (controlAction === "resume" || controlAction === "continue") {
+    const doc = tasks.getTask(taskId)
+    if (doc) {
+      for (const entry of doc.sessions) {
+        const live = acp.getSession(entry.sessionId)
+        if (live && !resumeSessionId && isSessionPromptable(live.status)) resumeSessionId = live.id
+      }
+      if (instruction && !resumeSessionId && tasks.canResumeTask(taskId)) {
+        for (const entry of doc.sessions) {
+          const live = acp.getSession(entry.sessionId)
+          if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+        }
+        return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
+      }
+    }
+  }
   const updated = await runPromise(effect {
     return (controlAction === "pause"
       ? tasks.pauseTaskEffect(taskId)
@@ -768,13 +844,17 @@ async function handleControl(
           : tasks.resumeTaskEffect(taskId)) catch (failure) => ({ failure })
   })
   if ("failure" in updated) return failWith(runtime, op, "CONTROL_REJECTED", updated.failure, `Unable to apply ${controlAction} to task ${taskId}`)
-  const instruction = strParam(bag, "instruction")
-  if ((controlAction === "resume" || controlAction === "continue") && instruction) {
-    const live = updated.sessions.find((s) => !isSessionTerminal(s.status))
-    if (live) {
-      const resumed = await runPromise(effect { return acp.sendPromptEffect(live.sessionId, instruction) catch (failure) => ({ failure }) })
-      if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
+  if (controlAction === "resume" || controlAction === "continue") {
+    for (const entry of updated.sessions) {
+      const live = acp.getSession(entry.sessionId)
+      if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
     }
+  }
+  if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
+    const resumed = await runPromise(effect { return acp.sendPromptEffect(resumeSessionId, instruction) catch (failure) => ({ failure }) })
+    const live = acp.getSession(resumeSessionId)
+    if (live) tasks.syncSessionStatus(resumeSessionId, live.status)
+    if ("failure" in resumed) return failWith(runtime, op, "RESUME_SEND_FAILED", resumed.failure, `Task ${updated.task.id} resumed, but its session did not take the instruction`)
   }
   return {
     success: true,
@@ -1211,19 +1291,20 @@ export const manageIssuesAction = tasksAction
 export const archiveCodingTaskAction = tasksAction
 export const reopenCodingTaskAction = tasksAction
 
-export const tasksSandboxStubAction: Action = {
-  name: "TASKS",
+export const tasksSandboxStubAction: Action = defineAction(tasksActionSpec, {
   description: "Coding agent orchestration is unavailable in sandboxed store builds.",
   descriptionCompressed: "Coding agents disabled in sandbox build.",
   similes: [...TASKS_SIMILES],
   suppressPostActionContinuation: true,
-  validate: async () => true,
-  handler: async () => ({
-    success: false,
-    text: "Coding agents are unavailable in this sandboxed build.",
-    data: { actionName: "TASKS", reason: "STORE_BUILD_BLOCKED" },
-  }),
-}
+  describe: {},
+  assumed: "RunTasks",
+  handle: {
+    RunTasks: async () => ({
+      refused: "Coding agents are unavailable in this sandboxed build.",
+      data: { actionName: "TASKS", reason: "STORE_BUILD_BLOCKED" },
+    }),
+  },
+})
 
 export function createTerminalUnsupportedTasksAction(support: OrchestratorTerminalSupport): Action {
   const reason = support.reason === "vanilla_mobile"
@@ -1233,17 +1314,18 @@ export function createTerminalUnsupportedTasksAction(support: OrchestratorTermin
       : support.reason === "missing_shell"
         ? "AOSP_TERMINAL_MISSING_SHELL"
         : "TERMINAL_UNSUPPORTED"
-  return {
-    name: "TASKS",
+  return defineAction(tasksActionSpec, {
     description: `Coding agent orchestration is unavailable on this platform (${reason}).`,
     descriptionCompressed: `Coding agents unavailable (${reason}).`,
     similes: [...TASKS_SIMILES],
     suppressPostActionContinuation: true,
-    validate: async () => true,
-    handler: async () => ({
-      success: false,
-      text: `Coding agent terminal execution is unsupported here (${reason}).`,
-      data: { actionName: "TASKS", reason },
-    }),
-  }
+    describe: {},
+    assumed: "RunTasks",
+    handle: {
+      RunTasks: async () => ({
+        refused: `Coding agent terminal execution is unsupported here (${reason}).`,
+        data: { actionName: "TASKS", reason },
+      }),
+    },
+  })
 }

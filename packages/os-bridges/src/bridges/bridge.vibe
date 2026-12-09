@@ -51,6 +51,15 @@ export effect function nativeReply<A>(plugin: string, method: string, shape: Sch
   return try decoded(plugin, method, shape, try nativeCall(plugin, method, call))
 }
 
+module cryptoDigest {
+  /** @throws {never} */
+  export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
+  }
+}
+export { sha256Hex } from cryptoDigest
+
 export async function settled<A, E>(program: A!E): Promise<A> {
   const done = await runPromiseExit(program)
   if (Exit.isSuccess(done)) return done.value

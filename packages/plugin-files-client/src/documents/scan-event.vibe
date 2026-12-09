@@ -114,6 +114,9 @@ module edge {
     return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
   }
 
+  const MIN_UTC_OFFSET_MINUTES = -12 * 60
+  const MAX_UTC_OFFSET_MINUTES = 14 * 60
+
   function fixedOffset(text: string): number | undefined {
     const value = text.replace(/\s+/g, "")
     if (/^(?:Z|UTC|GMT)$/i.test(value)) return 0
@@ -121,8 +124,9 @@ module edge {
     if (match === null) return undefined
     const hours = Number(match[2])
     const minutes = Number(match[3] || 0)
-    if (hours > 14 || (hours === 14 && minutes > 0)) return undefined
-    return (match[1] === "-" ? -1 : 1) * (hours * 60 + minutes)
+    const total = (match[1] === "-" ? -1 : 1) * (hours * 60 + minutes)
+    if (total < MIN_UTC_OFFSET_MINUTES || total > MAX_UTC_OFFSET_MINUTES) return undefined
+    return total
   }
 
   function parseZone(text: string): SourceZone | undefined {
@@ -274,7 +278,7 @@ module edge {
     if (dateClear) for (const note of new Set(dates.flatMap(({ note }) => note === undefined ? [] : [note]))) disclosures.push(note)
     const zones: Zones = context === undefined ? { explicit: [], ambiguous: [] } : zoneEvidence(text, lines)
     const timeLines = lines
-      .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?:\s*)?/i, ""))
+      .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?(?:\s+at)?\s*:?\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
       .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)

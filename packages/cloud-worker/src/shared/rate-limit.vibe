@@ -1,6 +1,6 @@
 // spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"; spec/cloud/shared/rateLimit.md, "Story: Refuse rather than guess when the limiter cannot count"
 import { type Rejected, admitsAll, apply, decodeState, groupRefusal, initial, perWindow, unavailableRefusal, type Check, type Event, type RateLimit, type Window } from "../../gen/cloud__shared__rateLimit.effect.vibe"
-import { Refused } from "../http/refusal.vibe"
+import { Refused, type Refusal } from "../http/refusal.vibe"
 import { loadRow, machineRows, stepRow } from "../store/rows.vibe"
 import { Store, type Tx } from "../store/connection.vibe"
 
@@ -57,26 +57,35 @@ export effect function admit(limit: Limit): void!Refused!Store {
   try admitCheck({ subject: limit.subject, rule: perWindow(limit.scope, limit.limit, limit.widthMs) })
 }
 
-export effect function admitAll(checks: ReadonlyArray<LimitCheck>): void!Refused!Store {
-  const now = try Clock.currentTimeMillis
+function groupByKey(checks: ReadonlyArray<LimitCheck>): Map<string, LimitCheck> | undefined {
   const byKey = new Map<string, LimitCheck>()
   for (const check of checks) {
     const key = windowKey(check)
     const prior = byKey.get(key)
     if (prior !== undefined && (prior.rule.name !== check.rule.name || prior.rule.limit !== check.rule.limit || prior.rule.windowMs !== check.rule.windowMs)) {
-      throw new Refused({ refusal: unavailableRefusal(now) })
+      return undefined
     }
     byKey.set(key, check)
   }
+  return byKey
+}
+
+export effect function admitAllIn(tx: Tx, checks: ReadonlyArray<LimitCheck>, now: number): (Refusal | undefined)!{ readonly _tag: string } {
+  const byKey = groupByKey(checks)
+  if (byKey === undefined) return unavailableRefusal(now)
+  for (const key of [...byKey.keys()].sort()) try lockWindow(tx, key)
+  const group: Array<Check> = []
+  for (const [key, check] of byKey) group.push({ window: (try loadRow(tx, windows, key)).state, rule: check.rule })
+  if (!admitsAll(group, now)) return groupRefusal(group, now)
+  for (const check of byKey.values()) try countIn(tx, check, now)
+  return undefined
+}
+
+export effect function admitAll(checks: ReadonlyArray<LimitCheck>): void!Refused!Store {
+  const now = try Clock.currentTimeMillis
+  if (groupByKey(checks) === undefined) throw new Refused({ refusal: unavailableRefusal(now) })
   const store = try Store
-  const refusal = store.transaction(effect (tx: Tx) => {
-    for (const key of [...byKey.keys()].sort()) try lockWindow(tx, key)
-    const group: Array<Check> = []
-    for (const [key, check] of byKey) group.push({ window: (try loadRow(tx, windows, key)).state, rule: check.rule })
-    if (!admitsAll(group, now)) return groupRefusal(group, now)
-    for (const check of byKey.values()) try countIn(tx, check, now)
-    return undefined
-  }) catch effect (failure) => {
+  const refusal = store.transaction((tx) => admitAllIn(tx, checks, now)) catch effect (failure) => {
     try annotateLogs(logWarning("rate limiter could not count"), { limits: checks.map((check) => check.rule.name).join(","), cause: failure._tag })
     throw new Refused({ refusal: unavailableRefusal(now) })
   }

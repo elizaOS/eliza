@@ -1,6 +1,6 @@
 // spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/firstRun.md, "First run requires Home, the assistant the image declares, and the dialer and SMS app only where the image declares them and the device has telephony"
 import { parseDigest } from "./apk.vibe"
-import { clockLines } from "./provisioning.vibe"
+import { clockLines, escapeRegExp } from "./provisioning.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 import { finalizeNative, inspectPublishedLauncher } from "./stage-launcher.vibe"
 import { hexOf, type Digest } from "../../gen/os__image__apk.effect.vibe"
@@ -14,6 +14,7 @@ import {
   lunchChoices,
   lunchFor,
   recordAdmitted,
+  sourceProduct,
   type BootArchive,
   type BuildSettings,
   type CompositionCall,
@@ -25,6 +26,8 @@ import {
   type EnrollmentOutcome,
   type EnrollmentProblem,
   type LunchChoice,
+  type PixelTarget,
+  type ProductCharacteristics,
   type ProductDescriptor,
   type RecordClaim,
   type StagedArtifact,
@@ -35,7 +38,12 @@ import { admitProduct, canAdmitProduct, type BuildPurpose, type ProductName } fr
 
 module node {
   import { X509Certificate, createHash } from "node:crypto"
+  import { rmdir } from "node:fs/promises"
   import { crc32 } from "node:zlib"
+
+  export function removeEmptyDirectory(place: string): Promise<void> {
+    return rmdir(place)
+  }
 
   export interface ArchiveFacts {
     readonly storedOnly: boolean
@@ -186,7 +194,7 @@ module node {
     return { storedOnly, descAtRoot: desc !== undefined, framesInEveryPart, parts }
   }
 }
-import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
+import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, removeEmptyDirectory, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
 
 type RawRecord = Readonly<Record<string, unknown>>
 
@@ -195,12 +203,18 @@ export type BootAnimationInput =
   | { readonly kind: "archive"; readonly file: string }
   | { readonly kind: "frames"; readonly directory: string }
 
+export interface ProductContribution {
+  readonly kind: "PreparedProductContribution"
+}
+
 export interface ComposeRequest {
   readonly output: string
   readonly descriptor: string
   readonly source: VerifySourceOptions
   readonly purpose: BuildPurpose
   readonly provisioning: ProvisioningRequest
+  readonly contribution?: ProductContribution
+  readonly aapt?: string
   readonly bootAnimation?: BootAnimationInput
   readonly aosp?: string
 }
@@ -271,6 +285,15 @@ interface SourceFile extends StagedFile {
   readonly path: string
 }
 
+type MakefileEdge =
+  | { readonly kind: "Include" | "OptionalInclude"; readonly target: string }
+  | { readonly kind: "Inherit" | "OptionalInherit"; readonly target: string }
+
+const FEATURE_DIRECTORY = "brand/image-features"
+const MAKEFILE_DIRECTORY = "$(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))"
+const INCLUDE_TARGETS = new RegExp(`${escapeRegExp(MAKEFILE_DIRECTORY)}\\S*|\\S+`, "g")
+const preparedContributions = new WeakMap<ProductContribution, readonly SourceFile[]>()
+
 interface ReadDescriptor {
   readonly descriptor: ProductDescriptor
   readonly sha256: string
@@ -289,19 +312,36 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/
 const RELEASE = /^[a-z0-9_]+$/
 const MIME = /^vnd\.android\.cursor\.dir\/vnd\.[a-z0-9][a-z0-9_.-]*$/
 const HEX64 = /^[0-9a-f]{64}$/
+const PRODUCT_PROPERTY = /^[a-zA-Z0-9._-]+=[^\r\n\0]+$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
+const REVIEWED_UPDATER_SHA256 = "7cdf6a0afe7ecab420934245f44d748ec31ab53e62c575fffb2491d4b81329d9"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
-const CUTTLEFISH_PRODUCT = "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk"
-const PIXEL_PRODUCT = "vendor/google_devices/stallion/stallion.mk"
+const CUTTLEFISH_PRODUCTS: Readonly<Record<"CuttlefishX86_64" | "CuttlefishArm64", string>> = {
+  CuttlefishX86_64: "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk",
+  CuttlefishArm64: "device/google/cuttlefish/vsoc_arm64/phone/aosp_cf.mk",
+}
+const PIXEL_TARGETS: Readonly<Record<string, PixelTarget>> = {
+  pixel10a: "Pixel10a",
+  pixel10: "Pixel10",
+  pixel_tablet: "PixelTablet",
+}
+const PIXEL_TEMPLATE_DIRS: Readonly<Record<PixelTarget, string>> = {
+  Pixel10a: "pixel10a",
+  Pixel10: "pixel10",
+  PixelTablet: "pixel_tablet",
+}
 const TEMPLATE_PIXEL_CONFIG = { moduleName: "PixelConfig", packageName: "ai.eliza.hardware.pixelconfig", mimeType: "vnd.android.cursor.dir/vnd.eliza.pixel-flags" }
 const PART_EXTRAS = new Set(["trim.txt", "audio.wav"])
 const FONTS = ["clock_font.png", "progress_font.png"]
-const COMMON_KEYS = ["schemaVersion", "target", "sourceProfile", "vendorDirectory", "productName", "model", "brand", "manufacturer", "releaseConfig", "launcher", "listener", "systemUpdater", "firstRun", "bootAnimation", "description"]
+const COMMON_KEYS = ["schemaVersion", "target", "sourceProfile", "vendorDirectory", "productName", "model", "brand", "manufacturer", "releaseConfig", "launcher", "listener", "systemUpdater", "firstRun", "bootAnimation", "characteristics", "productProperties", "description"]
 const TARGET_KEYS: Readonly<Record<string, readonly string[]>> = {
   pixel10a: [...COMMON_KEYS, "pixelConfig"],
+  pixel10: [...COMMON_KEYS, "pixelConfig"],
+  pixel_tablet: [...COMMON_KEYS, "pixelConfig"],
   cuttlefish_x86_64: [...COMMON_KEYS, "hostPackages", "platformCertificateSha256"],
+  cuttlefish_arm64: [...COMMON_KEYS, "hostPackages", "platformCertificateSha256"],
 }
 const ALL_OUTPUTS: readonly CompositionOutput[] = ["ProductList", "ProductMakefile", "DeviceTemplates", "BrandAssets", "CompositionRecord", "SystemUpdaterSources", "FirstRunSources"]
 const ROLE_ORDER: readonly DefaultRole[] = ["HomeRole", "AssistantRole", "DialerRole", "SmsRole"]
@@ -335,23 +375,32 @@ function placeholderCount(value: unknown): number {
 }
 
 function deviceProfile(raw: RawRecord): DeviceProfile {
-  if (raw.target === "pixel10a") {
+  const pixelTarget = PIXEL_TARGETS[text(raw.target)]
+  if (pixelTarget !== undefined) {
     const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
-    return { tag: "PixelProfile", pixelConfig: { moduleName: text(config.moduleName), packageName: text(config.packageName), mimeType: text(config.mimeType) } }
+    return { tag: "PixelProfile", pixelTarget, pixelConfig: { moduleName: text(config.moduleName), packageName: text(config.packageName), mimeType: text(config.mimeType) } }
   }
   const hosts = Array.isArray(raw.hostPackages) ? raw.hostPackages : []
   return {
     tag: "CuttlefishProfile",
+    arch: raw.target === "cuttlefish_arm64" ? "CuttlefishArm64" : "CuttlefishX86_64",
     hostPackages: hosts.map((host: unknown) => (isRecord(host) ? { name: text(host.name), version: text(host.version), sha256: parseDigest(host.sha256) } : { name: "", version: "", sha256: parseDigest(undefined) })),
     platformCertificate: parseDigest(raw.platformCertificateSha256),
   }
 }
 
+function characteristicsOf(value: unknown): ProductCharacteristics {
+  if (value === "phone") return "PhoneCharacteristics"
+  if (value === "tablet") return "TabletCharacteristics"
+  return "DefaultCharacteristics"
+}
+
 function syntaxValid(raw: RawRecord): boolean {
   const keys = TARGET_KEYS[text(raw.target)]
-  const pixel = raw.target === "pixel10a"
+  const pixel = PIXEL_TARGETS[text(raw.target)] !== undefined
   const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
   const hosts = raw.hostPackages
+  const props = raw.productProperties
   return (
     keys !== undefined &&
     exactKeys(raw, keys) &&
@@ -363,6 +412,8 @@ function syntaxValid(raw: RawRecord): boolean {
     (raw.listener === undefined || identityValid(raw.listener)) &&
     optionalFlag(raw.systemUpdater) &&
     optionalFlag(raw.firstRun) &&
+    (raw.characteristics === undefined || raw.characteristics === "phone" || raw.characteristics === "tablet") &&
+    (props === undefined || (Array.isArray(props) && props.every((entry) => typeof entry === "string" && PRODUCT_PROPERTY.test(entry)))) &&
     (raw.bootAnimation === undefined || (exactKeys(raw.bootAnimation, ["sha256"]) && HEX64.test(text((raw.bootAnimation as RawRecord).sha256)))) &&
     (pixel
       ? exactKeys(raw.pixelConfig, ["moduleName", "packageName", "mimeType"]) && MODULE.test(text(config.moduleName)) && PACKAGE.test(text(config.packageName)) && MIME.test(text(config.mimeType))
@@ -374,6 +425,7 @@ export function productDescriptor(raw: unknown): ProductDescriptor | undefined {
   if (!isRecord(raw) || TARGET_KEYS[text(raw.target)] === undefined) return undefined
   const launcher = isRecord(raw.launcher) ? raw.launcher : {}
   const boot = isRecord(raw.bootAnimation) ? raw.bootAnimation : undefined
+  const props = Array.isArray(raw.productProperties) ? raw.productProperties.filter((entry): entry is string => typeof entry === "string") : []
   return {
     schemaVersion: typeof raw.schemaVersion === "number" ? raw.schemaVersion : 0,
     syntaxValid: syntaxValid(raw),
@@ -392,6 +444,8 @@ export function productDescriptor(raw: unknown): ProductDescriptor | undefined {
     systemUpdater: raw.systemUpdater === true,
     firstRun: raw.firstRun === true,
     bootAnimation: boot === undefined ? { tag: "StockBootAnimation" } : { tag: "PinnedBootAnimation", sha256: parseDigest(boot.sha256) },
+    characteristics: characteristicsOf(raw.characteristics),
+    productProperties: props,
   }
 }
 
@@ -407,7 +461,7 @@ function outputName(d: ProductDescriptor, output: CompositionOutput): string {
     case "ProductMakefile":
       return `${d.productName}.mk`
     case "DeviceTemplates":
-      return "stallion"
+      return deviceName(d)
     case "BrandAssets":
       return "brand"
     case "CompositionRecord":
@@ -459,13 +513,28 @@ function firstRunOverlay(roles: readonly string[]): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="first_run_enabled">true</bool>\n    <string-array name="first_run_roles" translatable="false">\n${roles.map((role) => `        <item>${escapeXml(role)}</item>\n`).join("")}    </string-array>\n</resources>\n`
 }
 
-function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean }): string {
+function consumerProductPaths(features: boolean): readonly string[] {
+  return features ? ["product.mk", `${FEATURE_DIRECTORY}/product.mk`] : ["product.mk"]
+}
+
+function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean; readonly features: boolean }): string {
   const vendor = `vendor/${d.vendorDirectory}`
-  const head = isPixel(d) ? `USE_STOCK_KERNEL := true\n$(call inherit-product, ${PIXEL_PRODUCT})\n` : `$(call inherit-product, ${CUTTLEFISH_PRODUCT})\n`
+  const device = deviceName(d)
+  const head = d.device.tag === "PixelProfile"
+    ? `USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/${device}/${device}.mk)\n`
+    : `$(call inherit-product, ${CUTTLEFISH_PRODUCTS[d.device.arch]})\n`
+  const characteristics = d.characteristics === "TabletCharacteristics"
+    ? "PRODUCT_CHARACTERISTICS := tablet,nosdcard\n"
+    : d.characteristics === "PhoneCharacteristics"
+      ? "PRODUCT_CHARACTERISTICS := nosdcard\n"
+      : ""
+  const properties = d.productProperties.map((entry) => `PRODUCT_PRODUCT_PROPERTIES += ${entry}\n`).join("")
   return [
     head,
-    `$(call inherit-product, ${vendor}/product.mk)\n\n`,
-    `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${deviceName(d)}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
+    ...consumerProductPaths(parts.features).map((file) => `$(call inherit-product, ${vendor}/${file})\n\n`),
+    `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${device}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
+    characteristics,
+    properties,
     isPixel(d) ? "" : "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n",
     parts.bootAnimation ? `PRODUCT_COPY_FILES += ${vendor}/brand/bootanimation.zip:${BOOT_ANIMATION_DESTINATION}\n` : "",
     parts.clock ? "PRODUCT_PACKAGES += DeskClock\n" : "",
@@ -482,14 +551,17 @@ function deviceTemplates(d: ProductDescriptor, templates: readonly SourceFile[])
   const device = d.device
   if (device.tag !== "PixelProfile") return []
   const config = device.pixelConfig
-  return templates.map((file) => {
-    const original = textOf(file.bytes)
-    let rendered = original.replaceAll("@VENDOR_DIRECTORY@", d.vendorDirectory).replaceAll("@PIXEL_CONFIG_MODULE@", config.moduleName)
-    if (file.path.startsWith("vendor-config/"))
-      rendered = rendered.replaceAll(TEMPLATE_PIXEL_CONFIG.moduleName, config.moduleName).replaceAll(TEMPLATE_PIXEL_CONFIG.packageName, config.packageName).replaceAll(TEMPLATE_PIXEL_CONFIG.mimeType, config.mimeType)
-    const relative = file.path.replace(`src/${TEMPLATE_PIXEL_CONFIG.packageName.replaceAll(".", "/")}/`, `src/${config.packageName.replaceAll(".", "/")}/`)
-    return { path: `stallion/${relative}`, bytes: rendered === original ? file.bytes : utf8(rendered), mode: file.mode }
-  })
+  const codename = deviceName(d)
+  return templates
+    .filter((file) => !file.path.startsWith("verified-boot/"))
+    .map((file) => {
+      const original = textOf(file.bytes)
+      let rendered = original.replaceAll("@VENDOR_DIRECTORY@", d.vendorDirectory).replaceAll("@PIXEL_CONFIG_MODULE@", config.moduleName)
+      if (file.path.startsWith("vendor-config/"))
+        rendered = rendered.replaceAll(TEMPLATE_PIXEL_CONFIG.moduleName, config.moduleName).replaceAll(TEMPLATE_PIXEL_CONFIG.packageName, config.packageName).replaceAll(TEMPLATE_PIXEL_CONFIG.mimeType, config.mimeType)
+      const relative = file.path.replace(`src/${TEMPLATE_PIXEL_CONFIG.packageName.replaceAll(".", "/")}/`, `src/${config.packageName.replaceAll(".", "/")}/`)
+      return { path: `${codename}/${relative}`, bytes: rendered === original ? file.bytes : utf8(rendered), mode: file.mode }
+    })
 }
 
 effect function packageAosp() {
@@ -525,10 +597,25 @@ effect function readSourceTree(root: string) {
   return tree
 }
 
+export effect function prepareProductContribution<A, E, R>(render: (output: string) => A!E!R) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  return try scoped(effect {
+    const output = try files.makeTempDirectoryScoped({ prefix: "os-product-features-" })
+    try files.writeFileString(path.join(output, "product.mk"), "", { flag: "wx" })
+    try render(output)
+    const tree = try readSourceTree(output)
+    if (!tree.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: output, message: "A prepared product contribution must have a regular product.mk" })
+    const prepared: ProductContribution = Object.freeze({ kind: "PreparedProductContribution" })
+    preparedContributions.set(prepared, tree)
+    return prepared
+  })
+}
+
 effect function readDescriptor(place: string) {
   const bytes = try readBytes(place)
   const descriptor = productDescriptor(parseJson(textOf(bytes)))
-  if (descriptor === undefined) throw new ProductRefused({ product: place, problems: ["DescriptorInvalid"], message: `${place} is not a product descriptor for pixel10a or cuttlefish_x86_64` })
+  if (descriptor === undefined) throw new ProductRefused({ product: place, problems: ["DescriptorInvalid"], message: `${place} is not a product descriptor for pixel10a, pixel10, pixel_tablet, cuttlefish_x86_64 or cuttlefish_arm64` })
   const read: ReadDescriptor = { descriptor, sha256: sha256Hex(bytes) }
   return read
 }
@@ -612,25 +699,108 @@ effect function readBootAnimation(input: BootAnimationInput) {
   return read
 }
 
-effect function consumerMakefiles(output: string, d: ProductDescriptor) {
+function makefileEdges(line: string): MakefileEdge[] {
+  const inherit = /^\$\(\s*call\s+inherit-product(-if-exists)?\s*,\s*(.+)\)$/.exec(line)
+  if (inherit !== null) return [{ kind: inherit[1] === undefined ? "Inherit" : "OptionalInherit", target: inherit[2] ?? "" }]
+  const include = /^(include|-include|sinclude)\s+(.+)$/.exec(line)
+  if (include === null) return []
+  return ((include[2] ?? "").match(INCLUDE_TARGETS) ?? [])
+    .map((target) => ({ kind: include[1] === "include" ? "Include" : "OptionalInclude", target }))
+}
+
+effect function consumerMakefiles(output: string, checkout: string, d: ProductDescriptor, features: readonly SourceFile[]) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const ours = new Set(ALL_OUTPUTS.map((name) => outputName(d, name)))
+  const vendor = `vendor/${d.vendorDirectory}/`
+  const preparedProduct = `${FEATURE_DIRECTORY}/product.mk`
+  const prepared = new Map(features.map((file) => [`${FEATURE_DIRECTORY}/${file.path}`, file.bytes]))
+  const preparedMakefiles = new Set([...prepared.keys()].filter((relative) => relative.endsWith(".mk")))
+  const inherited = new Set<string>()
+  const visiting = new Set<string>()
   const makefiles: string[] = []
-  for (const name of (try mapError(files.readDirectory(output), (cause) => new ProductInputUnreadable({ place: output, message: cause.message }))).sort()) {
-    if (!name.endsWith(".mk") || ours.has(name)) continue
-    makefiles.push(textOf(try readBytes(path.join(output, name))))
+  const unreadable = (place: string) => (cause: { readonly message: string }) => new ProductInputUnreadable({ place, message: cause.message })
+
+  const visit = effect function visit(edge: MakefileEdge, last: string, includeFrom = last): string!ProductInputUnreadable!FileSystem.FileSystem {
+    const isInherit = edge.kind === "Inherit" || edge.kind === "OptionalInherit"
+    const fileRelative = !isInherit && edge.target.startsWith(`${MAKEFILE_DIRECTORY}/`)
+    const target = fileRelative ? edge.target.slice(MAKEFILE_DIRECTORY.length + 1) : edge.target.trim()
+    const suffix = fileRelative ? target.replace(/^(?:\.\.\/)+/, "") : target
+    if (!/^[A-Za-z0-9_./-]+$/.test(target) || path.isAbsolute(target) || suffix.split("/").includes(".."))
+      throw new ProductInputUnreadable({ place: last, message: "Use a literal AOSP-relative product makefile path" })
+    const name = fileRelative ? path.join(path.dirname(includeFrom), target) : path.normalize(target)
+    const optional = edge.kind === "OptionalInherit" || edge.kind === "OptionalInclude"
+    if (!name.startsWith(vendor)) {
+      const place = path.resolve(checkout, name)
+      if (optional && place.startsWith(checkout + path.sep) && !(try mapError(files.exists(place), unreadable(place)))) return last
+      throw new ProductInputUnreadable({ place: last, message: "Consumer makefiles must inherit or include files in the staged vendor overlay" })
+    }
+    if (visiting.has(name)) throw new ProductInputUnreadable({ place: name, message: "Product makefile includes form a cycle" })
+    if (isInherit && inherited.has(target)) return last
+    const relative = name.slice(vendor.length)
+    const place = path.join(output, relative)
+    let bytes = prepared.get(relative)
+    if (bytes !== undefined) preparedMakefiles.add(relative)
+    if (bytes === undefined && !relative.startsWith(`${FEATURE_DIRECTORY}/`)) {
+      if (try mapError(files.exists(place), unreadable(place))) {
+        const resolved = try mapError(files.realPath(place), unreadable(place))
+        const stat = try mapError(files.lstat(place), unreadable(place))
+        if (resolved !== place || stat.type !== "File")
+          throw new ProductInputUnreadable({ place, message: "Only regular overlay makefiles can contribute to the product" })
+        bytes = try readBytes(place)
+      }
+    }
+    if (bytes === undefined) {
+      if (optional) return last
+      throw new ProductInputUnreadable({ place, message: "The inherited product makefile is missing" })
+    }
+    if (isInherit) inherited.add(target)
+    visiting.add(name)
+    const text = textOf(bytes)
+    makefiles.push(text)
+    let current = name
+    let conditional = 0
+    for (const raw of text.replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+      const line = raw.replace(/(^|[^\\])((?:\\\\)*)#.*$/, "$1$2").trim()
+      if (raw.startsWith("\t") && line !== "")
+        throw new ProductInputUnreadable({ place, message: "Consumer product makefiles must not contain recipes" })
+      if (/^(ifeq|ifneq|ifdef|ifndef)\b/.test(line)) conditional += 1
+      if (/^endif\b/.test(line)) conditional -= 1
+      const edges = makefileEdges(line)
+      if (conditional > 0 && edges.length > 0 || /^\$[({]/.test(line) && edges.length === 0 || /\$[({]\s*eval\b/.test(line) || /^(?:override\s+)?define\b/.test(line))
+        throw new ProductInputUnreadable({ place, message: "Product makefile inheritance must be explicit and unconditional" })
+      const assignmentEnd = line.indexOf("=")
+      const assignmentName = assignmentEnd < 0 ? "" : line.slice(0, assignmentEnd)
+      const conditionalDirective = /^(?:else\s+)?(?:ifeq|ifneq|ifdef|ifndef)\b/.test(line)
+      if ((!conditionalDirective && assignmentName.includes("$")) || /^(?:override\s+)?undefine\b.*\$/.test(line))
+        throw new ProductInputUnreadable({ place, message: "Use literal Make variable names in consumer product makefiles" })
+      if (/^(?:(?:override|export|private|undefine)\s+)*PRODUCT_PACKAGES\b/.test(line)) {
+        const modules = /^PRODUCT_PACKAGES[ \t]*\+=(.*)$/.exec(line)?.[1]?.split(/[ \t]+/).filter(Boolean)
+        if (modules === undefined || modules.some((module) => !/^[\w.@-]+(?::(?:32|64))?$/.test(module) || module.startsWith("DeskClock:")) ||
+            conditional > 0 && modules.includes("DeskClock"))
+          throw new ProductInputUnreadable({ place, message: "Use unconditional PRODUCT_PACKAGES += with literal module names and name DeskClock without a suffix" })
+      }
+      const includeFrom = current
+      for (const child of edges) current = try visit(child, current, includeFrom)
+    }
+    visiting.delete(name)
+    return isInherit ? last : current
   }
-  if (makefiles.length === 0) throw new ProductInputUnreadable({ place: output, message: "No staged launcher makefile; stage the launcher into this overlay first" })
+  for (const target of consumerProductPaths(prepared.size > 0))
+    try visit({ kind: "Inherit", target: vendor + target }, vendor + target)
+  for (const [relative, bytes] of prepared)
+    if (relative !== preparedProduct && preparedMakefiles.has(relative) && clockLines(textOf(bytes)) > 0)
+      throw new ProductInputUnreadable({ place: path.join(output, relative), message: "Declare DeskClock in the product contribution's inherited product.mk" })
   return makefiles
 }
 
 function updaterState(tree: readonly SourceFile[]): UpdaterSource {
   const config = tree.find((file) => file.path === "res/values/config.xml")
-  return config !== undefined && UPDATER_DISABLED.test(textOf(config.bytes)) ? "ReviewedDisabledUpdater" : "EnabledUpdater"
+  if (config !== undefined && !UPDATER_DISABLED.test(textOf(config.bytes))) return "EnabledUpdater"
+  const inventory = tree.map((file) => [file.path, sha256Hex(file.bytes)])
+  return sha256Hex(utf8(JSON.stringify(inventory))) === REVIEWED_UPDATER_SHA256 ? "ReviewedDisabledUpdater" : "ChangedUpdater"
 }
 
-effect function publish(output: string, planned: ReadonlyMap<string, StagedFile>) {
+effect function publish(output: string, product: string, planned: ReadonlyMap<string, StagedFile>) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const failed = (place: string) => (cause: { readonly message: string }) => new ProductInputUnreadable({ place, message: cause.message })
@@ -641,13 +811,41 @@ effect function publish(output: string, planned: ReadonlyMap<string, StagedFile>
       try mapError(files.makeDirectory(path.dirname(target), { recursive: true }), failed(target))
       try mapError(files.writeFile(target, file.bytes, { flag: "wx", mode: file.mode }), failed(target))
     }
-    for (const top of new Set([...planned.keys()].map((relative) => relative.split("/")[0] ?? relative)))
-      try mapError(files.rename(path.join(temporary, top), path.join(output, top)), failed(path.join(output, top)))
+    const published = new Map<string, FileSystem.File.Info>()
+    const occupied = (place: string) => (cause: { readonly message: string; readonly reason: { readonly _tag: string } }) =>
+      cause.reason._tag === "AlreadyExists"
+        ? new ProductRefused({ product, problems: ["OutputExists"], message: `${place} already exists` })
+        : failed(place)(cause)
+
+    const publishFiles = effect {
+      for (const [relative, content] of planned) {
+        const parts = relative.split("/")
+        let parent = output
+        for (const part of parts.slice(0, -1)) {
+          parent = path.join(parent, part)
+          if (published.has(parent)) continue
+          try mapError(files.makeDirectory(parent), occupied(parent))
+          published.set(parent, try mapError(files.lstat(parent), failed(parent)))
+        }
+        const source = path.join(temporary, ...parts)
+        const dest = path.join(output, ...parts)
+        const info = try mapError(files.lstat(source), failed(source))
+        try mapError(files.link(source, dest), occupied(dest))
+        published.set(dest, info)
+        if (sha256Hex(try readBytes(dest)) !== sha256Hex(content.bytes))
+          throw new ProductInputUnreadable({ place: dest, message: "A staged file changed after it was written" })
+      }
+    }
+    try Effect.onExit(Effect.uninterruptible(publishFiles), (result) => Exit.isSuccess(result) ? Effect.void : effect {
+      for (const [place, original] of [...published].reverse()) {
+        const current = files.lstat(place) catch () => undefined
+        if (current === undefined || current.dev !== original.dev || current.type !== original.type ||
+            Option.isNone(current.ino) || Option.isNone(original.ino) || current.ino.value !== original.ino.value) continue
+        if (original.type === "Directory") try Effect.ignore(tryPromise(() => removeEmptyDirectory(place)))
+        else try Effect.ignore(files.remove(place))
+      }
+    })
   })
-  for (const [relative, file] of planned) {
-    const place = path.join(output, ...relative.split("/"))
-    if (sha256Hex(try readBytes(place)) !== sha256Hex(file.bytes)) throw new ProductInputUnreadable({ place, message: "A staged file changed after it was written" })
-  }
 }
 
 export effect function composeProduct(request: ComposeRequest) {
@@ -655,31 +853,33 @@ export effect function composeProduct(request: ComposeRequest) {
   const path = try Path.Path
   const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d, sha256: descriptorSha256 } = try readDescriptor(request.descriptor)
-  const existing: CompositionOutput[] = []
-  for (const output of ALL_OUTPUTS) {
-    if (try files.exists(path.join(request.output, outputName(d, output)))) existing.push(output)
-  }
+  const features = request.contribution === undefined ? [] : preparedContributions.get(request.contribution)
+  if (features === undefined) throw new ProductInputUnreadable({ place: FEATURE_DIRECTORY, message: "The product contribution was not prepared by this process" })
+  const entries = try mapError(files.readDirectory(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  const existing = ALL_OUTPUTS.filter((output) => entries.includes(outputName(d, output)))
   const brandToken = d.brand.toLowerCase()
-  const named = productName(d.productName)
+  const named = sourceProduct(d, productName(d.productName))
   const checked = try verifySource(request.source)
   const checkout = try mapError(files.realPath(request.source.sourceRoot), (cause) => new ProductInputUnreadable({ place: request.source.sourceRoot, message: cause.message }))
   const output = try mapError(files.realPath(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
-  const staged = try mapError(inspectPublishedLauncher(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  const tools = { ...(request.aapt === undefined ? {} : { aapt: request.aapt }), expectedProvisioning: request.provisioning }
+  const staged = try mapError(inspectPublishedLauncher(request.output, tools), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
   if (request.purpose === "Production" && staged.call.stagingMode !== "StageProduction")
     throw new ProductRefused({ product: d.productName, problems: ["LauncherDiffers"], message: `${d.productName} needs a production launcher staging record` })
   const launcher = staged.call.descriptor
-  const consumer = try consumerMakefiles(request.output, d)
+  const consumer = try consumerMakefiles(output, checkout, d, features)
   const boot = try readBootAnimation(request.bootAnimation ?? { kind: "stock" })
   const updater = d.systemUpdater ? try readSourceTree(path.join(aosp, "system-updater")) : []
   const firstRun = d.firstRun ? try readSourceTree(path.join(aosp, "first-run")) : []
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
-  const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
+  const templates = d.device.tag === "PixelProfile" ? try readSourceTree(path.join(aosp, "devices", PIXEL_TEMPLATE_DIRS[d.device.pixelTarget])) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
   const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), 0)
   const planned = new Map<string, StagedFile>()
   const add = (relative: string, bytes: Uint8Array, mode = 0o644) => planned.set(relative, { bytes, mode })
   add("AndroidProducts.mk", utf8(productList(d)))
-  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0 })))
+  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0, features: request.contribution !== undefined })))
+  for (const file of features) add(`${FEATURE_DIRECTORY}/${file.path}`, file.bytes, file.mode)
   for (const file of deviceTemplates(d, templates)) add(file.path, file.bytes, file.mode)
   if (boot.bytes !== undefined) add("brand/bootanimation.zip", boot.bytes)
   for (const file of updater) add(`system-updater/${file.path}`, file.bytes, file.mode)
@@ -702,8 +902,6 @@ export effect function composeProduct(request: ComposeRequest) {
   }
   const problems = compositionProblems(call)
   if (problems.length) throw new ProductRefused({ product: d.productName, problems, message: `${d.productName} cannot be composed: ${problems.join(", ")}` })
-  if (staged.conversion === "ConversionPending") try finalizeNative(request.output)
-  try publish(request.output, planned)
   const digest: Digest = { tag: "Sha256", hex: descriptorSha256 }
   const artifacts: StagedArtifact[] = [...planned.keys()].map((relative) => ({ path: relative, descriptorDigest: digest }))
   const claims: RecordClaim[] = ["ProductStaged"]
@@ -726,16 +924,10 @@ export effect function composeProduct(request: ComposeRequest) {
     artifacts: [...planned].map(([relative, file]) => ({ path: relative, sha256: sha256Hex(file.bytes), descriptorSha256 })),
     claims,
   }
-  try mapError(files.writeFileString(path.join(request.output, "physical-product.json"), `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" }), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  add("physical-product.json", utf8(`${JSON.stringify(record, null, 2)}\n`))
+  if (staged.conversion === "ConversionPending") try finalizeNative(output, tools)
+  try publish(output, d.productName, planned)
   return record
-}
-
-effect function checkoutUpdater(reviewed: readonly SourceFile[], staged: string) {
-  const present: readonly SourceFile[] = readSourceTree(staged) catch (): SourceFile[] => []
-  const digests = new Map(present.map((file) => [file.path, sha256Hex(file.bytes)]))
-  const same = present.length === reviewed.length && reviewed.every((file) => digests.get(file.path) === sha256Hex(file.bytes))
-  const state: UpdaterSource = !same ? "ChangedUpdater" : updaterState(present)
-  return state
 }
 
 function enrollmentMakefile(relative: string): string {
@@ -749,7 +941,6 @@ function updaterOverlay(channel: UpdateChannel, certificate: { readonly sha256: 
 export effect function enrollUpdater(request: EnrollmentRequest) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d } = try readDescriptor(request.descriptor)
   const checkout = try mapError(files.realPath(request.checkout), (cause) => new ProductInputUnreadable({ place: request.checkout, message: cause.message }))
   const vendor = `vendor/${d.vendorDirectory}`
@@ -767,8 +958,11 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
     device: request.channel.device,
     otaCertificate: parseDigest(request.channel.otaCertificateSha256),
   }
+  const staged = readSourceTree(path.join(checkout, vendor, "system-updater")) catch (): SourceFile[] => []
+  const reference = request.aosp === undefined ? undefined : try readSourceTree(path.join(request.aosp, "system-updater"))
+  const reviewed = reference === undefined ? "ReviewedDisabledUpdater" : updaterState(reference)
   const state: EnrollmentCheckout = {
-    updater: try checkoutUpdater(try readSourceTree(path.join(aosp, "system-updater")), path.join(checkout, vendor, "system-updater")),
+    updater: reviewed === "ReviewedDisabledUpdater" ? updaterState(staged) : reviewed,
     updaterInherited: textOf(before).includes(`$(call inherit-product, ${vendor}/system-updater/product.mk)`),
     productMakefileMatches: HEX64.test(request.productMakefileSha256) && sha256Hex(before) === request.productMakefileSha256,
     enrollmentExists: (try files.exists(destination)) || (try files.exists(request.receipt)),

@@ -1,24 +1,14 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { Foreign, promised } from "../edge.vibe"
 
-module node {
-  import { Effect } from "effect"
-
-  /** @throws {never} */
-  export function unrefSleep(ms: number): Effect.Effect<void> {
-    return Effect.callback<void>((resume) => {
-      const timer = setTimeout(() => resume(Effect.void), ms)
-      timer.unref?.()
-      return Effect.sync(() => clearTimeout(timer))
-    })
-  }
+export function unrefSleep(ms: number) {
+  return Effect.sleep(timerDelay(ms))
 }
-import { unrefSleep } from node
-export { unrefSleep }
 
 export function timerDelay(ms: unknown): number {
   const delay = Number(ms)
-  return delay >= 1 && delay <= 2147483647 ? delay : 1
+  if (delay > 2147483647) return 2147483647
+  return delay >= 1 ? delay : 1
 }
 
 export function whenAborted(signal: AbortSignal) {
@@ -39,7 +29,7 @@ export effect function failWhenAborted(signal: AbortSignal) {
 
 export effect function sleepWithAbort(ms: number, abortSignal?: AbortSignal) {
   if (abortSignal?.aborted) throw new Foreign({ cause: abortSignal.reason })
-  if (ms <= 0) return
+  if (!(ms > 0)) return
   const delay = Effect.sleep(timerDelay(ms))
   try (abortSignal ? raceFirst(delay, failWhenAborted(abortSignal)) : delay)
 }
@@ -57,9 +47,17 @@ export type BackoffPolicy = {
 }
 
 export function computeBackoff(policy: BackoffPolicy, attempt: number): number {
-  const base = policy.initialMs * policy.factor ** Math.max(attempt - 1, 0)
-  const jitter = base * policy.jitter * Math.random()
-  return Math.min(policy.maxMs, Math.round(base + jitter))
+  const maxMs = Number.isFinite(policy.maxMs) ? Math.max(0, policy.maxMs) : 0
+  const initialMs = Number.isFinite(policy.initialMs) ? Math.max(0, policy.initialMs) : 0
+  const factor = Number.isFinite(policy.factor) && policy.factor >= 0 ? policy.factor : 1
+  const jitterRatio = Number.isFinite(policy.jitter) ? Math.max(0, policy.jitter) : 0
+  const exponent = Number.isFinite(attempt) ? Math.max(attempt - 1, 0) : 0
+  const base = initialMs * factor ** exponent
+  if (!Number.isFinite(base) || base >= maxMs) {
+    return maxMs
+  }
+  const jitter = jitterRatio > 0 ? base * jitterRatio * Math.random() : 0
+  return Math.min(maxMs, Math.round(base + jitter))
 }
 
 export type RetryConfig = {

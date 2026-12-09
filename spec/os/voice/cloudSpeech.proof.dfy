@@ -777,7 +777,7 @@ lemma minted_ensures(s: CloudSpeech, answer: CloudAnswer)
   reveal alwaysAnEndingSaysWhetherAudioStarted, alwaysADeviceEndIsAFailure, alwaysBatchRequestsAreDistinct;
   reveal stepARefusedKeyIsReportedOnceAndEndsItsRequest, stepTheSessionOpensInOrder, openingRank;
   reveal stepOnlyTheCaptureATurnBeganInPublishesIt, heardCapture;
-  reveal stepAReplySettlesOnce, stepAnEndReleasesRevokesAndReportsOnce, typed2_os__voice__cloudSpeech;
+  reveal stepAReplySettlesOnce, stepAnEndReleasesRevokesAndReportsOnce;
   reveal keyReportVersion, isReplySettled, failedBefore, settledId, closing, endingOf, failureOfEnding, failedAfterAudio, failedBeforeAudio, revokeOwed, replyId;
   if inv(s) && canMinted(s) {
     var actual := minted(s, answer);
@@ -1077,7 +1077,7 @@ lemma deviceEnded_ensures(s: CloudSpeech, cause: DeviceCause)
   reveal alwaysAnEndingSaysWhetherAudioStarted, alwaysADeviceEndIsAFailure, alwaysBatchRequestsAreDistinct;
   reveal stepARefusedKeyIsReportedOnceAndEndsItsRequest, stepTheSessionOpensInOrder, openingRank;
   reveal stepOnlyTheCaptureATurnBeganInPublishesIt, heardCapture;
-  reveal stepAReplySettlesOnce, stepAnEndReleasesRevokesAndReportsOnce, typed2_os__voice__cloudSpeech;
+  reveal stepAReplySettlesOnce, stepAnEndReleasesRevokesAndReportsOnce;
   reveal keyReportVersion, isReplySettled, failedBefore, settledId, closing, endingOf, failureOfEnding, failedAfterAudio, failedBeforeAudio, revokeOwed, replyId;
   if inv(s) && canDeviceEnded(s, cause) {
     var failure := deviceFailure(cause);

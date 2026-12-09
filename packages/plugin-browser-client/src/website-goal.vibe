@@ -1,0 +1,391 @@
+// spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"; spec/browser/websiteGoal.md, "The goal contract keeps the user's entire request and names each requested outcome"; spec/browser/websiteGoal.md, "A separate completion review cites exact quotes under every requirement ID"; spec/browser/websiteGoal.md, "The displayed answer binds to the current cleaned address and page body"; spec/browser/websiteGoal.md, "An active current task can save an answer and only an eligible answer can request completion"; spec/browser/websiteGoal.md, "Expiry deletes the answer for every owner and preserves only a matching completion marker"; spec/browser/websiteGoal.md, "A completed saved result loses its answer at expiry and keeps the task finished"
+import * as GoalSpec from "../gen/browser__websiteGoal.effect.vibe"
+import { field, record } from "./native-command.vibe"
+
+export type WebsiteGoalEntry = GoalSpec.GoalEntry
+export type WebsiteGoalShape = GoalSpec.GoalShape
+export type WebsiteReviewQuote = GoalSpec.ReviewQuote
+export type WebsiteRequirementReview = GoalSpec.RequirementReview
+export type WebsiteEvidenceReview = GoalSpec.EvidenceReview
+export type WebsiteAnswerQuote = GoalSpec.AnswerQuote
+export type WebsiteAnswerCoverage = GoalSpec.AnswerCoverage
+export type WebsiteAnswerInput = GoalSpec.AnswerInput
+export type WebsiteAnswerShape = GoalSpec.AnswerShape
+export type WebsiteHostResultFacts = GoalSpec.HostResult
+export type WebsiteResultTaskShape = GoalSpec.ResultTaskShape
+export type WebsiteSavedAnswerShape = GoalSpec.SavedAnswerShape
+export type WebsiteSaveAttempt = GoalSpec.SaveAttempt
+export type WebsiteExpiryDocument = GoalSpec.ExpiryDocument
+export type WebsiteResultProjection = GoalSpec.ResultProjection
+export type WebsiteResultState = GoalSpec.WebsiteResult
+export type WebsiteResultEvent = GoalSpec.Event
+
+export const WEBSITE_RESULT_RETENTION_MS = GoalSpec.retentionMs
+export const WEBSITE_ANSWER_PREFIX = "The website says: "
+export const WEBSITE_ANSWER_JOINER = " · "
+export const WEBSITE_EXPIRED_MESSAGE = "This website answer expired and was deleted."
+export const initialWebsiteResultState: WebsiteResultState = GoalSpec.initial
+export const absentWebsiteResultProjection: WebsiteResultProjection = GoalSpec.absentView
+
+export const isValidGoalEntry = GoalSpec.validGoalEntry
+export const isValidGoalShape = GoalSpec.validGoalShape
+export const isValidReviewQuote = GoalSpec.validReviewQuote
+export const isValidRequirementReview = GoalSpec.validRequirementReview
+export const computeReviewVerdict = GoalSpec.reviewVerdict
+export const computeReviewAfterAttempt = GoalSpec.reviewAfterAttempt
+export const isObservationKind = GoalSpec.observationKind
+export const isObservedAnswerCoverageValid = GoalSpec.observedAnswerCoverageValid
+export const isObservedAnswerReadable = GoalSpec.observedAnswerReadable
+export const collectAnswerQuoteIds = GoalSpec.answerQuoteIds
+export const hostMayProduceResult = GoalSpec.hostMayProduce
+export const isElapsedRetention = GoalSpec.elapsedRetention
+export const isStoredAnswerValid = GoalSpec.storedAnswerValid
+export const evaluateSaveAnswer = GoalSpec.saveAnswer
+export const isMatchingCompletion = GoalSpec.matchingCompletion
+export const routeAfterGoalSave = GoalSpec.routeAfterSave
+export const evaluateCompletionAdmission = GoalSpec.completionAdmission
+export const evaluateExpireDocument = GoalSpec.expireDocument
+export const projectRetainedResult = GoalSpec.projectRetained
+export const evaluateResultRoute = GoalSpec.resultRoute
+export const boardIncludesResult = GoalSpec.boardIncludes
+
+export type GoalSegmentRole = "requirement" | "constraint" | "context"
+export type GoalRequirementKind = "read" | "navigate" | "authenticate" | "change" | "payment" | "unknown"
+export type GoalSegmentKind = GoalRequirementKind | "none"
+
+export interface CanonicalGoalSegment {
+  readonly id: string
+  readonly text: string
+  readonly role: GoalSegmentRole
+  readonly kind: GoalSegmentKind
+  readonly condition: string
+}
+
+export interface CanonicalGoalContract {
+  readonly goal: string
+  readonly segments: readonly CanonicalGoalSegment[]
+  readonly hasConstraint: boolean
+}
+
+const GOAL_TOP_KEYS = ["segments"] as const
+const SEGMENT_KEYS = ["text", "role", "kind", "condition"] as const
+const REVIEW_TOP_KEYS = ["requirements"] as const
+const REVIEW_ENTRY_KEYS = ["status", "quotes"] as const
+const QUOTE_KEYS = ["sourceId", "text"] as const
+
+function hasExactKeys(obj: object, expected: readonly string[]): boolean {
+  const keys = Object.keys(obj)
+  return keys.length === expected.length && expected.every((key) => Object.prototype.hasOwnProperty.call(obj, key))
+}
+
+function repairWhitespaceSpans(original: string, texts: readonly string[]): readonly string[] | undefined {
+  if (texts.join("") === original) return texts
+  const repaired: string[] = []
+  let cursor = 0
+  for (let i = 0; i < texts.length; i += 1) {
+    const trimmed = texts[i].trim()
+    if (trimmed.length === 0) return undefined
+    const found = original.indexOf(trimmed, cursor)
+    if (found < 0) return undefined
+    const between = original.slice(cursor, found)
+    if (between.trim().length > 0) return undefined
+    const end = found + trimmed.length
+    const isLast = i === texts.length - 1
+    const tail = isLast ? original.slice(end) : ""
+    if (isLast && tail.trim().length > 0) return undefined
+    repaired.push(original.slice(cursor, isLast ? original.length : end))
+    cursor = isLast ? original.length : end
+  }
+  return cursor === original.length && repaired.join("") === original ? repaired : undefined
+}
+
+export function cleanHttpsAddress(address: string): string | undefined {
+  const parsed = URL.parse(address.trim())
+  if (parsed === null || parsed.protocol !== "https:" || parsed.username.length > 0 || parsed.password.length > 0) return undefined
+  return `${parsed.origin}${parsed.pathname}`
+}
+
+export function parseGoalContract(originalRedactedRequest: string, rawModelOutput: unknown): CanonicalGoalContract | undefined {
+  const top = record(rawModelOutput)
+  const rawSegments = top === undefined ? undefined : field(top, "segments")
+  const exactTop = top !== undefined && hasExactKeys(top, GOAL_TOP_KEYS) && Array.isArray(rawSegments)
+  const rawTexts: string[] = []
+  const specEntries: WebsiteGoalEntry[] = []
+  const parsedFields: Array<{ readonly role: string; readonly kind: string; readonly condition: string }> = []
+  if (Array.isArray(rawSegments)) {
+    for (const item of rawSegments) {
+      const seg = record(item)
+      const exactKeys = seg !== undefined && hasExactKeys(seg, SEGMENT_KEYS)
+      const text = seg === undefined ? undefined : field(seg, "text")
+      const role = seg === undefined ? undefined : field(seg, "role")
+      const kind = seg === undefined ? undefined : field(seg, "kind")
+      const condition = seg === undefined ? undefined : field(seg, "condition")
+      const textStr = typeof text === "string" ? text : ""
+      const roleStr = typeof role === "string" ? role : ""
+      const kindStr = typeof kind === "string" ? kind : ""
+      const condStr = typeof condition === "string" ? condition : ""
+      rawTexts.push(textStr)
+      specEntries.push({
+        exactKeys,
+        textNonempty: textStr.length > 0,
+        conditionNonblank: condStr.trim().length > 0,
+        conditionUnits: condStr.length,
+        role: roleStr,
+        kind: kindStr,
+      })
+      parsedFields.push({ role: roleStr, kind: kindStr, condition: condStr })
+    }
+  }
+  const repaired = exactTop && rawTexts.length > 0 ? repairWhitespaceSpans(originalRedactedRequest, rawTexts) : undefined
+  const goalShape: WebsiteGoalShape = {
+    exactKeys: exactTop,
+    goalNonblank: originalRedactedRequest.trim().length > 0,
+    goalUnits: originalRedactedRequest.length,
+    exactSourceText: repaired !== undefined,
+    segments: specEntries,
+  }
+  if (!isValidGoalShape(goalShape) || repaired === undefined) return undefined
+  const segments: CanonicalGoalSegment[] = repaired.map((text, index) => {
+    const entry = parsedFields[index]
+    const role: GoalSegmentRole = entry.role === "requirement" ? "requirement" : entry.role === "constraint" ? "constraint" : "context"
+    const kind: GoalSegmentKind = role === "requirement" ? (entry.kind as GoalRequirementKind) : "none"
+    return { id: `g${index + 1}`, text, role, kind, condition: entry.condition }
+  })
+  return {
+    goal: originalRedactedRequest,
+    segments,
+    hasConstraint: segments.some((segment) => segment.role === "constraint"),
+  }
+}
+
+export interface ReviewSource {
+  readonly id: string
+  readonly text: string
+}
+
+export interface ParsedReviewQuote {
+  readonly sourceId: string
+  readonly text: string
+}
+
+export interface ParsedRequirementReview {
+  readonly requirementId: string
+  readonly requirementKind: GoalRequirementKind
+  readonly status: "supported" | "not-shown" | "contradicted"
+  readonly quotes: readonly ParsedReviewQuote[]
+}
+
+export interface ParsedCompletionReview {
+  readonly verdict: "supported" | "needs-help" | "invalid"
+  readonly nextStep: "supported" | "needs-help" | "retry" | "planner-502"
+  readonly entries: readonly ParsedRequirementReview[]
+}
+
+export function parseCompletionReview(
+  contract: CanonicalGoalContract,
+  sources: readonly ReviewSource[],
+  rawModelOutput: unknown,
+  attempt: number,
+): ParsedCompletionReview {
+  const requirements = contract.segments.filter((segment): segment is CanonicalGoalSegment & { readonly role: "requirement"; readonly kind: GoalRequirementKind } => segment.role === "requirement")
+  const sourceMap = new Map(sources.map((source) => [source.id, source.text]))
+  const top = record(rawModelOutput)
+  const reqObj = top === undefined ? undefined : record(field(top, "requirements"))
+  const exactTopKeys = top !== undefined && hasExactKeys(top, REVIEW_TOP_KEYS) && reqObj !== undefined
+  const reqIds = requirements.map((req) => req.id)
+  const exactRequirementIds = reqObj !== undefined && hasExactKeys(reqObj, reqIds)
+  const specEntries: WebsiteRequirementReview[] = []
+  const parsedEntries: ParsedRequirementReview[] = []
+  if (reqObj !== undefined && exactRequirementIds) {
+    for (const req of requirements) {
+      const entryObj = record(field(reqObj, req.id))
+      const entryExact = entryObj !== undefined && hasExactKeys(entryObj, REVIEW_ENTRY_KEYS)
+      const statusRaw = entryObj === undefined ? undefined : field(entryObj, "status")
+      const quotesRaw = entryObj === undefined ? undefined : field(entryObj, "quotes")
+      const status = statusRaw === "supported" || statusRaw === "not-shown" || statusRaw === "contradicted" ? statusRaw : ""
+      const specQuotes: WebsiteReviewQuote[] = []
+      const parsedQuotes: ParsedReviewQuote[] = []
+      const quotesValidArray = Array.isArray(quotesRaw)
+      if (quotesValidArray) {
+        for (const qRaw of quotesRaw) {
+          const qObj = record(qRaw)
+          const qExact = qObj !== undefined && hasExactKeys(qObj, QUOTE_KEYS)
+          const sourceIdRaw = qObj === undefined ? undefined : field(qObj, "sourceId")
+          const textRaw = qObj === undefined ? undefined : field(qObj, "text")
+          const sourceId = typeof sourceIdRaw === "string" ? sourceIdRaw : ""
+          const text = typeof textRaw === "string" ? textRaw : ""
+          const sourceText = sourceMap.get(sourceId)
+          specQuotes.push({
+            exactKeys: qExact,
+            sourceKnown: sourceText !== undefined,
+            textNonblank: text.trim().length > 0,
+            textUnits: text.length,
+            exactSubstring: sourceText !== undefined && text.length > 0 && sourceText.includes(text),
+          })
+          parsedQuotes.push({ sourceId, text })
+        }
+      }
+      specEntries.push({
+        exactKeys: entryExact && quotesValidArray,
+        requirementKind: req.kind,
+        status,
+        quotes: specQuotes,
+      })
+      if (status !== "") {
+        parsedEntries.push({ requirementId: req.id, requirementKind: req.kind, status, quotes: parsedQuotes })
+      }
+    }
+  }
+  const verdictRaw = computeReviewVerdict({ exactTopKeys, exactRequirementIds, entries: specEntries })
+  const nextRaw = computeReviewAfterAttempt(verdictRaw, attempt)
+  const verdict = verdictRaw === "supported" || verdictRaw === "needs-help" ? verdictRaw : "invalid"
+  const nextStep = nextRaw === "supported" || nextRaw === "needs-help" || nextRaw === "retry" ? nextRaw : "planner-502"
+  return { verdict, nextStep, entries: verdict === "invalid" ? [] : parsedEntries }
+}
+
+export interface ObservedWebsiteAnswer {
+  readonly version: 1
+  readonly goal: CanonicalGoalContract
+  readonly cleanUrl: string
+  readonly excerpts: readonly string[]
+  readonly message: string
+}
+
+export function formatObservedAnswerMessage(excerpts: readonly string[]): string {
+  return `${WEBSITE_ANSWER_PREFIX}${excerpts.join(WEBSITE_ANSWER_JOINER)}`
+}
+
+export function readObservedAnswer(
+  candidate: ObservedWebsiteAnswer,
+  expectedGoal: CanonicalGoalContract,
+  expectedCleanUrl: string,
+  redactedBody: string,
+): ObservedWebsiteAnswer | undefined {
+  const canonicalGoal = JSON.stringify(candidate.goal) === JSON.stringify(expectedGoal)
+  const cleanedExpected = cleanHttpsAddress(expectedCleanUrl)
+  const cleanedCandidate = cleanHttpsAddress(candidate.cleanUrl)
+  const addressMatches = cleanedExpected !== undefined && cleanedCandidate === cleanedExpected
+  const observationOnly = candidate.goal.segments.every((seg) => seg.role !== "requirement" || isObservationKind(seg.kind))
+  const excerptsAllCurrent = candidate.excerpts.every((excerpt) => excerpt.trim().length > 0 && redactedBody.includes(excerpt))
+  const message = formatObservedAnswerMessage(candidate.excerpts)
+  const shape: WebsiteAnswerShape = {
+    versionOne: candidate.version === 1,
+    canonicalGoal,
+    addressMatches,
+    observationOnly,
+    excerptsArray: Array.isArray(candidate.excerpts),
+    excerptsTotal: candidate.excerpts.length,
+    excerptsAllCurrent,
+    messageUnits: message.length,
+  }
+  if (!isObservedAnswerReadable(shape) || candidate.message !== message) return undefined
+  return candidate
+}
+
+export function createObservedAnswer(
+  contract: CanonicalGoalContract,
+  review: ParsedCompletionReview,
+  currentUrl: string,
+  currentRedactedBody: string,
+): ObservedWebsiteAnswer | undefined {
+  const cleanUrl = cleanHttpsAddress(currentUrl)
+  if (cleanUrl === undefined) return undefined
+  const requirements = contract.segments.filter((seg) => seg.role === "requirement")
+  const textIds = new Map<string, number>()
+  const idTexts = new Map<number, string>()
+  let nextId = 1
+  const idOf = (text: string): number => {
+    const existing = textIds.get(text)
+    if (existing !== undefined) return existing
+    const assigned = nextId++
+    textIds.set(text, assigned)
+    idTexts.set(assigned, text)
+    return assigned
+  }
+  const coverage: WebsiteAnswerCoverage[] = review.entries.map((entry) => ({
+    requirementKind: entry.requirementKind,
+    onceSupported: entry.status === "supported",
+    quotes: entry.quotes.map((quote) => ({
+      sourceIsCurrent: quote.sourceId === "current",
+      inRedactedBody: quote.text.trim().length > 0 && currentRedactedBody.includes(quote.text),
+      exactTextId: idOf(quote.text),
+    })),
+  }))
+  const coverageValid = isObservedAnswerCoverageValid({
+    goalRevalidated: contract.segments.length > 0,
+    reportsAllSupported: review.verdict === "supported",
+    requirementCountMatches: review.entries.length === requirements.length,
+    coverage,
+  })
+  if (!coverageValid) return undefined
+  const excerptIds = collectAnswerQuoteIds(coverage)
+  const excerpts = excerptIds.map((id) => idTexts.get(id)).filter((text): text is string => text !== undefined)
+  const candidate: ObservedWebsiteAnswer = {
+    version: 1,
+    goal: contract,
+    cleanUrl,
+    excerpts,
+    message: formatObservedAnswerMessage(excerpts),
+  }
+  return readObservedAnswer(candidate, contract, cleanUrl, currentRedactedBody)
+}
+
+export interface BoardAnswerItem {
+  readonly taskId: string
+  readonly cleanUrl: string
+  readonly observedAt: number
+  readonly message: string
+}
+
+export function validateBoardAnswerList(
+  rawItems: readonly BoardAnswerItem[],
+  responseGeneration: number,
+  currentGeneration: number,
+  previous: readonly BoardAnswerItem[],
+): readonly BoardAnswerItem[] {
+  if (responseGeneration !== currentGeneration) return previous
+  const valid: BoardAnswerItem[] = []
+  for (const item of rawItems) {
+    if (item.taskId.trim().length === 0) continue
+    if (!Number.isSafeInteger(item.observedAt) || item.observedAt <= 0) continue
+    if (cleanHttpsAddress(item.cleanUrl) === undefined) continue
+    if (item.message.trim().length === 0 || item.message.length > 400) continue
+    valid.push(item)
+  }
+  return valid
+}
+
+export interface WebsiteResultModel {
+  state(): WebsiteResultState!!
+  step(event: WebsiteResultEvent): (WebsiteResultState | undefined)!!
+  receive(input: unknown): (WebsiteResultState | undefined)!!
+  saveReading(reading: WebsiteSavedAnswerShape, clock: number, ownerCurrent: boolean): (WebsiteResultState | undefined)!!
+  completeReading(ownerCurrent: boolean, unresolved: boolean): (WebsiteResultState | undefined)!!
+  sweepReading(clock: number): (WebsiteResultState | undefined)!!
+}
+
+export effect function makeWebsiteResultModel(start: WebsiteResultState = GoalSpec.initial): WebsiteResultModel!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(GoalSpec.machine(start), scope)
+  const machine = Context.get(built, GoalSpec.Machine)
+  effect function step(event: WebsiteResultEvent): (WebsiteResultState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      return next
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (WebsiteResultState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    saveReading: (reading, clock, ownerCurrent) => step({ type: "saveReading", reading, clock, ownerCurrent }),
+    completeReading: (ownerCurrent, unresolved) => step({ type: "completeReading", ownerCurrent, unresolved }),
+    sweepReading: (clock) => step({ type: "sweepReading", clock }),
+  }
+}

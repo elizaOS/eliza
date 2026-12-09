@@ -19,6 +19,7 @@ import {
 import { InvalidJournalRequest, createActionJournalClient, createDeferredDeletions, nextStep } from "../../src/bridges/action-journal.vibe"
 import { DATA_RESET_UNCONFIRMED, reviewDataReset } from "../../src/bridges/reset.vibe"
 import type { DeletionClock } from "../../src/bridges/deletion-window.vibe"
+import { type WindowState } from "../../gen/os__android__deletionWindow.effect.vibe"
 
 module android {
   import { claimDeletion, deletionDeadline } from "../../gen/os__android__deletionWindow.effect.vibe"
@@ -175,7 +176,7 @@ it.live("A reviewed deletion keeps Undo for ten seconds on its review clock, and
   const stranger = claimDeletion(queued, "owner-2", later(1_000), "ClaimUndo")
   const changedClock = claimDeletion(queued, "owner-1", { ...clock, continuity: "boot-2" }, "ClaimUndo")
 
-  const row = (phase: "Queued" | "Paused" | "Dispatching" | "Undone" | "UnknownOutcome", window: "WindowOpen" | "WindowExpired" | "ClockChanged", id: string) =>
+  const row = (phase: "Queued" | "Paused" | "Dispatching" | "Undone" | "UnknownOutcome", window: WindowState, id: string) =>
     ({ kind: "CalendarEvent" as const, id, phase, window, hold: "NotHeld" as const, expiresAt: deadline.expiresAt, title: id === "untitled" ? null : `Event ${id}`, record: null })
   const rows = [row("Queued", "WindowOpen", "a"), row("Queued", "WindowExpired", "b"), row("Queued", "ClockChanged", "c"), row("Paused", "WindowExpired", "d"), row("Dispatching", "WindowExpired", "e"), row("UnknownOutcome", "WindowExpired", "untitled"), row("Undone", "WindowOpen", "g")]
   const notices = rows.map(deletionNoticeOf)

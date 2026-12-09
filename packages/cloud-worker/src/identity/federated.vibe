@@ -4,6 +4,7 @@ import {
   apply, authorizeRefusal, googleSignInPerIp, canBegin, canExchange, canExpireCode, canExpireNative, canIssueNative, codeRefusal, decodeState, elapse, initial, isIssued, isOpen, lateCallbackError, nativeBackupVerdict, nativeRefusal, nativeVerdict,
   type AttemptStep, type AuthorizeRequest, type CodeBinding, type Event, type GoogleAttempt, type GoogleCallback, type NativeBackupBinding, type NativeBackupPresenter, type NativeProof, type NativePurpose, type NativeVerdict, type NotAState, type PkceMethod, type Rejected, type ReturnError
 } from "../../gen/cloud__identity__federatedSignIn.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { clientCheck, nativeGoogleCheck, nativeGoogleRefusal, type ClientRequest } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { FirstFactorOutcome } from "../../gen/cloud__identity__secondFactor.effect.vibe"
 import { refused, Refused, wireName, type Refusal } from "../http/refusal.vibe"
@@ -16,7 +17,7 @@ import { admitCheck } from "../shared/rate-limit.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
-import { landAccount, type Identity } from "./accounts.vibe"
+import { domainOfEmail, landAccount, type Identity } from "./accounts.vibe"
 import { clientAddress } from "./code-challenges.vibe"
 import { afterFirstFactor } from "./second-factor.vibe"
 
@@ -35,6 +36,7 @@ export interface VerifiedGoogle {
   readonly proof: NativeProof
   readonly identity: Identity
   readonly verifiedEmail: string | undefined
+  readonly hostedDomain: string | undefined
   readonly givenName: string | undefined
   readonly expiresAt: number
   readonly verdict: NativeVerdict
@@ -90,12 +92,14 @@ const environments: Readonly<Record<string, ClientRequest["environment"] | undef
 const callbackPath = "/api/v1/auth/google/callback"
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" }
 
-effect function applyAt(attempt: GoogleAttempt, timed: Timed): AttemptStep!Rejected {
+export type AttemptStepped = Proven<AttemptStep, "cloud__identity__federatedSignIn", Event>
+
+effect function applyAt(attempt: GoogleAttempt, timed: Timed): AttemptStepped!Rejected {
   const current = timed.now > attempt.now ? (try apply(attempt, { type: "elapse", elapsed: timed.now - attempt.now })).state : attempt
   return try apply(current, timed.event)
 }
 
-export const attemptRows: MachineRows<GoogleAttempt, Timed, AttemptStep, Rejected, NotAState> = { table: "oauth_attempts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
+export const attemptRows: MachineRows<GoogleAttempt, Timed, AttemptStepped, Rejected, NotAState> = { table: "oauth_attempts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 function advanced(attempt: GoogleAttempt, now: number): GoogleAttempt {
   return now > attempt.now ? elapse(attempt, now - attempt.now) : attempt
@@ -262,7 +266,7 @@ effect function finishCallback(browser: Browser, code: string) {
     }
     const { identity } = exchanged
     try step(tx, browser.key, { type: "providerResult", success: true, hasAccount: true, answer: exchanged.kind }, now, { google_verifier: null })
-    try step(tx, browser.key, { type: "accountResult", success: true }, now, { google_subject: identity.subject, verified_email: identity.verifiedEmail ?? null, given_name: identity.givenName ?? null })
+    try step(tx, browser.key, { type: "accountResult", success: true }, now, { google_subject: identity.subject, verified_email: identity.verifiedEmail ?? null, hosted_domain: identity.hostedDomain ?? null, given_name: identity.givenName ?? null })
     return (try step(tx, browser.key, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" }, now, { code_digest: tokenDigest(issued) })).state
   })
   return returned(browser, attempt, issued)
@@ -292,7 +296,7 @@ function bindingOf(row: Row, body: typeof ExchangeBody.Type): CodeBinding {
 }
 
 effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
-  const row = (try tx.query("SELECT key, client_id, redirect_uri, challenge_digest, google_subject, verified_email, given_name FROM oauth_attempts WHERE code_digest = $1", [tokenDigest(body.code)]))[0]
+  const row = (try tx.query("SELECT key, client_id, redirect_uri, challenge_digest, google_subject, verified_email, hosted_domain, given_name FROM oauth_attempts WHERE code_digest = $1", [tokenDigest(body.code)]))[0]
   if (row === undefined) return refusedBy(codeRefusal({ tag: "NoCode" }, now))
   const key = toText(row.key) ?? ""
   const before = try current(tx, key, now)
@@ -302,10 +306,13 @@ effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
   }
   const binding = bindingOf(row, body)
   if (binding !== "BindingMatches") return refusedBy(codeRefusal(before.code, now))
-  const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name))
+  const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+  const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name),
+    domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: toText(row.hosted_domain) })
   const answer = try afterFirstFactor(tx, landed, body.clientId, now)
   const factorOutcome: FirstFactorOutcome = answer.status === "mfa_required" ? "SecondFactorRequired" : "SessionStarts"
-  try step(tx, key, { type: "exchange", binding, factorOutcome }, now)
+  const exchanged = try step(tx, key, { type: "exchange", binding, factorOutcome }, now)
+  fileSpent(exchanged.out)
   return { kind: "done", value: answer } as const
 }
 
@@ -432,6 +439,7 @@ export effect function verifyNativeGoogle(tx: Tx, presented: NativePresentation)
     proof,
     identity: { method: "GoogleSignIn", subject: token.subject },
     verifiedEmail: token.verifiedEmail,
+    hostedDomain: token.hostedDomain,
     givenName: token.givenName,
     expiresAt: token.expiresAt,
     verdict
@@ -447,7 +455,11 @@ export effect function spendNativeGoogle(tx: Tx, verified: VerifiedGoogle, facto
   const stepped = try step(tx, verified.challengeId, { type: "presentIdToken", proof, factorOutcome }, at)
   const spent = stepped.state.native
   if (spent.tag !== "ChallengeUsed") throw new Refused({ refusal: nativeRefusal("NativeUnknown") })
-  return { verdict, yielded: spent.usedAs, now: at }
+  return { verdict, yielded: spent.usedAs, now: at, step: stepped.out }
+}
+
+export function fileSpent(spent: AttemptStepped): void {
+  for (const done of spent.out) fileReceipt("cloud__identity__federatedSignIn", done, spent)
 }
 
 export effect function googleLinkChallenge(userId: string, request: typeof NativeBody.Type, now: number) {
@@ -457,8 +469,11 @@ export effect function googleLinkChallenge(userId: string, request: typeof Nativ
 export effect function googleLinkProof(input: { readonly userId: string; readonly challengeId: string; readonly idToken: string; readonly codeVerifier: string; readonly now: number }) {
   return try inTransaction(effect (tx: Tx) => {
     const verified = try verifyNativeGoogle(tx, { challengeId: input.challengeId, idToken: input.idToken, presenter: { kind: "link", userId: input.userId, codeVerifier: input.codeVerifier } })
-    try spendNativeGoogle(tx, verified, "SessionStarts")
-    return { subject: verified.identity.subject, provenEmail: verified.verifiedEmail }
+    fileSpent((try spendNativeGoogle(tx, verified, "SessionStarts")).step)
+    const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+    const email = verified.verifiedEmail
+    const outsideAuthority = domain !== undefined && domainOfEmail(email) === domain && verified.hostedDomain !== domain
+    return { subject: verified.identity.subject, provenEmail: outsideAuthority ? undefined : email }
   })
 }
 

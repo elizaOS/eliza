@@ -1,7 +1,7 @@
-// spec/agent/deviceActions/index.md, "Only the original applied read with the retained hint opens a completion before its deadline"; spec/agent/deviceActions/index.md, "A read's follow-up is offered only after its reply was delivered, as its own family continued it"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/deviceActions/index.md, "A durable claim allows at most one inference, even after a lost outcome"; spec/agent/deviceActions/index.md, "Cancelling never undoes a delivered reply"; spec/agent/deviceActions/operations.md, "A latest-sender read is answered in fixed words from its approved result, and the model is offered the whole address only when the device negotiated it"
+// spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"; spec/agent/deviceActions/index.md, "Only the original applied read with the retained hint opens a completion before its deadline"; spec/agent/deviceActions/index.md, "A read's follow-up is offered only after its reply was delivered, as its own family continued it"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/deviceActions/index.md, "A durable claim allows at most one inference, even after a lost outcome"; spec/agent/deviceActions/index.md, "Cancelling never undoes a delivered reply"; spec/agent/deviceActions/operations.md, "A latest-sender read is answered in fixed words from its approved result, and the model is offered the whole address only when the device negotiated it"
 module node {
   import { Effect, Result, Schema } from "effect"
-  import { ElizaError, ModelType, stringToUuid, validateUuid, type AgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import { ElizaError, ModelType, stringToUuid, validateUuid, withOwnerReplyScope, type AgentRuntime, type Memory, type UUID } from "@elizaos/core"
   import { canClaimCompletion, completionDeadline, followUpOffered, type DeviceRequest } from "../../gen/agent__deviceActions.effect.vibe"
   import { completableRead } from "../../gen/agent__deviceActions__operations.ts"
   import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
@@ -193,9 +193,11 @@ module node {
       const turn = AbortSignal.any([signal, cancelled.signal])
       try {
         const original = await originalMessage(hint)
-        const next = await followUp(record, original, hint, header)
-        const text = next?.text ?? await infer(record, claimed, original,
-          AbortSignal.any([turn, AbortSignal.timeout(Math.max(0, completionDeadline(claimed) - Date.now()))]))
+        const { next, text } = await withOwnerReplyScope(original.roomId, async (shown) => {
+          const followed = await followUp(record, original, hint, header)
+          return { next: followed, text: shown(followed?.text ?? await infer(record, claimed, original,
+            AbortSignal.any([turn, AbortSignal.timeout(Math.max(0, completionDeadline(claimed) - Date.now()))]))) }
+        })
         const kept: Kept = { text: runtime.redactSecrets(text), ...(next?.checked === undefined ? {} : { next: next.checked.operation }) }
         if (!await runtime.setCache(cacheKey(hint), kept)) throw new CompletionFailed("The reply was not kept")
         const prepared = await send(record.machine, { type: "prepareCompletion" }, by)

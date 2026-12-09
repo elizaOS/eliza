@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "character": { "name": "Eliza", "system": "You are the agent under development in the console." },
+  "policy": {
+    "actions": { "allowed": ["REPLY", "IGNORE", "NONE"] },
+    "plugins": { "load": ["@elizaos/plugin-inbox"] }
+  },
+  "model": { "backend": "none" },
+  "embeddings": "none",
+  "persistMemory": true,
+  "callerRole": "owner"
+}

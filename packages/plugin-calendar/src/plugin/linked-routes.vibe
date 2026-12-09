@@ -21,14 +21,14 @@ export interface LinkedSyncWorker {
 const base = "/api/lifeops/calendar"
 const Text = Schema.String.check(Schema.makeFilter((text) => text.trim() !== "" && text.length <= 1024))
 const Revision = Schema.Number.check(Schema.makeFilter((value) => Number.isSafeInteger(value) && value >= 0))
-const Destination = Schema.Struct({ connectorAccountId: Text, providerCalendarId: Text })
+const Destination = Schema.Struct({ connectorAccountId: Text, providerCalendarId: Text, grantId: Schema.optionalKey(Text) })
 const reviewed = { expectedRevision: Revision, idempotencyKey: Text, review: Schema.optionalKey(Text) }
 const ControlBody = Schema.Union([
   Schema.Struct({ operation: Schema.Literals(["pause", "resume"]), ...reviewed }),
   Schema.Struct({ operation: Schema.Literal("recover"), dispatchReference: Text, ...reviewed }),
   Schema.Struct({ operation: Schema.Literal("select"), destination: Schema.NullOr(Destination), ...reviewed }),
 ])
-const LinkBody = Schema.Struct({ localEventId: Text, connectorAccountId: Text, providerCalendarId: Text, expectedLocalRevision: Text, idempotencyKey: Text })
+const LinkBody = Schema.Struct({ localEventId: Text, connectorAccountId: Text, providerCalendarId: Text, grantId: Schema.optionalKey(Text), expectedLocalRevision: Text, idempotencyKey: Text })
 const Mapping = Schema.Struct({
   linkId: Text, localEventId: Text, destination: Schema.NullOr(Destination), providerEventId: Schema.NullOr(Schema.String), handoffKey: Schema.String,
   localOnly: Schema.Boolean, staged: Schema.Boolean, state: Schema.Literals(["clean", "dirty", "conflicted", "quarantined", "paused", "local_only"]),
@@ -57,15 +57,20 @@ function failed(error: { readonly _tag: string; readonly code?: string; readonly
 }
 
 function candidateOf(row: CalendarSummary): LinkedCalendarCandidate {
-  return { connectorAccountId: row.connectorAccountId, providerCalendarId: row.calendarId, side: row.side, accessRole: row.accessRole,
-    primary: row.primary, accountEmail: row.accountEmail }
+  return {
+    connectorAccountId: row.connectorAccountId, providerCalendarId: row.calendarId,
+    ...(row.grantId === "" ? {} : { grantId: row.grantId }),
+    side: row.side, accessRole: row.accessRole,
+    primary: row.primary, accountEmail: row.accountEmail, summary: row.summary,
+  }
 }
 
 async function checkDestination(held: LinkedRouteContext, destination: LinkedCalendarDestination): Promise<LinkedCalendarDestinationCheck> {
   const account = await runPromise(held.host.active())
   const rows = (await runPromise(held.host.calendars())) ?? []
   const row = rows.find((found) => found.provider === "google" && found.connectorAccountId === destination.connectorAccountId
-    && found.calendarId === destination.providerCalendarId)
+    && found.calendarId === destination.providerCalendarId
+    && (destination.grantId === undefined || found.grantId === destination.grantId))
   return {
     ownerSource: row?.side === "owner", writable: row?.accessRole === "owner" || row?.accessRole === "writer",
     sameSource: row !== undefined, sameSelectionVersion: row !== undefined,
@@ -73,11 +78,13 @@ async function checkDestination(held: LinkedRouteContext, destination: LinkedCal
   }
 }
 
+error CorruptSyncSlot { slot: string }
+
 effect function storageOver(cache: CalendarCache) {
   const store = try cacheKeyValueStore(cache)
   effect function readSlot(slot: string) {
     const raw = try store.get(slot)
-    return raw === undefined ? null : try Effect.try({ try: (): unknown => JSON.parse(raw), catch: () => new Error(`The calendar sync slot ${slot} is not JSON`) })
+    return raw === undefined ? null : try Effect.try({ try: (): unknown => JSON.parse(raw), catch: () => new CorruptSyncSlot({ slot }) })
   }
   const storage: CalendarLinkStorage = {
     read: (slot) => runPromise(readSlot(slot)),
@@ -153,10 +160,12 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
     { method: "GET", path: `${base}/sync-control/destinations`, handler: () => withControl(async (held, control) => {
       const rows = ((await runPromise(held.host.calendars())) ?? []).filter((row) => row.provider === "google")
       const account = await runPromise(held.host.active())
-      const approved = rows.find((row) => account !== undefined && row.connectorAccountId === account.accountId)?.accountEmail ?? null
+      const approved = [...new Set(rows.flatMap((row) =>
+        account !== undefined && row.connectorAccountId === account.accountId && row.accountEmail !== null
+          ? [row.accountEmail] : []))]
       return settle(control.read(), (now) => {
         const candidates = rows.map(candidateOf)
-        const chosen = chooseLinkDestination(now.destination, candidates, approved)
+        const chosen = chooseLinkDestination(now.destination, candidates, approved.length === 0 ? null : approved)
         return { status: 200, body: { revision: now.revision, choice: chosen.choice, destination: chosen.destination, candidates } }
       })
     }) },
@@ -176,12 +185,17 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
       const body = decodeLink(input.body)
       if (Option.isNone(body)) return invalid("link")
       const request = body.value
-      const destination = { connectorAccountId: request.connectorAccountId, providerCalendarId: request.providerCalendarId }
+      const destination: LinkedCalendarDestination = {
+        connectorAccountId: request.connectorAccountId,
+        providerCalendarId: request.providerCalendarId,
+        ...(request.grantId === undefined ? {} : { grantId: request.grantId }),
+      }
       const linkId = `linked-calendar:${await runPromise(digestText(JSON.stringify([held.agentId, request.idempotencyKey])))}`
       const current = await runPromise(Effect.result(control.read()))
       if (Result.isFailure(current)) return failed(current.failure)
       const selected = current.success.destination
-      if (selected === null || selected.connectorAccountId !== destination.connectorAccountId || selected.providerCalendarId !== destination.providerCalendarId) {
+      if (selected === null || selected.connectorAccountId !== destination.connectorAccountId || selected.providerCalendarId !== destination.providerCalendarId
+        || (selected.grantId ?? "") !== (destination.grantId ?? "")) {
         return refused(409, "LINKED_CALENDAR_DESTINATION_NOT_SELECTED", "Link events only to the calendar chosen for sync.")
       }
       if (!destinationWritable(await checkDestination(held, destination))) {

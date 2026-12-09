@@ -2,20 +2,28 @@
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
 installNodeRuntimeAdapters()
 
-export { startAgent, type AgentStatus, type RunningAgent } from "./host/process.vibe"
+export { startAgent, type AgentStatus, type RunningAgent, type SwapReport } from "./host/process.vibe"
+export { type PluginReload, type SwapResult } from "./host/compose.vibe"
 export { AGENT_EXIT_CODES, exitClass, exitCode, parseLaunch, type ExitClass, type LaunchDocument } from "./host/launch.vibe"
 export { ModuleRefused, routePrefix, type AgentModule, type AgentPlugin, type ModuleContext, type ModuleFactory, type PublishEvent, type ViewFeeds } from "./host/module.vibe"
-export { admitRoute, defineRoutes, readTurnContext, type LocalRoute, type Route, type RouteGroup, type RouteInput, type RouteList, type TurnContext } from "@elizaos/agent"
+export { admitRoute, defineRoutes, EndpointRefused, knownZone, localRead, localRoute, readTurnContext, type LocalRoute, type Route, type RouteGroup, type RouteInput, type RouteList, type TurnContext } from "@elizaos/agent"
 export { type ActionResultFrame, type ReplyFrame } from "./conversation/stream.vibe"
 export { publishEventServiceType, type PublishEventService } from "./conversation/events.vibe"
 export { recordOf as deviceConversation } from "./conversation/conversations.vibe"
 export { type TurnReply } from "./conversation/turns.vibe"
-export { activityLabel, offeredActions, offeredOnlyWhere, showsApp, turnNotes } from "./conversation/planning.vibe"
-export { cloudServiceType, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService, type GoogleAdmission, type GoogleChange } from "./models/cloud-link.vibe"
-export { scheduledTasksServiceType, type FireResult, type ScheduledTasksApi, type VerbRequest, type VerbResult } from "./schedule/scheduled-task-routes.vibe"
+export { activityLabel, agentCache, offeredActions, offeredOnlyWhere, showsApp, turnNotes } from "./conversation/planning.vibe"
+export { ownerMessageService } from "./conversation/message-service.vibe"
+export {
+  configurePlannerProfile, GET_LIVE_CONTEXT_NAME, plannerProfileOf, registerAppGuideSections, registerLiveContextScope, RUN_ACTION_NAME, TOOL_SEARCH_NAME,
+  type AppGuideSection, type LiveContextScope, type PlannerProfile,
+} from "./conversation/planner-profile.vibe"
+export { cloudLinkServiceKey, cloudServiceType, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService, type GoogleAdmission, type GoogleChange } from "./models/cloud-link.vibe"
+export { ownerApprovals } from "./approvals/queue.vibe"
+export { scheduledTasksServiceKey, scheduledTasksServiceType, type FireResult, type ScheduledTasksApi, type VerbRequest, type VerbResult } from "./schedule/scheduled-task-routes.vibe"
+export { viewHostServiceKey, viewHostServiceType, type ViewHostServiceContract } from "./views/module.vibe"
 export { type Created, type DeliveryPort, type NewTask, type ScheduledTaskView } from "./schedule/scheduled-tasks.vibe"
 export { promptTriggersServiceType, type Fired, type PromptTriggersApi } from "./schedule/triggers.vibe"
-export { type SavedTrigger, type TriggerDraft, type TriggerTiming, type TriggerWrite } from "./schedule/trigger-routes.vibe"
+export { type SavedTrigger, type TriggerDraft, type TriggerRemoval, type TriggerTiming, type TriggerWrite } from "./schedule/trigger-routes.vibe"
 export {
   createScheduledTask, getScheduledTask, listScheduledTasks, NoScheduledTask, scheduledTaskByKey, scheduledTaskKeeping, ScheduleStoreUnavailable, StaleRevision, TaskIdTaken,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask,
@@ -43,4 +51,4 @@ export {
   type AuthorizedTaskGoal, type TaskActuator, type TaskCleanupReason, type TaskDispatchContext, type TaskGoalAuthorizer,
   type TaskModulePorts, type TaskPresentation, type TaskPresentationPorts,
 } from "./tasks/module.vibe"
-export { runAgentCli, type AgentCli, type ResidentHost } from "./cli.vibe"
+export { runAgentCli, type AgentCli, type ReloadChannel, type ResidentHost } from "./cli.vibe"

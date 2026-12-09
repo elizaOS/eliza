@@ -403,17 +403,28 @@ lemma beginListener_ensures(s: Turns)
   ensures (inv(s) ==> canBeginListener(s) ==> stepCloseIsPermanent(s, beginListener(s)))
   ensures (inv(s) ==> canBeginListener(s) ==> stepTelemetryCannotChangeResult(s, "beginListener", beginListener(s)))
 {
+  hide *;
+  reveal inv, canBeginListener, beginListener, currentEvent, topFrame, nthOr2_core__turnControllers, replaceTop, removeAt0_core__turnControllers;
   if inv(s) && canBeginListener(s) {
     var after := beginListener(s);
     var noticeId := currentEvent(s).noticeId;
     LookupNoticeCursor(s, noticeId);
     forall i | 0 <= i < |s.controllers.notices|
       ensures forall generation :: generation in after.controllers.notices[i].delivered ==> generation <= after.controllers.notices[i].cursor
-    { assert s.controllers.notices[i] in s.controllers.notices; }
+    {
+      reveal alwaysNoticesUnique;
+      var before := s.controllers.notices[i];
+      assert before in s.controllers.notices;
+      assert forall generation :: generation in before.delivered ==> generation <= before.cursor;
+      if before.id == noticeId {
+        assert before.cursor < nextTurnListener(s.controllers, noticeId).generation;
+      }
+    }
     NoticeIdentityMap(s, after);
     ListenersUnchangedFilters(s, after);
     TurnsFrame(s, after); GroupFrame(s, after); RetainSame(s, after); StepsFrame(s, "beginListener", after);
     TopKind(s);
+    assert topFrame(s).EventFrameKind? by { reveal noEventFrame; }
     EventPopClosed(s, after, |s.frames| - 1);
     BeginListenerFrames(s);
     EventBottom(s, after, |s.frames| - 1);
@@ -1443,16 +1454,24 @@ lemma {:induction false} ReturnRoomShape(s: Turns, after: Turns) returns (keep: 
   ensures after.controllers.turns == s.controllers.turns && after.controllers.notices == s.controllers.notices
   ensures after.turnGroups == s.turnGroups && after.groups == s.groups
 {
+  hide *;
   var n := |s.frames|;
-  TopKind(s);
-  var top := s.frames[n - 1];
-  if n >= 2 && s.frames[n - 2].GlobalFrameKind? && top.fromGlobal && top.changedSignal {
-    var below := s.frames[n - 2];
+  assert n > 0 by { reveal canReturnRoomAbort, topFrame, nthOr2_core__turnControllers; }
+  var popped := removeAt0_core__turnControllers(s.frames, n - 1);
+  assert popped == s.frames[..n - 1] by { reveal removeAt0_core__turnControllers; }
+  var below := nthOr2_core__turnControllers(popped, |popped| - 1, CleanupFrameKind(0));
+  assert below == (if n >= 2 then s.frames[n - 2] else CleanupFrameKind(0)) by { reveal nthOr2_core__turnControllers; }
+  var returned := currentAbortReturn(s);
+  assert after.controllers.turns == s.controllers.turns && after.controllers.notices == s.controllers.notices &&
+    after.turnGroups == s.turnGroups && after.groups == s.groups by { reveal returnRoomAbort; }
+  if below.GlobalFrameKind? && returned.fromGlobal && returned.changedSignal {
     keep := n - 2;
-    assert after.frames == s.frames[..keep] + [GlobalFrameKind(below.groups, below.cursor, below.reason, below.abortedRooms + [top.abortRoom])];
+    var global := GlobalFrameKind(below.groups, below.cursor, below.reason, below.abortedRooms + [returned.abortRoom]);
+    assert after.frames == replaceTop(popped, global) by { reveal returnRoomAbort; }
+    assert after.frames == s.frames[..keep] + [global] by { reveal replaceTop, removeAt0_core__turnControllers; }
   } else {
     keep := n - 1;
-    assert after.frames == s.frames[..keep];
+    assert after.frames == popped by { reveal returnRoomAbort; }
   }
 }
 
