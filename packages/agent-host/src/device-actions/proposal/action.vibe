@@ -8,6 +8,7 @@ module node {
   import { deviceProposalAction } from "../../../gen/agent__plugins__profile.effect.vibe"
   import { deviceCallReach } from "../../../gen/agent__conversation__planning.ts"
   import { progressContexts, turnElsewhere, turnNotes, turnReadsFirst, turnReplyChecks, turnToolForms, type TurnToolForm } from "../../conversation/planning.vibe"
+  import { plannerProfileOf } from "../../conversation/planner-profile.vibe"
   import { bindingHash, deviceOperationTypes, readOperation, type DeviceOperation } from "@elizaos/agent"
   import { conversationRequests, openRequest, type DeviceRequestRecord, type DeviceStoreUnavailable } from "../store.vibe"
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
@@ -106,14 +107,29 @@ module node {
     return familyFor(runtime, input)?.prepare?.(input) ?? input
   }
 
+  function opTypeOf(form: ProposalForm): string | undefined {
+    const properties = form.schema.properties as Record<string, { const?: unknown; enum?: readonly unknown[] }> | undefined
+    const field = properties?.type
+    if (typeof field?.const === "string") return field.const
+    if (Array.isArray(field?.enum) && typeof field.enum[0] === "string") return field.enum[0]
+    return undefined
+  }
+
   function toolForm(runtime: IAgentRuntime, device: NegotiatedDevice): TurnToolForm | undefined {
-    const forms = offeredForms(runtime, device)
-    if (forms.length === 0) return undefined
-    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => forms.includes(form)))
-    const fragments = [guidance, outcomesGuidance, ...forms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
+    const allForms = offeredForms(runtime, device)
+    if (allForms.length === 0) return undefined
+    const directOps = plannerProfileOf(runtime).directDeviceOps
+    const directSet = directOps === undefined || directOps.length === 0 ? undefined : new Set(directOps)
+    const forms = directSet === undefined ? allForms : allForms.filter((form) => {
+      const opType = opTypeOf(form)
+      return opType !== undefined && directSet.has(opType)
+    })
+    const activeForms = forms.length > 0 ? forms : allForms
+    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => activeForms.includes(form)))
+    const fragments = [guidance, outcomesGuidance, ...activeForms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
     return {
       description: [...new Set(fragments)].join(" "),
-      parameters: { operation: { description: operationText, anyOf: sharedBranches(forms.map(({ schema }) => schema)) } },
+      parameters: { operation: { description: operationText, anyOf: sharedBranches(activeForms.map(({ schema }) => schema)) } },
     }
   }
 

@@ -1,6 +1,6 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
-import type { GenerateTextParams } from "@elizaos/core"
+import type { GenerateTextParams, ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
 import { maxCueLength } from "./reply-text.vibe"
@@ -8,6 +8,7 @@ import { maxCueLength } from "./reply-text.vibe"
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type RecordedScalar = string | number | boolean
 type RecordedValue = RecordedScalar | RecordedValue[] | { [key: string]: RecordedValue }
+export type RecordedArgs = Exclude<ToolCall["arguments"], string>
 type RecordedArgument = [name: string, value: RecordedValue]
 
 export type RecordedStep = {
@@ -16,9 +17,28 @@ export type RecordedStep = {
   outcome: RecordedOutcome
 }
 
+export type RecordedToolCall = {
+  id: string
+  name: string
+  arguments: string | RecordedArgs
+}
+
+export type RecordedToolResult = {
+  toolCallId: string
+  name: string
+  content: string
+}
+
+export type RecordedExchange = {
+  content: string | null
+  toolCalls: RecordedToolCall[]
+  toolResults: RecordedToolResult[]
+}
+
 export type ToolRecord = {
   steps: RecordedStep[]
   more: number
+  transcript?: RecordedExchange[]
 }
 
 schema StoredStep {
@@ -27,9 +47,28 @@ schema StoredStep {
   readonly outcome: "RecordedDone" | "RecordedUnchanged" | "RecordedProposed" | "RecordedFailed" | "RecordedPartly" | "RecordedRefused"
 }
 
+schema StoredToolCall {
+  readonly id: string
+  readonly name: string
+  readonly arguments: Schema.Unknown
+}
+
+schema StoredToolResult {
+  readonly toolCallId: string
+  readonly name: string
+  readonly content: string
+}
+
+schema StoredExchange {
+  readonly content: string | null
+  readonly toolCalls: readonly StoredToolCall[]
+  readonly toolResults: readonly StoredToolResult[]
+}
+
 schema StoredToolRecord {
   readonly steps: readonly StoredStep[]
   readonly more: Schema.Int
+  readonly transcript?: readonly StoredExchange[]
 }
 
 const decodeRecord = Schema.decodeUnknownOption(StoredToolRecord)
@@ -121,14 +160,34 @@ function argsOf(params: Readonly<Record<string, unknown>>): RecordedStep["args"]
   }).slice(0, maxRecordedArguments)
 }
 
-export function toolRecordOf(steps: readonly PlannedStep[]): ToolRecord | undefined {
-  if (!carriesARecord(true, false, steps.length)) return undefined
+function unknownHolds(value: unknown, text: string): boolean {
+  if (typeof value === "string") return copies(value, text)
+  if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text)
+  if (Array.isArray(value)) return value.some((item) => unknownHolds(item, text))
+  if (value !== null && typeof value === "object") return Object.values(value).some((item) => unknownHolds(item, text))
+  return false
+}
+
+function scrubUnknown(value: unknown, text: string, notice: string): unknown {
+  if (typeof value === "string") return withoutCopies(value, text, notice)
+  if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text) ? withoutCopies(JSON.stringify(value), text, notice) : value
+  if (Array.isArray(value)) return value.map((item) => scrubUnknown(item, text, notice))
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubUnknown(item, text, notice)]))
+  }
+  return value
+}
+
+export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonly RecordedExchange[]): ToolRecord | undefined {
+  const hasTranscript = transcript !== undefined && transcript.length > 0
+  if (!carriesARecord(true, false, steps.length) && !hasTranscript) return undefined
   const kept = steps.slice(0, recordedSteps(steps.length))
   return {
     steps: kept.map(({ action, cue, params, outcomes, result }) => ({
       action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
     })),
     more: steps.length - kept.length,
+    ...(hasTranscript ? { transcript: [...transcript] } : {}),
   }
 }
 
@@ -151,6 +210,39 @@ function storedArgs(args: unknown): RecordedArgument[] | undefined {
   return entries?.flatMap(([name, value]): RecordedArgument[] => isValue(value) ? [[name, value]] : [])
 }
 
+function parseJsonSafe(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+function argsHold(value: unknown, text: string): boolean {
+  if (typeof value === "string") {
+    if (copies(value, text)) return true
+    const parsed = parseJsonSafe(value)
+    return parsed !== undefined && unknownHolds(parsed, text)
+  }
+  return unknownHolds(value, text)
+}
+
+function scrubArgs(value: string | RecordedArgs, text: string, notice: string): string | RecordedArgs {
+  if (typeof value === "string") {
+    const parsed = parseJsonSafe(value)
+    if (parsed !== undefined && unknownHolds(parsed, text)) {
+      return JSON.stringify(scrubUnknown(parsed, text, notice))
+    }
+    return withoutCopies(value, text, notice)
+  }
+  return scrubUnknown(value, text, notice) as RecordedArgs
+}
+
+function recordArgsOf(value: unknown): string | RecordedArgs {
+  if (typeof value === "string") return value
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...(value as RecordedArgs) } : {}
+}
+
 function storedRecord(value: unknown): ToolRecord | undefined {
   const decoded = decodeRecord(value)
   if (decoded._tag !== "Some" || decoded.value.more < 0) return undefined
@@ -164,7 +256,17 @@ function storedRecord(value: unknown): ToolRecord | undefined {
     })
     return [{ action, args: [...cue, ...kept], outcome }]
   })
-  return read.length === decoded.value.steps.length ? { steps: read.slice(0, recordedSteps(read.length)), more: decoded.value.more } : undefined
+  if (read.length !== decoded.value.steps.length) return undefined
+  const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => ({
+    content: exchange.content,
+    toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: recordArgsOf(call.arguments) })),
+    toolResults: exchange.toolResults.map((result) => ({ toolCallId: result.toolCallId, name: result.name, content: result.content })),
+  }))
+  return {
+    steps: read.slice(0, recordedSteps(read.length)),
+    more: decoded.value.more,
+    ...(transcript === undefined || transcript.length === 0 ? {} : { transcript }),
+  }
 }
 
 function valueHolds(value: RecordedValue, text: string): boolean {
@@ -186,12 +288,30 @@ function scrubValue(value: RecordedValue, text: string, notice: string): Recorde
 export function toolRecordHolds(stored: unknown, text: string): boolean {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some") return false
-  return decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => valueHolds(value, text)))
+  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => valueHolds(value, text)))) return true
+  return (decoded.value.transcript ?? []).some((exchange) =>
+    (exchange.content !== null && copies(exchange.content, text))
+    || exchange.toolCalls.some((call) => argsHold(call.arguments, text))
+    || exchange.toolResults.some((result) => copies(result.content, text)),
+  )
 }
 
 export function scrubToolRecord(stored: unknown, text: string, notice: string): ToolRecord | undefined {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some" || decoded.value.more < 0) return undefined
+  const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => ({
+    content: exchange.content === null ? null : withoutCopies(exchange.content, text, notice),
+    toolCalls: exchange.toolCalls.map((call) => ({
+      id: call.id,
+      name: call.name,
+      arguments: scrubArgs(recordArgsOf(call.arguments), text, notice),
+    })),
+    toolResults: exchange.toolResults.map((result) => ({
+      toolCallId: result.toolCallId,
+      name: result.name,
+      content: withoutCopies(result.content, text, notice),
+    })),
+  }))
   return {
     steps: decoded.value.steps.map(({ action, args, outcome }) => ({
       action,
@@ -199,12 +319,29 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
       outcome,
     })),
     more: decoded.value.more,
+    ...(transcript === undefined || transcript.length === 0 ? {} : { transcript }),
   }
 }
 
 export function recordedTurn(stored: unknown, redacted: boolean, replyId: string): ChatMessage[] {
   const record = storedRecord(stored)
-  if (record === undefined || !carriesARecord(true, redacted, record.steps.length)) return []
+  if (record === undefined || redacted) return []
+  if (record.transcript !== undefined && record.transcript.length > 0) {
+    return record.transcript.flatMap((exchange): ChatMessage[] => [
+      {
+        role: "assistant",
+        content: exchange.content,
+        toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
+      },
+      ...exchange.toolResults.map((result): ChatMessage => ({
+        role: "tool",
+        toolCallId: result.toolCallId,
+        name: result.name,
+        content: result.content,
+      })),
+    ])
+  }
+  if (!carriesARecord(true, redacted, record.steps.length)) return []
   const key = replyId.replace(/[^A-Za-z0-9]/gu, "").slice(0, 24)
   const calls = record.steps.map(({ action, args }, index) => ({ id: `history_${key}_${index}`, name: action, arguments: Object.fromEntries(args) }))
   const last = record.steps.length - 1

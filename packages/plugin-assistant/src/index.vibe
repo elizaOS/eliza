@@ -138,10 +138,12 @@ function zonePrompt(text: string): string {
   ].join("\n")
 }
 
+const timezoneCuePattern = /\b(?:time\s*zone|timezone|tz|utc|gmt|zulu|pst|pdt|pt|est|edt|et|cst|cdt|ct|mst|mdt|mt|bst|cet|cest|jst|ist|aest|pacific|eastern|central|mountain|atlantic|alaska|hawaii|clock|local\s+time)\b|(?:america|europe|asia|africa|australia|pacific|atlantic|indian)\/[a-z0-9_+-]+|[+-]\d{1,2}:\d{2}/iu
+
 const ownerTimezoneEvaluator = defineEvaluator(ownerTimezoneInstance, {
   description: "Keeps the time zone the owner states, such as \"my timezone is America/New_York\", for reminders, check-ins, routines and the calendar, and reschedules them on it.",
   inputScope: "current_message",
-  shouldRun: isOwnerFactTurn,
+  shouldRun: async (context) => (await isOwnerFactTurn(context)) && timezoneCuePattern.test(context.message.content.text ?? ""),
   prompt: ({ message }) => zonePrompt(message.content.text ?? ""),
   keep: {
     ReadsZone: async ({ zone }, context) => {

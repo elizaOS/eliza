@@ -183,6 +183,26 @@ pure def lawUnboundNoteStaysInline(requestShown: bool, replyShown: bool): bool =
   noteShown(false, requestShown, replyShown)
 ```
 
+### A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim
+
+When estimated history tokens exceed a threshold, the host compacts the older
+prefix up to a user-message boundary that leaves at least the recent-token
+budget verbatim, emitting one structured `<compaction_summary>` checkpoint that
+preserves standing instructions verbatim and active speaker/role bindings.
+Between compactions the message prefix only grows at its tail so KV caches
+stay warm.
+
+```quint
+pure def shouldCompactTokens(totalTokens: int, thresholdTokens: int): bool =
+  thresholdTokens > 0 and totalTokens > thresholdTokens
+pure val totalTokensValues = Set(0, 1000, 24000, 24001)
+pure val thresholdTokensValues = Set(0, 24000)
+pure def lawBelowThresholdNeverCompacts(totalTokens: int, thresholdTokens: int): bool =
+  totalTokens <= thresholdTokens implies not(shouldCompactTokens(totalTokens, thresholdTokens))
+pure def lawNonPositiveThresholdDisablesCompaction(totalTokens: int): bool =
+  not(shouldCompactTokens(totalTokens, 0))
+```
+
 ## Story: Know when each earlier message was said
 
 > As the owner, I want the agent to know when each earlier message was

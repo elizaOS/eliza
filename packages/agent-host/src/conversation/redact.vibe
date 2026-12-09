@@ -18,7 +18,7 @@ module node {
   const Request = Schema.Struct({ expectedText: Schema.String.check(Schema.isMinLength(1)) })
   const requestBody = Schema.decodeUnknownOption(Request, { onExcessProperty: "error" })
   const failure = (status: number, error: string) => ({ status, body: { error } })
-  const noticeOnly = ({ messageTextSource: _source, toolRecord: _record, ...content }: Content): Content => ({ ...content, text: privateNotice })
+  const noticeOnly = ({ messageTextSource: _source, toolRecord: _record, wireText: _wire, ...content }: Content): Content => ({ ...content, text: privateNotice })
 
   function scrubbed(value: unknown, text: string): unknown {
     if (typeof value === "string") return value.replaceAll(text, privateNotice)
@@ -55,11 +55,24 @@ module node {
         case "RedactNow": {
           const after = redact(model, 1, asked, expectedText).messages
           const changed = placed.filter(({ message }, index) => message.body.tag !== after[index].body.tag)
-          const recorded = placed.filter(({ memory }) => !changed.some((entry) => entry.memory.id === memory.id) && toolRecordHolds(memory.content.toolRecord, expectedText))
+          const recorded = placed.filter(({ memory }) => !changed.some((entry) => entry.memory.id === memory.id)
+            && (toolRecordHolds(memory.content.toolRecord, expectedText)
+              || (typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText))))
           const logs = await scrubLogs(adapter, record, expectedText)
           await adapter.updateMemories([
             ...changed.map(({ memory }) => ({ id: memory.id, content: noticeOnly(memory.content), embedding: undefined })),
-            ...recorded.map(({ memory }) => ({ id: memory.id, content: { ...memory.content, toolRecord: scrubToolRecord(memory.content.toolRecord, expectedText, privateNotice) } })),
+            ...recorded.map(({ memory }) => ({
+              id: memory.id,
+              content: {
+                ...memory.content,
+                ...(toolRecordHolds(memory.content.toolRecord, expectedText)
+                  ? { toolRecord: scrubToolRecord(memory.content.toolRecord, expectedText, privateNotice) }
+                  : {}),
+                ...(typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText)
+                  ? { wireText: memory.content.wireText.replaceAll(expectedText, privateNotice) }
+                  : {}),
+              },
+            })),
           ])
           const segments = changed.flatMap(({ memory }) => textSegmentIds(memory))
           if (segments.length > 0) await adapter.deleteMemories(segments)
