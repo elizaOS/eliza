@@ -1,0 +1,42 @@
+name: Verify all packages on the accepted Pixel SELinux signer
+on:
+  push:
+    branches: [codex/os-signing-policy-full]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SOURCE: 3a7bb867b455aaa342e816f90caf8f23629b3a1b
+      TURBO_CACHE: local:rw
+      TURBO_TELEMETRY_DISABLED: "1"
+      VITEST_MAX_WORKERS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 3a7bb867b455aaa342e816f90caf8f23629b3a1b
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind the recorded release rule to its reviewed source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "8eebed5bd7e02c915ab8e23b8902ac22276a4619"
+          test "$(git diff --name-only HEAD^ HEAD)" = "spec/lock.json"
+          test "$(sha256sum spec/lock.json | cut -d' ' -f1)" = "e262e24999685ec69ea915685ab12ab0fa4a6c784ef18dedf4adfa53ee81de11"
+      - uses: ./.github/actions/setup
+        with:
+          job: verify
+      - name: Verify all packages and proof tooling
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --exit-code HEAD
+          free -h
+          df -h .
+          cpus=$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:2])))')
+          taskset --cpu-list "$cpus" node -e 'console.log("CPUs visible to proof tools:", require("node:os").availableParallelism())'
+          taskset --cpu-list "$cpus" pnpm verify --concurrency=1
+          git diff --exit-code HEAD
