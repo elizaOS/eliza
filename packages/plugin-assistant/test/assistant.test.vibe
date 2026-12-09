@@ -1031,7 +1031,9 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
     const guestPrompted = owner.prompts.length !== beforeGuest
     const back = try said("t6", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
     const promptsBeforeOrdinary = owner.prompts.length
-    const ordinary = try said("t7", "Set a timer for 5 minutes", { signal: "none", until: "" }, { zone: "" })
+    const ordinary = try said("t8", "Set a timer for 5 minutes", { signal: "none", until: "" }, { zone: "" })
+    try said("t9", "Open the clock", { signal: "none", until: "" }, { zone: "" })
+    try said("t10", "Use 5 pt font for Smith et al", { signal: "none", until: "" }, { zone: "" })
     const ordinaryModelCalls = owner.prompts.length - promptsBeforeOrdinary
     const tripDay = (facts: typeof away.facts) => facts.travel === undefined || facts.travel.endAt === 0 ? undefined : isoDay(facts.travel.endAt)
     try equal({

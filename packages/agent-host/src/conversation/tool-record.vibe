@@ -75,6 +75,7 @@ const decodeRecord = Schema.decodeUnknownOption(StoredToolRecord)
 const cueName = "cue"
 const maxRecordedDepth = 4
 const maxRecordedLeaves = 16
+const maxTranscriptBytes = 16_384
 
 const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
   RecordedDone: "done",
@@ -178,6 +179,35 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
+function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
+  const kept: RecordedExchange[] = []
+  let bytes = 2
+  for (const exchange of transcript) {
+    const raw = JSON.stringify(exchange)
+    if (bytes + raw.length <= maxTranscriptBytes) {
+      kept.push(exchange)
+      bytes += raw.length + 1
+      continue
+    }
+    const remaining = Math.max(256, maxTranscriptBytes - bytes)
+    const perResult = Math.max(128, Math.floor(remaining / Math.max(1, exchange.toolResults.length + 1)))
+    const trimmed: RecordedExchange = {
+      content: exchange.content === null ? null : exchange.content.slice(0, perResult),
+      toolCalls: exchange.toolCalls,
+      toolResults: exchange.toolResults.map((result) => ({
+        ...result,
+        content: result.content.length > perResult ? `${result.content.slice(0, perResult - 1)}\u2026` : result.content,
+      })),
+    }
+    const trimmedRaw = JSON.stringify(trimmed)
+    if (bytes + trimmedRaw.length <= maxTranscriptBytes || kept.length === 0) {
+      kept.push(trimmed)
+    }
+    break
+  }
+  return kept
+}
+
 export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonly RecordedExchange[]): ToolRecord | undefined {
   const hasTranscript = transcript !== undefined && transcript.length > 0
   if (!carriesARecord(true, false, steps.length) && !hasTranscript) return undefined
@@ -187,8 +217,20 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
       action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
     })),
     more: steps.length - kept.length,
-    ...(hasTranscript ? { transcript: [...transcript] } : {}),
+    ...(hasTranscript ? { transcript: boundedTranscript(transcript) } : {}),
   }
+}
+
+export function estimateChatMessagesTokens(messages: readonly ChatMessage[]): number {
+  let chars = 0
+  for (const message of messages) {
+    if (typeof message.content === "string") chars += message.content.length
+    else if (Array.isArray(message.content)) chars += JSON.stringify(message.content).length
+    if ("toolCalls" in message && Array.isArray(message.toolCalls)) {
+      chars += JSON.stringify(message.toolCalls).length
+    }
+  }
+  return Math.ceil(chars / 4)
 }
 
 const isScalar = (value: unknown): value is RecordedScalar =>

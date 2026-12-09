@@ -115,21 +115,34 @@ module node {
     return undefined
   }
 
-  function toolForm(runtime: IAgentRuntime, device: NegotiatedDevice): TurnToolForm | undefined {
-    const allForms = offeredForms(runtime, device)
-    if (allForms.length === 0) return undefined
+  function canonicalDirectToolForm(runtime: IAgentRuntime): TurnToolForm | undefined {
     const directOps = plannerProfileOf(runtime).directDeviceOps
-    const directSet = directOps === undefined || directOps.length === 0 ? undefined : new Set(directOps)
-    const forms = directSet === undefined ? allForms : allForms.filter((form) => {
-      const opType = opTypeOf(form)
-      return opType !== undefined && directSet.has(opType)
-    })
-    const activeForms = forms.length > 0 ? forms : allForms
-    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => activeForms.includes(form)))
-    const fragments = [guidance, outcomesGuidance, ...activeForms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
+    if (directOps === undefined || directOps.length === 0) return undefined
+    const directSet = new Set(directOps)
+    const activeForms = registeredFamilies(runtime).flatMap((family) =>
+      family.forms.filter((form) => {
+        const opType = opTypeOf(form)
+        return (opType !== undefined && directSet.has(opType)) || form.types.some((type) => directSet.has(type))
+      }),
+    )
+    if (activeForms.length === 0) return undefined
+    const fragments = [guidance, outcomesGuidance, ...activeForms.flatMap((form) => form.guidance ?? [])]
     return {
       description: [...new Set(fragments)].join(" "),
       parameters: { operation: { description: operationText, anyOf: sharedBranches(activeForms.map(({ schema }) => schema)) } },
+    }
+  }
+
+  function toolForm(runtime: IAgentRuntime, device: NegotiatedDevice): TurnToolForm | undefined {
+    const canonical = canonicalDirectToolForm(runtime)
+    if (canonical !== undefined) return canonical
+    const allForms = offeredForms(runtime, device)
+    if (allForms.length === 0) return undefined
+    const offering = registeredFamilies(runtime).filter((family) => family.forms.some((form) => allForms.includes(form)))
+    const fragments = [guidance, outcomesGuidance, ...allForms.flatMap((form) => form.guidance ?? []), ...offering.flatMap((family) => family.guidance(device))]
+    return {
+      description: [...new Set(fragments)].join(" "),
+      parameters: { operation: { description: operationText, anyOf: sharedBranches(allForms.map(({ schema }) => schema)) } },
     }
   }
 
@@ -311,6 +324,8 @@ module node {
   })
 
   turnToolForms.set(proposeDeviceAction, (runtime, message) => {
+    const canonical = canonicalDirectToolForm(runtime)
+    if (canonical !== undefined) return canonical
     const turn = deviceTurnFor(runtime, message)
     return turn === undefined || isRefused(turn.negotiation) ? undefined : toolForm(runtime, negotiatedPart(turn))
   })

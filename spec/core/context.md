@@ -185,12 +185,16 @@ pure def lawUnboundNoteStaysInline(requestShown: bool, replyShown: bool): bool =
 
 ### A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim
 
-When estimated history tokens exceed a threshold, the host compacts the older
-prefix up to a user-message boundary that leaves at least the recent-token
-budget verbatim, emitting one structured `<compaction_summary>` checkpoint that
-preserves standing instructions verbatim and active speaker/role bindings.
-Between compactions the message prefix only grows at its tail so KV caches
-stay warm.
+When estimated history tokens (including tool transcripts) exceed a threshold,
+the host compacts the older prefix up to a `user`-turn boundary that leaves at
+least the recent-token budget verbatim, persisting one structured
+`<compaction_summary>` checkpoint that preserves standing instructions verbatim
+and active speaker/role bindings. Between compaction thresholds the persisted
+checkpoint stays unchanged so the prompt prefix only grows at its tail and KV
+caches stay warm. Repeated compactions iteratively fold prior standing
+instructions, participant bindings and highlights into the new checkpoint, and
+redacting a private message invalidates any cached checkpoint that held its
+text.
 
 ```quint
 pure def shouldCompactTokens(totalTokens: int, thresholdTokens: int): bool =

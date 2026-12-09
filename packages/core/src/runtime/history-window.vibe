@@ -20,6 +20,7 @@ export interface HistorySource {
   readonly id: string
   readonly fromUser: boolean
   readonly text: string
+  readonly extraTokens?: number
 }
 
 export interface HistoryReview {
@@ -189,10 +190,50 @@ export function historyWindowNotice(window: { readonly deferred: readonly unknow
   return `${window.deferred.length} earlier messages and the recorded outcomes of their requests are not shown. The conversation holds only the most recent ones.${recalled} They were deferred by position, not reviewed, and that alone is no reason to read them.${read}${exchanges}`
 }
 
+export const COMPACTION_ACK = "Understood. I have the compacted earlier context and will continue from here."
+
+export function compactionCheckpointCacheKey(roomId: string): string {
+  return `eliza:compaction-checkpoint:v1:${roomId}`
+}
+
+export interface CompactionCheckpoint {
+  readonly version: 1
+  readonly boundaryId: string
+  readonly compactedCount: number
+  readonly summary: string
+  readonly standingInstructions: readonly string[]
+  readonly participants: readonly string[]
+  readonly highlights: readonly string[]
+}
+
+export function parseCompactionCheckpoint(raw: unknown): CompactionCheckpoint | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const record = raw as Record<string, unknown>
+  if (
+    record.version !== 1
+    || typeof record.boundaryId !== "string" || record.boundaryId === ""
+    || typeof record.compactedCount !== "number" || !Number.isSafeInteger(record.compactedCount) || record.compactedCount < 1
+    || typeof record.summary !== "string" || record.summary === ""
+    || !Array.isArray(record.standingInstructions) || !record.standingInstructions.every((item) => typeof item === "string")
+    || !Array.isArray(record.participants) || !record.participants.every((item) => typeof item === "string")
+    || !Array.isArray(record.highlights) || !record.highlights.every((item) => typeof item === "string")
+  ) return undefined
+  return {
+    version: 1,
+    boundaryId: record.boundaryId,
+    compactedCount: record.compactedCount,
+    summary: record.summary,
+    standingInstructions: [...record.standingInstructions],
+    participants: [...record.participants],
+    highlights: [...record.highlights],
+  }
+}
+
 export interface CompactionOptions {
   readonly compactThresholdTokens?: number
   readonly keepRecentTokens?: number
   readonly previousBoundary?: number
+  readonly previousCheckpoint?: CompactionCheckpoint
 }
 
 export interface CompactionResult<S extends HistorySource> {
@@ -203,6 +244,7 @@ export interface CompactionResult<S extends HistorySource> {
   readonly deferred: readonly S[]
   readonly totalTokens: number
   readonly standingInstructions: readonly string[]
+  readonly checkpoint: CompactionCheckpoint | undefined
 }
 
 const speakerEnvelopePattern = /\[t=[^|\]]+\|\s*speaker=([^|\]]+)\|\s*role=([^|\]]+)\|\s*id=([^\]]+)\]/gu
@@ -211,25 +253,36 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4)
 }
 
-function compactionBoundary<S extends HistorySource>(sources: readonly S[], keepRecentTokens: number, previousBoundary: number): number {
-  let keptTokens = 0
-  let cut = sources.length
-  for (let index = sources.length - 1; index >= 0; index -= 1) {
-    keptTokens += estimateTokens(sources[index].text)
-    cut = index
-    if (keptTokens >= keepRecentTokens) break
-  }
-  while (cut > 0 && !sources[cut].fromUser) cut -= 1
-  if (cut < previousBoundary && previousBoundary < sources.length) {
-    let clamped = previousBoundary
-    while (clamped > 0 && !sources[clamped].fromUser) clamped -= 1
-    return clamped
-  }
-  return cut
+function sourceTokens(source: HistorySource): number {
+  const extra = typeof source.extraTokens === "number" && Number.isFinite(source.extraTokens) && source.extraTokens > 0
+    ? Math.trunc(source.extraTokens)
+    : 0
+  return estimateTokens(source.text) + extra
 }
 
-function participantBindings(deferred: readonly HistorySource[]): string[] {
+function compactionBoundary<S extends HistorySource>(sources: readonly S[], keepRecentTokens: number, minBoundary: number): number {
+  let keptTokens = 0
+  let initialCut = sources.length
+  for (let index = sources.length - 1; index >= 0; index -= 1) {
+    keptTokens += sourceTokens(sources[index])
+    initialCut = index
+    if (keptTokens >= keepRecentTokens) break
+  }
+  let cut = Math.max(initialCut, minBoundary)
+  while (cut > minBoundary && !sources[cut].fromUser) cut -= 1
+  if (cut > minBoundary && sources[cut].fromUser) return cut
+  let forward = Math.max(initialCut, minBoundary + 1)
+  while (forward < sources.length - 1 && !sources[forward].fromUser) forward += 1
+  if (forward > minBoundary && forward < sources.length && sources[forward].fromUser) return forward
+  return minBoundary
+}
+
+function participantBindings(deferred: readonly HistorySource[], prior: readonly string[] = []): string[] {
   const seen = new Map<string, string>()
+  for (const entry of prior) {
+    const idMatch = /id=([^)]+)\)$/u.exec(entry)
+    seen.set(idMatch?.[1] ?? entry, entry)
+  }
   for (const source of deferred) {
     for (const match of source.text.matchAll(speakerEnvelopePattern)) {
       const speaker = match[1]?.trim()
@@ -241,35 +294,119 @@ function participantBindings(deferred: readonly HistorySource[]): string[] {
   return [...seen.values()]
 }
 
-export function compactHistory<S extends HistorySource>(sources: readonly S[], options: CompactionOptions = {}): CompactionResult<S> {
-  const threshold = options.compactThresholdTokens ?? DEFAULT_COMPACT_THRESHOLD_TOKENS
-  const keepRecent = Math.max(0, options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS)
-  const previousBoundary = Math.max(0, options.previousBoundary ?? 0)
-  const totalTokens = sources.reduce((sum, source) => sum + estimateTokens(source.text), 0)
-  if (!shouldCompactTokens(totalTokens, threshold) || sources.length <= 1) {
-    return { compacted: false, boundary: 0, summary: undefined, kept: sources, deferred: [], totalTokens, standingInstructions: [] }
-  }
-  const boundary = compactionBoundary(sources, keepRecent, previousBoundary)
-  if (boundary <= 0) {
-    return { compacted: false, boundary: 0, summary: undefined, kept: sources, deferred: [], totalTokens, standingInstructions: [] }
-  }
-  const deferred = sources.slice(0, boundary)
-  const kept = sources.slice(boundary)
-  const standingInstructions = deferred
-    .filter((source) => source.fromUser && STANDING_WORDING.test(source.text))
-    .slice(-HISTORY_WINDOW_STANDING_SOURCES)
-    .map((source) => source.text.trim())
-  const participants = participantBindings(deferred)
-  const highlights = deferred
-    .slice(-6)
-    .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
-  const lines = [
+function renderCompactionSummary(
+  compactedCount: number,
+  standingInstructions: readonly string[],
+  participants: readonly string[],
+  highlights: readonly string[],
+): string {
+  return [
     "<compaction_summary>",
-    `Deferred messages: ${deferred.length} earlier messages compacted (call RESTORE_CONTEXT with scope="history" for verbatim recall).`,
+    `Deferred messages: ${compactedCount} earlier messages compacted (call RESTORE_CONTEXT with scope="history" for verbatim recall).`,
     ...(standingInstructions.length === 0 ? [] : ["Standing instructions (verbatim):", ...standingInstructions.map((line) => `- ${line}`)]),
     ...(participants.length === 0 ? [] : ["Active participants and roles:", ...participants.map((line) => `- ${line}`)]),
     ...(highlights.length === 0 ? [] : ["Recent compacted context:", ...highlights.map((line) => `- ${line}`)]),
     "</compaction_summary>",
-  ]
-  return { compacted: true, boundary, summary: lines.join("\n"), kept, deferred, totalTokens, standingInstructions }
+  ].join("\n")
+}
+
+export function compactHistory<S extends HistorySource>(sources: readonly S[], options: CompactionOptions = {}): CompactionResult<S> {
+  const threshold = options.compactThresholdTokens ?? DEFAULT_COMPACT_THRESHOLD_TOKENS
+  const keepRecent = Math.max(0, options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS)
+  const previousCheckpoint = options.previousCheckpoint
+  const checkpointIndex = previousCheckpoint === undefined
+    ? -1
+    : sources.findIndex((source) => source.id === previousCheckpoint.boundaryId)
+  if (previousCheckpoint !== undefined && checkpointIndex > 0 && sources[checkpointIndex].fromUser) {
+    const keptSinceCheckpoint = sources.slice(checkpointIndex)
+    const activeTokens = estimateTokens(previousCheckpoint.summary)
+      + keptSinceCheckpoint.reduce((sum, source) => sum + sourceTokens(source), 0)
+    if (!shouldCompactTokens(activeTokens, threshold)) {
+      return {
+        compacted: true,
+        boundary: checkpointIndex,
+        summary: previousCheckpoint.summary,
+        kept: keptSinceCheckpoint,
+        deferred: sources.slice(0, checkpointIndex),
+        totalTokens: activeTokens,
+        standingInstructions: previousCheckpoint.standingInstructions,
+        checkpoint: previousCheckpoint,
+      }
+    }
+    const nextBoundary = compactionBoundary(sources, keepRecent, checkpointIndex)
+    if (nextBoundary <= checkpointIndex) {
+      return {
+        compacted: true,
+        boundary: checkpointIndex,
+        summary: previousCheckpoint.summary,
+        kept: keptSinceCheckpoint,
+        deferred: sources.slice(0, checkpointIndex),
+        totalTokens: activeTokens,
+        standingInstructions: previousCheckpoint.standingInstructions,
+        checkpoint: previousCheckpoint,
+      }
+    }
+    const newlyDeferred = sources.slice(checkpointIndex, nextBoundary)
+    const freshStanding = newlyDeferred
+      .filter((source) => source.fromUser && STANDING_WORDING.test(source.text))
+      .map((source) => source.text.trim())
+    const standingInstructions = [...new Set([...previousCheckpoint.standingInstructions, ...freshStanding])]
+      .slice(-HISTORY_WINDOW_STANDING_SOURCES)
+    const participants = participantBindings(newlyDeferred, previousCheckpoint.participants)
+    const freshHighlights = newlyDeferred
+      .slice(-6)
+      .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
+    const highlights = [...previousCheckpoint.highlights.slice(-3), ...freshHighlights].slice(-8)
+    const compactedCount = previousCheckpoint.compactedCount + newlyDeferred.length
+    const summary = renderCompactionSummary(compactedCount, standingInstructions, participants, highlights)
+    const checkpoint: CompactionCheckpoint = {
+      version: 1,
+      boundaryId: sources[nextBoundary].id,
+      compactedCount,
+      summary,
+      standingInstructions,
+      participants,
+      highlights,
+    }
+    return {
+      compacted: true,
+      boundary: nextBoundary,
+      summary,
+      kept: sources.slice(nextBoundary),
+      deferred: sources.slice(0, nextBoundary),
+      totalTokens: activeTokens,
+      standingInstructions,
+      checkpoint,
+    }
+  }
+  const previousBoundary = Math.max(0, options.previousBoundary ?? 0)
+  const totalTokens = sources.reduce((sum, source) => sum + sourceTokens(source), 0)
+  if (!shouldCompactTokens(totalTokens, threshold) || sources.length <= 1) {
+    return { compacted: false, boundary: 0, summary: undefined, kept: sources, deferred: [], totalTokens, standingInstructions: [], checkpoint: undefined }
+  }
+  const boundary = compactionBoundary(sources, keepRecent, previousBoundary)
+  if (boundary <= 0 || boundary >= sources.length || !sources[boundary].fromUser) {
+    return { compacted: false, boundary: 0, summary: undefined, kept: sources, deferred: [], totalTokens, standingInstructions: [], checkpoint: undefined }
+  }
+  const deferred = sources.slice(0, boundary)
+  const kept = sources.slice(boundary)
+  const standingInstructions = [...new Set(deferred
+    .filter((source) => source.fromUser && STANDING_WORDING.test(source.text))
+    .map((source) => source.text.trim()))]
+    .slice(-HISTORY_WINDOW_STANDING_SOURCES)
+  const participants = participantBindings(deferred)
+  const highlights = deferred
+    .slice(-6)
+    .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
+  const summary = renderCompactionSummary(deferred.length, standingInstructions, participants, highlights)
+  const checkpoint: CompactionCheckpoint = {
+    version: 1,
+    boundaryId: sources[boundary].id,
+    compactedCount: deferred.length,
+    summary,
+    standingInstructions,
+    participants,
+    highlights,
+  }
+  return { compacted: true, boundary, summary, kept, deferred, totalTokens, standingInstructions, checkpoint }
 }

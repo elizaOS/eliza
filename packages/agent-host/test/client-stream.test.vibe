@@ -1080,7 +1080,7 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
   const thanks = try turn({ text: "Thanks.", metadata: on("home") })
   const afterRedaction = asked(thanks.firstCall)
   const recordsIn = (sent: ReturnType<typeof asked>) => sent.flatMap(({ role, content, tool_calls: calls }) =>
-    role === "tool" ? [`-> ${String(content).includes('"success":true') ? "ok" : "fail"}`] : (calls ?? []).map(({ function: { name, arguments: args } }) => `${name}(${args})`))
+    role === "tool" ? [`-> ${String(content)}`] : (calls ?? []).map(({ id: callId, function: { name, arguments: args } }) => `${callId.startsWith("history_") ? "" : "fresh "}${name}(${args})`))
   const repliesOf = (sent: ReturnType<typeof asked>) => sent.filter(({ role, tool_calls: calls }) => role === "assistant" && calls === undefined).map(({ content }) => content)
   const stored = try messages()
   const storedJson = JSON.stringify(stored)
@@ -1102,12 +1102,12 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
       { done: { kind: "Done", text: "Home.", failureKind: undefined, keyed: true }, tools: ["VIEWS"], leaked: false },
     ],
     talk: { done: { kind: "Done", text: "I haven't changed the screen.", failureKind: undefined, keyed: true }, tools: [], leaked: false },
-    homeRecords: ['VIEWS({"view":"Browser"})', "-> ok", `BROWSER_OPEN(${JSON.stringify({ url: address })})`, "-> fail"],
+    homeRecords: ['VIEWS({"cue":"","view":"Browser"})', "-> done", `BROWSER_OPEN(${JSON.stringify({ cue: "[promise] Let me look.", url: `${address.slice(0, 39)}…` })})`, "-> refused, did not run"],
     replies: ["Browser is open.", "I can't open that page from here.", "Home.", "I haven't changed the screen.", "Noted."],
     redacted: [200, 200],
     afterRedaction: [
-      'VIEWS({"view":"Browser"})', "-> ok", 'BROWSER_OPEN({"url":"[Private information removed]"})', "-> fail",
-      'VIEWS({"view":"Home"})', "-> ok",
+      'VIEWS({"cue":"","view":"Browser"})', "-> done", 'BROWSER_OPEN({"cue":"[promise] Let me look.","url":"[Private information removed]"})', "-> refused, did not run",
+      'VIEWS({"cue":"","view":"Home"})', "-> done",
     ],
     addressGone: true,
     storedReplies: ["Browser is open.", "I can't open that page from here.", "Home.", "I haven't changed the screen.", "Noted.", "You're welcome."],
@@ -1138,7 +1138,7 @@ it.live(`Redact a PIN or a yes I sent by mistake, and no later turn sends it to 
   const { id, roomId } = try conversation(agent)
   const completions = () => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions")
   const asked = (index: number) => (completions()[index]?.body as { messages: { role: string; content?: unknown; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }[] }).messages
-  const recordsIn = (sent: ReturnType<typeof asked>) => sent.flatMap(({ tool_calls: calls }) => (calls ?? []).map(({ function: { name, arguments: args } }) => `${name}(${args})`))
+  const recordsIn = (sent: ReturnType<typeof asked>) => sent.flatMap(({ tool_calls: calls }) => (calls ?? []).filter(({ id: callId }) => callId.startsWith("history_")).map(({ function: { name, arguments: args } }) => `${name}(${args})`))
   const turn = (said: string) => effect {
     const before = completions().length
     const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: said } })
@@ -1165,16 +1165,14 @@ it.live(`Redact a PIN or a yes I sent by mistake, and no later turn sends it to 
   const afterRedaction = asked((try turn("Thanks.")).firstCall)
 
   try Effect.try(() => assert.deepStrictEqual({
-    set: set.done, beforeRedaction, redactions,
-    storedSteps: stored.map((entry) => ({ steps: (entry as { steps: unknown }).steps, more: (entry as { more: unknown }).more })),
-    afterRedaction: recordsIn(afterRedaction),
+    set: set.done, beforeRedaction, redactions, stored, afterRedaction: recordsIn(afterRedaction),
     pinGone: !JSON.stringify(afterRedaction).includes(pin),
   }, {
     set: { kind: "Done", text: "Your lock is set.", failureKind: undefined, keyed: true },
-    beforeRedaction: [`LOCK_SET(${JSON.stringify({ pin: 602214, remember: true })})`],
+    beforeRedaction: [`LOCK_SET(${JSON.stringify({ cue: "", pin: 602214, remember: true })})`],
     redactions: [200, 200],
-    storedSteps: [{ steps: [{ action: "LOCK_SET", args: [["cue", ""], ["pin", "[Private information removed]"], ["remember", "[Private information removed]"]], outcome: "RecordedDone" }], more: 0 }],
-    afterRedaction: [`LOCK_SET(${JSON.stringify({ pin: "[Private information removed]", remember: "[Private information removed]" })})`],
+    stored: [{ steps: [{ action: "LOCK_SET", args: [["cue", ""], ["pin", "[Private information removed]"], ["remember", "[Private information removed]"]], outcome: "RecordedDone" }], more: 0 }],
+    afterRedaction: [`LOCK_SET(${JSON.stringify({ cue: "", pin: "[Private information removed]", remember: "[Private information removed]" })})`],
     pinGone: true,
   }))
 }, 120_000)
