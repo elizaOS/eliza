@@ -24,7 +24,7 @@ effect function refusalOf(xml: string) {
   return (Effect.try({ try: () => macDirectives(xml), catch: (cause) => (cause instanceof Error ? cause.message : String(cause)) }) |> map(%, () => "")) catch (message) => message
 }
 
-it.effect('Admit a signer with both a global seinfo and a package seinfo, in either order (spec/os/image/signing.md, "A signed release\'s SELinux mac_permissions trust exactly the release certificates that signed its packages")', () => effect {
+it.effect("Admit a signer with both a global seinfo and a package seinfo, in either order (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", () => effect {
   assert.deepStrictEqual(try Effect.try(() => macDirectives(MIXED_GLOBAL_FIRST)), [{
     selectors: [CERT_SHA256],
     assignments: [
@@ -48,7 +48,7 @@ it.effect('Admit a signer with both a global seinfo and a package seinfo, in eit
   }])
 })
 
-it.effect('Refuse duplicate global seinfo, duplicate package seinfo, and duplicate package scope (spec/os/image/signing.md, "A signed release\'s SELinux mac_permissions trust exactly the release certificates that signed its packages")', () => effect {
+it.effect("Refuse duplicate global seinfo, duplicate package seinfo, and duplicate package scope (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", () => effect {
   for (const policy of [DUPLICATE_GLOBAL, DUPLICATE_PACKAGE_SEINFO, DUPLICATE_PACKAGE_SCOPE]) {
     assert.strictEqual(try refusalOf(policy), "Unsupported or ambiguous SELinux mac_permissions policy")
   }
