@@ -517,10 +517,17 @@ export function stripUnclaimedInteractionMarkup(text: string): string {
   ) {
     return text
   }
-  const terminalClaim = findInteractionRegions(text).some(
+  const regions = findInteractionRegions(text)
+  const terminalClaim = regions.some(
     (region) => text.slice(region.end).trim().length === 0,
   )
-  return terminalClaim ? text : stripUnclaimedInteractionMarkupTail(text)
+  if (terminalClaim) return text
+  const lastClaimed = regions[regions.length - 1]
+  if (lastClaimed) {
+    return text.slice(0, lastClaimed.end)
+      + stripUnclaimedInteractionMarkupTail(text.slice(lastClaimed.end))
+  }
+  return stripUnclaimedInteractionMarkupTail(text)
 }
 
 export function parseInteractionBlocks(text: string): ParsedInteractions {
