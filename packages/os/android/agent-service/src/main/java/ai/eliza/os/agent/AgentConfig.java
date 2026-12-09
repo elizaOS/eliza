@@ -151,7 +151,7 @@ public final class AgentConfig {
 
   private static String words(Map<String, Object> words, String key, String name) throws Refused {
     if (!(words.get(key) instanceof String value)) throw new Refused("The agent " + name + " needs a " + key);
-    String trimmed = value.trim();
+    String trimmed = trimLikeJs(value);
     if (trimmed.isEmpty() || trimmed.length() > NOTIFICATION_TEXT_LIMIT) throw new Refused("The agent " + name + " " + key + " is not 1 to 200 characters");
     return trimmed;
   }
@@ -373,6 +373,13 @@ public final class AgentConfig {
   }
 
   private static boolean trimmedLikeJs(String text) { return !jsSpace(text.charAt(0)) && !jsSpace(text.charAt(text.length() - 1)); }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
 
   private static boolean jsSpace(char c) {
     return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
