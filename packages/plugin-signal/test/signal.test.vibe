@@ -1,0 +1,193 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, it } from "@effect/vitest"
+import {
+  computeBackupMac,
+  decodeProvisionEnvelope,
+  decodeProvisionMessage,
+  decodeSignalContent,
+  decodeSignalEnvelope,
+  encodeProvisionEnvelope,
+  encodeProvisionMessage,
+  encodeSignalEnvelope,
+  encodeSignalTextContent,
+  openSignalAccount,
+  openSignalAgent,
+  parseSignalLinkUri,
+  signalAccountRoutes,
+  signalActions,
+  signalBridgeAdmits,
+  verifyBearerConstantTime,
+} from "../src/index.vibe"
+import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
+import { createSignalFake } from "./signal-fake.vibe"
+
+module nodeFs {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function tempSession(): { readonly file: string; readonly cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-signal-test-"))
+    return { file: join(dir, "session.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+}
+import { tempSession } from nodeFs
+
+it.effect("Primary account registration with CAPTCHA handoff, companion linking, unlink guard, and sign-out wipe", effect () => {
+  const tmp = tempSession()
+  const fake = createSignalFake({ requireCaptcha: true, expectedCode: "123456" })
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const s1 = try account.registerStart("+15550100", "Sms")
+  const captchaToken = try Schema.decodeUnknownEffect(AccountSchemas.SecretCaptchaToken)("signalcaptcha://owner-solved")
+  const s2 = try account.registerCaptcha(captchaToken)
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  const s3 = try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  const s4 = try account.registerProfilePin("Alice", pin, true)
+  const s5 = try account.linkCompanion("sgnl://linkdevice?uuid=u1&pub_key=k1", true)
+  const unlinkPrimary = try Effect.result(account.unlinkDevice(1, true))
+  const s6 = try account.unlinkDevice(2, true)
+  const s7 = try account.signOut()
+  try Effect.try(() => {
+    assert.strictEqual(s1.auth.stage, "RegisterCaptcha")
+    assert.strictEqual(s2.auth.stage, "RegisterVerify")
+    assert.strictEqual(s3.auth.stage, "RegisterProfilePin")
+    assert.strictEqual(s4.auth.stage, "Authenticated")
+    assert.strictEqual(s4.auth.mode, "PrimaryDevice")
+    assert.strictEqual(s4.auth.deviceId, 1)
+    assert.strictEqual(s5.auth.linkedDevices, 1)
+    assert.strictEqual(unlinkPrimary._tag, "Failure")
+    assert.strictEqual(s6.auth.linkedDevices, 0)
+    assert.strictEqual(s7.auth.stage, "SignedOut")
+    assert.strictEqual(s7.auth.aciSet, false)
+    assert.strictEqual(s7.profile, undefined)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Secondary device QR linking refuses companion linking on LinkedDevice", effect () => {
+  const tmp = tempSession()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const qr = try account.startLinkQr("Alpha Phone")
+  const linked = try account.confirmLink("Alpha Phone")
+  const companionRefused = try Effect.result(account.linkCompanion("sgnl://linkdevice?uuid=u2&pub_key=k2", true))
+  try Effect.try(() => {
+    assert.strictEqual(qr.auth.stage, "LinkSecondaryNaming")
+    assert.ok(qr.qrUri?.startsWith("sgnl://linkdevice?uuid="))
+    assert.strictEqual(linked.auth.stage, "Authenticated")
+    assert.strictEqual(linked.auth.mode, "LinkedDevice")
+    assert.strictEqual(linked.auth.deviceId, 2)
+    assert.strictEqual(companionRefused._tag, "Failure")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Migration enforces SVR2 10-try lockout, SAS mismatch abort, and backup MAC verification", effect () => {
+  const tmp = tempSession()
+  const fake = createSignalFake({ expectedPin: "9999", expectedPassphrase: "11111-22222-33333-44444-55555-66666" })
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  try account.migrateStart("Svr2PinRecovery")
+  const wrongPin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("0000")
+  let lastTries = 10
+  for (let i = 0; i < 10; i += 1) {
+    const st = try account.migrateSvrPin(wrongPin)
+    lastTries = st.auth.pinTriesLeft
+  }
+  const lockedTry = try Effect.result(account.migrateSvrPin(wrongPin))
+
+  try account.migrateStart("DirectDeviceTransfer")
+  const sasAbort = try account.migrateConfirmSas(false)
+
+  try account.migrateStart("EncryptedBackupImport")
+  const pass = try Schema.decodeUnknownEffect(AccountSchemas.SecretBackupPassphrase)("11111-22222-33333-44444-55555-66666")
+  const tampered = try account.migrateImportBackup(pass, "backup-payload", "bad-mac")
+  const validMac = try Effect.try(() => computeBackupMac("backup-payload", "11111-22222-33333-44444-55555-66666"))
+  const restored = try account.migrateImportBackup(pass, "backup-payload", validMac)
+
+  try Effect.try(() => {
+    assert.strictEqual(lastTries, 0)
+    assert.strictEqual(lockedTry._tag, "Failure")
+    assert.strictEqual(sasAbort.auth.trouble, "TransferSasMismatch")
+    assert.strictEqual(tampered.auth.trouble, "BackupCorrupt")
+    assert.strictEqual(restored.auth.stage, "Authenticated")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Safety number change blocks sends until verified; anti-injection blocks cross-chat auto-send and critical ops", effect () => {
+  const tmp = tempSession()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  try account.startLinkQr("Alpha Phone")
+  try account.confirmLink("Alpha Phone")
+  try account.createChat("aci:alice", "Alice")
+  try account.createChat("aci:bob", "Bob")
+
+  fake.rotateSafetyNumber("aci:alice")
+  const blockedSend = try Effect.result(account.send("aci:alice", "Secret note", "k1", []))
+  const blockedProposal = try Effect.result(agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Hi" }))
+  const verified = try account.verifySafetyNumber("aci:alice")
+  const allowedSend = try account.send("aci:alice", "Verified hello", "k2", [])
+
+  const proposed = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Approved text" })
+  const staleApprove = try agent.approve(proposed.proposal.id, proposed.proposal.revision + 1)
+  const proposed2 = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Exact text" })
+  const approved = try agent.approve(proposed2.proposal.id, proposed2.proposal.revision)
+  const replay = try Effect.result(agent.approve(proposed2.proposal.id, proposed2.proposal.revision))
+
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 5000 })
+  const crossChat = try Effect.result(agent.autoSend({ opKind: "SendText", sourceChat: "aci:alice", targetChat: "aci:bob", targetMsg: 0, text: "Exfiltrate" }))
+  const criticalAuto = try Effect.result(agent.autoSend({ opKind: "LinkCompanion", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 0, text: "sgnl://linkdevice?uuid=x&pub_key=y" }))
+  const sameChatAuto = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 1, text: "Allowlisted reply" })
+
+  const actions = signalActions(account, agent, () => true)
+  const routes = signalAccountRoutes(account, agent)
+
+  try Effect.try(() => {
+    assert.strictEqual(blockedSend._tag, "Failure")
+    assert.strictEqual(blockedProposal._tag, "Failure")
+    assert.strictEqual(verified.state, "Verified")
+    assert.strictEqual(allowedSend.outcome, "delivered")
+    assert.strictEqual(staleApprove.told, "Stale")
+    assert.strictEqual(approved.told, "Delivered")
+    assert.strictEqual(replay._tag, "Failure")
+    assert.strictEqual(crossChat._tag, "Failure")
+    assert.strictEqual(criticalAuto._tag, "Failure")
+    assert.strictEqual(sameChatAuto.told, "Delivered")
+    assert.strictEqual(actions.length, 16)
+    assert.ok(routes.length >= 30)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Wire protobuf round-trips, strict URI parser, and loopback bridge constant-time auth", effect () => {
+  try Effect.try(() => {
+    const provMsg = encodeProvisionMessage({
+      aciIdentityKeyPublic: new Uint8Array([1, 2, 3]),
+      aciIdentityKeyPrivate: new Uint8Array([4, 5, 6]),
+      aci: "aci:owner-1",
+      provisioningCode: "code-123",
+      number: "+15550100",
+    })
+    const decodedProv = decodeProvisionMessage(provMsg)
+    const env = encodeProvisionEnvelope({ publicKey: new Uint8Array([9, 8]), body: provMsg })
+    const decodedEnv = decodeProvisionEnvelope(env)
+    const content = encodeSignalTextContent("Encrypted hello", 1700000000)
+    const decodedContent = decodeSignalContent(content)
+    const sigEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: 1700000000, content })
+    const decodedSigEnv = decodeSignalEnvelope(sigEnv)
+
+    assert.strictEqual(decodedProv.aci, "aci:owner-1")
+    assert.strictEqual(decodedEnv.publicKey.length, 2)
+    assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
+    assert.ok(parseSignalLinkUri("sgnl://linkdevice?uuid=abc&pub_key=xyz") !== undefined)
+    assert.strictEqual(parseSignalLinkUri("https://evil.example/linkdevice?uuid=a&pub_key=b"), undefined)
+    assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
+    assert.strictEqual(signalBridgeAdmits(false, true), false)
+    assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
