@@ -257,6 +257,23 @@ it.effect(`Plan an owned browser or WebView provider build only from reviewed GN
   }
 })
 
+it.effect(`Refuse a Chromium build directory that reaches outside the checkout through a link (spec/os/browser/chromium.md, "Story: Replace the image's WebView provider only with the pinned one")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("browser-build-plan")
+    const source = path.join(work, "chromium")
+    try files.makeDirectory(source)
+    const outside = path.join(work, "outside")
+    try files.symlink(outside, path.join(source, "out"))
+    assert.strictEqual(try refusal(chromiumBuildPlan({ source, build: path.join(source, "out"), gnArgs: WEBVIEW_ARGS, target: "system_webview_apk" })), "ChromiumInputInvalid: build must be a new directory inside the Chromium checkout", "a build directory that is itself a link out of the checkout is not inside it")
+    try files.symlink(outside, path.join(source, "link"))
+    assert.strictEqual(try refusal(chromiumBuildPlan({ source, build: path.join(source, "link", "webview"), gnArgs: WEBVIEW_ARGS, target: "system_webview_apk" })), "ChromiumInputInvalid: build must be a new directory inside the Chromium checkout", "a build directory reached through a link out of the checkout is not inside it")
+    const planned = try chromiumBuildPlan({ source, build: path.join(source, "build", "webview"), gnArgs: WEBVIEW_ARGS, target: "system_webview_apk" })
+    assert.strictEqual(planned.target, "system_webview_apk", "a plain directory inside the checkout still plans")
+  }
+})
+
 it.effect.skipIf(hostPlatform() === "linux")(`Refuse to compile Chromium for Android off a Linux build host, before anything is written (spec/os/browser/chromium.md, "Story: Replace the image's WebView provider only with the pinned one")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
