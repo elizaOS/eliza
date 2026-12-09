@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import { serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { ptySessionAction } from "./action.vibe"
-import { ptyLocalRoutes, ptyRoutes } from "./routes.vibe"
+import { ptyLocalRoutes } from "./routes.vibe"
 import { PtyService, ptyServiceKey } from "./service.vibe"
 import type { PtyPlugin } from "./types.vibe"
 import { instances as ptySettings } from "../gen/pty__policy.effect.vibe"
