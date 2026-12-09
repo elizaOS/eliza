@@ -1,0 +1,13 @@
+// spec/notes/read.md: title lookup folds titles with NFKC
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, sameTitle } from "../src/lookup.vibe"
+
+it("matches a fullwidth title by its ASCII lookup", () => {
+  assert.isTrue(sameTitle("Ｔａｃｏ Ｎｉｇｈｔ", "taco night"))
+  assert.isTrue(lookupMatches("Ｔａｃｏ Ｎｉｇｈｔ", "taco night"))
+})
+
+it("matches a ligature title by its expanded lookup", () => {
+  assert.isTrue(sameTitle("ﬁle plan", "file plan"))
+  assert.isTrue(lookupMatches("ﬁle plan", "file plan"))
+})
