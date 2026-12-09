@@ -92,8 +92,12 @@ final class OnDeviceVoiceEngineTests: XCTestCase {
         XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-1-hd"))
         XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-4o-mini-tts-2025-12-15"))
         XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-5-tts"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-5-tts-2026-01-01"))
         XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-2"))
         XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-realtime-2.1-mini"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-realtime-tts"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-ttsfoo"))
         XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-4o"))
         XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel(""))
         XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("not-a-model"))
@@ -102,6 +106,8 @@ final class OnDeviceVoiceEngineTests: XCTestCase {
         XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("  tts-2  "), "tts-2")
         XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId(""), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
         XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("gpt-realtime-2.1-mini"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("gpt-realtime-tts"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("tts-"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
         XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("not-a-model"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
     }
 }

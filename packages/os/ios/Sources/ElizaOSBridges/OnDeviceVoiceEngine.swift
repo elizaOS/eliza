@@ -1195,10 +1195,22 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         if lower == "tts-1" || lower == "tts-1-hd" || lower == "gpt-4o-mini-tts" || lower.hasPrefix("gpt-4o-mini-tts-") {
             return true
         }
-        if lower.hasPrefix("tts-") {
-            return true
+        // gpt-realtime ids do not work on /v1/audio/speech, even when they
+        // mention tts (e.g. gpt-realtime-tts), so reject them explicitly
+        // before the looser rules below can admit them.
+        if lower.hasPrefix("gpt-realtime") {
+            return false
         }
-        return lower.hasPrefix("gpt-") && lower.contains("tts")
+        if lower.hasPrefix("tts-") {
+            // Require a non-empty suffix: bare "tts-" is not a model id.
+            return lower.count > "tts-".count
+        }
+        guard lower.hasPrefix("gpt-") else {
+            return false
+        }
+        // Anchor "tts" as its own hyphen-delimited segment, so ids like
+        // "gpt-4o" or "gpt-ttsfoo" do not slip through.
+        return lower.split(separator: "-").contains("tts")
     }
 
     internal nonisolated static func resolveOpenAiModelId(_ raw: String) -> String {
