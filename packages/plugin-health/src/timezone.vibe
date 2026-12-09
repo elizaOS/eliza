@@ -107,7 +107,19 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
     if (refined === candidate) break
     candidate = refined
   }
-  return candidate
+  const parts = civilPartsAt(candidate, timeZone)
+  if (parts === undefined) return undefined
+  const civilAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+  const isTargetDay = (value: { readonly year: number; readonly month: number; readonly day: number } | undefined): boolean =>
+    value !== undefined && value.year === year && value.month === month && value.day === day
+  if (civilAsUtc < wallUtc) {
+    // Midnight itself was skipped (clocks jumped past it): the day starts at
+    // the jump, not at the previous evening. A whole skipped day lands on
+    // the following date instead and is refused below.
+    const shifted = candidate + (wallUtc - civilAsUtc)
+    return isTargetDay(civilPartsAt(shifted, timeZone)) && !isTargetDay(civilPartsAt(shifted - 1000, timeZone)) ? shifted : undefined
+  }
+  return isTargetDay(parts) && !isTargetDay(civilPartsAt(candidate - 1000, timeZone)) ? candidate : undefined
 }
 
 export function isValidTimeZone(timeZone: string): boolean {
@@ -124,8 +136,12 @@ export function localDayWindow(day: string, timeZone: string): HealthWindow | un
   const parsed = parseCivilDay(day)
   if (parsed === undefined || !validZone(timeZone)) return undefined
   const start = localMidnightUtcMs(parsed.year, parsed.month, parsed.day, timeZone)
-  const following = nextCivilDay(parsed.year, parsed.month, parsed.day)
-  const end = localMidnightUtcMs(following.year, following.month, following.day, timeZone)
+  let following = nextCivilDay(parsed.year, parsed.month, parsed.day)
+  let end = localMidnightUtcMs(following.year, following.month, following.day, timeZone)
+  for (let skipped = 0; end === undefined && skipped < 2; skipped += 1) {
+    following = nextCivilDay(following.year, following.month, following.day)
+    end = localMidnightUtcMs(following.year, following.month, following.day, timeZone)
+  }
   if (start === undefined || end === undefined) return undefined
   const window: HealthWindow = { fromMs: start, untilMs: end }
   return validHealthWindow(window) ? window : undefined
