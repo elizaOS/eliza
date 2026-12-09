@@ -2,12 +2,29 @@
 import { assert, it } from "@effect/vitest"
 import { lookupMatches, sameTitle } from "../src/lookup.vibe"
 
+function note(title: string) {
+  return {
+    id: title,
+    title,
+    body: "",
+    color: "yellow" as const,
+    createdAt: "",
+    updatedAt: "",
+  }
+}
+
 it("matches a fullwidth title by its ASCII lookup", () => {
   assert.isTrue(sameTitle("Ｔａｃｏ Ｎｉｇｈｔ", "taco night"))
-  assert.isTrue(lookupMatches("Ｔａｃｏ Ｎｉｇｈｔ", "taco night"))
+  assert.strictEqual(
+    lookupMatches([note("Ｔａｃｏ Ｎｉｇｈｔ")], "title", "taco night").length,
+    1,
+  )
 })
 
 it("matches a ligature title by its expanded lookup", () => {
   assert.isTrue(sameTitle("ﬁle plan", "file plan"))
-  assert.isTrue(lookupMatches("ﬁle plan", "file plan"))
+  assert.strictEqual(
+    lookupMatches([note("ﬁle plan")], "title", "file plan").length,
+    1,
+  )
 })
