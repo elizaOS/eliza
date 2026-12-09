@@ -76,6 +76,7 @@ module node {
     metadata: Schema.optionalKey(Schema.JsonObject.check(Schema.makeFilter((data) => Buffer.byteLength(JSON.stringify(data)) <= 64 * 1024))),
     task: Schema.optionalKey(Schema.JsonObject),
     clientMessageId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+    supersedes: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   })
   type TurnBody = typeof TurnBody.Type
   const turnBody = Schema.decodeUnknownOption(TurnBody, { onExcessProperty: "error" })
@@ -167,6 +168,7 @@ module node {
     }
     readonly deadline?: AbortSignal
     readonly key?: KeyedTurn
+    readonly supersedes?: string
     readonly device?: (message: Memory & { readonly id: UUID }, signal: AbortSignal) => Promise<DeviceTurnSession | undefined>
     readonly taskPresentation?: ChatTaskTurn
     readonly scheduledRecap?: AgentTurnProcessingOptions["scheduledRecap"]
@@ -226,6 +228,20 @@ module node {
     const raised: { type: EventType.MESSAGE_RECEIVED | EventType.MESSAGE_SENT; message: Memory }[] = []
     const turn = await runtime.roomHandlerQueue.withLease(roomId, async (lease) => {
       signal.throwIfAborted()
+      if (options.supersedes !== undefined) {
+        const scope = JSON.stringify([runtime.agentId, owner.user, roomId])
+        const replacedInputId = conversationClientUserMemoryId(scope, options.supersedes)
+        const replaced = await runtime.getMemoryById(replacedInputId)
+        if (replaced !== null) {
+          if (replaced.roomId !== roomId || replaced.entityId !== owner.user) throw new Error("A superseded message belongs to another conversation")
+          await runtime.deleteMemory(replacedInputId)
+          const replacedReplyId = stringToUuid(`conversation-reply:${replacedInputId}`)
+          const replacedReply = await runtime.getMemoryById(replacedReplyId)
+          if (replacedReply !== null && replacedReply.content.inReplyTo === replacedInputId && replacedReply.content.failureKind === "aborted") {
+            await runtime.deleteMemory(replacedReplyId)
+          }
+        }
+      }
       const input = memory(runtime, owner, roomId, text, options.metadata)
       const { key } = options
       if (options.input?.channelType !== undefined) input.content.channelType = options.input.channelType
@@ -405,11 +421,17 @@ module node {
     async function send(
       conversation: ConversationRecord, parsed: Extract<ParsedTurn, { kind: "input" }>, signal: AbortSignal, headers: ReadonlyMap<string, string>, stream?: StreamDelivery,
     ): Promise<SendAnswer> {
-      const { text = "", channelType, metadata, images, task, clientMessageId } = parsed.body
+      const { text = "", channelType, metadata, images, task, clientMessageId, supersedes } = parsed.body
       const { roomId } = conversation
       const id = normalizeChatIdempotencyKey(clientMessageId)
       if (clientMessageId !== undefined && id === null) return failure(400, "invalid_message")
+      const superseded = supersedes === undefined ? undefined : normalizeChatIdempotencyKey(supersedes)
+      if (superseded === null) return failure(400, "invalid_message")
       const scope = JSON.stringify([runtime.agentId, owner.user, roomId])
+      if (superseded !== undefined) {
+        const replaced = await runtime.getMemoryById(conversationClientUserMemoryId(scope, superseded))
+        if (replaced !== null && (replaced.roomId !== roomId || replaced.entityId !== owner.user)) return failure(409, "CHAT_IDEMPOTENCY_CONFLICT")
+      }
       const inputId = id === null ? undefined : conversationClientUserMemoryId(scope, id)
       const key: KeyedTurn | undefined = inputId === undefined || id === null ? undefined : {
         inputId, replyId: stringToUuid(`conversation-reply:${inputId}`), boot,
@@ -483,11 +505,12 @@ module node {
         const turnSignal = AbortSignal.any(attached === undefined ? [interrupt, deadline] : [interrupt, attached.signal, deadline])
         const deviceTurn: TurnOptions["device"] = device === undefined
           ? undefined : (message, active) => device.begin({ headers, conversationId: conversation.id, message, requestId: id ?? message.id, signal: active })
+        const supersedesKey = superseded === undefined || superseded === null ? undefined : superseded
         const result = await processTurn(runtime, owner, conversation, text, turnSignal, {
           input: { channelType, metadata: parsed.metadata, clientId: parsed.clientId, task: task as JsonObject | undefined, attachments: images?.map(({ data, mimeType, name }) => ({
             id: randomUUID(), url: `data:${mimeType.toLowerCase()};base64,${data}`, title: name, filename: name, mimeType: mimeType.toLowerCase(),
           })) },
-          deadline, ...(key === undefined ? {} : { key }), ...(attached === undefined ? {} : {
+          deadline, ...(key === undefined ? {} : { key }), ...(supersedesKey === undefined ? {} : { supersedes: supersedesKey }), ...(attached === undefined ? {} : {
             onStreamChunk: (chunk: string) => attached.writer.append(chunk, true),
             display: {
               restart: (fullText: string) => attached.writer.restart(fullText, true), settle: (fullText: string) => attached.writer.restart(fullText, false),

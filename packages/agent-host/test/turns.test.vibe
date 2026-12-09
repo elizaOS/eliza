@@ -3,7 +3,7 @@
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import type { ActionResult, Memory, UUID } from "@elizaos/core"
-import { wrapExternalContent } from "@elizaos/core"
+import { stringToUuid, wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
 import { repeatedPhoneAnswer, turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
@@ -750,6 +750,45 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     assert.deepStrictEqual([longReplay.status, longReply.messageId, longReply.userMessageId, longReply.text === longText, longReply.fullText === longText],
       [200, long.replyId, long.inputId, true, true])
     assert.deepStrictEqual(unreadableReplay, { status: 503, body: { error: "ASSISTANT_RESPONSE_UNAVAILABLE" } })
+  })
+}, 240_000)
+
+it.live('A rejoined voice turn replaces the aborted turn it names, so the aborted message and its aborted reply leave the conversation and the model never sees the partial text (spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try cloudAgent(cloud)
+  const { id, roomId } = try conversation(agent)
+  const world = (try host("room", () => agent.agent.runtime.getRoom(roomId)))?.worldId
+
+  try Effect.sync(() => cloud.script(text("Hi there.")))
+  const first = try send(agent, id, { text: "Hello" })
+  const asked = try host("first message", () => agent.agent.runtime.getMemoryById(replyOf(first).userMessageId as UUID))
+  if (asked === null) return try Effect.die(new Error("The first message was not stored"))
+
+  const abortedInputId = try host("aborted turn", () => cutTurn(agent.agent.runtime, roomId, world, asked.entityId, { text: "Text Sam", clientMessageId: "v-1" }))
+  try host("aborted reply", () => agent.agent.runtime.createMessageMemory({
+    id: stringToUuid(`conversation-reply:${abortedInputId}`), roomId, agentId: agent.agent.runtime.agentId, entityId: agent.agent.runtime.agentId, createdAt: Date.now(),
+    ...(world === undefined ? {} : { worldId: world }),
+    content: { text: "", source: "device", inReplyTo: abortedInputId, failureKind: "aborted" },
+  }))
+
+  try Effect.sync(() => cloud.script(text("Sam is running late, noted.")))
+  const joined = try send(agent, id, { text: "Text Sam that I'm running late", clientMessageId: "v-2", supersedes: "v-1" })
+  const stored = try host("messages", () => roomMessages(agent.agent.runtime, roomId))
+  const seen = lastTurnHistory(cloud).filter(({ role }) => role === "user").map(({ text }) => text.replace(stamp, ""))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      { status: joined.status, text: replyOf(joined).text },
+      { status: 200, text: "Sam is running late, noted." })
+    assert.deepStrictEqual(
+      stored.filter((memory: Memory) => memory.entityId !== agent.agent.runtime.agentId).map((memory: Memory) => memory.content.text).sort(),
+      ["Hello", "Text Sam that I'm running late"].sort())
+    assert.deepStrictEqual(
+      stored.filter((memory: Memory) => memory.content.failureKind === "aborted").length, 0)
+    assert.deepStrictEqual(
+      stored.filter((memory: Memory) => memory.entityId === agent.agent.runtime.agentId && memory.content.inReplyTo === replyOf(joined).userMessageId).map((memory: Memory) => memory.content.text),
+      ["Sam is running late, noted."])
+    assert.deepStrictEqual(seen, ["Hello"])
   })
 }, 240_000)
 

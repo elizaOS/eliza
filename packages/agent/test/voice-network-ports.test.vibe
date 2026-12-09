@@ -1,0 +1,23 @@
+// spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+import { assert, it } from "@effect/vitest"
+import { voiceNetworkPorts } from "../src/voice/agent-ports.vibe"
+
+it.effect('A rejoined voice turn names the turn it replaces when it reaches the host (spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces")', () => effect {
+  const posted: Array<{ method: string; path: string; body: unknown }> = []
+  const ports = try Effect.try(() => voiceNetworkPorts("conversation-1", async (method, path, body, _signal) => {
+    posted.push({ method, path, body })
+    return { status: 200, body: { messageId: "reply-1", text: "ok" } }
+  }))
+  const reply = try promise(() => ports.turns.send(
+    { text: "Text Sam that I'm running late", channelType: "VOICE_DM", metadata: {}, clientMessageId: "client-2", supersedes: "client-1" },
+    new AbortController().signal,
+  ))
+  try Effect.try(() => {
+    assert.deepStrictEqual(reply, { messageId: "reply-1", text: "ok" })
+    assert.deepStrictEqual(posted, [{
+      method: "POST",
+      path: "/api/conversations/conversation-1/messages",
+      body: { text: "Text Sam that I'm running late", channelType: "VOICE_DM", metadata: {}, clientMessageId: "client-2", supersedes: "client-1" },
+    }])
+  })
+})
