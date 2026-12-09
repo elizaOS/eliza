@@ -258,6 +258,9 @@ describe("Health connectors, interval summaries, and screen-time classification 
   it.effect("Normalizes local calendar day boundaries across DST transitions and splits midnight-crossing spans (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const springForward = localDayWindow("2026-03-08", "America/New_York")
     const fallBack = localDayWindow("2026-11-01", "America/New_York")
+    const skippedMidnight = localDayWindow("2022-09-11", "America/Santiago")
+    const skippedDay = localDayWindow("2011-12-30", "Pacific/Apia")
+    const beforeSkippedDay = localDayWindow("2011-12-29", "Pacific/Apia")
     const invalidDate = localDayWindow("2026-02-30", "UTC")
     const invalidZone = localDayWindow("2026-03-08", "Mars/Olympus")
     const overnightSleep: HealthObservation = {
@@ -281,6 +284,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(fallBack !== undefined)
       assert.strictEqual(springForward.untilMs - springForward.fromMs, 23 * 3_600_000)
       assert.strictEqual(fallBack.untilMs - fallBack.fromMs, 25 * 3_600_000)
+      assert.ok(skippedMidnight !== undefined)
+      assert.strictEqual(skippedMidnight.fromMs, Date.UTC(2022, 8, 11, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.untilMs - skippedMidnight.fromMs, 23 * 3_600_000)
+      assert.strictEqual(skippedDay, undefined)
+      assert.ok(beforeSkippedDay !== undefined)
+      assert.strictEqual(beforeSkippedDay.untilMs - beforeSkippedDay.fromMs, 24 * 3_600_000)
       assert.strictEqual(localDayOfInstant(Date.UTC(2026, 2, 10, 2, 0, 0), "America/New_York"), "2026-03-09")
       assert.strictEqual(slices.length, 2)
       assert.deepStrictEqual(slices.map((slice) => slice.day), ["2026-03-09", "2026-03-10"])
