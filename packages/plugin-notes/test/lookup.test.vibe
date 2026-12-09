@@ -21,6 +21,14 @@ it("matches a fullwidth title by its ASCII lookup", () => {
   )
 })
 
+it("matches a circled-digit title by its ASCII lookup", () => {
+  assert.isTrue(sameTitle("① plan", "1 plan"))
+  assert.strictEqual(
+    lookupMatches([note("① plan")], "title", "1 plan").length,
+    1,
+  )
+})
+
 it("matches a ligature title by its expanded lookup", () => {
   assert.isTrue(sameTitle("ﬁle plan", "file plan"))
   assert.strictEqual(
