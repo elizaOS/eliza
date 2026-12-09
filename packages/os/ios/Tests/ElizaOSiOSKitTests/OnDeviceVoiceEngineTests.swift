@@ -85,4 +85,23 @@ final class OnDeviceVoiceEngineTests: XCTestCase {
         engine.stopPlayback(requestId: nil)
         XCTAssertEqual(stoppedIds, ["req-a", "req-b"])
     }
+
+    func testOpenAiTtsModelIdKeepsNewerModelInsteadOfRetiringDefault() {
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-4o-mini-tts"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-1"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-1-hd"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-4o-mini-tts-2025-12-15"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-5-tts"))
+        XCTAssertTrue(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("tts-2"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-realtime-2.1-mini"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("gpt-4o"))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel(""))
+        XCTAssertFalse(OnDeviceVoiceEngine.looksLikeOpenAiTtsModel("not-a-model"))
+
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("gpt-5-tts"), "gpt-5-tts")
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("  tts-2  "), "tts-2")
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId(""), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("gpt-realtime-2.1-mini"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
+        XCTAssertEqual(OnDeviceVoiceEngine.resolveOpenAiModelId("not-a-model"), OnDeviceVoiceEngine.defaultOpenAiTtsModelId)
+    }
 }
