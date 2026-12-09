@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { ChannelType, compactHistory, compactionCheckpointCacheKey, OWNER_EXCLUSIVE_DISCLOSURE_GATE, stringToUuid, type Action, type Memory, type Provider, type UUID } from "@elizaos/core"
 import { configurePlannerProfile } from "../src/index.vibe"
 import type { AgentTurnProcessingOptions } from "../src/conversation/message-service.vibe"
-import { pathEMetaTools, runActionTool, validateDeviceOperation } from "../src/conversation/planner-profile.vibe"
+import { hasDeferredToolProfile, pathEMetaTools, runActionTool, validateDeviceOperation } from "../src/conversation/planner-profile.vibe"
 import { plannerTools, offeredActions } from "../src/conversation/planning.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
@@ -810,4 +810,14 @@ it(`Pi-style token-budgeted block compaction stays inactive below threshold, com
     secondCompactionKeepsTurn1Standing: true,
     checkpointKeyFormatted: true,
   })
+})
+
+it("A profile that only defers providers still activates the deferred-tool profile", () => {
+  const stub = { getSetting: (_key: string) => undefined }
+  configurePlannerProfile(stub as never, { deferredProviders: ["WALLET_CONTEXT"] })
+  assert.equal(hasDeferredToolProfile(stub as never), true)
+  const empty = { getSetting: (_key: string) => undefined }
+  assert.equal(hasDeferredToolProfile(empty as never), false)
+  const envOnly = { getSetting: (key: string) => key === "ELIZA_DEFERRED_PROVIDERS" ? "WALLET_CONTEXT" : undefined }
+  assert.equal(hasDeferredToolProfile(envOnly as never), true)
 })
