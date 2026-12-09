@@ -567,6 +567,21 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
   const slugGrammar = try Effect.try(() => buildPlannerActionGrammarStrict([{ name: "TAG_FILE", parameters: [{ name: "slug", description: "File slug", required: true, schema: { type: "string", pattern: "^[\\w-]+$" } }] }])?.grammar ?? "")
   try Effect.try(() => assert.ok(slugGrammar.includes("[A-Za-z0-9_\\x2d]"), slugGrammar))
 
+// spec/core/grammar.md — two distinct action names that sanitize to the
+// same GBNF rule name must both stay callable.
+const collisionGrammar = try Effect.try(() => buildPlannerActionGrammarStrict([{ name: "MY_ACTION", parameters: [{ name: "q", description: "q", required: true, schema: { type: "string" } }] }, { name: "MY-ACTION", parameters: [{ name: "q", description: "q", required: true, schema: { type: "string" } }] }, ])?.grammar ?? "")
+try Effect.try(() => assert.ok(collisionGrammar.includes("\\\"MY_ACTION\\\""), collisionGrammar))
+try Effect.try(() => assert.ok(collisionGrammar.includes("\\\"MY-ACTION\\\""), collisionGrammar))
+
+// Same collision class inside one parameters object: two property keys
+// that sanitize identically must both be emittable.
+const propCollisionGrammar = try Effect.try(() => buildPlannerActionGrammarStrict([{ name: "LOOKUP", parameters: [
+    { name: "user_name", description: "u", required: true, schema: { type: "string" } },
+    { name: "user-name", description: "u", required: true, schema: { type: "string" } },
+  ] }, ])?.grammar ?? "")
+try Effect.try(() => assert.ok(propCollisionGrammar.includes("\\\"user_name\\\":"), propCollisionGrammar))
+try Effect.try(() => assert.ok(propCollisionGrammar.includes("\\\"user-name\\\":"), propCollisionGrammar))
+
   const recordNote: Action = {
     name: "RECORD_NOTE",
     description: "Stores a note for the user",

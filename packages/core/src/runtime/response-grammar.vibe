@@ -1145,6 +1145,17 @@ function sanitizeGbnfRuleName(name: string): string {
   return /^[A-Za-z0-9]/.test(cleaned) ? cleaned : `r-${cleaned}`
 }
 
+function uniqueGbnfRuleName(base: string, used: Set<string>): string {
+  let candidate = base
+  let suffix = 2
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`
+    suffix += 1
+  }
+  used.add(candidate)
+  return candidate
+}
+
 const MAX_NESTED_OBJECT_DEPTH = 4
 
 function emitActionParamsRule(
@@ -1174,10 +1185,11 @@ function emitObjectRule(
   const optionalKeys = propertyNames.filter((k) => !required.has(k))
 
   const propertyTokens: Record<string, string> = {}
+  const usedRuleNames = new Set<string>()
   for (const key of propertyNames) {
     const sanitizedKey = sanitizeGbnfRuleName(key)
-    const propertyRuleName = `${ruleName}-p-${sanitizedKey}`
-    const contextRuleName = `${ruleName}-${sanitizedKey}`
+    const propertyRuleName = uniqueGbnfRuleName(`${ruleName}-p-${sanitizedKey}`, usedRuleNames)
+    const contextRuleName = uniqueGbnfRuleName(`${ruleName}-${sanitizedKey}`, usedRuleNames)
     const valueExpr = propertyValueGbnf(
       builder,
       properties[key],
