@@ -24525,6 +24525,10 @@
         "581cbd50169c",
         "1dda80ad472a"
       ],
+      "Story: Sign a release only with keys I enrolled / A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages": [
+        "26d0af874be8",
+        "4797f36d2ac9"
+      ],
       "Story: Sign a release only with keys I enrolled / A release descriptor is refused while a field is unset, a signer or AVB key is unpinned, the lock hash differs or the lock is development-only": [
         "23385687c6b8",
         "bab3a6d003c5",
