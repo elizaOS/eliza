@@ -29,8 +29,12 @@ const openConversation = (agent: InProcess) => effect {
   return (created.body as { readonly conversation: { readonly id: string; readonly roomId: UUID } }).conversation
 }
 
-const sendMessage = (agent: InProcess, id: string, textBody: string) => effect {
-  const replied = answerOf(try call(agent, { method: "POST", path: `/api/conversations/${id}/messages`, body: { text: textBody } }))
+const sendMessage = (agent: InProcess, id: string, textBody: string, metadata?: Record<string, unknown>) => effect {
+  const replied = answerOf(try call(agent, {
+    method: "POST",
+    path: `/api/conversations/${id}/messages`,
+    body: metadata === undefined ? { text: textBody } : { text: textBody, metadata },
+  }))
   return replied.body as { readonly text: string; readonly actionResults: readonly { readonly action: string }[] }
 }
 
@@ -131,40 +135,59 @@ it.live(`Path E freezes Layer-0 coreTools with tool_search, run_action and get_l
   ))
   const turn3 = try sendMessage(agent, id, "How do I block a number, and any pending reviews?")
 
+  try Effect.sync(() => cloud.script(text("[answer] You are on the discard-draft dialog, and Alice asked about Friday.")))
+  const turn4 = try sendMessage(agent, id, "What is on screen and in this email?", {
+    observation: { view: "browser", revision: 3, sensitive: false, selectedObject: { kind: "browser-tab", id: "tab-1", revision: "3" } },
+    screen: { view: "browser", revision: 3, controls: [{ role: "button", label: "Discard" }], text: "Discard this draft?", truncated: false },
+    reviewedEmail: { from: "Alice <alice@example.com>", to: ["owner@example.com"], subject: "Friday Sync", bodyText: "Can we move Friday sync to 3pm?" },
+    browserPage: { tabId: "tab-1", revision: "3", url: "https://example.com/", title: "Example", capturedAt: 1700000000000, text: "DEFERRED_PAGE_BODY", truncated: false },
+  })
+
   const sent = completionsOf(cloud)
   const toolNames = sent.map((callBody) => (callBody.tools ?? []).map(({ function: { name } }) => name))
   const allSameTools = toolNames.every((names) => JSON.stringify(names) === JSON.stringify(toolNames[0]))
   const allAuto = sent.every((callBody) => callBody.tool_choice === "auto")
   const turn1FirstUser = sent[0]?.messages[1]?.content
   const turn2FirstUser = sent[1]?.messages[1]?.content
-  const turn2FinalIndex = sent.length - 4
-  const turn3FirstIndex = sent.length - 3
+  const turn2FinalIndex = sent.length - 5
+  const turn3FirstIndex = sent.length - 4
   const turn2FinalMsgs = sent[turn2FinalIndex]?.messages ?? []
   const turn3FirstMsgs = sent[turn3FirstIndex]?.messages ?? []
   const turn2ToolExchangeReplayedOnTurn3 = turn2FinalMsgs.length > 0 && JSON.stringify(turn3FirstMsgs.slice(0, turn2FinalMsgs.length)) === JSON.stringify(turn2FinalMsgs)
+  const turn4LastUser = String(sent.at(-1)?.messages.at(-1)?.content ?? "")
 
   try Effect.try(() => assert.deepStrictEqual({
     turn1: [turn1.text, turn1Calls, terminalRan],
     turn2: [turn2.text, deferredRan],
     turn3: turn3.text,
+    turn4: turn4.text,
     layer0Tools: toolNames[0],
     allSameTools,
     allAuto,
     noTerminateParamOnRunAction: !("terminate" in ((runActionTool.parameters as { properties?: Record<string, unknown> }).properties ?? {})),
     metaToolsCueFree: pathEMetaTools().every((tool) => !("cue" in ((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {}))),
+    turn1UserStartsWithPrompt: typeof turn1FirstUser === "string" && turn1FirstUser.startsWith("Set a 5 minute timer."),
     turn1UserPreservedByteIdentical: turn1FirstUser === turn2FirstUser,
     turn2ToolExchangeReplayedOnTurn3,
+    turn4IncludesAttachedEmail: turn4LastUser.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") && turn4LastUser.includes("Can we move Friday sync to 3pm?"),
+    turn4IncludesAttachedScreen: turn4LastUser.includes("Discard this draft?"),
+    turn4KeepsBrowserPageDeferred: turn4LastUser.includes("live=browser_page") && !turn4LastUser.includes("DEFERRED_PAGE_BODY"),
   }, {
     turn1: ["Timer started for 5 minutes.", 1, 1],
     turn2: ["It is sunny in Austin, 72F.", 1],
     turn3: "Alpha Phone cannot block numbers yet, and you have one pending SMS review.",
+    turn4: "You are on the discard-draft dialog, and Alice asked about Friday.",
     layer0Tools: ["RESTORE_CONTEXT", "CORE_TIMER", "get_live_context", "run_action", "tool_search"],
     allSameTools: true,
     allAuto: true,
     noTerminateParamOnRunAction: true,
     metaToolsCueFree: true,
+    turn1UserStartsWithPrompt: true,
     turn1UserPreservedByteIdentical: true,
     turn2ToolExchangeReplayedOnTurn3: true,
+    turn4IncludesAttachedEmail: true,
+    turn4IncludesAttachedScreen: true,
+    turn4KeepsBrowserPageDeferred: true,
   }))
 }, 120_000)
 
