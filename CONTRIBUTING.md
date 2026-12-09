@@ -223,10 +223,11 @@ each, then publishes those tarballs under the `dist_tag` input (`latest` by
 default) with the repository's `NPM_TOKEN`. A version npm already has is only
 tagged, so a rerun completes an interrupted publication.
 
-### Eliza Cloud database migration 0135
+### Eliza Cloud database migration 0136
 
 The [reviewed migration job](.github/workflows/cloud-reviewed-migration.yml)
-applies the sponsored Maps constraint to an identified Eliza Cloud database.
+adds the verified Google sign-in hosted domain column to an identified Eliza Cloud
+database.
 The Worker deployment checks the migration ledger before it serves traffic.
 
 A repository administrator configures the `eliza-cloud-v4-staging-migrations`
@@ -236,7 +237,7 @@ and `eliza-cloud-v4-production-migrations` environments for the `staging` and
 `ELIZA_CLOUD_V4_DATABASE_CA`, and the deployment's expected SHA-256 identity
 in the `ELIZA_CLOUD_V4_DATABASE_IDENTITY` environment variable. Use a
 hostname covered by the server certificate. The database role needs to read
-the identity and ledger, alter the usage table constraint, create a temporary
+the identity and ledger, alter the OAuth attempts table, create a temporary
 table, and record the migration in the ledger.
 
 After the workflow has reached the default branch and both deployment
