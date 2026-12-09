@@ -213,6 +213,16 @@ Set `version` in the root `package.json`, merge to the default branch, and push 
 `.github/workflows/release.yml` builds, packs with `pnpm pack`, materializes the shard prerequisites and runs `pnpm selftest --only --concurrency=1` using the same keys as CI, and attaches the tarball to a GitHub release of that tag.
 A project installs it as [the Vibestack guide, "Using it from another package"](vibestack/README.md#using-it-from-another-package) says.
 
+The `@elizaos/*` packages are published to npm as one cohort: every one of them
+carries the same `version`. Set it in each `package.json`, merge to `main`, and run
+[`publish-npm.yml`](.github/workflows/publish-npm.yml) on `main`
+(`gh workflow run publish-npm.yml --repo elizaOS/eliza --ref main`). It builds
+and packs every package, refuses a manifest at another version or with a
+`workspace:` or `catalog:` range, installs all tarballs together and imports
+each, then publishes those tarballs under the `dist_tag` input (`latest` by
+default) with the repository's `NPM_TOKEN`. A version npm already has is only
+tagged, so a rerun completes an interrupted publication.
+
 ### Eliza Cloud database migration 0135
 
 The [reviewed migration job](.github/workflows/cloud-reviewed-migration.yml)

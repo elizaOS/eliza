@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/os",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "Android device image, Android host build, app updates, owned Chromium browser and inference.",
   "license": "MIT",

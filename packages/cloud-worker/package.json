@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/cloud-worker",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "Cloudflare Worker, Node HTTP server, Postgres/PGlite store, hosted return pages and operator CLI for Eliza Cloud.",
   "license": "MIT",
