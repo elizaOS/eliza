@@ -1255,7 +1255,6 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     response: 0,
   }])
   const boundedDeep = recordedTurn(recordedDeep, false, "reply-2")[0]?.toolCalls?.[0]?.arguments
-  // Astral characters must survive the 40-char record cap whole.
   const astralArg = "a".repeat(38) + "\u{1F600}" + "b".repeat(20);
   const astralRecord = toolRecordOf([{
     action: "NOTES_CREATE",
@@ -1268,7 +1267,7 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
   }]);
   const astralArgs = recordedTurn(astralRecord, false, "reply-astral")[0]?.toolCalls?.[0]?.arguments as
     { content?: string } | undefined;
-  assert.equal(astralArgs?.content?.includes("\uD83D"), false); // no lone high surrogate
+  assert.equal(astralArgs?.content?.includes("\uD83D"), false);
   assert.equal(astralArgs?.content, `${"a".repeat(38)}\u2026`);
   const astralCue = "a".repeat(119) + "\u{1F600}" + "x".repeat(10);
   const cueRecord = toolRecordOf([{
@@ -1284,7 +1283,6 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     { cue?: string } | undefined;
   assert.equal(cueArgs?.cue?.length, 119);
   assert.equal(cueArgs?.cue?.includes("\uD83D"), false);
-  // cutNested fallback: no spaces, astral at the 40-char boundary.
   const nestedAstral = "a".repeat(39) + "\u{1F600}" + "b".repeat(20);
   const nestedAstralRecord = toolRecordOf([{
     action: "NOTES_CREATE",
@@ -1297,7 +1295,7 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
   }]);
   const nestedAstralDeep = recordedTurn(nestedAstralRecord, false, "reply-nested-astral")[0]?.toolCalls?.[0]?.arguments as
     { nested?: { deep?: string } } | undefined;
-  assert.equal(nestedAstralDeep?.nested?.deep?.includes("\uD83D"), false); // no lone high surrogate
+  assert.equal(nestedAstralDeep?.nested?.deep?.includes("\uD83D"), false);
   assert.equal(nestedAstralDeep?.nested?.deep, "a".repeat(39));
   const recordedSms = (cue: string, query: string, body: string) =>
     `PROPOSE_DEVICE_ACTION(${JSON.stringify({ cue, operation: { body, type: "sms_compose", target: { kind: "contact", query }, reviewRequested: false } })})`
