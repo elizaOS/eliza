@@ -9,7 +9,8 @@ import { pinnedCheckout, scratch, writeTree } from "./support/scratch.vibe"
 module node {
   import { execFile } from "node:child_process"
   import { createHash, X509Certificate } from "node:crypto"
-  import { mkdir, readFile, writeFile } from "node:fs/promises"
+  import { createReadStream } from "node:fs"
+  import { mkdir, readFile, stat, truncate, writeFile } from "node:fs/promises"
   import { availableParallelism } from "node:os"
   import path from "node:path"
   import { promisify } from "node:util"
@@ -33,6 +34,22 @@ module node {
     }
   }
 
+  export async function stageLargeLauncher(root: string, target: string, payloadBytes: number) {
+    const relativeApk = "PRODUCT/priv-app/FixtureHome/FixtureHome.apk"
+    const directory = path.join(root, "stage-launcher")
+    const stagedTarget = path.join(root, "stage-target")
+    const apk = path.join(stagedTarget, relativeApk)
+    const payload = path.join(directory, "payload")
+    await writeFile(payload, "")
+    await truncate(payload, payloadBytes)
+    const run = promisify(execFile)
+    await run("zip", ["-0", "-q", apk, "payload"], { cwd: directory })
+    await run("zip", ["-1", "-q", "-n", ":", target, relativeApk], { cwd: stagedTarget })
+    const hash = createHash("sha256")
+    for await (const chunk of createReadStream(target)) hash.update(chunk)
+    return { targetFilesSha256: hash.digest("hex"), launcherBytes: (await stat(apk)).size }
+  }
+
   export async function packArchive(stageDir: string, destination: string, entries: readonly (readonly [string, string | Uint8Array])[]) {
     await Promise.all(entries.map(async ([relativePath, content]) => {
       const absolutePath = path.join(stageDir, relativePath)
@@ -44,7 +61,7 @@ module node {
     return { file: destination, sha256: createHash("sha256").update(raw).digest("hex") }
   }
 }
-import { certificateSha256, expectedDefaultKeyFileThreads, packArchive, sha256 } from node
+import { certificateSha256, expectedDefaultKeyFileThreads, packArchive, sha256, stageLargeLauncher } from node
 
 const LAUNCHER_CERT = "a".repeat(64)
 const FACTORY_SHA256 = "b".repeat(64)
@@ -182,6 +199,7 @@ effect function signingFixture() {
   })
   try writeTree(root, {
     "descriptor.json": JSON.stringify(descriptor),
+    "different-launcher-signer.json": JSON.stringify({ ...descriptor, signer: { ...descriptor.signer, applicationCertificateSha256: "f".repeat(64) } }),
     "channel.json": JSON.stringify(channel),
   })
   const baseRequest = {
@@ -205,6 +223,41 @@ effect function signingFixture() {
   }
   return { root, argvLog, baseRequest, managedKeysDir, managed }
 }
+
+it.live("preserves the entire large presigned launcher and checks its enrolled certificate before building an OTA (spec/os/image/signing.md, \"The update package is built only after every re-signed APK and APEX verifies with a release certificate\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const fixture = try signingFixture()
+      const doubles = try path.fromFileUrl(new URL("./fixtures/aosp-releasetools/", import.meta.url))
+      const tools = path.join(fixture.root, "launcher-releasetools", "bin")
+      for (const name of ["sign_target_files_apks", "ota_from_target_files", "apksigner"]) {
+        try writeTree(tools, { [name]: { kind: "executable", content: try files.readFileString(path.join(doubles, name)) } })
+      }
+      const signed = (targetFilesSha256: string, out: string, change?: string, descriptor = fixture.baseRequest.descriptor) => effect {
+        try writeTree(tools, { "mock.json": JSON.stringify(change === undefined ? {} : { changePresigned: { "FixtureHome.apk": change } }) })
+        const options = try signReleaseRequest({ ...fixture.baseRequest, targetFilesSha256, descriptor, releasetools: tools,
+          apksigner: path.join(tools, "apksigner"), out: path.join(fixture.root, out) }, false)
+        return (signRelease(options) |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+      }
+      const small = fixture.baseRequest.targetFilesSha256
+      for (const change of ["different", "shorter"]) {
+        assert.strictEqual(try signed(small, change, change), "Signing changed presigned package FixtureHome.apk")
+      }
+      assert.include(try signed(small, "longer", "longer"), "Signing enlarged presigned package ")
+      const target = fixture.baseRequest.targetFiles
+      const formerBufferLimit = 512 * 1024 * 1024
+      const large = try tryPromise(() => stageLargeLauncher(fixture.root, target, formerBufferLimit + 1))
+      assert.isAbove(large.launcherBytes, formerBufferLimit)
+      assert.strictEqual(try signed(large.targetFilesSha256, "wrong-signer", undefined, path.join(fixture.root, "different-launcher-signer.json")),
+        "Staged application certificate differs from the reviewed release descriptor")
+      assert.match(try signed(large.targetFilesSha256, "preserved"), /^vbmeta refused/)
+      const calls = try files.readFileString(path.join(tools, "calls.jsonl"))
+      assert.notInclude(calls, "ota_from_target_files")
+    })
+  }
+}, 120_000)
 
 it.live("passes bounded default --threads for key-files and 1 for managed signing, honors valid overrides, and refuses invalid thread counts (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
   provide NodeServices.layer {
