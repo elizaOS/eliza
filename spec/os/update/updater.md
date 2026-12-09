@@ -382,6 +382,41 @@ pure val eval_witness_sometimesDifferentUpdateAfterOwnerRecovery = (
   ("applyAccepted", "boot2"), ("completedApply", "boot2", 0))
 ```
 
+### An owner's withdrawal ends with the source build kept once the engine's reset returns
+
+After a signed withdrawal is recorded, the updater writes its recovery
+intent and calls the engine's reset; the reset is assumed to return, with
+the engine idle while the source build runs. The journal then reaches
+`SourceRetained`. Only a restart before that settles it otherwise: booting
+the withdrawn candidate is `Complete`, and an unreadable boot or an
+unreadable or unexpected build is `Unknown`, for review. A withdrawn candidate is never left waiting for a
+restart that will not come.
+
+```quint
+pure val fair_ownerRecoveryIntent = "weak"
+pure val fair_confirmOwnerRecovery = "weak"
+pure def leadsToRecoverySettled(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.withdrawn and (s.phase == RebootReady or s.phase == RecoveryIntent)) implies
+    (later.phase == SourceRetained or later.phase == Complete or later.phase == Unknown)
+```
+
+### A held restart is requested once the phone, the engine and the offer or a finish decision allow it again and again
+
+An applied candidate that is not withdrawn is never held for ever by a
+journal state: if the phone is idle, the engine reports
+`UPDATED_NEED_REBOOT` and the channel offers the exact candidate, or a newer
+build that a valid, unspent finish decision names, again and again, the
+restart intent is written. Otherwise only the owner's withdrawal or another
+boot's verdict (`Complete` or `Unknown`) ends the hold.
+
+```quint
+pure val fair_rebootIntent = "strong"
+pure val fair_ownerRebootIntent = "strong"
+pure def leadsToRestartRequested(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.phase == RebootReady and not(s.withdrawn)) implies
+    (later.phase == RebootIntent or later.withdrawn or later.phase == Complete or later.phase == Unknown)
+```
+
 ### After a restart the journal follows the booted build, and an unknown outcome is never replayed
 
 At every job start the journal is reconciled with the installed fingerprint
