@@ -2083,7 +2083,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "5c489f5bcd31d0b60ac48be6c9754b07a2c377578e97246ab2da9fca59642ee3" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "f2ef1f57b03f3200da114e86ea3730d43ad58af01727c7651a6927f70a5066f8" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
