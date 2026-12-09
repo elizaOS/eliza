@@ -807,6 +807,12 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
 
     const providerAdapter = createDiscordConnectorAccountProvider(runtime)
     const oauthInfo = try promise(() => providerAdapter.startOAuth!({} as never, {} as never))
+    const noAppIdRuntime = try makeRuntime({})
+    const noAppIdProvider = createDiscordConnectorAccountProvider(noAppIdRuntime)
+    const oauthRefusal = try promise(() => noAppIdProvider.startOAuth!({} as never, {} as never).then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
     const targetSrc = createDiscordTargetSource(runtime)
     const facts = try promise(() => targetSrc.facts())
     const dmAdapter = createDiscordDmSensitiveRequestAdapter(runtime)
@@ -855,6 +861,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(Array.isArray((capturedBody as { channels?: unknown[] })?.channels))
       assert.strictEqual(setupStatus, 200)
       assert.include(oauthInfo.authUrl, "discord.com/oauth2/authorize")
+      assert.strictEqual(oauthRefusal, "DISCORD_APPLICATION_ID is not set.")
       assert.isTrue(Array.isArray(facts))
       assert.isFalse(dmDeliver.delivered)
       assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
