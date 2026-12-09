@@ -9,23 +9,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      SOURCE: 3a7bb867b455aaa342e816f90caf8f23629b3a1b
+      SOURCE: ab5fb83c225220754870a37ddecad4503492b3f8
       TURBO_CACHE: local:rw
       TURBO_TELEMETRY_DISABLED: "1"
       VITEST_MAX_WORKERS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 3a7bb867b455aaa342e816f90caf8f23629b3a1b
+          ref: ab5fb83c225220754870a37ddecad4503492b3f8
           fetch-depth: 2
           persist-credentials: false
       - name: Bind the recorded release rule to its reviewed source
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(git rev-parse HEAD^)" = "8eebed5bd7e02c915ab8e23b8902ac22276a4619"
-          test "$(git diff --name-only HEAD^ HEAD)" = "spec/lock.json"
-          test "$(sha256sum spec/lock.json | cut -d' ' -f1)" = "e262e24999685ec69ea915685ab12ab0fa4a6c784ef18dedf4adfa53ee81de11"
+          test "$(git rev-parse HEAD^1)" = "3a7bb867b455aaa342e816f90caf8f23629b3a1b"
+          test "$(git rev-parse HEAD^2)" = "9ac989664a45223628d824082cb185f48c593326"
+          test "$(sha256sum spec/lock.json | cut -d' ' -f1)" = "850862e97ace63ad42aadde3b697fb1d4932a3a16acea73096c6134530fc94ef"
       - uses: ./.github/actions/setup
         with:
           job: verify
