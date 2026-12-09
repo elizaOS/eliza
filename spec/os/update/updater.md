@@ -387,7 +387,10 @@ pure val eval_witness_sometimesDifferentUpdateAfterOwnerRecovery = (
 After a signed withdrawal is recorded, the updater writes its recovery
 intent and calls the engine's reset; the reset is assumed to return, with
 the engine idle while the source build runs. The journal then reaches
-`SourceRetained`. Only a restart before that settles it otherwise: booting
+`SourceRetained`. A withdrawal kept from the previous updater has no recovery
+intent written with it: for that hold, the outcome also assumes the owner
+gives the fresh signed recovery decision in the original boot while the
+phone and the engine allow it. Only a restart before that settles it otherwise: booting
 the withdrawn candidate is `Complete`, and an unreadable boot or an
 unreadable or unexpected build is `Unknown`, for review. A withdrawn candidate is never left waiting for a
 restart that will not come.
