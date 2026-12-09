@@ -1284,6 +1284,21 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     { cue?: string } | undefined;
   assert.equal(cueArgs?.cue?.length, 119);
   assert.equal(cueArgs?.cue?.includes("\uD83D"), false);
+  // cutNested fallback: no spaces, astral at the 40-char boundary.
+  const nestedAstral = "a".repeat(39) + "\u{1F600}" + "b".repeat(20);
+  const nestedAstralRecord = toolRecordOf([{
+    action: "NOTES_CREATE",
+    cue: "",
+    params: { nested: { deep: nestedAstral } },
+    result: { success: true },
+    shown: [],
+    outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+    response: 0,
+  }]);
+  const nestedAstralDeep = recordedTurn(nestedAstralRecord, false, "reply-nested-astral")[0]?.toolCalls?.[0]?.arguments as
+    { nested?: { deep?: string } } | undefined;
+  assert.equal(nestedAstralDeep?.nested?.deep?.includes("\uD83D"), false); // no lone high surrogate
+  assert.equal(nestedAstralDeep?.nested?.deep, "a".repeat(39));
   const recordedSms = (cue: string, query: string, body: string) =>
     `PROPOSE_DEVICE_ACTION(${JSON.stringify({ cue, operation: { body, type: "sms_compose", target: { kind: "contact", query }, reviewRequested: false } })})`
   const mayaRecorded = recordedSms("[promise] Drafting a hello to Maya.", "Maya", "Hey Maya, just saying hi! Hope you're")
