@@ -697,7 +697,7 @@ async function respond(
         )
         const attachments = attachmentParts(rawAttachments)
         const ownerPrivateNotesAllowed = !group && (isLocalChannelSource(message.content.source) || callerRoles.includes("OWNER"))
-        const persistentHostNotes = hostNotesOf([
+        const wirePersistedNotes = hostNotesOf([
           quote,
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           ...bargeInNotes,
@@ -706,6 +706,9 @@ async function respond(
           clock.line,
           ownerPrivateNotesAllowed ? options?.deviceContext : undefined,
           ...(ownerPrivateNotesAllowed ? actionNotes(runtime, message, actions) : []),
+        ])
+        const persistentHostNotes = hostNotesOf([
+          ...wirePersistedNotes,
           ownerPrivateNotesAllowed ? options?.taskContext : undefined,
         ])
         state = composedState
@@ -730,9 +733,9 @@ async function respond(
             : asked
         }
         const latest = said(attachments.parts, currentBody, hostNotes)
-        if (recap === undefined && message.id !== undefined) {
-          const persistedWireText = window.recalled.length > 0
-            ? said([], currentBody, persistentHostNotes).wireText
+        if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
+          const persistedWireText = window.recalled.length > 0 || options?.taskContext !== undefined
+            ? said([], currentBody, wirePersistedNotes).wireText
             : latest.wireText
           const storedMessage = memoryById.get(String(message.id)) ?? message
           const coalescedMessageIds = unreadGroupSources.map(({ id }) => id).filter(Boolean)

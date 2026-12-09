@@ -54,7 +54,7 @@ function ensureProfile(runtime: IAgentRuntime): MutableProfile {
 }
 
 function csvSetting(runtime: IAgentRuntime, key: string): readonly string[] | undefined {
-  const raw = runtime.getSetting(key)
+  const raw = typeof runtime.getSetting === "function" ? runtime.getSetting(key) : undefined
   if (typeof raw !== "string" || raw.trim() === "") return undefined
   const parsed = raw.split(",").map((item) => item.trim()).filter(Boolean)
   return parsed.length > 0 ? parsed : undefined
