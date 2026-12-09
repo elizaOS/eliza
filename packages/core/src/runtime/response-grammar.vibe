@@ -1104,13 +1104,14 @@ effect function buildPlannerActionGrammarStrict(
   builder.useShared("jsonstring")
 
   const branchRuleNames: string[] = []
+    const usedRuleNames = new Set<string>()
 
   for (const descriptor of sortedDescriptors) {
     const fullName = descriptor.name
     const sanitized = sanitizeGbnfRuleName(fullName)
-    const paramsRuleName = `paramsofaction-${sanitized}`
+    const paramsRuleName = uniqueGbnfRuleName(`paramsofaction-${sanitized}`, usedRuleNames)
     emitActionParamsRule(builder, paramsRuleName, descriptor.parametersSchema)
-    const branchRuleName = `callofaction-${sanitized}`
+    const branchRuleName = uniqueGbnfRuleName(`callofaction-${sanitized}`, usedRuleNames)
     const branchBody = [
       gbnfLiteral(`{"action":${JSON.stringify(fullName)}`),
       gbnfLiteral(",\"parameters\":"),
