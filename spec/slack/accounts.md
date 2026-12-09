@@ -66,6 +66,7 @@ pure def exchangeFailed(s: SlackAccounts, nonce: int): SlackAccounts = { ...s, e
 pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and before.startOf.keys().contains(x.nonce) and before.startOf.get(x.nonce).callback == x.callback and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
 pure def alwaysSlackSpentSignInsStaySpent(s: SlackAccounts): bool = s.exchanging.subseteq(s.spent) and s.waiting.forall(n => not(s.spent.contains(n)))
 pure def sometimesSlackCodeExchanging(s: SlackAccounts): bool = s.exchanging.size() > 0
+pure val eval_witness_sometimesSlackCodeExchanging = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0))
 ```
 
 ### Only a user token connects a workspace, as one account per team
@@ -97,11 +98,20 @@ Slack's user tokens expire and are refreshed with the refresh token kept
 beside them, which Slack rotates. A refreshed pair replaces the
 workspace's credential only when the refresh started from the credential
 still held, so a refresh that raced a newer sign-in changes nothing.
+The connection has the credential number assigned when it was granted.
+A refresh keeps that connection number. Reconnecting assigns a new
+number, even when the workspace and Slack user are the same. An older
+saved account takes its stored credential number as its first connection
+number when read. A scoped read can use a refreshed token while its
+connection is still current.
 
 ```quint
+pure def slackConnectionOf(stored: int, credential: int): int = if (stored > 0) stored else credential
+pure def slackConnectionCurrent(expected: int, presentConnection: int): bool = expected == presentConnection
 pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
 pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)
+pure val eval_witness_sometimesSlackRotated = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken), ("rotated", 1, 1))
 ```
 
 ### Signing out revokes the token, and a revoked or expired token ends its account
@@ -121,11 +131,12 @@ pure def signOut(s: SlackAccounts, team: int, credential: int): SlackAccountsSte
 pure def canCredentialEnded(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def credentialEnded(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, teams: s.teams.exclude(Set(team)) }
 pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() == 0 and s.credentials > 0
+pure val eval_witness_sometimesSlackSignedOutAgain = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken), ("signOut", 1, 1))
 ```
 
-### Slack's agent actions are offered exactly while a workspace is connected
+### Slack requests explain a missing connection and act only while a workspace is connected
 
-The agent's actions that list, read, search and send Slack messages act,
+The owner can ask for Slack even before connecting it. The actions that list, read, search and send Slack messages act,
 and its note of the connected workspaces exists, only while at least one
 workspace is connected. Signing out of the last workspace, or the end of
 its token, takes that away: an action asked for with no workspace
@@ -134,7 +145,91 @@ to sign in to Slack on the device first, so the owner hears why instead of
 only that it could not be done.
 
 ```quint
-pure def slackActionsOffered(s: SlackAccounts): bool = s.teams.size() > 0
-pure def stepSlackActionsLeaveWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsOffered(after))
-pure def sometimesSlackActionsOffered(s: SlackAccounts): bool = slackActionsOffered(s)
+pure def slackActionsCanAct(s: SlackAccounts): bool = s.teams.size() > 0
+pure def stepSlackActionsStopWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsCanAct(after))
+pure def sometimesSlackActionsCanAct(s: SlackAccounts): bool = slackActionsCanAct(s)
+pure val eval_witness_sometimesSlackActionsCanAct = (("beginSignIn", 1, 0, "default"), ("codeReturned", 1, 0), ("granted", 1, 1, 1, SlackUserToken))
+```
+
+### Slack search reports partial coverage when matching rows or message text are missing
+
+The search action reports how many matches Slack counted and how many
+are shown. Coverage is complete when every reported match is present and
+its text fits in the result. A provider page, a requested maximum, text
+that is unavailable or redacted, or the model's result size can make
+coverage partial. This describes the matches Slack reported for the query.
+Each match names its conversation: a channel by its `#` name, and a direct
+message as a DM with the person, never as a channel named after them.
+Slack search may group nearby
+matches and apply the account's search filters.
+
+For a recap, both UTC bounds name an interval of up to 26 hours ending
+by now. The search adds padded Slack date filters to collect candidates
+when the query has no unquoted date filter.
+A match belongs to the interval when its provider timestamp is at or
+after the start and before the end. A search result reports how many
+returned matches fell in the interval and keeps the provider's broader
+count separate. A short provider page, an unusable timestamp or a
+result limit makes coverage partial. Coverage describes indexed search
+evidence for the query.
+
+For the saved communications recap, the trusted scheduler can request a
+date-only search in the owner's connected workspaces. The agent tries one
+page in each of up to four workspaces and reserves a bounded share of the
+evidence for each workspace. A changed connection, unavailable provider
+read or skipped workspace leaves that part of coverage unavailable. The
+aggregate is complete only when every connected workspace was searched
+and every search reported complete coverage. Interactive searches still
+choose one workspace.
+
+```quint
+pure val slackRecapWorkspaceLimit = 4
+pure val slackRecapEvidencePerWorkspace = 2500
+pure def slackRecapReadAllowed(scheduled: bool, bounded: bool, dateOnly: bool): bool =
+  scheduled and bounded and dateOnly
+pure def slackRecapComplete(connected: int, attempted: int, allComplete: bool): bool =
+  connected > 0 and attempted == connected and allComplete
+pure def slackSearchComplete(reported: int, received: int, shown: int, incompleteBodies: int): bool =
+  shown == reported and shown == received and incompleteBodies == 0
+pure def slackSearchOmitted(reported: int, received: int, shown: int): int = {
+  val total = if (reported > received) reported else received
+  if (total > shown) total - shown else 0
+}
+pure def slackSearchWindow(first: int, until: int, now: int): bool =
+  first >= 0 and until > first and until <= now and until - first <= 93600000
+pure def slackSearchInWindow(messageMicros: int, first: int, until: int): bool =
+  messageMicros >= first * 1000 and messageMicros < until * 1000
+```
+
+### The Slack actions read a connected workspace for the owner
+
+Three actions are offered in the plugin's own `slack` context and the general
+one, to the owner alone, and each changes nothing.
+`SLACK_LIST_CONVERSATIONS` lists the conversations of a workspace, by a
+section where the owner names one; `SLACK_READ_MESSAGES` reads a channel, a
+direct message with a person, or a thread; `SLACK_SEARCH_MESSAGES` searches a
+workspace, within an exact UTC window where both ends are given. Each takes
+how many to read, and the workspace where several are connected.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type SlackSection = All | Unread | Mentions | Channels | Direct
+type MaybeSlackSection = NoSlackSection | SomeSlackSection({ given: SlackSection })
+type SlackListInput = ListSlackConversations({ limit: int, section: MaybeSlackSection, workspace: O::MaybeText })
+type SlackReadInput = ReadSlackMessages({ limit: int, channel: O::MaybeText, person: O::MaybeText, thread: O::MaybeText, workspace: O::MaybeText })
+type SlackSearchInput = SearchSlackMessages({ query: O::MaybeText, startAt: O::MaybeText, endAt: O::MaybeText, limit: int, workspace: O::MaybeText })
+pure val slackList: Action = { name: "SLACK_LIST_CONVERSATIONS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackRead: Action = { name: "SLACK_READ_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val slackSearch: Action = { name: "SLACK_SEARCH_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them
+
+Which Slack workspaces the owner has connected, with their unread and mention
+counts, are offered to the owner, in the general context and the `slack`
+context, and reach a turn only where the owner alone will hear the reply.
+
+```quint
+pure val slackAccessProvider: Provider = { name: "SLACK_ACCESS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, ownerOnly: true }
 ```

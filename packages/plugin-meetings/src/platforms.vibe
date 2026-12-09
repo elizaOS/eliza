@@ -1,0 +1,1815 @@
+// spec/meetings/index.md, "Capture begins only after disclosure and admission for the same session"; spec/meetings/sessions.md, "Each active meeting slot progresses monotonically and terminal states never reopen"
+import { logger, type MeetingEndReason, type MeetingPlatform } from "@elizaos/core"
+import {
+  buildSpeakerAudioCaptureScript,
+  buildTeamsCaptureScript,
+  buildZoomAudioCaptureScript,
+  concatBytes,
+  createPromiseResolver,
+  currentPlatform,
+  execFileText,
+  hasTeamsRemovalText,
+  launchMeetingBrowser,
+  raceVisibleSelector,
+  readBrowserScreenGeometry,
+  readProcessEnv,
+  readZoomActiveSpeaker,
+  readZoomDomSnapshot,
+  s16leToFloat32,
+  scrapeGoogleMeetState,
+  scrapeGoogleParticipants,
+  scrapeTeamsParticipants,
+  spawnNativeProcess,
+  stopTeamsCapture,
+  stopZoomCapture,
+  waitForAbortSignal,
+  type ChildProcessLike,
+  type MeetingBrowser,
+  type PlaywrightElementHandle,
+  type PlaywrightPage,
+  type SpawnFn,
+} from "./platform-native.vibe"
+import { delayMs, schedulePeriodic, type CancelableHandle } from "./timing.vibe"
+import {
+  MEETING_AUDIO_SAMPLE_RATE,
+  redactMeetingUrl,
+  type MeetingAudioSink,
+  type MeetingBotSession,
+  type MeetingPlatformAdapter,
+} from "./types.vibe"
+
+export interface MocapMovement {
+  dx: number
+  dy: number
+  dt: number
+}
+
+export interface MocapSequence {
+  movements: MocapMovement[]
+  total_dx: number
+  total_dy: number
+  click_down_dt: number
+  click_up_dt: number
+}
+
+export interface MocapLibrary {
+  meta: Record<string, unknown>
+  sequences: MocapSequence[]
+}
+
+export interface Rect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface InputDriver {
+  readonly kind: "playwright" | "xtest"
+  available(): Promise<boolean>
+  click(page: PlaywrightPage, handle: PlaywrightElementHandle): Promise<void>
+  fill(page: PlaywrightPage, handle: PlaywrightElementHandle, text: string): Promise<void>
+}
+
+export interface PointerLocation {
+  x: number
+  y: number
+}
+
+export interface X11InputOptions {
+  display?: string
+  dryRun?: boolean
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function generateSequence(dist: number, angleDeg: number, steps: number, rng: () => number): MocapSequence {
+  const rad = (angleDeg * Math.PI) / 180
+  const ux = Math.cos(rad)
+  const uy = Math.sin(rad)
+  const px = -uy
+  const py = ux
+  const movements: MocapMovement[] = []
+  let prevX = 0
+  let prevY = 0
+  let totalDx = 0
+  let totalDy = 0
+  for (let i = 1; i <= steps; i++) {
+    const s = i / steps
+    const posFrac = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
+    const along = posFrac * dist
+    const wobble = (rng() - 0.5) * 4 * (1 - s)
+    const curX = ux * along + px * wobble
+    const curY = uy * along + py * wobble
+    const dx = Math.round(curX - prevX)
+    const dy = Math.round(curY - prevY)
+    prevX += dx
+    prevY += dy
+    totalDx += dx
+    totalDy += dy
+    const velFrac = (30 * s ** 2 * (1 - s) ** 2) / 1.875
+    const dt = 0.006 + 0.02 * (1 - velFrac)
+    movements.push({ dx, dy, dt: Number(dt.toFixed(4)) })
+  }
+  return {
+    movements,
+    total_dx: totalDx,
+    total_dy: totalDy,
+    click_down_dt: Number((0.06 + rng() * 0.05).toFixed(4)),
+    click_up_dt: Number((0.05 + rng() * 0.05).toFixed(4)),
+  }
+}
+
+export function buildMocapLibrary(seed = 0x56455841): MocapLibrary {
+  const rng = mulberry32(seed)
+  const radii = [130, 280, 450, 650, 880, 1130, 1400]
+  const angleStep = 15
+  const sequences: MocapSequence[] = []
+  for (const r of radii) {
+    for (let angle = 0; angle < 360; angle += angleStep) {
+      const steps = Math.max(8, Math.round(r / 12))
+      sequences.push(generateSequence(r, angle, steps, rng))
+    }
+  }
+  return {
+    meta: { generator: "elizaOS clean-room procedural mocap", license: "Apache-2.0", seed: `0x${seed.toString(16)}`, count: sequences.length },
+    sequences,
+  }
+}
+
+export const MOCAP_LIBRARY: MocapLibrary = buildMocapLibrary()
+
+function rotateSequence(seq: MocapSequence, degrees: number, scale = 1): MocapSequence {
+  const rad = (degrees * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  let totalDx = 0
+  let totalDy = 0
+  const movements: MocapMovement[] = seq.movements.map((m) => {
+    const sx = m.dx * scale
+    const sy = m.dy * scale
+    const ndx = Math.round(sx * cos - sy * sin)
+    const ndy = Math.round(sx * sin + sy * cos)
+    totalDx += ndx
+    totalDy += ndy
+    return { dx: ndx, dy: ndy, dt: m.dt }
+  })
+  return { movements, total_dx: totalDx, total_dy: totalDy, click_down_dt: seq.click_down_dt, click_up_dt: seq.click_up_dt }
+}
+
+export class MocapEngine {
+  private readonly sequences: MocapSequence[] = []
+  private readonly rng: () => number
+
+  constructor(library: MocapLibrary = MOCAP_LIBRARY, seed = 0x56455841) {
+    this.rng = mulberry32(seed)
+    const base = library.sequences
+    this.sequences = [...base]
+    const perturbSteps = 6
+    for (const seq of base) {
+      for (let i = 1; i <= perturbSteps; i++) {
+        const angle = -5 + (10 / (perturbSteps + 1)) * i
+        if (Math.abs(angle) < 1e-6) continue
+        this.sequences.push(rotateSequence(seq, angle))
+      }
+    }
+  }
+
+  get size(): number {
+    return this.sequences.length
+  }
+
+  private landsIn(seq: MocapSequence, x: number, y: number, rect: Rect): boolean {
+    const fx = x + seq.total_dx
+    const fy = y + seq.total_dy
+    return fx >= rect.left && fx <= rect.right && fy >= rect.top && fy <= rect.bottom
+  }
+
+  findSequenceLandingInRect(x: number, y: number, rect: Rect): MocapSequence | null {
+    const matching = this.sequences.filter((s) => this.landsIn(s, x, y, rect))
+    if (matching.length === 0) return null
+    return matching[Math.floor(this.rng() * matching.length)] ?? null
+  }
+
+  findSequenceWithStretchAndRotation(x: number, y: number, rect: Rect): MocapSequence | null {
+    const cx = (rect.left + rect.right) / 2
+    const cy = (rect.top + rect.bottom) / 2
+    const wantDx = cx - x
+    const wantDy = cy - y
+    const wantDist = Math.hypot(wantDx, wantDy)
+    const wantAngle = Math.atan2(wantDy, wantDx)
+    let best: MocapSequence | null = null
+    let bestScaleDev = Infinity
+    for (const seq of this.sequences) {
+      const seqDist = Math.hypot(seq.total_dx, seq.total_dy)
+      if (seqDist < 1) continue
+      const seqAngle = Math.atan2(seq.total_dy, seq.total_dx)
+      const scale = wantDist / seqDist
+      if (scale < 0.4 || scale > 2.6) continue
+      const rotDeg = ((wantAngle - seqAngle) * 180) / Math.PI
+      if (Math.abs(rotDeg) > 35) continue
+      const scaleDev = Math.abs(Math.log(scale))
+      if (scaleDev < bestScaleDev) {
+        const candidate = rotateSequence(seq, rotDeg, scale)
+        if (this.landsIn(candidate, x, y, rect)) {
+          best = candidate
+          bestScaleDev = scaleDev
+        }
+      }
+    }
+    return best
+  }
+}
+
+export class X11Input {
+  private readonly display: string
+  private readonly dryRun: boolean
+  readonly log: string[][] = []
+  private simPointer: PointerLocation = { x: 0, y: 0 }
+
+  constructor(opts: X11InputOptions = {}) {
+    const env = readProcessEnv()
+    this.display = opts.display ?? env.DISPLAY ?? ":99"
+    this.dryRun = opts.dryRun ?? false
+  }
+
+  private run(args: string[]): Promise<string> {
+    if (this.dryRun) {
+      this.log.push(args)
+      return Promise.resolve("")
+    }
+    return execFileText(args[0] ?? "xdotool", args.slice(1), { DISPLAY: this.display })
+  }
+
+  async isAvailable(): Promise<boolean> {
+    if (this.dryRun) return true
+    if (!this.display) return false
+    try {
+      await this.run(["xdotool", "getdisplaygeometry"])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async getPointer(): Promise<PointerLocation> {
+    if (this.dryRun) return { ...this.simPointer }
+    const out = await this.run(["xdotool", "getmouselocation", "--shell"])
+    return {
+      x: Number(/X=(-?\d+)/.exec(out)?.[1] ?? 0),
+      y: Number(/Y=(-?\d+)/.exec(out)?.[1] ?? 0),
+    }
+  }
+
+  async moveAbs(x: number, y: number): Promise<void> {
+    if (this.dryRun) this.simPointer = { x, y }
+    await this.run(["xdotool", "mousemove", "--sync", String(x), String(y)])
+  }
+
+  async moveRel(dx: number, dy: number): Promise<void> {
+    if (this.dryRun) this.simPointer = { x: this.simPointer.x + dx, y: this.simPointer.y + dy }
+    await this.run(["xdotool", "mousemove_relative", "--sync", "--", String(dx), String(dy)])
+  }
+
+  async buttonDown(button = 1): Promise<void> {
+    await this.run(["xdotool", "mousedown", String(button)])
+  }
+
+  async buttonUp(button = 1): Promise<void> {
+    await this.run(["xdotool", "mouseup", String(button)])
+  }
+
+  async typeText(text: string, delayVal = 60): Promise<void> {
+    await this.run(["xdotool", "type", "--clearmodifiers", "--delay", String(delayVal), "--", text])
+  }
+}
+
+interface ElementMetrics {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+async function metricsOf(page: PlaywrightPage, handle: PlaywrightElementHandle): Promise<ElementMetrics> {
+  return page.evaluate((el) => {
+    const r = (el as Element).getBoundingClientRect()
+    return { left: r.left, top: r.top, width: r.width, height: r.height }
+  }, handle)
+}
+
+export class PlaywrightInputDriver implements InputDriver {
+  readonly kind = "playwright" as const
+  private readonly engine: MocapEngine
+
+  constructor(engine: MocapEngine = new MocapEngine()) {
+    this.engine = engine
+  }
+
+  async available(): Promise<boolean> {
+    return true
+  }
+
+  private async moveHumanly(page: PlaywrightPage, targetX: number, targetY: number): Promise<void> {
+    const start: PointerLocation = { x: 4, y: 4 }
+    const rect: Rect = { left: targetX - 2, top: targetY - 2, right: targetX + 2, bottom: targetY + 2 }
+    const seq =
+      this.engine.findSequenceLandingInRect(start.x, start.y, rect) ??
+      this.engine.findSequenceWithStretchAndRotation(start.x, start.y, rect)
+    await page.mouse.move(start.x, start.y)
+    if (seq) {
+      let x = start.x
+      let y = start.y
+      for (const mv of seq.movements) {
+        if (mv.dt > 0) await delayMs(Math.min(mv.dt * 1000, 40))
+        x += mv.dx
+        y += mv.dy
+        await page.mouse.move(x, y)
+      }
+    }
+    await page.mouse.move(targetX, targetY, { steps: 6 })
+  }
+
+  async click(page: PlaywrightPage, handle: PlaywrightElementHandle): Promise<void> {
+    const m = await metricsOf(page, handle)
+    if (m.width <= 0 || m.height <= 0) {
+      await handle.click()
+      return
+    }
+    const cx = m.left + m.width / 2
+    const cy = m.top + m.height / 2
+    await this.moveHumanly(page, cx, cy)
+    await delayMs(60 + Math.random() * 50)
+    await page.mouse.down()
+    await delayMs(50 + Math.random() * 50)
+    await page.mouse.up()
+  }
+
+  async fill(page: PlaywrightPage, handle: PlaywrightElementHandle, text: string): Promise<void> {
+    await this.click(page, handle)
+    await delayMs(120 + Math.floor(Math.random() * 180))
+    await handle.type(text, { delay: 55 + Math.floor(Math.random() * 50) })
+  }
+}
+
+export class XtestInputDriver implements InputDriver {
+  readonly kind = "xtest" as const
+  private readonly engine: MocapEngine
+  private readonly x11: X11Input
+  private offsetX = 0
+  private offsetY = 0
+  private dpr = 1
+  private calibrated = false
+
+  constructor(opts: { display?: string; dryRun?: boolean; engine?: MocapEngine } = {}) {
+    this.engine = opts.engine ?? new MocapEngine()
+    this.x11 = new X11Input({ display: opts.display, dryRun: opts.dryRun })
+  }
+
+  async available(): Promise<boolean> {
+    return this.x11.isAvailable()
+  }
+
+  private async calibrate(page: PlaywrightPage, force = false): Promise<void> {
+    if (this.calibrated && !force) return
+    const geo = await readBrowserScreenGeometry(page)
+    this.dpr = geo.dpr
+    this.offsetX = geo.sx * this.dpr
+    this.offsetY = geo.sy * this.dpr
+    this.calibrated = true
+  }
+
+  async click(page: PlaywrightPage, handle: PlaywrightElementHandle): Promise<void> {
+    await this.calibrate(page)
+    const m = await metricsOf(page, handle)
+    if (m.width <= 0 || m.height <= 0) throw new Error("[XtestInputDriver] element has zero size")
+    const cx = Math.round(this.offsetX + (m.left + m.width / 2) * this.dpr)
+    const cy = Math.round(this.offsetY + (m.top + m.height / 2) * this.dpr)
+    await this.x11.moveAbs(cx, cy)
+    await delayMs(60)
+    await this.x11.buttonDown(1)
+    await delayMs(50)
+    await this.x11.buttonUp(1)
+  }
+
+  async fill(page: PlaywrightPage, handle: PlaywrightElementHandle, text: string): Promise<void> {
+    await this.click(page, handle)
+    await delayMs(120)
+    await this.x11.typeText(text, 60)
+  }
+}
+
+export async function selectInputDriver(): Promise<InputDriver> {
+  const engine = new MocapEngine()
+  const env = readProcessEnv()
+  if (currentPlatform() === "linux" && env.DISPLAY) {
+    const xtest = new XtestInputDriver({ engine })
+    if (await xtest.available()) return xtest
+  }
+  return new PlaywrightInputDriver(engine)
+}
+
+export interface SelectorMatch {
+  handle: PlaywrightElementHandle
+  selector: string
+}
+
+export async function waitForAnySelector(
+  page: PlaywrightPage,
+  selectors: readonly string[],
+  timeoutMs: number,
+  label: string,
+): Promise<SelectorMatch> {
+  const winner = await raceVisibleSelector(page, selectors, timeoutMs)
+  if (winner) return winner
+  throw new Error(`[MeetingSelectors] could not locate ${label} by any of ${selectors.length} selectors after ${timeoutMs}ms`)
+}
+
+export async function anySelectorVisible(page: PlaywrightPage, selectors: readonly string[]): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      if (await page.locator(selector).first().isVisible()) return true
+    } catch {
+      void 0
+    }
+  }
+  return false
+}
+
+export async function anySelectorPresent(page: PlaywrightPage, selectors: readonly string[]): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      if ((await page.locator(selector).count()) > 0) return true
+    } catch {
+      void 0
+    }
+  }
+  return false
+}
+
+export type AdmissionOutcome = "admitted" | "rejected" | "timeout"
+
+export interface PlatformStrategies {
+  join(page: PlaywrightPage, session: MeetingBotSession): Promise<void>
+  waitForAdmission(page: PlaywrightPage, session: MeetingBotSession, timeoutMs: number): Promise<AdmissionOutcome>
+  checkAdmissionSilent(page: PlaywrightPage): Promise<boolean>
+  prepare(page: PlaywrightPage, session: MeetingBotSession): Promise<void>
+  startRecording(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason>
+  startRemovalMonitor(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason>
+  leave(page: PlaywrightPage): Promise<void>
+}
+
+export interface RunMeetingFlowArgs {
+  page: PlaywrightPage
+  session: MeetingBotSession
+  strategies: PlatformStrategies
+  waitingRoomTimeoutMs: number
+}
+
+function linkedSession(session: MeetingBotSession, controller: AbortController): MeetingBotSession {
+  if (session.signal.aborted) controller.abort()
+  else session.signal.addEventListener("abort", () => controller.abort(), { once: true })
+  return {
+    id: session.id,
+    config: session.config,
+    sink: session.sink,
+    signal: controller.signal,
+    reportStatus: (status) => session.reportStatus(status),
+  }
+}
+
+async function abortReason(signal: AbortSignal): Promise<MeetingEndReason> {
+  await waitForAbortSignal(signal)
+  return "requested_stop"
+}
+
+async function clickFirstVisible(page: PlaywrightPage, selectors: readonly string[]): Promise<void> {
+  if (page.isClosed()) return
+  for (const selector of selectors) {
+    const btn = page.locator(selector).first()
+    if (await btn.isVisible().catch(() => false)) {
+      await btn.click({ timeout: 3000 }).catch(() => undefined)
+      return
+    }
+  }
+}
+
+async function pollAdmission(
+  signal: AbortSignal,
+  timeoutMs: number,
+  check: () => Promise<AdmissionOutcome | null>,
+): Promise<AdmissionOutcome> {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (signal.aborted) return "timeout"
+    const result = await check()
+    if (result !== null) return result
+    await delayMs(2000, signal)
+  }
+  return "timeout"
+}
+
+export async function runMeetingFlow(args: RunMeetingFlowArgs): Promise<MeetingEndReason> {
+  const { page, session, strategies, waitingRoomTimeoutMs } = args
+  const abortedToken = Symbol("aborted")
+  session.reportStatus("joining")
+  try {
+    const joined = await Promise.race([
+      strategies.join(page, session).then(() => "joined" as const),
+      abortReason(session.signal).then(() => abortedToken),
+    ])
+    if (joined === abortedToken) {
+      await strategies.leave(page)
+      return "requested_stop"
+    }
+  } catch (err) {
+    logger.error({ error: err instanceof Error ? err.message : String(err) }, "[MeetingFlow] join failed")
+    return "join_failed"
+  }
+  session.reportStatus("awaiting_admission")
+  const admission = await Promise.race([
+    strategies.waitForAdmission(page, session, waitingRoomTimeoutMs),
+    abortReason(session.signal).then(() => abortedToken),
+  ])
+  if (admission === abortedToken) {
+    await strategies.leave(page)
+    return "requested_stop"
+  }
+  if (admission === "rejected") return "admission_rejected"
+  if (admission === "timeout") {
+    await strategies.leave(page)
+    return "admission_timeout"
+  }
+  const prepared = await Promise.race([
+    strategies.prepare(page, session).then(() => "prepared" as const),
+    abortReason(session.signal).then(() => abortedToken),
+  ])
+  if (prepared === abortedToken) {
+    await strategies.leave(page)
+    return "requested_stop"
+  }
+  await delayMs(1000, session.signal)
+  if (!(await strategies.checkAdmissionSilent(page))) {
+    await strategies.leave(page)
+    return "join_failed"
+  }
+  if (session.signal.aborted) {
+    await strategies.leave(page)
+    return "requested_stop"
+  }
+  session.reportStatus("active")
+  const raceController = new AbortController()
+  const raced = linkedSession(session, raceController)
+  let reason: MeetingEndReason
+  try {
+    reason = await Promise.race([
+      strategies.startRecording(page, raced),
+      strategies.startRemovalMonitor(page, raced),
+      abortReason(raced.signal),
+    ])
+  } catch (err) {
+    raceController.abort()
+    await strategies.leave(page)
+    throw err instanceof Error ? err : new Error(String(err))
+  }
+  raceController.abort()
+  session.reportStatus("leaving")
+  await strategies.leave(page)
+  return reason
+}
+
+const AUDIO_BINDING = "__elizaMeetSpeakerAudio"
+const BUFFER_SIZE = 4096
+const BROWSER_PEAK_GATE = 0.005
+const NODE_RMS_GATE = 0.004
+
+export interface SpeakerAudioCaptureOptions {
+  mixedSingleElement?: boolean
+  onChunk: (streamKey: string, samples: Float32Array) => void
+  rescanIntervalMs?: number
+}
+
+export interface SpeakerAudioCapture {
+  stop(): Promise<void>
+}
+
+function rms(samples: Float32Array): number {
+  if (samples.length === 0) return 0
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] ?? 0
+    sum += v * v
+  }
+  return Math.sqrt(sum / samples.length)
+}
+
+export async function startSpeakerAudioCapture(
+  page: PlaywrightPage,
+  opts: SpeakerAudioCaptureOptions,
+): Promise<SpeakerAudioCapture> {
+  const rescanIntervalMs = opts.rescanIntervalMs ?? 15_000
+  try {
+    await page.exposeBinding(AUDIO_BINDING, (_source, streamIndex: number, payload: number[]) => {
+      const samples = Float32Array.from(payload)
+      if (rms(samples) < NODE_RMS_GATE) return
+      opts.onChunk(String(streamIndex), samples)
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (!message.includes("already registered")) throw err
+  }
+  const script = buildSpeakerAudioCaptureScript(
+    AUDIO_BINDING,
+    BUFFER_SIZE,
+    MEETING_AUDIO_SAMPLE_RATE,
+    BROWSER_PEAK_GATE,
+    rescanIntervalMs,
+    opts.mixedSingleElement === true,
+  )
+  await page.evaluate(script)
+  return {
+    async stop() {
+      if (page.isClosed()) return
+      try {
+        await page.evaluate("(() => { for (const id of window.__elizaMeetCaptureIntervals || []) window.clearInterval(id); window.__elizaMeetCaptureIntervals = []; })()")
+      } catch (err) {
+        logger.warn({ error: err instanceof Error ? err.message : String(err) }, "[SpeakerAudioCapture] stop() teardown failed")
+      }
+    },
+  }
+}
+
+export const googleInitialAdmissionIndicators: readonly string[] = [
+  "[data-participant-id]",
+  "[data-self-name]",
+  'button[aria-label*="Share screen"]',
+  'button[aria-label*="Present now"]',
+]
+
+export const googleWaitingRoomIndicators: readonly string[] = [
+  'text="Asking to be let in..."',
+  'text*="Asking to be let in"',
+  'text*="You\'ll join the call when someone lets you in"',
+  'text="Waiting for the host to let you in"',
+  'text="You\'re in the waiting room"',
+  '[aria-label*="waiting room"]',
+  '[aria-label*="waiting for admission"]',
+]
+
+export const googleRejectionIndicators: readonly string[] = [
+  'text*="denied your request"',
+  'text*="Your request to join was denied"',
+  'text*="not allowed to join"',
+  'text*="not admitted"',
+  'text*="can\'t join this call"',
+  'text*="Ask to join again"',
+  'button:has-text("Return to home screen")',
+  'text="Meeting not found"',
+  'text="Access denied"',
+  'text="Meeting has ended"',
+  'text="Invalid meeting"',
+  'text="Meeting link expired"',
+]
+
+export const googleParticipantSelectors: readonly string[] = [
+  "div[data-participant-id]",
+  "[data-participant-id]",
+  '[aria-label*="participant"]',
+  "[data-self-name]",
+  ".participant-tile",
+  ".video-tile",
+]
+
+export const googleSpeakingIndicators: readonly string[] = [
+  '[data-audio-level]:not([data-audio-level="0"])',
+  ".Oaajhc",
+  ".HX2H7",
+  ".wEsLMd",
+  ".OgVli",
+]
+
+export const googleNameSelectors: readonly string[] = [
+  "span.notranslate",
+  "[data-self-name]",
+  ".zWGUib",
+  ".cS7aqe.N2K3jd",
+  ".XWGOtd",
+  '[data-tooltip*="name"]',
+  '[aria-label*="name"]',
+  ".participant-name",
+  ".display-name",
+  ".user-name",
+]
+
+export const googleRemovalIndicators: readonly string[] = [
+  'text*="Meeting ended"',
+  'text*="Call ended"',
+  'text*="You left the meeting"',
+  'text*="Connection lost"',
+  'text*="Unable to connect"',
+  '[role="alertdialog"]',
+]
+
+export const googleJoinButtonSelectors: readonly string[] = [
+  "button[jsname]:not([aria-label]):has(span)",
+  "div[jscontroller] button[jsname]:not([aria-label]):has(span)",
+  'button:has-text("Ask to join")',
+  'button:has-text("Join now")',
+  'button:has-text("Join")',
+]
+
+export const googleCameraButtonSelectors: readonly string[] = [
+  '[aria-label*="Turn off camera"]',
+  'button[aria-label*="Turn off camera"]',
+]
+
+export const googleMicrophoneButtonSelectors: readonly string[] = [
+  '[aria-label*="Turn off microphone"]',
+  'button[aria-label*="Turn off microphone"]',
+]
+
+export const googleNameInputSelectors: readonly string[] = [
+  'input[jsname][type="text"]',
+  'input[type="text"]:not([aria-hidden="true"])',
+  'input[type="text"][aria-label="Your name"]',
+  'input[placeholder*="name" i]',
+]
+
+export const googleLeaveSelectors: readonly string[] = [
+  'button[aria-label="Leave call"]',
+  'button[aria-label*="Leave"]',
+  'button:has-text("Leave meeting")',
+  'button:has-text("Leave")',
+]
+
+export class VoteLockTable {
+  private readonly votes = new Map<number, Map<string, number>>()
+  private readonly locked = new Map<number, string>()
+
+  isNameTaken(name: string, excludeTrack?: number): boolean {
+    for (const [track, lockedName] of this.locked) {
+      if (track !== excludeTrack && lockedName === name) return true
+    }
+    return false
+  }
+
+  getLocked(track: number): string | null {
+    return this.locked.get(track) ?? null
+  }
+
+  isLocked(track: number): boolean {
+    return this.locked.has(track)
+  }
+
+  recordVote(track: number, name: string, weight = 1.0): string | null {
+    if (this.locked.has(track) || this.isNameTaken(name, track)) return null
+    let byName = this.votes.get(track)
+    if (!byName) {
+      byName = new Map()
+      this.votes.set(track, byName)
+    }
+    byName.set(name, (byName.get(name) ?? 0) + weight)
+    const total = [...byName.values()].reduce((a, b) => a + b, 0)
+    const sorted = [...byName.entries()].sort((a, b) => b[1] - a[1])
+    const top = sorted[0]
+    if (top && top[1] >= 2 && top[1] / total >= 0.7 && !this.isNameTaken(top[0], track)) {
+      this.locked.set(track, top[0])
+      return top[0]
+    }
+    return null
+  }
+
+  bestGuess(track: number): string | null {
+    const locked = this.locked.get(track)
+    if (locked) return locked
+    const byName = this.votes.get(track)
+    if (!byName) return null
+    for (const [name] of [...byName.entries()].sort((a, b) => b[1] - a[1])) {
+      if (!this.isNameTaken(name, track)) return name
+    }
+    return null
+  }
+
+  invalidate(track: number): void {
+    this.votes.delete(track)
+    this.locked.delete(track)
+  }
+
+  clear(): void {
+    this.votes.clear()
+    this.locked.clear()
+  }
+}
+
+const GOOGLE_ROSTER_POLL_MS = 3_000
+const GOOGLE_ATTRIBUTION_THROTTLE_MS = 800
+const GOOGLE_ATTRIBUTION_FALLBACK_MS = 15_000
+
+export type GoogleMeetStateReader = () => Promise<{ readonly names: string[]; readonly speaking: string[] } | null>
+
+export class GoogleSpeakerIdentity {
+  private readonly table = new VoteLockTable()
+  private readonly lastAudioMs = new Map<number, number>()
+  private readonly lastAttributionMs = new Map<number, number>()
+  private readonly announced = new Set<string>()
+  private roster = new Map<string, { readonly id: string; readonly displayName: string }>()
+  private rosterHandle: CancelableHandle | null = null
+  private readonly startedAt: number
+  private readonly readState: GoogleMeetStateReader
+  private readonly sink: MeetingAudioSink
+  private readonly now: () => number
+
+  constructor(
+    page: PlaywrightPage,
+    sink: MeetingAudioSink,
+    botName: string,
+    opts: { readState?: GoogleMeetStateReader; now?: () => number } = {},
+  ) {
+    this.sink = sink
+    this.now = opts.now ?? Date.now
+    this.startedAt = this.now()
+    this.readState =
+      opts.readState ?? (() => scrapeGoogleMeetState(page, botName, googleNameSelectors, googleSpeakingIndicators))
+  }
+
+  start(): void {
+    if (this.rosterHandle) return
+    this.rosterHandle = schedulePeriodic(GOOGLE_ROSTER_POLL_MS, () => {
+      void this.pollRoster()
+    })
+  }
+
+  stop(): void {
+    this.rosterHandle?.cancel()
+    this.rosterHandle = null
+    this.table.clear()
+  }
+
+  async observeAudio(streamKey: string): Promise<void> {
+    const track = Number(streamKey)
+    if (!Number.isInteger(track)) return
+    const now = this.now()
+    this.lastAudioMs.set(track, now)
+    if (this.table.isLocked(track)) return
+    const last = this.lastAttributionMs.get(track) ?? 0
+    if (now - last < GOOGLE_ATTRIBUTION_THROTTLE_MS) return
+    this.lastAttributionMs.set(track, now)
+    const state = await this.readState()
+    if (!state) return
+    const { speaking } = state
+    if (speaking.length === 1 && speaking[0]) {
+      this.vote(track, speaking[0], 1.0)
+    } else if (speaking.length === 2) {
+      for (const name of speaking) this.vote(track, name, 0.5)
+    } else if (now - this.startedAt > GOOGLE_ATTRIBUTION_FALLBACK_MS) {
+      for (const name of state.names) {
+        if (!this.table.isNameTaken(name, track)) {
+          this.vote(track, name, 1.0)
+          return
+        }
+      }
+    }
+  }
+
+  private vote(track: number, name: string, weight: number): void {
+    const lockedNow = this.table.recordVote(track, name, weight)
+    const resolved = lockedNow ?? this.table.bestGuess(track)
+    if (resolved) this.sink.setSpeakerName(String(track), resolved)
+  }
+
+  async pollRoster(): Promise<void> {
+    const state = await this.readState()
+    if (!state) return
+    const next = new Map<string, { readonly id: string; readonly displayName: string }>()
+    for (const displayName of state.names) {
+      next.set(displayName, { id: displayName, displayName })
+    }
+    for (const [id, entry] of next) {
+      if (!this.roster.has(id) && !this.announced.has(id)) {
+        this.announced.add(id)
+        this.sink.participantJoined({ id, displayName: entry.displayName, joinedAtMs: Math.max(0, this.now() - this.startedAt) })
+      }
+    }
+    const elapsedMs = Math.max(0, this.now() - this.startedAt)
+    for (const [id] of this.roster) {
+      if (!next.has(id)) {
+        this.sink.participantLeft(id, elapsedMs)
+        for (const track of this.lastAudioMs.keys()) {
+          if (this.table.getLocked(track) === id) this.table.invalidate(track)
+        }
+      }
+    }
+    this.roster = next
+  }
+}
+
+export async function hasRecaptchaChallenge(page: PlaywrightPage): Promise<boolean> {
+  try {
+    for (const frame of page.frames()) {
+      if ((frame.url() || "").includes("/recaptcha/")) return true
+    }
+    return await page.locator('iframe[src*="recaptcha"]').first().isVisible().catch(() => false)
+  } catch {
+    return false
+  }
+}
+
+export async function checkForGoogleRejection(page: PlaywrightPage): Promise<boolean> {
+  for (const selector of googleRejectionIndicators) {
+    try {
+      if (await page.locator(selector).first().isVisible()) {
+        if (await hasRecaptchaChallenge(page)) return false
+        return true
+      }
+    } catch {
+      void 0
+    }
+  }
+  return false
+}
+
+export async function checkForGoogleAdmission(page: PlaywrightPage): Promise<boolean> {
+  if (await anySelectorVisible(page, googleWaitingRoomIndicators)) return false
+  try {
+    await page.mouse.move(640, 360)
+    await page.mouse.move(960, 540)
+  } catch {
+    void 0
+  }
+  if (await anySelectorPresent(page, ["[data-participant-id]", "[data-self-name]"])) return true
+  return anySelectorVisible(page, googleInitialAdmissionIndicators)
+}
+
+export async function countGoogleParticipants(page: PlaywrightPage): Promise<number | null> {
+  return scrapeGoogleParticipants(page, googleParticipantSelectors)
+}
+
+export function createGoogleMeetStrategies(input: InputDriver): PlatformStrategies {
+  return {
+    async join(page: PlaywrightPage, session: MeetingBotSession): Promise<void> {
+      const { meetingUrl, botName } = session.config
+      logger.info({ meetingUrl: redactMeetingUrl(meetingUrl) }, "[GoogleMeetJoin] navigating")
+      await page.goto(meetingUrl, { waitUntil: "domcontentloaded" })
+      await page.bringToFront()
+      await delayMs(1000, session.signal)
+      const { handle: nameHandle } = await waitForAnySelector(page, googleNameInputSelectors, 120_000, "name input")
+      await input.fill(page, nameHandle, botName)
+      for (const group of [googleMicrophoneButtonSelectors, googleCameraButtonSelectors]) {
+        const firstSel = group[0]
+        if (!firstSel) continue
+        try {
+          const handle = await page.waitForSelector(firstSel, { timeout: 2000 })
+          if (handle) await input.click(page, handle)
+        } catch {
+          void 0
+        }
+      }
+      const { handle: joinHandle } = await waitForAnySelector(page, googleJoinButtonSelectors, 60_000, "join button")
+      await input.click(page, joinHandle)
+    },
+    async waitForAdmission(page: PlaywrightPage, session: MeetingBotSession, timeoutMs: number): Promise<AdmissionOutcome> {
+      if (await checkForGoogleAdmission(page)) return "admitted"
+      if (await checkForGoogleRejection(page)) return "rejected"
+      const start = Date.now()
+      while (Date.now() - start < timeoutMs) {
+        if (session.signal.aborted) return "timeout"
+        if (await checkForGoogleRejection(page)) return "rejected"
+        if (await checkForGoogleAdmission(page)) return "admitted"
+        await delayMs(2000, session.signal)
+      }
+      if (await checkForGoogleRejection(page)) return "rejected"
+      if (await checkForGoogleAdmission(page)) return "admitted"
+      return "timeout"
+    },
+    checkAdmissionSilent: (page) => checkForGoogleAdmission(page),
+    prepare: async () => undefined,
+    async startRecording(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      const identity = new GoogleSpeakerIdentity(page, session.sink, session.config.botName)
+      identity.start()
+      let lastAudioMs = Date.now()
+      const capture = await startSpeakerAudioCapture(page, {
+        onChunk: (streamKey, samples) => {
+          lastAudioMs = Date.now()
+          session.sink.pushSpeakerAudio(streamKey, samples)
+          void identity.observeAudio(streamKey)
+        },
+      })
+      const { noOneJoinedTimeoutMs, everyoneLeftTimeoutMs } = session.config.autoLeave
+      const done = createPromiseResolver<MeetingEndReason>()
+      let settled = false
+      let aloneMs = 0
+      let speakersSeen = false
+      let handle: CancelableHandle | null = null
+      const finish = (reason: MeetingEndReason) => {
+        if (settled) return
+        settled = true
+        handle?.cancel()
+        identity.stop()
+        void capture.stop()
+        done.resolve(reason)
+      }
+      handle = schedulePeriodic(1000, () => {
+        void (async () => {
+          if (session.signal.aborted || page.isClosed()) {
+            finish("normal_completion")
+            return
+          }
+          const others = await countGoogleParticipants(page)
+          if (others === null) return
+          if (others > 0) {
+            speakersSeen = true
+            aloneMs = 0
+            return
+          }
+          if (Date.now() - lastAudioMs < 120_000) {
+            aloneMs = 0
+            return
+          }
+          aloneMs += 1000
+          const limit = speakersSeen ? everyoneLeftTimeoutMs : noOneJoinedTimeoutMs
+          if (aloneMs >= limit) {
+            finish(speakersSeen ? "left_alone_timeout" : "startup_alone_timeout")
+          }
+        })()
+      })
+      if (session.signal.aborted) finish("normal_completion")
+      else session.signal.addEventListener("abort", () => finish("normal_completion"), { once: true })
+      return done.promise
+    },
+    startRemovalMonitor(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      if (session.signal.aborted) return Promise.resolve("requested_stop")
+      const done = createPromiseResolver<MeetingEndReason>()
+      let settled = false
+      const finish = (reason: MeetingEndReason) => {
+        if (settled) return
+        settled = true
+        handle.cancel()
+        page.off("close", onClose)
+        done.resolve(reason)
+      }
+      const onClose = () => finish("removed_by_admin")
+      page.once("close", onClose)
+      const handle = schedulePeriodic(1500, () => {
+        void (async () => {
+          if (session.signal.aborted) {
+            finish("requested_stop")
+            return
+          }
+          if (page.isClosed()) {
+            finish("removed_by_admin")
+            return
+          }
+          if (await anySelectorVisible(page, googleRemovalIndicators)) finish("removed_by_admin")
+        })()
+      })
+      session.signal.addEventListener("abort", () => finish("requested_stop"), { once: true })
+      return done.promise
+    },
+    async leave(page: PlaywrightPage): Promise<void> {
+      try {
+        await clickFirstVisible(page, googleLeaveSelectors)
+      } catch {
+        void 0
+      }
+    },
+  }
+}
+
+export class GoogleMeetAdapter implements MeetingPlatformAdapter {
+  readonly platform: MeetingPlatform = "google_meet"
+
+  async run(session: MeetingBotSession): Promise<MeetingEndReason> {
+    const input = await selectInputDriver()
+    const browser = await launchMeetingBrowser({ channel: "chrome" })
+    try {
+      return await runMeetingFlow({
+        page: browser.page,
+        session,
+        strategies: createGoogleMeetStrategies(input),
+        waitingRoomTimeoutMs: session.config.autoLeave.waitingRoomTimeoutMs,
+      })
+    } finally {
+      await browser.close()
+    }
+  }
+}
+
+export interface TeamsCaptionRouterOptions {
+  sink: MeetingAudioSink
+  botName: string
+  maxQueueAgeMs?: number
+  lookbackMs?: number
+  minTextGrowth?: number
+  now?: () => number
+}
+
+interface QueuedChunk {
+  data: Float32Array
+  timestamp: number
+}
+
+export class TeamsCaptionRouter {
+  private readonly sink: MeetingAudioSink
+  private readonly botNameLower: string
+  private readonly maxQueueAgeMs: number
+  private readonly lookbackMs: number
+  private readonly minTextGrowth: number
+  private readonly now: () => number
+  private readonly queue: QueuedChunk[] = []
+  private readonly namedSpeakers = new Set<string>()
+  private lastCaptionSpeaker: string | null = null
+  private lastFlushedTextLength = 0
+  private lastProcessedCaptionKey = ""
+  private captionSeen = false
+  private voiceFallbackSpeaker: string | null = null
+
+  constructor(options: TeamsCaptionRouterOptions) {
+    this.sink = options.sink
+    this.botNameLower = options.botName.toLowerCase()
+    this.maxQueueAgeMs = options.maxQueueAgeMs ?? 10_000
+    this.lookbackMs = options.lookbackMs ?? 2_000
+    this.minTextGrowth = options.minTextGrowth ?? 3
+    this.now = options.now ?? Date.now
+  }
+
+  get captionsActive(): boolean {
+    return this.captionSeen
+  }
+
+  get currentSpeaker(): string | null {
+    return this.captionSeen ? this.lastCaptionSpeaker : this.voiceFallbackSpeaker
+  }
+
+  get queuedChunks(): number {
+    return this.queue.length
+  }
+
+  onAudioChunk(samples: Float32Array, atMs = this.now()): void {
+    this.queue.push({ data: samples, timestamp: atMs })
+    while (this.queue.length > 0 && atMs - (this.queue[0]?.timestamp ?? atMs) > this.maxQueueAgeMs) {
+      this.queue.shift()
+    }
+  }
+
+  onCaption(speaker: string, text: string): void {
+    const trimmedSpeaker = speaker.trim()
+    const trimmedText = text.trim()
+    if (!trimmedSpeaker || !trimmedText) return
+    const captionKey = `${trimmedSpeaker}::${trimmedText}`
+    if (captionKey === this.lastProcessedCaptionKey) return
+    this.lastProcessedCaptionKey = captionKey
+    if (this.isBot(trimmedSpeaker)) return
+    this.captionSeen = true
+    const nowMs = this.now()
+    if (trimmedSpeaker !== this.lastCaptionSpeaker) {
+      this.lastFlushedTextLength = 0
+      const cutoff = nowMs - this.lookbackMs
+      while (this.queue.length > 0 && (this.queue[0]?.timestamp ?? cutoff) < cutoff) {
+        this.queue.shift()
+      }
+      const previous = this.lastCaptionSpeaker
+      this.flushQueueTo(trimmedSpeaker)
+      if (previous) this.sink.flushSpeaker(previous)
+      this.lastCaptionSpeaker = trimmedSpeaker
+    }
+    const growth = trimmedText.length - this.lastFlushedTextLength
+    if (growth > this.minTextGrowth || trimmedText.length < this.lastFlushedTextLength) {
+      this.flushQueueTo(trimmedSpeaker)
+      this.lastFlushedTextLength = trimmedText.length
+    }
+  }
+
+  onVoiceActivity(participantName: string, speaking: boolean): void {
+    if (this.captionSeen) return
+    const name = participantName.trim()
+    if (!name || this.isBot(name)) return
+    if (speaking) {
+      if (this.voiceFallbackSpeaker !== name) {
+        const previous = this.voiceFallbackSpeaker
+        const cutoff = this.now() - this.lookbackMs
+        while (this.queue.length > 0 && (this.queue[0]?.timestamp ?? cutoff) < cutoff) {
+          this.queue.shift()
+        }
+        if (previous) this.sink.flushSpeaker(previous)
+        this.voiceFallbackSpeaker = name
+      }
+      this.flushQueueTo(name)
+    } else if (this.voiceFallbackSpeaker === name) {
+      this.flushQueueTo(name)
+      this.sink.flushSpeaker(name)
+      this.voiceFallbackSpeaker = null
+    }
+  }
+
+  finalize(): void {
+    const speaker = this.currentSpeaker
+    if (speaker) {
+      this.flushQueueTo(speaker)
+      this.sink.flushSpeaker(speaker)
+    } else {
+      this.queue.length = 0
+    }
+  }
+
+  private flushQueueTo(speaker: string): void {
+    if (this.queue.length === 0) return
+    if (!this.namedSpeakers.has(speaker)) {
+      this.namedSpeakers.add(speaker)
+      this.sink.setSpeakerName(speaker, speaker)
+    }
+    while (this.queue.length > 0) {
+      const entry = this.queue.shift()
+      if (entry) this.sink.pushSpeakerAudio(speaker, entry.data)
+    }
+  }
+
+  private isBot(speaker: string): boolean {
+    const name = speaker.replace(/\s+\((?:guest|external)\)$/i, "").trim().toLowerCase()
+    return name === this.botNameLower.trim()
+  }
+}
+
+export const teamsCaptionSelectors = {
+  rendererWrapper: '[data-tid="closed-caption-renderer-wrapper"]',
+  authorName: '[data-tid="author"]',
+  captionText: '[data-tid="closed-caption-text"]',
+  moreButton: "#callingButtons-showMoreBtn",
+} as const
+
+export const teamsVoiceLevelSelector = '[data-tid="voice-level-stream-outline"]'
+
+export const teamsInitialAdmissionIndicators: readonly string[] = [
+  'button[id="hangup-button"]',
+  'button[data-tid="hangup-main-btn"]',
+  'button[aria-label="Leave"]',
+  '[role="toolbar"] button[aria-label*="Leave"]',
+]
+
+export const teamsWaitingRoomIndicators: readonly string[] = [
+  'text="Someone will let you in shortly"',
+  'text="You\'re in the lobby"',
+  'text="Waiting for someone to let you in"',
+  'text="Waiting to be admitted"',
+]
+
+export const teamsRejectionIndicators: readonly string[] = [
+  'text="Sorry, but you were denied"',
+  'text="You were denied entry"',
+  'text="Access denied"',
+  'text="Admission denied"',
+  'text="Unable to join"',
+]
+
+export const teamsLeaveSelectors: readonly string[] = [
+  'button[id="hangup-button"]',
+  'button[data-tid="hangup-main-btn"]',
+  'button[aria-label="Leave"]',
+  'button:has-text("Leave")',
+]
+
+export const teamsRemovalPhrases: readonly string[] = [
+  "you've been removed from this meeting",
+  "you have been removed from this meeting",
+  "removed from meeting",
+  "meeting ended",
+  "call ended",
+]
+
+export function createMsTeamsStrategies(): PlatformStrategies {
+  let router: TeamsCaptionRouter | null = null
+  return {
+    async join(page: PlaywrightPage, session: MeetingBotSession): Promise<void> {
+      const { meetingUrl, botName } = session.config
+      logger.info({ meetingUrl: redactMeetingUrl(meetingUrl) }, "[MsTeamsAdapter] navigating")
+      await page.goto(meetingUrl, { waitUntil: "domcontentloaded", timeout: 60_000 })
+      await delayMs(500, session.signal)
+      const continueBtn = page.locator('button:has-text("Continue")').first()
+      if (await continueBtn.isVisible().catch(() => false)) {
+        await continueBtn.click().catch(() => undefined)
+        await delayMs(500, session.signal)
+      }
+      const nameInput = page.locator('input[placeholder*="name" i], input[type="text"]').first()
+      if (await nameInput.isVisible().catch(() => false)) {
+        await nameInput.fill(botName).catch(() => undefined)
+      }
+      const joinNow = page.locator('button:has-text("Join now"), button:has-text("Join")').first()
+      await joinNow.waitFor({ timeout: 10_000 })
+      await joinNow.click()
+      await delayMs(1000, session.signal)
+      await page.keyboard.press("Control+Shift+M").catch(() => undefined)
+    },
+    async waitForAdmission(page: PlaywrightPage, session: MeetingBotSession, timeoutMs: number): Promise<AdmissionOutcome> {
+      return pollAdmission(session.signal, timeoutMs, async () => {
+        if (await anySelectorVisible(page, teamsRejectionIndicators)) return "rejected"
+        if ((await anySelectorVisible(page, teamsInitialAdmissionIndicators)) && !(await anySelectorVisible(page, teamsWaitingRoomIndicators))) {
+          return "admitted"
+        }
+        return null
+      })
+    },
+    checkAdmissionSilent: async (page) =>
+      (await anySelectorVisible(page, teamsInitialAdmissionIndicators)) && !(await anySelectorVisible(page, teamsWaitingRoomIndicators)),
+    async prepare(page: PlaywrightPage, session: MeetingBotSession): Promise<void> {
+      router = new TeamsCaptionRouter({ sink: session.sink, botName: session.config.botName })
+      const currentRouter = router
+      await page.exposeFunction("__elizaTeamsAudioChunk", (samples: number[]) => {
+        currentRouter.onAudioChunk(Float32Array.from(samples))
+      })
+      await page.exposeFunction("__elizaTeamsCaption", (speaker: string, text: string) => {
+        currentRouter.onCaption(speaker, text)
+      })
+      await page.exposeFunction("__elizaTeamsVoiceLevel", (name: string, speaking: boolean) => {
+        currentRouter.onVoiceActivity(name, speaking)
+      })
+      await page.evaluate(
+        buildTeamsCaptureScript(
+          teamsCaptionSelectors.rendererWrapper,
+          teamsCaptionSelectors.authorName,
+          teamsCaptionSelectors.captionText,
+          teamsVoiceLevelSelector,
+        ),
+      )
+    },
+    async startRecording(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      const activeRouter = router
+      if (!activeRouter) throw new Error("[MsTeamsAdapter] startRecording called before prepare")
+      const { autoLeave } = session.config
+      let aloneMs = 0
+      let everHadOthers = false
+      try {
+        while (!session.signal.aborted) {
+          await delayMs(5000, session.signal)
+          if (session.signal.aborted) break
+          const names = await scrapeTeamsParticipants(page, session.config.botName)
+          if (names === null) continue
+          if (names.length === 0) {
+            aloneMs += 5000
+            const limit = everHadOthers ? autoLeave.everyoneLeftTimeoutMs : autoLeave.noOneJoinedTimeoutMs
+            if (aloneMs >= limit) return everHadOthers ? "left_alone_timeout" : "startup_alone_timeout"
+          } else {
+            aloneMs = 0
+            everHadOthers = true
+          }
+        }
+        return "requested_stop"
+      } finally {
+        await stopTeamsCapture(page)
+        activeRouter.finalize()
+      }
+    },
+    async startRemovalMonitor(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      while (!session.signal.aborted) {
+        await delayMs(1500, session.signal)
+        if (session.signal.aborted) return "requested_stop"
+        if (page.isClosed()) return "removed_by_admin"
+        const removed = await hasTeamsRemovalText(page, teamsRemovalPhrases)
+        if (removed) return "removed_by_admin"
+      }
+      return "requested_stop"
+    },
+    async leave(page: PlaywrightPage): Promise<void> {
+      await clickFirstVisible(page, teamsLeaveSelectors)
+    },
+  }
+}
+
+export class MsTeamsAdapter implements MeetingPlatformAdapter {
+  readonly platform: MeetingPlatform = "teams"
+
+  async run(session: MeetingBotSession): Promise<MeetingEndReason> {
+    let browser: MeetingBrowser
+    try {
+      browser = await launchMeetingBrowser({ channel: "msedge" })
+    } catch {
+      browser = await launchMeetingBrowser({ channel: "chrome" })
+    }
+    try {
+      return await runMeetingFlow({
+        page: browser.page,
+        session,
+        strategies: createMsTeamsStrategies(),
+        waitingRoomTimeoutMs: session.config.autoLeave.waitingRoomTimeoutMs,
+      })
+    } finally {
+      await browser.close()
+    }
+  }
+}
+
+export type ZoomPageState =
+  | "host_not_started"
+  | "auth_required"
+  | "waiting_room"
+  | "removed_or_ended"
+  | "in_meeting"
+  | "pre_join"
+  | "unknown"
+
+export interface ZoomPageSnapshot {
+  title: string
+  bodyText: string
+  leaveButtonVisible: boolean
+  meetingAppVisible: boolean
+  liveAudioCount: number
+  preJoinControlsPresent: boolean
+}
+
+export const zoomWaitingRoomTexts: readonly string[] = [
+  "Please wait, the meeting host will let you in soon.",
+  "Please wait",
+  "Waiting for the host to start this meeting",
+  "Waiting for the host to start the meeting",
+  "waiting room",
+  "Waiting Room",
+  "Host has joined. We've let them know you're here",
+]
+
+export const zoomRemovalTexts: readonly string[] = [
+  "This meeting has been ended by host",
+  "removed from the meeting",
+  "meeting has ended",
+  "Meeting has ended",
+  "ended by the host",
+  "You have been removed",
+  "host ended the meeting",
+]
+
+export const zoomAuthRequiredTexts: readonly string[] = [
+  "sign in to join this meeting",
+  "sign in to join",
+  "authentication is required",
+  "only authenticated users can join",
+  "this meeting requires authentication",
+]
+
+export function isZoomWaitingRoomText(bodyText: string): boolean {
+  return zoomWaitingRoomTexts.some((t) => bodyText.includes(t))
+}
+
+export function isZoomRemovalText(bodyText: string): boolean {
+  return zoomRemovalTexts.some((t) => bodyText.includes(t))
+}
+
+export function isZoomAuthRequiredText(bodyText: string): boolean {
+  const lower = bodyText.toLowerCase()
+  return zoomAuthRequiredTexts.some((t) => lower.includes(t))
+}
+
+export function isZoomHostNotStarted(title: string): boolean {
+  return title === "Error - Zoom" || title === "error - Zoom"
+}
+
+export function classifyZoomPage(snapshot: ZoomPageSnapshot): ZoomPageState {
+  if (snapshot.leaveButtonVisible) return "in_meeting"
+  if (isZoomRemovalText(snapshot.bodyText)) return "removed_or_ended"
+  if (isZoomAuthRequiredText(snapshot.bodyText)) return "auth_required"
+  if (isZoomHostNotStarted(snapshot.title)) return "host_not_started"
+  if (isZoomWaitingRoomText(snapshot.bodyText)) return "waiting_room"
+  if (snapshot.meetingAppVisible) return "in_meeting"
+  if (snapshot.liveAudioCount > 0 && !snapshot.preJoinControlsPresent) return "in_meeting"
+  if (snapshot.preJoinControlsPresent) return "pre_join"
+  return "unknown"
+}
+
+const ZOOM_AUDIO_INIT_URL_PATTERNS = [/\/wc\/\d+\/join/, /\/wc\/\d+\/start/, /\/wc-loading\//, /\/wc\/\d+\/videomeeting/]
+const ZOOM_DOMAIN_RE = /zoom\.(us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)\b/
+
+export function isZoomAudioInitUrl(url: string): boolean {
+  return ZOOM_AUDIO_INIT_URL_PATTERNS.some((pattern) => pattern.test(url))
+}
+
+export function isZoomDomainUrl(url: string): boolean {
+  return ZOOM_DOMAIN_RE.test(url)
+}
+
+export interface NullSink {
+  sinkName: string
+  moduleId: string
+}
+
+export async function pulseAudioAvailable(): Promise<boolean> {
+  try {
+    await execFileText("pactl", ["info"])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function createNullSink(sessionId: string): Promise<NullSink> {
+  const sinkName = `eliza_meet_${sessionId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}`
+  const moduleId = await execFileText("pactl", [
+    "load-module",
+    "module-null-sink",
+    `sink_name=${sinkName}`,
+    `sink_properties=device.description="ElizaMeetSink_${sinkName}"`,
+  ])
+  return { sinkName, moduleId }
+}
+
+export async function unloadNullSink(sink: NullSink): Promise<void> {
+  try {
+    await execFileText("pactl", ["unload-module", sink.moduleId])
+  } catch (err) {
+    logger.warn({ sinkName: sink.sinkName, error: err instanceof Error ? err.message : String(err) }, "[ZoomAdapter] failed to unload PulseAudio sink")
+  }
+}
+
+export interface PulsePcmCaptureOptions {
+  device: string
+  chunkSamples?: number
+  onChunk: (samples: Float32Array) => void
+  spawn?: SpawnFn
+}
+
+const MAX_PULSE_PENDING_BYTES = 2 * 1024 * 1024
+
+export class PulsePcmCapture {
+  private readonly device: string
+  private readonly chunkBytes: number
+  private readonly onChunk: (samples: Float32Array) => void
+  private readonly spawnFn: SpawnFn
+  private child: ChildProcessLike | null = null
+  private pending: Uint8Array = new Uint8Array(0)
+  private stopped = false
+  private firstDataAt: number | null = null
+
+  constructor(options: PulsePcmCaptureOptions) {
+    this.device = options.device
+    const samples = Math.max(1, Math.floor(options.chunkSamples ?? 4096))
+    this.chunkBytes = samples * 2
+    this.onChunk = options.onChunk
+    this.spawnFn = options.spawn ?? ((command, args) => spawnNativeProcess(command, args))
+  }
+
+  get receivedFirstAudioAt(): number | null {
+    return this.firstDataAt
+  }
+
+  start(): boolean {
+    if (this.stopped || this.child) return false
+    const child = this.spawnFn("parecord", [
+      "--raw",
+      "--format=s16le",
+      `--rate=${MEETING_AUDIO_SAMPLE_RATE}`,
+      "--channels=1",
+      `--device=${this.device}.monitor`,
+    ])
+    if (!child.stdout) {
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        void 0
+      }
+      return false
+    }
+    this.child = child
+    child.stdout.on("data", (buf: Uint8Array) => {
+      if (this.stopped) return
+      if (this.firstDataAt === null) this.firstDataAt = Date.now()
+      this.appendAndSlice(buf)
+    })
+    child.stderr?.on("data", (data: Uint8Array) => {
+      const msg = String(data).trim()
+      if (msg) logger.warn({ msg }, "[ZoomAdapter] parecord stderr")
+    })
+    child.on("error", (err: Error) => {
+      logger.error({ error: err.message }, "[ZoomAdapter] parecord process error")
+    })
+    child.on("exit", () => {
+      this.child = null
+    })
+    return true
+  }
+
+  stop(): void {
+    if (this.stopped) return
+    this.stopped = true
+    if (this.child) {
+      try {
+        this.child.kill("SIGTERM")
+      } catch {
+        void 0
+      }
+      this.child = null
+    }
+    const tailSamples = Math.floor(this.pending.byteLength / 2)
+    if (tailSamples > 0) {
+      this.onChunk(s16leToFloat32(this.pending.subarray(0, tailSamples * 2)))
+    }
+    this.pending = new Uint8Array(0)
+  }
+
+  private appendAndSlice(buf: Uint8Array): void {
+    const combined = this.pending.byteLength === 0 ? buf : concatBytes([this.pending, buf])
+    this.pending = combined.byteLength > MAX_PULSE_PENDING_BYTES
+      ? combined.subarray(combined.byteLength - MAX_PULSE_PENDING_BYTES)
+      : combined
+    while (this.pending.byteLength >= this.chunkBytes) {
+      const slice = this.pending.subarray(0, this.chunkBytes)
+      this.pending = this.pending.subarray(this.chunkBytes)
+      this.onChunk(s16leToFloat32(slice))
+    }
+  }
+}
+
+export interface ZoomSpeakerAttributorOptions {
+  sink: MeetingAudioSink
+  voteThreshold?: number
+}
+
+export class ZoomSpeakerAttributor {
+  private readonly sink: MeetingAudioSink
+  private readonly voteThreshold: number
+  private segmentIndex = 0
+  private lockedName: string | null = null
+  private candidateName: string | null = null
+  private candidateVotes = 0
+  private segmentNamed = false
+
+  constructor(options: ZoomSpeakerAttributorOptions) {
+    this.sink = options.sink
+    this.voteThreshold = Math.max(1, options.voteThreshold ?? 2)
+  }
+
+  get currentKey(): string {
+    return `zoom-speaker-${this.segmentIndex}`
+  }
+
+  get currentSpeaker(): string | null {
+    return this.lockedName
+  }
+
+  onAudioChunk(samples: Float32Array): void {
+    this.sink.pushSpeakerAudio(this.currentKey, samples)
+  }
+
+  onActiveSpeakerPoll(name: string | null): void {
+    const trimmed = name?.trim() || null
+    if (!trimmed || trimmed === this.lockedName) {
+      this.candidateName = null
+      this.candidateVotes = 0
+      return
+    }
+    if (trimmed === this.candidateName) {
+      this.candidateVotes += 1
+    } else {
+      this.candidateName = trimmed
+      this.candidateVotes = 1
+    }
+    const required = this.lockedName === null ? 1 : this.voteThreshold
+    if (this.candidateVotes >= required) {
+      if (this.lockedName !== null) {
+        this.sink.flushSpeaker(this.currentKey)
+        this.segmentIndex += 1
+        this.segmentNamed = false
+      }
+      this.lockedName = trimmed
+      this.candidateName = null
+      this.candidateVotes = 0
+      if (!this.segmentNamed) {
+        this.sink.setSpeakerName(this.currentKey, trimmed)
+        this.segmentNamed = true
+      }
+    }
+  }
+
+  finalize(): void {
+    this.sink.flushSpeaker(this.currentKey)
+  }
+}
+
+async function snapshotZoomPage(page: PlaywrightPage): Promise<ZoomPageSnapshot> {
+  const leaveButtonVisible = await page.locator('button[aria-label="Leave"]').first().isVisible({ timeout: 500 }).catch(() => false)
+  const domState = await readZoomDomSnapshot(page)
+  return { leaveButtonVisible, ...domState }
+}
+
+export function createZoomStrategies(options: { pulseSinkName?: string } = {}): PlatformStrategies {
+  return {
+    async join(page: PlaywrightPage, session: MeetingBotSession): Promise<void> {
+      const { meetingUrl, botName } = session.config
+      logger.info({ meetingUrl: redactMeetingUrl(meetingUrl) }, "[ZoomAdapter] navigating")
+      await page.goto(meetingUrl, { waitUntil: "domcontentloaded", timeout: 60_000 })
+      await delayMs(2000, session.signal)
+      const state = classifyZoomPage(await snapshotZoomPage(page))
+      if (state === "auth_required") {
+        throw new Error("[ZoomAdapter] meeting requires authenticated Zoom users")
+      }
+      await page.waitForSelector("#input-for-name", { timeout: 30_000 })
+      await page.locator("#input-for-name").first().fill("")
+      await page.keyboard.type(botName, { delay: 30 })
+      const joinBtn = page.locator("button.preview-join-button").first()
+      await joinBtn.click({ force: true, timeout: 10_000 })
+      await delayMs(3000, session.signal)
+    },
+    async waitForAdmission(page: PlaywrightPage, session: MeetingBotSession, timeoutMs: number): Promise<AdmissionOutcome> {
+      return pollAdmission(session.signal, timeoutMs, async () => {
+        const state = classifyZoomPage(await snapshotZoomPage(page))
+        if (state === "in_meeting") return "admitted"
+        if (state === "removed_or_ended") return "rejected"
+        return null
+      })
+    },
+    checkAdmissionSilent: async (page) => classifyZoomPage(await snapshotZoomPage(page)) === "in_meeting",
+    async prepare(page: PlaywrightPage): Promise<void> {
+      const btn = page.locator('button:has-text("Join with Computer Audio"), button:has-text("Computer Audio")').first()
+      if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await btn.click().catch(() => undefined)
+      }
+    },
+    async startRecording(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      const attributor = new ZoomSpeakerAttributor({ sink: session.sink })
+      let elementChunks = 0
+      let pulseCapture: PulsePcmCapture | null = null
+      await page.exposeFunction("__elizaZoomAudioChunk", (samples: number[]) => {
+        elementChunks += 1
+        attributor.onAudioChunk(Float32Array.from(samples))
+      })
+      await page.evaluate(buildZoomAudioCaptureScript())
+      const probeStart = Date.now()
+      while (elementChunks === 0 && Date.now() - probeStart < 20_000) {
+        if (session.signal.aborted) return "requested_stop"
+        await delayMs(1000, session.signal)
+      }
+      if (elementChunks === 0 && options.pulseSinkName) {
+        pulseCapture = new PulsePcmCapture({
+          device: options.pulseSinkName,
+          onChunk: (samples) => attributor.onAudioChunk(samples),
+        })
+        pulseCapture.start()
+      }
+      try {
+        while (!session.signal.aborted) {
+          await delayMs(2000, session.signal)
+          if (session.signal.aborted) break
+          const speakerName = await readZoomActiveSpeaker(page)
+          const isBotTile = Boolean(speakerName && speakerName.toLowerCase().includes(session.config.botName.toLowerCase()))
+          attributor.onActiveSpeakerPoll(isBotTile ? null : speakerName)
+        }
+        return "requested_stop"
+      } finally {
+        await stopZoomCapture(page)
+        pulseCapture?.stop()
+        attributor.finalize()
+      }
+    },
+    async startRemovalMonitor(page: PlaywrightPage, session: MeetingBotSession): Promise<MeetingEndReason> {
+      while (!session.signal.aborted) {
+        await delayMs(3000, session.signal)
+        if (session.signal.aborted) return "requested_stop"
+        if (page.isClosed()) return "removed_by_admin"
+        if (classifyZoomPage(await snapshotZoomPage(page)) === "removed_or_ended") return "removed_by_admin"
+      }
+      return "requested_stop"
+    },
+    async leave(page: PlaywrightPage): Promise<void> {
+      if (page.isClosed()) return
+      const btn = page.locator('button[aria-label="Leave"], button[aria-label*="Leave"]').first()
+      if (await btn.isVisible().catch(() => false)) {
+        await btn.click({ timeout: 3000 }).catch(() => undefined)
+      }
+    },
+  }
+}
+
+export class ZoomAdapter implements MeetingPlatformAdapter {
+  readonly platform: MeetingPlatform = "zoom"
+
+  async run(session: MeetingBotSession): Promise<MeetingEndReason> {
+    let sink: NullSink | null = null
+    if (await pulseAudioAvailable()) {
+      try {
+        sink = await createNullSink(session.id)
+      } catch {
+        sink = null
+      }
+    }
+    try {
+      const browser = await launchMeetingBrowser({
+        channel: "chrome",
+        ...(sink ? { env: { PULSE_SINK: sink.sinkName } } : {}),
+      })
+      try {
+        return await runMeetingFlow({
+          page: browser.page,
+          session,
+          strategies: createZoomStrategies({ pulseSinkName: sink?.sinkName }),
+          waitingRoomTimeoutMs: session.config.autoLeave.waitingRoomTimeoutMs,
+        })
+      } finally {
+        await browser.close()
+      }
+    } finally {
+      if (sink) await unloadNullSink(sink)
+    }
+  }
+}

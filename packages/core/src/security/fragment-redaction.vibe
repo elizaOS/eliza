@@ -74,27 +74,24 @@ function normalizeFragments(
     if (!(index in fragments)) return "invalid-input"
     const candidate: unknown = fragments[index]
     if (!candidate || typeof candidate !== "object") return "invalid-input"
-    const fragment = candidate as Partial<SecretFragment>
+    const { source, startOffset, text }: { source?: unknown; startOffset?: unknown; text?: unknown } = candidate
     if (
-      typeof fragment.source !== "string"
-      || fragment.source.length === 0
-      || !Number.isSafeInteger(fragment.startOffset)
-      || (fragment.startOffset ?? -1) < 0
-      || typeof fragment.text !== "string"
-      || fragment.text.length === 0
-      || !Number.isSafeInteger((fragment.startOffset ?? 0) + fragment.text.length)
+      typeof source !== "string"
+      || source.length === 0
+      || typeof startOffset !== "number"
+      || !Number.isSafeInteger(startOffset)
+      || startOffset < 0
+      || typeof text !== "string"
+      || text.length === 0
+      || !Number.isSafeInteger(startOffset + text.length)
     ) {
       return "invalid-input"
     }
-    totalCharacters += fragment.text.length
+    totalCharacters += text.length
     if (totalCharacters > MAX_TOTAL_FRAGMENT_CHARACTERS) {
       return "resource-limit"
     }
-    normalized.push({
-      source: fragment.source,
-      startOffset: fragment.startOffset as number,
-      text: fragment.text,
-    })
+    normalized.push({ source, startOffset, text })
   }
   return normalized
 }

@@ -49,12 +49,12 @@ failure: `503`, nothing counted.
 type RateDecision = NoDecision | Admitted | Refused({ limit: int, retryAt: Millis })
 type Window = { start: Millis, end: Millis, count: int, ceiling: int, clock: Millis, last: RateDecision }
 pure val initial: Window = { start: 0, end: 0, count: 0, ceiling: 0, clock: 0, last: NoDecision }
-pure def admits(count: int, rule: RateLimit): bool = count < rule.limit
+pure def admitsAnother(count: int, rule: RateLimit): bool = count < rule.limit
 pure def canRequest(w: Window, rule: RateLimit, now: Millis): bool = validLimit(rule) and now >= w.clock
 pure def request(w: Window, rule: RateLimit, now: Millis): Window = {
   val inWindow = w.start <= now and now < w.end
   val held = if (inWindow) w.count else 0
-  if (admits(held, rule))
+  if (admitsAnother(held, rule))
     { start: if (inWindow) w.start else windowStartOf(now, rule.windowMs), end: if (inWindow) w.end else windowEndOf(now, rule.windowMs),
       count: held + 1, ceiling: rule.limit, clock: now, last: Admitted }
   else { ...w, clock: now, last: Refused({ limit: rule.limit, retryAt: w.end }) }

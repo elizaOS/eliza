@@ -1,0 +1,62 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"
+import { assert, it } from "@effect/vitest"
+import {
+  ReminderPresentationInvalid,
+  ReviewResultRefused,
+  foregroundReviewOperationAvailable,
+  foregroundReviewResult,
+  foregroundReviewTypes,
+  isForegroundReviewOperation,
+  isForegroundReviewType,
+  readForegroundReviewOperation,
+  reminderPresentationAuthority,
+  reminderPresentationValid,
+} from "../src/index.vibe"
+
+it.effect('Foreground review operations validate types, capabilities, and receipt bindings (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports")', () => effect {
+  const validOp = { type: "notes_search", query: { kind: "content", text: "groceries" } }
+  const nonReviewOp = { type: "notes_record", action: "start" }
+  const parsed = readForegroundReviewOperation(validOp)
+  const ignored = readForegroundReviewOperation(nonReviewOp)
+  const available = parsed !== undefined && foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1", "notes.search.v1"])
+  const unavailable = parsed !== undefined && foregroundReviewOperationAvailable(parsed, [])
+  const badReceipt = parsed === undefined ? undefined : try Effect.flip(foregroundReviewResult(parsed, { bad: true }, "claim-1"))
+
+  try Effect.try(() => {
+    assert.include(foregroundReviewTypes, "notes_search")
+    assert.isTrue(isForegroundReviewType("calendar_availability"))
+    assert.isFalse(isForegroundReviewType("notes_record"))
+    assert.isTrue(isForegroundReviewOperation(validOp))
+    assert.isFalse(isForegroundReviewOperation(nonReviewOp))
+    assert.isDefined(parsed)
+    assert.isUndefined(ignored)
+    assert.isTrue(available)
+    assert.isFalse(unavailable)
+    assert.instanceOf(badReceipt, ReviewResultRefused)
+  })
+})
+
+it.effect('Reminder presentation authority issues frozen identities and rejects blank or mismatched text (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', () => effect {
+  const authority = try reminderPresentationAuthority()
+  const issued = try authority.issue("rem-1", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder")
+  const trusted = try authority.isTrusted("rem-1")
+  const untrusted = try authority.isTrusted("rem-forged")
+  const exactMatch = try authority.matches("rem-1", "Take vitamins (9:00 AM)")
+  const wrongText = try authority.matches("rem-1", "Take vitamins")
+  const duplicate = try Effect.flip(authority.issue("rem-1", "Take vitamins", "Take vitamins", "Reminder"))
+  const blankBody = try Effect.flip(authority.issue("rem-2", "   ", "   ", "Reminder"))
+  const mismatchPrefix = try Effect.flip(authority.issue("rem-3", "Call mom", "Text mom", "Reminder"))
+
+  try Effect.try(() => {
+    assert.isTrue(Object.isFrozen(issued))
+    assert.isTrue(reminderPresentationValid("Take vitamins", "Take vitamins now", "Reminder"))
+    assert.isFalse(reminderPresentationValid("", "Take vitamins", "Reminder"))
+    assert.isTrue(trusted)
+    assert.isFalse(untrusted)
+    assert.isTrue(exactMatch)
+    assert.isFalse(wrongText)
+    assert.instanceOf(duplicate, ReminderPresentationInvalid)
+    assert.instanceOf(blankBody, ReminderPresentationInvalid)
+    assert.instanceOf(mismatchPrefix, ReminderPresentationInvalid)
+  })
+})

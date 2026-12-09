@@ -1,0 +1,114 @@
+// spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
+import {
+  apply,
+  initial,
+  slackTimestampFresh,
+  slackWebhookVerdict,
+  type Event,
+  type SlackReplayGuard,
+} from "../gen/slack__security.effect.vibe"
+
+module node {
+  import { createHmac, timingSafeEqual } from "node:crypto"
+  /** @throws {never} */
+  export function computeSlackV0Signature(signingSecret: string, timestampSec: string, rawBody: string): string {
+    const base = `v0:${timestampSec}:${rawBody}`
+    return `v0=${createHmac("sha256", signingSecret).update(base, "utf8").digest("hex")}`
+  }
+  /** @throws {never} */
+  export function timingSafeSignatureEqual(expected: string, actual: string): boolean {
+    const a = Buffer.from(expected, "utf8")
+    const b = Buffer.from(actual, "utf8")
+    if (a.length !== b.length) return false
+    return timingSafeEqual(a, b)
+  }
+}
+import { computeSlackV0Signature, timingSafeSignatureEqual } from node
+
+export { computeSlackV0Signature }
+
+export interface SlackWebhookVerificationInput {
+  readonly signingSecret: string
+  readonly rawBody: string
+  readonly timestampHeader: string | undefined
+  readonly signatureHeader: string | undefined
+  readonly eventId?: string
+  readonly nowSec?: number
+}
+
+export interface SlackWebhookVerificationResult {
+  readonly verified: boolean
+  readonly reason?: "missing_headers" | "invalid_timestamp" | "stale_timestamp" | "invalid_signature" | "replayed"
+  readonly replayKey?: string
+}
+
+export class SlackWebhookReplayGuard {
+  private guardState: SlackReplayGuard
+
+  constructor(start: SlackReplayGuard = initial) {
+    this.guardState = start
+  }
+
+  getState(): SlackReplayGuard {
+    return this.guardState
+  }
+
+  stepGuard(event: Event): { readonly accepted: boolean; readonly state: SlackReplayGuard } {
+    const next = runSync(
+      effect {
+        return (
+          effect {
+            const applied = try apply(this.guardState, event)
+            return { accepted: true, state: applied }
+          } catch () => ({ accepted: false, state: this.guardState })
+        )
+      },
+    )
+    if (next.accepted) {
+      this.guardState = next.state
+    }
+    return next
+  }
+
+  verify(input: SlackWebhookVerificationInput): SlackWebhookVerificationResult {
+    const rawTs = input.timestampHeader?.trim()
+    const rawSig = input.signatureHeader?.trim()
+    if (!input.signingSecret.trim() || !rawTs || !rawSig) {
+      return { verified: false, reason: "missing_headers" }
+    }
+    if (!/^\d+$/.test(rawTs)) {
+      return { verified: false, reason: "invalid_timestamp" }
+    }
+    const headerSec = Number.parseInt(rawTs, 10)
+    const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
+    const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
+    const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
+    const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
+
+    if (!slackTimestampFresh(nowSec, headerSec, this.guardState.maxWindowSec)) {
+      this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })
+      return { verified: false, reason: "stale_timestamp", replayKey }
+    }
+    if (!sigValid) {
+      this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })
+      return { verified: false, reason: "invalid_signature", replayKey }
+    }
+    if (!slackWebhookVerdict(this.guardState, nowSec, headerSec, sigValid, replayKey)) {
+      this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })
+      return { verified: false, reason: "replayed", replayKey }
+    }
+    this.stepGuard({ type: "acceptWebhook", nowSec, headerSec, sigValid, replayKey })
+    return { verified: true, replayKey }
+  }
+
+  reset(): void {
+    this.stepGuard({ type: "resetReplayGuard" })
+  }
+}
+
+export function verifySlackWebhookRequest(
+  input: SlackWebhookVerificationInput,
+  guard: SlackWebhookReplayGuard = new SlackWebhookReplayGuard(),
+): SlackWebhookVerificationResult {
+  return guard.verify(input)
+}

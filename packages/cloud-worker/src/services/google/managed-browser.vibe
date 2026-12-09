@@ -81,12 +81,12 @@ effect function mailboxDigest(email: string) {
 }
 
 effect function bindMailbox(tx: Tx, caller: Signed, binding: typeof EmailBinding.Type | undefined) {
-  if (binding === undefined && caller.kind !== "deviceKey") return null
+  if (binding === undefined) return null
   const [account] = try tx.query("SELECT email FROM accounts WHERE key = $1 AND organization_id = $2 AND status = 'active' FOR SHARE", [caller.userId, caller.organizationId])
   if (account === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const signedEmail = toText(account.email)?.toLowerCase()
-  const requestedEmail = binding?.address?.toLowerCase()
-  const expected = caller.kind === "deviceKey" ? signedEmail : signedEmail ?? requestedEmail
+  const requestedEmail = binding.address?.toLowerCase()
+  const expected = signedEmail ?? requestedEmail
   if (expected === undefined || (requestedEmail !== undefined && requestedEmail !== expected)) throw refused("InvalidRequest")
   return try mailboxDigest(expected)
 }
@@ -302,7 +302,7 @@ effect function sweepAttempts() {
 }
 
 export const browserConnectRoutes: ReadonlyArray<Route> = [
-  { method: "POST", path: "/api/v1/eliza/google/connect/initiate", auth: "ServiceAccess", maxBodyBytes: 16 * 1024, handler: init },
+  { method: "POST", path: "/api/v1/eliza/google/connect/initiate", auth: "MailAccess", maxBodyBytes: 16 * 1024, handler: init },
   { method: "GET", path: callbackPath, auth: "Public", handler: callback }
 ]
 

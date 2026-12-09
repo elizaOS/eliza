@@ -347,7 +347,7 @@ public final class CloudRequestPolicy {
       keyed(get, api("maps", "tiles", ":z", ":x", ":y"), IDEMPOTENCY_KEY),
       route(get, google("status"), mail),
       route(get, google("accounts"), mail),
-      route(post, google("connect", "initiate"), key),
+      route(post, google("connect", "initiate"), mail),
       route(post, google("connect", "native"), key),
       route(post, google("disconnect"), key),
       route(get, google("gmail", "triage"), mail),

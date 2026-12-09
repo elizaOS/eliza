@@ -1,38 +1,105 @@
-// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"; spec/knowledge/index.md, "Story: Expose knowledge search, management, and context through the agent runtime"
+import { serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
+import { knowledgeAction, knowledgeContextProvider } from "./agent.vibe"
 import {
-  documentManageable,
-  documentReadable,
-  searchableDocuments,
-  visibleDocuments,
-  type KnowledgeDocument,
-} from "../gen/knowledge.effect.vibe"
+  chunkText,
+  cosineSimilarity,
+  scoreChunksBm25AndCosine,
+  tokenizeText,
+  type ChunkingOptions,
+  type KnowledgeChunk,
+  type RetrievalScoringOptions,
+  type ScoredChunk,
+} from "./retrieval.vibe"
+import {
+  knowledgeRoutes,
+  type KnowledgeRoute,
+  type KnowledgeRouteInput,
+  type KnowledgeRouteReply,
+  type KnowledgeRouteService,
+} from "./routes.vibe"
+import {
+  DocumentMissingOrDenied,
+  DocumentStoreUnavailable,
+  KnowledgeService,
+  knowledgeServiceKey,
+  KnowledgeStore,
+  knowledgeStoreLayer,
+  listDocuments,
+  pinDocument,
+  readDocument,
+  runtimeKnowledgeStoreLayer,
+  type EmbeddingProvider,
+  type IngestDocumentParams,
+  type IngestDocumentResult,
+  type KnowledgeDocumentDetail,
+  type KnowledgeSearchHit,
+  type KnowledgeSearchOptions,
+  type KnowledgeServiceHost,
+  type KnowledgeStepResult,
+} from "./service.vibe"
 
-export error DocumentStoreUnavailable { reason: string }
-export error DocumentMissingOrDenied { docId: string }
-
-export service KnowledgeStore {
-  list(viewerId: string): KnowledgeDocument[]!DocumentStoreUnavailable
-  document(viewerId: string, docId: string): (KnowledgeDocument | undefined)!DocumentStoreUnavailable
-  setPinned(ownerId: string, docId: string, pinned: boolean): boolean!DocumentStoreUnavailable
+export {
+  chunkText,
+  cosineSimilarity,
+  DocumentMissingOrDenied,
+  DocumentStoreUnavailable,
+  knowledgeAction,
+  knowledgeContextProvider,
+  knowledgeRoutes,
+  KnowledgeService,
+  knowledgeServiceKey,
+  KnowledgeStore,
+  knowledgeStoreLayer,
+  listDocuments,
+  pinDocument,
+  readDocument,
+  runtimeKnowledgeStoreLayer,
+  scoreChunksBm25AndCosine,
+  tokenizeText,
+  type ChunkingOptions,
+  type EmbeddingProvider,
+  type IngestDocumentParams,
+  type IngestDocumentResult,
+  type KnowledgeChunk,
+  type KnowledgeDocumentDetail,
+  type KnowledgeRoute,
+  type KnowledgeRouteInput,
+  type KnowledgeRouteReply,
+  type KnowledgeRouteService,
+  type KnowledgeSearchHit,
+  type KnowledgeSearchOptions,
+  type KnowledgeServiceHost,
+  type KnowledgeStepResult,
+  type RetrievalScoringOptions,
+  type ScoredChunk,
 }
 
-export effect function listDocuments(viewerId: string, indexedOnly: boolean) {
-  if (viewerId === "") return []
-  const rows = try (try KnowledgeStore).list(viewerId)
-  return indexedOnly ? searchableDocuments(rows, viewerId) : visibleDocuments(rows, viewerId)
+export type KnowledgePlugin = Plugin & {
+  readonly routes: readonly KnowledgeRoute[]
 }
 
-export effect function readDocument(viewerId: string, docId: string) {
-  if (viewerId === "" || docId === "") throw new DocumentMissingOrDenied({ docId })
-  const row = try (try KnowledgeStore).document(viewerId, docId)
-  if (row === undefined || row.docId !== docId || !documentReadable(row, viewerId)) {
-    throw new DocumentMissingOrDenied({ docId })
+export function createKnowledgePlugin(): KnowledgePlugin {
+  let activeRuntime: IAgentRuntime | undefined
+  async function resolveService(): Promise<KnowledgeRouteService | undefined> {
+    if (activeRuntime === undefined) return undefined
+    const found = serviceOf(activeRuntime, knowledgeServiceKey)
+    return found === null ? undefined : found
   }
-  return row
+  return {
+    name: "@elizaos/plugin-knowledge",
+    description: "Knowledge document ingestion, deterministic chunking, BM25 and cosine retrieval, audience sharing, and lifecycle management.",
+    services: [KnowledgeService],
+    actions: [knowledgeAction],
+    providers: [knowledgeContextProvider],
+    routes: knowledgeRoutes(resolveService),
+    contexts: ["knowledge", "documents"],
+    init: async (_config, runtime) => {
+      activeRuntime = runtime
+    },
+  }
 }
 
-export effect function pinDocument(ownerId: string, docId: string, pinned: boolean) {
-  const row = try readDocument(ownerId, docId)
-  if (!documentManageable(row, ownerId)) throw new DocumentMissingOrDenied({ docId })
-  return try (try KnowledgeStore).setPinned(ownerId, docId, pinned)
-}
+export const knowledgePlugin: KnowledgePlugin = createKnowledgePlugin()
+
+export default knowledgePlugin

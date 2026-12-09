@@ -2,11 +2,9 @@
 import type { Driver, Options } from "../../gen/cloud__identity__codeChallenges.conformance.ts";
 import type { Challenge, Event } from "../../gen/cloud__identity__codeChallenges.ts";
 import { challengeRows } from "../../src/identity/code-challenges.vibe";
-import { loadRow, stepRow } from "../../src/store/rows.vibe";
-import { identityDriverLedger, within } from "../support/ledger.ts";
+import { stepRow } from "../../src/store/rows.vibe";
+import { createIdentityRowDriver } from "./_cloud-driver-harness.ts";
 
-const cloud = identityDriverLedger();
-const keys = ["a", "b"];
 const challenge = (key: string) => `challenge-${key}`;
 
 function columns(key: string) {
@@ -24,25 +22,17 @@ function columns(key: string) {
   });
 }
 
-async function dispatch(key: string, event: Event) {
-  return cloud.dispatch(key, within((tx) => stepRow(tx, challengeRows, challenge(key), { event, now: 0 }, columns(key))), (value) => value.out.out);
-}
-
-async function observe(key: string): Promise<Challenge> {
-  const done = await cloud.run(within((tx) => loadRow(tx, challengeRows, challenge(key), false)));
-  if (done.kind === "failed") throw new Error(`reading the challenge failed with ${done.tag}`, { cause: done.error });
-  return done.value.state;
-}
-
-export const driver: Driver & AsyncDisposable = {
-  reset: async () => {
+const built = createIdentityRowDriver({
+  label: "challenge",
+  rows: challengeRows,
+  rowKey: (key) => challenge(key),
+  step: (tx, key, event: Event) => stepRow(tx, challengeRows, challenge(key), { event, now: 0 }, columns(key)),
+  output: (value) => value.out.out,
+  reset: async (cloud) => {
     await cloud.reset([]);
     await cloud.sql("TRUNCATE code_challenges");
   },
-  dispatch,
-  observe,
-  observeOutput: cloud.observeOutput,
-  [Symbol.asyncDispose]: () => cloud.dispose(),
-};
+});
 
-export const options: Options = { keys };
+export const driver: Driver & AsyncDisposable = built.driver;
+export const options: Options = built.options;

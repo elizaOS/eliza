@@ -1,0 +1,193 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { defineAction, defineProvider, resolveCanonicalOwnerId, type Action, type FiledOn, type Handled, type IAgentRuntime, type Memory, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { clearFocusBlock, enableFocusBlock, focusStatusProvider, initial, type BlockKind, type FocusBlock } from "../gen/blocker.effect.vibe"
+import { clearFocus, createNativeFocusBackend, enableFocus, FocusBackend, reconcileFocus } from "./focus.vibe"
+import * as From from "./senders.auth.vibe"
+
+export interface BlockerPluginOptions {
+  readonly backend?: FocusBackend.Shape
+  readonly store?: KeyValueStore.KeyValueStore
+}
+
+function makeInMemoryStore(): KeyValueStore.KeyValueStore {
+  const map = new Map<string, string>()
+  return KeyValueStore.makeStringOnly({
+    get: (key) => Effect.sync(() => map.get(key)),
+    set: (key, value) => Effect.sync(() => { map.set(key, value) }),
+    remove: (key) => Effect.sync(() => { map.delete(key) }),
+    clear: Effect.sync(() => { map.clear() }),
+    size: Effect.sync(() => map.size),
+    keys: Effect.sync(() => [...map.keys()]),
+  })
+}
+
+const refused = (text: string): Refused => ({ refused: text })
+
+function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly ownerId: string } | { readonly error: string } {
+  const canonical = resolveCanonicalOwnerId(runtime)
+  const caller = message.entityId === undefined || message.entityId === null ? "" : String(message.entityId)
+  if (canonical !== null && canonical !== "" && caller !== "" && caller !== canonical) {
+    return { error: "Only the owner can manage focus blocks." }
+  }
+  const resolved = canonical !== null && canonical !== "" ? canonical : caller
+  if (resolved === "" || resolved === "device" || resolved === "scheduler") {
+    return { error: "An owner identity is required to manage focus blocks." }
+  }
+  return { ownerId: resolved }
+}
+
+function describeBlock(label: string, block: FocusBlock): string {
+  if (block.phase === "Blocking") {
+    return `- ${label}: active (${block.targets.join(", ")}, generation ${block.generation})`
+  }
+  if (block.phase === "BlockFailed") {
+    return `- ${label}: failed (${block.targets.join(", ")}, generation ${block.generation})`
+  }
+  if (block.phase === "ApplyingBlock" || block.phase === "ClearingBlock") {
+    return `- ${label}: ${block.phase} (${block.targets.join(", ")}, generation ${block.generation})`
+  }
+  return `- ${label}: idle`
+}
+
+function blockerEnv(options?: BlockerPluginOptions) {
+  return Layer.merge(
+    Layer.succeed(FocusBackend, options?.backend ?? createNativeFocusBackend()),
+    Layer.succeed(KeyValueStore.KeyValueStore, options?.store ?? makeInMemoryStore()),
+  )
+}
+
+export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
+  const env = blockerEnv(options)
+
+  const enableAction = defineAction(enableFocusBlock, {
+    similes: ["BLOCK_FOCUS", "BLOCK_WEBSITES", "BLOCK_APPS"],
+    description: "Enable a website or application focus block for the owner for a chosen duration in minutes.",
+    describe: {
+      blockKind: "website_block or application_block.",
+      targets: "Website domains or application package identifiers to block.",
+      durationMinutes: "Positive block duration in minutes.",
+    },
+    bounds: { durationMinutes: { minimum: 1 } },
+    handle: {
+      Enable: (input, { runtime, message }) => {
+        const owner = resolveOwnerId(runtime, message)
+        if ("error" in owner) return Promise.resolve(refused(owner.error))
+        if (input.durationMinutes <= 0 || input.targets.length === 0) {
+          return Promise.resolve(refused("Specify at least one target and a positive duration in minutes."))
+        }
+        return runPromise(effect {
+          return (Effect.provide(effect {
+            const now = try Clock.currentTimeMillis
+            const deadline = now + input.durationMinutes * 60_000
+            const applied = try enableFocus({
+              ownerId: From.owner(owner.ownerId),
+              blockKind: input.blockKind,
+              targets: input.targets,
+              deadline,
+            })
+            if (applied.phase !== "Blocking") {
+              return refused("The device refused or could not apply the focus block.")
+            }
+            const receipt = try Effect.orDie(Effect.try({ try: () => enableFocusBlock.receipt("focus.enable", applied), catch: (error) => error }))
+            return {
+              text: `Enabled ${applied.blockKind === "WebsiteBlock" ? "website" : "application"} focus block for ${applied.targets.join(", ")} (generation ${applied.generation}).`,
+              data: { block: applied },
+              filed: [receipt] as const,
+              resourceId: `${applied.blockKind}:${applied.ownerId}:${applied.generation}`,
+            } satisfies Handled<FiledOn<typeof enableFocusBlock, "Enable">>
+          }, env)) catch () => refused("Could not enable the focus block right now.")
+        })
+      },
+    },
+  })
+
+  const clearAction = defineAction(clearFocusBlock, {
+    similes: ["UNBLOCK_FOCUS", "STOP_FOCUS_BLOCK", "UNBLOCK_WEBSITES", "UNBLOCK_APPS"],
+    description: "Clear an active website or application focus block for the owner.",
+    describe: {
+      blockKind: "website_block or application_block.",
+      generation: "Optional block generation to clear; defaults to the active block's generation.",
+    },
+    handle: {
+      Clear: (input, { runtime, message }) => {
+        const owner = resolveOwnerId(runtime, message)
+        if ("error" in owner) return Promise.resolve(refused(owner.error))
+        return runPromise(effect {
+          return (Effect.provide(effect {
+            const requestedGeneration = input.generation.tag === "SomeInt"
+              ? input.generation.given
+              : (try reconcileFocus(owner.ownerId, input.blockKind)).generation
+            const cleared = try clearFocus(From.owner(owner.ownerId), input.blockKind, requestedGeneration, false)
+            if (cleared.phase !== "BlockIdle") {
+              return refused("The device could not clear the active focus block.")
+            }
+            const receipt = try Effect.orDie(Effect.try({ try: () => clearFocusBlock.receipt("focus.clear", cleared), catch: (error) => error }))
+            return {
+              text: `Cleared the ${input.blockKind === "WebsiteBlock" ? "website" : "application"} focus block.`,
+              data: { block: cleared },
+              filed: [receipt] as const,
+              resourceId: `${input.blockKind}:${owner.ownerId}:${cleared.generation}`,
+            } satisfies Handled<FiledOn<typeof clearFocusBlock, "Clear">>
+          }, env)) catch () => refused("No matching active focus block could be cleared.")
+        })
+      },
+    },
+  })
+
+  return [enableAction, clearAction]
+}
+
+export function createFocusStatusProvider(options?: BlockerPluginOptions): Provider {
+  const env = blockerEnv(options)
+
+  return defineProvider(focusStatusProvider, {
+    description: "Current website and application focus block status for the owner.",
+    dynamic: true,
+    get: async (runtime: IAgentRuntime, message: Memory): Promise<ProviderResult> => {
+      const owner = resolveOwnerId(runtime, message)
+      if ("error" in owner) {
+        return {
+          text: "",
+          values: { websitePhase: "BlockIdle", applicationPhase: "BlockIdle" },
+          data: { website: null, application: null },
+        }
+      }
+      const readKind = (kind: BlockKind) => effect {
+        return Effect.provide(reconcileFocus(owner.ownerId, kind), env) catch () => ({ ...initial, blockKind: kind })
+      }
+      const website: FocusBlock = await runPromise(readKind("WebsiteBlock"))
+      const application: FocusBlock = await runPromise(readKind("ApplicationBlock"))
+      return {
+        text: [
+          "# Focus Blocker Status",
+          describeBlock("Websites", website),
+          describeBlock("Applications", application),
+        ].join("\n"),
+        values: {
+          websitePhase: website.phase,
+          applicationPhase: application.phase,
+          websiteTargetCount: website.targets.length,
+          applicationTargetCount: application.targets.length,
+        },
+        data: { website, application },
+      }
+    },
+  })
+}
+
+export function createBlockerPlugin(options?: BlockerPluginOptions): Plugin {
+  const shared: BlockerPluginOptions = {
+    backend: options?.backend ?? createNativeFocusBackend(),
+    store: options?.store ?? makeInMemoryStore(),
+  }
+  return {
+    name: "@elizaos/plugin-blocker",
+    description: "Owner-gated website and application focus blocking with device reconciliation and status reporting",
+    contexts: ["screen_time", "productivity"],
+    actions: createBlockerActions(shared),
+    providers: [createFocusStatusProvider(shared)],
+  }
+}
+
+export const blockerPlugin: Plugin = createBlockerPlugin()

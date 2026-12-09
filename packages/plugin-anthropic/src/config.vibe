@@ -1,16 +1,17 @@
-// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive"
+// spec/anthropic/index.md, "The API key leaves only in the x-api-key header of a request to the selected endpoint"; spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive"
 import {
   ElizaError,
   logger,
   processEnv,
+  readSecretSetting,
   thrown,
   type GenerateTextParams,
   type IAgentRuntime,
   type PluginAutoEnableContext,
 } from "@elizaos/core"
-import type { AnthropicEffort } from "../gen/anthropic.effect.vibe"
+import { anthropicApiKey, Schemas, type AnthropicEffort, type SecretAnthropicApiKey } from "../gen/anthropic.effect.vibe"
 
-export type ValidatedApiKey = string & { readonly __brand: "ValidatedApiKey" }
+export type AnthropicApiKey = Redacted.Redacted<SecretAnthropicApiKey>
 export type ModelName = string & { readonly __brand: "ModelName" }
 export type ModelSize = "small" | "large"
 export type AnthropicAuthMode = "cli" | "oauth" | "apikey"
@@ -75,10 +76,12 @@ export function shouldEnable(ctx: Pick<PluginAutoEnableContext, "env">): boolean
   )
 }
 
-export function getApiKeyOptional(runtime: IAgentRuntime): ValidatedApiKey | null {
-  const apiKey = getRawSetting(runtime, "ANTHROPIC_API_KEY") ?? getRawSetting(runtime, "CLAUDE_API_KEY")
-  if (!apiKey || apiKey.trim().length === 0) return null
-  return apiKey.trim() as ValidatedApiKey
+export function getApiKeyOptional(runtime: IAgentRuntime): AnthropicApiKey | undefined {
+  return runtime.getSecret(anthropicApiKey.instance, Schemas.SecretAnthropicApiKey)
+}
+
+export function anthropicApiKeyFrom(text: string): AnthropicApiKey | undefined {
+  return readSecretSetting(Schemas.SecretAnthropicApiKey, text)
 }
 
 export function resolveAnthropicBaseURL(readSetting: EndpointSettingReader): string {
@@ -287,17 +290,17 @@ export function supportsEffortParameter(modelName: string): boolean {
 }
 
 export function supportsExtendedEffort(modelName: string): boolean {
-  const name = modelName.toLowerCase()
+  const name = modelName.trim().toLowerCase()
   if (name.includes("fable-5")) return true
-  const opus = name.match(/opus-4-(\d+)/)
+  const opus = name.match(/opus-4-(\d+)/) ?? name.match(/^(?:anthropic\/)?claude-opus-4\.(\d+)$/)
   return opus !== null && Number(opus[1]) >= 7
 }
 
 export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
-  const target = modelName.toLowerCase()
-  return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  const target = modelName.trim().toLowerCase()
+  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([
@@ -308,7 +311,7 @@ const modelsWith128kOutput = new Set([
 
 export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
   const name = modelName.trim().toLowerCase()
-  const publishedId = name.startsWith("anthropic/") ? name.slice("anthropic/".length).replaceAll(".", "-") : name
+  const publishedId = name.replace(/^anthropic\//, "").replaceAll(/(?<=\d)\.(?=\d)/g, "-")
   return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }
 

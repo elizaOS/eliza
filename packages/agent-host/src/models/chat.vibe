@@ -1,11 +1,11 @@
 // spec/agent/models/binding.md, "A planner warm-up is sent only while the account is not blocked, and neither its answer nor its refusal changes the account state"
-// spec/agent/models/binding.md, "No text handler is ever served by a model on the device"; spec/agent/models/binding.md, "Only a network failure, an outage or a provider issue is retried, and a rate limit ends the call for its turn to re-send once"; spec/agent/models/binding.md, "A tool call the provider could not parse, or a streamed answer silent for a minute, ends the call without a retry"; spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"; spec/agent/models/binding.md, "A call sends an output cap only when its caller names one, and a thinking hint sets the reasoning effort only on a model that documents it"; spec/agent/models/binding.md, "A call sends its caller's temperature only to a model that takes one"; spec/agent/models/binding.md, "A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one"; spec/agent/models/binding.md, "A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/models/binding.md, "A cloud refusal that names spent credits or a spent allowance carries Cloud's own code, and no other refusal carries one"; spec/agent/models/binding.md, "A rate limit names whether the model provider or Cloud set it, and no other refusal names one"; spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool"
+// spec/agent/models/binding.md, "No text handler is ever served by a model on the device"; spec/agent/models/binding.md, "Only a network failure, an outage or a provider issue is retried, and a rate limit ends the call for its turn to re-send once"; spec/agent/models/binding.md, "The retry after an outage waits for the time the outage names, at least one second and at most five"; spec/agent/models/binding.md, "A tool call the provider could not parse, or a streamed answer silent for a minute, ends the call without a retry"; spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"; spec/agent/models/binding.md, "A call sends an output cap only when its caller names one, and a thinking hint sets the reasoning effort only on a model that documents it"; spec/agent/models/binding.md, "A call sends its caller's temperature only to a model that takes one"; spec/agent/models/binding.md, "A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one"; spec/agent/models/binding.md, "A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/models/binding.md, "A cloud refusal that names spent credits or a spent allowance carries Cloud's own code, and no other refusal carries one"; spec/agent/models/binding.md, "A rate limit names whether the model provider or Cloud set it, and no other refusal names one"; spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool"
 import { readCloudError, type CloudFailure } from "@elizaos/cloud"
 import { isModelOutputLimitFinishReason, logger, MODEL_PROVIDER_ATTEMPTS, MODEL_USAGE_RESULT, type GenerateTextParams, type GenerateTextResult, type IAgentRuntime, type ModelProviderAttempt, type ModelRegistrationMetadata, type StreamChunkCallback, type TokenUsage, type ToolCall } from "@elizaos/core"
 import { runSquashed } from "./run-squashed.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import {
-  cacheKeySent, capSent, chatReturn, clockAt, effortFor, writtenCallsRead, failureOf, fundsCodeName, fundsCodeOf, limitOriginOf, outcomeOf, reportedRetryAt, retryKey, samplingControl, shellOutcome, streamIdleSeconds, temperatureSent, usageAsked, warmUpSent,
+  cacheKeySent, capSent, chatReturn, clockAt, effortFor, writtenCallsRead, failureOf, fundsCodeName, fundsCodeOf, limitOriginOf, outageRetryWait, outcomeOf, reportedRetryAt, retryKey, samplingControl, shellOutcome, streamIdleSeconds, temperatureSent, usageAsked, warmUpSent,
   type CapAsk, type ChatAsk, type ChatReturn, type FundsCode, type LimitOrigin, type ModelBinding, type ModelHandler, type ReasoningEffort, type ReasoningFamily, type SamplingControl, type SamplingDeclaration, type ShellRefusal, type ThinkingHint,
 } from "../../gen/agent__models__binding.effect.vibe"
 import { failureKindName, type BoundModels, type FailureKind } from "./binding.vibe"
@@ -61,7 +61,14 @@ const Usage = Schema.Struct({
   completion_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reasoning_tokens: Schema.optionalKey(Schema.NullOr(Schema.Number)) }))),
 })
 type WireUsage = typeof Usage.Type
-const WireToolCall = Schema.Struct({ id: Schema.String, function: Schema.Struct({ name: Schema.String, arguments: Schema.String }) })
+schema WireToolCallFunction {
+  readonly name: string
+  readonly arguments: string
+}
+schema WireToolCall {
+  readonly id: string
+  readonly function: WireToolCallFunction
+}
 const Completion = Schema.Struct({
   choices: Schema.Array(Schema.Struct({
     message: Schema.Struct({
@@ -418,17 +425,20 @@ module calls {
     readonly value: string
     readonly freshKeyTaken: boolean
     closedByCloud: boolean
+    retryAt: number
+    outageWaited: boolean
   }
 
   const keys = new WeakMap<object, CallKey>()
 
   /** @throws {never} */
   export function callKeyOf(params: object): CallKey {
-    const minted = (freshKeyTaken: boolean): CallKey => ({ value: randomUUID(), freshKeyTaken, closedByCloud: false })
+    const minted = (freshKeyTaken: boolean, kept?: CallKey): CallKey =>
+      ({ value: randomUUID(), freshKeyTaken, closedByCloud: false, retryAt: kept?.retryAt ?? 0, outageWaited: kept?.outageWaited ?? false })
     const attempts: unknown = (params as { [MODEL_PROVIDER_ATTEMPTS]?: unknown })[MODEL_PROVIDER_ATTEMPTS]
     if (typeof attempts !== "object" || attempts === null) return minted(false)
     const kept = keys.get(attempts)
-    const key = kept === undefined ? minted(false) : kept.closedByCloud ? minted(true) : kept
+    const key = kept === undefined ? minted(false) : kept.closedByCloud ? minted(true, kept) : kept
     keys.set(attempts, key)
     return key
   }
@@ -635,6 +645,8 @@ function loggedRefusal(refusal: ModelRefusal, cause: string, handler: ChatHandle
 
 effect function serve(binding: Binding, handler: ChatHandler, endpoint: Endpoint, callKey: CallKey, fields: object | undefined, sink: Sink, ask: ChatAsk, warmUp = false, usageAttempt?: ModelProviderAttempt) {
   if (usageAttempt !== undefined) usageAttempt.requestUnsent = true
+  const arrived = try Clock.currentTimeMillis
+  if (!warmUp && callKey.retryAt > arrived) try sleep(Duration.millis(callKey.retryAt - arrived))
   const began = try Clock.currentTimeMillis
   const streamed = sink.stream === true
   const body = fields === undefined ? undefined : { model: endpoint.models[handler], stream: streamed, ...(usageAsked(streamed) ? { stream_options: { include_usage: true } } : {}), ...fields }
@@ -655,6 +667,11 @@ effect function serve(binding: Binding, handler: ChatHandler, endpoint: Endpoint
     }
     if (!(failure instanceof Refused)) throw failure
     try binding.refuseCall(started, refused, failure.cloud)
+    const outageWait = outageRetryWait(failure.cloud, refused, callKey.outageWaited)
+    if (outageWait > 0) {
+      callKey.retryAt = refused + outageWait
+      callKey.outageWaited = true
+    }
     const limited = failure.cloud.tag === "CloudRateLimited"
     throw loggedRefusal(refusalOf(failure.cloud, limited ? reportedFor(try binding.state(), refused) : unheld, failure.funds, failure.origin, limited ? started : undefined), failure.cloud.tag, handler, endpoint)
   }

@@ -80,6 +80,17 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
     });
   });
 
+  it('sends scheduled Messages review calls through the native channel only (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it")', () => {
+    expect(Object.fromEntries([...steps].filter(([step]) => step.startsWith("messages-")))).toEqual({
+      "messages-prepare-renderer": "ROUTE_REFUSED",
+      "messages-prepare-renderer-frames": 0,
+      "messages-prepare-native": 201,
+      "messages-commit-renderer": "ROUTE_REFUSED",
+      "messages-commit-renderer-frames": 0,
+      "messages-commit-native": 201,
+    });
+  });
+
   it('admits wallet import review and confirmation only on the native socket and reads the result with a fresh approval after restart (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it"; spec/wallet/custody.md, "A native owner can recover an exact durable import result")', () => {
     expect(Object.fromEntries([...steps].filter(([step]) => step.startsWith("import-")))).toEqual({
       "import-evm-renderer-preview": "ROUTE_REFUSED",

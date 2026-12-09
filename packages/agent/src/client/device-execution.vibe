@@ -1,10 +1,13 @@
-// spec/agent/deviceActions/execution.md, "An effect needs review unless the current request may act directly"; spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"; spec/agent/deviceActions/execution.md, "The executor is called at most once, for a live claim"; spec/agent/deviceActions/execution.md, "No effect needs a trusted refusal or no call"; spec/agent/deviceActions/execution.md, "An abandoned entry closes without running again"; spec/agent/deviceActions/execution.md, "An unknown result is resolved only by exact readback"; spec/agent/deviceActions/execution.md, "A settled result is durable before upload and upload never repeats the call"; spec/agent/deviceActions/execution.md, "A review the owner confirms matches the saved evidence"
+// spec/agent/deviceActions/execution.md, "An effect needs review unless the current request may act directly"; spec/agent/deviceActions/direct.md, "A message runs at most four operations directly, at most one of them opening a web page, never after a newer message did, and none once one of its direct runs failed"; spec/agent/deviceActions/direct.md, "A direct run that does not apply ends its message's direct runs: the rest of the message waits for review"; spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"; spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"; spec/agent/deviceActions/execution.md, "The executor is called at most once, for a live claim"; spec/agent/deviceActions/execution.md, "No effect needs a trusted refusal or no call"; spec/agent/deviceActions/execution.md, "An abandoned entry closes without running again"; spec/agent/deviceActions/execution.md, "An unknown result is resolved only by exact readback"; spec/agent/deviceActions/execution.md, "A settled result is durable before upload and upload never repeats the call"; spec/agent/deviceActions/execution.md, "A review the owner confirms matches the saved evidence"
 import {
   authorityOf, canCloseAbandoned, canReadBack, canSync, initial, journalWriteHeld, machineOver, needsJournalReread, parseState, settledResult,
   type AttemptStep, type AuthorityCheck, type DeviceAttempt, type DeviceResult, type Event, type ExecutorAnswer, type JournalAnswer,
   type JournalReread, type JournalWrite,
 } from "../../gen/agent__deviceActions__execution.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { ReceiptOutcome, ReviewOutcome } from "../../gen/agent__deviceActions.effect.vibe"
+import * as Direct from "../../gen/agent__deviceActions__direct.effect.vibe"
+import { NOT_DISPATCHED, opensWebPage, readOperation } from "../device-actions/operations.schema.vibe"
 
 export interface JournalIdentity {
   readonly ownerId: string
@@ -75,6 +78,7 @@ export interface DeviceProposal {
   readonly digest: string
   readonly expiresAt: number
   readonly operation: unknown
+  readonly requestMessageId?: string
 }
 
 export type ScreenCheck = Omit<AuthorityCheck, "unexpired">
@@ -87,7 +91,44 @@ type Finished = { readonly kind: "history" } | Settled
 export type RecoverResult = { readonly kind: "live" } | Finished
 export type ReviewResult = "sent" | "unsent" | "refused"
 
-export const NOT_DISPATCHED = "DEVICE_NOT_DISPATCHED"
+export { NOT_DISPATCHED }
+
+type Desk = Effect.Success<ReturnType<typeof Direct.machineOver<never>>>
+
+interface DirectRuns {
+  readonly desk: Desk
+  readonly messages: Map<string, number>
+  carried: number
+}
+
+effect function directRuns(): DirectRuns!! {
+  let kept: Direct.Desk = Direct.initial
+  const desk = try Direct.machineOver(() => sync(() => kept), (next) => sync(() => { kept = next }))
+  return { desk, messages: new Map(), carried: 0 }
+}
+
+function messageOf(direct: DirectRuns, requestMessageId: string | undefined): number {
+  if (requestMessageId === undefined || requestMessageId === "") return 0
+  const known = direct.messages.get(requestMessageId)
+  if (known !== undefined) return known
+  direct.messages.set(requestMessageId, direct.messages.size + 1)
+  return direct.messages.size
+}
+
+effect function admitted(direct: DirectRuns, message: number, proposal: DeviceProposal): boolean!! {
+  const checked = readOperation(proposal.operation)
+  const page = checked !== undefined && opensWebPage(checked)
+  return Exit.isSuccess(try exit(direct.desk.send({ type: "admit", message, page })))
+}
+
+effect function oneAtATime<A>(direct: DirectRuns, work: Effect.Effect<A>): A!! {
+  direct.carried += 1
+  const operation = direct.carried
+  while (!Exit.isSuccess(try exit(direct.desk.send({ type: "perform", operation })))) {
+    try Stream.runHead(Stream.filter(direct.desk.changes, (desk) => Direct.canPerform(desk, operation)))
+  }
+  return try ensuring(work, Effect.ignore(direct.desk.send({ type: "performed", operation })))
+}
 
 const reviewWire = {
   ReviewedApplied: "applied", ReviewedNotApplied: "not_applied", ReviewedUnresolved: "unresolved",
@@ -229,7 +270,9 @@ export effect function openAttempt(journal: DeviceJournal, identity: JournalIden
   return { journal, identity, slot, machine }
 }
 
-effect function sendOr(attempt: JournaledAttempt, event: Event): (AttemptStep | undefined)!! {
+type Stepped = Proven<AttemptStep, "agent__deviceActions__execution", Event>
+
+effect function sendOr(attempt: JournaledAttempt, event: Event): (Stepped | undefined)!! {
   const done = try exit(attempt.machine.send(event))
   return Exit.isSuccess(done) ? done.value : undefined
 }
@@ -276,12 +319,15 @@ effect function carryOut<Op>(ports: DeviceExecutionPorts<Op>, attempt: Journaled
     return
   }
   const invoked = try sendOr(attempt, { type: "invokeExecutor" })
-  for (const emitted of invoked?.out ?? []) {
-    if (emitted.tag !== "CallExecutor") continue
-    const done = try callExecutor(ports, operation, { proposalId: attempt.slot.binding.proposalId, operationId: emitted.operationId, attemptId: emitted.attemptId })
-    attempt.slot.pending = done.evidence
-    try sendOr(attempt, { type: "settleCall", answer: done.answer })
-    attempt.slot.pending = undefined
+  if (invoked !== undefined) {
+    for (const emitted of invoked.out) {
+      if (emitted.tag !== "CallExecutor") continue
+      const done = try callExecutor(ports, operation, { proposalId: attempt.slot.binding.proposalId, operationId: emitted.operationId, attemptId: emitted.attemptId })
+      fileReceipt("agent__deviceActions__execution", emitted.tag, invoked)
+      attempt.slot.pending = done.evidence
+      try sendOr(attempt, { type: "settleCall", answer: done.answer })
+      attempt.slot.pending = undefined
+    }
   }
   try resolveUnknown(ports, attempt, operation)
 }
@@ -323,6 +369,7 @@ effect function upload<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAt
     if (emitted.tag !== "SendReceipt") continue
     const receipt = receiptOf(emitted.outcome, settledResult(step.state.phase), operationId, attempt.slot.evidence)
     sent = try agentAnswered(() => ports.agent.receipt(proposalId, { digest, attemptId: emitted.attemptId, receipt, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }))
+    if (sent) fileReceipt("agent__deviceActions__execution", emitted.tag, step)
   }
   if (sent) try acknowledge(attempt)
   return sent
@@ -343,28 +390,46 @@ effect function decodeOperation<Op>(ports: DeviceExecutionPorts<Op>, operation: 
   return parsed === undefined ? undefined : ports.validate(parsed)
 }
 
-effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, proposal: DeviceProposal, screen: ScreenCheck): ApproveResult!! {
+effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, direct: DirectRuns, proposal: DeviceProposal, screen: ScreenCheck): ApproveResult!! {
   const operation = ports.validate(proposal.operation)
   const encoded = operation === undefined ? undefined : try encode(operation)
   if (operation === undefined || encoded === undefined || proposal.id === "" || proposal.digest === "") return { kind: "invalid" }
   if (live.has(proposal.id)) return { kind: "busy" }
   const now = try Clock.currentTimeMillis
   const check: AuthorityCheck = { ...screen, unexpired: now < proposal.expiresAt }
-  if (authorityOf(check) === "NoAuthority") return { kind: "noAuthority" }
+  const authority = authorityOf(check)
+  if (authority === "NoAuthority") return { kind: "noAuthority" }
+  const message = authority === "DirectRequest" ? messageOf(direct, proposal.requestMessageId) : 0
+  if (authority === "DirectRequest" && message === 0) return { kind: "noAuthority" }
   const binding: AttemptBinding = { proposalId: proposal.id, digest: proposal.digest, operationId: proposal.id, operation: encoded }
   const attempt = try orDie(openAttempt(ports.journal, ports.identity, binding))
   live.set(proposal.id, attempt)
-  return try ensuring(effect {
-    const reserved = try reserve(attempt, check)
-    if (reserved === undefined || reserved.state.phase.tag !== "Reserved") return { kind: "history" }
-    if ((try attempt.machine.get()).retired) return { kind: "retired" }
-    const decided = try agentAnswered(() => ports.agent.decide(proposal.id, { digest: proposal.digest, approved: true }))
-    const answered: unknown = decided ? (tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined) : undefined
-    const claimed = decodeClaimed(answered)
-    if (Option.isNone(claimed)) return { kind: "unclaimed" }
-    try carryOut(ports, attempt, operation, claimed.value)
-    return try finish(ports, attempt)
-  }, sync(() => live.delete(proposal.id)))
+  const run = authority === "DirectRequest"
+    ? oneAtATime(direct, directly(ports, direct, message, attempt, operation, proposal, check))
+    : attempted(ports, attempt, operation, proposal, check, (work) => oneAtATime(direct, work))
+  return try ensuring(run, sync(() => live.delete(proposal.id)))
+}
+
+effect function directly<Op>(ports: DeviceExecutionPorts<Op>, direct: DirectRuns, message: number, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck): ApproveResult!! {
+  const current: AuthorityCheck = { ...check, unexpired: (try Clock.currentTimeMillis) < proposal.expiresAt }
+  if (authorityOf(current) !== "DirectRequest") return { kind: "noAuthority" }
+  if (!(try admitted(direct, message, proposal))) return { kind: "noAuthority" }
+  return try onExit(attempted(ports, attempt, operation, proposal, current, (work) => work), effect (ended) => {
+    const applied = Exit.isSuccess(ended) && ended.value.kind === "settled" && ended.value.result.tag === "Applied"
+    if (!applied) try Effect.ignore(direct.desk.send({ type: "stop", message }))
+  })
+}
+
+effect function attempted<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck, carry: (work: Effect.Effect<void>) => Effect.Effect<void>): ApproveResult!! {
+  const reserved = try reserve(attempt, check)
+  if (reserved === undefined || reserved.state.phase.tag !== "Reserved") return { kind: "history" }
+  if ((try attempt.machine.get()).retired) return { kind: "retired" }
+  const decided = try agentAnswered(() => ports.agent.decide(proposal.id, { digest: proposal.digest, approved: true }))
+  const answered: unknown = decided ? (tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined) : undefined
+  const claimed = decodeClaimed(answered)
+  if (Option.isNone(claimed)) return { kind: "unclaimed" }
+  try carry(carryOut(ports, attempt, operation, claimed.value))
+  return try finish(ports, attempt)
 }
 
 effect function stored<Op>(ports: DeviceExecutionPorts<Op>, proposalId: string): (JournaledAttempt | undefined)!! {
@@ -415,7 +480,9 @@ effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: Map<str
       ? { applied: { operationId: binding.operationId, ...(savedResult === undefined ? {} : { result: savedResult }) } }
       : {}
     const body = { digest: binding.digest, attemptId: emitted.attemptId, review: reviewWire[emitted.review], ...applied, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }
-    if (try agentAnswered(() => ports.agent.reconcile(proposalId, body))) result = "sent"
+    if (!(try agentAnswered(() => ports.agent.reconcile(proposalId, body)))) continue
+    fileReceipt("agent__deviceActions__execution", emitted.tag, step)
+    result = "sent"
   }
   return result
 }
@@ -423,6 +490,7 @@ effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: Map<str
 export class DeviceExecution<Op> {
   readonly #ports: DeviceExecutionPorts<Op>
   readonly #live = new Map<string, JournaledAttempt>()
+  readonly #direct = runSync(directRuns())
 
   constructor(ports: DeviceExecutionPorts<Op>) {
     this.#ports = ports
@@ -433,7 +501,7 @@ export class DeviceExecution<Op> {
   }
 
   approve(proposal: DeviceProposal, screen: ScreenCheck): Promise<ApproveResult> {
-    return runPromise(approve(this.#ports, this.#live, proposal, screen))
+    return runPromise(approve(this.#ports, this.#live, this.#direct, proposal, screen))
   }
 
   retire(proposalId: string): Promise<void> {

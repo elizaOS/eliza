@@ -1,12 +1,13 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import {
-  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
-  SlackSignInRequestWire, SlackSignInReturnWire, type SlackAccountView,
+  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackRunCommandWire, SlackSectionName, SlackSendWire,
+  SlackSignInRequestWire, SlackSignInReturnWire, SlackUploadFileWire, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAccountView,
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
+import { decideSlackCommand, formatSlackShrugText, parseSlackSlashCommand, slackBuiltinCommands } from "./rich.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export interface SlackRoutePorts {
@@ -49,6 +50,91 @@ const done = { ok: true } as const
 const countedPerList = 10
 const countingWait = "3 seconds"
 const readBackWindow = 5_000_000
+const maxUploadBase64Length = Math.ceil(slackUploadMaxBytes / 3) * 4
+const mimePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/
+const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
+const threadTsPattern = /^\d+\.\d{1,6}$/
+
+function sanitizeFileName(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === "" || trimmed.length > 255 || trimmed === "." || trimmed === ".." || trimmed.includes("/") || trimmed.includes("\\")) return undefined
+  for (let index = 0; index < trimmed.length; index++) {
+    const code = trimmed.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return undefined
+  }
+  return trimmed
+}
+
+function normalizeMimeType(raw: string): string | undefined {
+  const normalized = raw.trim().toLowerCase()
+  return mimePattern.test(normalized) ? normalized : undefined
+}
+
+function hasBytesAt(bytes: Uint8Array, offset: number, expected: readonly number[]): boolean {
+  if (offset < 0 || bytes.length < offset + expected.length) return false
+  return expected.every((byte, index) => bytes[offset + index] === byte)
+}
+
+function matchesDeclaredMime(mimeType: string, bytes: Uint8Array): boolean {
+  if (mimeType === "image/jpeg") return bytes.length >= 4 && hasBytesAt(bytes, 0, [0xff, 0xd8, 0xff])
+  if (mimeType === "image/png") return hasBytesAt(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  if (mimeType === "image/gif") return bytes.length >= 6 && hasBytesAt(bytes, 0, [0x47, 0x49, 0x46, 0x38])
+  if (mimeType === "image/webp") return bytes.length >= 12 && hasBytesAt(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && hasBytesAt(bytes, 8, [0x57, 0x45, 0x42, 0x50])
+  if (mimeType === "application/pdf") return hasBytesAt(bytes, 0, [0x25, 0x50, 0x44, 0x46, 0x2d])
+  return true
+}
+
+function decodeUploadPayload(base64: string, mimeType: string): Uint8Array | undefined {
+  if (base64.length === 0 || base64.length > maxUploadBase64Length || base64.length % 4 !== 0 || !base64Pattern.test(base64)) return undefined
+  const decoded = Base64.decode(base64)
+  if (!Result.isSuccess(decoded)) return undefined
+  const bytes = decoded.success
+  if (bytes.byteLength === 0 || bytes.byteLength > slackUploadMaxBytes) return undefined
+  return matchesDeclaredMime(mimeType, bytes) ? bytes : undefined
+}
+
+effect function resolveUploadComment(comment: string | undefined, initialComment: string | undefined): (string | undefined)!SlackBadRequest {
+  if (comment !== undefined && initialComment !== undefined && comment.trim() !== initialComment.trim()) {
+    throw new SlackBadRequest({ message: "Provide either comment or initialComment, not two different values." })
+  }
+  const text = (comment ?? initialComment)?.trim() ?? ""
+  if (text === "") return undefined
+  if (slackMessageTooLong(text)) throw new SlackBadRequest({ message: "A Slack file comment over 40,000 characters cannot be posted." })
+  return text
+}
+
+effect function resolveUploadThreadTs(threadTs: string | undefined): (string | undefined)!SlackBadRequest {
+  if (threadTs === undefined) return undefined
+  const trimmed = threadTs.trim()
+  if (!threadTsPattern.test(trimmed)) throw new SlackBadRequest({ message: "The thread timestamp is not valid." })
+  return trimmed
+}
+
+function uploadFileRoute(account: string, workspaces: SlackWorkspaces): LocalRoute {
+  return {
+    method: "POST",
+    path: `${account}/channels/{channelId}/files`,
+    maxBodyBytes: slackUploadMaxBodyBytes,
+    handler: (input) => answered(effect {
+      const given = try bodyOf(input, SlackUploadFileWire)
+      const channelId = parameter(input, "channelId").trim()
+      if (channelId === "") throw new SlackBadRequest({ message: "A Slack file upload needs a channel." })
+      const fileName = sanitizeFileName(given.fileName)
+      if (fileName === undefined) throw new SlackBadRequest({ message: "The file name is not valid." })
+      const mimeType = normalizeMimeType(given.mimeType)
+      if (mimeType === undefined) throw new SlackBadRequest({ message: "The MIME type is not valid." })
+      const bytes = decodeUploadPayload(given.base64, mimeType)
+      if (bytes === undefined) throw new SlackBadRequest({ message: "The file payload must be valid base64 up to 4 MiB." })
+      const comment = try resolveUploadComment(given.comment, given.initialComment)
+      const threadTs = try resolveUploadThreadTs(given.threadTs)
+      return try workspaces.uploadFile(parameter(input, "accountId"), channelId, {
+        bytes, fileName, mimeType,
+        ...(comment === undefined ? {} : { comment }),
+        ...(threadTs === undefined ? {} : { threadTs }),
+      })
+    }),
+  }
+}
 
 export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
   const { accounts, workspaces, drafts, activity } = ports
@@ -124,6 +210,7 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       const found = workspaces.findPosted(parameter(input, "accountId"), given.channel, given.text, since, given.threadTs) catch () => undefined
       return found === undefined ? outcome : { kind: "sent" as const, ts: found }
     }) },
+    uploadFileRoute(account, workspaces),
     { method: "POST", path: `${account}/messages/edit`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackEditWire)
       if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
@@ -144,6 +231,26 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "GET", path: `${account}/search`, query: [{ key: "query", accepts: any }, { key: "page", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } }], handler: (input) => answered(
       workspaces.search(parameter(input, "accountId"), input.query.get("query") ?? "", input.query.has("page") ? Number(input.query.get("page")) : undefined),
     ) },
+    { method: "GET", path: `${account}/commands`, handler: (input) => answered(effect {
+      try accounts.get(parameter(input, "accountId"))
+      return { commands: slackBuiltinCommands }
+    }) },
+    { method: "POST", path: `${account}/commands`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
+      const given = try bodyOf(input, SlackRunCommandWire)
+      const channel = given.channel.trim()
+      const command = parseSlackSlashCommand(given.command)
+      const text = (given.text ?? "").trim()
+      if (decideSlackCommand(command, channel, text) === "SlackCommandRefused") {
+        throw new SlackBadRequest({ message: "Unsupported Slack slash command or missing required arguments." })
+      }
+      const effectiveText = command === "SlackCmdShrug" ? formatSlackShrugText(text) : text
+      if (slackMessageTooLong(effectiveText)) throw new SlackBadRequest({ message: "A Slack command argument over 40,000 characters cannot be sent." })
+      const threadTs = try resolveUploadThreadTs(given.threadTs)
+      if (threadTs !== undefined && command === "SlackCmdMe") {
+        throw new SlackBadRequest({ message: "Slack /me messages cannot be posted inside a thread." })
+      }
+      return try workspaces.runCommand(parameter(input, "accountId"), channel, command, text, threadTs)
+    }) },
     { method: "GET", path: "/api/slack/drafts", handler: () => answered(Effect.map(drafts.list(), (listed) => ({ drafts: listed }))) },
     { method: "POST", path: "/api/slack/drafts/{draftId}/revise", maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackReviseWire)

@@ -36,7 +36,12 @@ module node {
 
   /** @throws {Error} */
   export const bunTruePtySpawn: PtySpawn = (file, args, opts): PtyHandle => {
-    const Bun = (globalThis as unknown as { Bun: BunLike }).Bun
+    const Bun = (globalThis as { Bun?: BunLike }).Bun
+    if (!Bun) {
+      throw new ElizaError("Bun runtime is not available for bunTruePtySpawn.", {
+        code: "PTY_BUN_UNAVAILABLE",
+      })
+    }
     const decoder = new TextDecoder()
     const dataListeners = new Set<(data: string) => void>()
     const exitListeners = new Set<(event: { exitCode: number; signal?: number }) => void>()

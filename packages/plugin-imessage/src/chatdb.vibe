@@ -1,0 +1,732 @@
+// spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"
+import { ElizaError, logger } from "@elizaos/core"
+import type { IMessageChat, IMessageChatType, IMessageMessage, IMessagePermissionAction } from "./types.vibe"
+
+export const MACOS_FULL_DISK_ACCESS_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+export const IMESSAGE_ATTACHMENT_READ_FAILED = "IMESSAGE_ATTACHMENT_READ_FAILED"
+export const IMESSAGE_CHATDB_TIP_READ_FAILED = "IMESSAGE_CHATDB_TIP_READ_FAILED"
+export const IMESSAGE_CHATDB_READ_FAILED = "IMESSAGE_CHATDB_READ_FAILED"
+
+const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1)
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { homedir } from "node:os"
+  import { join } from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+
+  export const DEFAULT_CHAT_DB_PATH_NATIVE = join(homedir(), "Library", "Messages", "chat.db")
+
+  export interface NativeSqliteHandle {
+    queryAll(sql: string, params: readonly (string | number)[]): unknown[]
+    close(): void
+  }
+
+  export function openReadOnlySqlite(dbPath: string): NativeSqliteHandle {
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")
+    } catch {
+      db.close()
+      throw new Error("Unable to configure read-only SQLite pragmas")
+    }
+    const cache = new Map<string, ReturnType<DatabaseSync["prepare"]>>()
+    return {
+      queryAll(sql: string, params: readonly (string | number)[]): unknown[] {
+        let stmt = cache.get(sql)
+        if (!stmt) {
+          stmt = db.prepare(sql)
+          cache.set(sql, stmt)
+        }
+        return stmt.all(...params) as unknown[]
+      },
+      close(): void {
+        db.close()
+      },
+    }
+  }
+
+  export function decodeAttributedBodyBuffer(blob: Uint8Array | null | undefined): string | null {
+    if (!blob) return null
+    const buf = Buffer.isBuffer(blob) ? blob : Buffer.from(blob)
+    if (buf.length < 20) return null
+    const markers = [Buffer.from("NSString", "latin1"), Buffer.from("NSMutableString", "latin1")]
+    let start = -1
+    for (const marker of markers) {
+      const idx = buf.indexOf(marker)
+      if (idx !== -1) {
+        start = idx + marker.length
+        break
+      }
+    }
+    if (start === -1) return null
+    let plusAt = -1
+    const limit = Math.min(start + 16, buf.length)
+    for (let i = start; i < limit; i += 1) {
+      if (buf[i] === 0x2b) {
+        plusAt = i
+        break
+      }
+    }
+    if (plusAt === -1) return null
+    let cursor = plusAt + 1
+    if (cursor >= buf.length) return null
+    let length: number
+    const first = buf[cursor]
+    if (first < 0x80 || first === 0xff) {
+      length = first
+      cursor += 1
+    } else if (first === 0x81 && cursor + 2 < buf.length) {
+      length = buf.readUInt16LE(cursor + 1)
+      cursor += 3
+    } else if (first === 0x82 && cursor + 4 < buf.length) {
+      length = buf.readUInt32LE(cursor + 1)
+      cursor += 5
+    } else {
+      return null
+    }
+    if (length === 0) return ""
+    if (cursor + length > buf.length) {
+      length = buf.length - cursor
+      if (length <= 0) return null
+    }
+    return buf.subarray(cursor, cursor + length).toString("utf8")
+  }
+}
+
+import {
+  decodeAttributedBodyBuffer,
+  DEFAULT_CHAT_DB_PATH_NATIVE,
+  openReadOnlySqlite,
+  type NativeSqliteHandle,
+} from node
+
+export const DEFAULT_CHAT_DB_PATH = DEFAULT_CHAT_DB_PATH_NATIVE
+
+export interface ChatDbAccessIssue {
+  readonly code: "sqlite_unavailable" | "open_failed"
+  readonly path: string
+  readonly reason: string
+  readonly permissionAction: IMessagePermissionAction | null
+}
+
+export function createFullDiskAccessAction(): IMessagePermissionAction {
+  return {
+    type: "full_disk_access",
+    label: "Open Full Disk Access",
+    url: MACOS_FULL_DISK_ACCESS_SETTINGS_URL,
+    instructions: [
+      "Open System Settings > Privacy & Security > Full Disk Access.",
+      "Enable Eliza. If you run Eliza from a terminal, enable that terminal app too.",
+      "Quit and relaunch Eliza after changing Full Disk Access.",
+    ],
+  }
+}
+
+export function appleDateToJsMs(appleDate: number | string | bigint): number {
+  if (typeof appleDate === "string") {
+    const trimmed = appleDate.trim()
+    if (!trimmed) return 0
+    try {
+      return appleDateToJsMs(BigInt(trimmed))
+    } catch {
+      const parsed = Number(trimmed)
+      return Number.isFinite(parsed) ? appleDateToJsMs(parsed) : 0
+    }
+  }
+  if (typeof appleDate === "bigint") {
+    if (appleDate <= 0n) return 0
+    if (appleDate > 1_000_000_000_000n) {
+      return APPLE_EPOCH_MS + Number(appleDate / 1_000_000n)
+    }
+    return APPLE_EPOCH_MS + Number(appleDate) * 1000
+  }
+  if (!appleDate || appleDate < 0) return 0
+  const deltaMs = appleDate > 1e12 ? appleDate / 1e6 : appleDate * 1000
+  return APPLE_EPOCH_MS + deltaMs
+}
+
+export function decodeAttributedBody(blob: Uint8Array | null | undefined): string | null {
+  return decodeAttributedBodyBuffer(blob)
+}
+
+export interface ChatDbAttachment {
+  readonly guid: string
+  readonly filename: string | null
+  readonly path: string | null
+  readonly uti: string | null
+  readonly mimeType: string | null
+  readonly totalBytes: number | null
+  readonly isSticker: boolean
+}
+
+export interface ChatDbReaction {
+  readonly kind: "love" | "like" | "dislike" | "laugh" | "emphasis" | "question" | "sticker" | "unknown"
+  readonly add: boolean
+  readonly rawType: number
+  readonly targetGuid: string
+  readonly emoji: string | null
+}
+
+export interface ChatDbMessage {
+  readonly rowId: number
+  readonly guid: string
+  readonly text: string
+  readonly kind: "text" | "reaction" | "system" | "other"
+  readonly handle: string
+  readonly chatId: string
+  readonly chatType: "direct" | "group"
+  readonly displayName: string | null
+  readonly timestamp: number
+  readonly isFromMe: boolean
+  readonly service: string | null
+  readonly isSent: boolean
+  readonly isDelivered: boolean
+  readonly isRead: boolean
+  readonly dateRead: number
+  readonly dateEdited: number
+  readonly dateRetracted: number
+  readonly replyToGuid: string | null
+  readonly reaction: ChatDbReaction | null
+  readonly attachments: ChatDbAttachment[]
+  readonly attachmentReadFailed?: boolean
+}
+
+export interface ChatDbFetchOptions {
+  readonly tolerateAttachmentReadFailure?: ReadonlySet<number>
+  readonly skipAttachments?: boolean
+}
+
+export interface ChatDbChatSummary {
+  readonly chatId: string
+  readonly chatType: "direct" | "group"
+  readonly displayName: string | null
+  readonly serviceName: string | null
+  readonly participants: string[]
+  readonly lastReadMessageTimestamp: number
+}
+
+export interface ChatDbReader {
+  fetchNewMessages(sinceRowId: number, limit: number, options?: ChatDbFetchOptions): ChatDbMessage[]
+  getLatestRowId(): number
+  getLatestOwnMessageTimestamp(): number | null
+  listMessages(options?: { readonly chatId?: string; readonly limit?: number }): ChatDbMessage[]
+  searchMessages(options: { readonly query: string; readonly chatId?: string; readonly limit?: number }): ChatDbMessage[]
+  listChats(): ChatDbChatSummary[]
+  close(): void
+}
+
+export interface OpenChatDbOptions {
+  readonly diagnosticsLogger?: {
+    warn(message: string): void
+    debug(message: string): void
+  }
+}
+
+const loggedChatDbOpenFailures = new Set<string>()
+const lastChatDbAccessIssues = new Map<string, ChatDbAccessIssue>()
+
+export function getLastChatDbAccessIssue(dbPath = DEFAULT_CHAT_DB_PATH): ChatDbAccessIssue | null {
+  return lastChatDbAccessIssues.get(dbPath) ?? null
+}
+
+function parseReaction(row: {
+  readonly associated_message_type: number | null
+  readonly associated_message_guid: string | null
+  readonly associated_message_emoji: string | null
+}): ChatDbReaction | null {
+  const type = row.associated_message_type ?? 0
+  if (type < 2000 || type >= 4000) return null
+  const isRemove = type >= 3000
+  const baseType = isRemove ? type - 1000 : type
+  const kind: ChatDbReaction["kind"] =
+    baseType === 2000 ? "love"
+    : baseType === 2001 ? "like"
+    : baseType === 2002 ? "dislike"
+    : baseType === 2003 ? "laugh"
+    : baseType === 2004 ? "emphasis"
+    : baseType === 2005 ? "question"
+    : baseType === 2006 ? "sticker"
+    : "unknown"
+  let targetGuid = row.associated_message_guid ?? ""
+  const slashIdx = targetGuid.lastIndexOf("/")
+  if (slashIdx !== -1) targetGuid = targetGuid.slice(slashIdx + 1)
+  return {
+    kind,
+    add: !isRemove,
+    rawType: type,
+    targetGuid,
+    emoji: row.associated_message_emoji,
+  }
+}
+
+const SELECT_MESSAGE_COLUMNS = `
+  SELECT
+    m.ROWID AS row_id,
+    m.guid AS guid,
+    m.text AS text,
+    m.attributedBody AS attributed_body,
+    CAST(m.date AS TEXT) AS apple_date,
+    CAST(m.date_read AS TEXT) AS apple_date_read,
+    CAST(m.date_edited AS TEXT) AS apple_date_edited,
+    CAST(m.date_retracted AS TEXT) AS apple_date_retracted,
+    m.is_from_me AS is_from_me,
+    m.is_read AS is_read,
+    m.is_sent AS is_sent,
+    m.is_delivered AS is_delivered,
+    m.item_type AS item_type,
+    m.reply_to_guid AS reply_to_guid,
+    m.associated_message_guid AS associated_message_guid,
+    m.associated_message_type AS associated_message_type,
+    m.associated_message_emoji AS associated_message_emoji,
+    m.cache_has_attachments AS cache_has_attachments,
+    m.service AS message_service,
+    h.id AS handle,
+    h.service AS handle_service,
+    c.chat_identifier AS chat_identifier,
+    c.display_name AS display_name,
+    c.style AS chat_style
+  FROM message m
+  LEFT JOIN handle h ON m.handle_id = h.ROWID
+  LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
+  LEFT JOIN chat c ON cmj.chat_id = c.ROWID
+`
+
+const MAX_CHATDB_LIST_LIMIT = 500
+const DEFAULT_CHATDB_LIST_LIMIT = 200
+
+const POLL_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE m.ROWID > ? GROUP BY m.ROWID ORDER BY m.ROWID ASC LIMIT ?`
+const RECENT_SQL = `${SELECT_MESSAGE_COLUMNS} GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const RECENT_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const SEARCH_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const SEARCH_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? AND (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+
+function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+}
+const ATTACHMENTS_SQL = `
+  SELECT
+    a.guid AS guid,
+    a.transfer_name AS transfer_name,
+    a.filename AS filename,
+    a.mime_type AS mime_type,
+    a.uti AS uti,
+    a.total_bytes AS total_bytes,
+    a.is_sticker AS is_sticker
+  FROM attachment a
+  JOIN message_attachment_join maj ON a.ROWID = maj.attachment_id
+  WHERE maj.message_id = ?
+`
+const TIP_SQL = "SELECT MAX(ROWID) AS max_row_id FROM message"
+const LATEST_OWN_SQL = "SELECT CAST(MAX(date) AS TEXT) AS max_apple_date FROM message WHERE is_from_me = 1"
+const CHATS_SQL = `
+  SELECT
+    c.ROWID AS row_id,
+    c.chat_identifier AS chat_identifier,
+    c.display_name AS display_name,
+    c.service_name AS service_name,
+    c.style AS chat_style,
+    CAST(c.last_read_message_timestamp AS TEXT) AS last_read_apple_date,
+    GROUP_CONCAT(h.id, ',') AS participant_handles
+  FROM chat c
+  LEFT JOIN chat_handle_join chj ON c.ROWID = chj.chat_id
+  LEFT JOIN handle h ON chj.handle_id = h.ROWID
+  GROUP BY c.ROWID
+  ORDER BY c.last_read_message_timestamp DESC
+`
+
+interface RawMessageRow {
+  readonly row_id: number
+  readonly guid: string
+  readonly text: string | null
+  readonly attributed_body: Uint8Array | null
+  readonly apple_date: string | null
+  readonly apple_date_read: string | null
+  readonly apple_date_edited: string | null
+  readonly apple_date_retracted: string | null
+  readonly is_from_me: number
+  readonly is_read: number | null
+  readonly is_sent: number | null
+  readonly is_delivered: number | null
+  readonly item_type: number | null
+  readonly reply_to_guid: string | null
+  readonly associated_message_guid: string | null
+  readonly associated_message_type: number | null
+  readonly associated_message_emoji: string | null
+  readonly cache_has_attachments: number | null
+  readonly message_service: string | null
+  readonly handle: string | null
+  readonly handle_service: string | null
+  readonly chat_identifier: string | null
+  readonly display_name: string | null
+  readonly chat_style: number | null
+}
+
+interface RawAttachmentRow {
+  readonly guid: string
+  readonly transfer_name: string | null
+  readonly filename: string | null
+  readonly mime_type: string | null
+  readonly uti: string | null
+  readonly total_bytes: number | null
+  readonly is_sticker: number | null
+}
+
+interface RawChatRow {
+  readonly row_id: number
+  readonly chat_identifier: string | null
+  readonly display_name: string | null
+  readonly service_name: string | null
+  readonly chat_style: number | null
+  readonly last_read_apple_date: string | null
+  readonly participant_handles: string | null
+}
+
+function materializeChatDbMessages(
+  db: NativeSqliteHandle,
+  rows: readonly RawMessageRow[],
+  fetchOptions: ChatDbFetchOptions = {},
+): ChatDbMessage[] {
+  const out: ChatDbMessage[] = []
+  for (const row of rows) {
+    let text = ""
+    if (row.text && row.text.length > 0) {
+      text = row.text
+    } else if (row.attributed_body) {
+      const decoded = decodeAttributedBody(row.attributed_body)
+      if (decoded !== null) text = decoded
+    }
+    const assocType = row.associated_message_type ?? 0
+    let kind: ChatDbMessage["kind"] = "text"
+    let reaction: ChatDbReaction | null = null
+    if (assocType >= 2000 && assocType < 4000) {
+      kind = "reaction"
+      reaction = parseReaction(row)
+    } else if (row.item_type !== null && row.item_type !== 0) {
+      kind = "system"
+    }
+    let attachments: ChatDbAttachment[] = []
+    let attachmentReadFailed = false
+    if (row.cache_has_attachments === 1 && !fetchOptions.skipAttachments) {
+      try {
+        const attRows = db.queryAll(ATTACHMENTS_SQL, [row.row_id]) as RawAttachmentRow[]
+        attachments = attRows.map((a) => ({
+          guid: a.guid,
+          filename: a.transfer_name ?? a.filename?.split("/").pop() ?? null,
+          path: a.filename,
+          uti: a.uti,
+          mimeType: a.mime_type,
+          totalBytes: a.total_bytes,
+          isSticker: a.is_sticker === 1,
+        }))
+      } catch (error) {
+        if (fetchOptions.tolerateAttachmentReadFailure?.has(row.row_id)) {
+          attachmentReadFailed = true
+        } else {
+          return runSync(
+            Effect.fail(
+              new ElizaError("iMessage attachment metadata could not be read", {
+                code: IMESSAGE_ATTACHMENT_READ_FAILED,
+                cause: error,
+                context: { rowId: row.row_id },
+                severity: "ephemeral",
+              }),
+            ),
+          )
+        }
+      }
+    }
+    out.push({
+      rowId: row.row_id,
+      guid: row.guid,
+      text,
+      kind,
+      handle: row.handle ?? "",
+      chatId: row.chat_identifier ?? "",
+      chatType: row.chat_style === 43 ? "group" : "direct",
+      displayName: row.display_name,
+      timestamp: appleDateToJsMs(row.apple_date ?? 0),
+      isFromMe: row.is_from_me === 1,
+      service: row.message_service ?? row.handle_service ?? null,
+      isSent: row.is_sent === 1,
+      isDelivered: row.is_delivered === 1,
+      isRead: row.is_read === 1,
+      dateRead: appleDateToJsMs(row.apple_date_read ?? 0),
+      dateEdited: appleDateToJsMs(row.apple_date_edited ?? 0),
+      dateRetracted: appleDateToJsMs(row.apple_date_retracted ?? 0),
+      replyToGuid: row.reply_to_guid,
+      reaction,
+      attachments,
+      ...(attachmentReadFailed ? { attachmentReadFailed: true } : {}),
+    })
+  }
+  return out
+}
+
+export async function openChatDb(
+  dbPath = DEFAULT_CHAT_DB_PATH,
+  options: OpenChatDbOptions = {},
+): Promise<ChatDbReader | null> {
+  const diagnosticsLogger = options.diagnosticsLogger ?? logger
+  let db: NativeSqliteHandle
+  try {
+    db = openReadOnlySqlite(dbPath)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    lastChatDbAccessIssues.set(dbPath, {
+      code: "open_failed",
+      path: dbPath,
+      reason,
+      permissionAction: createFullDiskAccessAction(),
+    })
+    const failureKey = `${dbPath}\0${reason}`
+    if (!loggedChatDbOpenFailures.has(failureKey)) {
+      loggedChatDbOpenFailures.add(failureKey)
+      diagnosticsLogger.warn(
+        `[imessage] Failed to open chat.db at ${dbPath}: ${reason}. Grant Full Disk Access at ${MACOS_FULL_DISK_ACCESS_SETTINGS_URL}.`,
+      )
+    } else {
+      diagnosticsLogger.debug(`[imessage] chat.db at ${dbPath} still unavailable (${reason})`)
+    }
+    return null
+  }
+  lastChatDbAccessIssues.delete(dbPath)
+  let closed = false
+  const materializeMessages = (
+    rows: readonly RawMessageRow[],
+    fetchOptions: ChatDbFetchOptions = {},
+  ): ChatDbMessage[] => materializeChatDbMessages(db, rows, fetchOptions)
+
+  return {
+    fetchNewMessages(sinceRowId: number, limit: number, fetchOptions?: ChatDbFetchOptions): ChatDbMessage[] {
+      if (closed) return []
+      let rows: RawMessageRow[]
+      try {
+        rows = db.queryAll(POLL_SQL, [sinceRowId, limit]) as RawMessageRow[]
+      } catch (error) {
+        return runSync(
+          Effect.fail(
+            new ElizaError("iMessage chat.db new messages could not be read", {
+              code: IMESSAGE_CHATDB_READ_FAILED,
+              cause: error,
+              severity: "ephemeral",
+            }),
+          ),
+        )
+      }
+      return materializeMessages(rows, fetchOptions)
+    },
+    getLatestRowId(): number {
+      if (closed) return 0
+      try {
+        const rows = db.queryAll(TIP_SQL, []) as Array<{ readonly max_row_id: number | null }>
+        return rows[0]?.max_row_id ?? 0
+      } catch (error) {
+        return runSync(
+          Effect.fail(
+            new ElizaError("iMessage chat.db tip could not be read", {
+              code: IMESSAGE_CHATDB_TIP_READ_FAILED,
+              cause: error,
+              severity: "ephemeral",
+            }),
+          ),
+        )
+      }
+    },
+    getLatestOwnMessageTimestamp(): number | null {
+      if (closed) return null
+      try {
+        const rows = db.queryAll(LATEST_OWN_SQL, []) as Array<{ readonly max_apple_date: string | null }>
+        const appleDate = rows[0]?.max_apple_date ?? null
+        return appleDate === null ? null : appleDateToJsMs(appleDate)
+      } catch {
+        return null
+      }
+    },
+    listMessages(listOptions = {}): ChatDbMessage[] {
+      if (closed) return []
+      const chatId = listOptions.chatId?.trim()
+      const limit =
+        typeof listOptions.limit === "number" && Number.isFinite(listOptions.limit)
+          ? Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(1, Math.trunc(listOptions.limit)))
+          : DEFAULT_CHATDB_LIST_LIMIT
+      let rows: RawMessageRow[]
+      try {
+        rows = chatId
+          ? (db.queryAll(RECENT_BY_CHAT_SQL, [chatId, limit]) as RawMessageRow[])
+          : (db.queryAll(RECENT_SQL, [limit]) as RawMessageRow[])
+      } catch (error) {
+        return runSync(
+          Effect.fail(
+            new ElizaError("iMessage chat.db messages could not be read", {
+              code: IMESSAGE_CHATDB_READ_FAILED,
+              cause: error,
+              severity: "ephemeral",
+            }),
+          ),
+        )
+      }
+      return materializeMessages(rows).reverse()
+    },
+    searchMessages(searchOptions): ChatDbMessage[] {
+      if (closed) return []
+      const needle = searchOptions.query.trim().toLowerCase()
+      if (!needle) return []
+      const chatId = searchOptions.chatId?.trim()
+      const limit =
+        typeof searchOptions.limit === "number" && Number.isFinite(searchOptions.limit)
+          ? Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(1, Math.trunc(searchOptions.limit)))
+          : 50
+      const scanCap = Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(limit * 4, 100))
+      const pattern = `%${escapeSqlLikePattern(needle)}%`
+      let rows: RawMessageRow[]
+      try {
+        rows = chatId
+          ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap]) as RawMessageRow[])
+          : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap]) as RawMessageRow[])
+      } catch (error) {
+        return runSync(
+          Effect.fail(
+            new ElizaError("iMessage chat.db search failed", {
+              code: IMESSAGE_CHATDB_READ_FAILED,
+              cause: error,
+              severity: "ephemeral",
+            }),
+          ),
+        )
+      }
+      const matches: ChatDbMessage[] = []
+      for (const message of materializeMessages(rows, { skipAttachments: true })) {
+        if (message.text.toLowerCase().includes(needle) || message.handle.toLowerCase().includes(needle)) {
+          matches.push(message)
+          if (matches.length >= limit) break
+        }
+      }
+      return matches
+    },
+    listChats(): ChatDbChatSummary[] {
+      if (closed) return []
+      try {
+        const rows = db.queryAll(CHATS_SQL, []) as RawChatRow[]
+        return rows.map((row) => ({
+          chatId: row.chat_identifier ?? `chat-${row.row_id}`,
+          chatType: row.chat_style === 43 ? "group" : "direct",
+          displayName: row.display_name,
+          serviceName: row.service_name,
+          participants: row.participant_handles
+            ? Array.from(new Set(row.participant_handles.split(",").filter(Boolean)))
+            : [],
+          lastReadMessageTimestamp: appleDateToJsMs(row.last_read_apple_date ?? 0),
+        }))
+      } catch (error) {
+        return runSync(
+          Effect.fail(
+            new ElizaError("iMessage chat.db chats could not be read", {
+              code: IMESSAGE_CHATDB_READ_FAILED,
+              cause: error,
+              severity: "ephemeral",
+            }),
+          ),
+        )
+      }
+    },
+    close(): void {
+      if (closed) return
+      closed = true
+      try {
+        db.close()
+      } catch {
+        return
+      }
+    },
+  }
+}
+
+export function chatDbMessageToPublicShape(row: ChatDbMessage): IMessageMessage {
+  return {
+    id: String(row.rowId),
+    text: row.text,
+    handle: row.handle,
+    chatId: row.chatId,
+    timestamp: row.timestamp,
+    isFromMe: row.isFromMe,
+    chatType: row.chatType,
+    ...(row.guid ? { guid: row.guid } : {}),
+    ...(row.replyToGuid ? { replyToGuid: row.replyToGuid } : {}),
+    hasAttachments: row.attachments.length > 0,
+    ...(row.attachments.length > 0
+      ? {
+          attachmentPaths: row.attachments
+            .map((attachment) => attachment.path)
+            .filter((entry): entry is string => Boolean(entry)),
+        }
+      : {}),
+  }
+}
+
+export function parseMessagesFromAppleScript(result: string): IMessageMessage[] {
+  const messages: IMessageMessage[] = []
+  if (!result.trim()) return messages
+  for (const line of result.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const fields = trimmed.split("\t")
+    if (fields.length < 6) continue
+    const [id, text, dateSent, isFromMeStr, chatIdentifier, sender] = fields
+    const isFromMe = isFromMeStr === "1" || isFromMeStr.toLowerCase() === "true"
+    const parsed = Number(dateSent)
+    const timestamp = !Number.isNaN(parsed) && parsed > 0
+      ? parsed
+      : (() => {
+          const parsedDate = new Date(dateSent).getTime()
+          return Number.isNaN(parsedDate) ? 0 : parsedDate
+        })()
+    messages.push({
+      id: id || "",
+      text: text || "",
+      handle: sender || "",
+      chatId: chatIdentifier || "",
+      timestamp,
+      isFromMe,
+      hasAttachments: false,
+    })
+  }
+  return messages
+}
+
+export function parseChatsFromAppleScript(result: string): IMessageChat[] {
+  const chats: IMessageChat[] = []
+  if (!result.trim()) return chats
+  const listStyleEntryPattern = /\{\s*"([^"]*)"\s*,\s*(?:"([^"]*)"|(missing value))\s*\}/g
+  const listStyleMatches = Array.from(result.matchAll(listStyleEntryPattern))
+  if (listStyleMatches.length > 0) {
+    for (const entry of listStyleMatches) {
+      const chatIdentifier = entry[1] ?? ""
+      const displayName = entry[2]
+      chats.push({
+        chatId: chatIdentifier,
+        chatType: chatIdentifier.includes(";+;") ? "group" : "direct",
+        displayName: displayName || undefined,
+        participants: [],
+      })
+    }
+    return chats
+  }
+  for (const line of result.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const fields = trimmed.split("\t")
+    if (fields.length < 4) continue
+    const [chatIdentifier, displayName, participantCountStr] = fields
+    const participantCount = Number(participantCountStr) || 0
+    const chatType: IMessageChatType = participantCount > 1 ? "group" : "direct"
+    chats.push({
+      chatId: chatIdentifier || "",
+      chatType,
+      displayName: displayName || undefined,
+      participants: [],
+    })
+  }
+  return chats
+}

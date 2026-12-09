@@ -1,25 +1,19 @@
-// spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
-import type { IAgentRuntime, Plugin } from "@elizaos/core"
+// spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
+import { offeredOnlyWhere } from "@elizaos/agent-host"
+import { serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import type { WorkspaceAccess } from "../gen/codingTools.effect.vibe"
 import {
   editAction,
-  editFileHandler,
   fileAction,
-  globHandler,
-  grepHandler,
-  lsHandler,
   readAction,
-  readFileHandler,
   writeAction,
-  writeFileHandler,
 } from "./actions/file-ops.vibe"
 import {
-  enterWorktreeHandler,
-  exitWorktreeHandler,
   shellAction,
   worktreeAction,
 } from "./actions/shell-worktree.vibe"
 import {
+  codingWebSearchAvailable,
   createWebFetchAction,
   createWebFetchEdgeAction,
   guardedHttpsFetch,
@@ -63,13 +57,7 @@ import {
   formatCompactEditDiff,
   formatNumberedLines,
   preserveSummaryText,
-  readArrayParam,
-  readBoolParam,
-  readNumberParam,
-  readParam,
   readPositiveIntSetting,
-  readStringArrayParam,
-  readStringParam,
   readStringSetting,
   successActionResult,
   summarizeFileOperation,
@@ -86,7 +74,7 @@ import {
   detectSecrets,
   expandHome,
   extractCompactFailureDiagnostics,
-  fileEffectReceipt,
+  verifiedFileVersion,
   fileMutationResult,
   isAbsolutePath,
   isBlockedPseudoPath,
@@ -116,10 +104,17 @@ import {
   SandboxService,
   SessionCwdService,
   ShellService,
+  backgroundShellServiceKey,
   detectTerminalSupported,
+  execApprovalServiceKey,
   fileRevision,
+  fileStateServiceKey,
   resolveInputPath,
+  ripgrepServiceKey,
   runGitCommand,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
+  shellServiceKey,
   type BackgroundShellPollResult,
   type BackgroundShellSessionSnapshot,
   type CommandHistoryEntry,
@@ -223,24 +218,19 @@ export {
   detectSecrets,
   detectTerminalSupported,
   editAction,
-  editFileHandler,
-  enterWorktreeHandler,
-  exitWorktreeHandler,
   expandHome,
   extractCompactFailureDiagnostics,
   failure,
   failureToActionResult,
   fencePreformatted,
   fileAction,
-  fileEffectReceipt,
+  verifiedFileVersion,
   fileMutationResult,
   fileRevision,
   finalLineEnding,
   finishLocalWorkspaceDeltaObservation,
   formatCompactEditDiff,
   formatNumberedLines,
-  globHandler,
-  grepHandler,
   guardedHttpsFetch,
   htmlToReadableText,
   invalidateFileReadReferences,
@@ -254,21 +244,13 @@ export {
   isUncPath,
   isWithin,
   issueDestructiveChallenge,
-  lsHandler,
   parseKeylessSearchResponse,
   persistShellOutputArtifact,
   preserveSummaryText,
   publishFileReadReference,
   readAction,
-  readArrayParam,
-  readBoolParam,
-  readFileHandler,
-  readNumberParam,
-  readParam,
   readPositiveIntSetting,
   readShellOutputArtifactPage,
-  readStringArrayParam,
-  readStringParam,
   readStringSetting,
   redactShellText,
   renewShellOutputArtifactLease,
@@ -292,7 +274,6 @@ export {
   webSearchAction,
   worktreeAction,
   writeAction,
-  writeFileHandler,
 }
 
 export type {
@@ -343,9 +324,11 @@ function isFeatureFlagEnabled(feature: unknown): boolean {
   return typeof feature === "object" && feature !== null && (feature as { enabled?: unknown }).enabled !== false
 }
 
+offeredOnlyWhere(webSearchAction, codingWebSearchAvailable)
+
 export const codingToolsPlugin: Plugin = {
   name: "@elizaos/plugin-coding-tools",
-  description: "Native coding tools: READ, WRITE, EDIT, FILE (grep/glob/ls), SHELL (run/background/artifacts/history), WORKTREE, WEB_FETCH, WEB_SEARCH.",
+  description: "Native coding tools: READ, WRITE, EDIT, FILE (grep/glob/ls), SHELL (run/background/artifacts/history), WORKTREE, WEB_FETCH, CODING_WEB_SEARCH.",
   services: [
     ShellService,
     ExecApprovalService,
@@ -368,18 +351,17 @@ export const codingToolsPlugin: Plugin = {
   ],
   init: async (_config, _runtime: IAgentRuntime) => {},
   dispose: async (runtime: IAgentRuntime) => {
-    const types = [
-      SHELL_SERVICE,
-      EXEC_APPROVAL_SERVICE,
-      BACKGROUND_SHELL_SERVICE,
-      SANDBOX_SERVICE,
-      FILE_STATE_SERVICE,
-      SESSION_CWD_SERVICE,
-      RIPGREP_SERVICE,
+    const services = [
+      serviceOf(runtime, shellServiceKey),
+      serviceOf(runtime, execApprovalServiceKey),
+      serviceOf(runtime, backgroundShellServiceKey),
+      serviceOf(runtime, sandboxServiceKey),
+      serviceOf(runtime, fileStateServiceKey),
+      serviceOf(runtime, sessionCwdServiceKey),
+      serviceOf(runtime, ripgrepServiceKey),
     ]
-    for (const serviceType of types) {
-      const svc = runtime.getService(serviceType) as { stop?: () => Promise<void> } | null
-      if (svc && typeof svc.stop === "function") await svc.stop()
+    for (const svc of services) {
+      if (svc) await svc.stop()
     }
   },
   autoEnable: {

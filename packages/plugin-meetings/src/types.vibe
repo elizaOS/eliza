@@ -1,0 +1,203 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import type {
+  IAgentRuntime,
+  MeetingAutoLeaveConfig,
+  MeetingBillingState,
+  MeetingEndReason,
+  MeetingJoinRequest,
+  MeetingParticipant,
+  MeetingPlatform,
+  MeetingSessionStatus,
+  SpeakerNameEvidence,
+  TranscriptSegment,
+  UUID,
+} from "@elizaos/core"
+import type { MeetingProvider, TranscriptSegment as SpecTranscriptSegment } from "../gen/meetings.effect.vibe"
+
+export const MEETING_AUDIO_SAMPLE_RATE = 16000
+
+export error MeetingProviderFailure { sessionKey: string; operation: string; reason: string }
+export error MeetingIdentityMissing
+
+export interface MeetingRequest {
+  readonly ownerId: string
+  readonly sessionKey: string
+  readonly provider: MeetingProvider
+  readonly verifiedJoinUrl: string
+}
+
+export service MeetingTransport {
+  waitForAdmission(request: MeetingRequest): boolean!MeetingProviderFailure
+  disclose(request: MeetingRequest): boolean!MeetingProviderFailure
+  stop(request: MeetingRequest): void!MeetingProviderFailure
+  saveTranscript(request: MeetingRequest, transcript: readonly SpecTranscriptSegment[]): void!MeetingProviderFailure
+}
+
+export interface MeetingAudioSink {
+  pushSpeakerAudio(speakerKey: string, samples: Float32Array): void
+  setSpeakerName(speakerKey: string, displayName: string): void
+  flushSpeaker(speakerKey: string): void
+  participantJoined(participant: MeetingParticipant): void
+  participantLeft(participantId: string, atMs: number): void
+}
+
+export interface ResolvedMeetingBotConfig {
+  platform: MeetingPlatform
+  meetingUrl: string
+  nativeMeetingId: string
+  botName: string
+  language?: string
+  autoLeave: MeetingAutoLeaveConfig
+  retainAudio: boolean
+}
+
+export interface MeetingBotSession {
+  readonly id: UUID
+  readonly config: ResolvedMeetingBotConfig
+  readonly sink: MeetingAudioSink
+  readonly signal: AbortSignal
+  reportStatus(status: MeetingSessionStatus): void
+}
+
+export interface MeetingPlatformAdapter {
+  readonly platform: MeetingPlatform
+  run(session: MeetingBotSession): Promise<MeetingEndReason>
+}
+
+export interface PipelineTranscriptUpdate {
+  confirmed: TranscriptSegment[]
+  pending: TranscriptSegment[]
+}
+
+export interface MeetingTranscriptionPipeline extends MeetingAudioSink {
+  onUpdate(listener: (update: PipelineTranscriptUpdate) => void): () => void
+  finalize(): Promise<TranscriptSegment[]>
+  speakerNames(): string[]
+}
+
+export interface MeetingPipelineInstance extends MeetingTranscriptionPipeline {
+  sessionAudioWav?(): Uint8Array | null
+}
+
+export function isMeetingInsufficientCreditsError(
+  error: unknown,
+): error is Error & { code: "insufficient_credits" } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "insufficient_credits"
+  )
+}
+
+export interface MeetingBillingSessionInput {
+  runtime: IAgentRuntime
+  sessionId: UUID
+  request: MeetingJoinRequest
+  maxDurationMs: number
+}
+
+export interface MeetingBillingSession {
+  readonly state: MeetingBillingState
+  reserveInitial(): Promise<void>
+  ensureTranscriptionWindow(durationMs: number): Promise<void>
+  reconcile(reason: MeetingEndReason): Promise<MeetingBillingState>
+}
+
+export interface MeetingPipelineOptions {
+  runtime: IAgentRuntime
+  sessionId: UUID
+  language?: string
+  retainAudio: boolean
+  calendarSpeakerEvidence?: readonly SpeakerNameEvidence[]
+  billing?: MeetingBillingSession
+  onSpendCapReached?: (error: Error & { code: "insufficient_credits" }) => void
+}
+
+const DEFAULT_MAX_TRACKER_ENTRIES = 500
+
+export class SpecMachineTracker<S, E> {
+  private readonly states = new Map<string, S>()
+  private readonly initialState: S
+  private readonly isEnabled: (state: S, event: E) => boolean
+  private readonly applyStep: (state: S, event: E) => S
+  private readonly maxEntries: number
+
+  constructor(
+    initialState: S,
+    isEnabled: (state: S, event: E) => boolean,
+    applyStep: (state: S, event: E) => S,
+    maxEntries = DEFAULT_MAX_TRACKER_ENTRIES,
+  ) {
+    this.initialState = initialState
+    this.isEnabled = isEnabled
+    this.applyStep = applyStep
+    this.maxEntries = Math.max(1, maxEntries)
+  }
+
+  size(): number {
+    return this.states.size
+  }
+
+  getState(key: string): S {
+    return this.states.get(key) ?? this.initialState
+  }
+
+  stepMachine(key: string, event: E): { readonly accepted: boolean; readonly state: S } {
+    const current = this.getState(key)
+    const allowed = this.isEnabled(current, event)
+    const next = allowed ? this.applyStep(current, event) : current
+    if (!this.states.has(key) && this.states.size >= this.maxEntries) {
+      const oldest = this.states.keys().next().value
+      if (oldest !== undefined) this.states.delete(oldest)
+    }
+    this.states.set(key, next)
+    return { accepted: allowed, state: next }
+  }
+}
+
+export interface CreateMeetingRequest {
+  meetingUrl: string
+  platform?: MeetingPlatform
+  botName?: string
+  language?: string
+  retainAudio?: boolean
+  maxDurationMs?: number
+  calendarEventId?: string
+}
+
+export interface ImportZoomMeetingRequest {
+  meetingId: string
+  accessToken?: string
+  retainRecordings?: boolean
+  maxFileBytes?: number
+  maxTotalBytes?: number
+}
+
+export interface ZoomMeetingImportRequest {
+  meetingId: string
+  accessToken?: string
+  retainRecordings?: boolean
+  maxFileBytes?: number
+  maxTotalBytes?: number
+}
+
+export function redactMeetingUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return ""
+  const queryIndex = trimmed.indexOf("?")
+  if (queryIndex < 0) return trimmed
+  const base = trimmed.slice(0, queryIndex)
+  const query = trimmed.slice(queryIndex + 1)
+  const sanitized = query
+    .split("&")
+    .map((part) => {
+      const eq = part.indexOf("=")
+      const key = (eq >= 0 ? part.slice(0, eq) : part).toLowerCase()
+      if (key === "pwd" || key === "passcode" || key === "password" || key === "token" || key === "access_token") {
+        return `${eq >= 0 ? part.slice(0, eq) : part}=[redacted]`
+      }
+      return part
+    })
+    .join("&")
+  return `${base}?${sanitized}`
+}

@@ -1,0 +1,598 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import {
+  checkPairingAllowed,
+  createUniqueUuid,
+  getConnectorAdminWhitelist,
+  isInAllowlist,
+  resolveFallbackOwnerEntityId,
+  type IAgentRuntime,
+  type UUID,
+} from "@elizaos/core"
+import type { Guild, GuildMember, Message, User } from "discord.js"
+import {
+  discordDirectAllowed,
+  discordGuildAllowed,
+  discordInboundAllowed,
+  discordNeedsMention,
+  type DiscordAddressing,
+  type DiscordPolicy,
+} from "../gen/discord.effect.vibe"
+import { resolveDiscordDmPolicy } from "./accounts.vibe"
+import {
+  defaultDiscordStateDir,
+  readJsonFileSyncSafe,
+  writeJsonFileAtomicSyncSafe,
+} from "./native.vibe"
+import {
+  asRecord,
+  isValidSnowflake,
+  type DiscordGuildEntry,
+  type DiscordSettings,
+  type PermissionDiff,
+  type PermissionState,
+} from "./types.vibe"
+
+export interface DiscordAllowList {
+  readonly allowAll: boolean
+  readonly ids: ReadonlySet<string>
+  readonly names: ReadonlySet<string>
+}
+
+export type AllowListMatchSource = "wildcard" | "id" | "name" | "tag"
+
+export interface DiscordAllowListMatch {
+  readonly allowed: boolean
+  readonly matchKey?: string
+  readonly matchSource?: AllowListMatchSource
+}
+
+export type ChannelMatchSource = "id" | "name" | "slug" | "wildcard" | "parent"
+
+export interface DiscordChannelConfigResolved {
+  readonly allowed: boolean
+  readonly requireMention?: boolean
+  readonly skills?: readonly string[]
+  readonly enabled?: boolean
+  readonly users?: ReadonlyArray<string | number>
+  readonly systemPrompt?: string
+  readonly autoThread?: boolean
+  readonly matchKey?: string
+  readonly matchSource?: ChannelMatchSource
+}
+
+export interface DiscordDmIdentity {
+  readonly id: string
+  readonly username: string
+  readonly displayName?: string | null
+  readonly discriminator?: string | null
+}
+
+export interface DiscordDmAccessResult {
+  readonly allowed: boolean
+  readonly replyMessage?: string
+}
+
+export function isDiscordUserAddressed(
+  message: Pick<Message, "content" | "mentions" | "reference"> & { readonly botUserId?: string },
+  botUserId: string | undefined,
+  repliedToAuthorId?: string,
+): boolean {
+  if (!botUserId) return false
+  if (message.mentions?.users?.has(botUserId)) return true
+  if (repliedToAuthorId && repliedToAuthorId === botUserId) return true
+  const content = message.content ?? ""
+  return content.includes(`<@${botUserId}>`) || content.includes(`<@!${botUserId}>`)
+}
+
+export function normalizeDiscordSlug(value: string): string {
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/^#/, "")
+    .replace(/[^a-z0-9]+/g, "-")
+  let start = 0
+  let end = slug.length
+  while (start < end && slug.charCodeAt(start) === 45) start += 1
+  while (end > start && slug.charCodeAt(end - 1) === 45) end -= 1
+  return slug.slice(start, end)
+}
+
+export function formatDiscordUserTag(user: User | GuildMember | DiscordDmIdentity): string {
+  const target = "user" in user ? user.user : user
+  const disc = target.discriminator
+  return !disc || disc === "0" ? target.username : `${target.username}#${disc}`
+}
+
+export function normalizeDiscordAllowList(
+  raw: ReadonlyArray<string | number> | undefined,
+  prefixes: readonly string[] = ["discord:", "user:", "pk:"],
+): DiscordAllowList | null {
+  if (!raw || raw.length === 0) return null
+  const ids = new Set<string>()
+  const names = new Set<string>()
+  let allowAll = false
+
+  for (const entry of raw) {
+    const text = String(entry).trim()
+    if (!text) continue
+    if (text === "*") {
+      allowAll = true
+      continue
+    }
+    const maybeId = text.replace(/^<@!?/, "").replace(/>$/, "")
+    if (/^\d+$/.test(maybeId)) {
+      ids.add(maybeId)
+      continue
+    }
+    const prefix = prefixes.find((p) => text.startsWith(p))
+    if (prefix) {
+      const candidate = text.slice(prefix.length).trim()
+      if (candidate) ids.add(candidate)
+      continue
+    }
+    const slug = normalizeDiscordSlug(text)
+    if (slug) names.add(slug)
+  }
+
+  return { allowAll, ids, names }
+}
+
+export function allowListMatches(
+  list: DiscordAllowList,
+  candidate: { readonly id?: string; readonly name?: string; readonly tag?: string },
+): boolean {
+  return resolveDiscordAllowListMatch(list, candidate).allowed
+}
+
+export function resolveDiscordAllowListMatch(
+  list: DiscordAllowList,
+  candidate: { readonly id?: string; readonly name?: string; readonly tag?: string },
+): DiscordAllowListMatch {
+  if (list.allowAll) return { allowed: true, matchKey: "*", matchSource: "wildcard" }
+  if (candidate.id && list.ids.has(candidate.id)) {
+    return { allowed: true, matchKey: candidate.id, matchSource: "id" }
+  }
+  if (candidate.name) {
+    const slug = normalizeDiscordSlug(candidate.name)
+    if (slug && list.names.has(slug)) {
+      return { allowed: true, matchKey: slug, matchSource: "name" }
+    }
+  }
+  if (candidate.tag) {
+    const slug = normalizeDiscordSlug(candidate.tag)
+    if (slug && list.names.has(slug)) {
+      return { allowed: true, matchKey: slug, matchSource: "tag" }
+    }
+  }
+  return { allowed: false }
+}
+
+export function resolveDiscordUserAllowed(params: {
+  readonly allowList?: ReadonlyArray<string | number>
+  readonly userId: string
+  readonly userName?: string
+  readonly userTag?: string
+}): boolean {
+  const normalized = normalizeDiscordAllowList(params.allowList)
+  if (!normalized) return true
+  return allowListMatches(normalized, {
+    id: params.userId,
+    name: params.userName,
+    tag: params.userTag,
+  })
+}
+
+export function resolveDiscordGuildEntry(
+  guilds: Readonly<Record<string, DiscordGuildEntry>> | undefined,
+  guild?: Pick<Guild, "id" | "name"> | null,
+): DiscordGuildEntry | null {
+  if (!guilds || !guild) return null
+  if (guilds[guild.id]) return guilds[guild.id]
+  const slug = normalizeDiscordSlug(guild.name)
+  if (slug && guilds[slug]) return guilds[slug]
+  for (const entry of Object.values(guilds)) {
+    if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
+  }
+  if (guilds["*"]) return guilds["*"]
+  return null
+}
+
+export function resolveDiscordChannelConfig(
+  guildEntry: DiscordGuildEntry | null,
+  channel: { readonly id: string; readonly name?: string | null; readonly parentId?: string | null },
+): DiscordChannelConfigResolved | null {
+  const channels = guildEntry?.channels
+  if (!channels) return null
+  if (channels[channel.id]) {
+    const cfg = channels[channel.id]
+    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.id, matchSource: "id" }
+  }
+  if (channel.name && channels[channel.name]) {
+    const cfg = channels[channel.name]
+    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.name, matchSource: "name" }
+  }
+  if (channel.name) {
+    const slug = normalizeDiscordSlug(channel.name)
+    if (slug && channels[slug]) {
+      const cfg = channels[slug]
+      return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: slug, matchSource: "slug" }
+    }
+  }
+  if (channel.parentId && channels[channel.parentId]) {
+    const cfg = channels[channel.parentId]
+    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.parentId, matchSource: "parent" }
+  }
+  if (channels["*"]) {
+    const cfg = channels["*"]
+    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: "*", matchSource: "wildcard" }
+  }
+  return null
+}
+
+export function resolveDiscordShouldRequireMention(params: {
+  readonly isDirect: boolean
+  readonly isThread: boolean
+  readonly botAutoThread: boolean
+  readonly channelRequireMention?: boolean
+  readonly guildRequireMention?: boolean
+  readonly defaultRequireMention: boolean
+}): boolean {
+  const toAddr = (v: boolean | undefined): DiscordAddressing =>
+    v === undefined ? "DiscordDefaultMention" : v ? "DiscordRequireMention" : "DiscordDoNotRequireMention"
+  const policy: DiscordPolicy = {
+    dmMode: "DiscordDmOpen",
+    groupMode: "DiscordGroupOpen",
+    guildAllowed: true,
+    channelListConfigured: false,
+    channelAllowed: true,
+    actorAllowed: true,
+    admin: false,
+    paired: false,
+    channelAddressing: toAddr(params.channelRequireMention),
+    guildAddressing: toAddr(params.guildRequireMention ?? params.defaultRequireMention),
+    botAutoThread: params.botAutoThread,
+  }
+  const scope = params.isDirect ? "DiscordDirect" : params.isThread ? "DiscordThread" : "DiscordGuild"
+  return discordNeedsMention(scope, policy)
+}
+
+export function resolveDiscordCommandAuthorized(params: {
+  readonly isDirect: boolean
+  readonly dmPolicy: DiscordPolicy["dmMode"]
+  readonly groupPolicy: DiscordPolicy["groupMode"]
+  readonly guildAllowed: boolean
+  readonly channelListConfigured: boolean
+  readonly channelAllowed: boolean
+  readonly actorAllowed: boolean
+  readonly admin: boolean
+  readonly paired: boolean
+  readonly commandAllowed: boolean
+}): boolean {
+  const policy: DiscordPolicy = {
+    dmMode: params.dmPolicy,
+    groupMode: params.groupPolicy,
+    guildAllowed: params.guildAllowed,
+    channelListConfigured: params.channelListConfigured,
+    channelAllowed: params.channelAllowed,
+    actorAllowed: params.actorAllowed,
+    admin: params.admin,
+    paired: params.paired,
+    channelAddressing: "DiscordDefaultMention",
+    guildAddressing: "DiscordDefaultMention",
+    botAutoThread: false,
+  }
+  return discordInboundAllowed(
+    {
+      accountId: "policy-check",
+      epoch: 1,
+      channelId: "check",
+      messageId: "check",
+      senderId: "check",
+      scope: params.isDirect ? "DiscordDirect" : "DiscordGuild",
+      inboundKind: "DiscordSlashCommand",
+      mentioned: true,
+      commandAllowed: params.commandAllowed,
+    },
+    policy,
+  )
+}
+
+export function evaluateDiscordPolicyGate(policy: DiscordPolicy, isDirect: boolean): boolean {
+  return isDirect ? discordDirectAllowed(policy) : discordGuildAllowed(policy)
+}
+
+export async function checkDiscordDmAccess(
+  runtime: IAgentRuntime,
+  settings: Pick<DiscordSettings, "dmPolicy" | "dmAllowFrom" | "shouldIgnoreDirectMessages">,
+  user: DiscordDmIdentity,
+): Promise<DiscordDmAccessResult> {
+  if (settings.shouldIgnoreDirectMessages) return { allowed: false }
+  const policy = resolveDiscordDmPolicy(settings.dmPolicy)
+  if (policy === "disabled") return { allowed: false }
+  if (policy === "open") return { allowed: true }
+
+  const staticAllowed = settings.dmAllowFrom.length > 0 && resolveDiscordUserAllowed({
+    allowList: settings.dmAllowFrom,
+    userId: user.id,
+    userName: user.username,
+    userTag: formatDiscordUserTag(user),
+  })
+  if (staticAllowed) return { allowed: true }
+
+  if (policy === "allowlist") {
+    const inCore = await isInAllowlist(runtime, "discord", user.id).catch(() => false)
+    return { allowed: inCore }
+  }
+
+  const adminWhitelist = getConnectorAdminWhitelist(runtime)
+  if (adminWhitelist?.discord?.includes(user.id)) {
+    return { allowed: true }
+  }
+
+  const pairing = await checkPairingAllowed(runtime, {
+    channel: "discord",
+    senderId: user.id,
+    metadata: {
+      username: user.username,
+      ...(user.displayName ? { displayName: user.displayName } : {}),
+    },
+  }).catch(() => ({ allowed: false as const, replyMessage: undefined }))
+  return {
+    allowed: pairing.allowed === true,
+    ...(pairing.replyMessage ? { replyMessage: pairing.replyMessage } : {}),
+  }
+}
+
+export const DM_REGISTRY_MAX_ENTRIES = 500
+
+export interface DmChannelRecord {
+  readonly channelId: string
+  readonly userId: string
+  readonly lastSeenAt: number
+}
+
+interface DmRegistryFile {
+  readonly version: 1
+  readonly entries: readonly DmChannelRecord[]
+}
+
+export class DmChannelRegistry {
+  private readonly entries = new Map<string, DmChannelRecord>()
+  private readonly filePath: string
+
+  constructor(filePath = `${defaultDiscordStateDir()}/dm-channels.json`) {
+    this.filePath = filePath
+    this.load()
+  }
+
+  private load(): void {
+    const raw = asRecord(readJsonFileSyncSafe(this.filePath))
+    if (!raw || raw.version !== 1 || !Array.isArray(raw.entries)) return
+    for (const item of raw.entries) {
+      const rec = asRecord(item)
+      if (!rec) continue
+      if (isValidSnowflake(rec.channelId) && isValidSnowflake(rec.userId) && typeof rec.lastSeenAt === "number") {
+        this.entries.set(rec.channelId, {
+          channelId: rec.channelId,
+          userId: rec.userId,
+          lastSeenAt: rec.lastSeenAt,
+        })
+      }
+    }
+    this.enforceBound()
+  }
+
+  private enforceBound(): void {
+    while (this.entries.size > DM_REGISTRY_MAX_ENTRIES) {
+      let oldestKey: string | undefined
+      let oldestAt = Infinity
+      for (const [key, entry] of this.entries) {
+        if (entry.lastSeenAt < oldestAt) {
+          oldestAt = entry.lastSeenAt
+          oldestKey = key
+        }
+      }
+      if (!oldestKey) break
+      this.entries.delete(oldestKey)
+    }
+  }
+
+  record(channelId: string, userId: string, now = Date.now()): void {
+    if (!isValidSnowflake(channelId) || !isValidSnowflake(userId)) return
+    this.entries.set(channelId, { channelId, userId, lastSeenAt: now })
+    this.enforceBound()
+    const payload: DmRegistryFile = { version: 1, entries: Array.from(this.entries.values()) }
+    writeJsonFileAtomicSyncSafe(this.filePath, payload)
+  }
+
+  get(channelId: string): DmChannelRecord | undefined {
+    return this.entries.get(channelId)
+  }
+
+  list(): DmChannelRecord[] {
+    return Array.from(this.entries.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+  }
+
+  size(): number {
+    return this.entries.size
+  }
+}
+
+export function parseDiscordOwnerUserIds(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return Array.from(new Set(raw.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
+  }
+  if (typeof raw !== "string" || raw.trim() === "") return []
+  const trimmed = raw.trim()
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (Array.isArray(parsed)) {
+        return Array.from(new Set(parsed.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
+      }
+    } catch {
+      return []
+    }
+  }
+  return Array.from(new Set(trimmed.split(",").map((s) => s.trim()).filter(isValidSnowflake)))
+}
+
+export function extractDiscordOwnerUserIds(runtime: IAgentRuntime): string[] {
+  return parseDiscordOwnerUserIds(runtime.getSetting("ELIZA_DISCORD_OWNER_USER_IDS_JSON"))
+}
+
+export function extractDiscordTeamAdminUserIds(application: unknown): string[] {
+  const appRec = asRecord(application)
+  const ownerRec = asRecord(appRec?.owner)
+  if (!ownerRec) return []
+  const result = new Set<string>()
+  if (isValidSnowflake(ownerRec.id)) result.add(ownerRec.id)
+  const members = ownerRec.members
+  if (members instanceof Map) {
+    for (const member of members.values()) {
+      const mRec = asRecord(member)
+      const userRec = asRecord(mRec?.user)
+      if (isValidSnowflake(userRec?.id)) result.add(userRec.id)
+    }
+  }
+  return Array.from(result)
+}
+
+export function resolveElizaOwnerEntityId(runtime: IAgentRuntime): UUID {
+  return resolveFallbackOwnerEntityId(runtime)
+}
+
+export function isAliasedDiscordEntityId(runtime: IAgentRuntime, discordUserId: string): boolean {
+  return extractDiscordOwnerUserIds(runtime).includes(discordUserId)
+}
+
+export function resolveDiscordRuntimeEntityId(
+  runtime: IAgentRuntime,
+  discordUserId: string,
+  accountId = "default",
+): UUID {
+  if (isAliasedDiscordEntityId(runtime, discordUserId)) {
+    return resolveElizaOwnerEntityId(runtime)
+  }
+  return createUniqueUuid(runtime, `discord:${accountId}:user:${discordUserId}`)
+}
+
+export function buildDiscordWorldMetadata(guildId: string, guildName: string, accountId: string): Record<string, string> {
+  return {
+    source: "discord",
+    accountId,
+    guildId,
+    guildName,
+  }
+}
+
+export function buildDiscordEntityMetadata(user: DiscordDmIdentity, accountId: string): Record<string, string> {
+  return {
+    source: "discord",
+    accountId,
+    userId: user.id,
+    username: user.username,
+    ...(user.displayName ? { displayName: user.displayName } : {}),
+  }
+}
+
+export const PERMISSIONS_BASIC = 68608n
+export const PERMISSIONS_BASIC_VOICE = 3214336n
+export const PERMISSIONS_MODERATOR = 268504064n
+export const PERMISSIONS_MODERATOR_VOICE = 271649792n
+export const PERMISSIONS_ADMIN = 8n
+export const PERMISSIONS_ADMIN_VOICE = 8n
+
+export const DiscordPermissionTiers = {
+  basic: PERMISSIONS_BASIC,
+  basicVoice: PERMISSIONS_BASIC_VOICE,
+  moderator: PERMISSIONS_MODERATOR,
+  moderatorVoice: PERMISSIONS_MODERATOR_VOICE,
+  admin: PERMISSIONS_ADMIN,
+  adminVoice: PERMISSIONS_ADMIN_VOICE,
+} as const
+
+export type DiscordPermissionTier = keyof typeof DiscordPermissionTiers
+
+export function generateInviteUrl(
+  applicationId: string,
+  permissions: bigint = PERMISSIONS_BASIC,
+  scopes: readonly string[] = ["bot", "applications.commands"],
+): string {
+  const safeAppId = encodeURIComponent(applicationId.trim())
+  const scopeStr = encodeURIComponent(scopes.join(" "))
+  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${permissions.toString()}&scope=${scopeStr}`
+}
+
+export function getPermissionValues(): Record<DiscordPermissionTier, string> {
+  return {
+    basic: PERMISSIONS_BASIC.toString(),
+    basicVoice: PERMISSIONS_BASIC_VOICE.toString(),
+    moderator: PERMISSIONS_MODERATOR.toString(),
+    moderatorVoice: PERMISSIONS_MODERATOR_VOICE.toString(),
+    admin: PERMISSIONS_ADMIN.toString(),
+    adminVoice: PERMISSIONS_ADMIN_VOICE.toString(),
+  }
+}
+
+export function generateAllInviteUrls(applicationId: string): Record<DiscordPermissionTier, string> {
+  return {
+    basic: generateInviteUrl(applicationId, PERMISSIONS_BASIC),
+    basicVoice: generateInviteUrl(applicationId, PERMISSIONS_BASIC_VOICE),
+    moderator: generateInviteUrl(applicationId, PERMISSIONS_MODERATOR),
+    moderatorVoice: generateInviteUrl(applicationId, PERMISSIONS_MODERATOR_VOICE),
+    admin: generateInviteUrl(applicationId, PERMISSIONS_ADMIN),
+    adminVoice: generateInviteUrl(applicationId, PERMISSIONS_ADMIN_VOICE),
+  }
+}
+
+export const ELEVATED_PERMISSIONS: ReadonlySet<string> = new Set([
+  "Administrator",
+  "ManageGuild",
+  "ManageRoles",
+  "ManageChannels",
+  "ManageWebhooks",
+  "BanMembers",
+  "KickMembers",
+  "ModerateMembers",
+])
+
+export function hasElevatedPermissions(permissions: readonly string[]): boolean {
+  return permissions.some((p) => ELEVATED_PERMISSIONS.has(p))
+}
+
+export function isElevatedRole(role: { readonly permissions?: { readonly toArray?: () => string[] } }): boolean {
+  return hasElevatedPermissions(role.permissions?.toArray?.() ?? [])
+}
+
+export function diffOverwrites(before: PermissionState, after: PermissionState): PermissionDiff {
+  const bAllow = new Set(before.allow)
+  const aAllow = new Set(after.allow)
+  const bDeny = new Set(before.deny)
+  const aDeny = new Set(after.deny)
+  return {
+    addedAllow: after.allow.filter((p) => !bAllow.has(p)),
+    removedAllow: before.allow.filter((p) => !aAllow.has(p)),
+    addedDeny: after.deny.filter((p) => !bDeny.has(p)),
+    removedDeny: before.deny.filter((p) => !aDeny.has(p)),
+  }
+}
+
+export function diffRolePermissions(before: readonly string[], after: readonly string[]): {
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+} {
+  const bSet = new Set(before)
+  const aSet = new Set(after)
+  return {
+    added: after.filter((p) => !bSet.has(p)),
+    removed: before.filter((p) => !aSet.has(p)),
+  }
+}
+
+export function diffMemberRoles(beforeIds: readonly string[], afterIds: readonly string[]): {
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+} {
+  return diffRolePermissions(beforeIds, afterIds)
+}

@@ -17,7 +17,7 @@ import {
   useStudio,
   type ProtoPickDraft,
 } from "./studio.ts";
-import { Icon, IconButton, InspectorToggle, Tooltip } from "./text.tsx";
+import { Icon, IconButton, InspectorToggle, Tooltip, ViewportToggle } from "./text.tsx";
 
 type NotesScope = "page" | "all";
 
@@ -300,7 +300,12 @@ function NotesPanel({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
-        {S.protoPick && <NoteComposer pick={S.protoPick} />}
+        {S.protoPick && (
+          <NoteComposer
+            key={`${S.protoPick.file}:${S.protoPick.xy.join(",")}:${S.protoPick.sel ?? ""}`}
+            pick={S.protoPick}
+          />
+        )}
         {visibleNotes.length > 0 ? (
           visibleNotes.map((note) => (
             <NoteCard
@@ -380,25 +385,7 @@ function PrototypeToolbar({
           </div>
         </Tooltip>
 
-        <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
-          {(["desktop", "mobile"] as const).map((vp) => (
-            <Tooltip key={vp} label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"} align="right">
-              <button
-                type="button"
-                aria-label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"}
-                aria-pressed={S.protoViewport === vp}
-                onClick={() => setProtoViewport(vp)}
-                className={cn(
-                  focusRing,
-                  "grid size-6 place-items-center rounded-sm transition-colors duration-fast",
-                  S.protoViewport === vp ? "bg-accent text-primary" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon name={vp} className="size-3.5" />
-              </button>
-            </Tooltip>
-          ))}
-        </div>
+        <ViewportToggle viewport={S.protoViewport} onChange={setProtoViewport} />
 
         <IconButton name="refresh" label="Reload prototype" onClick={reloadPrototype} />
 
@@ -458,8 +445,8 @@ export function Prototypes() {
   const frameFile = S.protoFrameFile && snap.files.some((f) => f.file === S.protoFrameFile)
     ? S.protoFrameFile
     : activeFile.file;
-  const frameSrc = prototypeUrl(snap.slot, frameFile, snap.filesStamp);
-  const openTabUrl = prototypeUrl(snap.slot, activeFile.file, snap.filesStamp);
+  const frameSrc = prototypeUrl(snap.slot, snap.token, frameFile, snap.filesStamp);
+  const openTabUrl = prototypeUrl(snap.slot, snap.token, activeFile.file, snap.filesStamp);
   const frameKey = `${snap.slot}:${frameFile}:${snap.filesStamp}:${S.protoReloadNonce}`;
 
   return (

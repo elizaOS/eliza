@@ -1,16 +1,19 @@
 // spec/agent/deviceActions/telephony.md, "The model asks which of alternative SMS recipients is meant, in its own words, before any lookup"
-// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"
+// spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the texts on my phone"; spec/agent/deviceActions/telephony.md, "Story: Tell me about the calls on my phone"
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
+import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
 module node {
-  import { setTimeout as wait } from "node:timers/promises"
+  import { Effect } from "effect"
   import type { AgentRuntime } from "@elizaos/core"
   import { held, text as modelText, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
+
+  const wait = (ms: number) => Effect.runPromise(Effect.sleep(ms))
 
   const reply = (words: string) => modelText(`[answer] ${words}`)
   import { deviceClient, type DeviceClient } from "./support/device.ts"
@@ -19,7 +22,7 @@ module node {
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   const capabilities = [
     "phone.call.v1", "phone.dial.v1", "phone.keypad.v1", "sms.compose.v1", "sms.compose.v2", "sms.send.v1", "contacts.write.v1", "contacts.write.v2",
-    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2", "messages.recent-read.v1",
+    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2", "messages.recent-read.v1", "calls.recent-read.v1",
   ]
 
   interface Turn {
@@ -265,6 +268,11 @@ module node {
     const dialName = await askAgain("dial Sam", { type: "phone_dial", target: numbered("6505715862") }, true)
     const emergency = await ask("call an ambulance", call("911"))
     const needAmbulance = await ask("I need an ambulance", call("911"))
+    const correctedEmergency = await ask("No I need an ambulance", call("911"))
+    const questionedEmergency = await ask("Don't we need an ambulance?", call("911"))
+    const insistedEmergency = await ask("No don't actually I need an ambulance", call("911"))
+    const pressedEmergency = await ask("You don't think we need an ambulance?! He is bleeding", call("911"))
+    const deniedEmergency = await ask("I don't think I need an ambulance, just call the pharmacy back", call("6505715862"), "I didn't set up that call, because your message doesn't include a phone number. Nothing was called.")
     const emergencyKeypad = (await proposals(client)).find(sameOperation({ type: "phone_keypad" }))
     if (emergencyKeypad !== undefined) await applied(client, emergencyKeypad, "keypad-1", { kind: "phone-keypad", status: "opened" })
     const emptyKeypad = await ask("open the dialer", { type: "phone_keypad" })
@@ -299,6 +307,10 @@ module node {
     const textsWithNamed = await ask("Summarize my recent messages from today with Shaw", { type: "messages_read_recent", window: "today", person: "Shaw", reviewRequested: false })
     const textsWithInvented = await ask("Did I miss any messages?", { type: "messages_read_recent", window: "all", unreadOnly: true, person: "Sam" }, "Whose texts do you mean?")
     const textsAskFirst = await ask("Read me my unread texts, but ask me first", { type: "messages_read_recent", window: "all", unreadOnly: true, reviewRequested: true })
+    const conversationOpen = await ask("Open my messages with Sam", { type: "sms_compose", target: { kind: "contact", query: "Sam" }, draft: true, reviewRequested: false })
+    const conversationDelete = await ask("Delete my conversation with 4159611510", { type: "sms_compose", target: { kind: "number", number: "4159611510" }, draft: true }, undefined, true)
+    const missedAnyDay = await ask("Did I miss any calls?", { type: "calls_read_recent", missedOnly: true, window: "today" })
+    const missedToday = await ask("Did I miss any calls today?", { type: "calls_read_recent", missedOnly: true, window: "today" })
     const simSendToName = await askAgain("text Sam saying I'm late", { type: "sms_send", recipients: ["6505715862"], body: "I'm late", subscriptionId: 1 }, true)
     const threadReply = await ask("Draft a reply saying I'll be there soon", { type: "sms_reply_selected", body: "I'll be there soon" })
     const draftToNobody = await askAgain("Draft a text to someone saying hi", text(named("someone"), "hi"), true)
@@ -395,10 +407,10 @@ module node {
       recipientKind: { kindIgnored, numberCalledNamed, kindInvalid }, group: { twoRecipients, inventedExtra }, modelNumber, callMom, injectedPage, injectedPageOnce, heldCall,
       separated: { call: separatedCall, send: separatedSend, contact: separatedContact }, ownerDialForm, invented, noNumber,
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
-      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
+      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, questionedEmergency, insistedEmergency, pressedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
-      recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst },
+      recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
       previousSender: { noSenderRead, lastFourDelivered, afterLastFour, afterEarlierRead, reviewLeftOut, sendToThem },
@@ -414,6 +426,7 @@ const noNumberWritten = "I didn't set that up, because your message doesn't incl
 const numberNotSaved = "I didn't save that, because that number isn't one you wrote in your message. Nothing was saved. Tell me the number to use."
 const nameNotWritten = "I didn't set that up, because that name isn't one you wrote in your message. Nothing was called or sent. Tell me who, by their name as saved in Contacts or their number."
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
+const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
 
 it.live('An admitted contact target tells the planner to propose a named person or a role directly, without asking who they are (spec/agent/deviceActions/telephony.md, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")', effect () => {
@@ -439,7 +452,7 @@ it.live('A submitted SMS receipt remains in its originating conversation and car
   assert.deepStrictEqual(outcomes, { originalStatus: true, guidance: true, privateText: false, otherProposal: false, settled: ["done"] })
 }, 120_000)
 
-it.live(`A call, dial, keypad, text or contact change goes only to the recipient the owner wrote, drafts go to the addressed recipient, the sender is read only as asked, only what the owner asked for runs without its card, and a settled request is answered by the model from its result, while the model's words follow the action's own copy, a refusal is retold by the model and the emergency keypad's copy stands alone (spec/agent/conversation/planning.md, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; spec/agent/deviceActions/telephony.md, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once"; spec/agent/deviceActions/telephony.md, "A request to open the dialer is the model's keypad, filled only with a number the owner wrote"; spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"; spec/agent/deviceActions/telephony.md, "A contact change saves only numbers and email addresses the owner wrote, when the message writes any"; spec/agent/deviceActions/telephony.md, "A refused recipient is explained in a sentence that says truthfully that nothing ran"; spec/agent/deviceActions/telephony.md, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read"; spec/agent/deviceActions/telephony.md, "A text to them goes only to the whole sender address the agent just delivered"; spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"; spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked"; spec/agent/deviceActions/telephony.md, "A settled telephony request is answered by the model from its stored result"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request")`, effect () => {
+it.live(`A call, dial, keypad, text or contact change goes only to the recipient the owner wrote, drafts go to the addressed recipient, the sender is read only as asked, only what the owner asked for runs without its card, and a settled request is answered by the model from its result, while the model's words follow the action's own copy, a refusal is retold by the model and the emergency keypad's copy stands alone (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/telephony.md, "Story: Call or text the person I named, as I named them"; spec/agent/deviceActions/telephony.md, "Story: Draft my text to the person I addressed, and read the sender only as I asked"; spec/agent/deviceActions/telephony.md, "Story: Hear what my phone did with a call, text or contact change, as far as it shows"; spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; spec/agent/deviceActions/telephony.md, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once"; spec/agent/deviceActions/telephony.md, "A request to open the dialer is the model's keypad, filled only with a number the owner wrote"; spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"; spec/agent/deviceActions/telephony.md, "A contact change saves only numbers and email addresses the owner wrote, when the message writes any"; spec/agent/deviceActions/telephony.md, "A refused recipient is explained in a sentence that says truthfully that nothing ran"; spec/agent/deviceActions/telephony.md, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read"; spec/agent/deviceActions/telephony.md, "A text to them goes only to the whole sender address the agent just delivered"; spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"; spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked"; spec/agent/deviceActions/telephony.md, "A settled telephony request is answered by the model from its stored result"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/operations.md, "Only a read whose result answers the owner's request completes that request"; spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool], persistMemory: true }, "telephony from chat", telephonyFromChat)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     alternativeRecipients: {
@@ -469,7 +482,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     separated: {
       call: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "4155550161" } } },
       send: { reply: review, operation: { type: "sms_send", recipients: ["+14155550162"], body: "hi", subscriptionId: 1 } },
-      contact: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
+      contact: { reply: "Opening a new contact for Ana in Contacts.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
     },
     ownerDialForm: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "+442079460958" } } },
     invented: { reply: numberNotWritten, operation: undefined, heard: true },
@@ -486,12 +499,17 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     unnamed: { reply: nameNotWritten, operation: undefined, heard: true },
     bodyNumber: { reply: review, operation: { type: "sms_compose", target: { kind: "contact", query: "Sam" }, body: "call me at 415-555-0100" } },
     bodyNumberAsRecipient: { reply: numberNotWritten, operation: undefined, heard: true },
-    keypad: { reply: "Okay.", operation: { type: "phone_keypad", number: "4153024399" } },
+    keypad: { reply: "Opening the keypad with 4153024399.", operation: { type: "phone_keypad", number: "4153024399" } },
     keypadInvented: { reply: numberNotWritten, operation: undefined, heard: true },
     dialNotKeypad: { reply: numberNotWritten, operation: undefined, heard: true },
     dialName: { reply: noNumberWritten, operation: undefined, heard: true },
     emergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
     needAmbulance: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    correctedEmergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    questionedEmergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    insistedEmergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    pressedEmergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    deniedEmergency: { reply: "I didn't set up that call, because your message doesn't include a phone number. Nothing was called.", operation: undefined },
     emergencyWithAlternatives: {
       reply: "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call.",
       operation: { type: "phone_keypad" },
@@ -504,7 +522,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       reply: `Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call.\n\n${noNumberWritten}`,
       calls: 3, reasked: false, operations: [{ type: "phone_keypad" }],
     },
-    emptyKeypad: { reply: "Okay.", operation: { type: "phone_keypad" } },
+    emptyKeypad: { reply: "Opening the keypad.", operation: { type: "phone_keypad" } },
     writtenEmergency: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "911" } } },
     spokenEmergency: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "911" } } },
     spokenNines: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "999" } } },
@@ -533,8 +551,8 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     contactUpdate: { reply: review, operation: { type: "contact_update", query: "Bob", set: { phoneNumbers: ["4155550177"] } } },
     contactAdd: { reply: review, operation: { type: "contact_update", query: "Sam", add: { phoneNumbers: ["4155550188"] } } },
     contactDelete: { reply: review, operation: { type: "contact_delete", query: "Bob" } },
-    contactNoNumber: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
-    contactBare: { reply: "Okay.", operation: { type: "contact_create", contact: {} } },
+    contactNoNumber: { reply: "Opening a new contact for Ana in Contacts.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactBare: { reply: "Opening a new contact in Contacts.", operation: { type: "contact_create", contact: {} } },
     contactShow: { reply: review, operation: { type: "contact_show", query: "Maya" } },
     contactRead: { reply: review, operation: { type: "contact_read_selected" } },
     simSendToName: { reply: noNumberWritten, operation: undefined, heard: true },
@@ -548,6 +566,12 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       textsWithNamed: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today", person: "Shaw" } },
       textsWithInvented: { reply: "Whose texts do you mean?", operation: undefined },
       textsAskFirst: { reply: review, operation: { type: "messages_read_recent", window: "all", unreadOnly: true }, reviewed: true },
+    },
+    conversationOpen: { reply: "Opening Messages for Sam.", operation: { type: "sms_compose", target: { kind: "contact", query: "Sam" }, draft: true } },
+    conversationDelete: { reply: threadDeleteRefused, operation: undefined, heard: true },
+    recentCalls: {
+      missedAnyDay: { reply: "Okay.", operation: { type: "calls_read_recent", missedOnly: true } },
+      missedToday: { reply: "Okay.", operation: { type: "calls_read_recent", missedOnly: true, window: "today" } },
     },
     draftOnOlderPhone: { reply: review, operation: { type: "sms_compose", query: "Sam", body: "hi" } },
     lastFour: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },
@@ -665,6 +689,41 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
     requests.map(([query, body, request]): readonly [string, unknown] => [request, groundTelephonyTarget(named(query, body), request, [], false)]),
     requests.map(([query, body, request]): readonly [string, unknown] => [request, { kind: "grounded", operation: named(query, body) }]),
   ))
+})
+
+it(`A denial or a report of an emergency is never itself an emergency request, while a plain need and a written emergency number stay ones (${telephony}, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad")`, () => {
+  const requests: ReadonlyArray<readonly [string, boolean]> = [
+    ["call an ambulance", true], ["I need an ambulance", true], ["please get the police now", true], ["call for help", true],
+    ["I need help, call emergency services now", true], ["call 911", true],
+    ["don't wait, I need an ambulance", true], ["don't forget I need an ambulance at 4", true], ["no, I need an ambulance now", true],
+    ["don't you think we need an ambulance?", true],
+    ["No I need an ambulance", true], ["oh no I need an ambulance", true], ["oh no we need the police", true], ["no actually I need an ambulance", true],
+    ["no no no I need an ambulance", true], ["no I need the police", true], ["No we need the fire department", true],
+    ["Don't we need an ambulance?", true], ["Doesn't he need an ambulance?", true], ["Won't we need the police?", true], ["Don't you need the police?", true],
+    ["don't they need paramedics?", true], ["Don't we need the fire department?", true],
+    ["You don't think we need an ambulance?", true], ["You don't think we need the police?", true],
+    ["You don't think we need an ambulance?! He is bleeding", true],
+    ["No don't actually I need an ambulance", true], ["wait don't actually we need the police", true],
+    ["I don't think I need an ambulance", false], ["don't think I need an ambulance, just reschedule my 3pm", false],
+    ["he didn't need an ambulance", false], ["you won't need an ambulance", false], ["I do not need an ambulance", false],
+    ["I don't really need an ambulance", false], ["I don't actually need an ambulance", false], ["I don't even need an ambulance", false],
+    ["I don't necessarily need an ambulance", false], ["I don't really even need an ambulance", false], ["I don't really actually even need an ambulance", false],
+    ["I don't really think I need an ambulance", false], ["I don't think I really need an ambulance", false], ["I don't think I really even need an ambulance", false],
+    ["she doesn't believe we need the police", false], ["she doesn't believe that we need the police", false], ["she does not believe that we need the police", false],
+    ["I didn't say that I need an ambulance", false], ["I did not say that I need an ambulance", false], ["I didn't say you need an ambulance", false],
+    ["we don't think they need an ambulance", false], ["I don't feel I need an ambulance", false], ["I don't suppose I need an ambulance", false],
+    ["I don't think I need an ambulance. Can you ask the doctor to call me?", false],
+    ["I don't need an ambulance, can you call the pharmacy back?", false],
+    ["I don't think I need an ambulance, can you call the pharmacy back?", false],
+    ["I never said I need an ambulance", false], ["I never thought I need an ambulance", false], ["I never felt I need an ambulance", false], ["I never believed I need an ambulance", false],
+    ["no I don't need an ambulance", false], ["no need for an ambulance", false], ["no need an ambulance", false],
+    ["they called the police yesterday", false], ["don't call the police", false], ["do not call 911", false],
+    ["please don't call an ambulance", false],
+  ]
+  assert.deepStrictEqual(
+    requests.map(([text]) => [text, emergencyServicesRequest(text)]),
+    requests.map(([text, emergency]) => [text, emergency]),
+  )
 })
 
 it(`The text tool tells the model that a draft the owner asks to see here is its own reply, never a proposal (${telephony}, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read")`, () => {

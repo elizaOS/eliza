@@ -3,6 +3,8 @@
     "target": "es2023",
     "module": "nodenext",
     "strict": true,
+    "incremental": true,
+    "tsBuildInfoFile": ".cache/tsbuildinfo/tsconfig.tsbuildinfo",
     "skipLibCheck": true,
     "types": ["node", "vite/client"],
     "jsx": "react-jsx",

@@ -29,7 +29,7 @@ install_node() {
   (
     trap 'rm -rf "$stage" "$stage.old"' EXIT
     chmod 755 "$stage"
-    curl -fsSL "https://nodejs.org/dist/$want/node-$want-linux-$arch.tar.xz" | tar -xJ -C "$stage" --strip-components 1
+    curl -fsSL --retry 3 --retry-all-errors "https://nodejs.org/dist/$want/node-$want-linux-$arch.tar.xz" | tar -xJ -C "$stage" --strip-components 1
     # npm starts through `env node`, and installs into the prefix of the Node
     # it finds. Node 25+ no longer bundles corepack; pnpm 10 switches itself
     # to the version a project's packageManager field pins.
@@ -114,7 +114,7 @@ cmd_bootstrap() {
     sudo -n loginctl enable-linger "$USER" >/dev/null 2>&1 || true
   fi
   # Mirror the laptop's home path (e.g. /Users/me) so worktree paths match.
-  if [ -n "$laptop_home" ] && [[ "$laptop_home" =~ ^/[A-Za-z0-9._/-]+$ ]] && [ ! -w "$laptop_home" ]; then
+  if [ -n "$laptop_home" ] && [[ "$laptop_home" =~ ^/(Users|home)/[A-Za-z0-9._-]+$ ]] && [ "${laptop_home##*/}" != "." ] && [ "${laptop_home##*/}" != ".." ] && [ ! -w "$laptop_home" ]; then
     if ! { sudo -n mkdir -p "$laptop_home" && sudo -n chown "$(id -u):$(id -g)" "$laptop_home"; } 2>/dev/null; then
       note "cannot create $laptop_home; worktrees will live under ~/vs"
     fi

@@ -1,13 +1,7 @@
 // spec/cloud/services/speechRelay.md, "A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage"
-import type { Socket } from "effect/socket";
-
-type SocketOptions = string | string[] | Socket.WebSocketConstructorOptions;
-type HeaderedSocket = new (url: string | URL, options?: SocketOptions) => WebSocket;
-
 export function holdFirstTtsClose(fakeOrigin: string) {
   const provider = new URL("/speech/realtime/tts/websocket", fakeOrigin.replace(/^http/, "ws")).href;
   const NativeSocket = globalThis.WebSocket;
-  const Base = NativeSocket as unknown as HeaderedSocket;
   const message = Promise.withResolvers<unknown>();
   const close = Promise.withResolvers<number>();
   const staleWrite = Promise.withResolvers<void>();
@@ -38,9 +32,9 @@ export function holdFirstTtsClose(fakeOrigin: string) {
     });
   }
 
-  class ControlledSocket extends Base {
-    constructor(url: string | URL, options?: SocketOptions) {
-      super(url, options);
+  class ControlledSocket extends NativeSocket {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
       if (tracked === undefined && new URL(url).href === provider) track(this);
     }
 
@@ -56,7 +50,7 @@ export function holdFirstTtsClose(fakeOrigin: string) {
     }
   }
 
-  globalThis.WebSocket = ControlledSocket as unknown as typeof WebSocket;
+  globalThis.WebSocket = ControlledSocket;
 
   function release() {
     holding = false;

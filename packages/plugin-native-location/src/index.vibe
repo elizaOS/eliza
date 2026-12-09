@@ -1,27 +1,104 @@
-// spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"
-import { accessOf, type LocationClient, type LocationOptions } from "@elizaos/os-bridges"
-import { mayUseLocation, type LocationGrant } from "../gen/nativeLocation.effect.vibe"
+// spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"; spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared"; spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+import {
+  accessOf,
+  locationPlugin,
+  type LocationClient,
+  type LocationOptions,
+  type LocationResult,
+  type WatchLocationOptions,
+} from "@elizaos/os-bridges"
+import {
+  Machine,
+  NotAnEvent,
+  Rejected,
+  machine,
+  mayPublishWatch,
+  mayUseLocation,
+  type LocationGrant,
+  type LocationWatch,
+} from "../gen/nativeLocation.effect.vibe"
 
 export { locationClient, locationPlugin } from "@elizaos/os-bridges"
-export type { LocationAccuracy, LocationCoordinates, LocationOptions, WatchLocationOptions, LocationResult, LocationGrant, LocationGrantAccuracy, LocationPermissionStatus, LocationErrorCode, LocationErrorEvent, LocationPlugin, LocationReading, LocationClient } from "@elizaos/os-bridges"
+export type {
+  LocationAccuracy,
+  LocationClient,
+  LocationCoordinates,
+  LocationErrorCode,
+  LocationErrorEvent,
+  LocationGrant,
+  LocationGrantAccuracy,
+  LocationOptions,
+  LocationPermissionStatus,
+  LocationPlugin,
+  LocationReading,
+  LocationResult,
+  WatchLocationOptions,
+} from "@elizaos/os-bridges"
+export type { LocationFix, LocationWatch } from "../gen/nativeLocation.effect.vibe"
 
 export error NativeLocationRejected
+export error LocationWatchRefused { reason: string }
+
+export const locationWatchMachine = machine
+
+function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
+  return access === "PreciseAccess"
+    ? "PreciseLocation"
+    : access === "ApproximateAccess"
+      ? "ApproximateLocation"
+      : "NoLocation"
+}
+
+function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
+  return {
+    latitudeMillionths: Math.round(coords.latitude * 1000000),
+    longitudeMillionths: Math.round(coords.longitude * 1000000),
+    accuracyMm: Math.round(coords.accuracy * 1000),
+    measuredAtMs: Math.floor(coords.timestamp),
+    fromCache,
+  }
+}
+
+export effect function currentLocationWatch() {
+  const watch = try Machine
+  return try watch.get()
+}
+
+export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
+  const watch = try Machine
+  return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
+    throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
+  }
+}
+
+export effect function clearLocationWatch(watchId: string) {
+  const watch = try Machine
+  return watch.send({ type: "clearWatch", watchId }) catch effect () => {
+    throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
+  }
+}
+
+export effect function receiveLocationWatchEvent(input: unknown) {
+  const watch = try Machine
+  return watch.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new LocationWatchRefused({ reason: "Malformed location watch event." })
+    }
+    if (error instanceof Rejected) {
+      throw new LocationWatchRefused({ reason: `Location watch rejected ${error.event.type}.` })
+    }
+    throw new LocationWatchRefused({ reason: "Location watch event refused." })
+  }
+}
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())
-  const access = accessOf(permission)
-  const grant: LocationGrant = access === "PreciseAccess" ? "PreciseLocation" : access === "ApproximateAccess" ? "ApproximateLocation" : "NoLocation"
+  const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
   const maxAgeMs = options?.maxAge ?? 0
-  const fix = {
-    latitudeMillionths: Math.round(reading.coords.latitude * 1000000),
-    longitudeMillionths: Math.round(reading.coords.longitude * 1000000),
-    accuracyMm: Math.round(reading.coords.accuracy * 1000),
-    measuredAtMs: Math.floor(reading.coords.timestamp),
-    fromCache: reading.source === "cached",
-  }
+  const fix = toSpecFix(reading.coords, reading.source === "cached")
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
@@ -30,6 +107,54 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
   return { ...reading, precise: reading.precise && grant === "PreciseLocation" }
 }
 
-import { locationPlugin } from "@elizaos/os-bridges"
+export effect function watchDeviceLocation(
+  client: LocationClient,
+  onFix: (result: LocationResult, state: LocationWatch) => void,
+  options?: WatchLocationOptions,
+) {
+  const permission = try tryPromise(() => client.checkPermissions())
+  const grant = toSpecGrant(accessOf(permission))
+  if (grant === "NoLocation") {
+    throw new LocationWatchRefused({ reason: "Location permission is denied." })
+  }
+  const watch = try Machine
+  const maxAgeMs = options?.maxAge ?? 0
+  const started = try acquireRelease(
+    effect {
+      const registered = try tryPromise(() => client.watchPosition(options))
+      const state = try registerLocationWatch(registered.watchId, grant)
+      return state
+    },
+    (state) => effect {
+      watch.send({ type: "clearWatch", watchId: state.watchId }) catch () => undefined
+      tryPromise(() => client.clearWatch({ watchId: state.watchId })) catch () => undefined
+    },
+  )
+  const watchId = started.watchId
+  const listener = try acquireRelease(
+    Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
+      const current = runSync(watch.get())
+      const nowMs = runSync(Clock.currentTimeMillis)
+      const fix = toSpecFix(update.coords, update.cached)
+      if (!mayPublishWatch(current, watchId, grant)) return
+      if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
+          !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
+          !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
+      onFix(update, current)
+    }))),
+    (handle) => effect {
+      tryPromise(() => handle.remove()) catch () => undefined
+    },
+  )
+  return {
+    watchId,
+    effect clear() {
+      const cleared = try clearLocationWatch(watchId)
+      try tryPromise(() => client.clearWatch({ watchId }))
+      tryPromise(() => listener.remove()) catch () => undefined
+      return cleared
+    },
+  }
+}
 
 export const Location = locationPlugin()

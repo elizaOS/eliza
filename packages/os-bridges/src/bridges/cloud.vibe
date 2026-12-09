@@ -84,6 +84,7 @@ const Head = {
   etag: Schema.optionalKey(Schema.String),
   contentType: Schema.optionalKey(Schema.String),
   retryAfter: Schema.optionalKey(Schema.String),
+  cacheControl: Schema.optionalKey(Schema.String),
 }
 
 const Answered = Schema.Union([
@@ -152,6 +153,7 @@ effect function requested(plugin: ElizaCloudPlugin, request: CloudRequest, id: s
     ...(reply.etag === undefined ? {} : { etag: reply.etag }),
     ...(reply.contentType === undefined ? {} : { contentType: reply.contentType }),
     ...(reply.retryAfter === undefined ? {} : { retryAfter: reply.retryAfter }),
+    ...(reply.cacheControl === undefined ? {} : { cacheControl: reply.cacheControl }),
   }
   return answered
 }

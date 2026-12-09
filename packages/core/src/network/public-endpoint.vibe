@@ -114,7 +114,7 @@ function expandIpv6Words(address: string): number[] | null {
   const right = parse(halves[1] ?? "")
   if (!left || !right) return null
   const missing = 8 - left.length - right.length
-  if (missing < 0 || (halves.length === 1 && missing !== 0)) return null
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null
   return [...left, ...Array.from({ length: missing }, () => 0), ...right]
 }
 
@@ -181,8 +181,12 @@ export function isPublicInternetAddress(
   options: { allowTranslatedIpv4?: boolean } = {},
 ): boolean {
   if (address.includes("%") || address !== address.trim()) return false
-  const normalized = address.toLowerCase().replace(/^\[|\]$/g, "")
+  const lower = address.toLowerCase()
+  const bracketed = lower.startsWith("[") || lower.endsWith("]")
+  if (bracketed && !(lower.startsWith("[") && lower.endsWith("]"))) return false
+  const normalized = bracketed ? lower.slice(1, -1) : lower
   const detected = ipFamily(normalized)
+  if (bracketed && detected !== 6) return false
   if (family !== undefined && detected !== family) return false
   if (detected === 4) return isPublicIpv4(normalized)
   if (detected === 6) return isPublicIpv6(normalized, options.allowTranslatedIpv4 ?? false)
@@ -213,9 +217,18 @@ function isPublicHttpsUrl(url: URL): boolean {
     && (literalFamily === 0 || isPublicInternetAddress(hostname, literalFamily))
 }
 
+function hasAuthorityUserinfoMarker(value: string): boolean {
+  const schemeSep = value.indexOf("://")
+  if (schemeSep < 0) return false
+  const rest = value.slice(schemeSep + 3)
+  const authorityEnd = rest.search(/[/?#\\]/)
+  const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd)
+  return authority.includes("@")
+}
+
 function parseEndpoint(value: string): URL | null {
   try {
-    if (value.length > 2_048 || containsAsciiControl(value)) return null
+    if (value.length > 2_048 || containsAsciiControl(value) || hasAuthorityUserinfoMarker(value)) return null
     return new URL(value)
   } catch {
     return null

@@ -1,5 +1,6 @@
 // spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import type { IAgentRuntime, Plugin } from "@elizaos/core"
+import type { SecretPtySessionCredential } from "../gen/pty__policy.effect.vibe"
 
 export interface PtyDisposable {
   dispose(): void
@@ -26,11 +27,16 @@ export type PtySpawn = (
   },
 ) => PtyHandle
 
+export type PtySessionCredential = Redacted.Redacted<SecretPtySessionCredential>
+
+export type PtySessionCredentials = Partial<Record<"OPENAI_API_KEY" | "CLAUDE_CODE_OAUTH_TOKEN", PtySessionCredential>>
+
 export interface PtySpawnSpec {
   command: string
   args: string[]
   cwd: string
   env?: Record<string, string | undefined>
+  credentials?: PtySessionCredentials
   cols?: number
   rows?: number
   label?: string

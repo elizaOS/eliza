@@ -164,21 +164,46 @@ pure def lawAPrivateKeyFileRefusesManagedSigning(managedKeys: ManagedKeyFiles): 
   managedKeys.privateKeyFiles > 0 implies not(managedKeyFilesAdmitted(managedKeys))
 ```
 
-### Verified boot is signed with SHA256_RSA4096 and chains exactly vbmeta_system and vbmeta_vendor
+### Verified boot signs the enrolled device's complete chain with SHA256_RSA4096
 
-The release descriptor and the target files must both name this algorithm
-and exactly these two chained partitions, each signed with the consumer's
-AVB key.
+The release descriptor and target files agree on the complete chain. On stallion,
+the enrolled SHA-256 digest authenticates the recovery factory archive. Its
+verified root binds vbmeta_system, boot, vbmeta_vendor and init_boot at rollback
+locations 1 through 4 respectively. A new signed release uses the enrolled AVB
+key throughout, keeps every factory partition under its original parent,
+verifies the boot and init_boot payloads through their signed footers, and
+meets the factory rollback index at every location. Its ten boot-firmware
+images match the factory root's signed hash descriptors. The descriptor-only
+carrier includes exactly those ten hashes. The presigned product launcher's
+bytes and enrolled application certificate survive system signing. Existing
+two-child records remain readable as installed release history. Selecting an
+update or retaining a recovery release on stallion requires a current record
+binding all five signed images and rollback locations. Other devices continue
+to use the vbmeta_system and vbmeta_vendor chain.
 
 ```quint
 pure val avbAlgorithm = "SHA256_RSA4096"
 pure val chainedBootPartitions: Set[str] = Set("vbmeta_system", "vbmeta_vendor")
-pure def bootChainAdmitted(algorithm: str, chained: Set[str]): bool =
-  algorithm == avbAlgorithm and chained.subseteq(chainedBootPartitions) and chainedBootPartitions.subseteq(chained)
+pure val stallionBootPartitions: Set[str] = Set("vbmeta_system", "boot", "vbmeta_vendor", "init_boot")
+pure def stallionRollbackLocation(partition: str): int =
+  if (partition == "vbmeta") 0 else if (partition == "vbmeta_system") 1 else if (partition == "boot") 2
+  else if (partition == "vbmeta_vendor") 3 else if (partition == "init_boot") 4 else -1
+pure def bootChainAdmitted(device: str, algorithm: str, chained: Set[str]): bool = {
+  val expected = if (device == "stallion") stallionBootPartitions else chainedBootPartitions
+  algorithm == avbAlgorithm and chained.subseteq(expected) and expected.subseteq(chained)
+}
+pure def recordedChainAdmitted(device: str, algorithm: str, chained: Set[str], installed: bool): bool =
+  bootChainAdmitted(device, algorithm, chained) or
+    (installed and device == "stallion" and bootChainAdmitted("historical", algorithm, chained))
+pure def lawOnlyInstalledStallionHistoryAdmitsTheTwoChildChain(installed: bool): bool =
+  recordedChainAdmitted("stallion", avbAlgorithm, chainedBootPartitions, installed) iff installed
+pure val deviceValues = Set("stallion", "cuttlefish")
 pure val algorithmValues = Set("SHA256_RSA4096", "SHA256_RSA8192", "")
-pure val chainedValues = Set(Set(), Set("vbmeta_system", "vbmeta_vendor"), Set("vbmeta_system"), Set("vbmeta_system", "vbmeta_vendor", "boot"))
-pure def lawMissingOrExtraChainIsRefused(algorithm: str, chained: Set[str]): bool =
-  bootChainAdmitted(algorithm, chained) implies (chained.contains("vbmeta_system") and chained.contains("vbmeta_vendor") and chained.subseteq(Set("vbmeta_system", "vbmeta_vendor")))
+pure val chainedValues = Set(Set(), chainedBootPartitions, stallionBootPartitions, Set("vbmeta_system"), Set("vbmeta_system", "vbmeta_vendor", "boot"))
+pure def lawMissingOrExtraChainIsRefused(device: str, algorithm: str, chained: Set[str]): bool =
+  bootChainAdmitted(device, algorithm, chained) implies (algorithm == avbAlgorithm and chained.contains("vbmeta_system") and chained.contains("vbmeta_vendor") and
+    (device == "stallion" implies (chained.contains("boot") and chained.contains("init_boot"))) and
+    (device != "stallion" implies chained.subseteq(chainedBootPartitions)))
 ```
 
 ### The update package is built only after every re-signed APK and APEX verifies with a release certificate
@@ -203,6 +228,60 @@ pure def lawOneTestCertificateStopsTheUpdatePackage(packages: List[PackageCheck]
   packages.some(p => not(p.presigned) and not(p.releaseSigned)) implies not(updatePackageAdmitted(packages))
 pure def lawResignedApexCarriesThePayloadKey(p: PackageCheck): bool =
   (packageAdmitted(p) and not(p.presigned)) implies p.kind != ApexPackage({ payloadKeyMatches: false })
+```
+
+### A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages
+
+The platform release tools rewrite each `*_mac_permissions.xml` by reading
+every mapped source certificate relative to where they run, and skip one
+they cannot find without a word. So signing runs from the verified source
+root, and refuses before either release tool runs when a mapped APK source
+has no certificate there. The shell checks the certificate against its
+pinned source project and any reviewed signer fingerprint of the unsigned
+APK before deriving the expected assignments. After signing, each source
+certificate the unsigned file trusted maps to its enrolled release certificate
+on the same signer, with the same complete certificate selector set, global
+label or named-package labels. Every unmapped vendor certificate and assignment
+stays intact. Android tries package-specific signers first. Within each of
+the two groups the signed file must keep the source order, since a package's
+signing history can match more than one signer and Android uses the first
+matching label. XML formatting, the order of certificates within a signer and
+the order of its named packages do not affect these assignments. An unsupported
+or ambiguous policy refuses signing. No mapped source certificate remains.
+Every signer with the `platform` seinfo is the release platform certificate.
+At least one such signer grants the platform label globally, so a grant
+restricted to an individual package cannot stand in for the system default. Otherwise system apps get the
+default seinfo and the device cannot boot, or a key anyone holds keeps a
+system domain; no update package is built. A successful signing record names
+every checked target-files policy entry and its signed SHA-256 so the product
+can bind those entries to the images it distributes.
+
+```quint
+type MacSigner = { sourceCertificate: bool, platform: bool, releasePlatform: bool }
+type MacAssignment = { scope: str, seinfo: str }
+type MacDirective = { selectors: List[str], assignments: List[MacAssignment] }
+type MacPermissions = { signers: List[MacSigner], expected: List[MacDirective], observed: List[MacDirective] }
+pure val platformDirective: MacDirective = { selectors: List("release"), assignments: List({ scope: "", seinfo: "platform" }) }
+pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
+pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
+pure val macPolicyValues = Set({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) },
+  { signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List() })
+pure def macPermissionsMatch(macPolicy: MacPermissions): bool = macPolicy.expected == macPolicy.observed
+pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
+  macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
+    macFiles.some(f => f.signers.some(s => s.platform and s.releasePlatform) and
+      f.observed.some(d => d.assignments.some(a => a.scope == "" and a.seinfo == "platform")))
+pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
+  { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
+  { sourceCertificate: false, platform: false, releasePlatform: false })
+pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List({ ...platformDirective, assignments: List({ scope: "", seinfo: "other" }) }) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }, { signers: List(), expected: List(platformDirective), observed: List(platformDirective) }))
+pure def lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles: List[MacPermissions], macPolicy: MacPermissions): bool =
+  not(macPermissionsMatch(macPolicy)) implies not(macPermissionsAdmitted(macFiles.append(macPolicy)))
+pure def lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles: List[MacPermissions], macSigner: MacSigner): bool =
+  (macSigner.sourceCertificate or (macSigner.platform and not(macSigner.releasePlatform))) implies
+    not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), expected: List(platformDirective), observed: List(platformDirective) })))
 ```
 
 ### A release descriptor is refused while a field is unset, a signer or AVB key is unpinned, the lock hash differs or the lock is development-only

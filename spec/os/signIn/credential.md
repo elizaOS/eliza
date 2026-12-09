@@ -12,7 +12,11 @@ the shell and handed only to the resident agent service (never to a web
 page), while the model sees versions, accounts, times and outcomes. The shell keeps keys and lease refresh secrets
 in secure store slots (`../android/secureStore.md`) prefixed with the
 deployment's authority digest, and this machine's state, except the session
-and the lease's access token, durably beside them. Times are epoch
+and the lease's access token, durably beside them. A key's slot is read
+once: the shell holds that record in its own memory while this machine
+still holds the version (active, awaiting acknowledgement or owed a revoke)
+and forgets it when the version leaves or its slot is written again, so a
+cloud request never waits on the secure store. Times are epoch
 milliseconds. `Announce`, `SignedOutNotice` and `ExpiredNotice` go to the
 agent service; the shell acts on `VerifyAccount` and `RenewKey`.
 
@@ -33,7 +37,7 @@ import types.* from "../../cloud/shared/types"
 import sessions as Iss from "../../cloud/identity/sessions"
 import secureStore as S from "../android/secureStore"
 type Account = { userId: str, organizationId: str }
-type Custody = SignedOut | Active({ version: int, credentialId: str, account: Account, keyExpiresAt: Millis }) | Expired({ account: Account })
+type Custody = SignedOut | Active({ version: int, credentialId: str, account: Account, keyExpiresAt: Millis, ownerGeneration: int }) | Expired({ account: Account })
 type LeaseOffer = NoOffer | Offered({ refreshExpiresAt: Millis }) | Renewal
 type Attempt = NoAttempt | Exchanging({ attempt: int }) | Renewing({ attempt: int })
   | Acknowledging({ attempt: int, version: int, credentialId: str, account: Account, lapsesAt: Millis, lease: LeaseOffer })
@@ -48,6 +52,7 @@ pure val initial: DeviceCredential = { now: 0, generation: 0, lastVersion: 0, cu
 pure val noAccount: Account = { userId: "", organizationId: "" }
 pure def attemptOf(s: DeviceCredential): int = { val p = s.attempt  match p { | Exchanging(e) => e.attempt | Renewing(r) => r.attempt | Acknowledging(k) => k.attempt | NoAttempt => 0 } }
 pure def activeVersion(s: DeviceCredential): int = { val c = s.custody  match c { | Active(a) => a.version | _ => 0 } }
+pure def activeOwnerGeneration(s: DeviceCredential): int = { val c = s.custody  match c { | Active(a) => a.ownerGeneration | _ => 0 } }
 pure def pendingVersion(s: DeviceCredential): int = { val p = s.attempt  match p { | Acknowledging(k) => k.version | _ => 0 } }
 pure def accountOf(s: DeviceCredential): Account = { val c = s.custody  match c { | Active(a) => a.account | Expired(e) => e.account | SignedOut => noAccount } }
 pure def credentialIdOf(s: DeviceCredential): str = { val c = s.custody  match c { | Active(a) => a.credentialId | _ => "" } }
@@ -96,7 +101,7 @@ pure val accountValues = Set({ userId: "u1", organizationId: "o1" }, { userId: "
 pure val keyExpiresAtValues = Set(120000, 2592000000)
 pure val storedValues = Set(S::Written, S::Unconfirmed, S::Failed)
 pure val weight_tokenAnswered = 6
-pure def mintedActive(c: Custody, lastVersion: int): bool = match c { | Active(a) => a.version >= 1 and a.version <= lastVersion | _ => true }
+pure def mintedActive(c: Custody, lastVersion: int): bool = match c { | Active(a) => a.ownerGeneration >= 1 and a.ownerGeneration <= a.version and a.version <= lastVersion | _ => true }
 pure def mintedPending(p: Attempt, lastVersion: int, active: int): bool = match p { | Acknowledging(k) => k.version >= 1 and k.version == lastVersion and active < k.version and k.credentialId != "" | _ => true }
 pure def alwaysKeysAreMintedInOrder(s: DeviceCredential): bool = mintedActive(s.custody, s.lastVersion) and mintedPending(s.attempt, s.lastVersion, activeVersion(s))
 pure def sometimesAwaitingAcknowledgement(s: DeviceCredential): bool = pendingVersion(s) >= 1
@@ -115,11 +120,17 @@ a renewal kept it, and the account session of the old key is discarded. The
 new key is announced once with its account; the agent service pushes it to
 a running agent of the same account, or restarts the agent on the new
 account's directory.
+An acknowledged sign-in starts an owner generation at the version of its
+first active key. An acknowledged lease renewal for the same account keeps
+that generation. The device stores it with active custody, so it survives a
+restart and ends on sign-out, reset or loss of active custody. Older active
+records begin with the version of the active key they already held.
 
 ```quint
 pure def canAcknowledged(s: DeviceCredential, attempt: int, credentialId: str, keyExpiresAt: Millis): bool = {
   val p = s.attempt
-  match p { | Acknowledging(k) => k.attempt == attempt and k.credentialId == credentialId and keyExpiresAt > s.now | _ => false }
+  match p { | Acknowledging(k) => k.attempt == attempt and k.credentialId == credentialId and keyExpiresAt > s.now and
+    (k.lease != Renewal or (isSignedIn(s) and k.account == accountOf(s))) | _ => false }
 }
 pure def leaseVersionOf(l: DeviceLease): int = match l { | Lease(x) => x.version | NoLease => 0 }
 pure def offeredLease(offer: LeaseOffer, kept: DeviceLease, version: int, renewAt: Millis): DeviceLease = match offer {
@@ -130,7 +141,8 @@ pure def offeredLease(offer: LeaseOffer, kept: DeviceLease, version: int, renewA
 pure def acknowledged(s: DeviceCredential, attempt: int, credentialId: str, keyExpiresAt: Millis): CredentialStep = {
   val p = s.attempt
   match p {
-    | Acknowledging(k) => { state: { ...s, custody: Active({ version: k.version, credentialId: k.credentialId, account: k.account, keyExpiresAt: keyExpiresAt }),
+    | Acknowledging(k) => { state: { ...s, custody: Active({ version: k.version, credentialId: k.credentialId, account: k.account, keyExpiresAt: keyExpiresAt,
+        ownerGeneration: if (k.lease == Renewal and isSignedIn(s)) activeOwnerGeneration(s) else k.version }),
         attempt: NoAttempt, session: NoSession, lease: offeredLease(k.lease, s.lease, k.version, s.now + (keyExpiresAt - s.now) / 2),
         duties: s.duties.concat(keyDuty(s.custody, if (k.lease == Renewal) NoLease else s.lease, signOutAttempts, k.credentialId)) }, out: List(Announce({ version: k.version, account: k.account })) }
     | _ => { state: s, out: List() }
@@ -146,6 +158,10 @@ pure def sometimesNewKeyReplacedOld(s: DeviceCredential): bool = activeVersion(s
 pure def stepAReplacedKeyNamesItsSuccessor(before: DeviceCredential, via: str, after: DeviceCredential): bool =
   (via == "acknowledged" and activeVersion(before) >= 1 and activeVersion(after) != activeVersion(before)) implies
     after.duties.some(d => d.version == activeVersion(before) and d.successor == credentialIdOf(after) and d.successor != "")
+pure def lawAcknowledgementKeepsOnlyTheRenewingOwner(s: DeviceCredential, attempt: int, credentialId: str, keyExpiresAt: Millis): bool =
+  canAcknowledged(s, attempt, credentialId, keyExpiresAt) implies
+    activeOwnerGeneration(acknowledged(s, attempt, credentialId, keyExpiresAt).state) ==
+      (if (isRenewal(s.attempt)) activeOwnerGeneration(s) else pendingVersion(s))
 ```
 
 ### A cancelled or refused sign-in leaves the active key as it was

@@ -6,10 +6,13 @@ import {
   EventType,
   ModelType,
   MODEL_USAGE_RESULT,
+  readSecretSetting,
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
   type JSONSchema,
+  type SecretSettingInput,
+  type SettingInstance,
   type TextStreamResult,
 } from "@elizaos/core"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -64,11 +67,11 @@ module node {
     onRequest: (req: CapturedRequest, res: ServerResponse, rawReq: IncomingMessage) => void,
   ): Promise<OpenAiTestServer> {
     const requests: CapturedRequest[] = []
-    const srv = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
-      req.on("end", () => {
-        const rawBody = Buffer.concat(chunks).toString("utf8")
+    const httpServer = createServer((incoming, outgoing) => {
+      const bodyParts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { bodyParts.push(buf) })
+      incoming.on("end", () => {
+        const rawBody = Buffer.concat(bodyParts).toString("utf8")
         let json: Record<string, unknown> | undefined
         try {
           const parsed: unknown = JSON.parse(rawBody)
@@ -79,27 +82,36 @@ module node {
           json = undefined
         }
         const captured: CapturedRequest = {
-          url: req.url ?? "",
-          method: req.method ?? "POST",
-          headers: req.headers,
+          url: incoming.url ?? "",
+          method: incoming.method ?? "POST",
+          headers: incoming.headers,
           rawBody,
           json,
         }
         requests.push(captured)
-        onRequest(captured, res, req)
+        onRequest(captured, outgoing, incoming)
       })
     })
-    await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", () => resolve()) })
-    const bound = srv.address()
-    const port = typeof bound === "object" && bound !== null ? bound.port : 0
+    httpServer.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { httpServer.once("listening", ready) })
+    const addrInfo = httpServer.address()
+    const portNum = addrInfo && typeof addrInfo === "object" ? addrInfo.port : 0
     return {
-      endpoint: `http://127.0.0.1:${port}/v1`,
+      endpoint: `http://127.0.0.1:${portNum}/v1`,
       requests,
-      stop: () => new Promise<void>((resolve) => { srv.close(() => resolve()) }),
+      stop: async () => {
+        await new Promise<void>((closed) => { httpServer.close(() => closed()) })
+      },
     }
   }
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ enableAutonomy: false, character: { name: "Ada", bio: [] }, logLevel: "fatal" })
+  }
 }
-import { startOpenAiTestServer } from node
+import { makeBaseRuntime, startOpenAiTestServer } from node
 
 interface RecordedEvent {
   readonly event: string
@@ -125,16 +137,22 @@ function makeRuntime(
   events: RecordedEvent[] = [],
   registeredModels: RecordedModelReg[] = [],
 ): IAgentRuntime {
-  return {
-    getSetting: (key: string) => (key in settings ? settings[key] : MEDIA_REGISTRATION_DEFAULTS[key]),
-    emitEvent: async (event: string, payload: Record<string, unknown>) => {
-      events.push({ event, payload })
-    },
-    reportError: () => undefined,
-    registerModel: (modelType: string, _handler: unknown, provider: string) => {
-      registeredModels.push({ modelType, provider })
-    },
-  } as unknown as IAgentRuntime
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => (key in settings ? (settings[key] ?? null) : (MEDIA_REGISTRATION_DEFAULTS[key] ?? null))
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async (event: string | string[], payload: unknown) => {
+    const names = Array.isArray(event) ? event : [event]
+    const record = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {}
+    for (const name of names) {
+      events.push({ event: name, payload: record })
+    }
+  }
+  runtime.reportError = () => undefined
+  runtime.registerModel = (modelType: string, _handler: unknown, provider: string) => {
+    registeredModels.push({ modelType, provider })
+  }
+  return runtime
 }
 
 it('Return the OpenAI token report from one workflow request and preserve an explicit cap (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")', async () => {
@@ -155,11 +173,29 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
       "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
     ])
     assert.strictEqual(countedRequest?.max_completion_tokens ?? countedRequest?.max_tokens, 37)
+    assert.deepStrictEqual(server.requests.map((request) => request.headers.authorization), ["Bearer k", "Bearer k"])
     assert.isFalse("includeUsage" in (countedRequest ?? {}))
   } finally {
     await server.stop()
   }
 })
+
+function endSseWithUsage(
+  res: { write(chunk: string): unknown; end(chunk: string): unknown },
+  completionTokens: number,
+  finishReason: string,
+): void {
+  const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finishReason }], usage })}\n\n`)
+  res.end("data: [DONE]\n\n")
+}
+
+const STRICT_READ_TOOL = {
+  name: "READ",
+  description: "Read",
+  strict: true,
+  parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" } }, required: ["path"] },
+}
 
 it('Deliver a long OpenAI stream with its terminal usage and refuse oversized retained output (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
   const row = "X" + " ".repeat(128) + "\n"
@@ -181,9 +217,7 @@ it('Deliver a long OpenAI stream with its terminal usage and refuse oversized re
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [tool] }, finish_reason: null }] })}\n\n`)
       }
     }
-    const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: includeToolOutput ? "tool_calls" : "stop" }], usage })}\n\n`)
-    res.end("data: [DONE]\n\n")
+    endSseWithUsage(res, completionTokens, includeToolOutput ? "tool_calls" : "stop")
   })
   try {
     const runtime = makeRuntime({
@@ -230,9 +264,7 @@ it('Deliver the same completion regardless of event fragmentation (spec/openai/i
       res.write(event(" ".repeat(Math.min(chunkSize, spaces - start))))
     }
     res.write(event("\n"))
-    const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage })}\n\n`)
-    res.end("data: [DONE]\n\n")
+    endSseWithUsage(res, completionTokens, "stop")
   })
   try {
     const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5" })
@@ -289,12 +321,7 @@ it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normali
     const events: RecordedEvent[] = []
     const runtime = makeRuntime({ OPENAI_API_KEY: "test-openai-key", OPENAI_BASE_URL: srv.endpoint }, events)
     const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<string | GenerateTextResult | TextStreamResult>
-    const strictRead = {
-      name: "READ",
-      description: "Read",
-      strict: true,
-      parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" } }, required: ["path"] },
-    }
+    const strictRead = STRICT_READ_TOOL
     const strictSearch = {
       name: "WEB_SEARCH",
       description: "Search",
@@ -431,18 +458,18 @@ it('Streaming tool call deltas, tool-message pairing repair, lone surrogate sani
   }
 })
 
-it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema compat, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints")', async () => {
+it('Cerebras routing, base URL isolation, capability gating, reasoning replay, schema compat, root union wrapping, and stall guard work end to end (spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for")', async () => {
   assert.strictEqual(shouldEnable({}), false)
   assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "  " }), false)
   assert.strictEqual(shouldEnable({ CEREBRAS_API_KEY: "csk-1" }), true)
   assert.strictEqual(shouldEnable({ EVOLINK_API_KEY: "ev-1" }), true)
 
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k]), () => false),
     "https://api.cerebras.ai/v1",
   )
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
 
@@ -544,6 +571,28 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
       },
     }) as GenerateTextResult
     assert.deepStrictEqual(JSON.parse(unionRes.text), { kind: "ok", n: 7 })
+    assert.strictEqual(srv.requests[0]?.headers.authorization, "Bearer csk-test")
+
+    const vision = await startOpenAiTestServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ choices: [{ message: { content: "Title: Harbor\nDescription: Boats in the harbor." } }] }))
+    })
+    try {
+      const settings = {
+        ELIZA_PROVIDER: "cerebras",
+        CEREBRAS_API_KEY: "csk-test",
+        OPENAI_BASE_URL: srv.endpoint,
+        OPENAI_IMAGE_DESCRIPTION_BASE_URL: vision.endpoint,
+      }
+      const image = "https://example.com/harbor.jpg"
+      await handleImageDescription(makeRuntime(settings), image)
+      const described = await handleImageDescription(makeRuntime({ ...settings, OPENAI_IMAGE_DESCRIPTION_API_KEY: "vision-test" }), image)
+      assert.deepStrictEqual([described, vision.requests.map((request) => request.headers.authorization)], [
+        { title: "Harbor", description: "Boats in the harbor." }, [undefined, "Bearer vision-test"],
+      ])
+    } finally {
+      await vision.stop()
+    }
 
     const metadata: JSONSchema = { type: ["object", "null"], properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false }
     const emptyMeta: JSONSchema = { type: ["object", "null"], additionalProperties: false }
@@ -990,10 +1039,11 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     const customVisionRt = makeRuntime({
       OPENAI_API_KEY: "test-key",
       OPENAI_BASE_URL: srv.endpoint,
+      OPENAI_IMAGE_DESCRIPTION_BASE_URL: `${srv.endpoint}/`,
       OPENAI_IMAGE_DESCRIPTION_MODEL: "custom-vision",
     })
     await handleImageDescription(customVisionRt, "https://example.com/harbor.jpg")
-    assert.strictEqual(srv.requests.at(-1)?.json?.model, "custom-vision")
+    assert.deepStrictEqual([srv.requests.at(-1)?.json?.model, srv.requests.at(-1)?.headers.authorization], ["custom-vision", "Bearer test-key"])
     assert.deepStrictEqual(parseImageDescriptionResponse("A book with title: Dune on its cover."), {
       title: "Image Analysis",
       description: "A book with title: Dune on its cover.",
@@ -1112,12 +1162,7 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
   try {
     const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: srv.endpoint })
     const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<string | GenerateTextResult | TextStreamResult>
-    const strictRead = {
-      name: "READ",
-      description: "Read",
-      strict: true,
-      parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" } }, required: ["path"] },
-    }
+    const strictRead = STRICT_READ_TOOL
     const hidden: readonly JSONSchema[] = [
       wrap({ anyOf: [unclosedObject] }),
       wrap({ type: ["object", "null"] }),

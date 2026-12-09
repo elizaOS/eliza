@@ -171,6 +171,22 @@ public final class NativeHeadersJourney {
     return json(() -> walletBody(agent).getString("proof"));
   }
 
+  private static void scheduledMessagesReview(AgentChannel channel, ChannelPolicy policy, Agent agent, byte[] body) {
+    var paths = Map.of("prepare", ChannelPolicy.MESSAGES_REVIEW_PREPARE_PATH, "commit", ChannelPolicy.MESSAGES_REVIEW_PATH);
+    var routes = List.of(new Group(List.of(List.of("api", "host")), "", paths.values().stream().map(path ->
+      new Route(Method.POST, Delivery.BUFFERED,
+        Arrays.stream(path.substring(1).split("/")).map(Piece::new).toList(), List.of(), 4096L)).toList()));
+    policy.loadRoutes(CallerKind.RENDERER, routes);
+    for (var entry : paths.entrySet()) {
+      int before = agent.frames.size();
+      String step = "messages-" + entry.getKey();
+      emit(step + "-renderer", answered(channel.request(CallerKind.RENDERER, "POST", entry.getValue(), body)));
+      emit(step + "-renderer-frames", agent.frames.size() - before);
+    }
+    policy.loadRoutes(CallerKind.NATIVE, routes);
+    paths.forEach((operation, path) -> emit("messages-" + operation + "-native", answered(channel.request(CallerKind.NATIVE, "POST", path, body))));
+  }
+
   private static JSONObject walletBody(Agent agent) {
     return json(() -> {
       byte[] wire = Base64.getDecoder().decode(agent.last().getJSONObject("payload").getString("bodyBase64"));
@@ -244,6 +260,7 @@ public final class NativeHeadersJourney {
     emit("null-headers-status", answered(channel.request(CallerKind.NATIVE, "POST", PROPOSALS, body, null)));
     emit("null-headers", headersOf(agent.last()));
     wallet(channel, policy, agent);
+    scheduledMessagesReview(channel, policy, agent, body);
     System.exit(0);
   }
 }

@@ -1,0 +1,101 @@
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+module node {
+  import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+  import { connect, type Socket } from "node:net"
+  import { Redacted, Schema } from "effect"
+  import type { ReviewedPhoneMessages, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
+
+  export interface ScheduledMessagesEndpoint {
+    readonly port: number
+    readonly token: Redacted.Redacted<string>
+  }
+
+  const unavailable = { kind: "Unavailable" } as const
+  const maxFrameBytes = 16_384
+  const safeInteger = Schema.Int.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER), Schema.isGreaterThanOrEqualTo(0))
+  const positiveInteger = safeInteger.check(Schema.isGreaterThan(0))
+  const proof = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
+  const nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/))
+  const challenge = Schema.Struct({ nonce })
+  const check = Schema.Struct({ check: positiveInteger, proof: Schema.optionalKey(proof) })
+  const text = Schema.Struct({
+    kind: Schema.Literals(["SMS", "MMS"]), direction: Schema.Literals(["INCOMING", "OUTGOING"]),
+    date: safeInteger, body: Schema.String.check(Schema.isMaxLength(500)),
+  })
+  const result = Schema.Struct({
+    kind: Schema.Literal("Read"), texts: Schema.Array(text).check(Schema.isMaxLength(50)), partial: Schema.Boolean,
+  })
+  const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
+    challenge, check, result, Schema.Struct({ kind: Schema.Literal("Unavailable") }),
+  ])), { onExcessProperty: "error" })
+
+  function signature(secret: string, side: "resident" | "native", nativeNonce: string, residentNonce: string, window: ScheduledMessagesWindow) {
+    return createHmac("sha256", secret).update(
+      ["eliza:scheduled-messages:v1", side, nativeNonce, residentNonce, window.startAt, window.endAt].join("\n"),
+    ).digest("hex")
+  }
+
+  async function exchange(
+    socket: Socket, secret: string, window: ScheduledMessagesWindow,
+    current: () => Promise<boolean>, disconnected: Promise<false>, signal: AbortSignal,
+  ): Promise<ReviewedPhoneMessages> {
+    const decoder = new TextDecoder("utf-8", { fatal: true })
+    let frame = Buffer.alloc(0)
+    let expectedNativeProof: string | undefined
+    let checks = 0
+    for await (const incoming of socket) {
+      const chunk: unknown = incoming
+      if (!Buffer.isBuffer(chunk) || frame.length + chunk.length > maxFrameBytes + 1 || signal.aborted) return unavailable
+      frame = Buffer.concat([frame, chunk])
+      const newline = frame.indexOf(10)
+      if (newline < 0) continue
+      if (newline !== frame.length - 1) return unavailable
+      const decoded = decodeFrame(decoder.decode(frame.subarray(0, newline)))
+      if (decoded._tag !== "Some") return unavailable
+      frame = Buffer.alloc(0)
+      const reply = decoded.value
+      if ("nonce" in reply) {
+        if (expectedNativeProof !== undefined) return unavailable
+        const residentNonce = randomBytes(16).toString("hex")
+        expectedNativeProof = signature(secret, "native", reply.nonce, residentNonce, window)
+        const proof = signature(secret, "resident", reply.nonce, residentNonce, window)
+        socket.write(JSON.stringify({ nonce: residentNonce, proof, ...window }) + "\n")
+      } else if ("check" in reply) {
+        if (expectedNativeProof === undefined || reply.check !== checks + 1) return unavailable
+        if (checks === 0) {
+          if (reply.proof === undefined ||
+            !timingSafeEqual(Buffer.from(reply.proof, "hex"), Buffer.from(expectedNativeProof, "hex"))) return unavailable
+        } else if (reply.proof !== undefined) return unavailable
+        checks += 1
+        const active = await Promise.race([current(), disconnected])
+        if (signal.aborted || socket.destroyed) return unavailable
+        socket.write(JSON.stringify({ check: checks, active }) + "\n")
+        if (!active) return unavailable
+      } else {
+        if (checks < 2 || reply.kind !== "Read" ||
+            !reply.texts.every(({ date }) => date >= window.startAt && date < window.endAt)) return unavailable
+        return reply
+      }
+    }
+    return unavailable
+  }
+
+  /** @throws {never} */
+  export function socketScheduledMessagesReader(endpoint: ScheduledMessagesEndpoint): ScheduledMessagesReader {
+    return async (window, current, signal) => {
+      if (signal.aborted || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return unavailable
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      const socket = connect({ host: "127.0.0.1", port: endpoint.port, signal: deadline })
+      const disconnected = new Promise<false>((resolve) => socket.once("close", () => resolve(false)))
+      try {
+        return await exchange(socket, Redacted.value(endpoint.token), window, current, disconnected, deadline)
+      } catch {
+        return unavailable
+      } finally {
+        socket.destroy()
+      }
+    }
+  }
+}
+
+export { socketScheduledMessagesReader, type ScheduledMessagesEndpoint } from node

@@ -24,13 +24,15 @@ effect function surface(agent: InProcess, path: string, body: unknown) {
   return answerOf(try call(agent, { method: "POST", path: `/api/surface/${path}`, body }))
 }
 
+function isSurfaceChannelService(value: unknown): value is SurfaceChannelService {
+  return typeof value === "object" && value !== null && "currentConnection" in value && "send" in value && typeof value.currentConnection === "function" && typeof value.send === "function"
+}
+
 effect function channelService(agent: InProcess) {
   try host("surface channel start", () => agent.agent.runtime.getServiceLoadPromise(surfaceChannelServiceType))
-  const found = agent.agent.runtime.getService(surfaceChannelServiceType)
-  return try Effect.try(() => {
-    assert.isDefined(found)
-    return found as unknown as SurfaceChannelService
-  })
+  const found: unknown = agent.agent.runtime.getService(surfaceChannelServiceType)
+  if (!isSurfaceChannelService(found)) return try Effect.die("Surface channel service was not registered")
+  return found
 }
 
 effect function routeCall(channel: SurfaceChannel, path: string, body: unknown, signal: AbortSignal = new AbortController().signal) {

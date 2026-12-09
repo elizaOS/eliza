@@ -1,0 +1,317 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import {
+  buildApkReleaseManifest,
+  buildOsOtaManifest,
+  otaDoctor,
+  startLocalOtaServer,
+  validateApkIndexManifest,
+  validateApkReleaseManifest,
+  validateOsOtaManifest,
+  verifyApkChannel,
+  verifyOsChannel,
+} from "../src/release/index.vibe"
+import { productDescriptor } from "../src/image/compose-product.vibe"
+import {
+  writeDefaultLocationMode,
+  writeSharedStorageDefault,
+  writeTelephonyDefaults,
+} from "../src/image/provisioning.vibe"
+import { rewriteFstabAvbOwners, stageVerifiedBoot, VERIFIED_BOOT_TARGETS } from "../src/image/verified-boot.vibe"
+import { readTree, scratch, writeTree } from "./support/scratch.vibe"
+
+const SIGNER = "a".repeat(64)
+const OTHER_SIGNER = "b".repeat(64)
+const DIGEST = "c".repeat(64)
+
+const SAMPLE_FSTAB = [
+  "# sample stock fstab",
+  "system /system ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "system_dlkm /system_dlkm ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "system_ext /system_ext ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "product /product ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "vendor /vendor ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "vendor_dlkm /vendor_dlkm ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "/dev/block/by-name/boot /boot emmc defaults,avb=vbmeta,slotselect",
+  "/dev/block/by-name/init_boot /init_boot emmc defaults,avb=vbmeta,slotselect",
+].join("\n") + "\n"
+
+it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device upstreaming", (it) => {
+  it.effect("validates parameterized APK release and index manifests and rejects downgrades, wrong signers, and cleartext hosts", () =>
+    effect {
+      const policy = {
+        allowedHosts: ["updates.grace.example"],
+        pinnedSignerSha256: SIGNER,
+        expectedSchema: "grace-update/v1",
+        expectedVariant: "tablet",
+        currentVersionCode: 10,
+      }
+      const valid = try buildApkReleaseManifest(
+        {
+          schema: "grace-update/v1",
+          variant: "tablet",
+          versionCode: 11,
+          versionName: "1.1.0",
+          apkUrl: "https://updates.grace.example/grace-11.apk",
+          sha256: DIGEST,
+          sizeBytes: 42_000_000,
+          signerSha256: SIGNER,
+        },
+        policy,
+      )
+      assert.strictEqual(valid.versionCode, 11)
+
+      const downgrade = validateApkReleaseManifest({ ...valid, versionCode: 10 }, policy)
+      assert.isFalse(downgrade.ok)
+      if (!downgrade.ok) assert.isTrue(downgrade.problems.some((p) => p.includes("currentVersionCode")))
+
+      const wrongSigner = validateApkReleaseManifest({ ...valid, signerSha256: OTHER_SIGNER }, policy)
+      assert.isFalse(wrongSigner.ok)
+      if (!wrongSigner.ok) assert.isTrue(wrongSigner.problems.some((p) => p.includes("pinnedSignerSha256")))
+
+      const httpNonLoopback = validateApkReleaseManifest({ ...valid, apkUrl: "http://updates.grace.example/grace-11.apk" }, policy)
+      assert.isFalse(httpNonLoopback.ok)
+
+      const unallowedHost = validateApkReleaseManifest({ ...valid, apkUrl: "https://evil.example/grace-11.apk" }, policy)
+      assert.isFalse(unallowedHost.ok)
+
+      const index = validateApkIndexManifest(
+        {
+          schema: "grace-update/index-v1",
+          defaultVariant: "tablet",
+          variants: { tablet: valid },
+        },
+        { ...policy, expectedIndexSchema: "grace-update/index-v1" },
+      )
+      assert.isTrue(index.ok)
+    },
+  )
+
+  it.effect("validates OS A/B OTA manifests compatible with UpdateChannel", () =>
+    effect {
+      const policy = {
+        allowedHosts: ["ota.grace.example"],
+        product: "grace_frankel",
+        device: "frankel",
+        minBuildTimestamp: 1_790_000_000,
+        currentBuildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/1:user/release-keys",
+      }
+      const manifest = try buildOsOtaManifest(
+        {
+          schema: 1,
+          product: "grace_frankel",
+          device: "frankel",
+          url: "https://ota.grace.example/frankel/ota-2.zip",
+          sha256: DIGEST,
+          sizeBytes: 1_500_000_000,
+          buildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/2:user/release-keys",
+          buildTimestamp: 1_791_000_000,
+        },
+        policy,
+      )
+      assert.strictEqual(manifest.device, "frankel")
+
+      const oldTimestamp = validateOsOtaManifest({ ...manifest, buildTimestamp: 1_790_000_000 }, policy)
+      assert.isFalse(oldTimestamp.ok)
+
+      const wrongDevice = validateOsOtaManifest({ ...manifest, device: "stallion" }, policy)
+      assert.isFalse(wrongDevice.ok)
+    },
+  )
+
+  it.effect("runs local HTTP OTA harness with Range 206 verification, doctor checks, and fault rejection", () =>
+    effect {
+      const apkBytes = new TextEncoder().encode("fake-signed-apk-payload-for-grace-ota-test-1234567890")
+      const osBytes = new TextEncoder().encode("fake-ab-ota-zip-payload-for-pixel10-frankel-1234567890")
+      const server = try startLocalOtaServer({
+        apk: {
+          schema: "grace-update/v1",
+          variant: "tablet",
+          versionCode: 42,
+          versionName: "2.0.0",
+          signerSha256: SIGNER,
+          bytes: apkBytes,
+        },
+        os: {
+          product: "grace_frankel",
+          device: "frankel",
+          buildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/42:user/release-keys",
+          buildTimestamp: 1_791_158_401,
+          bytes: osBytes,
+        },
+      })
+      try Effect.ensuring(
+        effect {
+          const doctor = try otaDoctor({
+            apk: {
+              manifestUrl: server.apkManifestUrl!,
+              verifyArtifact: true,
+              checkRange: true,
+              policy: {
+                allowedHosts: [server.host],
+                pinnedSignerSha256: SIGNER,
+                expectedSchema: "grace-update/v1",
+                expectedVariant: "tablet",
+                allowLoopbackHttp: true,
+              },
+            },
+            os: {
+              manifestUrl: server.osManifestUrl!,
+              verifyArtifact: true,
+              checkRange: true,
+              policy: {
+                allowedHosts: [server.host],
+                product: "grace_frankel",
+                device: "frankel",
+                allowLoopbackHttp: true,
+              },
+            },
+          })
+          assert.isTrue(doctor.healthy)
+          assert.strictEqual(doctor.checks.length, 2)
+          assert.isTrue(server.requests.some((req) => req.status === 206 && req.range === "bytes=0-0"))
+
+          const refusedWithoutLoopback = try verifyApkChannel({
+            manifestUrl: server.apkManifestUrl!,
+            policy: {
+              allowedHosts: [server.host],
+              pinnedSignerSha256: SIGNER,
+              allowLoopbackHttp: false,
+            },
+          })
+          assert.isFalse(refusedWithoutLoopback.ok)
+        },
+        Effect.ignore(tryPromise(() => server.close())),
+      )
+
+      const corruptServer = try startLocalOtaServer({
+        os: {
+          product: "grace_tangorpro",
+          device: "tangorpro",
+          buildFingerprint: "Grace/grace_tangorpro/tangorpro:17/CP3A/99:user/release-keys",
+          buildTimestamp: 1_791_158_499,
+          bytes: osBytes,
+          corruptDigest: true,
+        },
+      })
+      try Effect.ensuring(
+        effect {
+          const failed = try verifyOsChannel({
+            manifestUrl: corruptServer.osManifestUrl!,
+            verifyArtifact: true,
+            policy: {
+              allowedHosts: [corruptServer.host],
+              product: "grace_tangorpro",
+              device: "tangorpro",
+              allowLoopbackHttp: true,
+            },
+          })
+          assert.isFalse(failed.ok)
+          assert.isTrue(failed.problems.some((p) => p.includes("sha256")))
+        },
+        Effect.ignore(tryPromise(() => corruptServer.close())),
+      )
+    },
+  )
+
+  it.effect("stages parameterized verified-boot for pixel10, pixel_tablet, and pixel10a without app hardcoding", () =>
+    effect {
+      const work = try scratch("verified-boot")
+      for (const target of ["pixel10a", "pixel10", "pixel_tablet"] as const) {
+        const spec = VERIFIED_BOOT_TARGETS[target]
+        const sourceRoot = `${work}/${target}-aosp`
+        const features = `${work}/${target}-features`
+        const vendorFiles: Record<string, string> = {}
+        for (const fstab of spec.fstabs) {
+          vendorFiles[`vendor/google_devices/${spec.codename}/proprietary/${fstab}`] = SAMPLE_FSTAB
+        }
+        try writeTree(sourceRoot, vendorFiles)
+        try writeTree(features, { "product.mk": "" })
+        const staged = try stageVerifiedBoot(sourceRoot, features, {
+          target,
+          vendorDirectory: "grace",
+          productName: `grace_${spec.codename}`,
+        })
+        assert.strictEqual(staged.codename, spec.codename)
+        const tree = try readTree(features)
+        assert.isTrue((tree["product.mk"] ?? "").includes("vendor/grace/brand/image-features/verified-boot/Android.mk"))
+        assert.isTrue((tree["verified-boot/Android.mk"] ?? "").includes(`grace_${spec.codename}`))
+        assert.isFalse((tree["verified-boot/BoardConfig.mk"] ?? "").includes("alphaphone"))
+        const firstFstab = tree[`verified-boot/${spec.fstabs[0]}`] ?? ""
+        assert.isTrue(firstFstab.includes("avb=vbmeta_system"))
+        assert.isTrue(firstFstab.includes("avb=vbmeta_vendor"))
+        assert.isTrue(firstFstab.includes("avb=boot"))
+        assert.isTrue(firstFstab.includes("avb=init_boot"))
+      }
+      assert.isTrue((try rewriteFstabAvbOwners(SAMPLE_FSTAB, "test")).includes("avb=vbmeta_system"))
+    },
+  )
+
+  it.effect("writes telephony, location mode, and shared storage provisioning overlays and parses multi-target descriptors", () =>
+    effect {
+      const work = try scratch("provisioning-extra")
+      try writeTree(work, { "product.mk": "" })
+      try writeTelephonyDefaults(work, "ai.eliza.grace")
+      try writeDefaultLocationMode(work, 3)
+      try writeSharedStorageDefault(work, "ai.eliza.grace")
+      const tree = try readTree(work)
+      assert.isTrue((tree["telephony-defaults/overlay/frameworks/base/core/res/res/values/config.xml"] ?? "").includes("config_defaultDialer"))
+      assert.isTrue((tree["location-defaults/overlay/frameworks/base/packages/SettingsProvider/res/values/defaults.xml"] ?? "").includes("<integer name=\"def_location_mode\">3</integer>"))
+      assert.isTrue((tree["shared-storage-default/overlay/frameworks/base/core/res/res/values/config.xml"] ?? "").includes("config_defaultSharedStoragePackage"))
+
+      const frankel = productDescriptor({
+        schemaVersion: 1,
+        target: "pixel10",
+        sourceProfile: "pixel10",
+        vendorDirectory: "grace",
+        productName: "grace_frankel",
+        model: "Grace Phone",
+        brand: "Grace",
+        manufacturer: "Grace",
+        releaseConfig: "bp4a",
+        launcher: { moduleName: "GraceHome", packageName: "ai.eliza.grace" },
+        characteristics: "phone",
+        productProperties: ["persist.sys.timezone=UTC"],
+        pixelConfig: { moduleName: "GraceConfig", packageName: "ai.eliza.grace.config", mimeType: "vnd.android.cursor.dir/vnd.grace.flags" },
+      })
+      assert.isDefined(frankel)
+      assert.isTrue(frankel!.syntaxValid)
+      assert.strictEqual(frankel!.characteristics, "PhoneCharacteristics")
+      assert.deepStrictEqual(frankel!.productProperties, ["persist.sys.timezone=UTC"])
+
+      const tablet = productDescriptor({
+        schemaVersion: 1,
+        target: "pixel_tablet",
+        sourceProfile: "pixel_tablet",
+        vendorDirectory: "grace",
+        productName: "grace_tangorpro",
+        model: "Grace Tablet",
+        brand: "Grace",
+        manufacturer: "Grace",
+        releaseConfig: "bp4a",
+        launcher: { moduleName: "GraceHome", packageName: "ai.eliza.grace" },
+        characteristics: "tablet",
+        pixelConfig: { moduleName: "GraceConfig", packageName: "ai.eliza.grace.config", mimeType: "vnd.android.cursor.dir/vnd.grace.flags" },
+      })
+      assert.isDefined(tablet)
+      assert.isTrue(tablet!.syntaxValid)
+      assert.strictEqual(tablet!.characteristics, "TabletCharacteristics")
+
+      const cfArm64 = productDescriptor({
+        schemaVersion: 1,
+        target: "cuttlefish_arm64",
+        sourceProfile: "cuttlefish",
+        vendorDirectory: "grace",
+        productName: "grace_cf_arm64_phone",
+        model: "Grace Virtual",
+        brand: "Grace",
+        manufacturer: "Grace",
+        releaseConfig: "bp4a",
+        launcher: { moduleName: "GraceHome", packageName: "ai.eliza.grace" },
+      })
+      assert.isDefined(cfArm64)
+      assert.isTrue(cfArm64!.syntaxValid)
+    },
+  )
+})

@@ -44,6 +44,7 @@ import review as V from "../../core/review"
 import attempt as A from "../../core/attempt"
 import permission as P from "../../core/permission"
 import connection as C from "./connection"
+import navigation as G from "../navigation"
 import navigation as N from "./navigation"
 import places as S from "./places"
 
@@ -188,7 +189,7 @@ type Effect =
   | FindPlaces({ ticket: int, query: str })
   | FindForAgent({ query: str })
   | FindOrigins({ ticket: int, query: str })
-  | PlanRoute({ ticket: int, origin: N::Origin, travel: N::Travel, place: int, lat: int, lng: int })
+  | PlanRoute({ ticket: int, origin: N::Origin, travel: G::Travel, place: int, lat: int, lng: int })
   | MakePin({ lat: int, lng: int })
   | ReadDetails({ ticket: int, place: int })
   | StartLocation({ session: int, once: bool })
@@ -904,11 +905,11 @@ pure def lawGoogleOffersNoCoordinatePrompt(m: Maps, lat: int, lng: int): bool =
 ### Directions are asked for a way of travelling the provider offers, and another way asks again from the same start
 
 ```quint
-pure def canChooseTravel(m: Maps, travel: N::Travel): bool =
+pure def canChooseTravel(m: Maps, travel: G::Travel): bool =
   mode(m) == Directions and onScreen(m) and C::working(m.link) and not(C::holding(m.link)) and N::offers(m.link.offer, travel)
     and N::canChooseTravel(m.trip, travel)
 
-pure def chooseTravel(m: Maps, travel: N::Travel): Stepped =
+pure def chooseTravel(m: Maps, travel: G::Travel): Stepped =
   val way = N::chooseTravel(m.trip, travel)
   val trip = N::plan(way, way.origin)
   if (way.origin == N::Unset) { state: { ...m, trip: way }, out: List() }
@@ -1826,14 +1827,14 @@ stores an offered way of travelling before it asks for a fix. The route uses
 that way from the first fix.
 
 ```quint
-pure def canProposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: N::Travel): bool =
+pure def canProposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: G::Travel): bool =
   place > 0 and m.trip.guidance == N::Stopped
     and onScreen(m) and C::working(m.link) and not(C::holding(m.link)) and m.question == NoQuestion
     and coordinatesValid(lat, lng) and N::offers(m.link.offer, travel)
     and ((origin == N::Coordinates or origin == N::SomePlace)
       or (origin == N::MyLocation and P::allows(m.link.location) and C::canLocate(C::stopLocating(m.link), C::Finder)))
 
-pure def proposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: N::Travel): Stepped =
+pure def proposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: G::Travel): Stepped =
   val there = chosen(place, m)
   val way = N::chooseTravel(there.trip, travel)
   val trip = N::plan(way, origin)

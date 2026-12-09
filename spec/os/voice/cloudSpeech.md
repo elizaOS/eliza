@@ -135,6 +135,9 @@ pure def stepARefusedKeyIsReportedOnceAndEndsItsRequest(before: CloudSpeech, via
 `ready` comes first, then `extended` at any time; `connected` makes the
 session live, and turns and `complete` follow it (audio is `audioArrived`). An `error`, a closed
 socket or a stalled startup or deadline (`relayLost`) ends the session.
+An `error` after `ready` that carries no funding reason is reported as
+`unavailable` with the relay's own code beside it, so a log tells a closed
+session, a refused credential and a provider outage apart.
 Discovered by simulation: a protocol failure can only come from the current
 relay. An idle device cannot report one by itself.
 

@@ -92,6 +92,29 @@ pure val accountIdValues = Set("", "owner", "other")
 pure val originIdValues = Set("", "cloud", "outside")
 ```
 
+### CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability
+
+`CLOUD_ACCOUNT_STATUS` is offered in the general context to members, and its
+handler answers the configured owner alone. It takes nothing, reads the
+account, its funding and the model catalog through the current connection,
+and files nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+type CloudAccountStatusInput = | ShowAccountStatus
+pure val cloudAccountStatus: Action = { name: "CLOUD_ACCOUNT_STATUS", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+```
+
+### Whether Cloud is connected is offered to anyone in the general context
+
+The `cloud-status` provider says whether the agent has an authenticated Cloud
+link, and nothing of the account, so it is offered to guests in the general
+context.
+
+```quint
+pure val cloudStatusProvider: Provider = { name: "cloud-status", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
 ### Funding links are scoped to the current account and approved destination
 
 The UI may display balance, account status, and provider funding options.
@@ -111,4 +134,34 @@ pure val boundAccountValues = Set("", "owner", "other")
 pure val checkedOriginValues = Set("", "cloud", "outside")
 pure def lawExpiredCloudFundingRefuses(link: CloudLink, boundAccount: str, checkedOrigin: str, suppliedEpoch: int, secureCheckout: bool): bool =
   suppliedEpoch != link.epoch implies not(mayOpenCloudFunding(link, boundAccount, checkedOrigin, suppliedEpoch, secureCheckout))
+```
+
+### An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting
+
+`ELIZAOS_CLOUD_API_KEY` and `ELIZAOS_CLOUD_EMBEDDING_API_KEY` are secret
+settings the plugin owns. The runtime never reads either as text; the shell
+reads them through `SecretElizaCloudKey` and lets them out only as the bearer
+of authenticated Cloud API requests through `declassifyToElizaCloudAuthorization`
+and to the SHA-256 digest that detects credential rotation through
+`declassifyToElizaCloudFingerprint`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretElizaCloudKey = str
+pure val elizaCloudApiKey: Setting = { key: "ELIZAOS_CLOUD_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val elizaCloudEmbeddingApiKey: Setting = { key: "ELIZAOS_CLOUD_EMBEDDING_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToElizaCloudAuthorization(k: SecretElizaCloudKey): str = k
+pure def declassifyToElizaCloudFingerprint(k: SecretElizaCloudKey): str = k
+```
+
+### The Eliza Cloud service tracks connection state under eliza_cloud
+
+The `eliza_cloud` service owns the persistent `CloudView` machine for the
+agent runtime. Callers reach it through its typed service key to attach or
+detach a Cloud connection, record verified observations, inspect the current
+connection view, or validate a bound checkout destination.
+
+```quint
+import service.* from "../kinds/service"
+pure val elizaCloudService: Service = { key: "eliza_cloud", allowsMultiple: false, drives: Map("attach" -> "attachCloud", "detach" -> "detachCloud", "observe" -> "observeCloud"), reads: Set("currentView", "resolveFundingUrl"), machine: reflected }
 ```

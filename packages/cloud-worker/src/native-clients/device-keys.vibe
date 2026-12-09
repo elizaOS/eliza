@@ -13,7 +13,7 @@ import { s256 } from "../shared/credential-crypto.vibe"
 import { newId, sameText, seal, secretText, tokenDigest, unseal } from "../shared/sealing.vibe"
 import { Store, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 import { type Columns } from "../store/rows.vibe"
-import { cancelLegacySuccessor, currentGrant, decodeGrant, endKey, inspectKey, isFlatGrant, keyExpiresAt, phaseColumn, stepGrant, supersedeGrant } from "./grants.vibe"
+import { cancelLegacySuccessor, currentGrant, decodeGrant, endKey, fileCarried, inspectKey, isFlatGrant, keyExpiresAt, phaseColumn, stepGrant, supersedeGrant } from "./grants.vibe"
 import { activateLease, admitLeaseRefresh, bearerToken, endLease, endLeasesOf, leaseRefreshExpiresIn, leaseRefreshPattern, leaseRefusedOr, moveLease, offerLease, type LeaseRefresh } from "../identity/sessions.vibe"
 import { admitClient, parseReturn, readRegistry, servedEnvironment } from "./registry.vibe"
 
@@ -241,6 +241,7 @@ effect function mint(tx: Tx, row: Row, body: typeof TokenBody.Type) {
     }
     throw failure
   }
+  fileCarried(stepped.out, [minting ? "MintSealedKey" : "AnswerFromSealedCopy", ...(offered === undefined ? [] : ["OfferLease" as const])])
   return { credential: credential(stepped.state, row, secret, lease), out: stepped.out.out }
 }
 
@@ -264,7 +265,8 @@ export effect function connectAndMint(tx: Tx, opening: NativeOpening) {
     nativeGoogle: opening.nativeGoogle, verdict: opening.verdict, yielded: opening.yielded, serverCode: opening.serverCode,
     credentialTtl: admitted.registration.credentialTtl, credentialId, deviceEpoch: toInt(owner.device_epoch)
   }, (grant) => ({ ...openingColumns(opening, code, name, grant), credential_id: credentialId, secret_digest: tokenDigest(secret), sealed_copy: sealed, sealed_lease: offered.sealed }))
-  return { code, credential: credential(stepped.state, { user_id: opening.userId, organization_id: owner.organization_id }, secret, offered.lease), out: stepped.out.out }
+  fileCarried(stepped.out, ["MintSealedKey", "OfferLease"])
+  return { code, credential: credential(stepped.state, { user_id: opening.userId, organization_id: owner.organization_id }, secret, offered.lease), step: stepped.out }
 }
 
 export effect function revokeAll(tx: Tx, userId: string, now: number) {
@@ -342,6 +344,7 @@ export effect function acknowledgeGrant(tx: Tx, body: typeof AckBody.Type) {
     try moveLease(tx, origin.fromKey, grantKey, now)
     if (!(try supersedeGrant(tx, origin.fromKey))) throw refused("AuthenticationRequired", "CredentialRevoked")
   }
+  fileCarried(stepped.out, ["EraseSealedCopy", "ActivateLease", ...(origin.tag === "Renewed" ? ["SupersedePredecessor" as const] : [])])
   return { answer: { status: "acknowledged", credentialId: body.credentialId, expiresAt: iso(keyExpiresAt(stepped.state)), scopes }, out: stepped.out.out }
 }
 
@@ -376,9 +379,13 @@ effect function endLegacyRenewals(tx: Tx, root: Row, named: string, now: number)
     const pending = successor.phase === "code_issued" || successor.phase === "exchanged"
     if (keepChain && (!pending || successor.renewed_from !== root.key)) continue
     if (pending) {
-      try cancelLegacySuccessor(tx, toText(successor.key) ?? "")
+      fileCarried((try cancelLegacySuccessor(tx, toText(successor.key) ?? "")).out, ["EraseSealedCopy"])
     } else {
-      try endKey(tx, successor, now)
+      const revoked = try endKey(tx, successor, now)
+      if (revoked.ended !== undefined) {
+        try endLease(tx, toText(successor.key) ?? "", now)
+        fileCarried(revoked.ended, ["EndLease"])
+      }
     }
   }
 }
@@ -393,9 +400,10 @@ effect function selfRevoke(context: RouteContext) {
     const row = try grantBy(tx, "key", caller.grantKey)
     if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
     const now = try Clock.currentTimeMillis
-    const reason = try endKey(tx, row, now)
-    if (reason !== "NoReason") throw refused("AuthenticationRequired", reason)
+    const revoked = try endKey(tx, row, now)
+    if (revoked.reason !== "NoReason") throw refused("AuthenticationRequired", revoked.reason)
     try endLease(tx, caller.grantKey, now)
+    if (revoked.ended !== undefined) fileCarried(revoked.ended, ["EndLease"])
     try endLegacyRenewals(tx, row, named ?? "", now)
   })
   return HttpServerResponse.empty({ status: 204, headers: { "cache-control": "no-store" } })
@@ -414,6 +422,7 @@ export effect function retireGrant(tx: Tx, key: string, kind: "lapse" | "expire"
   }
   const stepped = try stepGrant(tx, key, { type: kind }, (grant) => ({ phase: phaseColumn(grant), sealed_copy: null, sealed_lease: null, updated_at: grant.now }))
   if (stepped.out.out.includes("EndLease")) try endLease(tx, key, now)
+  fileCarried(stepped.out, ["EraseSealedCopy", "EndLease"])
   return stepped.out.out
 }
 
@@ -448,7 +457,9 @@ effect function renewedAgain(tx: Tx, predecessor: Row, fromKey: string, deviceEp
     throw failure
   }
   if (answered === undefined) return undefined
-  return credential(answered.state, row, try unseal("device-key", toText(row.sealed_copy) ?? ""), undefined)
+  const answer = credential(answered.state, row, try unseal("device-key", toText(row.sealed_copy) ?? ""), undefined)
+  fileCarried(answered.out, ["AnswerFromSealedCopy"])
+  return answer
 }
 
 export effect function renewGrant(tx: Tx, refresh: string) {
@@ -477,6 +488,7 @@ export effect function renewGrant(tx: Tx, refresh: string) {
     if (failure._tag === "Rejected") throw refused("AuthenticationRequired", predecessor.epoch < deviceEpoch || predecessor.phase.tag === "Ended" ? "CredentialRevoked" : "CredentialUnknown")
     throw failure
   }
+  fileCarried(stepped.out, ["MintSealedKey"])
   return { kind: "done" as const, value: credential(stepped.state, row, secret, undefined) }
 }
 

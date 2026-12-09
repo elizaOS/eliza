@@ -3,12 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { scopeMemory } from "../box.ts";
 import { requirementsFor } from "../project.ts";
 import { decodeFromBox, encode, isJobKey, lineReader, type FromBox, type Link, type Numbered, type RunRequest, type ToBox } from "../wire.ts";
 
 const BOX = path.join(import.meta.dirname, "..", "box.ts");
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(read: () => T | undefined, what: string, ms = 120_000): Promise<T> {
@@ -37,7 +38,7 @@ async function runOnBox(script: string, memoryBytes: number) {
   const job = "b".repeat(32);
   if (!isJobKey(job)) throw new Error("not a job key");
   const run: RunRequest = {
-    agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), home, cwd: "", origin: null, originToken: null, packs: null,
+    agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), home, cwd: "", origin: null, upstream: null, packs: null,
     state: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}"), head: null, delivered: null, argv: ["sh", "-c", script], script: null, env: {},
     needs: { ...requirementsFor([{ setup: [], include: [] }], null), memoryBytes, node: process.versions.node }, job, stayOn: null,
   };
@@ -57,10 +58,17 @@ async function runOnBox(script: string, memoryBytes: number) {
   const text = (t: "out" | "err") => frames().map((frame) => (frame.t === t ? Buffer.from(frame.data, "base64").toString() : "")).join("");
   const result = frames().find((frame) => frame.t === "result");
   const files = result?.t === "result" ? execFileSync("git", ["ls-tree", "-r", "--name-only", result.result], { cwd: bare, encoding: "utf8" }).split("\n") : [];
-  return { record: exit.t === "exit" ? exit.record : null, out: text("out"), err: text("err"), files };
+  const ports = frames().flatMap((frame) => (frame.t === "port" && frame.open ? [frame.port] : []));
+  return { record: exit.t === "exit" ? exit.record : null, out: text("out"), err: text("err"), files, ports };
 }
 
 describe("box memory", () => {
+  it("reads a scope's peak and the processes the kernel killed in it from its cgroup files, and nothing from files that are gone", () => {
+    const events = "low 0\nhigh 3\nmax 7\noom 2\noom_kill 2\noom_group_kill 0\n";
+    expect([scopeMemory("12884901888\n", events), scopeMemory("max\n", "oom_kill 0\n"), scopeMemory("", "")])
+      .toEqual([{ peak: 12884901888, oomKills: 2 }, { peak: 0, oomKills: 0 }, { peak: 0, oomKills: 0 }]);
+  });
+
   it("runs a command that asks for more than the box has under a limit below it, records both, and brings gen/ back", async () => {
     const asked = os.totalmem() * 4;
     const { record, out, err, files } = await runOnBox("echo ran; mkdir -p gen; echo x > gen/x.txt", asked);
@@ -69,5 +77,13 @@ describe("box memory", () => {
     expect(record).toMatchObject({ outcome: "exited", exitCode: 0, requestedBytes: asked, cgroupPeakBytes: expect.any(Number) as number });
     expect(record!.limitBytes).toBeLessThanOrEqual(os.totalmem() * 0.9);
     expect(files).toContain("gen/x.txt");
+  }, 300_000);
+});
+
+describe("box ports", () => {
+  it.runIf(process.platform === "linux")("forwards the port a command that is not a watcher listens on once it has run for a few seconds", async () => {
+    const { record, ports } = await runOnBox(`node -e "require('node:net').createServer().listen(0, '127.0.0.1'); setTimeout(() => process.exit(0), 8000)"`, 256 * 1024 ** 2);
+    expect(record).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(ports).toHaveLength(1);
   }, 300_000);
 });

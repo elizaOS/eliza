@@ -23,6 +23,34 @@ export type MapsRefusal = "NoRoute" | "UnsupportedMode" | "UnsupportedRegion" | 
 interface MapsTile {
   readonly contentType: string
   readonly bytes: Uint8Array
+  readonly maxAgeSeconds: number
+  readonly etag?: string
+}
+
+export interface CacheDirectives {
+  readonly maxAge: number
+  readonly staleWhileRevalidate: number
+  readonly mustRevalidate: boolean
+}
+
+const deltaSecondsCap = 2 ** 31
+
+export function deltaSecondsOf(value: string | null | undefined): number {
+  const match = /^"?(\d+)"?$/.exec(value?.trim() ?? "")
+  return match === null ? 0 : Math.min(Number(match[1]), deltaSecondsCap)
+}
+
+export function cacheDirectivesOf(header: string | null | undefined): CacheDirectives {
+  const directives = (header ?? "").split(",").map((part) => {
+    const [name, value] = part.split("=", 2)
+    return { name: name.trim().toLowerCase(), value }
+  })
+  const seconds = (name: string) => {
+    const given = directives.filter((directive) => directive.name === name)
+    return given.length === 1 ? deltaSecondsOf(given[0].value) : 0
+  }
+  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+  return { maxAge: seconds("max-age"), staleWhileRevalidate: seconds("stale-while-revalidate"), mustRevalidate: directives.some(({ name }) => name === "must-revalidate") }
 }
 
 function isMapsRefusal(code: RefusalCode): code is Exclude<MapsRefusal, "ProviderInvalidResponse"> {
@@ -65,7 +93,11 @@ export function mapsCalls(transport: CloudTransport) {
       const answer = await transport.call(route, {
         params: { z: String(tile.z), x: String(tile.x), y: String(tile.y) }, headers: freshKey(route), signal: options.signal
       })
-      return { contentType: answer.headers.get("content-type") ?? "application/octet-stream", bytes: await bytesOf(answer) }
+      const etag = answer.headers.get("etag")
+      return {
+        contentType: answer.headers.get("content-type") ?? "application/octet-stream", bytes: await bytesOf(answer),
+        maxAgeSeconds: cacheDirectivesOf(answer.headers.get("cache-control")).maxAge, ...(etag === null ? {} : { etag })
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
   ModelType,
@@ -6,7 +6,7 @@ import {
   type IAgentRuntime,
   type TextEmbeddingParams,
 } from "@elizaos/core"
-import { Cause, Schema } from "effect"
+import { Cause, Exit, ManagedRuntime, Schema } from "effect"
 import {
   Machine,
   embeddingAdmission,
@@ -23,9 +23,9 @@ import {
   getEmbeddingFallbackBaseURL,
   getEmbeddingFallbackModel,
   getEmbeddingModel,
-  getEndpointAuthHeader,
   hasExplicitDimensions,
   resolveEmbeddingDimension,
+  type EmbeddingApiKey,
   type VectorDimension,
 } from "./config.vibe"
 import { EmbeddingProviderFailed, providerFailure } from "./errors.vibe"
@@ -54,7 +54,7 @@ const decodeReply = Schema.decodeUnknownEffect(EmbeddingReplyWire)
 interface EndpointConfig {
   readonly role: "primary" | "fallback"
   readonly baseUrl: string
-  readonly apiKey: string | undefined
+  readonly apiKey: EmbeddingApiKey | undefined
   readonly model: string
 }
 
@@ -69,39 +69,6 @@ type EmbedRequest =
   | { readonly kind: "EmbedBatch"; readonly texts: readonly string[] }
 
 module node {
-  import { fetchWithConfidentialInference } from "@elizaos/core"
-
-  /** @throws {never} */
-  export function requestEmbedding(
-    url: string,
-    model: string,
-    headers: Record<string, string>,
-    input: string | readonly string[],
-    width: number | undefined,
-    signal: AbortSignal,
-    callerSignal: AbortSignal | undefined,
-    timeoutMs: number,
-  ): Promise<Response> {
-    const signals = callerSignal === undefined
-      ? [signal, AbortSignal.timeout(timeoutMs)]
-      : [signal, callerSignal, AbortSignal.timeout(timeoutMs)]
-    return fetchWithConfidentialInference(
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({
-          model,
-          input,
-          ...(width === undefined ? {} : { dimensions: width }),
-        }),
-        redirect: "error",
-        signal: AbortSignal.any(signals),
-      },
-      globalThis.fetch,
-    )
-  }
-
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
     const out: Record<string, string> = {}
@@ -141,7 +108,8 @@ module node {
     return { message, code, status }
   }
 }
-import { extractErrorInfo, readResponseHeaders, requestEmbedding } from node
+import { extractErrorInfo, readResponseHeaders } from node
+import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
@@ -199,7 +167,7 @@ effect function requestEndpoint(
       requestEmbedding(
         url,
         endpoint.model,
-        getEndpointAuthHeader(endpoint.apiKey),
+        endpoint.apiKey,
         wireInput,
         explicitWidth ? width : undefined,
         signal,
@@ -305,6 +273,62 @@ effect function requestEndpoint(
   }
 }
 
+export type EmbeddingRunEvent =
+  | { readonly type: "beginEmbedding"; readonly inputCount: number; readonly width: number; readonly hasFallback: boolean }
+  | { readonly type: "finishEmbedding"; readonly attempt: EmbeddingAttempt; readonly rows: readonly VectorObservation[] }
+  | { readonly type: "failEmbedding"; readonly attempt: EmbeddingAttempt; readonly allowFallback: boolean }
+  | { readonly type: "cancelEmbedding" }
+
+export interface EmbeddingRunSession {
+  readonly dispatch: (event: EmbeddingRunEvent) => Promise<"accepted" | "refused">
+  readonly observe: () => Promise<EmbeddingRun>
+  readonly dispose: () => Promise<void>
+}
+
+effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
+  if (event.type === "beginEmbedding") {
+    return try run.send({
+      type: "beginEmbedding",
+      inputCount: event.inputCount,
+      width: event.width,
+      hasFallback: event.hasFallback,
+    })
+  }
+  if (event.type === "finishEmbedding") {
+    return try run.send({
+      type: "finishEmbedding",
+      attempt: event.attempt,
+      rows: [...event.rows],
+    })
+  }
+  if (event.type === "failEmbedding") {
+    return try run.send({
+      type: "failEmbedding",
+      attempt: event.attempt,
+      allowFallback: event.allowFallback,
+    })
+  }
+  return try run.send({ type: "cancelEmbedding" })
+}
+
+export function createEmbeddingSession(): EmbeddingRunSession {
+  const rt = ManagedRuntime.make(machine())
+  return {
+    observe: () => rt.runPromise(effect {
+      const m = try Machine
+      return try m.get()
+    }),
+    dispatch: async (ev) => {
+      const ex = await rt.runPromiseExit(effect {
+        const m = try Machine
+        return try stepEmbeddingRun(m, ev)
+      })
+      return Exit.isSuccess(ex) ? "accepted" : "refused"
+    },
+    dispose: () => rt.dispose(),
+  }
+}
+
 effect function embed(
   runtime: IAgentRuntime,
   request: EmbedRequest,
@@ -358,7 +382,7 @@ effect function embed(
   const hasFallback = getEmbeddingFallbackBaseURL(runtime) !== undefined
   provide machine() {
     const run = try Machine
-    let snapshot: EmbeddingRun = run.send({
+    let snapshot: EmbeddingRun = stepEmbeddingRun(run, {
       type: "beginEmbedding",
       inputCount: admitted.count,
       width: admitted.expectedWidth,
@@ -368,7 +392,7 @@ effect function embed(
     }
     if (callerSignal?.aborted) {
       uninterruptible {
-        run.send({ type: "cancelEmbedding" }) catch () => snapshot
+        stepEmbeddingRun(run, { type: "cancelEmbedding" }) catch () => snapshot
       }
       throw abortFailure(callerSignal)
     }
@@ -388,7 +412,7 @@ effect function embed(
           admitted.sendWidth,
           callerSignal,
         )
-        run.send({
+        stepEmbeddingRun(run, {
           type: "finishEmbedding",
           attempt,
           rows: reply.observations,
@@ -413,7 +437,7 @@ effect function embed(
       }
       if (Cause.hasInterrupts(outcome.cause) || callerSignal?.aborted) {
         uninterruptible {
-          run.send({ type: "cancelEmbedding" }) catch () => snapshot
+          stepEmbeddingRun(run, { type: "cancelEmbedding" }) catch () => snapshot
         }
         throw abortFailure(callerSignal)
       }
@@ -427,7 +451,7 @@ effect function embed(
           })
       failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
       const allowFallback = !isConfidentialDenial(failure.code)
-      snapshot = run.send({
+      snapshot = stepEmbeddingRun(run, {
         type: "failEmbedding",
         attempt,
         allowFallback,
@@ -436,7 +460,7 @@ effect function embed(
       }
       if (callerSignal?.aborted) {
         uninterruptible {
-          run.send({ type: "cancelEmbedding" }) catch () => snapshot
+          stepEmbeddingRun(run, { type: "cancelEmbedding" }) catch () => snapshot
         }
         throw abortFailure(callerSignal)
       }
@@ -484,20 +508,21 @@ effect function probeWidth(runtime: IAgentRuntime): number[]!EmbeddingProviderFa
   return Array.from({ length: admitted.width }, (_item, index) => (index === 0 ? 0.1 : 0))
 }
 
-function extractText(params: TextEmbeddingParams | string | null): string | null | undefined {
+function extractText(params: TextEmbeddingParams | string | null | Readonly<Record<string, unknown>>): string | null | undefined {
   if (params === null) return null
   if (typeof params === "string") return params
   if (typeof params === "object" && typeof params.text === "string") return params.text
   return undefined
 }
 
-function extractSignal(params: TextEmbeddingParams | string | null): AbortSignal | undefined {
-  return typeof params === "object" && params !== null ? params.signal : undefined
+function extractSignal(params: TextEmbeddingParams | string | null | Readonly<Record<string, unknown>>): AbortSignal | undefined {
+  if (typeof params !== "object" || params === null || !("signal" in params)) return undefined
+  return params.signal instanceof AbortSignal ? params.signal : undefined
 }
 
 export async function handleTextEmbedding(
   runtime: IAgentRuntime,
-  params: TextEmbeddingParams | string | null,
+  params: TextEmbeddingParams | string | null | Readonly<Record<string, unknown>>,
 ): Promise<number[]> {
   const text = extractText(params)
   if (text === undefined) {

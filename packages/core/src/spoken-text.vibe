@@ -1,12 +1,12 @@
 // spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
-import { REASONING_TAG_NAMES } from "./utils/reasoning-tags.vibe"
+import { REASONING_TAG_NAMES, stripPairedTagBlocks, stripSelfClosingTags, stripUnclosedTagSuffix } from "./utils/reasoning-tags.vibe"
 import { looksLikeStageDirection } from "./utils/stage-directions.vibe"
 
 const NON_SPEECH_TAGS = [...REASONING_TAG_NAMES, "tool_calls?", "tools?"].join(
   "|",
 )
-const NON_SPEECH_BLOCK = new RegExp(
-  `<(${NON_SPEECH_TAGS})(?=[\\s/>])[^>]*>[\\s\\S]*?(?:<\\/\\1>|$)`,
+const NON_SPEECH_TAG_START = new RegExp(
+  `<\\s*(?:${NON_SPEECH_TAGS})(?=[\\s/>])`,
   "gi",
 )
 const INCOMPLETE_NON_SPEECH_TAG = new RegExp(
@@ -24,7 +24,10 @@ function stripUrls(input: string): string {
 
 function stripThinkingAndMarkup(input: string): string {
   let text = input
-  text = text.replace(NON_SPEECH_BLOCK, " ")
+  text = text.replace(NON_SPEECH_TAG_START, " $&")
+  text = stripPairedTagBlocks(text, NON_SPEECH_TAGS)
+  text = stripUnclosedTagSuffix(text, NON_SPEECH_TAGS)
+  text = stripSelfClosingTags(text, NON_SPEECH_TAGS)
   text = text.replace(INCOMPLETE_NON_SPEECH_TAG, " ")
   text = text.replace(/```[\s\S]*?```/g, " ")
 

@@ -1,0 +1,163 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "The structural classifier gives the control's own evidence precedence"; spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"; spec/browser/paymentControl.md, "A payment control gets a pointer for the person only after the money question, and never an agent press"
+import * as PaymentSpec from "../gen/browser__paymentControl.effect.vibe"
+
+export type PaymentEvidenceFacts = PaymentSpec.PaymentEvidence
+export type PaymentGuideControlKind = PaymentSpec.GuideControlKind
+export type PaymentGuideConsequence = PaymentSpec.GuideConsequence
+export type PaymentGuidanceEvidence = PaymentSpec.GuidanceEvidence
+export type PaymentCheckedState = PaymentSpec.CheckedState
+export type PaymentOptInBox = PaymentSpec.OptInBox
+export type PaymentReadyFacts = PaymentSpec.PaymentReady
+export type PaymentHandoffDecision = PaymentSpec.PaymentHandoff
+
+export const hasPositiveMoneyWords = PaymentSpec.positiveMoneyWords
+export const classifyPaymentCommit = PaymentSpec.paymentCommit
+export const isNarrowConsequenceEligible = PaymentSpec.narrowEligible
+export const classifyNarrowConsequence = PaymentSpec.narrowConsequence
+export const classifyRenderedConsequence = PaymentSpec.renderedConsequence
+export const classifyPersonConsequence = PaymentSpec.personConsequence
+export const hasPaymentMoneyHandoff = PaymentSpec.hasMoneyHandoff
+export const classifyReplacementPersonConsequence = PaymentSpec.replacementPersonConsequence
+export const shouldReportOptInBox = PaymentSpec.reportsOptIn
+export const decidePaymentPointer = PaymentSpec.moneyPointer
+export const agentMayPressPaymentConsequence = PaymentSpec.agentMayPressMoney
+
+export interface RenderedControlElement {
+  readonly ref: string
+  readonly tag: string
+  readonly type?: string
+  readonly role?: string
+  readonly label?: string
+  readonly title?: string
+  readonly imgAlt?: string
+  readonly nearbyText?: string
+  readonly disabled?: boolean
+  readonly sensitiveClassification?: string
+  readonly submits?: boolean
+  readonly formIndex?: number
+  readonly checked?: unknown
+}
+
+const AMOUNT_PATTERN = /(?:[$€£¥₹₩]|USD|EUR|GBP|CAD|AUD|JPY)\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})\s*(?:USD|EUR|GBP|CAD|AUD|dollars?|euros?|pounds?)/iu
+const PREPARATION_PATTERN = /\b(?:continue\s+to\s+payment(?:\s+information)?|proceed\s+to\s+(?:checkout|payment)|review\s+(?:payment|order)|enter\s+payment|payment\s+(?:details|information|method)|next:\s*payment)\b/iu
+const PAYMENT_WORDS_PATTERN = /\b(?:pay|purchase|buy\s+now|place\s+order|complete\s+(?:order|purchase|payment)|confirm\s+(?:order|payment|purchase)|checkout|charge|donate|tip|subscribe|send\s+money|transfer\s+funds|pagar|comprar|payer|acheter|bezahlen|kaufen|支払う|購入|支付|购买|결제)\b/iu
+const SECTION_WORDS_PATTERN = /\b(?:payment\s+(?:settings|methods?|options?|history|info|information|details)|billing(?:\s+(?:settings|history|info|details))?|orders?\s+history)\b/iu
+const NON_COMMIT_PATTERN = /\b(?:sign\s*in|log\s*in|lookup|look\s+up|search|verify|verification|help|support|cancel|back|close|dismiss|reset|clear)\b/iu
+const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu
+const FUNDING_CLASSIFICATION_PATTERN = /\b(?:card|credit|debit|bank|account|routing|iban|cvv|cvc|iban|ach)\b/iu
+const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price|total\s+to\s+pay|total\s+today|subtotal)\s*:?\s*(?:[$€£¥₹₩]|USD|EUR|GBP)?\s*\d/iu
+const EXCLUDED_TOTAL_PATTERN = /\b(?:total\s+(?:still\s+)?due|amount\s+(?:due|owed|outstanding)|balance\s+(?:due|owed|outstanding)|still\s+due|owed|outstanding)\b/iu
+const OPT_IN_WORDS_PATTERN = /\b(?:subscribe|auto[-\s]?renew|recurring|save\s+card|marketing|newsletter|protect|insurance|warranty|add[-\s]?on|tip|donation|membership|terms|charge)\b/iu
+
+export function rawElementName(element: RenderedControlElement): string {
+  return [element.label, element.title, element.imgAlt]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .map((part) => part.trim())
+    .join(" ")
+    .trim()
+}
+
+function isFieldElement(element: RenderedControlElement): boolean {
+  const tag = element.tag.toLowerCase()
+  const type = (element.type ?? "").toLowerCase()
+  if (tag === "textarea" || tag === "select") return true
+  if (tag !== "input") return false
+  return type !== "submit" && type !== "button" && type !== "image" && type !== "reset"
+}
+
+function isLinkElement(element: RenderedControlElement): boolean {
+  const tag = element.tag.toLowerCase()
+  const role = (element.role ?? "").toLowerCase()
+  return tag === "a" || role === "link"
+}
+
+function isSelectionField(element: RenderedControlElement): boolean {
+  const tag = element.tag.toLowerCase()
+  const type = (element.type ?? "").toLowerCase()
+  return tag === "input" && (type === "radio" || type === "checkbox")
+}
+
+function sendsFormControl(element: RenderedControlElement): boolean {
+  if (element.submits === true) return true
+  const type = (element.type ?? "").toLowerCase()
+  if (type === "submit" || type === "image") return true
+  return element.tag.toLowerCase() === "button" && type === "" && typeof element.formIndex === "number" && Number.isInteger(element.formIndex)
+}
+
+export function extractPaymentEvidence(
+  control: RenderedControlElement | undefined,
+  pageElements: readonly RenderedControlElement[],
+  pageText: string,
+): PaymentEvidenceFacts {
+  if (control === undefined) {
+    return {
+      elementPresent: false, disabled: false, sensitive: false, fieldElement: false, explicitPreparation: false,
+      ownMoney: false, payWords: false, sectionWords: false, linkElement: false, nonCommitName: false, sendsForm: false,
+      formFunding: false, addToCart: false, allSelectionFields: false, formMoney: false, editableAmount: false, pageTotal: false,
+    }
+  }
+  const name = rawElementName(control)
+  const formIndex = typeof control.formIndex === "number" && Number.isInteger(control.formIndex) ? control.formIndex : undefined
+  const sameForm = formIndex === undefined ? [] : pageElements.filter((el) => el.ref !== control.ref && el.formIndex === formIndex)
+  const formFields = sameForm.filter(isFieldElement)
+  const formFunding = sameForm.some((el) => typeof el.sensitiveClassification === "string" && FUNDING_CLASSIFICATION_PATTERN.test(el.sensitiveClassification))
+  const allSelectionFields = formFields.length > 0 && formFields.every(isSelectionField)
+  const formMoney = (typeof control.nearbyText === "string" && AMOUNT_PATTERN.test(control.nearbyText))
+    || sameForm.some((el) => AMOUNT_PATTERN.test(rawElementName(el)) || (typeof el.nearbyText === "string" && AMOUNT_PATTERN.test(el.nearbyText)))
+  const editableAmount = formFields.some((el) => /\b(?:amount|donation|tip|price|pay)\b/iu.test(rawElementName(el)))
+  const pageTotal = QUALIFYING_TOTAL_PATTERN.test(pageText) && !EXCLUDED_TOTAL_PATTERN.test(pageText)
+  return {
+    elementPresent: true,
+    disabled: control.disabled === true,
+    sensitive: typeof control.sensitiveClassification === "string" && control.sensitiveClassification.trim().length > 0,
+    fieldElement: isFieldElement(control),
+    explicitPreparation: PREPARATION_PATTERN.test(name),
+    ownMoney: AMOUNT_PATTERN.test(name),
+    payWords: PAYMENT_WORDS_PATTERN.test(name),
+    sectionWords: SECTION_WORDS_PATTERN.test(name),
+    linkElement: isLinkElement(control),
+    nonCommitName: NON_COMMIT_PATTERN.test(name),
+    sendsForm: sendsFormControl(control),
+    formFunding,
+    addToCart: ADD_TO_CART_PATTERN.test(name),
+    allSelectionFields,
+    formMoney,
+    editableAmount,
+    pageTotal,
+  }
+}
+
+export function observeOptInCheckedState(raw: unknown): PaymentCheckedState {
+  if (raw === false) return "BoxClear"
+  if (raw === true) return "BoxChecked"
+  return "BoxUnknown"
+}
+
+export interface NamedOptInBox {
+  readonly ref: string
+  readonly name: string
+  readonly state: Exclude<PaymentCheckedState, "BoxClear">
+}
+
+export function findReportedOptInBoxes(
+  controlFormIndex: number | undefined,
+  pageElements: readonly RenderedControlElement[],
+): readonly NamedOptInBox[] {
+  const boundForm = typeof controlFormIndex === "number" && Number.isInteger(controlFormIndex)
+  const reported: NamedOptInBox[] = []
+  for (const element of pageElements) {
+    const name = rawElementName(element)
+    const state = observeOptInCheckedState(element.checked)
+    const box: PaymentOptInBox = {
+      choice: isSelectionField(element) || element.role === "checkbox" || element.role === "switch",
+      enabledBox: element.disabled !== true,
+      optInWords: OPT_IN_WORDS_PATTERN.test(name),
+      sameForm: boundForm && element.formIndex === controlFormIndex,
+      observedState: state,
+    }
+    if (shouldReportOptInBox(boundForm, box) && state !== "BoxClear") {
+      reported.push({ ref: element.ref, name: name.length > 0 ? name : element.ref, state })
+    }
+  }
+  return reported
+}

@@ -1,6 +1,7 @@
 // spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
 import type { SlackDraftView } from "@elizaos/plugin-slack-client"
 import { Machine as ReviewedMachine, machine as reviewedMachine, type Event as ReviewedEvent, type SlackSendPhase } from "../../gen/slack__reviewedSend.effect.vibe"
+import { fileReceipt } from "../../gen/_machine.ts"
 import { slackTsMicros } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
@@ -40,6 +41,7 @@ export interface SlackDrafts {
   list(): readonly SlackDraftView[]!!
   revise(id: string, text: string): SlackDraftView!SlackDraftRefused
   approve(id: string, revision: number): SlackDraftView!SlackDraftRefused
+  check(id: string): SlackDraftView!SlackDraftRefused
   decline(id: string): SlackDraftView!SlackDraftRefused
 }
 
@@ -73,10 +75,9 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
   }
 
   effect function moved(id: string, draft: Draft, event: ReviewedEvent) {
-    const step = draft.machine.send(event) catch effect () => {
+    return draft.machine.send(event) catch effect () => {
       throw new SlackDraftRefused({ code: "SLACK_DRAFT_STALE", message: "That Slack draft changed or was already decided. Review it again." })
     }
-    return step.out
   }
 
   effect function settled(id: string, draft: Draft) {
@@ -110,24 +111,41 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
     approve: effect (id, revision) => {
       const draft = try find(id)
       const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
-      const out = try moved(id, draft, { type: "approve", revision })
-      for (const effectOut of out) {
+      const approved = try moved(id, draft, { type: "approve", revision })
+      for (const effectOut of approved.out) {
         if (effectOut.tag !== "PostSlackDraft") continue
         const outcome = workspaces.send(draft.request.accountId, draft.request.channel, draft.text, draft.request.threadTs) catch () => ({ kind: "not_sent" as const, reason: "signed_out" })
+        if (outcome.kind === "not_sent") {
+          try moved(id, draft, { type: "refused" })
+          continue
+        }
+        fileReceipt("slack__reviewedSend", effectOut.tag, approved)
         if (outcome.kind === "sent") {
           draft.ts = outcome.ts
           try moved(id, draft, { type: "posted" })
-        } else if (outcome.kind === "not_sent") {
-          try moved(id, draft, { type: "refused" })
-        } else {
-          const readBack = try moved(id, draft, { type: "lost" })
-          if (readBack.some((next) => next.tag === "ReadBackSlackDraft")) {
-            const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
-            if (found !== undefined) draft.ts = found
-            try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
-          }
+          continue
+        }
+        const lost = try moved(id, draft, { type: "lost" })
+        for (const next of lost.out) {
+          if (next.tag !== "ReadBackSlackDraft") continue
+          const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
+          if (found !== undefined) draft.ts = found
+          fileReceipt("slack__reviewedSend", next.tag, lost)
+          try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
         }
       }
+      return try settled(id, draft)
+    },
+    check: effect (id) => {
+      const draft = try find(id)
+      const state = try draft.machine.get()
+      if (state.phase !== "SlackUnconfirmed") {
+        throw new SlackDraftRefused({ code: "SLACK_DRAFT_STALE", message: "Only an unconfirmed Slack draft can be checked." })
+      }
+      const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
+      const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
+      if (found !== undefined) draft.ts = found
+      try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
       return try settled(id, draft)
     },
     decline: effect (id) => {

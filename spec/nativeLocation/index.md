@@ -49,3 +49,12 @@ pure val fixValues = Set(
 pure val nowMsValues = Set(0, 1000, 2000)
 pure val maxAgeMsValues = Set(-1, 0, 999, 1000)
 ```
+
+### An active watch keeps its identity until cleared
+
+While a watch is active, no transition can replace its watch identifier in place; clearing stops publishing while preserving the retired identifier until a new watch is registered.
+
+```quint
+pure def stepActiveWatchKeepsIdentity(before: LocationWatch, after: LocationWatch): bool =
+  before.watching implies after.watchId == before.watchId
+```

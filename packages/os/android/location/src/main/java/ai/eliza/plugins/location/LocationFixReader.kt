@@ -156,6 +156,13 @@ class LocationFixReader(private val context: Context) {
             ?: throw IllegalStateException("No enabled location provider supports the requested accuracy and permission")
     }
 
+    fun lastFreshLocation(accuracy: String, maxAgeMs: Long): Location? {
+        if (maxAgeMs <= 0) return null
+        val cached = manager.getLastKnownLocation(selectProvider(accuracy)) ?: return null
+        val ageNanos = SystemClock.elapsedRealtimeNanos() - cached.elapsedRealtimeNanos
+        return cached.takeIf { ageNanos >= 0 && ageNanos / 1_000_000 <= maxAgeMs }
+    }
+
     fun watchPosition(
         accuracy: String,
         intervalMs: Long,
@@ -196,16 +203,10 @@ class LocationFixReader(private val context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper())
         require(timeoutMs > 0) { "timeout must be positive" }
         require(maxAgeMs >= 0) { "maxAge must be non-negative" }
-        val provider = selectProvider(accuracy)
-        if (maxAgeMs > 0) {
-            val cached = manager.getLastKnownLocation(provider)
-            if (cached != null) {
-                val ageNanos = SystemClock.elapsedRealtimeNanos() - cached.elapsedRealtimeNanos
-                if (ageNanos >= 0 && ageNanos / 1_000_000 <= maxAgeMs) {
-                    onLocation(cached, true)
-                    return RequestHandle { }
-                }
-            }
+        val cached = lastFreshLocation(accuracy, maxAgeMs)
+        if (cached != null) {
+            onLocation(cached, true)
+            return RequestHandle { }
         }
         var settled = false
         lateinit var subscription: RequestHandle

@@ -1,0 +1,12 @@
+// spec/core/semaphore.md, "A permit is always available or owned by one caller"
+import { assert, it } from "@effect/vitest"
+import { Semaphore } from "../src/utils/task-scheduling.vibe"
+
+it("releasing a semaphore more times than it was acquired creates no extra permit (spec/core/semaphore.md, \"A permit is always available or owned by one caller\")", async () => {
+  const semaphore = new Semaphore(1)
+  await semaphore.acquire()
+  assert.strictEqual(semaphore.availablePermits, 0)
+  semaphore.release()
+  semaphore.release()
+  assert.strictEqual(semaphore.availablePermits, 1)
+})

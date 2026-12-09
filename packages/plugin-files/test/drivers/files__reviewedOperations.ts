@@ -2,11 +2,11 @@
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { Clock, Effect, FileSystem, Layer, Path, PlatformError } from "effect";
+import { Clock, Effect, Exit, FileSystem, Layer, Path, PlatformError } from "effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { FilesVolume, TRASH } from "@elizaos/plugin-files-client";
+import { decodeRecord, FilesVolume, TRASH } from "@elizaos/plugin-files-client";
 import type { Driver, Options } from "../../gen/files__reviewedOperations.conformance.ts";
-import type { Event, TrashPhase, TrashRow } from "../../gen/files__reviewedOperations.ts";
+import type { Event, TrashRow } from "../../gen/files__reviewedOperations.ts";
 import { localVolume } from "../../src/storage/local-volume.vibe";
 
 type Volume = FilesVolume["Service"];
@@ -73,18 +73,9 @@ function fsFailure(method: string, target: string): PlatformError.PlatformError 
   });
 }
 
-function isTrashPhase(value: unknown): value is TrashPhase {
-  return value === "Visible" || value === "Journaled" || value === "InTrash" || value === "MoveFailed" || value === "Expiring" || value === "Gone";
-}
-
 function parseTrashRow(raw: string): TrashRow | undefined {
-  const parsed: unknown = JSON.parse(raw);
-  if (typeof parsed !== "object" || parsed === null || !("row" in parsed)) return undefined;
-  const row = parsed.row;
-  if (typeof row !== "object" || row === null) return undefined;
-  if (!("phase" in row) || !("journal" in row) || !("resident" in row) || !("deletedAt" in row)) return undefined;
-  if (!isTrashPhase(row.phase) || typeof row.journal !== "boolean" || typeof row.resident !== "boolean" || typeof row.deletedAt !== "number") return undefined;
-  return { phase: row.phase, journal: row.journal, resident: row.resident, deletedAt: row.deletedAt };
+  const exit = Effect.runSyncExit(decodeRecord(raw));
+  return Exit.isSuccess(exit) ? exit.value.row : undefined;
 }
 
 async function services(): Promise<{ readonly fs: FileSystem.FileSystem; readonly path: Path.Path }> {
@@ -328,6 +319,27 @@ function targetFor(row: Extract<Event, { type: "journal" }>["row"]): string {
   return itemPath;
 }
 
+async function raceControlledWork<A>(
+  entity: Entity,
+  work: Effect.Effect<A, unknown, never>,
+  arm: (onPaused: () => void) => void,
+  disarm: () => void,
+): Promise<"paused" | "finished"> {
+  const paused = deferred<void>();
+  arm(() => paused.resolve());
+  const completion = deferred<void>();
+  entity.control.activeDone = completion.promise;
+  const running = runOf(entity, work).finally(() => {
+    completion.resolve();
+  });
+  const outcome = await Promise.race([
+    paused.promise.then(() => "paused" as const),
+    running.then(() => "finished" as const),
+  ]);
+  disarm();
+  return outcome;
+}
+
 async function sendJournal(entity: Entity, event: Extract<Event, { type: "journal" }>): Promise<"accepted" | "refused"> {
   const { control } = entity;
   if (control.gate.kind !== "idle" || event.op !== "Trash" || event.at < 0) return "refused";
@@ -342,20 +354,13 @@ async function sendJournal(entity: Entity, event: Extract<Event, { type: "journa
     }
   }
   control.now = event.at;
-  const paused = deferred<void>();
-  control.onBeforeMove = () => paused.resolve();
-  const completion = deferred<void>();
-  control.activeDone = completion.promise;
-  const work = runOf(entity, entity.volume.trash({ paths: [path], ...(reviewed === undefined ? {} : { reviewed }) })).finally(() => {
-    completion.resolve();
-  });
-  const outcome = await Promise.race([
-    paused.promise.then(() => "paused" as const),
-    work.then(() => "finished" as const),
-  ]);
-  if (outcome === "paused") return "accepted";
-  control.onBeforeMove = undefined;
-  return "refused";
+  const outcome = await raceControlledWork(
+    entity,
+    entity.volume.trash({ paths: [path], ...(reviewed === undefined ? {} : { reviewed }) }),
+    (notify) => { control.onBeforeMove = notify; },
+    () => { control.onBeforeMove = undefined; },
+  );
+  return outcome === "paused" ? "accepted" : "refused";
 }
 
 async function sendMoveToTrash(entity: Entity, event: Extract<Event, { type: "moveToTrash" }>): Promise<"accepted" | "refused"> {
@@ -398,18 +403,12 @@ async function sendPrune(entity: Entity, event: Extract<Event, { type: "prune" }
   control.now = event.at;
   control.pruneHit = false;
   control.pruneErase = event.erased;
-  const paused = deferred<void>();
-  control.onBeforeCompletePrune = () => paused.resolve();
-  const completion = deferred<void>();
-  control.activeDone = completion.promise;
-  const work = runOf(entity, entity.volume.trashList()).finally(() => {
-    completion.resolve();
-  });
-  const outcome = await Promise.race([
-    paused.promise.then(() => "paused" as const),
-    work.then(() => "finished" as const),
-  ]);
-  control.onBeforeCompletePrune = undefined;
+  const outcome = await raceControlledWork(
+    entity,
+    entity.volume.trashList(),
+    (notify) => { control.onBeforeCompletePrune = notify; },
+    () => { control.onBeforeCompletePrune = undefined; },
+  );
   if (outcome === "paused") return "accepted";
   return control.pruneHit ? "accepted" : "refused";
 }

@@ -189,7 +189,7 @@ describe("WP5 Inference: chat completions", () => {
       return observed
     }) }
     const retireOffer = cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "finish verified account journey"]))
-    const revoked = try provideService(retireOffer, Clock.Clock, retirementClock)
+    const revoked = try (effect { provide Clock.Clock = retirementClock { return try retireOffer } })
     const [retiredGrant] = try sql(cloud, "SELECT revoked_at FROM personal_compute_grants WHERE id=$1", [grantId])
     const noOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "repeat retirement"]))
     const noGrant = try cloud.inside(operate(["grants", "revoke", "--grant-id", grantId, "--reason", "repeat grant retirement"]))
@@ -394,7 +394,10 @@ describe("WP5 Inference: chat completions", () => {
     }))
     const whole = try chat(expensive, {}, accessToken)
     const streamed = try chat({ ...expensive, stream: true }, {}, accessToken)
-    const reply = Schema.Struct({ model: Schema.String, choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })) })
+    schema reply {
+      readonly model: string
+      readonly choices: ReadonlyArray<{ readonly message: { readonly content: string } }>
+    }
     const answer = try Schema.decodeUnknownEffect(reply)(whole.body)
     const parsed = try chunks(String(streamed.body))
     try settledCount(cloud, organizationId, 2)

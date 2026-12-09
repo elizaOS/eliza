@@ -117,15 +117,17 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   const offsets = [utcOffsetAt(wall - 86_400_000, timeZone), wallOffset, utcOffsetAt(wall + 86_400_000, timeZone)]
     .filter((offset) => offset !== undefined)
   const candidates = [...new Set(offsets.map((offset) => wall - offset))].sort((left, right) => left - right)
-  let forward: { readonly instant: number; readonly shift: number } | undefined
+  let earliestForward: { readonly instant: number; readonly shift: number } | undefined
   for (const candidate of candidates) {
     const offset = utcOffsetAt(candidate, timeZone)
     if (offset === undefined) continue
-    const shift = candidate + offset - wall
-    if (shift === 0) return candidate
-    if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
+    const delta = candidate + offset - wall
+    if (delta === 0) return candidate
+    if (delta > 0 && (earliestForward === undefined || delta < earliestForward.shift)) {
+      earliestForward = { instant: candidate, shift: delta }
+    }
   }
-  return forward?.instant ?? first
+  return earliestForward?.instant ?? first
 }
 
 function dueInstant(item: ReminderItem | undefined, timeZone: string): number | null {

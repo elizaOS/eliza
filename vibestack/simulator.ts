@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type * as BinaryManager from "@informalsystems/quint/dist/src/rust/binaryManager.js";
 import type * as CliCommands from "@informalsystems/quint/dist/src/cliCommands.js";
@@ -17,11 +16,13 @@ export const compiledAs = (name: string) => `${name}.expr.json`;
 /** What a job is asked of this process (run.ts, `serve`): a command and its arguments, in a directory that holds its files. */
 export interface Job { cwd: string; args: string[] }
 /** What this process says while it runs: that it is ready, what a job writes, and how the job ended. */
-export type Said = { ready: true } | { stream: "stdout" | "stderr"; chunk: string } | { status: number };
+export type Said = { ready: true } | { stream: "stdout" | "stderr"; chunk: string } | { status: number; retire?: true };
 
 const RUNNABLE_ACTION = /^(?:(?:init|step|probe)$|eval_witnessStep_|eval_.+__[12]$)/;
 const TABLE_CACHE_MAX_ENTRIES = 8;
 const TABLE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const MAX_EVALUATOR_STDOUT_BYTES = 256 * 1024 * 1024;
+const MAX_EVALUATOR_STDERR_BYTES = 64 * 1024;
 const NEEDS_JSON_BIG = /(?:^|[:[,\s])-?\d{16,}|"(?:constructor|__proto__)"\s*:/;
 const UNSERIALIZABLE = Symbol("unserializable");
 
@@ -109,6 +110,47 @@ async function compile(input: string, main: string) {
     (d.kind === "def" && (d.qualifier === "val" || (d.qualifier === "action" && RUNNABLE_ACTION.test(d.name))) ? [d.name] : [])) ?? [];
   for (const name of names) fs.writeFileSync(compiledAs(name), quint.json.stringify(quint.toExpr(typed, name).unwrap(), quint.bigintCheckerReplacer));
   fs.writeFileSync(TABLE, quint.json.stringify(typed.resolver.table, quint.bigintCheckerReplacer));
+  return 0;
+}
+
+/** The file an `evaluate` writes: one state, whose fields are the values asked for. */
+export const VALUES = "values.itf.json";
+
+/**
+ * `evaluate <input> --main <module> --out <ir>`: the IR of a typecheck, or its errors, where a typecheck writes them;
+ * and, where there is no error, the value of every `pure val` of the module named `eval_…`, as one state of a trace.
+ * Quint evaluates them here, in this process: nothing is simulated.
+ */
+async function evaluate(input: string, main: string, out: string) {
+  const quint = await loadParser();
+  const typed = await (await (await quint.load({ input, main, out })).asyncChain(quint.parse)).asyncChain(quint.typecheck);
+  quint.writeOutputToJson(out, typed.isRight() ? typed.value : typed.value.stage);
+  if (typed.isLeft()) return 1;
+  const names = typed.value.modules.find((m) => m.name === main)?.declarations.flatMap((d) => (d.kind === "def" && d.qualifier === "pureval" && d.name.startsWith("eval_") ? [d.name] : [])) ?? [];
+  const [{ Evaluator }, { newTraceRecorder }, { newRng }, { toItf }] = await Promise.all([
+    import("@informalsystems/quint/dist/src/runtime/impl/evaluator.js"),
+    import("@informalsystems/quint/dist/src/runtime/trace.js"),
+    import("@informalsystems/quint/dist/src/rng.js"),
+    import("@informalsystems/quint/dist/src/itf.js"),
+  ]);
+  const rng = newRng(1n);
+  const evaluator = new Evaluator(typed.value.resolver.table, newTraceRecorder(0, rng, 1), rng);
+  const asked = quint.toExpr(typed.value, `{ ${names.map((name) => `${name}: ${name}`).join(", ")} }`).unwrap();
+  const state = evaluator.evaluate(asked);
+  if (state.isLeft()) {
+    // Which of them could not be computed, each on its own, for the error to name what was asked.
+    for (const name of names) {
+      const one = evaluator.evaluate(quint.toExpr(typed.value, name).unwrap());
+      if (one.isLeft()) console.error(`error: ${name}: ${one.value.message ?? one.value.code}`);
+    }
+    return 2;
+  }
+  const trace = toItf(names, [state.value]);
+  if (trace.isLeft()) {
+    console.error(`error: ${trace.value}`);
+    return 2;
+  }
+  fs.writeFileSync(VALUES, quint.json.stringify(trace.value, quint.bigintCheckerReplacer));
   return 0;
 }
 
@@ -228,15 +270,57 @@ async function run(input: string, o: { main: string; step: string; invariant: st
   evaluator.stdin!.write(prefix);
   evaluator.stdin!.write(tableBuf);
   evaluator.stdin!.end(suffix);
-  let answer = "";
-  createInterface({ input: evaluator.stdout!, terminal: false }).on("line", (line) => { if (line.trimStart()[0] !== "{") console.log(line); else answer = line; });
-  evaluator.stderr!.resume();
+  const stdoutChunks: Buffer[] = [];
+  let stdoutBytes = 0;
+  let stdoutOverflow = false;
+  evaluator.stdout!.on("data", (chunk: Buffer) => {
+    stdoutBytes += chunk.length;
+    if (stdoutBytes > MAX_EVALUATOR_STDOUT_BYTES) {
+      if (!stdoutOverflow) {
+        stdoutOverflow = true;
+        evaluator.kill("SIGKILL");
+      }
+      return;
+    }
+    stdoutChunks.push(chunk);
+  });
+  const stderrChunks: Buffer[] = [];
+  let stderrBytes = 0;
+  evaluator.stderr!.on("data", (chunk: Buffer) => {
+    if (stderrBytes >= MAX_EVALUATOR_STDERR_BYTES) return;
+    const keep = chunk.subarray(0, MAX_EVALUATOR_STDERR_BYTES - stderrBytes);
+    stderrChunks.push(keep);
+    stderrBytes += keep.length;
+  });
   const [code, killed] = await new Promise<[number | null, NodeJS.Signals | null]>((settle) => {
     evaluator.once("error", () => settle([null, null]));
     evaluator.once("close", (exit, by) => settle([exit, by]));
   });
   evaluating = undefined;
-  if (code !== 0 || killed) return 2;
+  if (stdoutOverflow) {
+    console.error(`error: Quint evaluator output exceeded ${MAX_EVALUATOR_STDOUT_BYTES} bytes`);
+    return 2;
+  }
+  let answer = "";
+  const fullStdout = stdoutChunks.length === 1 ? stdoutChunks[0].toString("utf8") : Buffer.concat(stdoutChunks).toString("utf8");
+  for (let start = 0; start < fullStdout.length;) {
+    const nl = fullStdout.indexOf("\n", start);
+    const end = nl < 0 ? fullStdout.length : nl;
+    const lineEnd = end > start && fullStdout.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    let firstNonSpace = start;
+    while (firstNonSpace < lineEnd && fullStdout.charCodeAt(firstNonSpace) <= 32) firstNonSpace++;
+    if (firstNonSpace < lineEnd && fullStdout.charCodeAt(firstNonSpace) === 123) {
+      answer = fullStdout.slice(start, lineEnd);
+    } else if (lineEnd > start || nl >= 0) {
+      console.log(fullStdout.slice(start, lineEnd));
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  if (code !== 0 || killed) {
+    if (stderrChunks.length) console.error(Buffer.concat(stderrChunks).toString("utf8").trimEnd());
+    return 2;
+  }
   const result = NEEDS_JSON_BIG.test(answer) ? (await loadJsonBig())(answer) : JSON.parse(answer);
   const bestTraces = result.bestTraces as { result: boolean; states: { states: Record<string, unknown>[] } }[];
   const first = bestTraces[0]?.states.states[0];
@@ -246,6 +330,10 @@ async function run(input: string, o: { main: string; step: string; invariant: st
       const baseVars = Object.keys(firstNormalized);
       const vars = o.mbt ? [...baseVars, "mbt::actionTaken", "mbt::nondetPicks"] : baseVars;
       const cwd = process.cwd();
+      const description = `Created by Quint on ${new Date().toString()}`;
+      const timestamp = Date.now();
+      const bundleMode = o.itf.endsWith("bundle.itf.json");
+      const bundledPayloads: unknown[] = [];
       for (let index = 0; index < bestTraces.length; index++) {
         const trace = bestTraces[index];
         const rawStates = trace.states.states;
@@ -261,20 +349,27 @@ async function run(input: string, o: { main: string; step: string; invariant: st
           states.push({ "#meta": { index: i }, ...(norm as Record<string, unknown>) });
         }
         if (!ok) continue;
-        const filename = expandOutItf(o.itf, index, o.traces > 1);
         const payload = {
           "#meta": {
             format: "ITF",
             "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
             source: input,
             status: trace.result ? "ok" : "violation",
-            description: `Created by Quint on ${new Date().toString()}`,
-            timestamp: Date.now(),
+            description,
+            timestamp,
           },
           vars,
           states,
         };
-        fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        if (bundleMode) {
+          bundledPayloads.push(payload);
+        } else {
+          const filename = expandOutItf(o.itf, index, o.traces > 1);
+          fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        }
+      }
+      if (bundleMode && bundledPayloads.length > 0) {
+        fs.writeFileSync(path.resolve(cwd, o.itf), JSON.stringify(bundledPayloads));
       }
     }
   }
@@ -287,6 +382,7 @@ function answer(args: string[]) {
   const { positionals: [command, input], values } = parseArgs({ args, allowPositionals: true, options: { out: text, main: text, step: text, invariant: text, "max-samples": text, "max-steps": text, "n-traces": text, "n-threads": text, seed: text, mbt: { type: "boolean", default: false }, "out-itf": text } });
   if (command === "typecheck") return typecheck(input, values.out);
   if (command === "compile") return compile(input, values.main);
+  if (command === "evaluate") return evaluate(input, values.main, values.out);
   return run(input, { main: values.main, step: values.step, invariant: values.invariant, samples: Number(values["max-samples"]), steps: Number(values["max-steps"]), traces: Number(values["n-traces"]), threads: Number(values["n-threads"]), seed: BigInt(values.seed), mbt: values.mbt, itf: values["out-itf"] });
 }
 

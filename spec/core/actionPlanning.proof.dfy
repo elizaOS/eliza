@@ -154,7 +154,7 @@ lemma registerAction_ensures(s: Planning, decl: ActionDecl)
   }
 }
 
-lemma planCall_ensures(s: Planning, id: int, actionName: string, role: core__authorization_Role)
+lemma planCall_ensures(s: Planning, id: int, actionName: string, role: core__roles_Role)
   ensures (inv(s) ==> canPlanCall(s, id, actionName, role) ==> alwaysActionNamesUnique(planCall(s, id, actionName, role)))
   ensures (inv(s) ==> canPlanCall(s, id, actionName, role) ==> alwaysOnlyPermittedCallsRun(planCall(s, id, actionName, role)))
   ensures (inv(s) ==> canPlanCall(s, id, actionName, role) ==> alwaysRejectionNamesItsReason(planCall(s, id, actionName, role)))

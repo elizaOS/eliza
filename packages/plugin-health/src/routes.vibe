@@ -1,0 +1,158 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+import { validHealthWindow, type HealthWindow, type ObservationKind } from "../gen/health.effect.vibe"
+import { HealthConnector, summarizeIntervals, type IntervalSummary, type RuntimeHealthStore } from "./connectors.vibe"
+import { screenBreakdown } from "./signals.vibe"
+import { localDayWindow } from "./timezone.vibe"
+
+export interface HealthRouteInput {
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly body: unknown
+}
+
+export interface HealthRouteReply {
+  readonly status: number
+  readonly body: object
+}
+
+export interface HealthRoute {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly query?: readonly { readonly key: string; readonly accepts: { readonly kind: "any" } }[]
+  readonly maxBodyBytes?: number
+  readonly handler: (input: HealthRouteInput) => Promise<HealthRouteReply>
+}
+
+export interface HealthRouteContext {
+  readonly ownerId: string
+  readonly store: RuntimeHealthStore
+}
+
+schema IngestBody {
+  readonly provider: "apple_health" | "health_connect" | "google_fit" | "raw"
+  readonly payload: Schema.Unknown
+}
+
+const decodeIngestBody = Schema.decodeUnknownOption(IngestBody, { onExcessProperty: "error" })
+
+const kindAliases: Readonly<Record<string, ObservationKind>> = {
+  sleep: "SleepInterval",
+  sleep_interval: "SleepInterval",
+  SleepInterval: "SleepInterval",
+  screen: "ScreenInterval",
+  screen_interval: "ScreenInterval",
+  ScreenInterval: "ScreenInterval",
+  activity: "ActivityInterval",
+  activity_interval: "ActivityInterval",
+  ActivityInterval: "ActivityInterval",
+}
+
+const allKinds: readonly ObservationKind[] = ["SleepInterval", "ScreenInterval", "ActivityInterval"]
+const refused = (status: number, code: string, error: string): HealthRouteReply => ({ status, body: { code, error } })
+
+function parseIntegerParam(raw: string | undefined): number | undefined {
+  if (raw === undefined || !/^-?\d+$/.test(raw.trim())) return undefined
+  const value = Number.parseInt(raw.trim(), 10)
+  return Number.isSafeInteger(value) ? value : undefined
+}
+
+function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | undefined {
+  const day = query.get("day")?.trim()
+  if (day !== undefined && day !== "") {
+    const timeZone = query.get("timeZone")?.trim() || "UTC"
+    return localDayWindow(day, timeZone)
+  }
+  const fromMs = parseIntegerParam(query.get("fromMs"))
+  const untilMs = parseIntegerParam(query.get("untilMs"))
+  if (fromMs === undefined || untilMs === undefined) return undefined
+  const window: HealthWindow = { fromMs, untilMs }
+  return validHealthWindow(window) ? window : undefined
+}
+
+function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
+  if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "all") return allKinds
+  const matched = Object.hasOwn(kindAliases, raw.trim()) ? kindAliases[raw.trim()] : undefined
+  return matched === undefined ? undefined : [matched]
+}
+
+const windowQueryFields = ["fromMs", "untilMs", "day", "timeZone"].map((key) => ({ key, accepts: { kind: "any" as const } }))
+
+export function summarizeHealthKinds(
+  store: RuntimeHealthStore,
+  ownerId: string,
+  window: HealthWindow,
+  kinds: readonly ObservationKind[],
+): Promise<Record<string, IntervalSummary> | undefined> {
+  return runPromise(Effect.orElseSucceed(effect {
+    provide HealthConnector = store {
+      const entries: Record<string, IntervalSummary> = {}
+      for (const kind of kinds) entries[kind] = try summarizeIntervals(ownerId, window, kind)
+      return entries
+    }
+  }, () => undefined))
+}
+
+export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | undefined>): readonly HealthRoute[] {
+  async function withReadyContext(run: (context: HealthRouteContext) => Promise<HealthRouteReply>): Promise<HealthRouteReply> {
+    const context = await resolveContext()
+    if (context === undefined || context.ownerId === "") {
+      return refused(503, "HEALTH_UNAVAILABLE", "The owner's health store is not ready.")
+    }
+    return run(context)
+  }
+
+  const withWindow = (
+    input: HealthRouteInput,
+    run: (context: HealthRouteContext, window: HealthWindow) => Promise<HealthRouteReply>,
+  ): Promise<HealthRouteReply> => withReadyContext((context) => {
+    const window = windowFromQuery(input.query)
+    return window === undefined
+      ? Promise.resolve(refused(400, "HEALTH_WINDOW_INVALID", "Provide a valid fromMs/untilMs UTC range or day (YYYY-MM-DD) with optional IANA timeZone."))
+      : run(context, window)
+  })
+
+  return [
+    {
+      method: "GET",
+      path: "/api/health/summary",
+      query: [...windowQueryFields, { key: "kind", accepts: { kind: "any" } }],
+      handler: (input) => withWindow(input, async ({ ownerId, store }, window) => {
+        const kinds = parseKinds(input.query.get("kind"))
+        if (kinds === undefined) return refused(400, "HEALTH_KIND_INVALID", "Kind must be sleep, screen, activity, or all.")
+        const summaries = await summarizeHealthKinds(store, ownerId, window, kinds)
+        if (summaries === undefined) return refused(503, "HEALTH_READ_FAILED", "Could not read health observations.")
+        const sources = [...new Set(Object.values(summaries).flatMap((summary) => summary.observations.map((item) => item.sourceId)))].sort()
+        return { status: 200, body: { ownerId, window, summaries, sources } }
+      }),
+    },
+    {
+      method: "POST",
+      path: "/api/health/ingest",
+      maxBodyBytes: 262_144,
+      handler: (input) => withReadyContext(async ({ ownerId, store }) => {
+        const decoded = decodeIngestBody(input.body)
+        if (Option.isNone(decoded)) {
+          return refused(400, "HEALTH_INGEST_INVALID", "Provide provider (apple_health, health_connect, google_fit, or raw) and payload.")
+        }
+        const result = await runPromise(Effect.catch(store.ingest(ownerId, decoded.value.provider, decoded.value.payload), (failure) => succeed(failure)))
+        if ("_tag" in result) {
+          return result._tag === "HealthPayloadInvalid"
+            ? refused(400, "HEALTH_PAYLOAD_INVALID", result.reason)
+            : refused(503, "HEALTH_INGEST_FAILED", result.reason)
+        }
+        return { status: 201, body: result }
+      }),
+    },
+    {
+      method: "GET",
+      path: "/api/health/screen-time",
+      query: windowQueryFields,
+      handler: (input) => withWindow(input, async ({ ownerId, store }, window) => {
+        const events = await runPromise(Effect.orElseSucceed(store.screenEvents(ownerId), () => undefined))
+        if (events === undefined) return refused(503, "HEALTH_READ_FAILED", "Could not read recorded screen events.")
+        const breakdown = screenBreakdown(ownerId, window, events)
+        return { status: 200, body: breakdown }
+      }),
+    },
+  ]
+}

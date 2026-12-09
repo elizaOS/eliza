@@ -1,23 +1,32 @@
 // spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
 import { assert, it } from "@effect/vitest"
-import type { IAgentRuntime, Memory, State } from "@elizaos/core"
+import { AgentRuntime, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
 import {
   PhotoGraphRefused,
-  armPhotoGraphGeofences,
+  armManagedPhotoGraphGeofences,
+  armPhotoGraphRegion,
   createPhotoGraphPlugin,
+  currentPhotoGraphIndex,
+  disarmPhotoGraphRegion,
   filterUnindexedAssetIds,
+  indexPhotoGraphAsset,
   maxGeofenceRegions,
+  photoGraphMachine,
+  runPhotoGraphDemoOCR,
   scanDeviceScreenshots,
   selectGeofenceCandidates,
   type PhotoGraphPlugin,
   type PhotoGraphRecord,
 } from "../src/index.vibe"
 
-const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const checkEqual = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-const runtime = {} as IAgentRuntime
-const message = {} as Memory
-const state = {} as State
+effect function makePhotoGraphContext() {
+  const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({ logLevel: "fatal", character: { name: "PhotoGraphOwner", bio: [] } }))
+  const message: Memory = { entityId: "11111111-1111-4111-8111-111111111111", roomId: "22222222-2222-4222-8222-222222222222", content: { text: "" } }
+  const state: State = { values: {}, data: {}, text: "" }
+  return { runtime, message, state }
+}
 
 function samplePlace(index: number): PhotoGraphRecord {
   return {
@@ -56,6 +65,7 @@ function createFakePhotoGraphPort(placeCount = 3) {
   }
   const allRecords = [receipt, ...places]
   let armCalls = 0
+  let lastArmOptions: { readonly maxRegions?: number; readonly regionIds?: readonly string[] } | undefined
   let scanCalls = 0
 
   const port: PhotoGraphPlugin = {
@@ -79,9 +89,10 @@ function createFakePhotoGraphPort(placeCount = 3) {
     },
     getSavedPlaces: async () => ({ places }),
     getUpcomingDeadlines: async () => ({ deadlines: [receipt] }),
-    armGeofences: async () => {
+    armGeofences: async (options) => {
       armCalls += 1
-      return { ok: true }
+      lastArmOptions = options
+      return { ok: true, ...(options?.maxRegions === undefined ? {} : { maxRegions: options.maxRegions }), ...(options?.regionIds === undefined ? {} : { regionIds: options.regionIds }) }
     },
     askMemory: async (options) => ({
       answer: `Found Zara return ($189.00) for "${options.question}".`,
@@ -92,6 +103,7 @@ function createFakePhotoGraphPort(placeCount = 3) {
   return {
     port,
     getArmCalls: () => armCalls,
+    getLastArmOptions: () => lastArmOptions,
     getScanCalls: () => scanCalls,
   }
 }
@@ -102,19 +114,22 @@ it.effect('Screenshot scanning refuses denied photo access or non-positive limit
   const denied = scanDeviceScreenshots(100, port, "PhotosDenied") catch (error) => error instanceof PhotoGraphRefused ? "refused-denied" : "unexpected"
   const zeroLimit = scanDeviceScreenshots(0, port, "PhotosAuthorized") catch (error) => error instanceof PhotoGraphRefused ? "refused-limit" : "unexpected"
   const authorized = try scanDeviceScreenshots(50, port, "PhotosAuthorized")
+  const demo = try runPhotoGraphDemoOCR(port)
   const unindexed = filterUnindexedAssetIds(["asset-1", "", "asset-2", "asset-2", "asset-3"], ["asset-1"])
 
-  try equal({
+  try checkEqual({
     denied,
     zeroLimit,
     scanCalls: getScanCalls(),
     newlyIndexed: authorized.newlyIndexed,
+    demoIndexed: demo.indexed,
     unindexed,
   }, {
     denied: "refused-denied",
     zeroLimit: "refused-limit",
     scanCalls: 1,
     newlyIndexed: 2,
+    demoIndexed: 5,
     unindexed: ["asset-2", "asset-3"],
   })
 })
@@ -125,27 +140,30 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
 
   const cappedAtDefault = selectGeofenceCandidates(manyPlaces)
   const cappedAbovePlatformLimit = selectGeofenceCandidates(manyPlaces, 50)
-  const armed = try armPhotoGraphGeofences(port, 50)
+  provide photoGraphMachine() {
+    const armed = try armManagedPhotoGraphGeofences(port, 50)
 
-  try equal({
-    maxGeofenceRegions,
-    defaultCount: cappedAtDefault.length,
-    platformCappedCount: cappedAbovePlatformLimit.length,
-    armedOk: armed.ok,
-    armedCount: armed.monitoredCount,
-    armCalls: getArmCalls(),
-  }, {
-    maxGeofenceRegions: 20,
-    defaultCount: 18,
-    platformCappedCount: 20,
-    armedOk: true,
-    armedCount: 20,
-    armCalls: 1,
-  })
+    try checkEqual({
+      maxGeofenceRegions,
+      defaultCount: cappedAtDefault.length,
+      platformCappedCount: cappedAbovePlatformLimit.length,
+      armedOk: armed.ok,
+      armedCount: armed.monitoredCount,
+      armCalls: getArmCalls(),
+    }, {
+      maxGeofenceRegions: 20,
+      defaultCount: 18,
+      platformCappedCount: 20,
+      armedOk: true,
+      armedCount: 20,
+      armCalls: 1,
+    })
+  }
 })
 
-it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadlines, ask actions, and memory context provider (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits")', effect () => {
+it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadlines, ask actions, and memory context provider (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner")', effect () => {
   const { port } = createFakePhotoGraphPort(25)
+  const { runtime, message, state } = try makePhotoGraphContext()
   const plugin = createPhotoGraphPlugin(port)
   const search = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_SEARCH")
   const savedPlaces = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_SAVED_PLACES")
@@ -160,7 +178,7 @@ it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadline
   const emptyAskRes = try tryPromise(() => ask!.handler(runtime, message, state, { parameters: { question: "   " } }))
   const context = try tryPromise(() => provider!.get(runtime, message, state))
 
-  try equal({
+  try checkEqual({
     searchSuccess: searchRes?.success,
     searchCount: searchRes?.data?.count,
     placesSuccess: placesRes?.success,
@@ -174,6 +192,7 @@ it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadline
     providerAvailable: context.values?.photoGraphAvailable,
     providerSavedPlaces: context.values?.savedPlacesCount,
     providerDeadlines: context.values?.upcomingDeadlinesCount,
+    contexts: plugin.actions?.map((action) => [...(action.contexts ?? [])].sort()),
   }, {
     searchSuccess: true,
     searchCount: 1,
@@ -188,5 +207,40 @@ it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadline
     providerAvailable: true,
     providerSavedPlaces: 25,
     providerDeadlines: 1,
+    contexts: [0, 1, 2, 3].map(() => ["general", "memory", "photos"]),
   })
+})
+
+it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms replaced geofences, and forwards cap/IDs to Swift (spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"; spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20")', effect () => {
+  const { port, getLastArmOptions } = createFakePhotoGraphPort(5)
+  provide photoGraphMachine() {
+    const firstIndex = try indexPhotoGraphAsset("PhotosAuthorized", "asset-a")
+    const duplicateRefused = indexPhotoGraphAsset("PhotosAuthorized", "asset-a") catch (error) => error instanceof PhotoGraphRefused ? "dup" : "other"
+    const deniedRefused = indexPhotoGraphAsset("PhotosDenied", "asset-b") catch (error) => error instanceof PhotoGraphRefused ? "denied" : "other"
+    try armPhotoGraphRegion("stale-region")
+    const managed = try armManagedPhotoGraphGeofences(port, 3)
+    const afterArm = try currentPhotoGraphIndex()
+    try disarmPhotoGraphRegion("spot-1")
+    const afterDisarm = try currentPhotoGraphIndex()
+
+    try checkEqual({
+      firstTotalScans: firstIndex.totalScans,
+      duplicateRefused,
+      deniedRefused,
+      managedCount: managed.monitoredCount,
+      passedMaxRegions: getLastArmOptions()?.maxRegions,
+      passedRegionIds: getLastArmOptions()?.regionIds,
+      afterArmRegions: afterArm.monitoredRegions,
+      afterDisarmRegions: afterDisarm.monitoredRegions,
+    }, {
+      firstTotalScans: 1,
+      duplicateRefused: "dup",
+      deniedRefused: "denied",
+      managedCount: 3,
+      passedMaxRegions: 3,
+      passedRegionIds: ["spot-1", "spot-2", "spot-3"],
+      afterArmRegions: ["spot-1", "spot-2", "spot-3"],
+      afterDisarmRegions: ["spot-2", "spot-3"],
+    })
+  }
 })

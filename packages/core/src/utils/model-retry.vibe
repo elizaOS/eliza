@@ -55,6 +55,40 @@ function* retryEvidenceNodes(error: unknown): Generator<object> {
   }
 }
 
+function headerEntries(headers: object): Iterable<[string, unknown]> {
+  const entriesFn = (headers as { entries?: unknown }).entries
+  if (typeof entriesFn === "function") {
+    try {
+      const iterable = (entriesFn as () => unknown).call(headers)
+      if (iterable && typeof (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function") {
+        const out: [string, unknown][] = []
+        for (const entry of iterable as Iterable<unknown>) {
+          if (Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string") {
+            out.push([entry[0], entry[1]])
+          }
+        }
+        return out
+      }
+    } catch {}
+  }
+  return Object.entries(headers as Record<string, unknown>)
+}
+
+function firstNonEmptyHeaderValue(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item !== "string") continue
+      const trimmed = item.trim()
+      if (trimmed.length > 0) return trimmed
+    }
+  }
+  return undefined
+}
+
 export function providerRetryAfterMs(
   error: unknown,
   now = Date.now(),
@@ -64,15 +98,9 @@ export function providerRetryAfterMs(
   if (!headers || typeof headers !== "object") return undefined
   let milliseconds: string | undefined
   let secondsOrDate: string | undefined
-  for (
-    const [key, value] of Object.entries(
-      headers as Record<string, unknown>,
-    )
-  ) {
-    const raw = Array.isArray(value) ? value[0] : value
-    if (typeof raw !== "string") continue
-    const trimmed = raw.trim()
-    if (trimmed.length === 0) continue
+  for (const [key, value] of headerEntries(headers)) {
+    const trimmed = firstNonEmptyHeaderValue(value)
+    if (trimmed === undefined) continue
     const name = key.toLowerCase()
     if (name === "retry-after-ms") milliseconds = trimmed
     else if (name === "retry-after") secondsOrDate = trimmed
@@ -208,10 +236,32 @@ export function parseProviderRateLimit(
   }
 }
 
-const PROVIDER_RESET_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/
+const PROVIDER_RESET_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):?(\d{2}))$/
 
 export function parseProviderResetAt(value: unknown): string | undefined {
-  if (typeof value !== "string" || !PROVIDER_RESET_AT_PATTERN.test(value)) {
+  if (typeof value !== "string") return undefined
+  const match = PROVIDER_RESET_AT_PATTERN.exec(value)
+  if (!match) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return undefined
+  }
+  if (match[7] !== undefined) {
+    const offsetHours = Number(match[8])
+    const offsetMinutes = Number(match[9])
+    if (offsetHours > 23 || offsetMinutes > 59) return undefined
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (
+    calendar.getUTCFullYear() !== year
+    || calendar.getUTCMonth() !== month - 1
+    || calendar.getUTCDate() !== day
+  ) {
     return undefined
   }
   const ms = Date.parse(value)

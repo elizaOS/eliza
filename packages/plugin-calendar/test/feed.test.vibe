@@ -174,7 +174,7 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
     const body = call.body as Record<string, unknown>
     if (call.method === "POST") {
       const made = card("work", `made${writes.length}`, {}, { title: body.title, startAt: body.startAt, endAt: body.endAt, etag: "\"1\"", organizer: self,
-        ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
+        isAllDay: body.allDay === true, ...(body.recurrence === undefined ? {} : { recurrence: body.recurrence }) })
       held.set(made.externalId, made)
       return answered({ event: made }, 201)
     }
@@ -257,6 +257,12 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
       title: "Private lesson", startAt: "2030-03-04T19:00:00Z", endAt: "2030-03-04T20:00:00Z", timeZone: series.timeZone, statedClock: "none" })
     const noPrivacy = try approve()
     assert.deepEqual([olderCloud.success, at(noPrivacy, "failure", "code"), writes.length], [true, "CALENDAR_PRIVATE_CREATE_UNAVAILABLE", beforeSeries + 1])
+    health.privateCreate = true
+    const allDaySeries = { subaction: "create_event", calendarId: "work", title: "All-day piano", startAt: "2030-03-04T00:00:00Z", endAt: "2030-03-05T00:00:00Z",
+      isAllDay: true, timeZone: "America/New_York", statedClock: "none", repeat: "weekly", repeatUntil: "2030-03-25T00:00:00Z", skipStarts: ["2030-03-11T00:00:00Z"] }
+    const allDay = try runCalendarAction(host, { ...ask, id: "message-9", clientZone: "America/New_York", ownerZone: "America/New_York" }, allDaySeries)
+    assert.deepEqual([allDay.success, (try approve()).result, at(writes.at(-1)?.body, "recurrence")],
+      [true, "ChangeSucceeded", ["RRULE:FREQ=WEEKLY;UNTIL=20300325", "EXDATE;VALUE=DATE:20300311"]])
   })
 })
 
@@ -407,4 +413,81 @@ it.effect('Group copies by exact link or portable occurrence and show the ranked
   const lunch = merged.find((event) => event.id === "g-lunch")
   assert.deepEqual([lunch?.grantId, lunch?.connectorAccountId, lunch?.calendarSummary], [grant, grant, "work"])
   assert.deepEqual(merged.map((event) => event.startAt), [...merged.map((event) => event.startAt)].sort())
+})
+
+it.effect(`Preserve per-grant account identity across two connected Google accounts, filter reads by account, and target writes to the named account (spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars")`, effect () => {
+  const writes: Call[] = []
+  const personalEmail = "personal@example.com"
+  const workEmail = "work@example.com"
+  const cloud = cloudFake((call) => sync(() => {
+    if (call.path === `${api}/accounts`) {
+      return answered([
+        { provider: "google", side: "owner", connected: true, connectionId: grant, identity: { email: personalEmail }, grantedCapabilities: ["google.basic_identity", "google.calendar.read", "google.calendar.write"] },
+        { provider: "google", side: "owner", connected: true, connectionId: otherGrant, identity: { email: workEmail }, grantedCapabilities: ["google.basic_identity", "google.calendar.read", "google.calendar.write"] },
+      ])
+    }
+    if (call.path.startsWith(`${api}/calendar/calendars?`)) {
+      const asked = param(call, "grantId")
+      return asked === otherGrant
+        ? answered([calendarRow("primary", { accountId: "subject-work", accountEmail: workEmail, label: "Work", primary: true, privateCreate: true })])
+        : answered([calendarRow("primary", { accountId: "subject-personal", accountEmail: personalEmail, label: "Personal", primary: true, privateCreate: true })])
+    }
+    if (call.path.startsWith(`${api}/calendar/feed?`)) {
+      const asked = param(call, "grantId")
+      return asked === otherGrant
+        ? answered(feedBody("primary", [card("primary", "e-work", {}, { title: "Board sync", startAt: "2026-11-23T18:00:00.000Z", endAt: "2026-11-23T19:00:00.000Z", etag: "\"w1\"" })]))
+        : answered(feedBody("primary", [card("primary", "e-personal", {}, { title: "Dentist", startAt: "2026-11-23T16:00:00.000Z", endAt: "2026-11-23T17:00:00.000Z", etag: "\"p1\"" })]))
+    }
+    if (call.method === "POST") {
+      writes.push(call)
+      const body = call.body as Record<string, unknown>
+      const made = card("primary", "made-work-1", {}, { title: body.title, startAt: body.startAt, endAt: body.endAt, etag: "\"1\"", organizer: { email: workEmail, displayName: null, self: true } })
+      return answered({ event: made }, 201)
+    }
+    if (call.method === "GET" && call.path.startsWith(`${api}/calendar/events/`)) {
+      const made = card("primary", "made-work-1", {}, { title: "Work 1:1", startAt: "2026-11-23T20:00:00.000Z", endAt: "2026-11-23T20:30:00.000Z", etag: "\"1\"", organizer: { email: workEmail, displayName: null, self: true } })
+      return answered({ event: made })
+    }
+    return cloudRefused(404, { error: "not_found", retryable: false })
+  }))
+  try scoped(effect {
+    const filed: CalendarApprovalRow[] = []
+    const host = try calendarHost({
+      cache: memoryCache(),
+      agentId: "agent",
+      managed: cloudCalendar(cloud.link),
+      approvals: () => ({ request: async (row) => { filed.push(row); return { id: row.id, state: "pending" } } }),
+    })
+    const day = { timeMin: Date.parse(window.timeMin), timeMax: Date.parse(window.timeMax) }
+    const all = try host.search(day)
+    assert.deepEqual(
+      all?.events.map((event) => [event.title, event.grantId, event.accountEmail, event.calendarSummary]),
+      [
+        ["Dentist", grant, personalEmail, "Personal"],
+        ["Board sync", otherGrant, workEmail, "Work"],
+      ],
+    )
+    const ask = { by: "owner-entity", conversation: "room:owner", id: "multi-1", text: "", clientZone: "UTC", ownerZone: "America/Los_Angeles" }
+    const workOnly = try runCalendarAction(host, ask, { subaction: "search_events", account: "WORK@EXAMPLE.COM", ...window })
+    const personalOnly = try runCalendarAction(host, ask, { subaction: "search_events", account: grant, ...window })
+    assert.deepEqual(
+      [
+        (at(workOnly.data, "events") as readonly CalendarEvent[] | undefined)?.map((event) => [event.title, event.grantId, event.accountEmail]),
+        (at(personalOnly.data, "events") as readonly CalendarEvent[] | undefined)?.map((event) => [event.title, event.grantId, event.accountEmail]),
+      ],
+      [
+        [["Board sync", otherGrant, workEmail]],
+        [["Dentist", grant, personalEmail]],
+      ],
+    )
+    const created = try runCalendarAction(host, { ...ask, id: "multi-2" }, {
+      subaction: "create_event", account: workEmail, calendarId: "primary", title: "Work 1:1",
+      startAt: "2026-11-23T20:00:00Z", endAt: "2026-11-23T20:30:00Z", timeZone: "UTC", statedClock: "none",
+    })
+    const row = filed.at(-1)
+    assert.deepEqual([created.success, at(row?.payload.change, "source", "grantId")], [true, otherGrant])
+    if (row === undefined) return
+    const executed = try host.executeApproval({ id: row.id, action: row.action, payload: row.payload })
+    assert.deepEqual([executed.result, at(writes[0]?.body, "grantId"), at(writes[0]?.body, "expectedAccountId")], ["ChangeSucceeded", otherGrant, "subject-work"])
+  })
 })

@@ -1,17 +1,24 @@
-// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
-import type { AgentModule, AgentPlugin, ModuleFactory } from "@elizaos/agent-host"
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+import type { AgentModule, AgentPlugin, ModuleContext, ModuleFactory } from "@elizaos/agent-host"
 import { walletPaths, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import type { IAgentRuntime } from "@elizaos/core"
-import { walletAction, walletProvider } from "./agent.vibe"
+import { walletAgentAction, walletProvider } from "./agent.vibe"
 import { storageKeyBytes } from "./keystore.vibe"
 import { walletRoutes } from "./routes.vibe"
 import { openWallet, type Wallet, type WalletHost } from "./wallet.vibe"
 
 export const walletModuleName = "@elizaos/plugin-wallet"
 
-export { walletActionName } from "./agent.vibe"
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
-export { WalletRefused, WalletUnreachable, openWallet, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput } from "./wallet.vibe"
+export {
+  WalletRefused, WalletUnreachable, openWallet,
+  type AutonomousTradeAdmission, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput,
+} from "./wallet.vibe"
+export {
+  buildWalletIntent, prepareWalletOperationRun, walletOperationCommitment,
+  type RemoteSignerBackend, type VenueQuoteResult, type WalletActionKind, type WalletBackend, type WalletIntent, type WalletIntentMode,
+  type WalletMarketQuote, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
+} from "./operations.vibe"
 
 const description = "The owner's wallet: one EVM and one Solana account with keys sealed on the device, holdings, exact transfer quotes, transfers the owner reviews and approves, and their reconciled outcomes."
 
@@ -24,12 +31,32 @@ const unopenedPlugin: AgentPlugin = {
   }],
 }
 
+async function ownerPresentFor(context: ModuleContext): Promise<boolean> {
+  const runtime: IAgentRuntime = context.runtime
+  if (context.launch.callerRole !== "owner") return false
+  if (context.ownerEntityId === "" || context.ownerEntityId === runtime.agentId) return false
+  const owner = context.conversationOwner
+  if (owner !== undefined) {
+    if (owner.user !== context.ownerEntityId) return false
+    if (typeof runtime.getWorld === "function") {
+      const world = await runtime.getWorld(owner.world)
+      if (world !== null && world !== undefined) {
+        const ownership = world.metadata?.ownership
+        const roles = world.metadata?.roles
+        if (ownership !== undefined && ownership.ownerId !== context.ownerEntityId) return false
+        if (roles !== undefined && roles[owner.user] !== "OWNER") return false
+      }
+    }
+  }
+  return true
+}
+
 export function walletPlugin(wallet: Wallet, ownerId: string): AgentPlugin {
   return {
     name: walletModuleName,
     description,
     contexts: ["wallet"],
-    actions: [walletAction(wallet, ownerId)],
+    actions: [walletAgentAction(wallet, ownerId)],
     providers: [walletProvider(wallet, ownerId)],
     routes: walletRoutes(wallet),
   }
@@ -48,7 +75,7 @@ export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = ef
       const value = runtime.getSetting(key)
       return typeof value === "string" ? value.trim() : ""
     },
-    ownerPresent: () => Promise.resolve(true),
+    ownerPresent: () => ownerPresentFor(context),
     ...(native === undefined ? {} : {
       authorizeExport: native.exportKey,
       authorizeImportPreview: native.previewImport,

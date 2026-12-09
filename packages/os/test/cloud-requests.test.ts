@@ -17,10 +17,10 @@ function javaLines(): { readonly cases: Case[]; readonly origins: Origins } {
   return { cases: lines.filter((line): line is Case => line.fn !== "originOf"), origins };
 }
 
-const functions = { ...client, ...spec } as unknown as Record<string, unknown>;
+const functions = new Map<string, unknown>([...Object.entries(client), ...Object.entries(spec)]);
 
 function expected(c: Case): unknown {
-  const value = functions[c.fn];
+  const value = functions.get(c.fn);
   return typeof value === "function" ? (value as (...args: readonly unknown[]) => unknown)(...c.args) : value;
 }
 
@@ -30,7 +30,7 @@ describe("Reach my account's cloud services without holding my key", () => {
   it("admits, attaches, reports and hands off as the generated spec does over every value the spec names", () => {
     const names = new Set(cases.map((c) => c.fn));
     expect(cases.length).toBeGreaterThan(5000);
-    expect([...names].filter((name) => functions[name] === undefined)).toEqual([]);
+    expect([...names].filter((name) => !functions.has(name))).toEqual([]);
     expectCasesAgree(cases, expected);
   });
 
@@ -42,7 +42,7 @@ describe("Reach my account's cloud services without holding my key", () => {
     for (const c of sent) expect(c.args[4]).not.toContain("Authorization");
   });
 
-  it('asks a device with an old key to sign in once and sends mail only with the lease after a lost rotation reply (spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account")', async () => {
+  it(`asks a device with an old key to sign in once and sends mail only with the lease after a lost rotation reply, and never sends a call cancelled while it waited (spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account"; spec/os/signIn/cloudRequests.md, "A cancel disconnects only the page's own call still in flight, which then settles once as cancelled")`, async () => {
     const main = "ai.eliza.plugins.signin.DeviceKeyJourney";
     const seen = JSON.parse(execFileSync(javaTool("java"), ["-cp", await orgJsonAdapterClasspath(main), main, "cloud"], { encoding: "utf8", timeout: 120_000 })) as unknown;
     expect(seen).toEqual({
@@ -54,6 +54,12 @@ describe("Reach my account's cloud services without holding my key", () => {
       oldKeyAfterCancel: true,
       mailAfterCancel: "MAIL_LEASE_UPGRADE_REQUIRED",
       inferenceBeforeUpgrade: "200",
+      waitingRequestCancelled: true,
+      waitingNameHeld: true,
+      waitingRequestSettled: "CANCELLED",
+      waitingRequestNeverSent: true,
+      waitingNameFreed: true,
+      unqueuedNameFreed: true,
       upgradeWithoutLease: "SUPERSEDED",
       upgradeToOtherOrganization: "SUPERSEDED",
       refusalsKeptOldKey: true,
@@ -101,6 +107,17 @@ describe("Reach my account's cloud services without holding my key", () => {
       billingWithExactSession: "200",
       replyAfterSignOut: "SIGN_IN_REQUIRED",
       onlySessionsSent: true,
+    });
+  });
+
+  it("reuses pooled HTTP keep-alive connections across sequential device-key requests", async () => {
+    const main = "ai.eliza.plugins.signin.DeviceKeyJourney";
+    const seen = JSON.parse(execFileSync(javaTool("java"), ["-cp", await orgJsonAdapterClasspath(main), main, "keepalive"], { encoding: "utf8", timeout: 120_000 })) as unknown;
+    expect(seen).toEqual({
+      first: "200",
+      second: "200",
+      reusedSocket: true,
+      afterError: "200",
     });
   });
 

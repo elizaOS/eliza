@@ -1,0 +1,21 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { isSensitiveLogKey } from "../src/security/log-redaction.vibe"
+
+it('cookie, jwt and bearer keys are sensitive in any position, not only exact or suffix (spec/core/security.md, "A secret never appears in a log line")', () => {
+  for (const key of [
+    "cookie",
+    "sessionCookie",
+    "cookies",
+    "cookieHeader",
+    "cookie_value",
+    "jwtValue",
+    "jwts",
+    "bearerValue",
+  ]) {
+    assert.strictEqual(isSensitiveLogKey(key), true, key)
+  }
+  for (const key of ["monkey", "author", "tokenCount", "maxTokens", "sessionCount"]) {
+    assert.strictEqual(isSensitiveLogKey(key), false, key)
+  }
+})

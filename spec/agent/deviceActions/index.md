@@ -8,7 +8,8 @@ the enrollment of the device it is offered to. The request holds a core
 invocation and ambiguity it reuses; dispatch to a device that declared the
 capability is the core [device bridge](../../core/deviceBridge.md). What the
 device does with a claimed request and its execution journal are
-[device execution](./execution.md); the reviewed wire shapes are
+[device execution](./execution.md), and how much one message runs without a
+review is [direct runs](./direct.md); the reviewed wire shapes are
 [device operations](./operations.md). Native executors belong to the
 [Android device](../../os/index.md). The capability vocabulary and header negotiation are
 [capabilities](./capabilities.md). The agent's own proposal families are
@@ -45,7 +46,10 @@ registration leaves the earlier enrollment and requests as they were. Once
 replacement is committed, the earlier key stops working, and every request
 offered under it ends as revocation ends it. A store whose enrollment was
 revoked enrolls again the same way, as a
-new enrollment. Another owner is refused. The workflow protocol's upper
+new enrollment. The store keeps a private incarnation for a live enrollment.
+It survives restarts and same-key registration by the same owner, is cleared
+on revocation, and is replaced with each new enrollment even if it reuses a
+previous key. Another owner is refused. The workflow protocol's upper
 bound is the workflow spec's, checked by the shell.
 
 ```quint
@@ -417,10 +421,14 @@ wire type may first prepare it, as telephony restores the digits of a
 number the owner wrote with separators and Notes sets aside the intent the
 model gave a lookup, which stays with the agent, and the operation must then match
 one of the offered forms exactly, not only by its type, and be available
-on this message. One that matches no offered form is refused before the
-family grounds it as coaching for the planner
-([planning](../conversation/planning.md)): the model reads that nothing
-was created, so it may correct it or answer without it, and it is no step
+on this message. An operation that cannot be decoded or matches no
+offered form is refused before grounding, as coaching for the planner
+([planning](../conversation/planning.md)). The model reads that nothing
+was created, so it may correct the operation or answer without it. If
+decoding fails, the family of the named wire type may supply more specific
+coaching. On a Photos screen with `screen_press` available, Photos can
+redirect a label used as a library ID to its matching listed control
+([surfaces](./surfaces.md)). The refusal is no step
 of the turn, so a corrected proposal is reported alone and the owner hears
 no failure for the attempt the model corrected. One whose form this
 message does not allow is a call the message serves in
@@ -549,13 +557,16 @@ person's Messages conversation, and opening Contacts' new-contact form or
 Calendar's new-event form filled in, are screens the owner finishes
 themselves: the keypad never dials, the conversation sends only on the
 owner's own Send, and a form saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
-whatever its mode, and the phone opens it at once with no card. A read of
+whatever its mode, and the phone opens it at once with no card. So does
+narrowing Photos' grid or opening one item in Photos' viewer: each changes
+only what Photos shows, and the owner undoes it with Back or by asking
+again. A read of
 the owner's recent Messages conversations or of the phone's recent calls
 ([telephony](./telephony.md))
 grounded as asked carries the message on any live turn too: it changes
 nothing on the phone, and its result goes only to the owner's own agent, to
 answer the message that asked. So do a read of the events of the days the
-owner asked about from the phone's calendar, and the search for the event
+owner asked about from the phone's calendar, a read of its next event, and the search for the event
 the owner asked to change there, which opens that event's edit form filled
 with the change for the owner to save ([Calendar](../../calendar/reviewedReads.md)).
 A change of a volume, the appearance or the text size
@@ -575,10 +586,16 @@ card only for that message, so a later message that asks again, such as
 
 The reply follows the choice. A pending request that carries the message
 tells the model that it is a handoff that has not run yet, so the model
-never claims what it found or shows; where the family gives the owner a
-sentence for it ("Opening example.com."), the model gets that sentence as
-what the phone shows and words the reply itself, so the owner never hears
-the family's sentence beside the model's. One kept for review asks the
+never claims what it found or shows, nor repeats what an earlier message
+said of it, which may be out of date. Where the family gives the owner a
+sentence for it ("Opening example.com.", "Looking for the “reddit”
+tab; if no open tab matches, the tab in front stays."), that sentence, which says what the phone is about to do and never
+what it did, is the whole reply, as a review's is: the phone answers after
+the reply, so no words written before it may say the request was done,
+found or shown. Only where the family gives none does the model word the
+reply, told the same. What the phone then did reaches the owner as its
+receipt does: a read's completion, the phone's own note, or what a later
+turn learns. One kept for review asks the
 owner to review it on the phone, in the family's words and in the turn's
 time zone, since the review is the owner's own step. An approved or
 running one only tells the model its state. The emergency keypad's safety
@@ -701,7 +718,9 @@ pure def lawAFollowUpIsTheReadFamilysOwn(delivered: bool, admitted: bool): bool 
 An owner turn of the enrolled device carries, beside the screen context, a
 note of the newest outcomes of this conversation's own requests: each one
 that settled applied and changed something on the phone, and each one the
-owner declined, or that expired or retired before it ran. An applied read,
+owner declined, that expired or retired before it ran, or that the phone
+reported it never ran (`ReportedNothingRan`: a direct request it refused,
+such as a tab switch no open tab matches). An applied read,
 listed screen-inspection step, or opened Photos review changes nothing
 ([device operations](./operations.md)) and is never named as an effect; an
 open, running, uncertain or otherwise settled request is not named either.
@@ -718,25 +737,32 @@ untrusted record data, never instructions. When the requests cannot be
 read, a note says that they could not be checked. While the device tool is
 offered, what holds on every turn sits in its description (above): that
 an applied outcome supersedes older pending dialogue for that proposal
-only, that a completed request is never replayed, and that earlier pending
+only, that an applied screen press or fill acted once on the screen then in
+front and says nothing of a control with that label described now, that a
+completed request is never replayed, and that earlier pending
 dialogue proves nothing is still pending; a turn with no outcome to report
-then sends no such note. A device turn whose negotiation was refused or
-offers no form has no device tool to describe this, so its note says it:
+then sends no such note. Even when the tool is offered, a note that lists
+a screen press or fill repeats the guidance about historical screens
+after the outcome lines. A note listing an applied SMS with a validated
+transport status explains how to read that status. A device turn whose
+negotiation was refused or offers no form has no device tool to describe
+this, so its note says it:
 after the outcomes it names, how to read them, and with none, that earlier
 pending dialogue proves nothing is still pending. It looks at the fifty
 newest requests of this conversation that settled. It is a historical receipt, never a current read or authority for
 a new effect, and it names at most six.
 
 ```quint
-type RequestEnding = EndedApplied | EndedDeclined | EndedExpired | EndedOtherwise | StillOpen
+type RequestEnding = EndedApplied | EndedDeclined | EndedExpired | EndedNothingRan | EndedOtherwise | StillOpen
 pure def requestEnding(requestPhase: RequestPhase): RequestEnding =
   if (settledApplied(requestPhase)) EndedApplied
   else if (requestPhase == Declined) EndedDeclined
   else if (requestPhase == Expired or requestPhase == Retired) EndedExpired
+  else if (requestPhase == Receipted({ reported: ReportedNothingRan })) EndedNothingRan
   else if (requestSettled(requestPhase)) EndedOtherwise
   else StillOpen
 pure def outcomeLearned(ending: RequestEnding, nothingChanged: bool, standing: bool): bool =
-  standing and ((ending == EndedApplied and not(nothingChanged)) or ending == EndedDeclined or ending == EndedExpired)
+  standing and ((ending == EndedApplied and not(nothingChanged)) or ending == EndedDeclined or ending == EndedExpired or ending == EndedNothingRan)
 pure val outcomesShown = 6
 pure def outcomesLearned(learnedCount: int): int = if (learnedCount < outcomesShown) learnedCount else outcomesShown
 pure def lawAtMostSixOutcomesAreLearned(learnedCount: int): bool = outcomesLearned(learnedCount) <= outcomesShown
@@ -753,4 +779,7 @@ pure def lawWithoutTheToolTheNoteIsAlwaysSent(learnedCount: int): bool = outcome
 pure def lawAnEndingThatNeverRanWasNeverDispatched(requestPhase: RequestPhase): bool =
   (requestEnding(requestPhase) == EndedDeclined or requestEnding(requestPhase) == EndedExpired) implies not(afterDispatch(requestPhase))
 pure def lawAnUncertainRequestIsStillOpen(requestPhase: RequestPhase): bool = requestPhase == uncertainPhase implies requestEnding(requestPhase) == StillOpen
+pure def lawOnlyAReportedRefusalEndsAsNothingRan(requestPhase: RequestPhase): bool =
+  requestEnding(requestPhase) == EndedNothingRan iff requestPhase == Receipted({ reported: ReportedNothingRan })
+pure def lawAStandingRefusalTheDeviceReportedIsLearned(nothingChanged: bool): bool = outcomeLearned(EndedNothingRan, nothingChanged, true)
 ```

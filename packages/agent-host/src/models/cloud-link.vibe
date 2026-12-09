@@ -1,5 +1,5 @@
 // spec/agent/models/binding.md, "Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent"
-import { Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { Service, serviceContractKey, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import type { CloudLinkReply, CloudLinkRequest, CloudLinkService, GoogleAdmission, GoogleChange } from "@elizaos/agent"
 import { runSquashed } from "./run-squashed.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
@@ -8,6 +8,14 @@ import { googleAdmitted, pluginCloudPathAllowed, type GoogleOperation } from "..
 import { backendOf, type LaunchDocument } from "../host/launch.vibe"
 
 export const cloudServiceType = "cloud"
+
+function isCloudLinkService(found: unknown): found is CloudLinkService {
+  return typeof found === "object" && found !== null
+    && "admitGoogle" in found && typeof found.admitGoogle === "function"
+    && "request" in found && typeof found.request === "function"
+}
+
+export const cloudLinkServiceKey = serviceContractKey(cloudServiceType, isCloudLinkService)
 
 export type { CloudLinkReply, CloudLinkRequest, CloudLinkService, GoogleAdmission, GoogleChange }
 

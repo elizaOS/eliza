@@ -15,7 +15,7 @@ import {
   type SessionStatus as SpecSessionStatus,
   type SessionTargetKind as SpecSessionTargetKind,
 } from "../gen/computerUse__sessions.effect.vibe"
-import { nextUniqueId, sha256Hex } from "./platform-native.ts"
+import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
 
@@ -469,16 +469,21 @@ export class ComputerUseSessionManager {
     return this.transitionLifecycle(sessionId, { type: "closeSession" }, "session.closed", { clearActive: true, markClosed: true })
   }
 
-  async captureFrame(
-    sessionId: string,
-    provider: ComputerUseSessionFrameProvider,
-    signal?: AbortSignal,
-  ): Promise<ComputerUseSessionFrame> {
+  private async requireSession(sessionId: string): Promise<ManagedSessionRecord> {
     const rec = this.sessions.get(sessionId)
     if (!rec) {
       throw new ComputerUseSessionError({ code: "session_not_found", message: `Session ${sessionId} not found` })
     }
     this.syncLeaseExpiry(rec)
+    return rec
+  }
+
+  async captureFrame(
+    sessionId: string,
+    provider: ComputerUseSessionFrameProvider,
+    signal?: AbortSignal,
+  ): Promise<ComputerUseSessionFrame> {
+    const rec = await this.requireSession(sessionId)
     const pendingObservation = nextUniqueId("obs")
     const epochAtStart = rec.machine.epoch
     const raw = await provider(rec.target, signal)
@@ -517,11 +522,7 @@ export class ComputerUseSessionManager {
     executor: ComputerUseSessionExecutor,
     signal?: AbortSignal,
   ): Promise<{ readonly snapshot: ComputerUseSessionSnapshot; readonly result: ComputerUseSessionActionResult }> {
-    const rec = this.sessions.get(sessionId)
-    if (!rec) {
-      throw new ComputerUseSessionError({ code: "session_not_found", message: `Session ${sessionId} not found` })
-    }
-    this.syncLeaseExpiry(rec)
+    const rec = await this.requireSession(sessionId)
     if (!authorizeSessionAction(rec, action)) {
       throw new ComputerUseSessionError({ code: "unauthorized_command", message: `Command ${action.command} not authorized for session ${sessionId}` })
     }

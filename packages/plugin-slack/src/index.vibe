@@ -1,15 +1,31 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "Complete, partial and unconfirmed Slack sends follow distinct part receipts"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
-import { App, webApi } from "@slack/bolt"
+// spec/slack/index.md, "The bot and app tokens leave only to the Slack clients the connector opens"; spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "Complete, partial and unconfirmed Slack sends follow distinct part receipts"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import { webApi } from "@slack/bolt"
 import { ChannelType, Service, checkPairingAllowed, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { decodeSlackText } from "./text.vibe"
+import { slackApp, slackWriter } from "./clients.egress.vibe"
 
 export { decodeSlackText } from "./text.vibe"
 export { slackActivityStream, slackModuleWith, type SlackModuleOptions } from "./user/module.vibe"
 export { slackUserScopes } from "./user/accounts.vibe"
-export { slackContext, slackListActionName, slackReadActionName, slackSearchActionName, slackSendActionName, slackAccessProviderName } from "./user/agent.vibe"
+export { slackContext, slackAccessProviderName } from "./user/agent.vibe"
+export {
+  SlackWebhookReplayGuard,
+  computeSlackV0Signature,
+  verifySlackWebhookRequest,
+  type SlackWebhookVerificationInput,
+  type SlackWebhookVerificationResult,
+} from "./security.vibe"
+export {
+  SlackFileDownloadFailed,
+  fetchSlackFileBytes,
+  isTrustedSlackFileUrl,
+  type FetchSlackFileOptions,
+  type SlackFileBytes,
+} from "./inbound-files.vibe"
 import { slackModuleWith } from "./user/module.vibe"
-import { enabled, initial, machineOver, slackReplyTarget, slackRetries, slackSendOutcome, type SlackAdmission, type SlackCallFailure, type SlackConversation, type SlackInbound, type SlackInstallation, type SlackPartReceipt } from "../gen/slack.effect.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
+import { enabled, initial, instances as slackSettings, machineOver, Schemas, slackAppToken, slackBotToken, slackReplyTarget, slackRetries, slackSendOutcome, type SlackAdmission, type SlackCallFailure, type SlackConversation, type SlackInbound, type SlackInstallation, type SlackPartReceipt, type SecretSlackToken } from "../gen/slack.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 const envelope = Schema.Struct({ team_id: Schema.optionalKey(Schema.String), enterprise_id: Schema.optionalKey(Schema.String) })
@@ -22,20 +38,31 @@ module node {
 }
 import { nextSlackClaim } from node
 
-const UploadedSlackFiles = Schema.Struct({ files: Schema.Array(Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) })) })
+schema UploadedSlackFile {
+  readonly id: string
+}
+schema UploadedSlackFileGroup {
+  readonly files: readonly UploadedSlackFile[]
+}
+schema UploadedSlackFiles {
+  readonly files: readonly UploadedSlackFileGroup[]
+}
 
 export error SlackRequestFailed { stage: string }
 
-export interface SlackConnection {
+export interface SlackInboundConfig {
   readonly accountId: string
-  readonly botToken: Redacted.Redacted<string>
-  readonly appToken: Redacted.Redacted<string>
   readonly channels: ReadonlySet<string>
   readonly directUsers: ReadonlySet<string>
   readonly allowBots: boolean
   readonly dmMode: SlackAdmission["dmMode"]
   readonly groupDms: boolean
   readonly requireMention: boolean
+}
+
+export interface SlackConnection extends SlackInboundConfig {
+  readonly botToken: Redacted.Redacted<SecretSlackToken>
+  readonly appToken: Redacted.Redacted<SecretSlackToken>
 }
 
 export interface SlackChannelRecord {
@@ -75,7 +102,7 @@ export function slackConversationOf(channelType: string | undefined, record?: Sl
   return record.is_im ? "SlackDirect" : record.is_mpim ? "SlackGroupDirect" : record.is_private || record.is_group ? "SlackPrivate" : record.is_channel ? "SlackPublic" : "SlackUnknownConversation"
 }
 
-export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackConnection, ports: SlackInboundPorts) {
+export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackInboundConfig, ports: SlackInboundPorts) {
   const { installation, active } = ports
   const state = try Ref.make(initial)
   const admission = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
@@ -120,12 +147,13 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackC
       requireConfirmedSendHandlerDelivery(await runPromise(ports.send({ source: "slack", accountId: target.targetAccount, channelId: target.targetChannel, ...(target.targetThread !== "" ? { threadId: target.targetThread } : {}) }, reply)))
       return []
     }))
+    for (const delivered of claimed.out) fileReceipt("slack", delivered.tag, claimed)
   }
 }
 
 export effect function connectSlackAccount(runtime: IAgentRuntime, config: SlackConnection) {
-  const app = try Effect.try({ try: () => new App({ token: Redacted.value(config.botToken), appToken: Redacted.value(config.appToken), socketMode: true }), catch: () => new SlackRequestFailed({ stage: "client" }) })
-  const writer = try Effect.try({ try: () => new webApi.WebClient(Redacted.value(config.botToken), { retryConfig: slackWriteRetries }), catch: () => new SlackRequestFailed({ stage: "client" }) })
+  const app = try Effect.try({ try: () => slackApp(config.botToken, config.appToken), catch: () => new SlackRequestFailed({ stage: "client" }) })
+  const writer = try Effect.try({ try: () => slackWriter(config.botToken, { retryConfig: slackWriteRetries }), catch: () => new SlackRequestFailed({ stage: "client" }) })
   const identity = try tryPromise({ try: () => app.client.auth.test(), catch: () => new SlackRequestFailed({ stage: "auth" }) })
   if (identity.team_id === undefined || identity.user_id === undefined) throw new SlackRequestFailed({ stage: "identity" })
   const installation: SlackInstallation = { accountId: config.accountId, teamId: identity.team_id, enterpriseId: identity.enterprise_id ?? "", botUserId: identity.user_id, epoch: 1 }
@@ -201,15 +229,15 @@ class SlackConnector extends Service {
   constructor(runtime: IAgentRuntime, close: () => Promise<void>)
   constructor(runtime?: IAgentRuntime, readonly close: () => Promise<void> = () => Promise.resolve()) { super(runtime) }
   static override async start(runtime: IAgentRuntime): Promise<SlackConnector> {
-    const botToken = runtime.getSetting("SLACK_BOT_TOKEN")
-    const appToken = runtime.getSetting("SLACK_APP_TOKEN")
-    if (typeof botToken !== "string" || typeof appToken !== "string" || !botToken || !appToken) return new SlackConnector(runtime)
-    const connection = await runPromise(connectSlackAccount(runtime, { accountId: "default", botToken: Redacted.make(botToken), appToken: Redacted.make(appToken), channels: slackIds(runtime.getSetting("SLACK_CHANNEL_IDS")), directUsers: slackIds(runtime.getSetting("SLACK_ALLOW_FROM")), allowBots: false, dmMode: "SlackDmPairing", groupDms: false, requireMention: true }))
+    const botToken = runtime.getSecret(slackBotToken.instance, Schemas.SecretSlackToken)
+    const appToken = runtime.getSecret(slackAppToken.instance, Schemas.SecretSlackToken)
+    if (botToken === undefined || appToken === undefined) return new SlackConnector(runtime)
+    const connection = await runPromise(connectSlackAccount(runtime, { accountId: "default", botToken, appToken, channels: slackIds(runtime.getSetting("SLACK_CHANNEL_IDS")), directUsers: slackIds(runtime.getSetting("SLACK_ALLOW_FROM")), allowBots: false, dmMode: "SlackDmPairing", groupDms: false, requireMention: true }))
     return new SlackConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }
 }
 
-export const slackPlugin: Plugin = { name: "@elizaos/plugin-slack", description: "Slack connector", services: [SlackConnector] }
+export const slackPlugin: Plugin = { name: "@elizaos/plugin-slack", description: "Slack connector", services: [SlackConnector], settings: slackSettings.Setting }
 export const slackModule = slackModuleWith({ services: [SlackConnector] })
 export default slackPlugin

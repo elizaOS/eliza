@@ -1,5 +1,6 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"
 import type { AgentPlugin } from "@elizaos/agent-host"
+import { serviceOf } from "@elizaos/core"
 import {
   acceptsComputerObservation,
   computerCommandAllowed,
@@ -16,9 +17,9 @@ import {
 import { computerCapabilitiesProvider, computerStateProvider, sceneProvider } from "./providers.vibe"
 import { computerUseRoutes } from "./routes.vibe"
 import {
-  COMPUTERUSE_SERVICE_TYPE,
   ComputerUseService,
   VisionContextProvider,
+  computerUseServiceKey,
   getActiveComputerUseService,
   setActiveComputerUseService,
 } from "./service.vibe"
@@ -79,14 +80,14 @@ export const computerUsePlugin: AgentPlugin = {
     },
   },
   init: async (_config, runtime) => {
-    const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-    if (found instanceof ComputerUseService) setActiveComputerUseService(found)
+    const found = serviceOf(runtime, computerUseServiceKey)
+    if (found) setActiveComputerUseService(found, runtime)
   },
   dispose: async (runtime) => {
-    const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-    if (found instanceof ComputerUseService) {
+    const found = serviceOf(runtime, computerUseServiceKey)
+    if (found) {
       await found.stop()
-      if (getActiveComputerUseService() === found) setActiveComputerUseService(undefined)
+      if (getActiveComputerUseService(runtime) === found) setActiveComputerUseService(undefined, runtime)
     }
   },
 }
@@ -101,6 +102,7 @@ export * from "./approvals.vibe"
 export * from "./mcp.vibe"
 export * from "./mobile.vibe"
 export * from "./parity.vibe"
+export { listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "./platform-native.vibe"
 export * from "./platform.vibe"
 export * from "./providers.vibe"
 export * from "./routes.vibe"

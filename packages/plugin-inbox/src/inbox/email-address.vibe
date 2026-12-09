@@ -1,0 +1,106 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57
+}
+
+function isAsciiLocalChar(char: string): boolean {
+  if (char.length === 0) return false
+  const code = char.charCodeAt(0)
+  return isAsciiLetter(code) || isAsciiDigit(code) || "._%+-".includes(char)
+}
+
+function isAsciiDomainChar(char: string): boolean {
+  if (char.length === 0) return false
+  const code = char.charCodeAt(0)
+  return isAsciiLetter(code) || isAsciiDigit(code) || char === "." || char === "-"
+}
+
+function isValidDomain(domain: string): boolean {
+  if (domain.length < 3 || domain.length > 253) return false
+  if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return false
+  const labels = domain.split(".")
+  if (labels.length < 2) return false
+  const tld = labels[labels.length - 1] ?? ""
+  if (tld.length < 2 || tld.length > 63) return false
+  return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
+}
+
+function extractAddress(value: string, extractor: (slice: string) => string | null): string | null {
+  let cursor = 0
+  while (cursor < value.length) {
+    const open = value.indexOf("<", cursor)
+    if (open < 0) break
+    const close = value.indexOf(">", open + 1)
+    if (close < 0) break
+    const inside = extractor(value.slice(open + 1, close))
+    if (inside !== null) return inside
+    cursor = close + 1
+  }
+  return extractor(value)
+}
+
+function scanEmailToken(
+  value: string,
+  isLocalChar: (char: string) => boolean,
+  isDomainChar: (char: string) => boolean,
+  validate: (local: string, domain: string) => boolean,
+): string | null {
+  let searchFrom = 0
+  while (searchFrom < value.length) {
+    const at = value.indexOf("@", searchFrom)
+    if (at < 0) return null
+    let start = at
+    while (start > 0 && isLocalChar(value[start - 1] ?? "")) start -= 1
+    let end = at + 1
+    while (end < value.length && isDomainChar(value[end] ?? "")) end += 1
+    const local = value.slice(start, at)
+    const domain = value.slice(at + 1, end)
+    if (validate(local, domain)) return `${local}@${domain}`.toLowerCase()
+    searchFrom = at + 1
+  }
+  return null
+}
+
+function extractAsciiToken(value: string): string | null {
+  return scanEmailToken(
+    value,
+    isAsciiLocalChar,
+    isAsciiDomainChar,
+    (local, domain) => local.length > 0 && local.length <= 64 && isValidDomain(domain),
+  )
+}
+
+function isLooseAddressCharacter(char: string): boolean {
+  return char !== "@" && !"<>()\"';,".includes(char) && char.trim() !== ""
+}
+
+function extractLooseToken(value: string): string | null {
+  return scanEmailToken(
+    value,
+    isLooseAddressCharacter,
+    isLooseAddressCharacter,
+    (local, domain) => local.length > 0 && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith("."),
+  )
+}
+
+export function extractAsciiEmailAddress(value: string): string | null {
+  return extractAddress(value, extractAsciiToken)
+}
+
+export function extractLooseEmailAddress(value: string): string | null {
+  return extractAddress(value, extractLooseToken)
+}
+
+import { hasAsciiControlChar } from "@elizaos/plugin-inbox-client"
+
+export function isSafeHeaderEmailAddress(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > 254 || hasAsciiControlChar(trimmed)) return false
+  const extracted = extractAsciiToken(trimmed)
+  return extracted !== null && extracted === trimmed.toLowerCase()
+}

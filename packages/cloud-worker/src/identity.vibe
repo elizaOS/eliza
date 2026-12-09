@@ -11,7 +11,7 @@ import {
   rateLimit, RateLimited, StorageUnavailable, SecondFactorRequired, type BrowserSession, type Identity
 } from "./identity-store.vibe"
 
-import { endKey, inspectKey, supersedeGrant } from "./native-clients/grants.vibe"
+import { endKey, fileCarried, inspectKey, supersedeGrant, type GrantStepped } from "./native-clients/grants.vibe"
 import { activateLease, admitLeaseRefresh, bearerToken, endLease, leaseAccessPattern, leaseRefreshExpiresIn, leaseRefreshPattern, moveLease, offerLease, presentedLease, leaseRefusedOr, rotateLease } from "./identity/sessions.vibe"
 import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { authenticate } from "./http/request-auth.vibe"
@@ -625,14 +625,17 @@ effect function revokeDevice(request: Request, db: Client) {
     `, [hash, lease?.grantKey ?? null]))[0]
     const grantKey = toText(row?.key)
     if (row === undefined || grantKey === undefined) return
+    let ended: GrantStepped | undefined
     if (row.phase === "exchanged") {
       try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy','SelfRevoked'), code_digest = NULL, sealed_copy = NULL, sealed_lease = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1 AND state->>'flatDeviceGrant' = 'FlatTokenStarted'", [grantKey, now])
     } else if (row.phase === "active") {
       if (row.status !== "active") throw new Unauthorized()
-      const reason = endKey(tx, row, now) catch effect () => { throw new StorageUnavailable() }
-      if (reason !== "NoReason" && reason !== "CredentialExpired") throw new Unauthorized()
+      const revoked = endKey(tx, row, now) catch effect () => { throw new StorageUnavailable() }
+      if (revoked.reason !== "NoReason" && revoked.reason !== "CredentialExpired") throw new Unauthorized()
+      ended = revoked.ended
     }
     try endLease(tx, grantKey, now)
+    if (ended !== undefined) fileCarried(ended, ["EndLease"])
   })
   return empty()
 }

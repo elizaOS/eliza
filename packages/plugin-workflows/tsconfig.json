@@ -5,6 +5,7 @@
     "resolveJsonModule": true,
     "lib": [
       "es2024",
+      "esnext.temporal",
       "dom",
       "dom.iterable"
     ],

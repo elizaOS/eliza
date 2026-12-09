@@ -307,3 +307,35 @@ releasing one could not be shown to leave a pending order with a balance.
 pure def alwaysOnHoldHasBalance(o: Order): bool =
   o.status == OnHold implies o.paid < o.due
 ```
+
+## Story: Reach the shop over HTTP
+
+> As a shopper or as staff, I want one address for each thing I can do to an
+> order, so that what I am allowed to send is plain from where I send it.
+
+### An order can be read by anyone who has its address
+
+```quint
+import endpoint.* from "./kinds/endpoint"
+pure val readRoute: Endpoint = { method: Get, path: "/api/orders/:id", does: "", as: "", machine: reflected }
+```
+
+### Each thing a shopper does to an order has a route of its own, sent as the shopper
+
+```quint
+pure val addItemRoute: Endpoint = { method: Post, path: "/api/orders/:id/addItem", does: "addItem", as: senderName(Shopper), machine: reflected }
+pure val removeItemRoute: Endpoint = { method: Post, path: "/api/orders/:id/removeItem", does: "removeItem", as: senderName(Shopper), machine: reflected }
+pure val emptyRoute: Endpoint = { method: Post, path: "/api/orders/:id/empty", does: "empty", as: senderName(Shopper), machine: reflected }
+pure val submitRoute: Endpoint = { method: Post, path: "/api/orders/:id/submit", does: "submit", as: senderName(Shopper), machine: reflected }
+pure val payRoute: Endpoint = { method: Post, path: "/api/orders/:id/pay", does: "pay", as: senderName(Shopper), machine: reflected }
+pure val takeBackRoute: Endpoint = { method: Post, path: "/api/orders/:id/takeBack", does: "takeBack", as: senderName(Shopper), machine: reflected }
+pure val cancelRoute: Endpoint = { method: Post, path: "/api/orders/:id/cancel", does: "cancel", as: senderName(Shopper), machine: reflected }
+pure val reopenRoute: Endpoint = { method: Post, path: "/api/orders/:id/reopen", does: "reopen", as: senderName(Shopper), machine: reflected }
+```
+
+### Holding an order and releasing it each have a route of their own, sent as staff
+
+```quint
+pure val holdRoute: Endpoint = { method: Post, path: "/api/orders/:id/hold", does: "hold", as: senderName(Staff), machine: reflected }
+pure val releaseRoute: Endpoint = { method: Post, path: "/api/orders/:id/release", does: "release", as: senderName(Staff), machine: reflected }
+```

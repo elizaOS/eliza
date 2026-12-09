@@ -5,6 +5,9 @@
   "type": "module",
   "description": "Notes, their folders, Trash and recorded audio custody, changed only on the owner's words.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "publishConfig": {
     "exports": {
       ".": {

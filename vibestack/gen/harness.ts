@@ -1,6 +1,6 @@
 // The Quint module that drives a spec for simulation: one action per transition, per law, and per definition
 // whose arguments the simulator can supply.
-import { SENDER, VIA, type Law, type Opaque, type Param, type Roles, type Transition } from "./classify.ts";
+import { refinedTarget, SENDER, VIA, type Law, type Opaque, type Param, type Roles, type Transition } from "./classify.ts";
 import { fail, type Json, type Types } from "./types.ts";
 
 /** A definition the simulator evaluates so that its result can be compared with TypeScript's. */
@@ -69,7 +69,7 @@ export function harness(
    * is up to two independent picks, rather than one pick from the set of every such list, which Quint would build in
    * full on every step (65,536 lists for a List[Set[int]]). The list is still recorded under the parameter's name.
    */
-  const takesVia = (name: string) => steps.some((r) => r.name === name && r.via);
+  const takesVia = (name: string) => steps.some((r) => r.name === name && r.via) || refines?.actionFn === name;
   const viaValues = `Set(${transitions.map((t) => JSON.stringify(t.name)).join(", ")})`;
   const picks = (ps: Param[], of: string) => ps.map((p) => {
     const own = takesVia(of) && p.name === VIA ? viaValues : given(p, of);
@@ -135,7 +135,7 @@ export function harness(
   const refined = (t: Transition, after: string) => {
     const A = `D_${refines!.of.module}`;
     const [from, to] = ["state", after].map((s) => `M::${refines!.fn}(${s})`);
-    const u = refines!.of.transitions.find((u) => u.name === t.name);
+    const u = refinedTarget(refines!, t.name);
     const guard = u?.guard ? `${A}::${u.guard}(${[from, ...u.guardParams].join(", ")}) and ` : "";
     return `(${to} == ${from}${u ? ` or (${guard}${to} == ${A}::${u.name}(${[from, ...u.params.map((p) => p.name)].join(", ")})${u.emits ? ".state" : ""})` : ""})`;
   };

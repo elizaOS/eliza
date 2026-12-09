@@ -471,6 +471,20 @@ export {
 } from "./actions/subaction-dispatch.vibe"
 export { testSchemaPattern, validateSchema, type ValidateToolArgsResult } from "./actions/validate-tool-args.vibe"
 export {
+  defineAction,
+  type ActionBound,
+  type ActionEffect,
+  type ActionInstance,
+  type ActionShell,
+  type ActionTools,
+  type Asked,
+  type FiledOn,
+  type Handled,
+  type Refused,
+} from "./kinds/action.vibe"
+export { defineProvider, type ProviderInstance, type ProviderShell } from "./kinds/provider.vibe"
+export { defineEvaluator, type EvaluatorBound, type EvaluatorInstance, type EvaluatorShell } from "./kinds/evaluator.vibe"
+export {
   type AccountSelectionIntent,
   type AccountSelectionPolicy,
   type AccountSelectionRationale,
@@ -891,8 +905,9 @@ export {
   type SecretSwapSessionOptions,
   SecretSwapUnresolvedPlaceholderError,
 } from "./security/secret-swap.vibe"
+export { ownerReplyText, restoreOwnerReplyText, withOwnerReplyScope } from "./security/owner-reply.vibe"
 export { privacyPlugin, type PrivacyMode } from "./security/privacy-plugin.vibe"
-export { AgentEventService, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
+export { AgentEventService, agentEventServiceKey, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
 export {
   bridgeActionCompletedToStreams,
   bridgeActionStartedToStreams,
@@ -922,6 +937,7 @@ export {
 export {
   NotificationNativeError,
   NotificationService,
+  notificationServiceKey,
   type NotificationServiceAvailability,
   type NotificationServiceLifecycleRuntime,
   type NotificationServiceRecovery,
@@ -1171,12 +1187,32 @@ export {
   SecretCipherUnavailableError,
 } from "./utils/crypto-primitives.vibe"
 export {
+  readSecretSetting,
+  SecretSettingRefused,
+  type SecretSettingInput,
+  type SecretSettingInstance,
+  type SettingInstance,
+} from "./kinds/setting.vibe"
+export {
+  loadService,
+  serviceContractKey,
+  serviceKey,
+  ServiceNotLoaded,
+  serviceOf,
+  servicesOf,
+  type ServiceClassFor,
+  type ServiceInstance,
+  type ServiceKey,
+  type ServiceListRuntime,
+  type ServiceLoadRuntime,
+  type ServiceLookupRuntime,
+} from "./kinds/service.vibe"
+export {
   type OptimizationRootDirResolver,
   registerOptimizationRootDirResolver,
 } from "./runtime/agent-settings.vibe"
 export { getAmbientSingleton } from "./ambient-context.vibe"
 export { own } from "./owned.vibe"
-export { errorText } from "./utils/errors.vibe"
 export { failWhenAborted, timerDelay } from "./utils/retry.vibe"
 export { processEnv, rawEnv } from "./utils/environment.vibe"
 export { parseJSONObjectFromText } from "./utils/json5-model-output.vibe"

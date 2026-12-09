@@ -4,7 +4,7 @@ import {
   slotAdmission, storageStatus as modelStatus,
   type Event, type KeyRead, type OpenEvidence, type Seal, type StoredTask, type TaskStore,
 } from "../../gen/agent__tasks__store.effect.vibe"
-import type { Sender } from "../../gen/_machine.ts"
+import { fileReceipt, type Sender } from "../../gen/_machine.ts"
 import { noAccount } from "./launch-owner.auth.vibe"
 import { createTaskSealer, type TaskKeys, type TaskSealer } from "./sealing.vibe"
 
@@ -16,6 +16,7 @@ export error Unreadable { taskId: string; reason: string; get code() { return "T
 export error SlotTaken { taskId: string; get code() { return "TASK_CONFLICT" } }
 export error NoTask { taskId: string; get code() { return "TASK_NOT_FOUND" } }
 export error NotOwner { taskId: string; get code() { return "TASK_ACTION_DENIED" } }
+error TaskRecordDecodeFailed { cause: unknown }
 
 export type StorageFailure = StorageUnavailable | OutcomeUnknown | ReadRefused
 
@@ -337,6 +338,11 @@ function persistedHold(record: StoredTask): "readable" | "held" | "released" {
   return record.hold === "Readable" ? "readable" : record.hold === "Held" ? "held" : "released"
 }
 
+export effect function openTaskStoreCustody() {
+  const kept = try Ref.make(initial)
+  return try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+}
+
 export effect function createTaskStore(options: TaskStoreOptions) {
   const namespace = options.namespace ?? "agent"
   const directory = options.directory
@@ -345,8 +351,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
   const open = options.database ?? nodeDatabase
   const decode = options.decode ?? decodeRecord
   const now = options.now ?? Date.now
-  const kept = try Ref.make(initial)
-  const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const machine = try openTaskStoreCustody()
   const aside = new Map<string, UnreadableTaskRecord>()
   let writer: Writer | undefined
   let owner = noAccount
@@ -385,9 +390,10 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     const ownerAfter = try intact(held.lock)
     const step = try send({ type: "operate", writes, succeeded: Result.isSuccess(ran), ownerAfter })
     if (!ownerAfter) try drop()
-    const receipt = step.out[0]
-    if (receipt === "Returned" && Result.isSuccess(ran)) return ran.success
-    if (receipt === "ReadRefused") throw new ReadRefused({ taskId })
+    const answer = step.out[0]
+    if (answer !== undefined) fileReceipt("agent__tasks__store", answer, step)
+    if (answer === "Returned" && Result.isSuccess(ran)) return ran.success
+    if (answer === "ReadRefused") throw new ReadRefused({ taskId })
     throw new OutcomeUnknown({ taskId })
   }
 
@@ -444,8 +450,8 @@ export effect function createTaskStore(options: TaskStoreOptions) {
       aside.set(row.id, { taskId: row.id, reason: row.reason ?? "", heldAt: row.heldAt ?? 0, releasedAt: row.releasedAt })
       return
     }
-    const reading = try Effect.result(Effect.try({ try: () => decode(text), catch: (cause) => cause }))
-    const decoded: Result.Result<TaskRecord, unknown> = Result.isSuccess(reading) ? reading.success : Result.fail(reading.failure)
+    const reading = try Effect.result(Effect.try({ try: () => decode(text), catch: (cause) => new TaskRecordDecodeFailed({ cause }) }))
+    const decoded: Result.Result<TaskRecord, unknown> = Result.isSuccess(reading) ? reading.success : Result.fail(reading.failure.cause)
     const state = (try send({ type: "scan", taskId: row.id, decodes: Result.isSuccess(decoded) })).state
     const hold = persistedHold(state.records.find((record) => record.taskId === row.id && authentic(record, account)) ?? noRecord)
     if (hold === "held") {

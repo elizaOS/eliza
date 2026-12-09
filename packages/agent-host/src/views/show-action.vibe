@@ -1,7 +1,8 @@
-// spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "A specific saved Notes editor is prepared only after a matching current lookup on a supported renderer"; spec/agent/deviceActions/surfaces.md, "An app view opens with VIEWS where views arrive as completed actions, else with open_view as the installation's profile enables it"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"
-import type { Action, ActionResult, HandlerOptions, IAgentRuntime, Memory } from "@elizaos/core"
+// spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "VIEWS shows one of the owner's views by its name and files nothing"; spec/agent/views.md, "A specific saved Notes editor is prepared only after a matching current lookup on a supported renderer"; spec/agent/deviceActions/surfaces.md, "An app view opens with VIEWS where views arrive as completed actions, else with open_view as the installation's profile enables it"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"
+import { defineAction, serviceContractKey, serviceOf, type Action, type ActionResult, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import { viewsShowsOnDevice } from "../../gen/agent__deviceActions__surfaces.ts"
-import { declaredAt, namesOf, savedNotePreparationAllowed, screenCanShow, type DeclaredView } from "../../gen/agent__views.effect.vibe"
+import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
+import { declaredAt, namesOf, savedNotePreparationAllowed, screenCanShow, viewsAction, type DeclaredView, type ViewsActionInput } from "../../gen/agent__views.effect.vibe"
 import { turnElsewhere, turnNotes } from "../conversation/planning.vibe"
 import { readTurnContext } from "@elizaos/agent"
 import { completedActionRenderer, deviceTurnFor } from "../device-actions/proposal/turn.vibe"
@@ -15,8 +16,10 @@ module node {
 }
 import { newRequestId } from node
 
-const refused = (text: string): ActionResult => ({ success: false, text })
-const coached = (text: string): ActionResult => ({ ...refused(text), transcriptVisibility: "internal", data: { coachingFailure: true } })
+type Shown = Handled<readonly []> | Refused
+
+const refused = (text: string): Shown => ({ refused: text })
+const coached = (text: string): Shown => ({ refused: text, transcriptVisibility: "internal", data: { coachingFailure: true } })
 const savedNoteEditor = "notes-editor"
 const noteIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u
 
@@ -46,8 +49,7 @@ function listedIds(results: readonly ActionResult[]): Set<string> {
   }))
 }
 
-function resolvedNote(options: HandlerOptions | undefined, query: string | undefined): string | undefined {
-  const results = options?.actionContext?.previousResults ?? []
+function resolvedNote(results: readonly ActionResult[], query: string | undefined): string | undefined {
   const reads = results.filter((result) => result.data?.actionName === "NOTES_GET")
   if (reads.some((result) => result.data?.code === "NOTES_AMBIGUOUS_NOTE")) return undefined
   const ids = [...new Set(reads.flatMap((result) => {
@@ -63,8 +65,8 @@ function sameTitle(a: string, b: string): boolean {
   return folded(a) === folded(b)
 }
 
-function createdNote(options: HandlerOptions | undefined, query: string | undefined): string | undefined {
-  const made = options?.actionContext?.previousResults.filter((result) => result.success && result.data?.actionName === "NOTES_CREATE") ?? []
+function createdNote(results: readonly ActionResult[], query: string | undefined): string | undefined {
+  const made = results.filter((result) => result.success && result.data?.actionName === "NOTES_CREATE")
   const notes = [...new Map(made.flatMap((result) => {
     const id = result.data?.noteId
     const note: unknown = result.data?.note
@@ -75,36 +77,47 @@ function createdNote(options: HandlerOptions | undefined, query: string | undefi
   return notes.length === 1 && only !== undefined && query !== undefined && sameTitle(only[1], query) ? only[0] : undefined
 }
 
+interface NotesSnapshotService {
+  readonly snapshot: () => Promise<unknown>
+}
+
+interface NotesMatchService {
+  readonly matchesSavedEditor: (noteId: string, query: string) => Promise<unknown>
+}
+
+function isNotesSnapshotService(service: unknown): service is NotesSnapshotService {
+  return typeof service === "object" && service !== null && "snapshot" in service && typeof service.snapshot === "function"
+}
+
+function isNotesMatchService(service: unknown): service is NotesMatchService {
+  return typeof service === "object" && service !== null && "matchesSavedEditor" in service && typeof service.matchesSavedEditor === "function"
+}
+
+const notesSnapshotKey = serviceContractKey("notes", isNotesSnapshotService)
+const notesMatchKey = serviceContractKey("notes", isNotesMatchService)
+
 async function noteIsHeld(runtime: IAgentRuntime, noteId: string): Promise<boolean> {
-  const service: unknown = runtime.getService("notes")
-  if (typeof service !== "object" || service === null || !("snapshot" in service) || typeof service.snapshot !== "function") return false
+  const service = serviceOf(runtime, notesSnapshotKey)
+  if (service === null) return false
   const held: unknown = await service.snapshot()
   return typeof held === "object" && held !== null && "notes" in held && Array.isArray(held.notes)
     && held.notes.some((note: unknown) => typeof note === "object" && note !== null && "id" in note && note.id === noteId)
 }
 
 async function noteIsCurrent(runtime: IAgentRuntime, noteId: string, query: string): Promise<boolean> {
-  const service: unknown = runtime.getService("notes")
-  return typeof service === "object" && service !== null && "matchesSavedEditor" in service
-    && typeof service.matchesSavedEditor === "function" && await service.matchesSavedEditor(noteId, query) === true
+  const service = serviceOf(runtime, notesMatchKey)
+  return service !== null && await service.matchesSavedEditor(noteId, query) === true
 }
 
-function parameterOf(options: unknown, key: "view" | "note"): string | undefined {
-  const parameters = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
-  const value = typeof parameters === "object" && parameters !== null ? Object.entries(parameters).find(([name]) => name === key)?.[1] : undefined
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+function given(text: string): string | undefined {
+  return text.trim() === "" ? undefined : text.trim()
 }
 
-function targetOf(options: unknown): string | undefined {
-  const view = parameterOf(options, "view")
-  const target = view === undefined ? "" : foldName(view)
-  return target === "" ? undefined : target
-}
-
-effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>, runtime: IAgentRuntime, message: Memory, options: HandlerOptions | undefined) {
+effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>, runtime: IAgentRuntime, message: Memory, asked: ViewsActionInput, earlier: readonly ActionResult[]): Shown!! {
   const clientId = completedActionRenderer(message)
   if (clientId === undefined) return refused("No renderer is bound to this turn, so no view can be shown.")
-  const target = targetOf(options)
+  const wanted = given(asked.view)
+  const target = wanted === undefined ? undefined : foldName(wanted) || undefined
   if (target === undefined) return refused("Name the view to show by its id, label or alias.")
   const exact = target === savedNoteEditor
   const named = viewNamed((try views.current()).views, target)
@@ -112,11 +125,11 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
     const label = labels.get(named.viewId) ?? named.label
     return refused(`The owner's screen here has no ${label}, so it was not opened and will not open on this screen.`)
   }
-  const query = exact ? parameterOf(options, "note") : undefined
+  const query = exact && asked.note.tag === "SomeText" ? given(asked.note.given) : undefined
   if (exact && !offersEditor(message, clientId, true, true)) return refused("This turn cannot open a saved Notes editor.")
   if (exact && query === undefined) return coached("Name the saved note to open with note: the content argument given to NOTES_GET, or the title of the note this turn created with NOTES_CREATE.")
-  const created = exact ? createdNote(options, query) : undefined
-  const noteId = exact ? created ?? resolvedNote(options, query) : undefined
+  const created = exact ? createdNote(earlier, query) : undefined
+  const noteId = exact ? created ?? resolvedNote(earlier, query) : undefined
   if (exact && noteId === undefined) return coached("Read the exact current note with NOTES_GET first. If several notes match, ask which one.")
   if (noteId !== undefined && query !== undefined) {
     const confirmed = tryPromise(() => created === undefined ? noteIsCurrent(runtime, noteId, query) : noteIsHeld(runtime, noteId)) catch () => false
@@ -135,7 +148,7 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
     return refused("The prepared navigation is not bound to this turn's renderer.")
   }
   return {
-    success: true,
+    filed: [],
     text: `The screen opens ${label} once this reply is shown. It is not open yet, and a screen that cannot show ${label} stays where it is.`,
     values: {
       mode: "show", viewId: view.viewId, viewPath: view.path, viewType: "gui", label,
@@ -143,7 +156,7 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
       completedActionDelivered: false, completedActionHandoffId: requestId, navigationPrepared: true,
       navigationBinding: { requestId, clientId, viewId: view.viewId, viewType: "gui", installationId: view.installationId },
     },
-  } satisfies ActionResult
+  }
 }
 
 const elsewhere = {
@@ -151,7 +164,7 @@ const elsewhere = {
   text: "Views do not open with VIEWS on this message, so it did not run and nothing was shown. Open the view with the device tool's open_view where that tool offers it, or tell the person it can't be opened here.",
 }
 
-export const viewsActionName = "VIEWS"
+export const viewsActionName = viewsAction.instance.name
 
 const editorNote = "To open one saved note the owner asks for, in any words, first resolve it with NOTES_GET. When it found one current note, call VIEWS with view=notes-editor and note set to the content argument given to NOTES_GET, word for word, or to the noteId it read the note by, never its result. If there are several matches, ask which one. To open the note this turn created with NOTES_CREATE, call VIEWS with view=notes-editor and note set to its title right after the creation, with no NOTES_GET. For the Notes list or any other view, use its name."
 
@@ -172,22 +185,20 @@ function screenNote(declared: readonly DeclaredView[], labels: ReadonlyMap<strin
 }
 
 export function viewsShowAction(views: ViewHost.Shape, labels: ReadonlyMap<string, string>, declared: readonly DeclaredView[]): Action {
-  const action: Action = {
-    name: viewsActionName,
+  const action = defineAction(viewsAction, {
     similes: ["VIEWS_SHOW", "OPEN_VIEW", "NAVIGATE_VIEW"],
-    description: `Show one of the owner's views (id, label, or alias).${namedViews(declared, labels)} Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS; only directions/routes use Maps. Navigation only: does not read, change, or act on records. Showing Camera takes no photo; showing Maps searches/routes nothing—use the action that does it.`,
-    roleGate: { minRole: "OWNER" },
-    parameters: [
-      { name: "action", description: "", required: false, schema: { type: "string", enum: ["show"] } },
-      { name: "view", description: "View id, label, or alias.", required: true, schema: { type: "string" } },
-      { name: "note", description: "For view=notes-editor only: exact content arg or noteId given to NOTES_GET this turn, a noteId NOTES_LIST returned this turn, or title created by NOTES_CREATE this turn.", required: false, schema: { type: "string", minLength: 1, maxLength: 20_000 } },
-    ],
+    description: `Show one of the owner's views (id, label, or alias).${namedViews(declared, labels)} Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS; only directions/routes use Maps. Navigation only: does not read, change, or act on records. Showing Camera takes no photo; showing Maps searches/routes nothing—use the action that does it. Tapping, pressing or clicking a control the screen description lists is ${proposeDeviceAction.name} screen_press, not VIEWS.`,
+    describe: {
+      view: "View id, label, or alias.",
+      note: "For view=notes-editor only: exact content arg or noteId given to NOTES_GET this turn, a noteId NOTES_LIST returned this turn, or title created by NOTES_CREATE this turn.",
+    },
+    bounds: { note: { minLength: 1, maxLength: 20_000 } },
     validate: async (runtime, message) => {
       const turn = deviceTurnFor(runtime, message)
       return completedActionRenderer(message) !== undefined && (turn === undefined || viewsShowsOnDevice(turn.completedActionNavigation))
     },
-    handler: (runtime, message, _state, options) => runPromise(show(views, labels, runtime, message, options)),
-  }
+    handle: { Show: (asked, { runtime, message, earlier }) => runPromise(show(views, labels, runtime, message, asked, earlier)) },
+  })
   turnNotes.set(action, (_runtime, message) => {
     const clientId = completedActionRenderer(message)
     if (clientId === undefined) return undefined

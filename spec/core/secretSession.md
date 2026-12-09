@@ -110,14 +110,14 @@ would read it as belonging to whoever the person named.
 type ReferenceSource = FreshNonce | ConversationKey({ derived: str })
 pure def referenceNonce(referenceSource: ReferenceSource, fresh: str): str = match referenceSource { | ConversationKey(k) => k.derived | FreshNonce => fresh }
 pure def referenceNumber(referenceSource: ReferenceSource, order: int, digested: int): int = match referenceSource { | ConversationKey(k) => digested | FreshNonce => order }
-pure def referenceRestorable(written: Set[str], reference: str): bool = written.contains(reference)
+pure def referenceRestorable(references: Set[str], reference: str): bool = references.contains(reference)
 pure val referenceSourceValues = Set(FreshNonce, ConversationKey({ derived: "k1" }))
 pure def lawAStableNumberIgnoresTheOrderValuesArrive(derived: str, earlier: int, later: int, digested: int): bool =
   referenceNumber(ConversationKey({ derived: derived }), earlier, digested) == referenceNumber(ConversationKey({ derived: derived }), later, digested)
 pure def lawAStableNonceIsTheSameInEverySession(derived: str, one: str, other: str): bool =
   referenceNonce(ConversationKey({ derived: derived }), one) == referenceNonce(ConversationKey({ derived: derived }), other)
-pure def lawOnlyAWrittenReferenceRestores(written: Set[str], reference: str): bool =
-  referenceRestorable(written, reference) implies written.contains(reference)
+pure def lawOnlyAWrittenReferenceRestores(references: Set[str], reference: str): bool =
+  referenceRestorable(references, reference) implies references.contains(reference)
 ```
 
 ### A reserved example contact in a tool definition or response schema stays as written
@@ -182,6 +182,59 @@ pure def lawEgressRestoresTheCarriedValue(carried: CarriedTarget, masked: bool):
   carriedIsDistinct(carried) implies egressOf(carried, masked, ingressOf(carried, masked)) == carried.value
 pure def lawTheModelKeepsTheMaskedPlaceholder(carried: CarriedTarget): bool =
   carriedIsDistinct(carried) implies ingressOf(carried, true) == carried.placeholder
+```
+
+### Every reply the owner sees is restored by the session that wrote its references
+
+A model call keeps the sessions it writes references with in the scope it
+runs in, and a call outside any scope writes with fresh sessions that no
+boundary holds afterwards, so nothing could ever restore its references.
+Every reply the owner sees is therefore composed in a scope that holds its
+writer: a turn of a conversation, the completion of a device read (in its
+conversation's scope, so its references are that conversation's), and a
+drafted reply to a text (in a scope of its own). Before the reply is
+streamed, settled, stored, spoken or returned, that scope's reply policy
+applies: pseudonyms are restored first, then each contact reference the
+session wrote becomes its value, and a credential, a protected contact or a
+reference at the session's nonce that it did not write becomes the fixed
+redaction marker. A reference at any other session's nonce stays as
+written: it is never resolved against a session that did not write it.
+
+```quint
+type ReplyPath = TurnReply | ReadCompletionReply | DraftedReply
+type ReferenceKind = ContactReference | CredentialReference | ProtectedContactReference | UnwrittenReference
+type OwnerShown = ShownValue | ShownRedacted | ShownAsWritten
+type CallScope = NoScope | HeldScope({ session: str })
+pure def writingSession(scope: CallScope, fresh: str): str = match scope { | HeldScope(h) => h.session | NoScope => fresh }
+pure def restoringSession(scope: CallScope): str = match scope { | HeldScope(h) => h.session | NoScope => "" }
+pure def replyScope(path: ReplyPath, conversation: str, fresh: str): CallScope = match path {
+  | DraftedReply => HeldScope({ session: fresh })
+  | _ => HeldScope({ session: conversation })
+}
+pure def ownerShown(kind: ReferenceKind, writerSession: str, restoring: str): OwnerShown =
+  if (writerSession == "" or writerSession != restoring) ShownAsWritten
+  else if (kind == ContactReference) ShownValue
+  else ShownRedacted
+pure def shownOnPath(path: ReplyPath, kind: ReferenceKind, conversation: str, fresh: str): OwnerShown = {
+  val scope = replyScope(path, conversation, fresh)
+  ownerShown(kind, writingSession(scope, fresh), restoringSession(scope))
+}
+pure val conversationValues = Set("", "room")
+pure val freshValues = Set("", "fresh")
+pure val writerSessionValues = Set("", "room", "fresh")
+pure val restoringValues = Set("", "room", "fresh")
+pure def lawEveryReplyPathShowsAContactAsItsValue(path: ReplyPath, conversation: str, fresh: str): bool =
+  (conversation != "" and fresh != "") implies shownOnPath(path, ContactReference, conversation, fresh) == ShownValue
+pure def lawNoReplyPathShowsACredential(path: ReplyPath, conversation: str, fresh: str): bool =
+  shownOnPath(path, CredentialReference, conversation, fresh) != ShownValue
+pure def lawAnUnrestorableReferenceAtThisNonceIsRedacted(kind: ReferenceKind, restoring: str): bool =
+  (restoring != "" and kind != ContactReference) implies ownerShown(kind, restoring, restoring) == ShownRedacted
+pure def lawAForeignReferenceStaysAsWritten(kind: ReferenceKind, writerSession: str, restoring: str): bool =
+  writerSession != restoring implies ownerShown(kind, writerSession, restoring) == ShownAsWritten
+pure def lawOnlyTheWritingSessionShowsAValue(kind: ReferenceKind, writerSession: str, restoring: str): bool =
+  ownerShown(kind, writerSession, restoring) == ShownValue implies (writerSession != "" and writerSession == restoring and kind == ContactReference)
+pure def lawACallOutsideAScopeIsRestoredByNoSession(kind: ReferenceKind, fresh: str): bool =
+  ownerShown(kind, writingSession(NoScope, fresh), restoringSession(NoScope)) == ShownAsWritten
 ```
 
 ### A map coordinate never becomes a contact reference

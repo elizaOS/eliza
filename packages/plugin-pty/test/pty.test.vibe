@@ -1,6 +1,6 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
-import { assert, afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
-import type { ElizaError, IAgentRuntime, Memory } from "@elizaos/core"
+import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
+import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
   PtyConsoleBridge,
@@ -15,12 +15,40 @@ import {
   resetDevCloudEnvAuthorityForTests,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
+  type PtySessionCredential,
   type PtySpawnSpec,
   type SessionExitEvent,
   type SessionOutputEvent,
 } from "../src/index.vibe"
+import { Schemas } from "../gen/pty__policy.effect.vibe"
+import { routeOperator } from "../src/senders.auth.vibe"
 
 module node {
+  import { AgentRuntime, type IAgentRuntime, type Service, type ServiceTypeName, type UUID } from "@elizaos/core"
+  import { routeOperator } from "../src/senders.auth.vibe"
+
+  /** @throws {never} */
+  export function makeTestRuntime(opts: {
+    agentId?: UUID
+    settings?: Record<string, string | number | boolean | null>
+    ptyService?: Service | null
+  }): IAgentRuntime {
+    const runtime = new AgentRuntime({
+      agentId: opts.agentId,
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: Object.fromEntries(
+        Object.entries(opts.settings ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== null),
+      ),
+    })
+    if (opts.settings) {
+      const table = opts.settings
+      runtime.getSetting = (k: string) => (Object.prototype.hasOwnProperty.call(table, k) ? table[k] : null)
+    }
+    runtime.getRoom = () => Promise.resolve(null)
+    if (opts.ptyService) runtime.services.set("PTY_SERVICE" as ServiceTypeName, [opts.ptyService])
+    return runtime
+  }
   import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import path from "node:path"
@@ -44,6 +72,7 @@ module node {
     killed = false
     killedSignal: string | undefined
     killError: Error | undefined
+    onWrite: ((data: string) => void) | undefined
     private readonly dataListeners: Array<(data: string) => void> = []
     private readonly exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
 
@@ -55,6 +84,7 @@ module node {
     /** @throws {never} */
     write(data: string): void {
       this.written.push(data)
+      this.onWrite?.(data)
     }
 
     /** @throws {never} */
@@ -217,7 +247,7 @@ module node {
       kind: "test",
     })
     const code = await exited
-    await store.stop(info.sessionId)
+    await store.stop(info.sessionId, routeOperator)
     if (isWin) return { captured, code, available: true, stubbornStopped: true }
     const trapped = new Promise<void>((resolve) => {
       bridge.on("session_output", (e) => {
@@ -231,7 +261,7 @@ module node {
       kind: "test",
     })
     await trapped
-    await store.stop(stubborn.sessionId)
+    await store.stop(stubborn.sessionId, routeOperator)
     return { captured, code, available: true, stubbornStopped: !store.has(stubborn.sessionId) && store.getPoolState().entries.length === 0 }
   }
 }
@@ -241,6 +271,7 @@ import {
   createFakeClock,
   fsTools,
   makeFakeSpawn,
+  makeTestRuntime,
   routeHandlerOf,
   runRealPtyProbe,
 } from node
@@ -257,15 +288,17 @@ function makeStore(opts?: {
   return { store, bridge, fake }
 }
 
+const sessionCredential = (text: string): PtySessionCredential => readSecretSetting(Schemas.SecretPtySessionCredential, text) ?? assert.fail(`no credential in "${text}"`)
+
 const makeSpec = (over: Partial<PtySpawnSpec> = {}): PtySpawnSpec => ({
   command: "bun",
   args: ["/bin/eliza-code.js", "--interactive", "--coding-only"],
   cwd: fsTools.cwd(),
   env: {
     ELIZA_CODE_CODING_ONLY: "1",
-    OPENAI_API_KEY: "sk-1",
     TERM: "xterm-256color",
   },
+  credentials: { OPENAI_API_KEY: sessionCredential("sk-1") },
   label: "eliza-code · fast",
   kind: "eliza-code",
   ...over,
@@ -273,14 +306,18 @@ const makeSpec = (over: Partial<PtySpawnSpec> = {}): PtySpawnSpec => ({
 
 const routeByName = (name: string) => routeHandlerOf(ptyRoutes, name)
 
+const AGENT_ID = "00000000-0000-4000-8000-00000000a6e7" as UUID
+const owner = { entityId: AGENT_ID } as Memory
+const stranger = { entityId: "00000000-0000-4000-8000-0000000057a2", roomId: "00000000-0000-4000-8000-00000000500e", content: { text: "stop it" } } as Memory
+
 function makeHarness(opts?: { settings?: Record<string, string>; noService?: boolean }) {
   const fake = makeFakeSpawn()
   const svc = opts?.noService ? null : new PtyService(undefined, fake.resolver, { allowedRoot: fsTools.cwd() })
-  const settings = opts?.settings ?? {}
-  const runtime = {
-    getSetting: (k: string) => settings[k],
-    getService: (t: string) => (t === "PTY_SERVICE" ? svc : null),
-  } as unknown as IAgentRuntime
+  const runtime = makeTestRuntime({
+    agentId: AGENT_ID,
+    settings: opts?.settings ?? {},
+    ptyService: svc,
+  })
   return { runtime, svc, calls: fake.calls, fake }
 }
 
@@ -320,7 +357,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     savedEnv.clear()
   })
 
-  it("spawns with minimal allowed env, isolates secrets, and forwards vendor credentials", async () => {
+  it('spawns with minimal allowed env, isolates secrets, and forwards vendor credentials (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
     setEnv("AWS_SECRET_ACCESS_KEY", "aws-secret")
     setEnv("DATABASE_URL", "postgres://secret")
     setEnv("ELIZA_API_TOKEN", "api-secret")
@@ -329,13 +366,14 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       makeSpec({
         env: {
           ELIZA_CODE_CODING_ONLY: "1",
-          OPENAI_API_KEY: "sk-1",
-          CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-1",
+          OPENAI_API_KEY: "plain-text-key",
+          CLAUDE_CODE_OAUTH_TOKEN: "plain-text-token",
           CODEX_HOME: "/accounts/codex-a1",
           TERM: "xterm-256color",
           AWS_SECRET_ACCESS_KEY: "should-not-pass",
           NOT_ALLOWLISTED: "dropped",
         },
+        credentials: { OPENAI_API_KEY: sessionCredential("sk-1"), CLAUDE_CODE_OAUTH_TOKEN: sessionCredential("sk-ant-oat-1") },
       }),
     )
     expect(fake.calls).toHaveLength(1)
@@ -360,7 +398,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("streams, buffers, isolates sessions, and routes bridge writeRaw and resize", async () => {
+  it('streams, buffers, isolates sessions, and routes bridge writeRaw and resize (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, bridge, fake } = makeStore({ idleTimeoutMs: 0 })
     const events: SessionOutputEvent[] = []
     bridge.on("session_output", (e) => events.push(e as SessionOutputEvent))
@@ -404,7 +442,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("holds capacity cap across concurrent start races", async () => {
+  it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([
       store.start(makeSpec({ label: "a" })),
@@ -418,7 +456,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
-  it("confines cwd, blocks symlink escapes, and rechecks after lazy spawn resolver", async () => {
+  it('confines cwd, blocks symlink escapes, and rechecks after lazy spawn resolver (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const root = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-jail-"))
     const outside = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-outside-"))
     const inside = fsTools.path.join(root, "repo", "sub")
@@ -458,7 +496,7 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     }
   })
 
-  it("keeps live session observable on failed stop and retries idle stop cleanly", async () => {
+  it('keeps live session observable on failed stop and retries idle stop cleanly (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const unhandled: unknown[] = []
     const detach = fsTools.onUnhandled((reason) => unhandled.push(reason))
     try {
@@ -468,14 +506,14 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 100 }, clock.schedule)
       const a = await store.start(makeSpec())
       fake.ptys[0].killError = new Error("EPERM")
-      await expect(store.stop(a.sessionId)).rejects.toMatchObject({ code: "PTY_SESSION_STOP_FAILED" })
+      await expect(store.stop(a.sessionId, routeOperator)).rejects.toMatchObject({ code: "PTY_SESSION_STOP_FAILED" })
       expect(store.has(a.sessionId)).toBe(true)
       const events: SessionOutputEvent[] = []
       bridge.on("session_output", (e) => events.push(e as SessionOutputEvent))
       fake.ptys[0].emitData("still-alive")
       expect(events).toEqual([{ sessionId: a.sessionId, data: "still-alive" }])
       fake.ptys[0].killError = undefined
-      await store.stop(a.sessionId)
+      await store.stop(a.sessionId, routeOperator)
       expect(fake.ptys[0].killed).toBe(true)
       expect(store.has(a.sessionId)).toBe(false)
 
@@ -532,9 +570,9 @@ describe("PtyService idle-timeout configuration and routes", () => {
     resetDevCloudEnvAuthorityForTests()
   })
 
-  it("validates PTY_IDLE_TIMEOUT_MS runtime and env settings", async () => {
-    const rt = (value: string | number | boolean | null) =>
-      ({ getSetting: (k: string) => (k === "PTY_IDLE_TIMEOUT_MS" ? value : null) }) as unknown as IAgentRuntime
+  it('validates PTY_IDLE_TIMEOUT_MS runtime and env settings (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const rt = (value: string | number | boolean | null): IAgentRuntime =>
+      makeTestRuntime({ settings: { PTY_IDLE_TIMEOUT_MS: value } })
     expect(resolveIdleTimeoutMs(rt(null))).toBeUndefined()
     for (const [input, expected] of [["0", 0], [0, 0], [" 900000 ", 900_000], [2_147_483_647, 2_147_483_647]] as const) {
       expect(resolveIdleTimeoutMs(rt(input))).toBe(expected)
@@ -542,7 +580,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
       await svc.stop()
     }
     for (const bad of ["1.5", 1.5, "-1", -1, "2147483648", 2_147_483_648, "900000oops", "1e3", true]) {
-      await expect(PtyService.start(rt(bad as unknown as string))).rejects.toMatchObject({
+      await expect(PtyService.start(rt(bad))).rejects.toMatchObject({
         code: "PTY_IDLE_TIMEOUT_INVALID",
         severity: "fatal",
       } satisfies Partial<ElizaError>)
@@ -555,7 +593,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect(resolveIdleTimeoutMs(rt(" 900000 "))).toBe(900_000)
   })
 
-  it("enforces terminal token auth, interactive/vendor gates, Cloud authority, and route lifecycle", async () => {
+  it('enforces terminal token auth, interactive/vendor gates, Cloud authority, and route lifecycle (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
     const noTok = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk-cloud" } })
     expect((await routeByName("pty-spawn-session")(makeCtx(noTok.runtime, { cwd: fsTools.cwd() }, undefined, { inProcess: false }))).status).toBe(403)
 
@@ -672,7 +710,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
 })
 
 describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY", () => {
-  it("batches send_wait, tracks incremental cursors, bounds tail output, and exposes cache-stable action", async () => {
+  it('batches send_wait, tracks incremental cursors, bounds tail output, and exposes cache-stable action (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const h = makeHarness({ settings: {} })
     const info = await h.svc!.startSession(makeSpec({ cwd: fsTools.cwd() }))
     const huge = "a".repeat(20_000) + "TAIL_MARKER"
@@ -682,8 +720,8 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
     expect(bounded.text.length).toBeLessThan(1_100)
 
-    const firstRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, maxChars: 500 },
+    const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, maxChars: 500 },
     })
     expect(firstRead.success).toBe(true)
     expect(firstRead.promptDataMode).toBe("replace-data")
@@ -691,22 +729,23 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(cursor).toBe(huge.length)
 
     h.fake.ptys[0].emitData("delta-only")
-    const secondRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, cursor },
+    const secondRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, cursor },
     })
     expect(secondRead.text).toBe("delta-only")
     const afterDelta = (secondRead.promptData as { cursor: number }).cursor
     h.fake.ptys[0].emitData("b".repeat(60_000))
-    const clampedRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
+    const clampedRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
     })
     expect((clampedRead.promptData as { truncated: boolean }).truncated).toBe(true)
     expect(clampedRead.text?.startsWith("[Truncated 10000 earlier chars]\n")).toBe(true)
     expect(clampedRead.text?.endsWith("b".repeat(50_000))).toBe(true)
 
-    const sendPromise = ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },
+    const sendPromise = ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },
     })
+    await vi.waitFor(() => expect(h.fake.ptys[0].written).toEqual(["echo hi\r"]))
     h.fake.ptys[0].emitData("hi\nDONE\n")
     const sendRes = await sendPromise
     expect(sendRes.success).toBe(true)
@@ -716,49 +755,114 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(ptySessionAction.cacheStable).toBe(true)
     expect(ptySessionAction.contexts).toEqual(["code", "terminal"])
     expect(ptySessionAction.contextGate).toEqual({ anyOf: ["code", "terminal"] })
-    expect(ptySessionAction.summarize?.(sendRes, { op: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
+    expect(ptySessionAction.summarize?.(sendRes, { action: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
+    expect(ptyPlugin.name).toBe("@elizaos/plugin-pty")
     expect(ptyPlugin.actions).toEqual([ptySessionAction])
 
-    const badRegex = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: info.sessionId, input: "must-not-write", pattern: "[unclosed" },
+    const badRegex = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: info.sessionId, input: "must-not-write", pattern: "[unclosed" },
     })
     expect(badRegex.success).toBe(false)
     expect(badRegex.text).toContain("Invalid PTY wait pattern")
     expect(h.fake.ptys[0].written).toEqual(["echo hi\r"])
 
     expect(ptySessionAction.roleGate).toEqual({ minRole: "OWNER" })
+    expect(ptySessionAction.parameters?.find((p) => p.name === "action")?.schema.enum).toEqual(["list_sessions", "read", "send_wait", "resize", "stop"])
+    const strangerStop = await ptySessionAction.handler(h.runtime, stranger, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
+    })
+    expect(strangerStop.text).toBe("PTY_SESSION is not available to this caller.")
+    expect(h.svc!.hasSession(info.sessionId)).toBe(true)
     expect(ptySessionAction.tags).toContain("capability:execute")
     expect(sendRes.effectReceipts?.map((r) => r.operation)).toEqual(["pty.input"])
 
     h.fake.ptys[0].killError = new Error("EPERM")
-    const failedStop = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const failedStop = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(failedStop.success).toBe(false)
     expect(failedStop.text).toContain("Unable to stop PTY session")
     h.fake.ptys[0].killError = undefined
-    const stopped = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const stopped = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(stopped.effectReceipts?.map((r) => r.operation)).toEqual(["pty.stop"])
-    const stopUnknown = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const stopUnknown = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(stopUnknown.success).toBe(false)
     const exitedInfo = await h.svc!.startSession(makeSpec({ cwd: fsTools.cwd() }))
     h.fake.ptys[1].emitExit(0)
-    const resizeExited = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "resize", sessionId: exitedInfo.sessionId, cols: 80, rows: 24 },
+    const resizeExited = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "resize", sessionId: exitedInfo.sessionId, cols: 80, rows: 24 },
     })
     expect(resizeExited.success).toBe(false)
-    const sendExited = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: exitedInfo.sessionId, input: "late\r" },
+    const sendExited = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: exitedInfo.sessionId, input: "late\r" },
     })
     expect(sendExited.success).toBe(false)
     await h.svc!.stop()
   })
 
-  it.live("runs a real OS PTY end-to-end through the session store", effect () => {
+  it('resolves sendAndWait immediately on synchronous pattern output and matches full delta on synchronous exit (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const fake = makeFakeSpawn()
+    const clock = createFakeClock()
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 }, clock.schedule)
+    const info = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty = fake.ptys[0]
+
+    pty.onWrite = () => {
+      pty.emitData("sync-ready\nPROMPT>")
+    }
+    let settled = false
+    const immediatePromise = store.sendAndWait(info.sessionId, "ping\r", routeOperator, {
+      pattern: "PROMPT>",
+      waitMs: 5_000,
+    }).then((result) => {
+      settled = true
+      return result
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(settled).toBe(true)
+    const immediate = await immediatePromise
+    expect(immediate?.matched).toBe(true)
+    expect(immediate?.timedOut).toBe(false)
+    expect(immediate?.output).toContain("PROMPT>")
+
+    pty.onWrite = () => {
+      pty.emitData("EARLY_TOKEN\n" + "x".repeat(400))
+      pty.emitExit(0)
+    }
+    const exitedEarly = await store.sendAndWait(info.sessionId, "exit\r", routeOperator, {
+      pattern: "EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(exitedEarly?.exited).toBe(true)
+    expect(exitedEarly?.truncated).toBe(true)
+    expect(exitedEarly?.matched).toBe(true)
+
+    const second = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty2 = fake.ptys[1]
+    pty2.onWrite = () => {
+      pty2.emitData("y".repeat(400))
+      pty2.emitExit(0)
+    }
+    const exitedHeader = await store.sendAndWait(second.sessionId, "exit\r", routeOperator, {
+      pattern: "^\\[Truncated",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(exitedHeader?.exited).toBe(true)
+    expect(exitedHeader?.truncated).toBe(true)
+    expect(exitedHeader?.matched).toBe(false)
+
+    await store.stopAll()
+  })
+
+  it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {
     const bridge = new PtyConsoleBridge()
     const store = new PtySessionStore(bridge, defaultSpawnResolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
     const probe = try tryPromise(() => runRealPtyProbe(bridge, store))

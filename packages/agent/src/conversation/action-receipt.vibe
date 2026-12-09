@@ -1,0 +1,24 @@
+// spec/agent/conversation/planning.md, "A direct request to open an app gets one receipt before planning"
+import { acknowledgeAppRequest } from "../../gen/agent__conversation__planning.effect.vibe"
+
+const quietActions = /\b(?:quietly|silently|in silence|without (?:speaking|saying anything|(?:an? |any )?(?:acknowledg(?:e)?ment|cue|narration|commentary))|no (?:acknowledg(?:e)?ment|cue|narration|commentary)|(?:do not|don['’]t) (?:acknowledge|narrate|say anything))\b/iu
+const appOpen = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(open(?: up)?|launch|bring up|switch to|go to|show)\s+(?:(the|my)\s+)?(.+?)(\s+app)?(?:\s+for me)?(?:,?\s+please)?[.?!]*$/iu
+const appName = /^[\p{L}\p{N}][\p{L}\p{N}'’&+-]*(?: [\p{L}\p{N}][\p{L}\p{N}'’&+-]*){0,5}$/u
+const anotherInstruction = /\b(?:and|or|then|in|with|from|through|using|before|after|without|but)\b/iu
+
+export function asksForQuietActions(text: string): boolean {
+  return quietActions.test(text)
+}
+
+export function appOpenAcknowledgment(text: string, viewNames: Iterable<string>): string | undefined {
+  const request = appOpen.exec(text.trim())
+  if (request === null) return undefined
+  const [, verb, article, target, app] = request
+  const name = target.trim().toLowerCase()
+  const nameWithArticle = article === undefined ? name : `${article.toLowerCase()} ${name}`
+  const names = [name, nameWithArticle]
+  if (app !== undefined) names.push(`${name} app`, `${nameWithArticle} app`)
+  const explicitApp = app !== undefined && /^(?:open(?: up)?|launch)$/iu.test(verb) && appName.test(name) && !anotherInstruction.test(name)
+  const recognized = explicitApp || Array.from(viewNames).some((view) => names.includes(view.trim().toLowerCase()))
+  return acknowledgeAppRequest(recognized, asksForQuietActions(text)) ? "Sure." : undefined
+}

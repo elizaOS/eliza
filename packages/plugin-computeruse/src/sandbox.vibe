@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
-import { commandExists, fetchJsonOverHttp, getEnvValue, runNativeCommand } from "./platform-native.ts"
+import { commandExists, fetchJsonOverHttp, getEnvValue, runNativeCommand } from "./platform-native.vibe"
 import type { FileActionResult, ProcessInfo, ScreenRegion, TerminalActionResult, WindowInfo } from "./types.vibe"
 
 export type ScrollDirection = "up" | "down" | "left" | "right"

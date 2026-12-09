@@ -1,0 +1,1220 @@
+// spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"
+import {
+  inferSpeakerName,
+  logger,
+  ModelType,
+  toSpeakerNameAttribution,
+  validateAsrWordTimings,
+  type IAgentRuntime,
+  type MeetingParticipant,
+  type ServiceTypeName,
+  type SpeakerNameAttribution,
+  type SpeakerNameEvidence,
+  type TranscriptSegment,
+  type TranscriptWord,
+} from "@elizaos/core"
+import {
+  enabled,
+  initial,
+  step,
+  type Event,
+  type SpeakerStream,
+} from "../gen/meetings__streams.effect.vibe"
+import { bytesToBase64, float32ToWav } from "./platform-native.vibe"
+import { delayMs, schedulePeriodic, type CancelableHandle } from "./timing.vibe"
+import {
+  isMeetingInsufficientCreditsError,
+  MEETING_AUDIO_SAMPLE_RATE,
+  SpecMachineTracker,
+  type MeetingPipelineInstance,
+  type MeetingPipelineOptions,
+  type PipelineTranscriptUpdate,
+} from "./types.vibe"
+
+const HALLUCINATION_CORPUS = [
+  "All right.",
+  "because I have not done that in the last few years.",
+  "But I grow them",
+  "But I grow young",
+  "Bye.",
+  "Bye bye.",
+  "Bye-bye.",
+  "Can I go?",
+  "Do you want me to turn it off?",
+  "Have a good night, guys.",
+  "I'll see you next time.",
+  "I love you.",
+  "I'm happy to be here.",
+  "I'm just a form.",
+  "Let's do that again.",
+  "Nice.",
+  "No.",
+  "OK.",
+  "Okay.",
+  "Okay, thank you.",
+  "So I am going to turn this off.",
+  "Thanks for watching!",
+  "Thanks for watching.",
+  "Thanks for watching, and I'll see you next time.",
+  "Thank you.",
+  "Thank you for having me.",
+  "Thank you for listening.",
+  "Thank you for today.",
+  "Thank you for your time.",
+  "Thank you so much.",
+  "Thank you very much.",
+  "Thank you very much for coming.",
+  "that I thought I'd just like to talk about for a minute.",
+  "Yeah.",
+  "Yes.",
+  "Thank you for your time, and I'll see you next time.",
+  "Thank you so much for joining us.",
+  "Thank you so much for joining us today, and we'll see you next time.",
+  "Thanks.",
+  "Bye!",
+  "I'm going to be here to give you more money.",
+  "We have to be cool.",
+  "Thank you so much for joining us today.",
+  "I'm so glad to be here.",
+  "I am so glad to have you all the time to work out with you.",
+  "That's where I'm at.",
+  "Oh, I got this job.",
+  "Oh, I got this stuff.",
+  "I feel ready to switch.",
+  "I say feel ready to switch, try the switch to play.",
+  "I'm going to try the switch to side two.",
+  "I'm gonna try the switch to side too.",
+  "I'm going to try the switch to side 2.",
+  "I got this at the time.",
+  "Oh, what's that?",
+  "You know, Ryan.",
+  "All right, all right, all right.",
+  "Thank you, Mr. President.",
+  "Thank you all.",
+  "Thank you so much for joining us, thank you for joining us, thank you for joining us.",
+  "Thank you so much for joining us, and thank you so much for joining us.",
+  "Thank you so much for joining us, thank you so much for joining us, thank you so much.",
+  "Aww.",
+  "And then what is the end of the family?",
+  "God bless you.",
+  "Oh, my God.",
+  "It's awesome.",
+  "That's it.",
+  "That's the whole thing.",
+  "I'll tell you what, I'll be saying.",
+  "I'm speaking, I'm speaking, I tell you what,",
+  "I'm speaking, I'm speaking, I'm speaking.",
+  "Next slide, next slide.",
+  "We're going to be a better place to go.",
+  "We're going to be a better place.",
+  "All right, thank you.",
+  "Thank you so much for joining us today, thank you so much for joining us today.",
+  "Okay, I got this stuff.",
+  "I said, good already, so I'm gonna switch.",
+  "I'm going to say it's good already, so I'm going to switch the side here.",
+  "I said good already, so I'm gonna try to switch the bike.",
+  "I said good already, so I'm going to switch the side too.",
+  "I got this at the time, I don't know about it.",
+  "I don't know.",
+  "Everything all right.",
+  ".",
+  "So we're going to talk about this.",
+  "We're going to talk about this.",
+  "I am very good.",
+  "Aw.",
+  "Thank you so much for joining us today, thank you so much for joining us today, thank you so much for joining us today.",
+  "Thank you so much for joining us, and we'll see you next time.",
+  "I'm going to be a bad person, I'm going to be a bad person, I'm going to be a bad person.",
+  "We're going to be a better person to go.",
+  "We're going to be a better person.",
+  "Right here, right here.",
+  "Right here.",
+  "We'll be right back.",
+  "Oh, I just said that, I didn't see you in the hand.",
+  "I didn't see you in the hand.",
+  "I just went out.",
+  "I just went out and I just went out.",
+  "I just went out with his eyes.",
+  "Uh-huh.",
+  "Uh-huh, that's where I'm at.",
+  "Uh-huh, that's where it's actually.",
+  "That's where I should go.",
+  "It's horrible.",
+  "I got this done.",
+  "I got this stuff.",
+  "You're doing good, I got this stuff.",
+  "All right, I got this.",
+  "I'm going to say it's good already, so I'm going to switch.",
+  "I'm going to switch the site.",
+  "I got this with the monolone.",
+  "I'm going to try the switch inside, too.",
+  "You know, I was like, oh, what's that?",
+  "You know, right?",
+  "you know",
+  "Good.",
+  "All right, we're all alone.",
+  "All right, you know, all right?",
+  "All right, all right.",
+  "¡Adiós!",
+  "Chau.",
+  "¡Gracias!",
+  "Gracias.",
+  "¡Gracias por ver el vídeo!",
+  "Gracias por ver este video.",
+  "¡Muchas gracias!",
+  "Muchas gracias.",
+  "Muchas gracias por su participación.",
+  "No, no, no.",
+  "No, no, no, no, no, no.",
+  "No, no, no, no, no, no, no, no, no.",
+  "Sí, sí, sí, sí.",
+  "Sí, sí, sí, sí, sí.",
+  "Sí, sí, sí, sí, sí, sí, sí, sí.",
+  "¡Suscríbete al canal!",
+  "¡Suscríbete al canal y dale a like!",
+  "y a las personas que nos ayudan.",
+  "Y eso es todo por hoy.",
+  "Y eso es todo por hoy, nos vemos en el próximo video, chau.",
+  "y nos vemos en el próximo video.",
+  "Gracias por ver el video.",
+  "¡Muchas gracias y hasta pronto!",
+  "e aí",
+  "E aí",
+  "É isso aí.",
+  "É isso aí, galera!",
+  "Então, me lembre-se, me lembre-se, me lembre-se.",
+  "Obrigado.",
+  "Obrigada.",
+  "Eu não sei o que é isso.",
+  "Eu não sei o que você está falando.",
+  "Eu não sei o que você está falando, mas eu não sei o que você está falando.",
+  "Продолжение следует...",
+  "Спасибо.",
+  "Субтитры создавал DimaTorzok",
+  "Субтитры сделал DimaTorzok",
+  "Субтитры подогнал «Симон»",
+  "ДИНАМИЧНАЯ МУЗЫКА",
+  "и",
+  "Спасибо за субтитры Алексею Дубровскому!",
+  "Субтитры делал DimaTorzok",
+] as const
+
+export const HALLUCINATION_PHRASES: ReadonlySet<string> = new Set(
+  HALLUCINATION_CORPUS.map((phrase) => phrase.trim().toLowerCase()).filter((phrase) => phrase.length > 0),
+)
+
+export function isHallucination(text: string): boolean {
+  if (!text?.trim()) return true
+  const trimmed = text.trim()
+  const lower = trimmed.toLowerCase()
+  if (HALLUCINATION_PHRASES.has(lower)) return true
+  const stripped = lower.replace(/[.!?…]+$/g, "").replace(/\.{2,}$/g, "")
+  if (stripped !== lower) {
+    if (
+      HALLUCINATION_PHRASES.has(stripped) ||
+      HALLUCINATION_PHRASES.has(`${stripped}...`) ||
+      HALLUCINATION_PHRASES.has(`${stripped}.`)
+    ) {
+      return true
+    }
+  }
+  const words = trimmed.split(/\s+/)
+  if (words.length <= 1 && trimmed.length < 10) return true
+  if (words.length >= 9) {
+    for (let len = 3; len <= 6; len++) {
+      const phrase = words.slice(0, len).join(" ").toLowerCase()
+      let count = 0
+      for (let i = 0; i <= words.length - len; i += len) {
+        if (words.slice(i, i + len).join(" ").toLowerCase() === phrase) {
+          count += 1
+        }
+      }
+      if (count >= 3) return true
+    }
+  }
+  return false
+}
+
+export interface AsrSegmentWord {
+  text: string
+  startSec: number
+  endSec: number
+}
+
+export interface AsrSegment {
+  text: string
+  startSec: number
+  endSec: number
+  words?: readonly AsrSegmentWord[]
+}
+
+export type AsrSubmissionPurpose = "interim" | "final"
+
+export interface ConfirmedSegmentEvent {
+  speakerKey: string
+  speakerName: string
+  text: string
+  startMs: number
+  endMs: number
+  seq: number
+  words: TranscriptWord[]
+}
+
+export interface SpeakerStreamManagerConfig {
+  minAudioDurationSec?: number
+  submitIntervalSec?: number
+  confirmThreshold?: number
+  maxBufferDurationSec?: number
+  idleTimeoutSec?: number
+  sampleRate?: number
+  now?: () => number
+}
+
+interface SpeakerBuffer {
+  speakerKey: string
+  speakerName: string
+  chunks: Float32Array[]
+  totalSamples: number
+  confirmedSamples: number
+  lastTranscript: string
+  confirmCount: number
+  lastWords: string[]
+  inFlight: boolean
+  windowStartMs: number
+  sequenceNumber: number
+  lastAudioTimestampMs: number
+  idleSubmitted: boolean
+  capSubmittedSamples: number
+  flushAfterCap: boolean
+  generation: number
+  lastConfirmedText: string
+  lastConfirmedStartMs: number
+}
+
+export class SpeakerStreamMachineTracker extends SpecMachineTracker<SpeakerStream, Event> {
+  constructor() {
+    super(initial, enabled, step)
+  }
+}
+
+export class SpeakerStreamManager {
+  private readonly buffers = new Map<string, SpeakerBuffer>()
+  private readonly handles = new Map<string, CancelableHandle>()
+  private readonly submitGeneration = new Map<string, number>()
+  private readonly minAudioDurationSec: number
+  private readonly submitIntervalSec: number
+  private readonly confirmThreshold: number
+  private readonly maxBufferDurationSec: number
+  private readonly idleTimeoutSec: number
+  private readonly sampleRate: number
+  private readonly now: () => number
+
+  onSegmentReady:
+    | ((
+        speakerKey: string,
+        speakerName: string,
+        audio: Float32Array,
+        purpose: AsrSubmissionPurpose,
+        generation: number,
+      ) => void)
+    | null = null
+
+  onSegmentConfirmed: ((event: ConfirmedSegmentEvent) => void) | null = null
+
+  constructor(config?: SpeakerStreamManagerConfig) {
+    this.minAudioDurationSec = config?.minAudioDurationSec ?? 2
+    this.submitIntervalSec = config?.submitIntervalSec ?? 2
+    this.confirmThreshold = config?.confirmThreshold ?? 2
+    this.maxBufferDurationSec = config?.maxBufferDurationSec ?? 30
+    this.idleTimeoutSec = config?.idleTimeoutSec ?? 15
+    this.sampleRate = config?.sampleRate ?? MEETING_AUDIO_SAMPLE_RATE
+    this.now = config?.now ?? Date.now
+  }
+
+  addSpeaker(speakerKey: string, speakerName: string): void {
+    if (this.buffers.has(speakerKey)) return
+    const now = this.now()
+    this.buffers.set(speakerKey, {
+      speakerKey,
+      speakerName,
+      chunks: [],
+      totalSamples: 0,
+      confirmedSamples: 0,
+      lastTranscript: "",
+      confirmCount: 0,
+      lastWords: [],
+      inFlight: false,
+      windowStartMs: now,
+      sequenceNumber: 0,
+      lastAudioTimestampMs: now,
+      idleSubmitted: false,
+      capSubmittedSamples: 0,
+      flushAfterCap: false,
+      generation: 0,
+      lastConfirmedText: "",
+      lastConfirmedStartMs: -1,
+    })
+    const handle = schedulePeriodic(this.submitIntervalSec * 1000, () => this.trySubmit(speakerKey))
+    this.handles.set(speakerKey, handle)
+    logger.debug(`[MeetingPipeline] Added speaker stream "${speakerName}" (${speakerKey})`)
+  }
+
+  feedAudio(speakerKey: string, audio: Float32Array): void {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer || audio.length === 0) return
+    if (buffer.totalSamples === 0) {
+      buffer.windowStartMs = this.now()
+    }
+    buffer.chunks.push(audio)
+    buffer.totalSamples += audio.length
+    buffer.lastAudioTimestampMs = this.now()
+    buffer.idleSubmitted = false
+  }
+
+  tickSpeaker(speakerKey: string): void {
+    this.trySubmit(speakerKey)
+  }
+
+  handleTranscriptionResult(
+    speakerKey: string,
+    transcript: string,
+    segmentEndSec?: number,
+    segments?: readonly AsrSegment[],
+    generation?: number,
+  ): void {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer) return
+    const submitGen = generation ?? this.submitGeneration.get(speakerKey)
+    if (submitGen !== undefined && submitGen < buffer.generation) return
+    buffer.inFlight = false
+    if (buffer.capSubmittedSamples > 0) {
+      const submitted = Math.min(buffer.capSubmittedSamples, buffer.totalSamples)
+      buffer.capSubmittedSamples = 0
+      const text = transcript?.trim() ?? ""
+      if (text) this.emitSegment(buffer, text, this.absoluteWords(buffer, segments))
+      buffer.windowStartMs += Math.floor((submitted / this.sampleRate) * 1000)
+      buffer.confirmedSamples = submitted
+      this.trimBuffer(buffer)
+      buffer.lastTranscript = ""
+      buffer.confirmCount = 0
+      buffer.lastWords = []
+      if (buffer.flushAfterCap) {
+        buffer.flushAfterCap = false
+        void this.flushSpeaker(speakerKey)
+      }
+      return
+    }
+    if (!transcript || transcript.trim().length === 0) {
+      if (buffer.idleSubmitted) this.fullReset(buffer)
+      return
+    }
+    const trimmed = transcript.trim()
+    if (isHallucination(trimmed)) {
+      logger.debug(`[MeetingPipeline] Filtered hallucination for "${buffer.speakerName}": "${trimmed.substring(0, 60)}"`)
+      if (buffer.idleSubmitted) this.fullReset(buffer)
+      return
+    }
+    if (buffer.idleSubmitted) {
+      this.emitSegment(buffer, trimmed, this.absoluteWords(buffer, segments))
+      this.fullReset(buffer)
+      return
+    }
+    if (segments && segments.length > 0 && this.tryConfirmPrefixSegments(buffer, segments)) {
+      return
+    }
+    if (trimmed === buffer.lastTranscript) {
+      buffer.confirmCount += 1
+    } else {
+      buffer.lastTranscript = trimmed
+      buffer.confirmCount = 1
+    }
+    if (buffer.confirmCount >= this.confirmThreshold) {
+      this.emitSegment(buffer, trimmed, this.absoluteWords(buffer, segments))
+      const baseWindowMs = buffer.windowStartMs
+      this.advanceOffset(buffer, segmentEndSec)
+      if (segmentEndSec !== undefined) {
+        buffer.windowStartMs = baseWindowMs + Math.floor(Math.max(0, segmentEndSec) * 1000)
+      }
+    }
+  }
+
+  private tryConfirmPrefixSegments(buffer: SpeakerBuffer, segments: readonly AsrSegment[]): boolean {
+    const currentWords = segments.flatMap((s) =>
+      s.text.trim().split(/\s+/).filter((w) => w.length > 0),
+    )
+    const prevWords = buffer.lastWords
+    let prefixLen = 0
+    const maxLen = Math.min(currentWords.length, prevWords.length)
+    for (let i = 0; i < maxLen; i++) {
+      if (currentWords[i] === prevWords[i]) prefixLen = i + 1
+      else break
+    }
+    buffer.lastWords = currentWords
+    if (prefixLen <= 0 || prefixLen >= currentWords.length) return false
+    let wordsRemaining = prefixLen
+    let confirmedSegCount = 0
+    for (const seg of segments) {
+      const segWordCount = seg.text.trim().split(/\s+/).filter((w) => w.length > 0).length
+      if (wordsRemaining >= segWordCount) {
+        wordsRemaining -= segWordCount
+        confirmedSegCount += 1
+      } else {
+        break
+      }
+    }
+    if (confirmedSegCount === 0) return false
+    const baseWindowMs = buffer.windowStartMs
+    for (let i = 0; i < confirmedSegCount; i++) {
+      const seg = segments[i]
+      if (!seg) continue
+      const segText = seg.text.trim()
+      const segStartMs = Math.max(0, baseWindowMs + Math.floor(Math.max(0, seg.startSec) * 1000))
+      const segEndMs = Math.max(segStartMs, baseWindowMs + Math.floor(Math.max(0, seg.endSec) * 1000))
+      buffer.windowStartMs = segStartMs
+      if (!segText || !this.onSegmentConfirmed) continue
+      if (isHallucination(segText)) continue
+      this.onSegmentConfirmed({
+        speakerKey: buffer.speakerKey,
+        speakerName: buffer.speakerName,
+        text: segText,
+        startMs: segStartMs,
+        endMs: segEndMs,
+        seq: buffer.sequenceNumber,
+        words: this.segmentWords(baseWindowMs, seg),
+      })
+      buffer.sequenceNumber += 1
+      buffer.lastConfirmedText = segText
+      buffer.lastConfirmedStartMs = segStartMs
+    }
+    const lastConfirmedSeg = segments[confirmedSegCount - 1]
+    if (lastConfirmedSeg) {
+      this.advanceOffset(buffer, lastConfirmedSeg.endSec)
+      buffer.windowStartMs = baseWindowMs + Math.floor(Math.max(0, lastConfirmedSeg.endSec) * 1000)
+    }
+    return true
+  }
+
+  hasSpeaker(speakerKey: string): boolean {
+    return this.buffers.has(speakerKey)
+  }
+
+  updateSpeakerName(speakerKey: string, newName: string): boolean {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer || buffer.speakerName === newName) return false
+    buffer.speakerName = newName
+    return true
+  }
+
+  getSpeakerName(speakerKey: string): string | undefined {
+    return this.buffers.get(speakerKey)?.speakerName
+  }
+
+  getActiveSpeakers(): string[] {
+    return Array.from(this.buffers.keys())
+  }
+
+  getLastConfirmedText(speakerKey: string): string {
+    return this.buffers.get(speakerKey)?.lastConfirmedText ?? ""
+  }
+
+  getPendingSnapshot(speakerKey: string): { text: string; startMs: number; speakerName: string } | null {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer) return null
+    const text = buffer.lastWords.length > 0 ? buffer.lastWords.join(" ") : buffer.lastTranscript
+    if (!text) return null
+    return { text, startMs: buffer.windowStartMs, speakerName: buffer.speakerName }
+  }
+
+  removeSpeaker(speakerKey: string): void {
+    const handle = this.handles.get(speakerKey)
+    if (handle) handle.cancel()
+    this.handles.delete(speakerKey)
+    const buffer = this.buffers.get(speakerKey)
+    if (buffer && this.unconfirmedSamples(buffer) > 0 && buffer.lastTranscript) {
+      this.emitSegment(buffer, buffer.lastTranscript, [])
+    }
+    this.buffers.delete(speakerKey)
+    this.submitGeneration.delete(speakerKey)
+  }
+
+  removeAll(): void {
+    for (const speakerKey of Array.from(this.buffers.keys())) {
+      this.removeSpeaker(speakerKey)
+    }
+  }
+
+  async flushSpeaker(speakerKey: string): Promise<void> {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer) return
+    if (buffer.inFlight && buffer.capSubmittedSamples > 0) {
+      buffer.flushAfterCap = true
+      return
+    }
+    if (buffer.lastTranscript) {
+      this.emitSegment(buffer, buffer.lastTranscript, [])
+      this.fullReset(buffer)
+      return
+    }
+    if (this.unconfirmedSamples(buffer) > 0 && !buffer.inFlight) {
+      buffer.idleSubmitted = true
+      this.submitBuffer(buffer, "final")
+      return
+    }
+    this.fullReset(buffer)
+  }
+
+  private segmentWords(baseWindowMs: number, seg: AsrSegment): TranscriptWord[] {
+    if (!seg.words || seg.words.length === 0) return []
+    return seg.words.map((w) => {
+      const startMs = Math.max(0, baseWindowMs + Math.floor(Math.max(0, w.startSec) * 1000))
+      const endMs = Math.max(startMs, baseWindowMs + Math.floor(Math.max(0, w.endSec) * 1000))
+      return { text: w.text, startMs, endMs }
+    })
+  }
+
+  private absoluteWords(buffer: SpeakerBuffer, segments?: readonly AsrSegment[]): TranscriptWord[] {
+    if (!segments) return []
+    const base = buffer.windowStartMs
+    return segments.flatMap((seg) => this.segmentWords(base, seg))
+  }
+
+  private unconfirmedSamples(buffer: SpeakerBuffer): number {
+    return Math.max(0, buffer.totalSamples - buffer.confirmedSamples)
+  }
+
+  private trySubmit(speakerKey: string): void {
+    const buffer = this.buffers.get(speakerKey)
+    if (!buffer || buffer.inFlight) return
+    const unconfirmedSec = this.unconfirmedSamples(buffer) / this.sampleRate
+    const totalSec = buffer.totalSamples / this.sampleRate
+    const idleMs = this.now() - buffer.lastAudioTimestampMs
+    if (idleMs > this.idleTimeoutSec * 1000 && this.unconfirmedSamples(buffer) > 0) {
+      if (!buffer.idleSubmitted) {
+        buffer.idleSubmitted = true
+        this.submitBuffer(buffer, "final")
+        return
+      }
+      if (!buffer.inFlight) {
+        if (buffer.lastTranscript) this.emitSegment(buffer, buffer.lastTranscript, [])
+        this.fullReset(buffer)
+      }
+      return
+    }
+    if (totalSec > this.maxBufferDurationSec) {
+      if (buffer.confirmedSamples === 0) {
+        if (buffer.lastTranscript) {
+          this.emitSegment(buffer, buffer.lastTranscript, [])
+          this.fullReset(buffer)
+          return
+        }
+        const pendingSamples = this.unconfirmedSamples(buffer)
+        if (this.submitBuffer(buffer, "final")) {
+          buffer.capSubmittedSamples = pendingSamples
+        }
+        return
+      }
+      this.trimBuffer(buffer)
+    }
+    if (unconfirmedSec >= this.minAudioDurationSec) {
+      this.submitBuffer(buffer, "interim")
+    }
+  }
+
+  private submitBuffer(buffer: SpeakerBuffer, purpose: AsrSubmissionPurpose): boolean {
+    const unconfirmed = this.unconfirmedSamples(buffer)
+    if (unconfirmed === 0 || !this.onSegmentReady) return false
+    const combined = new Float32Array(unconfirmed)
+    let dstOffset = 0
+    let samplesToSkip = buffer.confirmedSamples
+    for (const chunk of buffer.chunks) {
+      if (samplesToSkip >= chunk.length) {
+        samplesToSkip -= chunk.length
+        continue
+      }
+      const start = samplesToSkip
+      samplesToSkip = 0
+      combined.set(chunk.subarray(start), dstOffset)
+      dstOffset += chunk.length - start
+    }
+    buffer.inFlight = true
+    this.submitGeneration.set(buffer.speakerKey, buffer.generation)
+    try {
+      this.onSegmentReady(buffer.speakerKey, buffer.speakerName, combined, purpose, buffer.generation)
+      return true
+    } catch (err) {
+      buffer.inFlight = false
+      logger.error({ err }, "[MeetingPipeline] onSegmentReady threw")
+      return false
+    }
+  }
+
+  private emitSegment(buffer: SpeakerBuffer, text: string, words: TranscriptWord[]): void {
+    if (!text || !this.onSegmentConfirmed) return
+    if (isHallucination(text)) return
+    const startMs = Math.max(0, buffer.windowStartMs)
+    if (text === buffer.lastConfirmedText && startMs === buffer.lastConfirmedStartMs) return
+    const endMs = Math.max(startMs, this.now())
+    this.onSegmentConfirmed({
+      speakerKey: buffer.speakerKey,
+      speakerName: buffer.speakerName,
+      text,
+      startMs,
+      endMs,
+      seq: buffer.sequenceNumber,
+      words,
+    })
+    buffer.sequenceNumber += 1
+    buffer.lastConfirmedText = text
+    buffer.lastConfirmedStartMs = startMs
+  }
+
+  private advanceOffset(buffer: SpeakerBuffer, segmentEndSec?: number): void {
+    if (segmentEndSec !== undefined) {
+      const samplesToAdvance = Math.max(0, Math.floor(segmentEndSec * this.sampleRate))
+      buffer.confirmedSamples += Math.min(samplesToAdvance, this.unconfirmedSamples(buffer))
+    } else {
+      buffer.confirmedSamples = buffer.totalSamples
+    }
+    this.trimBuffer(buffer)
+    buffer.lastTranscript = ""
+    buffer.confirmCount = 0
+    buffer.lastWords = []
+    buffer.windowStartMs = this.now()
+  }
+
+  private trimBuffer(buffer: SpeakerBuffer): void {
+    if (buffer.confirmedSamples === 0) return
+    let samplesToTrim = buffer.confirmedSamples
+    const newChunks: Float32Array[] = []
+    for (const chunk of buffer.chunks) {
+      if (samplesToTrim >= chunk.length) {
+        samplesToTrim -= chunk.length
+        continue
+      }
+      if (samplesToTrim > 0) {
+        newChunks.push(chunk.subarray(samplesToTrim))
+        samplesToTrim = 0
+      } else {
+        newChunks.push(chunk)
+      }
+    }
+    buffer.chunks = newChunks
+    buffer.totalSamples = Math.max(0, buffer.totalSamples - buffer.confirmedSamples)
+    buffer.confirmedSamples = 0
+  }
+
+  private fullReset(buffer: SpeakerBuffer): void {
+    buffer.chunks = []
+    buffer.totalSamples = 0
+    buffer.confirmedSamples = 0
+    buffer.lastTranscript = ""
+    buffer.confirmCount = 0
+    buffer.lastWords = []
+    buffer.inFlight = false
+    buffer.windowStartMs = this.now()
+    buffer.lastAudioTimestampMs = this.now()
+    buffer.idleSubmitted = false
+    buffer.capSubmittedSamples = 0
+    buffer.flushAfterCap = false
+    buffer.generation += 1
+  }
+}
+
+export interface AsrTranscribeOptions {
+  language?: string
+  prompt?: string
+  purpose?: "interim" | "final"
+  signal?: AbortSignal
+}
+
+export interface AsrTranscribeResult {
+  text: string
+  words?: Array<{ text: string; startMs: number; endMs: number }>
+  language?: string
+}
+
+export interface AsrBackend {
+  transcribe(wav: Uint8Array, opts: AsrTranscribeOptions): Promise<AsrTranscribeResult>
+}
+
+export interface RuntimeModelAsrBackendConfig {
+  maxRetries?: number
+  retryDelayMs?: number
+}
+
+const NON_SPEECH_PATTERN = /^[\s[(]*(?:blank[\s_]*audio|silence|no[\s_]*speech|inaudible|music)[\s\])]*$/i
+const LOCAL_INFERENCE_PROVIDER = "eliza-local-inference"
+
+function isNonSpeech(text: string): boolean {
+  return text.length === 0 || NON_SPEECH_PATTERN.test(text)
+}
+
+function localTranscriptionProvider(runtime: IAgentRuntime): string | undefined {
+  const registrations = runtime.getModelRegistrations?.() ?? []
+  const localReg = registrations.find(
+    (reg) => reg.modelType === ModelType.TRANSCRIPTION && reg.metadata?.local === true,
+  )
+  if (localReg) return localReg.provider
+  return registrations.find(
+    (reg) =>
+      reg.modelType === ModelType.TRANSCRIPTION &&
+      reg.provider === LOCAL_INFERENCE_PROVIDER &&
+      reg.metadata?.local !== false,
+  )?.provider
+}
+
+export class RuntimeModelAsrBackend implements AsrBackend {
+  private readonly runtime: IAgentRuntime
+  private readonly maxRetries: number
+  private readonly retryDelayMs: number
+
+  constructor(runtime: IAgentRuntime, config?: RuntimeModelAsrBackendConfig) {
+    this.runtime = runtime
+    this.maxRetries = config?.maxRetries ?? 3
+    this.retryDelayMs = config?.retryDelayMs ?? 1000
+  }
+
+  async transcribe(wav: Uint8Array, opts: AsrTranscribeOptions): Promise<AsrTranscribeResult> {
+    const params = {
+      audio: wav,
+      mimeType: "audio/wav",
+      audioUrl: `data:audio/wav;base64,${bytesToBase64(wav)}`,
+      ...(opts.language ? { language: opts.language } : {}),
+      ...(opts.prompt ? { prompt: opts.prompt } : {}),
+      transcriptionPurpose: opts.purpose ?? "final",
+      billing: {
+        billable: opts.purpose !== "interim",
+        reason: opts.purpose === "interim" ? "meeting-local-agreement-overlap" : "meeting-final-window",
+      },
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    }
+    const provider = opts.purpose === "interim" ? localTranscriptionProvider(this.runtime) : undefined
+    const timedAsrCandidate: unknown = this.runtime.services.get("timedAsr" as ServiceTypeName)?.[0] ?? null
+    const timedAsr = timedAsrCandidate &&
+      typeof timedAsrCandidate === "object" &&
+      "isAvailable" in timedAsrCandidate &&
+      typeof timedAsrCandidate.isAvailable === "function" &&
+      "transcribeWav" in timedAsrCandidate &&
+      typeof timedAsrCandidate.transcribeWav === "function"
+      ? (timedAsrCandidate as {
+          isAvailable(): boolean
+          transcribeWav(wav: Uint8Array, signal?: AbortSignal): Promise<AsrTranscribeResult>
+        })
+      : null
+    const useTimedAsr = timedAsr?.isAvailable() === true
+    if (opts.purpose === "interim" && !provider && !useTimedAsr) {
+      return { text: "" }
+    }
+    let lastError: unknown
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      if (opts.signal?.aborted) {
+        throw new Error("[MeetingPipeline] TRANSCRIPTION aborted")
+      }
+      try {
+        if (useTimedAsr && timedAsr) {
+          const timed = await timedAsr.transcribeWav(wav, opts.signal)
+          const text = timed.text.trim()
+          const words = timed.words ?? []
+          const validation = validateAsrWordTimings(words)
+          if (!validation.ok) {
+            throw new Error(
+              `[MeetingPipeline] timed ASR returned invalid word spans: ${validation.violations[0]?.reason ?? "unknown violation"}`,
+            )
+          }
+          return isNonSpeech(text) ? { text: "" } : { ...timed, text, words }
+        }
+        const raw: unknown = await this.runtime.useModel(
+          ModelType.TRANSCRIPTION,
+          params as never,
+          provider,
+        )
+        const text = typeof raw === "string" ? raw.trim() : ""
+        return isNonSpeech(text) ? { text: "" } : { text }
+      } catch (err) {
+        if (opts.signal?.aborted) throw err
+        lastError = err
+        if (attempt === this.maxRetries) break
+        const delay = this.retryDelayMs * 2 ** attempt
+        logger.warn({ err }, `[MeetingPipeline] TRANSCRIPTION attempt ${attempt + 1}/${this.maxRetries + 1} failed; retrying in ${delay}ms`)
+        await delayMs(delay, opts.signal)
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`[MeetingPipeline] TRANSCRIPTION failed: ${String(lastError)}`)
+  }
+}
+
+const WORD_GAP_SEGMENT_SPLIT_MS = 600
+const MAX_RETAINED_AUDIO_SAMPLES = MEETING_AUDIO_SAMPLE_RATE * 60 * 120
+
+const SELF_INTRODUCTION_STOP_WORDS = new Set([
+  "a", "also", "am", "an", "at", "be", "currently", "excited", "feeling", "for",
+  "glad", "going", "happy", "in", "just", "looking", "not", "of", "ok", "on",
+  "ready", "sorry", "that", "the", "this", "to", "trying", "will", "working",
+])
+
+const SELF_INTRODUCTION_PATTERNS = [
+  /\bmy name is\s+([a-z][a-z'’.-]*(?:\s+[a-z][a-z'’.-]*){0,2})(?=[,.!?]|$|\s+(?:and|from|with|here|speaking|joining)\b)/i,
+  /\b(?:[Ii] am|[Ii]['’]?m|[Tt]his is)\s+([A-Z][A-Za-z'’.-]*(?:\s+[A-Z][A-Za-z'’.-]*)?)(?=[,.!?]|$|\s+(?:and|from|with|here|speaking|joining)\b)/,
+] as const
+
+interface RetainedChunk {
+  offsetSamples: number
+  samples: Float32Array
+}
+
+function wordsToAsrSegments(
+  words: ReadonlyArray<{ text: string; startMs: number; endMs: number }>,
+): AsrSegment[] {
+  const segments: AsrSegment[] = []
+  let group: Array<{ text: string; startMs: number; endMs: number }> = []
+  const flush = (): void => {
+    if (group.length === 0) return
+    const first = group[0]
+    const last = group[group.length - 1]
+    if (first && last) {
+      segments.push({
+        text: group.map((w) => w.text).join(" ").trim(),
+        startSec: first.startMs / 1000,
+        endSec: last.endMs / 1000,
+        words: group.map((w) => ({
+          text: w.text,
+          startSec: w.startMs / 1000,
+          endSec: w.endMs / 1000,
+        })),
+      })
+    }
+    group = []
+  }
+  for (const word of words) {
+    const prev = group[group.length - 1]
+    if (prev && word.startMs - prev.endMs > WORD_GAP_SEGMENT_SPLIT_MS) flush()
+    group.push(word)
+  }
+  flush()
+  return segments.filter((s) => s.text.length > 0)
+}
+
+class MeetingPipeline implements MeetingPipelineInstance {
+  private readonly options: MeetingPipelineOptions
+  private readonly manager: SpeakerStreamManager
+  private readonly backend: AsrBackend
+  private readonly sessionEpochMs = Date.now()
+  private readonly idPrefix: string
+  private readonly confirmed: TranscriptSegment[] = []
+  private readonly listeners = new Set<(update: PipelineTranscriptUpdate) => void>()
+  private readonly outstanding = new Set<Promise<void>>()
+  private readonly names = new Map<string, string>()
+  private readonly speakerNameEvidence = new Map<string, SpeakerNameEvidence[]>()
+  private readonly fallbackLabels = new Map<string, string>()
+  private readonly participants = new Map<string, MeetingParticipant>()
+  private readonly retained: RetainedChunk[] = []
+  private retainedTotalSamples = 0
+  private finalized = false
+
+  constructor(options: MeetingPipelineOptions, backend?: AsrBackend) {
+    this.options = options
+    this.backend = backend ?? new RuntimeModelAsrBackend(options.runtime)
+    this.idPrefix = options.sessionId
+    this.manager = new SpeakerStreamManager({
+      sampleRate: MEETING_AUDIO_SAMPLE_RATE,
+      now: () => Math.max(0, Date.now() - this.sessionEpochMs),
+    })
+    this.manager.onSegmentReady = (speakerKey, _speakerName, audio, purpose, generation) => {
+      this.transcribeWindow(speakerKey, audio, purpose, generation)
+    }
+    this.manager.onSegmentConfirmed = (event) => {
+      const speakerNameAttribution = this.attributionFor(event.speakerKey, event.text)
+      const startMs = Math.max(0, event.startMs)
+      const endMs = Math.max(startMs, event.endMs)
+      const segment: TranscriptSegment = {
+        id: `${this.idPrefix}:${event.speakerKey}:${event.seq}`,
+        speakerLabel: this.displayLabelFor(event.speakerKey, speakerNameAttribution),
+        ...(speakerNameAttribution ? { speakerNameAttribution } : {}),
+        startMs,
+        endMs,
+        text: event.text,
+        words: event.words,
+      }
+      this.confirmed.push(segment)
+      this.notify([segment])
+    }
+  }
+
+  pushSpeakerAudio(speakerKey: string, samples: Float32Array): void {
+    if (this.finalized || samples.length === 0) return
+    const chunk = samples.slice()
+    if (!this.manager.hasSpeaker(speakerKey)) {
+      this.manager.addSpeaker(speakerKey, this.labelFor(speakerKey))
+    }
+    this.manager.feedAudio(speakerKey, chunk)
+    if (this.options.retainAudio) {
+      const elapsedSec = Math.max(0, (Date.now() - this.sessionEpochMs) / 1000)
+      const offsetSamples = Math.round(elapsedSec * MEETING_AUDIO_SAMPLE_RATE)
+      if (offsetSamples < MAX_RETAINED_AUDIO_SAMPLES) {
+        const cappedLen = Math.min(chunk.length, MAX_RETAINED_AUDIO_SAMPLES - offsetSamples)
+        const storedChunk = cappedLen === chunk.length ? chunk : chunk.subarray(0, cappedLen)
+        this.retained.push({ offsetSamples, samples: storedChunk })
+        this.retainedTotalSamples = Math.max(this.retainedTotalSamples, offsetSamples + storedChunk.length)
+      }
+    }
+  }
+
+  setSpeakerName(speakerKey: string, displayName: string): void {
+    const name = displayName.trim()
+    if (!name) return
+    this.names.set(speakerKey, name)
+    this.addSpeakerNameEvidence(speakerKey, {
+      source: "platform_roster",
+      name,
+      confidence: 0.9,
+      evidenceId: `platform-roster:${speakerKey}`,
+    })
+    this.manager.updateSpeakerName(speakerKey, name)
+  }
+
+  flushSpeaker(speakerKey: string): void {
+    void this.manager.flushSpeaker(speakerKey)
+  }
+
+  participantJoined(participant: MeetingParticipant): void {
+    this.participants.set(participant.id, participant)
+  }
+
+  participantLeft(participantId: string, atMs: number): void {
+    const participant = this.participants.get(participantId)
+    if (participant) {
+      this.participants.set(participantId, { ...participant, leftAtMs: atMs })
+    }
+  }
+
+  onUpdate(listener: (update: PipelineTranscriptUpdate) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  async finalize(): Promise<TranscriptSegment[]> {
+    if (!this.finalized) {
+      this.finalized = true
+      while (this.outstanding.size > 0) {
+        await Promise.allSettled(Array.from(this.outstanding))
+      }
+      for (const speakerKey of this.manager.getActiveSpeakers()) {
+        await this.manager.flushSpeaker(speakerKey)
+      }
+      while (this.outstanding.size > 0) {
+        await Promise.allSettled(Array.from(this.outstanding))
+      }
+      this.manager.removeAll()
+      this.confirmed.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+      this.notify([])
+      logger.info(`[MeetingPipeline] Finalized session ${this.idPrefix}: ${this.confirmed.length} segments, ${this.speakerNames().length} speakers`)
+    }
+    return [...this.confirmed]
+  }
+
+  speakerNames(): string[] {
+    const names = new Set<string>()
+    for (const segment of this.confirmed) {
+      if (segment.speakerLabel) names.add(segment.speakerLabel)
+    }
+    const activeKeys = new Set([...this.fallbackLabels.keys(), ...this.names.keys()])
+    for (const key of activeKeys) {
+      names.add(this.displayLabelFor(key, this.attributionFor(key, "")))
+    }
+    return Array.from(names)
+  }
+
+  sessionAudioWav(): Uint8Array | null {
+    if (!this.options.retainAudio || this.retainedTotalSamples === 0) return null
+    const cappedTotal = Math.min(this.retainedTotalSamples, MAX_RETAINED_AUDIO_SAMPLES)
+    const mix = new Float32Array(cappedTotal)
+    for (const { offsetSamples, samples } of this.retained) {
+      for (let i = 0; i < samples.length; i++) {
+        const at = offsetSamples + i
+        if (at < 0 || at >= mix.length) continue
+        const sum = (mix[at] ?? 0) + (samples[i] ?? 0)
+        mix[at] = Math.max(-1, Math.min(1, sum))
+      }
+    }
+    const wav = float32ToWav(mix, MEETING_AUDIO_SAMPLE_RATE)
+    this.retained.length = 0
+    this.retainedTotalSamples = 0
+    return wav
+  }
+
+  private labelFor(speakerKey: string): string {
+    const named = this.names.get(speakerKey)
+    if (named) return named
+    return this.fallbackLabelFor(speakerKey)
+  }
+
+  private fallbackLabelFor(speakerKey: string): string {
+    let fallback = this.fallbackLabels.get(speakerKey)
+    if (!fallback) {
+      fallback = `Speaker ${this.fallbackLabels.size + 1}`
+      this.fallbackLabels.set(speakerKey, fallback)
+    }
+    return fallback
+  }
+
+  private addSpeakerNameEvidence(speakerKey: string, evidence: SpeakerNameEvidence): void {
+    const existing = this.speakerNameEvidence.get(speakerKey) ?? []
+    const normalizedName = evidence.name?.trim().toLocaleLowerCase() ?? ""
+    if (
+      existing.some(
+        (item) =>
+          item.source === evidence.source &&
+          (item.name?.trim().toLocaleLowerCase() ?? "") === normalizedName &&
+          item.evidenceId === evidence.evidenceId,
+      )
+    ) {
+      return
+    }
+    this.speakerNameEvidence.set(speakerKey, [...existing, evidence])
+  }
+
+  private relevantCalendarEvidence(speakerKey: string): readonly SpeakerNameEvidence[] {
+    const calendar = this.options.calendarSpeakerEvidence ?? []
+    if (calendar.length <= 1) return calendar
+    const rosterName = this.names.get(speakerKey)?.trim().toLocaleLowerCase()
+    if (!rosterName) return calendar
+    const rosterFirstName = rosterName.split(/\s+/)[0]
+    return calendar.filter((item) => {
+      const calendarName = item.name?.trim().toLocaleLowerCase()
+      if (!calendarName) return false
+      return calendarName === rosterName || calendarName.split(/\s+/)[0] === rosterFirstName
+    })
+  }
+
+  private selfIntroduction(text: string): string | null {
+    for (const pattern of SELF_INTRODUCTION_PATTERNS) {
+      const name = pattern.exec(text)?.[1]?.trim()
+      if (!name) continue
+      const tokens = name.replace(/\.+$/, "").split(/\s+/).filter(Boolean)
+      if (tokens.length === 0) continue
+      if (tokens.some((token) => SELF_INTRODUCTION_STOP_WORDS.has(token.toLowerCase()))) continue
+      return tokens.join(" ")
+    }
+    return null
+  }
+
+  private attributionFor(speakerKey: string, text: string): SpeakerNameAttribution | undefined {
+    const introduced = text ? this.selfIntroduction(text) : null
+    if (introduced) {
+      this.addSpeakerNameEvidence(speakerKey, {
+        source: "self_introduction",
+        name: introduced,
+        confidence: 0.94,
+        evidenceId: `self-intro:${speakerKey}:${introduced.toLowerCase()}`,
+      })
+    }
+    const evidence = [
+      ...(this.speakerNameEvidence.get(speakerKey) ?? []),
+      ...this.relevantCalendarEvidence(speakerKey),
+    ]
+    if (evidence.length === 0) return undefined
+    return toSpeakerNameAttribution(inferSpeakerName({ speakerId: speakerKey, evidence }))
+  }
+
+  private displayLabelFor(speakerKey: string, attribution: SpeakerNameAttribution | undefined): string {
+    return attribution?.resolution === "confirmed" && attribution.displayName
+      ? attribution.displayName
+      : this.fallbackLabelFor(speakerKey)
+  }
+
+  private transcribeWindow(
+    speakerKey: string,
+    audio: Float32Array,
+    purpose: "interim" | "final",
+    generation: number,
+  ): void {
+    const wav = float32ToWav(audio, MEETING_AUDIO_SAMPLE_RATE)
+    const prompt = this.manager.getLastConfirmedText(speakerKey)
+    const durationSec = audio.length / MEETING_AUDIO_SAMPLE_RATE
+    const task = (async () => {
+      try {
+        if (this.options.billing) {
+          try {
+            await this.options.billing.ensureTranscriptionWindow(Math.ceil(durationSec * 1000))
+          } catch (err) {
+            if (isMeetingInsufficientCreditsError(err)) {
+              this.options.onSpendCapReached?.(err)
+              this.manager.handleTranscriptionResult(speakerKey, "", undefined, undefined, generation)
+              return
+            }
+            throw err
+          }
+        }
+        const result = await this.backend.transcribe(wav, {
+          ...(this.options.language ? { language: this.options.language } : {}),
+          ...(prompt ? { prompt } : {}),
+          purpose,
+        })
+        const segments = result.words && result.words.length > 0 ? wordsToAsrSegments(result.words) : undefined
+        const segmentEndSec = segments
+          ? segments[segments.length - 1]?.endSec
+          : result.text
+            ? durationSec
+            : undefined
+        this.manager.handleTranscriptionResult(speakerKey, result.text, segmentEndSec, segments, generation)
+      } catch (err) {
+        logger.error({ err }, `[MeetingPipeline] ASR failed for speaker ${speakerKey}; window dropped`)
+        this.options.runtime.reportError?.("MeetingPipeline.transcribe", err, {
+          sessionId: this.options.sessionId,
+          speakerKey,
+        })
+        this.manager.handleTranscriptionResult(speakerKey, "", undefined, undefined, generation)
+      }
+      this.notify([])
+    })()
+    this.outstanding.add(task)
+    void task.finally(() => this.outstanding.delete(task))
+  }
+
+  private pendingSegments(): TranscriptSegment[] {
+    const pending: TranscriptSegment[] = []
+    const nowElapsed = Math.max(0, Date.now() - this.sessionEpochMs)
+    for (const speakerKey of this.manager.getActiveSpeakers()) {
+      const snapshot = this.manager.getPendingSnapshot(speakerKey)
+      if (!snapshot) continue
+      const speakerNameAttribution = this.attributionFor(speakerKey, snapshot.text)
+      const startMs = Math.max(0, snapshot.startMs)
+      pending.push({
+        id: `${this.idPrefix}:${speakerKey}:pending`,
+        speakerLabel: this.displayLabelFor(speakerKey, speakerNameAttribution),
+        ...(speakerNameAttribution ? { speakerNameAttribution } : {}),
+        startMs,
+        endMs: Math.max(startMs, nowElapsed),
+        text: snapshot.text,
+        words: [],
+      })
+    }
+    return pending
+  }
+
+  private notify(newlyConfirmed: TranscriptSegment[]): void {
+    if (this.listeners.size === 0) return
+    const update: PipelineTranscriptUpdate = {
+      confirmed: newlyConfirmed,
+      pending: this.finalized ? [] : this.pendingSegments(),
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener(update)
+      } catch (err) {
+        logger.error({ err }, "[MeetingPipeline] onUpdate listener threw")
+      }
+    }
+  }
+}
+
+export function createMeetingTranscriptionPipeline(
+  options: MeetingPipelineOptions,
+  backend?: AsrBackend,
+): MeetingPipelineInstance {
+  return new MeetingPipeline(options, backend)
+}

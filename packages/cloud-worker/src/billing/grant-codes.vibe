@@ -11,7 +11,7 @@ import { keyedDigest } from "../shared/sealing.vibe"
 import { Store, toText, type Tx } from "../store/connection.vibe"
 import { loadRow, outputRows, RowCorrupt, stepRow } from "../store/rows.vibe"
 import { closePeriods, openGrantMonths } from "./allowance.vibe"
-import { normalizeSubscriptionCode, writeGrantCodeUnits } from "@elizaos/cloud"
+import { grantCodeFromDraws, normalizeSubscriptionCode } from "@elizaos/cloud"
 import { wirePlanKey } from "./plans.vibe"
 import { planSummary, readPolicy } from "./policy.vibe"
 import { readSubscription } from "./subscriptions.vibe"
@@ -40,7 +40,7 @@ interface SelectedGrant {
 error InvalidGrantCodeRequest { problem: string }
 error GrantRevocationMoved {}
 
-const codes = outputRows("grant_codes", Codes)
+export const codes = outputRows("grant_codes", Codes)
 const RedeemBody = Schema.Struct({
   code: Schema.String,
   idempotencyKey: Schema.optionalKey(Schema.String),
@@ -83,7 +83,7 @@ function columnsAt(now: number) {
   })
 }
 
-effect function codeKey(canonical: string) {
+export effect function codeKey(canonical: string) {
   return try keyedDigest(`subscription-grant:${canonical}`)
 }
 
@@ -114,9 +114,8 @@ export effect function mintGrantCodes(tx: Tx, request: MintGrantBatch, now: numb
   const state = try mintedState({ type: "mint", ...terms, expiry: expiresAt === undefined ? { tag: "NeverExpires" } : { tag: "ExpiresAt", at: expiresAt } })
   const minted: string[] = []
   while (minted.length < count) {
-    const code = writeGrantCodeUnits(Codes.encodeGrantCodeDraws(randomOctets(Codes.grantCodeLength)))
-    const key = try codeKey(code)
-    if (try insertCode(tx, key, state, now, sponsored, null)) minted.push(code)
+    const code = grantCodeFromDraws(randomOctets(Codes.grantCodeLength))
+    if (code !== null && try insertCode(tx, try codeKey(code), state, now, sponsored, null)) minted.push(code)
   }
   return minted
 }
@@ -241,7 +240,7 @@ effect function lockOrganization(tx: Tx, organizationId: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
 }
 
-effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
+export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
   const { userId, organizationId } = caller
   try lockOrganization(tx, organizationId)
   const account = (try tx.query("SELECT status, email FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [userId, organizationId]))[0]

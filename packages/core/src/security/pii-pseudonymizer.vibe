@@ -508,19 +508,37 @@ export effect function learnPseudonyms(session: PseudonymSession, text: string) 
   session.learnSpans(text, spans)
 }
 
+const UNSPACED_SCRIPT_CHAR =
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Bopomofo}\\p{Script=Yi}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}\\p{Script=Tibetan}\\p{Script=Tai_Le}\\p{Script=New_Tai_Lue}\\p{Script=Tai_Tham}\\p{Script=Tai_Viet}\\p{Script=Kayah_Li}\\p{Script=Javanese}\\p{Script=Balinese}\\u3005-\\u3007\\u302a-\\u303c\\u3099-\\u309c\\u30fc\\uff70\\uff9e\\uff9f]"
+
+const BOUNDARY_WORD_CHAR = `(?:(?!${UNSPACED_SCRIPT_CHAR})[\\p{L}\\p{M}\\p{N}_])`
+
+const BOUNDARY_PROCLITIC =
+  "(?:[\\u0648\\u0641\\u0628\\u0644\\u0643][\\u064b-\\u065f]?(?:[\\u0648\\u0641\\u0628\\u0644\\u0643][\\u064b-\\u065f]?)?(?:\\u0627\\u0644|\\u0644\\u0644)?|\\u0627\\u0644|\\u0644\\u0644|(?:[\\u05d5\\u05d4\\u05d1\\u05db\\u05dc\\u05de\\u05e9][\\u05b0-\\u05bc]?){1,3})"
+
+const START_BOUNDARY = `(?:(?<!${BOUNDARY_WORD_CHAR})|(?<=(?<!${BOUNDARY_WORD_CHAR})${BOUNDARY_PROCLITIC})|(?!${BOUNDARY_WORD_CHAR}))`
+const END_BOUNDARY = `(?:(?!${BOUNDARY_WORD_CHAR})|(?<!${BOUNDARY_WORD_CHAR}))`
+
 export function compileReplacer(
   pairs: { from: string; to: string }[],
+  options: { readonly ignoreCase?: boolean } = {},
 ): { regex: RegExp; map: Map<string, string> } | null {
   if (pairs.length === 0) return null
+  const ignoreCase = options.ignoreCase === true
   const map = new Map<string, string>()
-  for (const { from, to } of pairs) map.set(from, to)
-  const alternation = [...map.keys()]
+  const rawByKey = new Map<string, string>()
+  for (const { from, to } of pairs) {
+    const key = ignoreCase ? from.toLowerCase() : from
+    map.set(key, to)
+    rawByKey.set(key, from)
+  }
+  const alternation = [...rawByKey.values()]
     .sort((a, b) => b.length - a.length)
     .map(escapeRegExp)
     .join("|")
   const regex = new RegExp(
-    `(?<![A-Za-z0-9_])(?:${alternation})(?![A-Za-z0-9_])`,
-    "g",
+    `${START_BOUNDARY}(?:${alternation})${END_BOUNDARY}`,
+    ignoreCase ? "giu" : "gu",
   )
   return { regex, map }
 }
@@ -575,7 +593,6 @@ module edge {
   import { runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import { BufferUtils } from "../utils/buffer.vibe"
-  import { hashStringToUint32 } from "../utils/deterministic.vibe"
   import type { EntitySpan, PiiEntityRecognizer } from "./entity-recognizer.vibe"
   import {
     compileReplacer,
@@ -655,7 +672,11 @@ module edge {
         const value = span.value.trim()
         if (!this.isSwappable(value, span.kind)) continue
         if (this.isOnlySurrogate(value)) continue
-        this.knownValuesLower.add(value.toLowerCase())
+        const lower = value.toLowerCase()
+        this.knownValuesLower.add(lower)
+        if (!this.corpusLower.includes(lower)) {
+          this.corpusLower += `\n${lower}`
+        }
         if (!this.valueToEntry.has(value)) {
           incoming.push({ value, kind: span.kind })
         }
@@ -718,7 +739,7 @@ module edge {
       const replacer = this.restoreReplacer
       if (!replacer) return text
       replacer.regex.lastIndex = 0
-      return text.replace(replacer.regex, (m) => replacer.map.get(m) ?? m)
+      return text.replace(replacer.regex, (m) => replacer.map.get(m.toLowerCase()) ?? m)
     }
 
     private ensureReplacers(): void {
@@ -734,12 +755,12 @@ module edge {
         to: e.value,
       }))
 
-      const inner = compileReplacer(restorePairs)
+      const inner = compileReplacer(restorePairs, { ignoreCase: true })
       const resolve = (text: string): string => {
         if (!inner) return text
         for (let depth = 0; depth < restorePairs.length; depth += 1) {
           inner.regex.lastIndex = 0
-          const next = text.replace(inner.regex, (m) => inner.map.get(m) ?? m)
+          const next = text.replace(inner.regex, (m) => inner.map.get(m.toLowerCase()) ?? m)
           if (next === text) break
           text = next
         }
@@ -747,6 +768,7 @@ module edge {
       }
       this.restoreReplacer = compileReplacer(
         restorePairs.map(({ from, to }) => ({ from, to: resolve(to) })),
+        { ignoreCase: true },
       )
       this.replacersDirty = false
     }
@@ -793,22 +815,36 @@ module edge {
       this.replacersDirty = true
     }
 
+    private isCandidateAvailable(candidateLower: string, valueLower: string): boolean {
+      if (!candidateLower || candidateLower === valueLower) return false
+      if (this.usedSurrogatesLower.has(candidateLower)) return false
+      if (this.retiredSurrogatesLower.has(candidateLower)) return false
+      if (this.knownValuesLower.has(candidateLower)) return false
+      if (this.blocklist.has(candidateLower)) return false
+      if (this.corpusLower.includes(candidateLower)) return false
+      return true
+    }
+
     private mintUniqueSurrogate(value: string, kind: string): string {
       const valueLower = value.toLowerCase()
       for (let attempt = 0; attempt < 512; attempt += 1) {
         const candidate = mintSurrogate(this.salt, kind, value, attempt)
-        const candidateLower = candidate.toLowerCase()
-        if (candidateLower === valueLower) continue
-        if (this.usedSurrogatesLower.has(candidateLower)) continue
-        if (this.knownValuesLower.has(candidateLower)) continue
-        if (this.valueToEntry.has(candidate)) continue
-        if (this.corpusLower.includes(candidateLower)) continue
-        return candidate
+        if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
+          return candidate
+        }
       }
 
-      return `${mintSurrogate(this.salt, kind, value, 0)} ${
-        hashStringToUint32(`${this.salt}${value}${this.size}`).toString(36)
-      }`
+      const base = mintSurrogate(this.salt, kind, value, 0)
+      for (let tag = 2; ; tag += 1) {
+        const candidate = kind === "email"
+          ? base.replace("@", `+${tag}@`)
+          : kind === "phone"
+          ? `${base} ext ${tag}`
+          : `${base} ${tag}`
+        if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
+          return candidate
+        }
+      }
     }
   }
 }

@@ -1,62 +1,74 @@
-// spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
-import type {
-  Action,
-  ActionResult,
-  HandlerCallback,
-  HandlerOptions,
-  IAgentRuntime,
-  Memory,
-  ProviderDataRecord,
-  State,
+// spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"; spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin"
+import {
+  defineAction,
+  serviceContractKey,
+  serviceOf,
+  type Action,
+  type ActionResult,
+  type Handled,
+  type HandlerCallback,
+  type IAgentRuntime,
+  type Memory,
+  type ProviderDataRecord,
+  type Refused,
 } from "@elizaos/core"
-import { deviceWriteAllowed } from "../../gen/codingTools__fileSession.effect.vibe"
-import { publishFileReadReference, resolveFileReadReference } from "../lib/artifacts.vibe"
+import {
+  deviceWriteAllowed,
+  editTool,
+  fileTool,
+  readTool,
+  writeTool,
+  type EditToolInput,
+  type FileToolInput,
+  type GrepMode,
+  type ReadToolInput,
+  type WriteToolInput,
+} from "../../gen/codingTools__fileSession.effect.vibe"
+import { persistShellOutputArtifact, publishFileReadReference, readShellOutputArtifactPage, resolveFileReadReference } from "../lib/artifacts.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
   HARD_OUTPUT_MAX_BYTES,
+  HARD_OUTPUT_MAX_LINES,
   basename,
   failureToActionResult,
   formatCompactEditDiff,
   formatNumberedLines,
-  readArrayParam,
-  readBoolParam,
-  readNumberParam,
+  given,
   readPositiveIntSetting,
-  readStringArrayParam,
-  readStringParam,
+  refusedBy,
+  settled,
   successActionResult,
   summarizeFileOperation,
   truncateHead,
 } from "../lib/format.vibe"
 import {
   detectSecrets,
-  fileEffectReceipt,
   fileMutationResult,
   isAbsolutePath,
   isUncPath,
   pathRelative,
+  pathResolve,
   redactShellText,
   sha256Hex,
+  verifiedFileVersion,
+  type FileMutation,
 } from "../lib/security.vibe"
 import {
+  GREP_MAX_CAPTURE_BYTES,
+  GREP_TIMEOUT_MS,
   fileRevision,
+  fileStateServiceKey,
   resolveInputPath,
+  ripgrepServiceKey,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
   statPathNode,
   type FileStatInfo,
   type FileStateService,
   type RipgrepMode,
-  type RipgrepService,
   type SandboxService,
-  type SessionCwdService,
 } from "../services/services.vibe"
-import {
-  CODING_TOOLS_CONTEXTS,
-  FILE_STATE_SERVICE,
-  RIPGREP_SERVICE,
-  SANDBOX_SERVICE,
-  SESSION_CWD_SERVICE,
-} from "../types.vibe"
 
 module node {
   import * as fs from "node:fs/promises"
@@ -228,6 +240,16 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${globFragmentToRegExp(pattern)}$`)
 }
 
+function normalizeGlobPattern(pattern: string): string {
+  let normalized = pattern.replace(/\/{2,}/g, "/")
+  for (;;) {
+    const next = normalized.replace(/(^|[{,/])\.\//g, "$1")
+    if (next === normalized) break
+    normalized = next
+  }
+  return normalized.replace(/\/\.(?=[,}])/g, "").replace(/\/\.$/, "")
+}
+
 function unsafeGlobPattern(pattern: string): string | undefined {
   if (pattern.includes("\0")) return "glob pattern contains NUL byte"
   if (isAbsolutePath(pattern) || isUncPath(pattern) || /^[A-Za-z]:/.test(pattern)) return "glob pattern must be relative"
@@ -346,11 +368,8 @@ async function performSingleRead(params: {
   if (fileRevision(afterRead) !== statRevision) {
     return { ok: false, result: failureToActionResult({ reason: "stale_read", message: `file changed while it was being read; read ${resolved} again` }, { path: resolved }) }
   }
-  const meta = params.recordRead === false
-    ? { revision: statRevision }
-    : await params.fileState.recordRead(params.conversationId, resolved, stat)
-
-  const reference = publishFileReadReference({ conversationId: params.conversationId, filePath: resolved, revision: meta.revision })
+  const revision = statRevision
+  const reference = publishFileReadReference({ conversationId: params.conversationId, filePath: resolved, revision })
 
   if (params.unit === "byte") {
     const rawBytes = new TextEncoder().encode(decoded.text)
@@ -366,8 +385,11 @@ async function performSingleRead(params: {
     const decodedSlice = new TextDecoder("utf-8", { fatal: false }).decode(slice)
     const end = offset + slice.byteLength
     const hasMore = end < rawBytes.byteLength
+    if (params.recordRead !== false && (slice.byteLength > 0 || rawBytes.byteLength === 0)) {
+      await params.fileState.recordRead(params.conversationId, resolved, stat)
+    }
     const notice = hasMore
-      ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${meta.revision} offset=${end}]`
+      ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${revision} offset=${end}]`
       : ""
     return {
       ok: true,
@@ -377,7 +399,7 @@ async function performSingleRead(params: {
         body: decodedSlice,
         notice,
         stat,
-        revision: meta.revision,
+        revision,
         reference,
         start: offset,
         end,
@@ -392,7 +414,8 @@ async function performSingleRead(params: {
   const allLines = decoded.text.length === 0 ? [] : decoded.text.split("\n")
   const offset = Math.max(0, Math.floor(params.offset ?? 0))
   const requestedLimit = params.limit !== undefined ? Math.max(1, Math.floor(params.limit)) : allLines.length
-  const selected = allLines.slice(offset, offset + requestedLimit).join("\n")
+  const selectedLines = allLines.slice(offset, offset + requestedLimit)
+  const selected = selectedLines.join("\n")
   if (maxSizeSetting !== undefined && new TextEncoder().encode(selected).byteLength > maxSizeSetting) {
     return {
       ok: false,
@@ -401,12 +424,21 @@ async function performSingleRead(params: {
   }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const endLine = offset + bounded.shownLines
-  const hasMore = endLine < allLines.length
-  const body = params.lineNumbers ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
-  const notice = hasMore
-    ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
-    : ""
+  const shownLines = bounded.truncated ? bounded.shownLines : selectedLines.length
+  const firstLineBytes = utf8Length(allLines[offset] ?? "")
+  const partialLine = bounded.truncated && bounded.shownLines === 1 && bounded.shownBytes < firstLineBytes
+  const endLine = offset + shownLines - (partialLine ? 1 : 0)
+  const hasMore = partialLine || endLine < allLines.length
+  if (params.recordRead !== false && (shownLines > 0 || allLines.length === 0)) {
+    await params.fileState.recordRead(params.conversationId, resolved, stat)
+  }
+  const body = params.lineNumbers && shownLines > 0 ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
+  const lineByteStart = utf8Length(allLines.slice(0, offset).join("\n")) + (offset > 0 ? 1 : 0)
+  const notice = partialLine
+    ? `\n[Line ${offset + 1} was cut at byte ${bounded.shownBytes} of ${firstLineBytes} by the output limit. Ref: ${reference} rev=${revision} Continue with unit=byte offset=${lineByteStart + bounded.shownBytes}]`
+    : hasMore
+      ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${revision} offset=${endLine}]`
+      : ""
 
   return {
     ok: true,
@@ -416,7 +448,7 @@ async function performSingleRead(params: {
       body,
       notice,
       stat,
-      revision: meta.revision,
+      revision,
       reference,
       start: offset,
       end: endLine,
@@ -438,8 +470,8 @@ type FileCoreContext = {
 function requireFileCore(runtime: IAgentRuntime, message: Memory): FileCoreContext {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const fileState = serviceOf(runtime, fileStateServiceKey)
   if (!sandbox || !fileState) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, conversationId, sandbox, fileState }
 }
@@ -447,14 +479,13 @@ function requireFileCore(runtime: IAgentRuntime, message: Memory): FileCoreConte
 async function prepareWritableTarget(
   runtime: IAgentRuntime,
   message: Memory,
-  options: unknown,
+  rawPath: string,
 ): Promise<
   | { readonly ok: true; readonly conversationId: string; readonly fileState: FileStateService; readonly resolved: string; readonly exists: boolean }
   | { readonly ok: false; readonly result: ActionResult }
 > {
   const core = requireFileCore(runtime, message)
   if (!core.ok) return core
-  const rawPath = readStringParam(options, "file_path") ?? readStringParam(options, "path")
   if (!rawPath) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "file_path is required" }) }
   const input = resolveInputPath(runtime, core.conversationId, rawPath)
   if (!input.ok) return { ok: false, result: failureToActionResult(input.failure) }
@@ -479,8 +510,7 @@ async function prepareWritableTarget(
 async function commitAtomicFile(
   resolved: string,
   content: string,
-  operation: "write" | "edit",
-): Promise<{ readonly ok: true; readonly bytes: number; readonly receipt: Awaited<ReturnType<typeof fileEffectReceipt>> } | { readonly ok: false; readonly result: ActionResult }> {
+): Promise<{ readonly ok: true; readonly bytes: number; readonly version: string } | { readonly ok: false; readonly result: ActionResult }> {
   let bytes: number
   try {
     bytes = await writeAtomicUtf8Node(resolved, content)
@@ -490,24 +520,22 @@ async function commitAtomicFile(
       result: failureToActionResult({ reason: "io_error", message: `write failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved }),
     }
   }
-  const receipt = await fileEffectReceipt({ path: resolved, content, operation })
-  return { ok: true, bytes, receipt }
+  return { ok: true, bytes, version: await verifiedFileVersion({ path: resolved, content }) }
 }
 
 async function resolveSearchRoot(
   runtime: IAgentRuntime,
   message: Memory,
-  options: unknown,
+  requestedPath: string | undefined,
 ): Promise<
   | { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly resolved: string }
   | { readonly ok: false; readonly result: ActionResult }
 > {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
-  const requestedPath = readStringParam(options, "path")
   let targetPath: string
   if (requestedPath === undefined) {
     targetPath = (await session.getExistingCwd(conversationId)).cwd
@@ -556,7 +584,7 @@ function spendBatchBudget(budget: BatchBudget, chunk: string, separated: boolean
 }
 
 function batchHeader(val: SingleReadResult, end: number): string {
-  const first = val.unit === "line" ? val.start + 1 : val.start
+  const first = val.unit === "line" ? (val.total === 0 ? 0 : val.start + 1) : val.start
   return `=== ${val.path} [${first}..${end}/${val.total}${val.unit === "byte" ? " bytes" : ""} rev=${val.revision}] ===`
 }
 
@@ -605,19 +633,26 @@ function fitBatchChunk(
   return { chunk, end, cut: true }
 }
 
-export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown): Promise<ActionResult> {
+const RIPGREP_MODES: { readonly [M in GrepMode]: RipgrepMode } = { Content: "content", Count: "count", FilesWithMatches: "files_with_matches" }
+
+type ReadRequest = Omit<ReadToolInput, "tag">
+type WriteRequest = Omit<WriteToolInput, "tag">
+type EditRequest = Omit<EditToolInput, "tag">
+type FileRequest<V extends FileToolInput["tag"]> = Omit<Extract<FileToolInput, { readonly tag: V }>, "tag">
+
+async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequest): Promise<ActionResult> {
   const core = requireFileCore(runtime, message)
   if (!core.ok) return core.result
   const { conversationId, sandbox, fileState } = core
 
-  const lineNumbers = readBoolParam(options, "line_numbers") ?? false
-  const unitRaw = readStringParam(options, "unit")
-  const unit: "line" | "byte" = unitRaw === "byte" ? "byte" : "line"
-  const batchPaths = readStringArrayParam(options, "paths")
+  const lineNumbers = given(read.line_numbers) ?? false
+  const unit: "line" | "byte" = given(read.unit) === "Byte" ? "byte" : "line"
+  const batchPaths = given(read.paths)
+  const offset = given(read.offset)
+  const limit = given(read.limit)
 
   if (batchPaths && batchPaths.length > 0) {
-    const limitPerFile = readNumberParam(options, "limit") ?? Math.max(40, Math.floor(DEFAULT_OUTPUT_MAX_LINES / batchPaths.length))
-    const offset = readNumberParam(options, "offset")
+    const limitPerFile = limit ?? Math.max(40, Math.floor(DEFAULT_OUTPUT_MAX_LINES / batchPaths.length))
     const budget: BatchBudget = { lines: DEFAULT_OUTPUT_MAX_LINES, bytes: DEFAULT_OUTPUT_MAX_BYTES }
     const entries: ProviderDataRecord[] = []
     const chunks: string[] = []
@@ -644,7 +679,9 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
         continue
       }
       const val = single.value
-      const fitted = fitBatchChunk(budget, val, chunks.length > 0)
+      const fitted = val.total > 0 && val.end <= val.start && val.body.length === 0
+        ? undefined
+        : fitBatchChunk(budget, val, chunks.length > 0)
       if (!fitted) {
         notShown.push(val.path)
         entries.push({ path: val.path, ok: true, shown: false, revision: val.revision, reference: val.reference, total: val.total, unit: val.unit })
@@ -682,11 +719,11 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
     conversationId,
     sandbox,
     fileState,
-    filePath: readStringParam(options, "file_path") ?? readStringParam(options, "path"),
-    reference: readStringParam(options, "reference"),
-    expectedRevision: readStringParam(options, "expectedRevision"),
-    offset: readNumberParam(options, "offset"),
-    limit: readNumberParam(options, "limit"),
+    filePath: given(read.file_path),
+    reference: given(read.reference),
+    expectedRevision: given(read.expectedRevision),
+    offset,
+    limit,
     unit,
     lineNumbers,
   })
@@ -715,28 +752,26 @@ function fileContentRefusal(content: string, path: string): ActionResult | undef
   )
 }
 
-export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown, callback?: HandlerCallback): Promise<ActionResult> {
-  const content = readStringParam(options, "content")
-  if (content === undefined) return failureToActionResult({ reason: "missing_param", message: "content is required" })
-  const target = await prepareWritableTarget(runtime, message, options)
+async function writeFile(runtime: IAgentRuntime, message: Memory, write: WriteRequest, callback: HandlerCallback | undefined): Promise<ActionResult | FileMutation> {
+  const target = await prepareWritableTarget(runtime, message, write.file_path)
   if (!target.ok) return target.result
   const { conversationId, fileState, resolved, exists } = target
-  if (exists && readBoolParam(options, "overwrite") !== true) {
+  if (exists && given(write.overwrite) !== true) {
     return failureToActionResult(
       { reason: "invalid_param", message: "existing file requires overwrite=true after reading, or use EDIT for localized changes" },
       { path: resolved },
     )
   }
 
-  const refusal = fileContentRefusal(content, resolved)
+  const refusal = fileContentRefusal(write.content, resolved)
   if (refusal) return refusal
 
-  const committed = await commitAtomicFile(resolved, content, "write")
+  const committed = await commitAtomicFile(resolved, write.content)
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "write")
   const text = `Wrote ${committed.bytes} bytes to ${resolved}`
   const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision }
-  return fileMutationResult({ receipt: committed.receipt, text, content, data: summary, promptData: summary, callback })
+  return fileMutationResult({ path: resolved, version: committed.version, text, content: write.content, data: summary, promptData: summary, callback })
 }
 
 interface HunkEdit {
@@ -745,40 +780,22 @@ interface HunkEdit {
   readonly replace_all?: boolean
 }
 
-function parseHunkEdits(options: unknown): HunkEdit[] | undefined {
-  const raw = readArrayParam(options, "edits")
-  if (!raw || raw.length === 0) return undefined
-  const edits: HunkEdit[] = []
-  for (const item of raw) {
-    if (typeof item !== "object" || item === null) return undefined
-    const rec = item as Record<string, unknown>
-    if (typeof rec.old_string !== "string" || typeof rec.new_string !== "string") return undefined
-    edits.push({
-      old_string: rec.old_string,
-      new_string: rec.new_string,
-      replace_all: rec.replace_all === true,
-    })
-  }
-  return edits
-}
+async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditRequest, callback: HandlerCallback | undefined): Promise<ActionResult | FileMutation> {
+  const multiEdits = given(edit.edits) ?? []
+  const oldStr = given(edit.old_string)
+  const newStr = given(edit.new_string)
+  const allowLiteralEscapes = given(edit.allow_literal_escapes) ?? false
 
-export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown, callback?: HandlerCallback): Promise<ActionResult> {
-  const multiEdits = parseHunkEdits(options)
-  const oldStr = readStringParam(options, "old_string")
-  const newStr = readStringParam(options, "new_string")
-  const replaceAll = readBoolParam(options, "replace_all") ?? false
-  const allowLiteralEscapes = readBoolParam(options, "allow_literal_escapes") ?? false
-
-  const hunks: HunkEdit[] = multiEdits ?? (
-    oldStr !== undefined && newStr !== undefined
-      ? [{ old_string: oldStr, new_string: newStr, replace_all: replaceAll }]
+  const hunks: HunkEdit[] = multiEdits.length > 0
+    ? multiEdits.map((hunk) => ({ old_string: hunk.old_string, new_string: hunk.new_string, replace_all: given(hunk.replace_all) === true }))
+    : oldStr !== undefined && newStr !== undefined
+      ? [{ old_string: oldStr, new_string: newStr, replace_all: given(edit.replace_all) ?? false }]
       : []
-  )
   if (hunks.length === 0) {
     return failureToActionResult({ reason: "missing_param", message: "old_string+new_string or edits[] is required" })
   }
 
-  const target = await prepareWritableTarget(runtime, message, options)
+  const target = await prepareWritableTarget(runtime, message, edit.file_path)
   if (!target.ok) return target.result
   const { conversationId, fileState, resolved } = target
 
@@ -789,7 +806,9 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
     return failureToActionResult({ reason: "io_error", message: `read failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved })
   }
 
+  const original = working
   const showDiff = detectSecrets(working).length === 0
+  const editDiffMaxLines = 16
   let totalReplacements = 0
   let firstLine = 1
   const diffs: string[] = []
@@ -832,16 +851,28 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
       ? working.split(hunk.old_string).join(hunk.new_string)
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
-    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, editDiffMaxLines))
+  }
+
+  if (working === original) {
+    return failureToActionResult({ reason: "unchanged", message: `edits leave ${resolved} unchanged` }, { path: resolved })
   }
 
   const refusal = fileContentRefusal(working, resolved)
   if (refusal) return refusal
 
-  const committed = await commitAtomicFile(resolved, working, "edit")
+  const committed = await commitAtomicFile(resolved, working)
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
-  const diffPreview = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096).text
+  const boundedDiff = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096)
+  const diffLinesPerSide = Math.floor(editDiffMaxLines / 2)
+  const diffLineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+  const diffOmittedLines = hunks.some((hunk) => diffLineCount(hunk.old_string) > diffLinesPerSide || diffLineCount(hunk.new_string) > diffLinesPerSide)
+  const diffTruncated = showDiff && (boundedDiff.truncated || diffOmittedLines)
+  const diffNotice = boundedDiff.truncated
+    ? `\n[Diff truncated: showing ${boundedDiff.shownLines}/${boundedDiff.totalLines} diff lines. Read the file to verify the full edit.]`
+    : ""
+  const diffPreview = boundedDiff.text.length > 0 ? `${boundedDiff.text}${diffNotice}` : ""
   const summaryText = `Edited ${resolved} (${totalReplacements} replacement${totalReplacements === 1 ? "" : "s"}, line ${firstLine}, rev=${meta.revision})`
   const text = diffPreview.length > 0 ? `${summaryText}\n${diffPreview}` : summaryText
   const summary: ProviderDataRecord = {
@@ -850,41 +881,50 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
     hunks: hunks.length,
     firstLine,
     revision: meta.revision,
+    diffTruncated,
   }
-  return fileMutationResult({ receipt: committed.receipt, text, content: working, data: summary, promptData: summary, callback })
+  return fileMutationResult({ path: resolved, version: committed.version, text, content: working, data: summary, promptData: summary, callback })
 }
 
-export async function grepHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown): Promise<ActionResult> {
-  const patterns = readStringArrayParam(options, "patterns")
-  const singlePattern = readStringParam(options, "pattern")
+async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequest<"Grep">): Promise<ActionResult> {
+  const patterns = given(grep.patterns)
+  const singlePattern = given(grep.pattern)
   const searchPatterns = patterns && patterns.length > 0 ? patterns : (singlePattern ? [singlePattern] : [])
   if (searchPatterns.length === 0) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
 
-  const rg = runtime.getService(RIPGREP_SERVICE) as RipgrepService | null
+  const rg = serviceOf(runtime, ripgrepServiceKey)
   if (!rg) return failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" })
-  const root = await resolveSearchRoot(runtime, message, options)
+  const root = await resolveSearchRoot(runtime, message, given(grep.path))
   if (!root.ok) return root.result
 
-  const modeRaw = readStringParam(options, "output_mode")
-  const mode: RipgrepMode = modeRaw === "content" || modeRaw === "count" ? modeRaw : "files_with_matches"
-  const headLimit = readNumberParam(options, "head_limit") ?? DEFAULT_OUTPUT_MAX_LINES
-
+  const mode: RipgrepMode = RIPGREP_MODES[given(grep.output_mode) ?? "FilesWithMatches"]
+  const headLimit = Math.min(HARD_OUTPUT_MAX_LINES, Math.max(1, given(grep.head_limit) ?? DEFAULT_OUTPUT_MAX_LINES))
+  const deadline = Date.now() + GREP_TIMEOUT_MS
+  const encoder = new TextEncoder()
   const blocks: string[] = []
-  let anyMatches = false
+  let capturedBytes = 0
+  const overflow = { reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." } as const
   for (const pat of searchPatterns) {
+    const prefix = searchPatterns.length > 1 ? `=== /${pat}/ ===\n` : ""
+    const available = GREP_MAX_CAPTURE_BYTES - capturedBytes - encoder.encode(prefix).length - Number(blocks.length > 0)
+    const timeoutMs = deadline - Date.now()
+    if (available < 1) return failureToActionResult(overflow)
+    if (timeoutMs < 1) return failureToActionResult({ reason: "timeout", message: "Search timed out; narrow the path or glob." })
     const res = await rg.search(
       {
         pattern: pat,
         path: root.resolved,
-        glob: readStringParam(options, "glob"),
-        type: readStringParam(options, "type"),
-        contextBefore: readNumberParam(options, "-B"),
-        contextAfter: readNumberParam(options, "-A"),
-        contextAround: readNumberParam(options, "-C"),
-        caseInsensitive: readBoolParam(options, "case_insensitive") ?? false,
-        multiline: readBoolParam(options, "multiline") ?? false,
-        showLineNumbers: readBoolParam(options, "show_line_numbers") ?? (mode === "content"),
-        headLimit,
+        glob: given(grep.glob),
+        type: given(grep.file_type),
+        contextBefore: given(grep.before),
+        contextAfter: given(grep.after),
+        contextAround: given(grep.around),
+        caseInsensitive: given(grep.case_insensitive) ?? false,
+        multiline: given(grep.multiline) ?? false,
+        showLineNumbers: given(grep.show_line_numbers) ?? (mode === "content"),
+        headLimit: Number.MAX_SAFE_INTEGER,
+        maxOutputBytes: available,
+        timeoutMs,
       },
       mode,
       {
@@ -893,48 +933,89 @@ export async function grepHandler(runtime: IAgentRuntime, message: Memory, _stat
       },
     )
     if (!res.ok) return failureToActionResult({ reason: res.reason, message: res.message }, { path: root.resolved, pattern: pat })
-    if (res.exitCode === 0 && res.stdout.trim().length > 0) {
-      anyMatches = true
-      blocks.push(searchPatterns.length > 1 ? `=== /${pat}/ ===\n${res.stdout.trimEnd()}` : res.stdout.trimEnd())
-    }
+    if (res.exitCode !== 0 || res.stdout.trim().length === 0) continue
+    const block = prefix + res.stdout.trimEnd()
+    capturedBytes += encoder.encode(block).length + Number(blocks.length > 0)
+    if (capturedBytes > GREP_MAX_CAPTURE_BYTES) return failureToActionResult(overflow)
+    blocks.push(block)
   }
 
-  const combined = anyMatches ? blocks.join("\n") : "No matches found."
+  const anyMatches = blocks.length > 0
+  const combined = anyMatches ? redactShellText(runtime, blocks.join("\n")) : "No matches found."
+  if (encoder.encode(combined).length > GREP_MAX_CAPTURE_BYTES) return failureToActionResult(overflow)
   const bounded = truncateHead(combined, headLimit, DEFAULT_OUTPUT_MAX_BYTES)
-  const text = bounded.truncated
-    ? `${bounded.text}\n[Truncated: ${bounded.shownLines}/${bounded.totalLines} lines shown. Narrow path/glob or raise head_limit.]`
-    : bounded.text
+  const totalLines = bounded.totalLines
+  const truncated = bounded.truncated
+  let text = bounded.text
+  let shownLines = bounded.shownLines
+  let outputArtifact: { readonly handle: string; readonly revision: string } | undefined
+  if (truncated) {
+    const artifact = await persistShellOutputArtifact({ conversationId: root.conversationId, stdout: combined, stderr: "", kind: "grep" }).catch(() => undefined)
+    if (artifact === undefined) return failureToActionResult({ reason: "io_error", message: "Could not save the truncated grep results." })
+    outputArtifact = { handle: artifact.handle, revision: artifact.contentRevision }
+    const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. FILE action=read_search_output reference=${artifact.handle}.]`
+    const reserved = headLimit === 1 ? undefined : truncateHead(combined, headLimit - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(totalLines).length - 1)
+    shownLines = reserved?.shownLines ?? 0
+    text = reserved === undefined ? footer(shownLines) : `${reserved.text}\n${footer(shownLines)}`
+  }
   const data: ProviderDataRecord = {
     path: root.resolved,
     mode,
     matched: anyMatches,
-    truncated: bounded.truncated,
-    shownLines: bounded.shownLines,
-    totalLines: bounded.totalLines,
+    truncated,
+    shownLines,
+    totalLines,
+    ...(outputArtifact === undefined ? {} : { output_artifact_handle: outputArtifact.handle, output_artifact_revision: outputArtifact.revision }),
   }
   return successActionResult(text, data, data)
 }
 
-export async function globHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown): Promise<ActionResult> {
-  const pattern = readStringParam(options, "pattern")
+async function readSearchOutput(message: Memory, read: FileRequest<"ReadSearchOutput">): Promise<ActionResult> {
+  const conversationId = conversationIdOf(message)
+  if (conversationId === undefined) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
+  const requested = given(read.offset)
+  if (requested !== undefined && requested < 0) return failureToActionResult({ reason: "invalid_param", message: "The search output offset cannot be negative." })
+  const received = await readShellOutputArtifactPage({ conversationId, handle: read.reference, stream: "stdout", kind: "grep", offset: requested })
+  if (!received.ok) return failureToActionResult({ reason: "invalid_param", message: received.message })
+  const page = received.page
+  if (page.offset > page.totalChars) return failureToActionResult({ reason: "invalid_param", message: "The offset is past the end of the search output." })
+  if (!page.content.isWellFormed()) return failureToActionResult({ reason: "invalid_param", message: "Use the next offset provided by the previous page." })
+  const bounded = truncateHead(page.content)
+  const hasMore = page.hasMore || bounded.truncated
+  const footer = (offset: number) => `[More search output: offset=${offset}.]`
+  const shown = hasMore ? truncateHead(page.content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(page.totalChars).length - 1) : bounded
+  const nextOffset = page.offset + shown.text.length
+  const summary = { handle: page.handle, offset: page.offset, next_offset: nextOffset, total_chars: page.totalChars, has_more: nextOffset < page.totalChars, output_artifact_revision: page.contentRevision }
+  return successActionResult(summary.has_more ? `${shown.text}\n${footer(nextOffset)}` : shown.text, summary, summary)
+}
+
+async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequest<"Glob">): Promise<ActionResult> {
+  const { pattern } = glob
   if (!pattern) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
   const unsafe = unsafeGlobPattern(pattern)
   if (unsafe) return failureToActionResult({ reason: "invalid_param", message: unsafe })
 
-  const root = await resolveSearchRoot(runtime, message, options)
+  const root = await resolveSearchRoot(runtime, message, given(glob.path))
   if (!root.ok) return root.result
   const walked = await readDirSafely(() => walkFilesForGlobNode(root.resolved))
   if (!walked.ok) return walked.result
 
-  const matcher = globToRegExp(pattern)
-  const matched: { readonly path: string; readonly mtimeMs: number }[] = []
-  for (const candidate of walked.value.files) {
+  const matcher = globToRegExp(normalizeGlobPattern(pattern))
+  const ignorePatterns = (given(glob.ignore) ?? []).map((p) => globToRegExp(normalizeGlobPattern(p)))
+  const candidates = walked.value.files.filter((candidate) => {
     const rel = pathRelative(root.resolved, candidate).replace(/\\/g, "/")
-    if (!matcher.test(rel)) continue
-    const check = await root.sandbox.validatePath(root.conversationId, candidate)
-    if (!check.ok) continue
-    const st = await statPathNode(candidate)
-    if (st.isFile) matched.push({ path: candidate, mtimeMs: st.mtimeMs })
+    return matcher.test(rel) && !ignorePatterns.some((rx) => rx.test(rel) || rx.test(basename(rel)))
+  })
+  const matched: { readonly path: string; readonly mtimeMs: number }[] = []
+  const validationBatchSize = 8
+  for (let start = 0; start < candidates.length; start += validationBatchSize) {
+    const batch = await Promise.all(candidates.slice(start, start + validationBatchSize).map(async (candidate) => {
+      const check = await root.sandbox.validatePath(root.conversationId, candidate)
+      if (!check.ok) return undefined
+      const st = await statPathNode(candidate)
+      return st.isFile ? { path: candidate, mtimeMs: st.mtimeMs } : undefined
+    }))
+    matched.push(...batch.filter((entry) => entry !== undefined))
   }
   matched.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path))
   const files = matched.map((m) => m.path)
@@ -955,20 +1036,37 @@ export async function globHandler(runtime: IAgentRuntime, message: Memory, _stat
   )
 }
 
-export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown): Promise<ActionResult> {
-  const root = await resolveSearchRoot(runtime, message, options)
+async function listFiles(runtime: IAgentRuntime, message: Memory, ls: FileRequest<"Ls">): Promise<ActionResult> {
+  const root = await resolveSearchRoot(runtime, message, given(ls.path))
   if (!root.ok) return root.result
   const listed = await readDirSafely(() => readDirEntriesNode(root.resolved))
   if (!listed.ok) return listed.result
-  const ignorePatterns = (readStringArrayParam(options, "ignore") ?? []).map((p) => globToRegExp(p))
-  const filtered = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
+  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
+  const admitted: typeof listed.value = []
+  for (const entry of listed.value) {
+    if (ignorePatterns.some((rx) => rx.test(entry.name))) continue
+    const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
+    if (check.ok) admitted.push(entry)
+  }
+  const filtered = admitted
   const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
   const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
   const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  let text = bounded.text
+  if (bounded.truncated) {
+    const footerReserve = `[Showing ${sorted.length}/${sorted.length} entries]`.length + 1
+    const reserved = truncateHead(
+      lines.join("\n"),
+      DEFAULT_OUTPUT_MAX_LINES - 1,
+      DEFAULT_OUTPUT_MAX_BYTES - footerReserve,
+    )
+    const shownEntries = Math.max(0, reserved.shownLines - 1)
+    text = `${reserved.text}\n[Showing ${shownEntries}/${sorted.length} entries]`
+  }
   return successActionResult(
-    bounded.text,
+    text,
     { path: root.resolved, entries: sorted, truncated: bounded.truncated },
     { path: root.resolved, count: sorted.length, truncated: bounded.truncated },
   )
@@ -992,127 +1090,210 @@ function deviceRevision(content: string): string {
   return `sha256:${sha256Hex(content)}`
 }
 
+function normalizeDevicePath(input: string, folderCall = false): string | undefined {
+  const unified = input.replace(/\\/g, "/")
+  const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
+  const absolute = unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? "")
+  if (absolute || segments.includes("..") || input.includes("\0") || (!folderCall && segments.length === 0)) return undefined
+  return segments.join("/")
+}
+
+function devicePathRefusal(input: string): ActionResult {
+  return failureToActionResult({ reason: "invalid_param", message: `device path ${input} is outside the Files workspace` }, { path: input, target: "device" })
+}
+
+async function deviceReadContent(
+  bridge: DeviceFilesystemBridgeLike,
+  targetPath: string,
+  encoding: "utf8" | "base64",
+  purpose: "read" | "write" = "read",
+): Promise<{ readonly ok: true; readonly content: string } | { readonly ok: false; readonly result: ActionResult }> {
+  const snapshot = await deviceCall("read", () => bridge.read(targetPath, "base64"))
+  if (!snapshot.ok) return snapshot
+  if (encoding === "base64") return { ok: true, content: snapshot.value }
+  let bytes: Uint8Array
+  try {
+    bytes = Uint8Array.from(atob(snapshot.value), (ch) => ch.charCodeAt(0))
+  } catch {
+    return { ok: false, result: failureToActionResult({ reason: "io_error", message: `device read failed: bridge returned invalid base64 for ${targetPath}` }, { path: targetPath, target: "device" }) }
+  }
+  const binary = {
+    ok: false,
+    result: failureToActionResult(
+      { reason: "io_error", message: purpose === "write" ? `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it and write it with encoding=base64` : `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it with encoding=base64` },
+      { path: targetPath, target: "device" },
+    ),
+  } as const
+  if (bytes.includes(0)) return binary
+  try {
+    return { ok: true, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) }
+  } catch {
+    return binary
+  }
+}
+
 function devicePathParts(targetPath: string): { readonly dir: string; readonly name: string } {
   const trimmed = targetPath.replace(/\/+$/u, "")
   const at = trimmed.lastIndexOf("/")
   return at < 0 ? { dir: ".", name: trimmed } : { dir: at === 0 ? "/" : trimmed.slice(0, at), name: trimmed.slice(at + 1) }
 }
 
-async function deviceFileHandler(operation: string, runtime: IAgentRuntime, message: Memory, options: unknown): Promise<ActionResult> {
-  const bridge = runtime.getService("device_filesystem") as unknown as DeviceFilesystemBridgeLike | null
-  if (!bridge) return failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" })
+type DeviceContext =
+  | { readonly ok: true; readonly bridge: DeviceFilesystemBridgeLike; readonly conversationId: string; readonly fileState: FileStateService }
+  | { readonly ok: false; readonly result: ActionResult }
+
+function isDeviceFilesystemBridge(value: unknown): value is DeviceFilesystemBridgeLike {
+  if (typeof value !== "object" || value === null) return false
+  const rec = value as { readonly read?: unknown; readonly write?: unknown; readonly list?: unknown }
+  return typeof rec.read === "function" && typeof rec.write === "function" && typeof rec.list === "function"
+}
+
+const deviceFilesystemBridgeKey = serviceContractKey("device_filesystem", isDeviceFilesystemBridge)
+
+function deviceContext(runtime: IAgentRuntime, message: Memory): DeviceContext {
+  const bridge = serviceOf(runtime, deviceFilesystemBridgeKey)
+  if (!bridge) return { ok: false, result: failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" }) }
   const conversationId = conversationIdOf(message)
-  if (!conversationId) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
-  const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null
-  if (!fileState) return failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" })
-  const targetPath = readStringParam(options, "file_path") ?? readStringParam(options, "path") ?? ""
-  const encoding = readStringParam(options, "encoding") === "base64" ? "base64" : "utf8"
-  if (operation === "read") {
-    if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
-    const read = await deviceCall("read", () => bridge.read(targetPath, encoding))
-    if (!read.ok) return read.result
-    const content = read.value
-    const revision = deviceRevision(content)
+  if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
+  const fileState = serviceOf(runtime, fileStateServiceKey)
+  if (!fileState) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
+  return { ok: true, bridge, conversationId, fileState }
+}
+
+function deviceEncoding(encoding: FileRequest<"Read">["encoding"]): "utf8" | "base64" {
+  return given(encoding) === "Base64" ? "base64" : "utf8"
+}
+
+async function readDeviceFile(runtime: IAgentRuntime, message: Memory, read: FileRequest<"Read">): Promise<ActionResult> {
+  const device = deviceContext(runtime, message)
+  if (!device.ok) return device.result
+  const { bridge, conversationId, fileState } = device
+  const givenPath = given(read.file_path) ?? ""
+  if (givenPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  const targetPath = normalizeDevicePath(givenPath)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
+  const encoding = deviceEncoding(read.encoding)
+  const fetched = await deviceReadContent(bridge, targetPath, encoding)
+  if (!fetched.ok) return fetched.result
+  const content = fetched.content
+  const revision = deviceRevision(content)
+  const quantum = encoding === "base64" ? 4 : 1
+  const requested = Math.max(0, Math.floor(given(read.offset) ?? 0))
+  const start = Math.min(content.length, requested - (requested % quantum))
+  const window = Math.max(quantum, DEFAULT_OUTPUT_MAX_BYTES - (DEFAULT_OUTPUT_MAX_BYTES % quantum))
+  const end = Math.min(content.length, start + window)
+  if (end > start || content.length === 0) {
     fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)
-    const quantum = encoding === "base64" ? 4 : 1
-    const requested = Math.max(0, Math.floor(readNumberParam(options, "offset") ?? 0))
-    const start = Math.min(content.length, requested - (requested % quantum))
-    const window = Math.max(quantum, DEFAULT_OUTPUT_MAX_BYTES - (DEFAULT_OUTPUT_MAX_BYTES % quantum))
-    const end = Math.min(content.length, start + window)
-    const truncated = start > 0 || end < content.length
-    const shown = content.slice(start, end)
-    const text = truncated
-      ? `${shown}\n[Showing chars ${start}..${end} of ${content.length} (rev=${revision}).${end < content.length ? ` Continue with offset=${end}.` : ""}]`
-      : shown
-    const data: ProviderDataRecord = { path: targetPath, target: "device", encoding, revision, start, end, total: content.length, truncated, ...(end < content.length ? { nextOffset: end } : {}) }
-    return successActionResult(text, data, data)
   }
-  if (operation === "write") {
-    if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
-    const content = readStringParam(options, "content")
-    if (content === undefined) return failureToActionResult({ reason: "missing_param", message: "content is required" })
-    const secrets = detectSecrets(content)
-    if (secrets.length > 0) {
-      return failureToActionResult({ reason: "invalid_param", message: `refusing to write detected secrets: ${secrets.map((s) => s.name).join(", ")}` })
-    }
-    const parts = devicePathParts(targetPath)
-    const listed = await deviceCall("list", () => bridge.list(parts.dir))
-    if (!listed.ok) return listed.result
-    const exists = listed.value.some((entry) => entry.name === parts.name && entry.type === "file")
-    const overwrite = readBoolParam(options, "overwrite") ?? false
-    let readMatchesCurrent = false
-    if (exists) {
-      const current = await deviceCall("read", () => bridge.read(targetPath, encoding))
-      if (!current.ok) return current.result
-      readMatchesCurrent = fileState.deviceReadMatches(conversationId, targetPath, deviceRevision(current.value))
-    }
-    if (!deviceWriteAllowed(exists, overwrite, readMatchesCurrent, false)) {
-      return failureToActionResult({
-        reason: "invalid_param",
-        message: !overwrite
-          ? `device file ${targetPath} already exists; read it, then pass overwrite=true to replace it`
-          : `device file ${targetPath} was not read at its current content in this conversation; read it again before overwriting`,
-      }, { path: targetPath, target: "device", exists })
-    }
-    const written = await deviceCall("write", () => bridge.write(targetPath, content, encoding))
-    if (!written.ok) return written.result
-    const readBack = await deviceCall("read", () => bridge.read(targetPath, encoding))
-    if (!readBack.ok) return readBack.result
-    if (readBack.value !== content) {
-      return failureToActionResult({ reason: "io_error", message: `device file ${targetPath} does not hold the written content after the write` }, { path: targetPath, target: "device" })
-    }
-    const revision = deviceRevision(content)
-    fileState.recordDeviceWrite(conversationId, targetPath, revision, content.length, exists)
-    const receipt = await fileEffectReceipt({
-      path: `device:${targetPath}`,
-      content,
-      operation: "write",
-      acceptedBytes: new TextEncoder().encode(content).byteLength,
-    })
-    const summary: ProviderDataRecord = { path: targetPath, target: "device", encoding, revision, created: !exists }
-    return fileMutationResult({ receipt, text: `${exists ? "Replaced" : "Created"} device file ${targetPath} (rev=${revision})`, content, data: summary, promptData: summary })
+  const truncated = start > 0 || end < content.length
+  const shown = content.slice(start, end)
+  const text = truncated
+    ? `${shown}\n[Showing chars ${start}..${end} of ${content.length} (rev=${revision}).${end < content.length ? ` Continue with offset=${end}.` : ""}]`
+    : shown
+  const data: ProviderDataRecord = { path: targetPath, target: "device", encoding, revision, start, end, total: content.length, truncated, ...(end < content.length ? { nextOffset: end } : {}) }
+  return successActionResult(text, data, data)
+}
+
+async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: FileRequest<"Write">, callback: HandlerCallback | undefined): Promise<ActionResult | FileMutation> {
+  const device = deviceContext(runtime, message)
+  if (!device.ok) return device.result
+  const { bridge, conversationId, fileState } = device
+  const givenPath = write.file_path
+  const { content } = write
+  if (givenPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
+  const targetPath = normalizeDevicePath(givenPath)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
+  const encoding = deviceEncoding(write.encoding)
+  const secrets = detectSecrets(content)
+  if (secrets.length > 0) {
+    return failureToActionResult({ reason: "invalid_param", message: `refusing to write detected secrets: ${secrets.map((s) => s.name).join(", ")}` })
   }
-  if (operation === "ls") {
-    const listed = await deviceCall("list", () => bridge.list(targetPath))
-    if (!listed.ok) return listed.result
-    const entries = listed.value
-    const raw = entries.map((e) => (e.type === "directory" ? `${e.name}/` : e.name)).sort().join("\n")
-    const bounded = truncateHead(raw || "(empty)", DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-    const text = bounded.truncated ? `${bounded.text}\n[Showing ${bounded.shownLines}/${bounded.totalLines} entries]` : bounded.text
-    return successActionResult(
-      text,
-      { path: targetPath, entries, target: "device", truncated: bounded.truncated },
-      { path: targetPath, count: entries.length, target: "device", truncated: bounded.truncated },
-    )
+  const parts = devicePathParts(targetPath)
+  const listed = await deviceCall("list", () => bridge.list(parts.dir))
+  if (!listed.ok) return listed.result
+  const exists = listed.value.some((entry) => entry.name === parts.name && entry.type === "file")
+  const overwrite = given(write.overwrite) ?? false
+  let readMatchesCurrent = false
+  if (exists) {
+    const current = await deviceReadContent(bridge, targetPath, encoding, "write")
+    if (!current.ok) return current.result
+    readMatchesCurrent = fileState.deviceReadMatches(conversationId, targetPath, deviceRevision(current.content))
   }
+  if (!deviceWriteAllowed(exists, overwrite, readMatchesCurrent, false)) {
+    return failureToActionResult({
+      reason: "invalid_param",
+      message: !overwrite
+        ? `device file ${targetPath} already exists; read it, then pass overwrite=true to replace it`
+        : `device file ${targetPath} was not read at its current content in this conversation; read it again before overwriting`,
+    }, { path: targetPath, target: "device", exists })
+  }
+  const written = await deviceCall("write", () => bridge.write(targetPath, content, encoding))
+  if (!written.ok) return written.result
+  const readBack = await deviceReadContent(bridge, targetPath, encoding, "write")
+  if (!readBack.ok) return readBack.result
+  if (readBack.content !== content) {
+    return failureToActionResult({ reason: "io_error", message: `device file ${targetPath} does not hold the written content after the write` }, { path: targetPath, target: "device" })
+  }
+  const revision = deviceRevision(content)
+  fileState.recordDeviceWrite(conversationId, targetPath, revision, content.length, exists)
+  const resourceId = `device:${targetPath}`
+  const version = await verifiedFileVersion({ path: resourceId, content, acceptedBytes: new TextEncoder().encode(content).byteLength })
+  const summary: ProviderDataRecord = { path: targetPath, target: "device", encoding, revision, created: !exists }
+  return fileMutationResult({ path: resourceId, version, text: `${exists ? "Replaced" : "Created"} device file ${targetPath} (rev=${revision})`, content, data: summary, promptData: summary, callback })
+}
+
+async function listDeviceFiles(runtime: IAgentRuntime, message: Memory, ls: FileRequest<"Ls">): Promise<ActionResult> {
+  const device = deviceContext(runtime, message)
+  if (!device.ok) return device.result
+  const givenPath = given(ls.path) ?? ""
+  const targetPath = normalizeDevicePath(givenPath, true)
+  if (targetPath === undefined) return devicePathRefusal(givenPath)
+  const listed = await deviceCall("list", () => device.bridge.list(targetPath))
+  if (!listed.ok) return listed.result
+  const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
+  const entries = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
+  const raw = entries.map((e) => (e.type === "directory" ? `${e.name}/` : e.name)).sort().join("\n")
+  const bounded = truncateHead(raw || "(empty)", DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const text = bounded.truncated ? `${bounded.text}\n[Showing ${bounded.shownLines}/${bounded.totalLines} entries]` : bounded.text
+  return successActionResult(
+    text,
+    { path: targetPath, entries, target: "device", truncated: bounded.truncated },
+    { path: targetPath, count: entries.length, target: "device", truncated: bounded.truncated },
+  )
+}
+
+function onDevice(request: { readonly target: FileRequest<"Read">["target"] }): boolean {
+  return given(request.target) === "Device"
+}
+
+function unsupportedOnDevice(operation: string): ActionResult {
   return failureToActionResult({ reason: "invalid_param", message: `unsupported device operation: ${operation}` })
 }
 
-const DIRECT_FILE_GATE = {
-  contexts: [...CODING_TOOLS_CONTEXTS],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },
-  roleGate: { minRole: "ADMIN" as const },
+function filedFile<R>(done: ActionResult | FileMutation, receipt: () => R): Handled<readonly [R]> | Refused {
+  return "resourceVersion" in done ? { ...done, filed: [receipt()] } : refusedBy(done)
+}
+
+const FILE_TOOL = {
   cacheStable: true,
   cacheScope: "agent" as const,
   toolSchemaStrict: true,
 }
 
-export const readAction: Action = {
-  name: "READ",
-  ...DIRECT_FILE_GATE,
+export const readAction: Action = defineAction(readTool, {
+  ...FILE_TOOL,
   description: "Read UTF-8 file(s) with bounded range/line-numbers and resumable revision handles. Supports batch paths[].",
-  descriptionCompressed: "Read file(s) (range, line_numbers, batch paths[], or ref+expectedRevision).",
-  parameters: [
-    { name: "expectedRevision", description: "Revision for continuation read.", descriptionCompressed: "Continuation rev", required: false, schema: { type: "string" } },
-    { name: "file_path", description: "Path to read.", descriptionCompressed: "File path", required: false, schema: { type: "string" } },
-    { name: "limit", description: "Max lines or bytes.", descriptionCompressed: "Max units", required: false, schema: { type: "number" } },
-    { name: "line_numbers", description: "Prefix 1-based line numbers.", descriptionCompressed: "Show line numbers", required: false, schema: { type: "boolean" } },
-    { name: "offset", description: "Zero-based start offset.", descriptionCompressed: "Start offset", required: false, schema: { type: "number" } },
-    { name: "paths", description: "Batch file paths to read in one call.", descriptionCompressed: "Batch paths", required: false, schema: { type: "array", items: { type: "string" } } },
-    { name: "reference", description: "Opaque reference from prior READ.", descriptionCompressed: "Prior read ref", required: false, schema: { type: "string" } },
-    { name: "unit", description: "line or byte.", descriptionCompressed: "line|byte", required: false, schema: { type: "string", enum: ["byte", "line"] } },
-  ],
-  validate: async () => true,
+  descriptionCompressed: "Read file(s): range, batch paths[], or ref.",
+  describe: {
+    expectedRevision: "Expected rev",
+    file_path: "File path",
+    limit: "Limit",
+    line_numbers: "Line numbers",
+    offset: "Offset",
+    paths: "Paths[]",
+    reference: "Read ref",
+    unit: "Unit",
+  },
   summarize: (result, params) => {
     if (!result?.success) return undefined
     const target = typeof params.file_path === "string" ? basename(params.file_path) : "files"
@@ -1120,125 +1301,94 @@ export const readAction: Action = {
     const rev = typeof data?.revision === "string" ? ` rev=${data.revision}` : ""
     return `READ ${target}${rev}`
   },
-  handler: readFileHandler,
-}
+  handle: {
+    ReadPaths: async (read, { runtime, message }) => settled(await readFiles(runtime, message, read)),
+  },
+})
 
-export const writeAction: Action = {
-  name: "WRITE",
-  ...DIRECT_FILE_GATE,
+export const writeAction: Action = defineAction(writeTool, {
+  ...FILE_TOOL,
   description: "Create a UTF-8 file atomically (or replace an existing read file with overwrite=true). Prefer EDIT for existing files.",
   descriptionCompressed: "Create/overwrite UTF-8 file (overwrite=true for existing).",
-  parameters: [
-    { name: "content", description: "Complete file text.", descriptionCompressed: "File content", required: true, schema: { type: "string" } },
-    { name: "file_path", description: "Target file path.", descriptionCompressed: "File path", required: true, schema: { type: "string" } },
-    { name: "overwrite", description: "Allow replacing an existing read file.", descriptionCompressed: "Replace existing", required: false, schema: { type: "boolean" } },
-  ],
-  validate: async () => true,
-  summarize: (result, params) => result?.success && typeof params.file_path === "string" ? `WRITE ${basename(params.file_path)}` : undefined,
-  handler: writeFileHandler,
-}
-
-const HUNK_EDIT_ITEM_SCHEMA = {
-  type: "object",
-  properties: {
-    new_string: { type: "string" },
-    old_string: { type: "string" },
-    replace_all: { type: "boolean" },
+  describe: {
+    content: "File content",
+    file_path: "File path",
+    overwrite: "Replace existing",
   },
-  required: ["new_string", "old_string"],
-}
+  summarize: (result, params) => result?.success && typeof params.file_path === "string" ? `WRITE ${basename(params.file_path)}` : undefined,
+  handle: {
+    WriteContent: async (write, { runtime, message, callback }) => filedFile(await writeFile(runtime, message, write, callback), () => writeTool.debt("filesystem.write")),
+  },
+})
 
-export const editAction: Action = {
-  name: "EDIT",
-  ...DIRECT_FILE_GATE,
+export const editAction: Action = defineAction(editTool, {
+  ...FILE_TOOL,
   description: "Apply exact single or multi-hunk surgical replacements to a previously read file; rejects stale or ambiguous edits.",
   descriptionCompressed: "Surgical single or multi-hunk edits[] on read file.",
-  parameters: [
-    { name: "allow_literal_escapes", description: "Allow literal \\n or \\r text.", descriptionCompressed: "Allow literal \\n", required: false, schema: { type: "boolean" } },
-    { name: "edits", description: "Ordered [{old_string,new_string,replace_all?}] hunks.", descriptionCompressed: "Batch hunks", required: false, schema: { type: "array", items: HUNK_EDIT_ITEM_SCHEMA } },
-    { name: "file_path", description: "Target file path.", descriptionCompressed: "File path", required: true, schema: { type: "string" } },
-    { name: "new_string", description: "Replacement text.", descriptionCompressed: "New text", required: false, schema: { type: "string" } },
-    { name: "old_string", description: "Exact existing text.", descriptionCompressed: "Old text", required: false, schema: { type: "string" } },
-    { name: "replace_all", description: "Replace all occurrences.", descriptionCompressed: "Replace all", required: false, schema: { type: "boolean" } },
-  ],
-  validate: async () => true,
+  describe: {
+    allow_literal_escapes: "Allow literal \\n",
+    edits: "Batch hunks",
+    file_path: "File path",
+    new_string: "New text",
+    old_string: "Old text",
+    replace_all: "Replace all",
+  },
   summarize: (result, params) => result?.success && typeof params.file_path === "string" ? `EDIT ${basename(params.file_path)}` : undefined,
-  handler: editFileHandler,
-}
+  handle: {
+    ReplaceText: async (edit, { runtime, message, callback }) => filedFile(await editFile(runtime, message, edit, callback), () => editTool.debt("filesystem.edit")),
+  },
+})
 
-type FileOperation = "read" | "write" | "edit" | "grep" | "glob" | "ls"
-
-const FILE_HANDLERS: Record<FileOperation, (runtime: IAgentRuntime, message: Memory, state?: State, options?: HandlerOptions, callback?: HandlerCallback) => Promise<ActionResult>> = {
-  read: readFileHandler,
-  write: writeFileHandler,
-  edit: editFileHandler,
-  grep: grepHandler,
-  glob: globHandler,
-  ls: lsHandler,
-}
-
-export const fileAction: Action = {
-  name: "FILE",
-  ...DIRECT_FILE_GATE,
+export const fileAction: Action = defineAction(fileTool, {
+  ...FILE_TOOL,
   similes: ["READ_FILE", "WRITE_FILE", "EDIT_FILE", "GREP", "GLOB", "LIST_DIR"],
   description: "Workspace file ops: grep, glob, ls, plus read/write/edit (or target=device). Prefer READ/WRITE/EDIT for direct edits.",
-  descriptionCompressed: "FILE op: grep|glob|ls|read|write|edit (workspace or target=device).",
-  parameters: [
-    { name: "-A", description: "Grep lines after match.", descriptionCompressed: "After lines", required: false, schema: { type: "number" } },
-    { name: "-B", description: "Grep lines before match.", descriptionCompressed: "Before lines", required: false, schema: { type: "number" } },
-    { name: "-C", description: "Grep context lines.", descriptionCompressed: "Context lines", required: false, schema: { type: "number" } },
-    { name: "action", description: "Operation: read|write|edit|grep|glob|ls.", descriptionCompressed: "Op", required: true, schema: { type: "string", enum: ["edit", "glob", "grep", "ls", "read", "write"] } },
-    { name: "case_insensitive", description: "Grep case-insensitive.", descriptionCompressed: "Ignore case", required: false, schema: { type: "boolean" } },
-    { name: "content", description: "Write content.", descriptionCompressed: "Content", required: false, schema: { type: "string" } },
-    { name: "edits", description: "Multi-hunk edits[].", descriptionCompressed: "Edits[]", required: false, schema: { type: "array", items: HUNK_EDIT_ITEM_SCHEMA } },
-    { name: "encoding", description: "Device encoding: utf8|base64.", descriptionCompressed: "Encoding", required: false, schema: { type: "string", enum: ["base64", "utf8"] } },
-    { name: "expectedRevision", description: "Continuation read revision.", descriptionCompressed: "Expected rev", required: false, schema: { type: "string" } },
-    { name: "file_path", description: "File path.", descriptionCompressed: "File path", required: false, schema: { type: "string" } },
-    { name: "glob", description: "Grep file filter glob.", descriptionCompressed: "Grep glob", required: false, schema: { type: "string" } },
-    { name: "head_limit", description: "Max output lines.", descriptionCompressed: "Max lines", required: false, schema: { type: "number" } },
-    { name: "ignore", description: "Glob patterns to ignore in ls.", descriptionCompressed: "Ignore globs", required: false, schema: { type: "array", items: { type: "string" } } },
-    { name: "limit", description: "Read unit limit.", descriptionCompressed: "Limit", required: false, schema: { type: "number" } },
-    { name: "line_numbers", description: "Prefix read lines with numbers.", descriptionCompressed: "Line numbers", required: false, schema: { type: "boolean" } },
-    { name: "multiline", description: "Grep multiline mode.", descriptionCompressed: "Multiline", required: false, schema: { type: "boolean" } },
-    { name: "new_string", description: "Edit replacement.", descriptionCompressed: "New text", required: false, schema: { type: "string" } },
-    { name: "offset", description: "Read start offset.", descriptionCompressed: "Offset", required: false, schema: { type: "number" } },
-    { name: "old_string", description: "Edit search string.", descriptionCompressed: "Old text", required: false, schema: { type: "string" } },
-    { name: "output_mode", description: "Grep mode: content|files_with_matches|count.", descriptionCompressed: "Grep mode", required: false, schema: { type: "string", enum: ["content", "count", "files_with_matches"] } },
-    { name: "overwrite", description: "Overwrite existing file.", descriptionCompressed: "Overwrite", required: false, schema: { type: "boolean" } },
-    { name: "path", description: "Directory or search path.", descriptionCompressed: "Path", required: false, schema: { type: "string" } },
-    { name: "paths", description: "Batch read paths[].", descriptionCompressed: "Paths[]", required: false, schema: { type: "array", items: { type: "string" } } },
-    { name: "pattern", description: "Grep regex or glob pattern.", descriptionCompressed: "Pattern", required: false, schema: { type: "string" } },
-    { name: "patterns", description: "Batch grep patterns[].", descriptionCompressed: "Patterns[]", required: false, schema: { type: "array", items: { type: "string" } } },
-    { name: "reference", description: "Opaque read reference.", descriptionCompressed: "Read ref", required: false, schema: { type: "string" } },
-    { name: "replace_all", description: "Replace all edit matches.", descriptionCompressed: "Replace all", required: false, schema: { type: "boolean" } },
-    { name: "show_line_numbers", description: "Grep line numbers.", descriptionCompressed: "Line numbers", required: false, schema: { type: "boolean" } },
-    { name: "target", description: "workspace (default) or device.", descriptionCompressed: "Target", required: false, schema: { type: "string", enum: ["device", "workspace"] } },
-    { name: "type", description: "Grep ripgrep file type.", descriptionCompressed: "File type", required: false, schema: { type: "string" } },
-    { name: "unit", description: "Read unit: line|byte.", descriptionCompressed: "Unit", required: false, schema: { type: "string", enum: ["byte", "line"] } },
-  ],
-  validate: async () => true,
-  summarize: (result, params) => result?.success === true ? summarizeFileOperation(params) : undefined,
-  handler: async (runtime, message, state, options, callback) => {
-    const rawOp = (readStringParam(options, "action") ?? readStringParam(options, "operation") ?? "").trim().toLowerCase()
-    const target = (readStringParam(options, "target") ?? "workspace").trim().toLowerCase()
-    if (target === "device" || target === "device_filesystem" || target === "mobile") {
-      return deviceFileHandler(rawOp, runtime, message, options)
-    }
-    const op: FileOperation | undefined =
-      rawOp === "read" || rawOp === "write" || rawOp === "edit" || rawOp === "grep" || rawOp === "glob" || rawOp === "ls"
-        ? rawOp
-        : rawOp === "list"
-          ? "ls"
-          : rawOp === "search"
-            ? "grep"
-            : rawOp === "find"
-              ? "glob"
-              : rawOp === "create"
-                ? "write"
-                : undefined
-    if (!op) {
-      return failureToActionResult({ reason: "missing_param", message: "FILE requires action=read|write|edit|grep|glob|ls" })
-    }
-    return FILE_HANDLERS[op](runtime, message, state, options as HandlerOptions | undefined, callback)
+  descriptionCompressed: "Workspace or device file ops.",
+  aliases: { list: "Ls", search: "Grep", find: "Glob", create: "Write" },
+  describe: {
+    action: "Op",
+    after: "After lines",
+    allow_literal_escapes: "Allow literal \\n",
+    around: "Context lines",
+    before: "Before lines",
+    case_insensitive: "Ignore case",
+    content: "Content",
+    edits: "Edits[]",
+    encoding: "Encoding",
+    expectedRevision: "Expected rev",
+    file_path: "File path",
+    file_type: "File type",
+    glob: "Grep glob",
+    head_limit: "Max lines",
+    ignore: "Ignore globs",
+    limit: "Limit",
+    line_numbers: "Line numbers",
+    multiline: "Multiline",
+    new_string: "New text",
+    offset: "Offset",
+    old_string: "Old text",
+    output_mode: "Grep mode",
+    overwrite: "Overwrite",
+    path: "Path",
+    paths: "Paths[]",
+    pattern: "Pattern",
+    patterns: "Patterns[]",
+    reference: "Read ref",
+    replace_all: "Replace all",
+    show_line_numbers: "Line numbers",
+    target: "Target",
+    unit: "Unit",
   },
-}
+  summarize: (result, params) => result?.success === true ? summarizeFileOperation(params) : undefined,
+  handle: {
+    Read: async (read, { runtime, message }) => settled(onDevice(read) ? await readDeviceFile(runtime, message, read) : await readFiles(runtime, message, read)),
+    Write: async (write, { runtime, message, callback }) =>
+      filedFile(onDevice(write) ? await writeDeviceFile(runtime, message, write, callback) : await writeFile(runtime, message, write, callback), () => fileTool.debt("filesystem.write")),
+    Edit: async (edit, { runtime, message, callback }) =>
+      filedFile(onDevice(edit) ? unsupportedOnDevice("edit") : await editFile(runtime, message, edit, callback), () => fileTool.debt("filesystem.edit")),
+    Grep: async (grep, { runtime, message }) => settled(onDevice(grep) ? unsupportedOnDevice("grep") : await grepFiles(runtime, message, grep)),
+    ReadSearchOutput: async (read, { message }) => settled(await readSearchOutput(message, read)),
+    Glob: async (glob, { runtime, message }) => settled(onDevice(glob) ? unsupportedOnDevice("glob") : await globFiles(runtime, message, glob)),
+    Ls: async (ls, { runtime, message }) => settled(onDevice(ls) ? await listDeviceFiles(runtime, message, ls) : await listFiles(runtime, message, ls)),
+  },
+})

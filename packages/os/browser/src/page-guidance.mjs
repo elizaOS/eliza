@@ -1,5 +1,5 @@
 /** Fixed isolated-world renderer. Call only from the trusted browser task host. */
-export function pageGuidance(request) {
+export function pageGuidance(request, hostOptions = undefined) {
   const key = "__elizaPageGuidanceV1";
   const previous = globalThis[key];
   if (!request || typeof request !== "object") {
@@ -39,6 +39,18 @@ export function pageGuidance(request) {
     previous?.destroy();
     return { visible: false, reason };
   };
+  const invalidHost =
+    hostOptions !== undefined &&
+    (!hostOptions ||
+      typeof hostOptions !== "object" ||
+      Array.isArray(hostOptions) ||
+      (hostOptions.embeddedRoot !== undefined &&
+        typeof hostOptions.embeddedRoot !== "boolean"));
+  const isRoot =
+    !invalidHost &&
+    (hostOptions?.embeddedRoot === true
+      ? Boolean(window.top) && window.parent === window.top
+      : window === window.top);
   const answers = request.answers ?? [];
   const keepClear = request.keepClear ?? [];
   if (
@@ -53,7 +65,7 @@ export function pageGuidance(request) {
         request.action,
       )) ||
     (request.restore !== undefined && typeof request.restore !== "boolean") ||
-    window !== window.top ||
+    !isRoot ||
     request.origin !== location.origin ||
     typeof request.id !== "string" ||
     !request.id ||
@@ -139,16 +151,45 @@ export function pageGuidance(request) {
   };
   const path = target?.isConnected ? chain(target) : null;
   if (!path) return fail("missing-target");
+  const styleOf = (node) =>
+    (node?.ownerDocument?.defaultView ?? window).getComputedStyle(node);
+  const contentBoxOf = (node) => {
+    if (node === node.ownerDocument.scrollingElement) {
+      return new DOMRect(
+        0,
+        0,
+        node.ownerDocument.defaultView.innerWidth,
+        node.ownerDocument.defaultView.innerHeight,
+      );
+    }
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.width === 0 &&
+      rect.height === 0 &&
+      node.shadowRoot &&
+      styleOf(node).display === "contents"
+    ) {
+      let left = Number.POSITIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      for (const child of node.shadowRoot.children) {
+        if (child.localName === "style" || child.localName === "script")
+          continue;
+        const box = child.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        left = Math.min(left, box.left);
+        top = Math.min(top, box.top);
+        right = Math.max(right, box.right);
+        bottom = Math.max(bottom, box.bottom);
+      }
+      if (right > left && bottom > top)
+        return new DOMRect(left, top, right - left, bottom - top);
+    }
+    return rect;
+  };
   const locate = (node, frames) => {
-    const local =
-      node === node.ownerDocument.scrollingElement
-        ? new DOMRect(
-            0,
-            0,
-            node.ownerDocument.defaultView.innerWidth,
-            node.ownerDocument.defaultView.innerHeight,
-          )
-        : node.getBoundingClientRect();
+    const local = contentBoxOf(node);
     let { x, y, width, height } = local;
     let inside = true;
     for (const element of frames) {
@@ -159,21 +200,23 @@ export function pageGuidance(request) {
         x + width <= view.innerWidth &&
         y + height <= view.innerHeight;
       const box = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      const scale =
+      const style = styleOf(element);
+      const scaleX =
         element.offsetWidth > 0 ? box.width / element.offsetWidth : 1;
+      const scaleY =
+        element.offsetHeight > 0 ? box.height / element.offsetHeight : scaleX;
       x =
         box.x +
         (element.clientLeft + Number.parseFloat(style.paddingLeft || "0")) *
-          scale +
-        x * scale;
+          scaleX +
+        x * scaleX;
       y =
         box.y +
         (element.clientTop + Number.parseFloat(style.paddingTop || "0")) *
-          scale +
-        y * scale;
-      width *= scale;
-      height *= scale;
+          scaleY +
+        y * scaleY;
+      width *= scaleX;
+      height *= scaleY;
     }
     return { rect: new DOMRect(x, y, width, height), inside };
   };
@@ -224,7 +267,7 @@ export function pageGuidance(request) {
   const placement =
     placed.width <= 0 ||
     placed.height <= 0 ||
-    getComputedStyle(target).visibility !== "visible"
+    styleOf(target).visibility !== "visible"
       ? "hidden"
       : insideFrames() &&
           placed.left >= (view0?.offsetLeft ?? 0) &&
@@ -237,7 +280,14 @@ export function pageGuidance(request) {
         : request.action || dismissed
           ? "off-screen"
           : "scrolled";
-  if (placement === "scrolled")
+  if (placement === "scrolled") {
+    for (let index = path.frames.length - 1; index >= 0; index--) {
+      path.frames[index].scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "instant",
+      });
+    }
     target.scrollIntoView({
       block: "center",
       inline: "nearest",
@@ -245,6 +295,7 @@ export function pageGuidance(request) {
       // snapshot must not race a smooth scroll after guidance is cleared.
       behavior: "instant",
     });
+  }
   // The page shares document.fonts. Each document gets an unguessable family
   // added from bytes (no network or page CSP); any other face that claims it
   // makes the overlay use the generic system font for the rest of the document.
@@ -568,7 +619,12 @@ export function pageGuidance(request) {
     root.addEventListener("change", invalidate, true);
   }
   const viewport = window.visualViewport;
+  const frameViews = path.frames
+    .map((frameEl) => frameEl.contentDocument?.defaultView)
+    .filter((frameView) => frameView && frameView !== window);
   window.addEventListener("scroll", moving, true);
+  for (const frameView of frameViews)
+    frameView.addEventListener("scroll", moving, true);
   window.addEventListener("resize", moving);
   viewport?.addEventListener("resize", moving);
   viewport?.addEventListener("scroll", moving);
@@ -632,6 +688,8 @@ export function pageGuidance(request) {
       observer.disconnect();
       visibility.disconnect();
       window.removeEventListener("scroll", moving, true);
+      for (const frameView of frameViews)
+        frameView.removeEventListener("scroll", moving, true);
       window.removeEventListener("resize", moving);
       viewport?.removeEventListener("resize", moving);
       viewport?.removeEventListener("scroll", moving);
@@ -746,7 +804,7 @@ export function pageGuidance(request) {
       stable = 0;
       hide();
     } else stable++;
-    const css = getComputedStyle(target);
+    const css = styleOf(target);
     if (
       stable >= 2 &&
       rect.width > 0 &&
@@ -871,5 +929,505 @@ export function pageGuidance(request) {
     visible: false,
     dismissed: state.dismissed,
     placement,
+  };
+}
+
+/**
+ * Self-contained isolated-world visual guidance overlay for walkthroughs and
+ * video recordings. Renders a closed-Shadow-DOM target highlight ring and a
+ * calm, high-contrast senior HUD card matching `pageGuidance` design tokens.
+ * Registered in `monitor.ownedHosts` and `__elizaWalkthroughHudHostsV1` so
+ * `pageCommand` snapshots, blockers, and DOM-revision tracking never see it.
+ */
+export function walkthroughGuidanceHud(request, hostOptions = undefined) {
+  const hudKey = "__elizaWalkthroughHudV1";
+  const hostsKey = "__elizaWalkthroughHudHostsV1";
+  const existing = globalThis[hudKey];
+  const destroyExisting = () => {
+    if (!existing) return;
+    existing.disposed = true;
+    try {
+      if (existing.raf) cancelAnimationFrame(existing.raf);
+    } catch {}
+    try {
+      existing.host?.remove?.();
+    } catch {}
+    delete globalThis[hudKey];
+  };
+  if (!request || typeof request !== "object" || request.kind === "hide") {
+    destroyExisting();
+    return { visible: false };
+  }
+  const invalidHost =
+    hostOptions !== undefined &&
+    (!hostOptions ||
+      typeof hostOptions !== "object" ||
+      Array.isArray(hostOptions) ||
+      (hostOptions.embeddedRoot !== undefined &&
+        typeof hostOptions.embeddedRoot !== "boolean"));
+  const isRoot =
+    !invalidHost &&
+    (hostOptions?.embeddedRoot === true
+      ? Boolean(window.top) && window.parent === window.top
+      : window === window.top);
+  if (request.kind !== "show" || !isRoot) {
+    return { visible: false };
+  }
+
+  const hudHosts =
+    globalThis[hostsKey] instanceof WeakSet
+      ? globalThis[hostsKey]
+      : (globalThis[hostsKey] = new WeakSet());
+  const monitor = globalThis.__elizaBrowserObservationV1;
+  const snapshot = globalThis.__elizaBrowserControlV1;
+
+  const sameOriginDoc = (frameEl) => {
+    try {
+      const child = frameEl.contentDocument;
+      return child && child.defaultView?.origin === location.origin
+        ? child
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const isOwnedHost = (el) =>
+    hudHosts.has(el) || Boolean(monitor?.ownedHosts?.has?.(el));
+  const styleOf = (node) =>
+    (node?.ownerDocument?.defaultView ?? window).getComputedStyle(node);
+
+  const querySelectorDeep = (root, selector) => {
+    if (!root || typeof selector !== "string" || !selector.trim()) return null;
+    const trimmed = selector.trim();
+    if (trimmed.includes(" >>> ")) {
+      const steps = trimmed
+        .split(" >>> ")
+        .map((step) => step.trim())
+        .filter(Boolean);
+      if (steps.length === 0) return null;
+      let scope = root;
+      for (let index = 0; index < steps.length; index++) {
+        let hit = null;
+        try {
+          hit = scope.querySelector?.(steps[index]) ?? null;
+        } catch {
+          return null;
+        }
+        if (!hit || isOwnedHost(hit)) return null;
+        if (index === steps.length - 1) return hit;
+        const next = hit.shadowRoot ?? sameOriginDoc(hit);
+        if (!next) return null;
+        scope = next;
+      }
+      return null;
+    }
+    try {
+      const direct = root.querySelector?.(trimmed);
+      if (direct && !isOwnedHost(direct)) return direct;
+    } catch {
+      return null;
+    }
+    const elements = root.querySelectorAll ? [...root.querySelectorAll("*")] : [];
+    for (const el of elements) {
+      if (isOwnedHost(el)) continue;
+      if (el.shadowRoot) {
+        const hit = querySelectorDeep(el.shadowRoot, trimmed);
+        if (hit) return hit;
+      }
+      if (el.localName === "iframe" || el.localName === "frame") {
+        const childDoc = sameOriginDoc(el);
+        if (childDoc) {
+          const hit = querySelectorDeep(childDoc, trimmed);
+          if (hit) return hit;
+        }
+      }
+    }
+    return null;
+  };
+
+  const resolveTarget = () => {
+    if (request.targetNodeId != null && snapshot?.nodes?.get) {
+      const entry = snapshot.nodes.get(String(request.targetNodeId));
+      if (entry?.node?.isConnected) return entry.node;
+    }
+    if (typeof request.targetSelector === "string" && request.targetSelector) {
+      const found = querySelectorDeep(document, request.targetSelector);
+      if (found?.isConnected) return found;
+    }
+    return null;
+  };
+
+  const frameChainOf = (node) => {
+    const frames = [];
+    let anchor = node;
+    for (let root = node.getRootNode(); root !== document; ) {
+      if (root.host) {
+        anchor = root.host;
+      } else {
+        const frameEl = root.defaultView?.frameElement ?? null;
+        if (
+          !frameEl?.isConnected ||
+          frameEl.contentDocument !== root ||
+          root.defaultView?.origin !== location.origin
+        )
+          return null;
+        frames.push(frameEl);
+        anchor = frameEl;
+      }
+      root = anchor.getRootNode();
+    }
+    return { frames, anchor };
+  };
+
+  const contentBoxOf = (node) => {
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.width === 0 &&
+      rect.height === 0 &&
+      node.shadowRoot &&
+      styleOf(node).display === "contents"
+    ) {
+      let left = Number.POSITIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      for (const child of node.shadowRoot.children) {
+        if (child.localName === "style" || child.localName === "script")
+          continue;
+        const box = child.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        left = Math.min(left, box.left);
+        top = Math.min(top, box.top);
+        right = Math.max(right, box.right);
+        bottom = Math.max(bottom, box.bottom);
+      }
+      if (right > left && bottom > top)
+        return new DOMRect(left, top, right - left, bottom - top);
+    }
+    return rect;
+  };
+
+  const locateInViewport = (node, frames) => {
+    const local = contentBoxOf(node);
+    let { x, y, width, height } = local;
+    for (const frameEl of frames) {
+      const box = frameEl.getBoundingClientRect();
+      const style = styleOf(frameEl);
+      const scaleX =
+        frameEl.offsetWidth > 0 ? box.width / frameEl.offsetWidth : 1;
+      const scaleY =
+        frameEl.offsetHeight > 0 ? box.height / frameEl.offsetHeight : scaleX;
+      x =
+        box.x +
+        (frameEl.clientLeft + Number.parseFloat(style.paddingLeft || "0")) *
+          scaleX +
+        x * scaleX;
+      y =
+        box.y +
+        (frameEl.clientTop + Number.parseFloat(style.paddingTop || "0")) *
+          scaleY +
+        y * scaleY;
+      width *= scaleX;
+      height *= scaleY;
+    }
+    return {
+      left: x,
+      top: y,
+      width,
+      height,
+      right: x + width,
+      bottom: y + height,
+    };
+  };
+
+  const target = request.showHighlightRing !== false ? resolveTarget() : null;
+  const path = target ? frameChainOf(target) : null;
+  let targetRect = null;
+  if (target && path) {
+    let rect = locateInViewport(target, path.frames);
+    if (
+      request.scrollIntoView !== false &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (rect.top < 12 ||
+        rect.bottom > innerHeight - 12 ||
+        rect.left < 12 ||
+        rect.right > innerWidth - 12)
+    ) {
+      try {
+        for (let index = path.frames.length - 1; index >= 0; index--) {
+          path.frames[index].scrollIntoView({
+            block: "nearest",
+            inline: "nearest",
+            behavior: "instant",
+          });
+        }
+        target.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        });
+        rect = locateInViewport(target, path.frames);
+      } catch {}
+    }
+    if (rect.width > 0 && rect.height > 0) targetRect = rect;
+  }
+
+  const desiredParent =
+    path?.anchor?.closest?.("dialog:modal") ??
+    document.querySelector("dialog:modal") ??
+    document.documentElement;
+
+  const ensureMounted = () => {
+    if (
+      existing &&
+      !existing.disposed &&
+      existing.document === document &&
+      existing.host?.isConnected &&
+      existing.parent === desiredParent
+    ) {
+      hudHosts.add(existing.host);
+      monitor?.ownedHosts?.add?.(existing.host);
+      return existing;
+    }
+    destroyExisting();
+    const host = document.createElement("div");
+    host.setAttribute("data-eliza-guidance-hud", "true");
+    host.setAttribute("aria-hidden", "true");
+    host.inert = true;
+    host.style.cssText =
+      "all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;background:transparent!important;border:0!important;margin:0!important;padding:0!important;";
+    const shadow = host.attachShadow({ mode: "closed" });
+    const css =
+      ":host{all:initial;position:fixed;inset:0;pointer-events:none;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}" +
+      ".ring{position:fixed;box-sizing:border-box;border-radius:10px;pointer-events:none;box-shadow:0 0 0 3px #fff,0 0 0 6px #4a3428,0 8px 26px rgba(74,52,40,.28);transition:left .18s ease,top .18s ease,width .18s ease,height .18s ease;animation:eliza-ring-pulse 1.1s ease-in-out infinite;}" +
+      ".ring.tone-success{box-shadow:0 0 0 3px #fff,0 0 0 6px #265b19,0 8px 26px rgba(38,91,25,.28);}" +
+      ".ring.tone-warning,.ring.tone-blocked{box-shadow:0 0 0 3px #fff,0 0 0 6px #a41927,0 8px 26px rgba(164,25,39,.28);}" +
+      "@keyframes eliza-ring-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.015)}}" +
+      ".action-tag{position:fixed;box-sizing:border-box;padding:5px 12px;border-radius:999px;background:#4a3428;color:#fff;font:700 13px/1.2 system-ui,-apple-system,sans-serif;letter-spacing:.01em;box-shadow:0 4px 14px rgba(20,20,19,.28);white-space:nowrap;pointer-events:none;}" +
+      ".action-tag.tone-success{background:#265b19;}" +
+      ".action-tag.tone-warning,.action-tag.tone-blocked{background:#a41927;}" +
+      ".ripple{position:fixed;width:36px;height:36px;border-radius:50%;border:3px solid #4a3428;background:rgba(179,170,211,.35);box-sizing:border-box;pointer-events:none;animation:eliza-tap .55s ease-out forwards;}" +
+      "@keyframes eliza-tap{0%{transform:scale(.35);opacity:.95}100%{transform:scale(1.85);opacity:0}}" +
+      ".hud{position:fixed;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 32px));box-sizing:border-box;display:flex;align-items:center;gap:14px;padding:12px 18px;border-radius:18px;background:rgba(255,255,255,.97);color:#141414;border:2px solid #b3aad3;box-shadow:0 12px 32px rgba(20,20,19,.20);pointer-events:none;transition:top .2s ease,bottom .2s ease;}" +
+      ".hud.pos-bottom{bottom:16px;top:auto;}" +
+      ".hud.pos-top{top:16px;bottom:auto;}" +
+      ".hud.tone-handoff,.hud.tone-approval{border-color:#4a3428;}" +
+      ".hud.tone-success{border-color:#265b19;}" +
+      ".hud.tone-warning,.hud.tone-blocked{border-color:#a41927;}" +
+      ".mark{flex:none;width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#d4ceea;color:#141414;font:700 18px/1 system-ui,-apple-system,sans-serif;}" +
+      ".tone-handoff .mark,.tone-approval .mark{background:#f3ead8;color:#4a3428;}" +
+      ".tone-success .mark{background:#265b19;color:#fff;border-radius:18px;}" +
+      ".tone-warning .mark,.tone-blocked .mark{background:#fde8ea;color:#a41927;}" +
+      ".body{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;}" +
+      ".meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:700 12px/1.2 system-ui,-apple-system,sans-serif;color:#4a3428;}" +
+      ".pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:#f3f1fa;color:#141414;font-weight:700;}" +
+      ".pill.status-success{background:#e7f3e4;color:#265b19;}" +
+      ".pill.status-handoff,.pill.status-approval{background:#f3ead8;color:#4a3428;}" +
+      ".pill.status-warning,.pill.status-blocked{background:#fde8ea;color:#a41927;}" +
+      ".pill.trap{background:#a41927;color:#fff;}" +
+      ".narration{margin:0;font:700 17px/1.3 system-ui,-apple-system,sans-serif;color:#141414;overflow-wrap:anywhere;}" +
+      ".goal{margin:0;font:500 13px/1.3 system-ui,-apple-system,sans-serif;color:#4a3428;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      "[hidden]{display:none!important;}";
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      shadow.adoptedStyleSheets = [sheet];
+    } catch {
+      const styleEl = document.createElement("style");
+      styleEl.textContent = css;
+      shadow.append(styleEl);
+    }
+
+    const el = (tag, className) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      return node;
+    };
+    const ring = el("div", "ring");
+    ring.hidden = true;
+    const actionTag = el("div", "action-tag");
+    actionTag.hidden = true;
+    const ripple = el("div", "ripple");
+    ripple.hidden = true;
+
+    const hud = el("section", "hud pos-bottom tone-active");
+    const mark = el("div", "mark");
+    const body = el("div", "body");
+    const meta = el("div", "meta");
+    const assistantSpan = el("span", "assistant");
+    const stepPill = el("span", "pill");
+    const statusPill = el("span", "pill");
+    statusPill.hidden = true;
+    const trapPill = el("span", "pill trap");
+    trapPill.hidden = true;
+    meta.append(assistantSpan, stepPill, statusPill, trapPill);
+    const narration = el("p", "narration");
+    const goal = el("p", "goal");
+    goal.hidden = true;
+    body.append(meta, narration, goal);
+    hud.append(mark, body);
+
+    shadow.append(ring, actionTag, ripple, hud);
+
+    hudHosts.add(host);
+    monitor?.ownedHosts?.add?.(host);
+    if (typeof host.showPopover === "function") {
+      try {
+        host.setAttribute("popover", "manual");
+      } catch {}
+    }
+    desiredParent.append(host);
+    if (typeof host.showPopover === "function") {
+      try {
+        host.showPopover();
+      } catch {}
+    }
+
+    const mounted = {
+      document,
+      parent: desiredParent,
+      host,
+      shadow,
+      ring,
+      actionTag,
+      ripple,
+      hud,
+      mark,
+      assistantSpan,
+      stepPill,
+      statusPill,
+      trapPill,
+      narration,
+      goal,
+      disposed: false,
+      raf: 0,
+    };
+    globalThis[hudKey] = mounted;
+    return mounted;
+  };
+
+  const state = ensureMounted();
+  const tone = [
+    "active",
+    "handoff",
+    "approval",
+    "warning",
+    "success",
+    "blocked",
+  ].includes(request.tone)
+    ? request.tone
+    : "active";
+  const assistantName =
+    typeof request.assistantName === "string" && request.assistantName.trim()
+      ? request.assistantName.trim().slice(0, 32)
+      : "Grace";
+  const initial = Array.from(assistantName)[0]?.toLocaleUpperCase() || "G";
+
+  let hudPosition = request.position === "top" ? "top" : "bottom";
+  if (targetRect) {
+    const bottomZoneTop = innerHeight - 132;
+    const topZoneBottom = 132;
+    if (hudPosition === "bottom" && targetRect.bottom > bottomZoneTop && targetRect.top > topZoneBottom) {
+      hudPosition = "top";
+    } else if (hudPosition === "top" && targetRect.top < topZoneBottom && targetRect.bottom < bottomZoneTop) {
+      hudPosition = "bottom";
+    }
+  }
+
+  if (request.showHud !== false) {
+    state.hud.hidden = false;
+    state.hud.className = `hud pos-${hudPosition} tone-${tone}`;
+    state.mark.textContent = tone === "success" ? "✓" : initial;
+    state.assistantSpan.textContent = assistantName;
+    const stepNum = Number.isInteger(request.stepIndex)
+      ? request.stepIndex + 1
+      : 1;
+    state.stepPill.textContent =
+      Number.isInteger(request.maxSteps) && request.maxSteps > 0
+        ? `Step ${stepNum} of ${request.maxSteps}`
+        : `Step ${stepNum}`;
+    if (typeof request.statusBadge === "string" && request.statusBadge.trim()) {
+      state.statusPill.textContent = request.statusBadge.trim().slice(0, 48);
+      state.statusPill.className = `pill status-${tone}`;
+      state.statusPill.hidden = false;
+    } else {
+      state.statusPill.hidden = true;
+    }
+    if (
+      typeof request.darkPatternBadge === "string" &&
+      request.darkPatternBadge.trim()
+    ) {
+      state.trapPill.textContent = `⚠ ${request.darkPatternBadge.trim().slice(0, 64)}`;
+      state.trapPill.hidden = false;
+    } else {
+      state.trapPill.hidden = true;
+    }
+    state.narration.textContent =
+      typeof request.narration === "string" && request.narration.trim()
+        ? request.narration.trim().slice(0, 200)
+        : "Working on your request…";
+    if (typeof request.goalSummary === "string" && request.goalSummary.trim()) {
+      state.goal.textContent = `Goal: ${request.goalSummary.trim().slice(0, 140)}`;
+      state.goal.hidden = false;
+    } else {
+      state.goal.hidden = true;
+    }
+  } else {
+    state.hud.hidden = true;
+  }
+
+  let highlighted = false;
+  if (request.showHighlightRing !== false && targetRect) {
+    highlighted = true;
+    const pad = 4;
+    const left = Math.max(2, targetRect.left - pad);
+    const top = Math.max(2, targetRect.top - pad);
+    const width = Math.min(innerWidth - left - 2, targetRect.width + pad * 2);
+    const height = Math.min(innerHeight - top - 2, targetRect.height + pad * 2);
+    state.ring.className = `ring tone-${tone}`;
+    Object.assign(state.ring.style, {
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${Math.max(12, width)}px`,
+      height: `${Math.max(12, height)}px`,
+    });
+    state.ring.hidden = false;
+    if (typeof request.actionTag === "string" && request.actionTag.trim()) {
+      state.actionTag.textContent = request.actionTag.trim().slice(0, 36);
+      state.actionTag.className = `action-tag tone-${tone}`;
+      const tagTop = top >= 36 ? top - 32 : Math.min(innerHeight - 32, top + height + 8);
+      const tagLeft = Math.max(8, Math.min(left, innerWidth - 180));
+      Object.assign(state.actionTag.style, {
+        left: `${tagLeft}px`,
+        top: `${tagTop}px`,
+      });
+      state.actionTag.hidden = false;
+    } else {
+      state.actionTag.hidden = true;
+    }
+    if (request.ripple === true) {
+      const cx = targetRect.left + targetRect.width / 2;
+      const cy = targetRect.top + targetRect.height / 2;
+      state.ripple.hidden = true;
+      void state.ripple.offsetWidth;
+      Object.assign(state.ripple.style, {
+        left: `${cx - 18}px`,
+        top: `${cy - 18}px`,
+      });
+      state.ripple.hidden = false;
+    } else {
+      state.ripple.hidden = true;
+    }
+  } else {
+    state.ring.hidden = true;
+    state.actionTag.hidden = true;
+    state.ripple.hidden = true;
+  }
+
+  return {
+    visible: request.showHud !== false || highlighted,
+    highlighted,
+    position: hudPosition,
   };
 }

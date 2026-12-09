@@ -33,7 +33,7 @@ module node {
       } catch {
         return []
       }
-    }).filter((path) => /\bparameters\b/u.test(readFileSync(path, "utf8")))
+    }).filter((path) => /\b(?:parameters|defineAction)\b/u.test(readFileSync(path, "utf8")))
   }
 
   /** @throws {never} */
@@ -167,7 +167,7 @@ it.live(`Every action's parameters name their fields, so the runtime's argument 
   })
   const registered: readonly Action[] = agent.agent.runtime.actions
   const found = try Effect.promise(() => audit(registered, import.meta.dirname))
-  const expected = ["BROWSER_OPEN", "CALENDAR", "INBOX_READ", "MAPS_PLACE", "NOTES_UPDATE", "OWNER_REMINDERS", "OWNER_ROUTINES", "PROPOSE_DEVICE_ACTION", "WALLET", "WORKFLOW"]
+  const expected = ["BROWSER", "BROWSER_OPEN", "CALENDAR", "CLOUD_ACCOUNT_STATUS", "INBOX_READ", "MAPS_PLACE", "NOTES_UPDATE", "OWNER_REMINDERS", "OWNER_ROUTINES", "PROPOSE_DEVICE_ACTION", "PTY_SESSION", "SAFARI_PROPOSE_ACTION", "VISION", "WALLET", "WORKFLOW"]
   try Effect.try(() => assert.deepStrictEqual({
     enough: found.actions >= 40, missing: expected.filter((name) => !found.names.includes(name)), unloaded: found.unloaded, bare: found.bare, refused: found.refused,
   }, { enough: true, missing: [], unloaded: [], bare: [], refused: [] }))

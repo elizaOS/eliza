@@ -31,9 +31,14 @@ public class ElizaCloudPlugin extends Plugin {
 
   private static final String TAG = "ElizaCloud";
   private static final String CALL_NAME = "[A-Za-z0-9-]{8,64}";
-  private static final int WORKERS = 4;
+  private static final String MAPS_TILE_PREFIX = "/api/v1/maps/tiles/";
+  private static final int API_WORKERS = 10;
+  private static final int TILE_WORKERS = 16;
 
-  private final ExecutorService workers = Executors.newFixedThreadPool(WORKERS);
+  static { System.setProperty("http.maxConnections", Integer.toString(TILE_WORKERS)); }
+
+  private final ExecutorService workers = Executors.newFixedThreadPool(API_WORKERS);
+  private final ExecutorService tileWorkers = Executors.newFixedThreadPool(TILE_WORKERS);
   private SignInRegistration registration;
   private CloudRequests requests;
   private LargeBodyGrant grants;
@@ -59,8 +64,13 @@ public class ElizaCloudPlugin extends Plugin {
     requests = new CloudRequests(policy, grants);
   }
 
+  static boolean isTileTarget(String method, String target) {
+    return "GET".equalsIgnoreCase(method) && target != null && target.startsWith(MAPS_TILE_PREFIX);
+  }
+
   @Override protected void handleOnDestroy() {
     workers.shutdownNow();
+    tileWorkers.shutdownNow();
     grants.clear();
   }
 
@@ -85,12 +95,16 @@ public class ElizaCloudPlugin extends Plugin {
       return;
     }
     byte[] bytes = body instanceof String text ? text.getBytes(StandardCharsets.UTF_8) : null;
-    run(call, () -> {
-      switch (requests.send(name, environment.apiOrigin, custody(getContext(), environment), method.toUpperCase(Locale.ROOT), target, headers, bytes, expectedCredentialId, billingSession)) {
+    CloudRequests.Call sending = requests.open(name);
+    if (sending == null) { call.reject(wire(CloudRequests.Failure.NAME_IN_USE), wire(CloudRequests.Failure.NAME_IN_USE)); return; }
+    ExecutorService pool = isTileTarget(method, target) ? tileWorkers : workers;
+    boolean queued = run(pool, call, () -> {
+      switch (requests.sendOpened(sending, environment.apiOrigin, custody(getContext(), environment), method.toUpperCase(Locale.ROOT), target, headers, bytes, expectedCredentialId, billingSession)) {
         case CloudRequests.Answered answered -> call.resolve(answered(answered));
         case CloudRequests.Failed failed -> call.reject(wire(failed.failure()), wire(failed.failure()));
       }
     });
+    if (!queued) requests.release(sending);
   }
 
   @PluginMethod public void cancel(PluginCall call) {
@@ -100,7 +114,7 @@ public class ElizaCloudPlugin extends Plugin {
 
   @PluginMethod public void readGrant(PluginCall call) {
     String id = call.getString("grant");
-    run(call, () -> {
+    run(workers, call, () -> {
       LargeBodyGrant.Chunk chunk;
       try {
         chunk = grants.read(id);
@@ -130,11 +144,13 @@ public class ElizaCloudPlugin extends Plugin {
     }
   }
 
-  private void run(PluginCall call, Runnable work) {
+  private boolean run(ExecutorService pool, PluginCall call, Runnable work) {
     try {
-      workers.execute(work);
+      pool.execute(work);
+      return true;
     } catch (RejectedExecutionException closed) {
       call.reject(NOT_CONFIGURED, NOT_CONFIGURED);
+      return false;
     }
   }
 
@@ -143,6 +159,7 @@ public class ElizaCloudPlugin extends Plugin {
     if (answered.etag() != null) reply.put("etag", answered.etag());
     if (answered.contentType() != null) reply.put("contentType", answered.contentType());
     if (answered.retryAfter() != null) reply.put("retryAfter", answered.retryAfter());
+    if (answered.cacheControl() != null) reply.put("cacheControl", answered.cacheControl());
     LargeBodyGrant.Grant grant = answered.grant();
     if (grant == null) return reply.put("body", Base64.encodeToString(answered.body(), Base64.NO_WRAP));
     return reply.put("grant", new JSObject().put("id", grant.id()).put("size", grant.size()).put("sha256", grant.sha256()));

@@ -1,4 +1,6 @@
 {
+  "name": "@elizaos/plugin-web-search",
+  "description": "Authorized browser-first web search with public keyless fallback and edge fetch policy.",
   "private": true,
   "version": "4.0.0-alpha.0",
   "type": "module",
@@ -29,6 +31,5 @@
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
     }
-  },
-  "name": "@elizaos/plugin-web-search"
+  }
 }

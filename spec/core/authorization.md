@@ -17,11 +17,10 @@ Memory records without a scope use author-private access. Artifacts without a sc
 A supplied world ID limits reads to records in that world even when the caller supplies no room selection. When both are supplied, a record must satisfy both restrictions.
 
 ```quint
-type Role = Unresolved | Guest | User | Admin | Owner | Agent | Runtime
+import roles.* from "./roles"
 type Scope = Shared | Room | Global | Private | UserPrivate | OwnerPrivate | AgentPrivate
 type Grant = NoGrant | FullGrant | RedactedGrant
 type Disclosure = None | Redacted | Full
-pure def rank(role: Role): int = if (role == Owner) 4 else if (role == Admin) 3 else if (role == User) 2 else if (role == Guest) 1 else 0
 pure def memoryReadable(scope: Scope, role: Role, sameEntity: bool, hasEntity: bool, hasDelegation: bool, delegatedOwner: bool): bool =
   if (role == Unresolved) false
   else if (scope == Shared or scope == Room or scope == Global) true
@@ -128,13 +127,9 @@ and failures. Explicit exclusions win. The `roles` and
 names must match. Every `allOf` name must match. Rank compares against the
 caller's highest role, starting at zero even for an empty caller set.
 
-Gate names are separate from resolved world roles. The host supplies the
-exact result of `String(value).trim().toUpperCase()`; the pure policy maps
-USER to MEMBER. Custom and empty names retain their membership identity
-and rank zero. A normalized blank name is a real member, so `Set("")` is
-different from an empty set. Missing, NONE, custom and blank minimum names
-all require rank zero and admit an empty caller set unless another gate
-condition denies it.
+Gate names are keyed and ranked as [Roles](./roles.md) says. Missing,
+NONE, custom and blank minimum names admit an empty caller set unless
+another gate condition denies it.
 
 String coercion, trimming and Unicode uppercasing require conformance to
 [the pinned gate helper](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/access-control/role-primitives.ts#L52-L143).
@@ -143,12 +138,6 @@ USER, and does not trim. `hasAtLeastRole` uppercases without trimming. Those
 separate source contracts are not replaced by gate normalization.
 
 ```quint
-pure def gateRoleKey(name: str): str = if (name == "USER") "MEMBER" else name
-pure def gateRoleRank(name: str): int = {
-  val key = gateRoleKey(name)
-  if (key == "OWNER") 4 else if (key == "ADMIN") 3 else if (key == "MEMBER") 2 else if (key == "GUEST") 1 else 0
-}
-pure def gateRoleNames(names: Set[str]): Set[str] = names.map(name => gateRoleKey(name))
 pure val userRolesValues = Set(Set(), Set("GUEST"), Set("USER"), Set("ADMIN", "OWNER"), Set("CUSTOM"), Set("AUDITOR"), Set(""))
 pure val rolesValues = Set(Set(), Set("USER"), Set("ADMIN"), Set("CUSTOM"), Set(""))
 pure val anyOfValues = Set(Set(), Set("USER"), Set("GUEST", "ADMIN"), Set("CUSTOM"), Set("AUDITOR"), Set(""))
@@ -156,7 +145,6 @@ pure val allOfValues = Set(Set(), Set("USER"), Set("ADMIN", "OWNER"), Set("CUSTO
 pure val noneOfValues = Set(Set(), Set("GUEST"), Set("OWNER"), Set("CUSTOM"), Set(""))
 pure val minimumValues = Set("", "NONE", "GUEST", "USER", "MEMBER", "ADMIN", "OWNER", "CUSTOM")
 pure val requiredValues = Set("", "USER", "MEMBER", "CUSTOM", "AUDITOR")
-pure val nameValues = Set("", "NONE", "USER", "MEMBER", "OWNER", "CUSTOM", "AUDITOR")
 pure def roleGateAllowed(gatePresent: bool, userRoles: Set[str], roles: Set[str], anyOf: Set[str], allOf: Set[str], noneOf: Set[str], minimum: str): bool = {
   val callers = gateRoleNames(userRoles)
   val alternatives = gateRoleNames(roles.union(anyOf))
@@ -171,12 +159,6 @@ pure def roleGateAllowed(gatePresent: bool, userRoles: Set[str], roles: Set[str]
 }
 pure def lawMissingRoleGateAllows(userRoles: Set[str], roles: Set[str], anyOf: Set[str], allOf: Set[str], noneOf: Set[str], minimum: str): bool =
   roleGateAllowed(false, userRoles, roles, anyOf, allOf, noneOf, minimum)
-pure def lawGateRoleAliasIsIdempotent(name: str): bool = gateRoleKey(gateRoleKey(name)) == gateRoleKey(name)
-pure def lawGateRoleRankIsBounded(name: str): bool = gateRoleRank(name) >= 0 and gateRoleRank(name) <= 4
-pure def lawUnknownGateRoleRetainsNameAndZeroRank(name: str): bool =
-  not(Set("OWNER", "ADMIN", "USER", "MEMBER", "GUEST").contains(name)) implies gateRoleKey(name) == name and gateRoleRank(name) == 0
-pure def lawGateUserAndMemberHaveOneIdentity(name: str): bool =
-  name == "USER" or name == "MEMBER" implies gateRoleKey(name) == "MEMBER" and gateRoleRank(name) == 2
 pure def lawEmptyCallerMeetsZeroRankMinimum(minimum: str): bool =
   gateRoleRank(minimum) == 0 implies roleGateAllowed(true, Set(), Set(), Set(), Set(), Set(), minimum)
 pure def lawEmptyCallerFailsPositiveRankMinimum(minimum: str): bool =

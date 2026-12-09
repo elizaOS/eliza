@@ -1,0 +1,102 @@
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+module node {
+  import { createHmac, randomBytes } from "node:crypto"
+  import { createServer, type Socket } from "node:net"
+  import { createInterface } from "node:readline"
+  import { Redacted, Schema } from "effect"
+  import { assert } from "@effect/vitest"
+  import { socketScheduledMessagesReader, type ScheduledMessagesEndpoint } from "../src/schedule/scheduled-messages-transport.vibe"
+
+  const startAt = 1_700_000_000_000
+  const window = { startAt, endAt: startAt + 3_600_000 }
+  const sample = { kind: "SMS", direction: "INCOMING", date: startAt, body: "Synthetic message" } as const
+  const key = randomBytes(32).toString("base64url")
+  const request = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+    nonce: Schema.String, proof: Schema.String, startAt: Schema.Number, endAt: Schema.Number,
+  })), { onExcessProperty: "error" })
+
+  async function withNative<T>(act: (socket: Socket) => Promise<void>, use: (endpoint: ScheduledMessagesEndpoint) => Promise<T>): Promise<T> {
+    const server = createServer()
+    const served = new Promise<void>((resolve, reject) => {
+      server.once("connection", (socket) => {
+        Promise.resolve(act(socket)).then(resolve, reject).finally(() => socket.destroy()).catch(reject)
+      })
+      server.once("error", reject)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", resolve)
+      })
+      const address = server.address()
+      assert.isNotNull(address)
+      if (address === null || typeof address === "string") throw new Error("No TCP address")
+      const [result] = await Promise.all([use({ port: address.port, token: Redacted.make(key) }), served])
+      return result
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+
+  async function nativeOpening(socket: Socket) {
+    const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]()
+    const nativeNonce = randomBytes(32).toString("base64url")
+    socket.write(JSON.stringify({ nonce: nativeNonce }) + "\n")
+    const first = await lines.next()
+    if (first.done) throw new Error("The resident left before supplying a request")
+    const terms = request(first.value)
+    const signed = (side: string) => createHmac("sha256", key)
+      .update(["eliza:scheduled-messages:v1", side, nativeNonce, terms.nonce, terms.startAt, terms.endAt].join("\n")).digest("hex")
+    assert.isTrue(terms.proof === signed("resident"))
+    assert.deepEqual([terms.startAt, terms.endAt], [window.startAt, window.endAt])
+    return { lines, nativeProof: signed("native") }
+  }
+
+  /** @throws {never} */
+  export async function readsThroughCheckedPeer() {
+    const result = await withNative(async (socket) => {
+      const { lines, nativeProof } = await nativeOpening(socket)
+      socket.write(JSON.stringify({ check: 1, proof: nativeProof }) + "\n")
+      assert.deepEqual((await lines.next()).value, '{"check":1,"active":true}')
+      socket.write('{"check":2}\n')
+      assert.deepEqual((await lines.next()).value, '{"check":2,"active":true}')
+      socket.write(JSON.stringify({ kind: "Read", texts: [sample], partial: false }) + "\n")
+      assert.isTrue((await lines.next()).done)
+    }, (endpoint) => socketScheduledMessagesReader(endpoint)(window, async () => true, new AbortController().signal))
+    assert.deepEqual(result, { kind: "Read", texts: [sample], partial: false })
+  }
+
+  /** @throws {never} */
+  export async function rejectsSpoofedPeer() {
+    let checks = 0
+    const result = await withNative(async (socket) => {
+      const { lines } = await nativeOpening(socket)
+      socket.write(JSON.stringify({ check: 1, proof: randomBytes(32).toString("hex") }) + "\n")
+      assert.isTrue((await lines.next()).done)
+    }, (endpoint) => socketScheduledMessagesReader(endpoint)(window, async () => ++checks > 0, new AbortController().signal))
+    assert.deepEqual([result, checks], [{ kind: "Unavailable" }, 0])
+  }
+
+  /** @throws {never} */
+  export async function cancelsWhileCheckingGrant() {
+    const controller = new AbortController()
+    const pending = Promise.withResolvers<boolean>()
+    const result = await withNative(async (socket) => {
+      const { lines, nativeProof } = await nativeOpening(socket)
+      socket.write(JSON.stringify({ check: 1, proof: nativeProof }) + "\n")
+      assert.isTrue((await lines.next()).done)
+    }, (endpoint) => socketScheduledMessagesReader(endpoint)(window, () => {
+      controller.abort()
+      return pending.promise
+    }, controller.signal))
+    pending.resolve(true)
+    assert.deepEqual(result, { kind: "Unavailable" })
+  }
+}
+
+import { it } from "@effect/vitest"
+import { cancelsWhileCheckingGrant, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
+
+it('The resident verifies native authority before admittance and accepts only a checked result (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsThroughCheckedPeer)
+it('A spoofed native proof leaves the resident grant untouched (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', rejectsSpoofedPeer)
+it('Canceling the occurrence closes the native peer even during a pending grant read (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', cancelsWhileCheckingGrant)

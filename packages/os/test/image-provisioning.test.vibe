@@ -1,9 +1,10 @@
-// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import type { ProvisioningRequest } from "../gen/os__image__provisioning.effect.vibe"
+import type { HoldingPolicy, LauncherHeld, ProvisioningRequest } from "../gen/os__image__provisioning.effect.vibe"
 import { aaptManifestTree } from "../src/image/apk.vibe"
 import { requireClockProduct, verifySecureCameraSource, writeSecureCameraOverlay } from "../src/image/index.vibe"
+import { builtLauncher, launcherHoldings } from "../src/image/holdings.vibe"
 import {
   IMAGE_FEATURE_VERSION,
   imageFeatureName,
@@ -11,11 +12,13 @@ import {
   provisioningComponents,
   writeImageCapability,
   writeImageProvisioningOverlay,
+  writeLauncherAccess,
   writeListenerActivation,
   writeProvisioningOverlay,
 } from "../src/image/provisioning.vibe"
 import { androidTools, buildApk, testSigner } from "./support/android-tools.ts"
 import { commitTree, git, readTree, scratch, writeTree } from "./support/scratch.vibe"
+import { type StagingMode } from "../gen/os__image__apk.effect.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -179,7 +182,7 @@ effect function refusal(tree: string, provisioning: ProvisioningRequest) {
   return (provisioningComponents(tree, PACKAGE, provisioning) |> map(%, () => "admitted")) catch (error) => error._tag === "ProvisioningNotAdmitted" ? error.problem.tag : error._tag
 }
 
-effect function overlayVerdict(output: string, mode: "StageProduction" | "StageDevelopment", values: string) {
+effect function overlayVerdict(output: string, mode: StagingMode, values: string) {
   return (writeImageProvisioningOverlay(output, PACKAGE, { mode, hostValues: values }) |> map(%, () => "written")) catch (error) => error._tag === "ImageOverlayRefused" ? error.problem : error._tag
 }
 
@@ -263,6 +266,124 @@ it.effect.skipIf(skipped !== null)(`Enable the launcher's disabled phone and mes
   }
 }, 240_000)
 
+it.effect.skipIf(skipped !== null)(`Give the launcher notification, Do Not Disturb and power-save access at first boot only through a protected listener it declares and the permission it requests${suffix} (spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"; spec/os/image/provisioning.md, "Launcher access names only a notification listener the APK declares once, exported and protected for the system, and Do Not Disturb access only for a launcher that requests it")`, effect () => {
+  provide NodeServices.layer {
+    const k = try kit("image-provisioning-access")
+    if (k === undefined) return
+    const listener = (permission: string) => `    <service android:name=".Listen" android:exported="true" android:permission="${permission}">\n      <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>\n    </service>`
+    const access = { listener: `${PACKAGE}.Listen`, dndAccess: true, powerSaveExempt: true }
+    const fit = try k.tree("access", launcher([home(), listener("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")], ["android.permission.ACCESS_NOTIFICATION_POLICY"]))
+    const output = try k.product("access")
+    const sysconfig = `launcher-access/sysconfig/launcher-access-${PACKAGE}.xml`
+    const config = "launcher-access/overlay/frameworks/base/core/res/res/values/config.xml"
+    assert.deepStrictEqual(try writeLauncherAccess(output, PACKAGE, fit, access), [config, sysconfig])
+    const tree = try readTree(output)
+    assert.include(tree[config] ?? "", `<string name="config_defaultListenerAccessPackages" translatable="false">${PACKAGE}</string>`)
+    assert.include(tree[config] ?? "", `<string name="config_defaultDndAccessPackages" translatable="false">com.android.camera2:${PACKAGE}</string>`)
+    assert.include(tree[sysconfig] ?? "", `<allow-in-power-save package="${PACKAGE}" />`)
+    assert.include(tree["product.mk"] ?? "", "PRODUCT_PACKAGE_OVERLAYS += $(launcher_access_dir)/overlay\n")
+    assert.include(tree["product.mk"] ?? "", `PRODUCT_COPY_FILES += $(launcher_access_dir)/sysconfig/launcher-access-${PACKAGE}.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/launcher-access-${PACKAGE}.xml\n`)
+    const refused = effect (name: string, tree: string, wanted: typeof access) => {
+      const output = try k.product(name)
+      return (writeLauncherAccess(output, PACKAGE, tree, wanted) |> map(%, () => "written")) catch (error) => error._tag === "LauncherAccessNotAdmitted" ? error.problem : error._tag
+    }
+    assert.strictEqual(try refused("gone", fit, { ...access, listener: `${PACKAGE}.Gone` }), "ListenerNotDeclared")
+    assert.strictEqual(try refused("unprotected", try k.tree("unprotected", launcher([home(), listener("android.permission.BIND_JOB_SERVICE")], ["android.permission.ACCESS_NOTIFICATION_POLICY"])), access), "ListenerUnprotected")
+    assert.strictEqual(try refused("no-dnd", try k.tree("no-dnd", launcher([home(), listener("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")])), access), "DndAccessUnrequested")
+  }
+}, 240_000)
+
+it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each permission it asks for and every access the consumer requires, and that the built product keeps each default after every static overlay${suffix} (spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"; spec/os/image/provisioning.md, "A staged launcher is a privileged product app holding each permission it asks for in a way Android allows"; spec/os/image/provisioning.md, "A built product holds the staged launcher in its product priv-app directory and keeps each default the launcher needs after every overlay Android applies")`, effect () => {
+  provide NodeServices.layer {
+    const k = try kit("image-provisioning-holdings")
+    if (k === undefined || tools.kind === "missing") return
+    const path = try Path.Path
+    const files = try FileSystem.FileSystem
+    const OWN = `${PACKAGE}.permission.OWN`
+    const MODERN = `${PACKAGE}.permission.MODERN`
+    const CAMERA = "android.permission.CAMERA"
+    const PRIVILEGED = "android.permission.READ_PRIVILEGED_PHONE_STATE"
+    const OVERLAY = "android.permission.SYSTEM_ALERT_WINDOW"
+    const listen = `    <service android:name=".Listen" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">\n      <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>\n    </service>`
+    const requests = [CAMERA, PRIVILEGED, ALL_FILES, OVERLAY, "android.permission.INTERNET", "android.permission.ACCESS_NOTIFICATION_POLICY", OWN]
+    const manifest = launcher([home(), assist(false), autofill(AUTOFILL), listen], requests)
+      .replace("</manifest>", `    <uses-permission-sdk-23 android:name="${MODERN}" android:maxSdkVersion="35" />\n</manifest>`)
+    const built = try Effect.try(() => buildApk(tools, { directory: path.join(k.work, "apks"), manifest, signer: null, name: "held" }))
+    const tree = try aaptManifestTree(built.apk, { aapt: tools.aapt })
+    const staged = try k.product("held")
+    const levels: Readonly<Record<string, string>> = { [CAMERA]: "dangerous", [PRIVILEGED]: "signature|privileged", [ALL_FILES]: "signature|appop|preinstalled",
+      [OVERLAY]: "signature|setup|appop|installer|pre23|development", "android.permission.INTERNET": "normal", "android.permission.ACCESS_NOTIFICATION_POLICY": "normal" }
+    const source = (name: string, more: Readonly<Record<string, string>> = {}) => effect {
+      const root = path.join(k.work, "sources", name)
+      const declared = Object.entries({ ...levels, ...more }).map(([permission, level]) => `    <permission android:name="${permission}"\n        android:protectionLevel="${level}" />`)
+      try writeTree(root, { "frameworks/base/core/res/AndroidManifest.xml": `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n<!-- <permission android:name="android.permission.INTERNET" android:protectionLevel="dangerous" /> -->\n${declared.join("\n")}\n</manifest>\n` })
+      return root
+    }
+    const rules = (privileged: boolean) => `android_app_import {\n    name: "ExampleHome",\n    apk: "Launcher.apk",\n    presigned: true,\n    preprocessed: true,\n${privileged ? "    privileged: true,\n" : ""}    product_specific: true,\n    dex_preopt: { enabled: false },\n}\n`
+    try files.copyFile(built.apk, path.join(staged, "Launcher.apk"))
+    try writeTree(staged, {
+      "Android.bp": rules(true),
+      "privapp-permissions.xml": `<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <privapp-permissions package="${PACKAGE}">\n        <permission name="${PRIVILEGED}"/>\n    </privapp-permissions>\n</permissions>\n`,
+      "default-permissions.xml": `<?xml version="1.0" encoding="utf-8"?>\n<exceptions>\n    <exception package="${PACKAGE}">\n        <permission name="${CAMERA}" fixed="false"/>\n    </exception>\n</exceptions>\n`,
+    })
+    try writeProvisioningOverlay(staged, PACKAGE, try provisioningComponents(tree, PACKAGE, request({ assistant: { tag: "LauncherAssistant" }, requires: { autofill: true, allFilesAccess: true } })))
+    try writeLauncherAccess(staged, PACKAGE, tree, { listener: `${PACKAGE}.Listen`, dndAccess: true, powerSaveExempt: true })
+    try writeImageCapability(staged, PACKAGE)
+    const required: LauncherHeld[] = ["HomeHeld", "AssistantHeld", "AutofillHeld", "ListenerAccessHeld", "DndAccessHeld", "PowerSaveHeld", "ImageFeatureHeld"]
+    const aospSource = try source("held")
+    const check = (from: string, policy: HoldingPolicy = { ownersChoices: [], required }, imageSdk = 36) => launcherHoldings({ staged, apk: built.apk, aospSource: from, packageName: PACKAGE, imageSdk, policy, aapt: tools.aapt })
+    const held = try check(aospSource)
+    assert.deepStrictEqual({ ...held, requested: [] }, { packageName: PACKAGE, productPrivApp: true, allowList: [PRIVILEGED], grants: [CAMERA], access: required, requested: [], problems: [] })
+    assert.deepStrictEqual(Object.fromEntries(held.requested.map((permission) => [permission.name, permission.way])), {
+      [CAMERA]: "FirstBootGrant", [PRIVILEGED]: "PrivappAllowList", [ALL_FILES]: "ByPreinstall", [OVERLAY]: "ByAssistantRole",
+      "android.permission.INTERNET": "InstallTime", "android.permission.ACCESS_NOTIFICATION_POLICY": "InstallTime", [OWN]: "NotAndroids",
+    })
+    assert.deepStrictEqual((try check(try source("own-dangerous", { [OWN]: "dangerous" }))).problems, ["DangerousNotGranted"])
+    assert.deepStrictEqual((try check(try source("own-privileged", { [OWN]: "signature|privileged" }))).problems, ["PrivilegeUnlisted"])
+    assert.deepStrictEqual((try check(try source("own-signature", { [OWN]: "signature" }))).problems, ["FrameworkPermissionUnverified"])
+    const requestedFor = effect (sdk: number) => (try check(aospSource, undefined, sdk)).requested.map((permission) => permission.name).includes(MODERN)
+    assert.deepStrictEqual([try requestedFor(22), try requestedFor(23), try requestedFor(35), try requestedFor(36)], [false, true, true, false])
+    const appOp = try source("own-app-op", { [OWN]: "signature|appop" })
+    assert.deepStrictEqual((try check(appOp)).problems, ["AppOpWithoutAWay"])
+    assert.deepStrictEqual((try check(appOp, { ownersChoices: [OWN], required })).problems, [])
+    assert.deepStrictEqual((try check(aospSource, { ownersChoices: [], required: [...required, "DialerHeld"] })).problems, ["AccessMissing"])
+    try writeTree(staged, { "Android.bp": rules(false) })
+    assert.deepStrictEqual((try check(aospSource)).problems, ["NotAProductPrivApp"])
+
+    const values = (entries: Readonly<Record<string, string>>) => `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${Object.entries(entries).map(([key, value]) => `    <string name="${key}">${value}</string>\n`).join("")}</resources>\n`
+    const resourceApk = (name: string, manifest: string, entries: Readonly<Record<string, string>>) => Effect.try(() => buildApk(tools, { directory: path.join(k.work, "overlays"), manifest, signer: null, name, values: values(entries) }).apk)
+    const overlay = (name: string, attributes: string, entries: Readonly<Record<string, string>>) =>
+      resourceApk(name, `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.overlay.${name}">\n    <overlay android:targetPackage="android" ${attributes} />\n</manifest>\n`, entries)
+    const out = path.join(k.work, "out")
+    const place = (from: string, to: string) => effect {
+      try files.makeDirectory(path.dirname(path.join(out, to)), { recursive: true })
+      try files.copyFile(from, path.join(out, to))
+    }
+    try place(try resourceApk("framework-res", `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.framework" />\n`, { config_defaultAssistant: "", config_defaultListenerAccessPackages: "" }), "system/framework/framework-res.apk")
+    try place(built.apk, "product/priv-app/ExampleHome/ExampleHome.apk")
+    try place(try overlay("device", 'android:isStatic="true" android:priority="5"', { config_defaultAssistant: "com.vendor.assistant", config_defaultListenerAccessPackages: PACKAGE }), "vendor/overlay/device.apk")
+    try place(try overlay("staged", 'android:isStatic="true" android:priority="1"', { config_defaultAssistant: PACKAGE }), "product/overlay/framework-res__example__auto_generated_rro_product.apk")
+    try place(try overlay("pixel", 'android:isStatic="true" android:priority="8"', { config_defaultListenerAccessPackages: "com.vendor.listener" }), "product/overlay/pixel.apk")
+    try place(try overlay("mutable", "", { config_defaultAssistant: "com.other.assistant" }), "product/overlay/mutable.apk")
+    const builtCheck = (moduleName: string) => builtLauncher({ out, apk: built.apk, moduleName, packageName: PACKAGE, required: ["HomeHeld", "AssistantHeld", "ListenerAccessHeld"], aapt2: tools.aapt2 })
+    assert.deepStrictEqual(try builtCheck("ExampleHome"), {
+      installed: true,
+      unread: [],
+      defaults: [
+        { held: "AssistantHeld", resource: "string/config_defaultAssistant", value: PACKAGE, from: "/product/overlay/framework-res__example__auto_generated_rro_product.apk" },
+        { held: "ListenerAccessHeld", resource: "string/config_defaultListenerAccessPackages", value: "com.vendor.listener", from: "/product/overlay/pixel.apk" },
+      ],
+      problems: [{ tag: "DefaultLost", held: "ListenerAccessHeld" }],
+    })
+    const wrongOwner = "product/overlay/wrong-owner.apk"
+    try place(try overlay("wrong", 'android:isStatic="true" android:priority="9"', { config_defaultAssistant: `com.other:${PACKAGE}` }), wrongOwner)
+    assert.deepStrictEqual((try builtCheck("ExampleHome")).problems, [{ tag: "DefaultLost", held: "AssistantHeld" }, { tag: "DefaultLost", held: "ListenerAccessHeld" }])
+    try files.remove(path.join(out, wrongOwner))
+    try writeTree(out, { "product/overlay/config/config.xml": "<config />\n" })
+    assert.deepStrictEqual((try builtCheck("OtherHome")).problems, [{ tag: "LauncherNotInstalled" }, { tag: "OverlayOrderUnread" }, { tag: "DefaultLost", held: "ListenerAccessHeld" }])
+  }
+}, 240_000)
+
 it.effect(`Write the image feature once, and the presigned host's capability overlay only in production for a protected false default (spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "An image-only surface answers only from a system install that sees the image feature at or above the current version"; spec/os/image/provisioning.md, "The capability overlay for a presigned host is written only in production, for a resource that defaults false and only system or product may overlay")`, effect () => {
   provide NodeServices.layer {
     const path = try Path.Path
@@ -280,7 +401,7 @@ it.effect(`Write the image feature once, and the presigned host's capability ove
     assert.notStrictEqual((writeImageCapability(output, PACKAGE) |> map(%, () => "written")) catch (error) => error._tag, "written")
     assert.strictEqual((writeImageCapability(output, "Not A Package") |> map(%, () => "written")) catch (error) => error._tag, "InvalidPackage")
 
-    const overlay = (mode: "StageProduction" | "StageDevelopment", values: string) => overlayVerdict(output, mode, values)
+    const overlay = (mode: StagingMode, values: string) => overlayVerdict(output, mode, values)
     assert.strictEqual(try overlay("StageDevelopment", hostValues("false", "system|product")), "OverlayInDevelopment")
     assert.strictEqual(try overlay("StageProduction", hostValues("true", "system|product")), "ResourceDefaultsTrue")
     assert.strictEqual(try overlay("StageProduction", hostValues("false", "public")), "ResourceOverlayableByOthers")

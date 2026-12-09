@@ -43,7 +43,7 @@ type Answer = { readonly status: number; readonly body: object }
 const failure = (status: number, error: string): Answer => ({ status, body: { error } })
 
 export interface DeviceEnrollment {
-  readonly deviceSender: (input: Pick<RouteInput, "headers">) => Effect.Effect<Sender<SessionOwner> | undefined, DeviceStoreUnavailable>
+  readonly deviceSender: (input: Pick<RouteInput, "headers">) => (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable
   readonly routes: LocalRoute[]
 }
 

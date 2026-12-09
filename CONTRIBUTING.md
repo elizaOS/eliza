@@ -76,6 +76,7 @@ signed submissions when its published closure and Points policy applies.
 | Path | Holds |
 |---|---|
 | `packages/` | Eliza's packages, each the owner of its `spec/<name>/`, and the toolchain's private `@repo/ui` (components) and `@repo/design-system` (tokens) |
+| `apps/console/` | `@repo/console`, the private developer console: one agent from its `launch.json`, its plugins swapped in place as they are saved, and a page of what each save did |
 | `vibestack/` | the tools: the `spec` command, Studio, and what any project uses but does not own (`vibestack/testing`, `vibestack/design`, `vibestack/stories`) |
 | `vibestack/examples/` | standalone projects, each with its own install; never part of the workspace |
 
@@ -88,7 +89,7 @@ does not import React, and a UI package holds no business rules. A shared type l
 
 | Command | Does |
 |---|---|
-| `pnpm dev` | Studio, and every package's `dev` script beside it |
+| `pnpm dev` | Studio, and every package's `dev` script beside it: the developer console runs an agent and swaps each listed plugin inside it as it is saved |
 | `pnpm quick` | the fast local check: types, tests, ESLint and Stylelint, in every package |
 | `pnpm verify` | what CI runs: build, types, tests, browser tests, every `check`, lint, `pnpm analyze` and `pnpm selftest`, which also installs and checks each example |
 | `pnpm all <task>…` | one or more kinds of task in every package: `pnpm all build typecheck test` |
@@ -117,12 +118,16 @@ the UI stories and the design theme before analysis reads their outputs.
 
 ## Changing the tools
 
-Eliza's vendored toolchain incorporates upstream changes through [Vibestack `b7f1827`](https://github.com/lalalune/vibestack/commit/b7f1827be748d4a97aee094d9961371d553012a7), with later [page exploration](https://github.com/lalalune/vibestack/pull/271), [witness verification](https://github.com/lalalune/vibestack/pull/270), [model generation](https://github.com/lalalune/vibestack/pull/272) and [incremental story generation](https://github.com/lalalune/vibestack/pull/269) updates.
+Eliza's vendored toolchain incorporates upstream changes through [Vibestack `dd8236fb`](https://github.com/lalalune/vibestack/commit/dd8236fbba7c004b5da1c653789c58b223c6c42d) (0.3.5: multi-target support in `vibestack/targets/`, PRs #364–#393 engine/tooling/remote/qa/studio audit, perf, and CI fixes, `CHROME` passthrough, and `explore` HTTP readiness; plus 0.3.4, [#356](https://github.com/lalalune/vibestack/pull/356) keeping a kind's instances out of LemmaScript, [#358](https://github.com/lalalune/vibestack/pull/358) path-stable spec order in the review guard, stateful external-service emulation in `vibestack/emulate/`, cached story-driven QA in `vibestack/qa/`, and shared secret redaction in `vibestack/redact.ts`, [#359](https://github.com/lalalune/vibestack/pull/359) dropping newly-gitignored untracked files from remote snapshots and `vsr npm run` script limits, [#361](https://github.com/lalalune/vibestack/pull/361) fixing the remote seal test ack race, and [#362](https://github.com/lalalune/vibestack/pull/362) deleting long-stopped boat sandboxes during `gc`; 0.3.2 brought kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338), the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340), the bound filers of [#341](https://github.com/lalalune/vibestack/pull/341), the Endpoint methods of [#342](https://github.com/lalalune/vibestack/pull/342), the secret egress of [#339](https://github.com/lalalune/vibestack/pull/339), the trace receipts of [#337](https://github.com/lalalune/vibestack/pull/337), the racily clean digests of [#344](https://github.com/lalalune/vibestack/pull/344) and the remote fixes of [#343](https://github.com/lalalune/vibestack/pull/343) and [#345](https://github.com/lalalune/vibestack/pull/345), the docs selftest's own Turbo cache of [#346](https://github.com/lalalune/vibestack/pull/346), the nested-repository-safe `clean`, `doctor --install`, every agent's worktree hook and the workspace-root repair of [#348](https://github.com/lalalune/vibestack/pull/348), the release of [#350](https://github.com/lalalune/vibestack/pull/350), the box's Turbo cache link of [#352](https://github.com/lalalune/vibestack/pull/352) and Studio's surrogate-safe labels of [#349](https://github.com/lalalune/vibestack/pull/349), the declared declassify results of [#351](https://github.com/lalalune/vibestack/pull/351), and the release of [#354](https://github.com/lalalune/vibestack/pull/354), whose `doctor --install` says how to get Dafny on Linux arm64), except what only upstream's own repository uses: its template app, but for the workspace file whose overrides `upgrade` and `link` give a workspace root (`vibestack/template/pnpm-workspace.yaml`), its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
 Eliza also carries its product-specific proof rendering, positive guard probes, check phase reporting,
 and workspace and CI integration, and spec companions: `specCompanions` in the root `package.json`,
 read by `specCompanionPaths`, `areaDirs` and `codeDirs` (`vibestack/util.ts`), `mirrorGen`'s owner
 directories (`vibestack/units.ts`) and the companion counting in `vibestack/testing/check.ts`
-(SPEC.md, "One spec tree"). These are not upstream yet; a sync from Vibestack keeps them.
+(SPEC.md, "One spec tree"), and the sealing of a secret that is a record, a list or a set, or holds
+secrets: `sealing` and `sealedSig` in `vibestack/gen/secrecy.ts`, read by `vibestack/gen/print.ts` and
+`vibestack/gen/typescript.ts`, which reveal and conceal such a secret wherever generated code reads or
+makes one, element by element where a list crosses (SPEC.md, "Secrets"). These
+are not upstream yet; a sync from Vibestack keeps them.
 
 | File | Role |
 |---|---|
@@ -136,7 +141,7 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/util.ts` | source discovery, package fingerprints and citations |
 | `vibestack/testing/check.ts` | the `tests` stage and the rules it holds tests to |
 | `vibestack/gen/vibe.ts` | `gen/<name>.effect.vibe`, read off the generated TypeScript |
-| `vibestack/machine.ts` | `gen/_machine.ts`, a copy in each package's `gen/`: what its generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
+| `vibestack/machine.ts` | `gen/_machine.ts`, a copy in each package's `gen/`: what its generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`), an instance of a kind with its package's filers (`Bound`), senders (`Sender`, made by `authenticated`), the brand of a secret (`Secret`, made and read by generated code alone) and that of a checked value (`Checked`, given by a spec predicate `valid…`) |
 | `vibestack/gen/react.ts` | `gen/<name>.react.ts` (`useMachine`), in a package that depends on React |
 | `vibestack/scan.ts` | how a spec's lines are read; imports nothing, so Studio's page uses it too |
 | `vibestack/studio/` | Studio, a workspace package with its own spec, checked by `pnpm --filter vibestack-studio check`: change `spec/`, then its shell in `src/`. Under `pnpm dev`, its `dev` script waits for what its build does, Studio's `gen` and the packages it builds on, then rebuilds the page it serves on each save of the page's sources, and builds afresh when the Vite config, `vibestack/design` or the tokens change: reload the browser, no restart |
@@ -145,8 +150,10 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/std/` | specs that ship with the tools, which any spec may import, each with its proof file |
 | `vibestack/conform.ts` | the `traces` stage and `spec conformance`: drivers, each in a Node of its own, `driver:` programs and recorded traces; saved counterexamples; the driver stub |
 | `vibestack/explore.ts` | the `explore` stage and `spec explore`: serves a package's page with its app script, runs Bombadil on it, and replays and removes a saved run |
-| `vibestack/conformance.ts` | the comparing: journeys, deterministic model-based path planning (`planModel`), malformed-input probes, walks, shrinking and replay; copied into `gen/` for a driver's types |
+| `vibestack/conformance.ts` | the comparing: journeys, deterministic model-based path planning (`planModel`), malformed-input probes, walks, receipts against the events the spec accepted (`receiptProblem`), shrinking and replay; copied into `gen/` for a driver's types |
 | `vibestack/testing/` | what packages import via `vibestack/testing*`: `project()` (the Vitest configuration), the property-test generator, `effectDriver`, `planModel`, `runModel` |
+| `vibestack/emulate/`, `vibestack/redact.ts` | stateful network-boundary emulators (`vibestack/emulate`), `emulate audit|status|capture|verify`, fixture helpers and shared secret redaction |
+| `vibestack/qa/` | cached, change-scoped story-driven QA (`vibestack/qa`) and `qa plan|run|record|status|clean` over `spec/**/*.md` stories |
 | `vibestack/stories/`, `vibestack/design/` | generated stories and their tests; design tokens and their lint rules. The design project module in [`vibestack/design/project.ts`](vibestack/design/project.ts) builds or checks several token directories in one process |
 | `vibestack/eslint.ts` | `withWorkspaceBarrels` and `vibestackConfig`: ESLint rules enforcing barrel-only workspace `exports` and imports plus a reusable downstream preset |
 | `vibestack/vite.ts` | `vibestack/vite.ts`: composable Vite dev plugins (`vibestackVite`, `vibelangHmrGuard`, `designTokens`, `mobileHmr`) for Fast Refresh, live token CSS HMR, and mobile WebView resilience |
@@ -156,7 +163,10 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/gen/types.ts` | everything decided by a type |
 | `vibestack/gen/print.ts` | expressions |
 | `vibestack/gen/classify.ts` | which definition is a transition, a guard or a rule |
-| `vibestack/gen/secrecy.ts` | where a secret may go |
+| `vibestack/gen/admits.ts` | who each transition's guard can admit, read off its conditions on the sender; the subsets a predicate on a sum names, and the checks a predicate `valid…` names |
+| `vibestack/gen/kinds.ts`, `vibestack/kinds.ts` | kinds and instances: what a kind declares, the Quint that asks its rules of a spec's instances beside `reflected`, and running it (SPEC.md, "Kinds and instances") |
+| `vibestack/device.ts` | the network probes and the app-folder answer a `vibestackVite` dev server gives, which Studio's App drawer reads to show how a device opens the app |
+| `vibestack/gen/secrecy.ts` | where a secret may go, and where `gen/<name>.ts`, in which a secret is a brand, reveals or conceals one |
 | `vibestack/gen/typescript.ts`, `vibestack/gen/harness.ts` | `gen/<name>.ts`, and the Quint module `gen/<name>.run.qnt` that simulation runs |
 | `vibestack/selftest.ts`, `vibestack/fixtures/` | the tool selftest and the specs it uses besides the order example |
 | `vibestack/selftests/` | the docs and standalone example selftests, and helpers used by the selftests |
@@ -169,22 +179,22 @@ soon as it is reported, then that object as its last line. Each result has `ok`,
 command line ends with; `wrote` holds the files the check wrote itself, a driver it began or a counterexample it saved,
 each with its text, by its path from the root in the JSON, so that `spec watch` takes only a later edit of one for a
 change to check again. `pnpm selftest` builds scratch projects from this project's spec or from `vibestack/fixtures/`,
-breaks one thing at a time and asserts which stage catches each. It runs as five cached tasks, each keyed by what its tests
+breaks one thing at a time and asserts which stage catches each. It runs as six cached tasks, each keyed by what its tests
 read: `selftest:docs` the documents against every file they can name, `selftest:examples` each standalone example
-against its own files and the tools. `selftest:tools:a` and `selftest:tools:b` build scratch projects from the order
+against its own files and the tools. `selftest:tools:a`, `selftest:tools:b` and `selftest:tools:c` build scratch projects from the order
 example and fixtures. `selftest:tools:rest` also rebuilds the packaged CLI from the workspace, so app manifest changes and changes under
-`packages/` or `spec/` invalidate its isolated CI run. The first two each run one shard of the kinds of mistake, the
-`describe` named `in shard a` or `in shard b` in `vibestack/selftest.ts`. The third runs the remaining tool tests there.
-Changes to either docs or standalone example test code keep the tool shards cached. Keep the longest tests spread over the three.
+`packages/` or `spec/` invalidate its isolated CI run. The first three each run one shard of the kinds of mistake, the
+`describe` named `in shard a`, `in shard b` or `in shard c` in `vibestack/selftest.ts`. `selftest:tools:rest` runs the remaining tool tests there.
+Changes to either docs or standalone example test code keep the tool shards cached. Keep the longest tests spread over the four.
 Changes to the root README rerun the docs and packaged tool checks.
 The two suites of the tools, the command line and each kind of mistake, run side by side under one parent, each at most four tests at a time. The order project the
 edits copy and a few long checks of fixtures are shared projects: each starts with the tool runs (`action-*` entries)
 earlier selftests kept in `.cache/selftest/.spec-cache` and leaves its own there; entries unused for a week are pruned.
 A test that observes a tool really running uses a scratch project of its own, which starts empty.
 Scratch dependency installs clone package files when the filesystem supports it and copy them otherwise. Both methods leave the shared store's hardlink metadata stable while parallel checks observe an installed verifier.
-`pnpm selftest` runs all five through Turborepo, side by side, as `pnpm verify` does. Each of the three
+`pnpm selftest` runs all six through Turborepo, side by side, as `pnpm verify` does. Each of the four
 `selftest:tools` processes bounds its own tests and tools to the machine and checks the order project once for itself,
-so three at once ask about three times what one does: on a machine too small for that,
+so four at once ask about four times what one does: on a machine too small for that,
 `pnpm selftest --concurrency=1` runs one shard at a time. What a change to the
 tools owes it, and the sync skill, is in [AGENTS.md, "Definition of done"](AGENTS.md#definition-of-done).
 

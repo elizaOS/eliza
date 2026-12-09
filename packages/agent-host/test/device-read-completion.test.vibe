@@ -5,16 +5,17 @@ import { agentOnSocket, launchOnSocket } from "./support/socket-agent.vibe"
 
 module node {
   import { createHash } from "node:crypto"
-  import { setTimeout as wait } from "node:timers/promises"
   import { isDeepStrictEqual } from "node:util"
   import { Effect, Schema } from "effect"
+
+  const wait = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import type { Memory, UUID } from "@elizaos/core"
   import { DeviceExecution, type DeviceAgent, type JournalIdentity } from "@elizaos/agent"
   import { readOperation } from "@elizaos/agent"
   import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
   import { offerRequest, openRequest, recordRequestReceipt, requestSnapshot, type RequestTerms } from "../src/device-actions/store.vibe"
   import type { RunningAgent } from "../src/host/process.vibe"
-  import { held, text, type CloudFake } from "./support/cloud-fake.ts"
+  import { answering, held, text, type CloudFake } from "./support/cloud-fake.ts"
   import { request, requestStream } from "./support/socket-client.ts"
   import { fileJournal } from "./support/device-journal.ts"
   import { workflowDeviceOffer } from "../src/index.vibe"
@@ -122,23 +123,23 @@ module node {
       } }),
     }
 
-    async function settleRead(proposalId: string) {
+    async function settleRead(proposalId: string, settled: typeof result = result) {
       const hint = hintOf(proposalId)
       const kept = await Effect.runPromise(openRequest(adapter, proposalId))
       if (kept?.claim === undefined) throw new Error("The read claim was not stored")
       const receipt = await Effect.runPromise(recordRequestReceipt(adapter, {
-        proposalId, by, result,
+        proposalId, by, result: settled,
         event: { type: "receipt", digest: hint.digest, attemptId: kept.claim.modelAttemptId, reportedOutcome: "ReportedApplied" },
       }))
       if (receipt.kind !== "recorded") throw new Error("The claimed read was not settled")
       return { hint, native: { ...hint, version: 1, attemptId: kept.claim.wireAttemptId } }
     }
-    async function appliedRead(proposalId: string) {
+    async function appliedRead(proposalId: string, settled: typeof result = result) {
       await seedRead(proposalId)
       const { digest } = hintOf(proposalId)
       await review(proposalId, "decision", { digest, decision: "approve" })
       await review(proposalId, "claim", { digest })
-      return settleRead(proposalId)
+      return settleRead(proposalId, settled)
     }
     const native = { ...hint, version: 1, attemptId: durable.claim.wireAttemptId }
     const receipt = { digest: hint.digest, attemptId: native.attemptId, receipt: providerReceipt }
@@ -216,7 +217,26 @@ module node {
     const afterPublication = await pending
     const afterCancellation = await running.runtime.getMemories({ tableName: "messages", roomId: conversation.roomId, count: 10 })
     const stored = await running.runtime.getMemoryById(reply.messageId)
+    const contact = "+16505715862"
+    const referenceIn = (body: unknown) => JSON.stringify(body).match(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/)?.[0] ?? "no reference"
+    const sentBeforeSwap = cloud.calls.length
+    running.runtime.setSetting("ELIZA_SECRET_SWAP_ENABLED", true)
+    cloud.script(answering((body) => `Ada is at ${referenceIn(body)}.`))
+    const told = await call(`/api/conversations/${conversation.id}/messages`, { text: `Ada's number is ${contact}` })
+    const toldStored = (await running.runtime.getMemories({ tableName: "messages", roomId: conversation.roomId, count: 1, orderBy: "createdAt", orderDirection: "desc" }))[0]
+    const { native: contactRead } = await appliedRead("p6", { kind: "calendar", events: [{ ...event, title: `Call Ada at ${contact}`, revision }] })
+    cloud.script(answering((body) => `Call Ada at ${referenceIn(body)}.`))
+    const contactCompletion = await call(pathOf("p6"), contactRead)
+    const contactReply = (contactCompletion.json as { reply?: { messageId: UUID; text: string } }).reply
+    const contactStored = contactReply === undefined ? null : await running.runtime.getMemoryById(contactReply.messageId)
+    running.runtime.setSetting("ELIZA_SECRET_SWAP_ENABLED", false)
+    const ownerSees = {
+      turn: [(told.json as { text?: unknown }).text, toldStored?.content.text],
+      completion: [contactReply?.text, contactStored?.content.text],
+      providerSawContact: cloud.calls.slice(sentBeforeSwap).some(({ body }) => JSON.stringify(body).includes(contact)),
+    }
     return {
+      ownerSees,
       reviewed, receiptChecks,
       noRoot: noRoot.status, wrongKey: wrongKey.status, wrongConversation: wrongConversation.status, wrongAttempt: wrongAttempt.status,
       wrongNativeAttempt: wrongNativeAttempt.status, internalReplay: internalReplay.json,
@@ -506,7 +526,7 @@ module node {
 
 import { agendaAfterRestart, agendaFromOrdinaryTurn, completeOriginalRead, workflowStepsOffered } from node
 
-it.effect('A shared device read answers the original request once, in its conversation (spec/agent/deviceActions/index.md, "Story: Complete the original request with the result I shared"; spec/agent/deviceActions/index.md, "Story: Approve a device request once and learn exactly what happened"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires")', effect () => {
+it.effect('A shared device read answers the original request once, in its conversation, and the owner sees each contact its replies name (spec/agent/deviceActions/index.md, "Story: Complete the original request with the result I shared"; spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"; spec/agent/deviceActions/index.md, "Story: Approve a device request once and learn exactly what happened"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires")', effect () => {
   const state = try scratch("read-completion")
   const cloud = try cloudFake(deviceKey)
   const { socket, frame, parsed, running } = try launchOnSocket(state, {
@@ -534,6 +554,11 @@ it.effect('A shared device read answers the original request once, in its conver
     inferences: 1,
     cancellationRace: { cancelled: { completion: "CompletionCancelled" }, replyStatus: 409, sameMessages: true },
     stored: { roomId: observed.expected.roomId, inReplyTo: observed.expected.inReplyTo, text: reply.text },
+    ownerSees: {
+      turn: ["Ada is at +16505715862.", "Ada is at +16505715862."],
+      completion: ["Call Ada at +16505715862.", "Call Ada at +16505715862."],
+      providerSawContact: false,
+    },
     expected: undefined,
   }))
   try host("retire the first agent process", () => running.stop())

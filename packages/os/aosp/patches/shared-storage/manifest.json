@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "project": "frameworks/base",
+  "patch": "shared-storage.patch",
+  "patchSha256": "b1d4a91d01ffd7a6911dad12366c044f84634d2a032feb2ebb2248817c39b243",
+  "overlayResource": "android:string/config_defaultSharedStoragePackage",
+  "purpose": "Grant one-time primary-user factory default MANAGE_EXTERNAL_STORAGE to the preinstalled launcher package configured via config_defaultSharedStoragePackage overlay, preserving explicit owner allow/deny decisions and skipping managed devices.",
+  "files": [
+    {
+      "path": "services/core/java/com/android/server/pm/permission/SharedStoragePolicy.java",
+      "beforeSha256": null,
+      "afterSha256": "585bfbdfd49582a891b88318f17ebb3cebf4ab6ca33c67774cbdd859fd5b82d6"
+    }
+  ]
+}

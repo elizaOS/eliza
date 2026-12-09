@@ -5,7 +5,7 @@ import {
   type TaskOwner, type TaskTransition,
 } from "@elizaos/core"
 import {
-  canFailStorage, canReconcile, dispatchIsCurrent, enabled, holdsSlot, machineOver, noOwner, presentationForConversation as presentation, reportedOutcome, serves,
+  Machine, canFailStorage, canReconcile, dispatchIsCurrent, enabled, holdsSlot, machine, machineOver, noOwner, presentationForConversation as presentation, reportedOutcome, serves,
   type Actuator, type Control, type Event, type Presentation, type TaskHost as TaskHostModel,
 } from "../../gen/agent__tasks.effect.vibe"
 import { initial as emptyTask, ownedRevision, type Interactive, type Operation, type OperationStatus, type Owner } from "../../gen/core__interactiveTask.effect.vibe"
@@ -743,6 +743,12 @@ export effect function createTaskHost(options: TaskHostOptions) {
     storageProbe: () => store.storageStatus(),
     settle: host.settle,
     close: host.close,
+  }
+}
+
+export effect function openTaskHostCustody() {
+  provide machine() {
+    return try Machine
   }
 }
 

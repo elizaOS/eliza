@@ -1,4 +1,4 @@
-// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal"; spec/cloud/shared/types.md, "Story: Speak one refusal language"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal"; spec/cloud/shared/types.md, "Story: Speak one refusal language"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 // spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"
 import { allowedMethods, allowedRequestHeaders, exposedResponseHeaders, gateOf, routeOpen } from "../../gen/cloud__deployment.effect.vibe"
 import { lookupRetryMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
@@ -12,10 +12,10 @@ import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
 import { prepareSynthesis, type PreparedSynthesis } from "../services/speech.vibe"
-import { countInferenceRate, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
-import { Store } from "../store/connection.vibe"
+import { countInferenceRate, countRateLimits, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
+import { Store, type Tx } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
-import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
+import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } from "./request-auth.vibe"
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
@@ -64,19 +64,25 @@ function complimentaryComputeRoute(route: Route): boolean {
   return route.area === "ChatCompletionRoutes" || route.area === "BatchSpeechRoutes" || route.area === "SpeechRelayRoutes"
 }
 
-effect function admitPlanRate(route: Route, caller: Caller, now: number, billing: boolean, cache?: InferenceCache): void!Refused!(Deployment | Store) {
+type PlanLimit = number | null | "unavailable"
+
+effect function readPlanLimitIn(tx: Tx, route: Route, caller: Caller, now: number, billing: boolean): PlanLimit!!Deployment {
   const rateClass = route.rateClass
-  if (caller.kind === "anonymous" || rateClass === undefined) return
+  if (caller.kind === "anonymous" || rateClass === undefined) return null
   const compute = complimentaryComputeRoute(route)
   const checkAssignments = compute || (billing && (route.area === "BillingSnapshotRoutes" || route.area === "EntitlementRoutes"))
-  const store = try Store
-  const limit = store.transaction(effect (tx) => {
+  return effect {
     if (checkAssignments) try activateSponsoredAssignments(tx, caller, now, { processGrantCodes: billing })
     const policy = try readPolicy(tx, caller.organizationId, now)
     const approved = compute && (try hasAccountCompute(tx, caller, now))
     return organizationRateApplies(approved, compute) ? planRpm(policy.planKey, rateClass) : null
-  }) catch () => undefined
-  if (limit === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  } catch () => "unavailable" as const
+}
+
+effect function enforcePlanRate(route: Route, caller: Caller, limit: PlanLimit, now: number, cache?: InferenceCache): void!Refused!Store {
+  const rateClass = route.rateClass
+  if (caller.kind === "anonymous" || rateClass === undefined) return
+  if (limit === "unavailable") throw refused("ServiceUnavailable", "NoReason", now + 5000)
   if (limit === null) return
   if (cache === undefined) try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit, widthMs: minute })
   else {
@@ -108,18 +114,20 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   let caller: Caller
+  let planLimit: PlanLimit = null
   let grant: ObservedInferenceGrant | undefined
   let synthesis: PreparedSynthesis | undefined
   let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {
+    const credential = inferenceCredential(authorization)
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
-    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && inferenceCredential(authorization) !== undefined
+    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && credential !== undefined
       ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
     if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
     const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }
       : route.area === "ChatCompletionRoutes" ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
     const decision = try tryPromise({
-      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, credentialLimit: route.credentialLimit, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
     })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
@@ -128,20 +136,42 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     grant = decision.grant
     caller = grant.caller
   } else {
-    if (rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
-      const credential = inferenceCredential(authorization)
-      if (credential?.kind === "deviceKey" || credential?.kind === "lease") {
+    const own = route.credentialLimit
+    const credential = inferenceCredential(authorization)
+    if (own !== undefined && credential !== undefined && rateCache === undefined) try admit({ subject: credential.digest, scope: own.scope, limit: own.limit, widthMs: minute })
+    if (own !== undefined && credential !== undefined && rateCache !== undefined) {
+      const denied = try tryPromise({ try: () => countRateLimits(rateCache, now, [{ kind: "maps", name: own.scope, subject: credential.digest, limit: own.limit, windowMs: minute }]), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
+      if (denied) throw new Refused({ refusal: denied })
+    }
+    const needsAuth = route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily"
+    if (own === undefined && needsAuth && (credential?.kind === "deviceKey" || credential?.kind === "lease")) {
+      if (rateCache === undefined) try admit({ subject: credential.digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
+      else {
         const denied = try tryPromise({ try: () => countInferenceRate(rateCache, now, { kind: "credential", digest: credential.digest }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
         if (denied) throw new Refused({ refusal: denied })
       }
     }
-    caller = authenticate(authorization, route.auth, rateCache === undefined) catch effect (failure) => match (failure) {
-      when Refused: throw failure;
-      default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
+    if (!needsAuth) {
+      caller = { kind: "anonymous" }
+    } else if (credential === undefined) {
+      throw refused("AuthenticationRequired", "CredentialUnknown")
+    } else {
+      const store = try Store
+      const billing = deployment.settings.capabilities.includes("billing")
+      const resolved = store.transaction(effect (tx) => {
+        const verified = try authenticateIn(tx, authorization, route.auth)
+        const resolvedLimit = compute === undefined && offered ? try readPlanLimitIn(tx, route, verified, now, billing) : null
+        return { caller: verified, planLimit: resolvedLimit }
+      }) catch effect (failure) => match (failure) {
+        when Refused: throw failure;
+        default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
+      }
+      caller = resolved.caller
+      planLimit = resolved.planLimit
     }
   }
   if (!offered) throw refused("CapabilityUnavailable")
-  if (compute === undefined) try admitPlanRate(route, caller, now, deployment.settings.capabilities.includes("billing"), rateCache)
+  if (compute === undefined) try enforcePlanRate(route, caller, planLimit, now, rateCache)
   if (authorization !== undefined) {
     const compatible = try compatibleResponse
     if (compatible !== undefined) return compatible

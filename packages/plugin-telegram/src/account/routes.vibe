@@ -1,15 +1,19 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
-import { FilterWire, PeerKeyWire, PhotoVersionWire, telegramAccountRoot } from "@elizaos/plugin-telegram-client"
+import {
+  BotCallbackDataWire, FilterWire, HttpsUrlWire, MediaBase64Wire, PeerKeyWire, PhotoVersionWire, ProfilePhotoUploadWire, SendMediaKindWire, SendMediaMimeWire, telegramAccountRoot, telegramUploadMaxBodyBytes,
+} from "@elizaos/plugin-telegram-client"
 import type { ProposalRefused, TelegramAgent } from "./agent.vibe"
+import { decodeValidatedMedia, decodeValidatedProfilePhoto, isMimeAllowedForKind, sanitizeUploadFileName } from "./media-validation.vibe"
+import { decodeBotCallbackData, validateHttpsUrl } from "./rich-content.vibe"
 import type { SignInStep, TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 module node {
-  export function privatePhotoReply(status: number, body: object): Response {
+  export function privateReply(status: number, body: object): Response {
     return Response.json(body, { status, headers: { "cache-control": "private, no-store" } })
   }
 }
-import { privatePhotoReply } from node
+import { privateReply } from node
 
 const strict = { onExcessProperty: "error" } as const
 const Chat = PeerKeyWire
@@ -20,16 +24,61 @@ const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/)) })
 const CodeBody = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[0-9]{3,8}$/)) })
 const PasswordBody = Schema.Struct({ password: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) })
-const Empty = Schema.Struct({})
+const Empty = Schema.Struct({}).annotate({ title: "Empty" })
 const SendBody = Schema.Struct({ chat: Chat, text: Text, key: Key, replyTo: Schema.optionalKey(Positive) })
-const EditBody = Schema.Struct({ chat: Chat, message: Positive, text: Text })
+const SendMediaBody = Schema.Struct({
+  chat: Chat,
+  kind: SendMediaKindWire,
+  mime: SendMediaMimeWire,
+  base64: MediaBase64Wire,
+  fileName: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255))),
+  caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
+  replyTo: Schema.optionalKey(Positive),
+  duration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(86_400))),
+  key: Schema.optionalKey(Key),
+})
+schema EditBody { readonly chat: Chat; readonly message: Positive; readonly text: Text }
 const DeleteBody = Schema.Struct({ chat: Chat, messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)) })
 const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
-const ReadBody = Schema.Struct({ chat: Chat, upTo: Positive })
-const MuteBody = Schema.Struct({ chat: Chat, muted: Schema.Boolean })
-const FrontBody = Schema.Struct({ chat: Schema.Union([Chat, Schema.Literal("")]) })
-const ApproveBody = Schema.Struct({ id: Positive, revision: Positive })
-const DeclineBody = Schema.Struct({ id: Positive })
+const ForwardBody = Schema.Struct({
+  fromChat: Chat,
+  toChat: Chat,
+  messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  dropAuthor: Schema.optionalKey(Schema.Boolean),
+  silent: Schema.optionalKey(Schema.Boolean),
+})
+const PinBody = Schema.Struct({
+  chat: Chat,
+  message: Positive,
+  unpin: Schema.optionalKey(Schema.Boolean),
+  silent: Schema.optionalKey(Schema.Boolean),
+  bothSides: Schema.optionalKey(Schema.Boolean),
+})
+const CallbackData = BotCallbackDataWire
+schema BotCallbackBody {
+  readonly chat: Chat
+  readonly message: Positive
+  readonly data: CallbackData
+}
+const WebAppBody = Schema.Struct({
+  chat: Chat,
+  bot: Schema.optionalKey(Chat),
+  url: Schema.optionalKey(HttpsUrlWire),
+  simple: Schema.optionalKey(Schema.Boolean),
+})
+const UpdateMeProfileBody = Schema.Struct({
+  firstName: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
+  lastName: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  about: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(140))),
+  photo: Schema.optionalKey(ProfilePhotoUploadWire),
+  clearPhoto: Schema.optionalKey(Schema.Boolean),
+})
+const FrontChat = Schema.Union([Chat, Schema.Literal("")])
+schema ReadBody { readonly chat: Chat; readonly upTo: Positive }
+schema MuteBody { readonly chat: Chat; readonly muted: boolean }
+schema FrontBody { readonly chat: FrontChat }
+schema ApproveBody { readonly id: Positive; readonly revision: Positive }
+schema DeclineBody { readonly id: Positive }
 
 error RouteRefused { status: number; code: string; message: string }
 
@@ -51,12 +100,20 @@ effect function chatQuery(input: RouteInput, key: string, required: boolean): st
   return (Schema.decodeUnknownEffect(Chat)(chat) catch effect () => { throw invalid(key) })
 }
 
-effect function limitQuery(input: RouteInput): number!RouteRefused {
+effect function limitQuery(input: RouteInput, fallback = 25): number!RouteRefused {
   const text = queryText(input, "limit")
-  if (text === "") return 25
+  if (text === "") return fallback
   const limit = Number(text)
   if (!/^[1-9][0-9]{0,2}$/.test(text) || limit > 100) throw invalid("limit")
   return limit
+}
+
+effect function offsetQuery(input: RouteInput): number!RouteRefused {
+  const text = queryText(input, "offset")
+  if (text === "") return 0
+  const offset = Number(text)
+  if (!/^(?:0|[1-9][0-9]{0,6})$/.test(text) || offset > 1_000_000) throw invalid("offset")
+  return offset
 }
 
 function answer<A extends object>(work: A!(RouteRefused | TelegramAccountRefused | ProposalRefused)): Promise<Reply> {
@@ -64,6 +121,40 @@ function answer<A extends object>(work: A!(RouteRefused | TelegramAccountRefused
     onFailure: (failure) => ({ status: failure.status, body: { error: { code: failure.code, message: failure.message } } }),
     onSuccess: (body) => ({ status: 200, body }),
   }))
+}
+
+function botAccountRoutes(account: TelegramAccount): LocalRoute[] {
+  return [
+    {
+      method: "POST", path: `${telegramAccountRoot}/bot-callback`, maxBodyBytes: 1024,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(BotCallbackBody, input, "bot callback")
+        const data = decodeBotCallbackData(body.data)
+        if (data === undefined) throw invalid("bot callback data")
+        return try account.botCallback({ chat: body.chat, message: body.message, data })
+      }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/bot-commands`,
+      query: [{ key: "chat", accepts: { kind: "pattern", pattern: "(?:user|chat|channel):[1-9][0-9]{0,15}" } }],
+      handler: (input) => answer(effect {
+        return try account.botCommands(try chatQuery(input, "chat", true))
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/web-app`, maxBodyBytes: 2048,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(WebAppBody, input, "web app")
+        const bot = body.bot ?? (body.chat.startsWith("user:") ? body.chat : undefined)
+        if (bot === undefined || !bot.startsWith("user:")) throw invalid("web app bot")
+        const simple = body.simple === true
+        const url = body.url === undefined ? undefined : validateHttpsUrl(body.url)
+        if (body.url !== undefined && url === undefined) throw invalid("web app url")
+        if (simple && url === undefined) throw invalid("web app url")
+        return try account.requestWebApp({ chat: body.chat, bot, ...(url === undefined ? {} : { url }), simple })
+      }),
+    },
+  ]
 }
 
 export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramAgent): LocalRoute[] {
@@ -107,7 +198,26 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
           const photo = try account.chatPhoto(try chatQuery(input, "chat", true), revision, input.signal)
           return photo === undefined ? {} : { photo }
         })
-        return privatePhotoReply(result.status, result.body)
+        return privateReply(result.status, result.body)
+      },
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/media`,
+      query: [
+        { key: "chat", accepts: { kind: "pattern", pattern: "(?:user|chat|channel):[1-9][0-9]{0,15}" } },
+        { key: "message", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,9}" } },
+        { key: "id", accepts: { kind: "pattern", pattern: "-?[1-9][0-9]{0,19}" } },
+      ],
+      async handler(input) {
+        const result = await answer(effect {
+          const messageText = queryText(input, "message")
+          const message = /^[1-9][0-9]{0,9}$/.test(messageText) ? Number(messageText) : 0
+          if (!Number.isSafeInteger(message) || message <= 0) throw invalid("media message")
+          const id = Schema.decodeUnknownEffect(PhotoVersionWire)(queryText(input, "id")) catch effect () => { throw invalid("media id") }
+          const media = try account.messageMedia(try chatQuery(input, "chat", true), message, id, input.signal)
+          return media === undefined ? {} : { media }
+        })
+        return privateReply(result.status, result.body)
       },
     },
     {
@@ -132,6 +242,27 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       }),
     },
     {
+      method: "POST", path: `${telegramAccountRoot}/send-media`, maxBodyBytes: telegramUploadMaxBodyBytes,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(SendMediaBody, input, "send media")
+        if (!isMimeAllowedForKind(body.kind, body.mime)) throw invalid("send media")
+        const fileName = body.fileName === undefined ? undefined : sanitizeUploadFileName(body.fileName)
+        if (body.fileName !== undefined && fileName === undefined) throw invalid("send media file name")
+        if (decodeValidatedMedia(body.mime, body.base64) === undefined) throw invalid("send media payload")
+        return try account.sendMedia({
+          chat: body.chat,
+          kind: body.kind,
+          mime: body.mime,
+          base64: body.base64,
+          ...(fileName === undefined ? {} : { fileName }),
+          ...(body.caption === undefined ? {} : { caption: body.caption }),
+          replyTo: body.replyTo ?? 0,
+          ...(body.duration === undefined ? {} : { duration: body.duration }),
+          key: body.key === undefined ? "" : `telegram-media:${body.key}`,
+        })
+      }),
+    },
+    {
       method: "POST", path: `${telegramAccountRoot}/edit`, maxBodyBytes: 16_384,
       handler: (input) => answer(effect {
         const body = try bodyOf(EditBody, input, "edit")
@@ -153,6 +284,33 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       }),
     },
     {
+      method: "POST", path: `${telegramAccountRoot}/forward`, maxBodyBytes: 4096,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(ForwardBody, input, "forward")
+        return try account.forward({
+          fromChat: body.fromChat,
+          toChat: body.toChat,
+          messages: body.messages,
+          dropAuthor: body.dropAuthor === true,
+          silent: body.silent === true,
+        })
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/pin`, maxBodyBytes: 1024,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(PinBody, input, "pin")
+        return try account.pin({
+          chat: body.chat,
+          message: body.message,
+          unpin: body.unpin === true,
+          silent: body.silent === true,
+          bothSides: body.bothSides !== false,
+        })
+      }),
+    },
+    ...botAccountRoutes(account),
+    {
       method: "POST", path: `${telegramAccountRoot}/read`, maxBodyBytes: 1024,
       handler: (input) => answer(effect {
         const body = try bodyOf(ReadBody, input, "read")
@@ -164,6 +322,37 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       handler: (input) => answer(effect {
         const body = try bodyOf(MuteBody, input, "mute")
         return try account.mute(body.chat, body.muted)
+      }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/profile`,
+      query: [
+        { key: "chat", accepts: { kind: "pattern", pattern: "(?:user|chat|channel):[1-9][0-9]{0,15}" } },
+        { key: "offset", accepts: { kind: "pattern", pattern: "0|[1-9][0-9]{0,6}" } },
+        { key: "limit", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } },
+      ],
+      handler: (input) => answer(effect {
+        return try account.profile(try chatQuery(input, "chat", true), try offsetQuery(input), try limitQuery(input, 50))
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/me/profile`, maxBodyBytes: telegramUploadMaxBodyBytes,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(UpdateMeProfileBody, input, "profile")
+        if (body.photo !== undefined && body.clearPhoto === true) throw invalid("profile")
+        const firstName = body.firstName?.trim()
+        if (body.firstName !== undefined && firstName === "") throw invalid("profile")
+        const lastName = body.lastName?.trim()
+        const hasChange = firstName !== undefined || lastName !== undefined || body.about !== undefined || body.photo !== undefined || body.clearPhoto === true
+        if (!hasChange) throw invalid("profile")
+        if (body.photo !== undefined && decodeValidatedProfilePhoto(body.photo.mime, body.photo.base64) === undefined) throw invalid("profile photo")
+        return try account.updateMeProfile({
+          ...(firstName === undefined ? {} : { firstName }),
+          ...(lastName === undefined ? {} : { lastName }),
+          ...(body.about === undefined ? {} : { about: body.about }),
+          ...(body.photo === undefined ? {} : { photo: body.photo }),
+          ...(body.clearPhoto === true ? { clearPhoto: true } : {}),
+        })
       }),
     },
     {
@@ -191,7 +380,8 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "POST", path: `${telegramAccountRoot}/proposals/approve`, maxBodyBytes: 256,
       handler: (input) => answer(effect {
         const body = try bodyOf(ApproveBody, input, "approve")
-        return try agent.approve(body.id, body.revision)
+        const decision = try agent.approve(body.id, body.revision)
+        return decision.told === "Unsure" ? (agent.readBack() catch () => decision) : decision
       }),
     },
     {

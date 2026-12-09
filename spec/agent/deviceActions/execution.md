@@ -27,7 +27,9 @@ proposal, the context is not sensitive (a locked or private screen) and the
 proposal has not expired. With it, the owner's review is approval. Without
 review, the request in front of the owner acts directly only when the
 owner's preference allows direct action and the operation is eligible for
-it. Anything else has no authority.
+it, and its message's [direct runs](./direct.md) admit one more. Anything
+else has no authority. Whether reviewed or direct, the executor is called
+for one operation at a time.
 
 ```quint
 import index as R from "./index"
