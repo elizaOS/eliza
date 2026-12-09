@@ -707,6 +707,10 @@
         "61e9417bbdcb",
         "d981bffc05e8"
       ],
+      "Story: Get one account on first sign-in / A deployment may grant lifetime Pro after proof of an email at its configured domain": [
+        "9df830aed9a9",
+        "ab7b12fe8225"
+      ],
       "## Story: Read my account": [
         "4148f623e643"
       ],
