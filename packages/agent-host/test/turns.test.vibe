@@ -857,14 +857,19 @@ it.live(`Two brief changes in one response run one after the other and each repo
   const hide = (section: string) => ({ name: "BRIEF", arguments: { action: "recalibrate", section } })
   try Effect.sync(() => cloud.script(toolCalls("", hide("goals"), hide("routines")), text("Your briefs leave out goals and routines.")))
   const changed = replyOf(try send(agent, id, { text: "Leave goals and routines out of my briefs" }))
-  const changes = { hidden: briefs.hidden, said: briefs.said, together: briefs.together }
+  const changes = { hidden: [...briefs.hidden], said: [...briefs.said], together: briefs.together }
   briefs.together = 0
   try Effect.sync(() => cloud.script(toolCalls("", { name: "BRIEF", arguments: { action: "compose_morning" } }, { name: "BRIEF", arguments: {} }), text("Here is your brief.")))
   const read = replyOf(try send(agent, id, { text: "Brief me, and give me my morning brief" }))
-  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether: briefs.together }, {
+  const readsTogether = briefs.together
+  briefs.together = 0
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "BRIEF", arguments: { action: "compose_morning" } }, { name: "BRIEF", arguments: {} }, hide("reminders")), text("Briefed and hid reminders.")))
+  const mixed = replyOf(try send(agent, id, { text: "Brief me and hide reminders" }))
+  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether, mixed: mixed.text, mixedTogether: briefs.together, mixedHidden: briefs.hidden, mixedCount: mixed.actionResults.length }, {
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
+    mixed: "Briefed and hid reminders.", mixedTogether: 2, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
   }))
 })
 

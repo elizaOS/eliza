@@ -1,5 +1,5 @@
 // spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting"; spec/core/providers/race.md, "The first delivered race reaction fixes the shared outcome"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { Foreign, foreign } from "../edge.vibe"
 import type { ElizaError } from "../errors.vibe"
 import type { ProviderResult } from "../types/components.vibe"
@@ -132,7 +132,7 @@ export effect function throwIfProviderCompositionAborted(
     throw reason instanceof TurnAbortedError
       ? reason
       : new TurnAbortedError(
-        errorText(reason),
+        formatError(reason),
       )
   }
   if (runtimeStopped) {

@@ -314,6 +314,35 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(confirmed.length, 2))
       manager.removeAll()
 
+      const repeated: Array<{ text: string; startMs: number }> = []
+      let repeatNowMs = 1000
+      const repeatManager = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 30,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => repeatNowMs,
+      })
+      repeatManager.onSegmentReady = () => undefined
+      repeatManager.onSegmentConfirmed = (ev) => {
+        repeated.push({ text: ev.text, startMs: ev.startMs })
+      }
+      repeatManager.addSpeaker("s1", "Alice")
+      const repeatedText = "We agreed to migrate meetings onto Vibestack."
+      repeatManager.feedAudio("s1", new Float32Array(2500))
+      repeatManager.tickSpeaker("s1")
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(repeated.length, 1))
+      repeatNowMs = 6000
+      repeatManager.feedAudio("s1", new Float32Array(2500))
+      repeatManager.tickSpeaker("s1")
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
+      try Effect.try(() => assert.strictEqual(repeated.length, 2))
+      try Effect.try(() => assert.ok((repeated[1]?.startMs ?? 0) > (repeated[0]?.startMs ?? 0)))
+      repeatManager.removeAll()
+
       try Effect.try(() => assert.strictEqual(isHallucination("Thanks for watching!"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))

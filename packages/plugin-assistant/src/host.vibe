@@ -312,7 +312,7 @@ function runtimeCalendar(runtime: IAgentRuntime): Calendar.Shape {
   return {
     effect events(window) {
       const reads = serviceOf(runtime, calendarServiceKey)
-      if (reads === null) return []
+      if (reads === null) throw new CalendarUnavailable({ reason: "The agent has no calendar service" })
       return try tryPromise({ try: () => reads.eventsBetween(window), catch: (cause) => new CalendarUnavailable({ reason: String(cause) }) })
     },
   }

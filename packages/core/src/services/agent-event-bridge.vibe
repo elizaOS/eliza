@@ -1,5 +1,5 @@
 // spec/core/services.md, "Story: Acquire a declared service"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { isPassiveConnectorSource } from "../connectors.vibe"
 import { foreign, foreignSync, promised } from "../edge.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
@@ -50,7 +50,7 @@ function reportBridgeFailure(
     {
       src: "agent-event-bridge",
       scope,
-      err: errorText(error),
+      err: formatError(error),
       ...context,
     },
     message,

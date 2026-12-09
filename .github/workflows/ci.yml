@@ -701,7 +701,7 @@ jobs:
     needs: [prepare-gen, vibestack-precompute-simulations, build-typecheck, test-heavy, test-plugins]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

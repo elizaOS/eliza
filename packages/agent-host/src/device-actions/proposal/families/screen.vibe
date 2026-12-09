@@ -191,7 +191,7 @@ function answerRequest(turn: Hearing, screen: ScreenDescription, control: Screen
   const said = unpunctuated(normalized(command)).replace(politeEnd, "")
   if (said === "" || command.includes("?") || blockedClause.test(said) || hedged.test(said) || backOutWord.test(said)) return "ScreenNotAsked"
   const layer = screen.layer ?? ""
-  const plural = wordsOf(layer.replace(quotedText, " ")).some((word) => word === "all" || Number(word) > 1)
+  const plural = wordsOf(layer.replace(quotedText, " ")).some((word) => word === "all" || word === "both" || Number(word) > 1)
   const spokenOnce = turn.message.content.channelType === "VOICE_DM" && wordsOf(said).length < 2
   if (spokenOnce || (plural && wordsOf(said).some((word) => singularWords.has(word)))) return "ScreenUnclear"
   const unaffirmed = said.replace(affirmations, "")

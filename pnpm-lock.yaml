@@ -731,6 +731,9 @@ importers:
       punycode:
         specifier: 'catalog:'
         version: 2.3.1
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
       tldts:
         specifier: 'catalog:'
         version: 7.4.16

@@ -145,9 +145,8 @@ export function normalizeAccountId(value: string | undefined | null): string {
 }
 
 export function buildAgentSessionKey(agentId: string, rest: string): string {
-  const normalizedAgentId = agentId.trim().toLowerCase()
   const normalizedRest = rest.trim().toLowerCase()
-  return `agent:${normalizedAgentId}:${normalizedRest}`
+  return `agent:${normalizeAgentId(agentId)}:${normalizedRest}`
 }
 
 export function buildAgentMainSessionKey(params: {

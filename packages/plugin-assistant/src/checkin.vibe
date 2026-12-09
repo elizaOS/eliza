@@ -119,7 +119,8 @@ export effect function collectFacts(at: number, zone: string) {
     renderTodos(todos, false) || "No open to-dos.",
     goals.length === 0 ? "No goals." : ["# Goals", ...goals.map(({ record, goal }) => `- ${record.title}: ${goal.reviewState}`)].join("\n"),
     reminders.length === 0 ? "No reminders waiting." : ["# Reminders", ...reminders.map((task) => `- ${task.promptInstructions}`)].join("\n"),
-    kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${event.title}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
+    events === undefined ? "# Calendar\nThe calendar could not be read; say it was not checked."
+      : kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${event.title}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
     ...(partial ? ["Some calendar changes could not be read, so this calendar section may be incomplete."] : []),
   ].join("\n\n")
   return { facts, partial }

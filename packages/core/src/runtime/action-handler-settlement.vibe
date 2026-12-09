@@ -29,7 +29,7 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { isProviderContextOverflowFailure, PROVIDER_CONTEXT_OVERFLOW } from "../utils/model-errors.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 import { bindEffectDelivery } from "./effect-delivery.vibe"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 
 type BufferedActionCallback = {
   response: Content
@@ -188,7 +188,7 @@ function reportCallbackDeliveryFailure(
   result: ActionResult,
   error: unknown,
 ): void {
-  const message = errorText(error)
+  const message = formatError(error)
   if (typeof runtime.reportError === "function") {
     try {
       runtime.reportError("ActionCallbackDelivery", error, {
@@ -202,7 +202,7 @@ function reportCallbackDeliveryFailure(
           src: "action-handler-settlement",
           action: action.name,
           error: message,
-          reportingError: errorText(reportingError),
+          reportingError: formatError(reportingError),
         },
         "Action callback delivery and error reporting both failed",
       )
@@ -241,7 +241,7 @@ effect function handlerFailureResult(options: SettleActionHandlerOptions, error:
   const processingDenied = isProcessingPolicyDenial(error)
   return actionFailureResult(
     options.action.name,
-    errorText(error),
+    formatError(error),
     {
       error,
       ...(contextOverflow ? { retryable: false } : {}),
@@ -275,7 +275,7 @@ export effect function settleActionHandler(options: SettleActionHandlerOptions) 
       effectContractDeclared,
     }), (cause) => fail(new Foreign({ cause }))) catch (failure) => {
       const error = thrownValue(failure)
-      callbackDeliveryFailures.push(errorText(error))
+      callbackDeliveryFailures.push(formatError(error))
       reportCallbackDeliveryFailure(options.runtime, options.action, result, error)
       return [] as Memory[]
     }
@@ -323,7 +323,7 @@ export effect function settleActionHandler(options: SettleActionHandlerOptions) 
     const error = thrownValue(admission.failure)
     return actionFailureResult(
       options.action.name,
-      errorText(error),
+      formatError(error),
       { error, retryable: false, processingDenied: true },
       {
         kind: "handler_error",
@@ -425,4 +425,4 @@ export effect function settleActionHandler(options: SettleActionHandlerOptions) 
 
 export const settleActionHandlerPromise = promised(failingAs(TypeError, settleActionHandler, ElizaError))
 
-export { errorText as stringifyActionError }
+export { formatError as stringifyActionError }

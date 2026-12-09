@@ -3,33 +3,39 @@ import type { Memory } from "../types/memory.vibe"
 
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
-const USER_REQUEST_OPEN_TAG = "<user_request>"
-const USER_REQUEST_CLOSE_TAG = "</user_request>"
 const USER_REQUEST_OPEN_TAG_RE = /<user_request>/gi
 const USER_REQUEST_CLOSE_TAG_RE = /<\/user_request>/gi
 const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
 
-function extractLastUserRequestBlock(text: string): string | null {
-  let closeStart = -1
-  for (const match of text.matchAll(USER_REQUEST_CLOSE_TAG_RE)) {
-    closeStart = match.index
+type UserRequestBounds = {
+  readonly openEnd: number
+  readonly closeStart: number
+  readonly closeEnd: number
+}
+
+function lastUserRequestBounds(text: string): UserRequestBounds | null {
+  const close = [...text.matchAll(USER_REQUEST_CLOSE_TAG_RE)].at(-1)
+  if (!close) return null
+  const closeStart = close.index
+  const open = [...text.matchAll(USER_REQUEST_OPEN_TAG_RE)].findLast(
+    (match) => match.index + match[0].length <= closeStart,
+  )
+  if (!open) return null
+  return {
+    openEnd: open.index + open[0].length,
+    closeStart,
+    closeEnd: closeStart + close[0].length,
   }
-  if (closeStart < 0) return null
-  let openEnd = -1
-  for (const match of text.matchAll(USER_REQUEST_OPEN_TAG_RE)) {
-    const end = match.index + match[0].length
-    if (end <= closeStart) openEnd = end
-  }
-  if (openEnd < 0) return null
-  const captured = text.slice(openEnd, closeStart).trim()
-  return captured.length > 0 ? captured : null
 }
 
 export function extractUserText(raw: string): string {
   let text = raw
   if (hasDocumentAugmentationEnvelope(text)) {
     const withoutLanguageSuffix = text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
-    const captured = extractLastUserRequestBlock(withoutLanguageSuffix)
+    const bounds = lastUserRequestBounds(withoutLanguageSuffix)
+    const captured = bounds
+      ? withoutLanguageSuffix.slice(bounds.openEnd, bounds.closeStart).trim()
+      : ""
     if (captured) {
       text = captured
     }
@@ -106,9 +112,7 @@ export function stripAugmentationForPersistence<
 
 export function userRequestFromAugmentedText(text: string): string {
   const trimmedEnd = text.trimEnd()
-  if (!trimmedEnd.endsWith(USER_REQUEST_CLOSE_TAG)) return text
-  const closeStart = trimmedEnd.length - USER_REQUEST_CLOSE_TAG.length
-  const openStart = trimmedEnd.lastIndexOf(USER_REQUEST_OPEN_TAG, closeStart)
-  if (openStart < 0) return text
-  return trimmedEnd.slice(openStart + USER_REQUEST_OPEN_TAG.length, closeStart).trim()
+  const bounds = lastUserRequestBounds(trimmedEnd)
+  if (!bounds || bounds.closeEnd !== trimmedEnd.length) return text
+  return trimmedEnd.slice(bounds.openEnd, bounds.closeStart).trim()
 }

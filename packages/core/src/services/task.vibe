@@ -1,5 +1,5 @@
 // spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Local timer replacement retains the earliest deadline and exact active tick"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/scheduling.md, "Retirement fences new admission and drains actual storage ownership"; spec/core/scheduling.md, "Worker bookkeeping changes its keys while retaining the operator pause"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -812,7 +812,7 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
   const newMeta: Partial<TaskMetadata> = {
     updatedAt: failedAt,
     failureCount,
-    lastError: try foreignSync(() => errorText(error)),
+    lastError: try foreignSync(() => formatError(error)),
   }
   if (!neverPause && failureCount >= maxFailures) {
     newMeta.paused = true

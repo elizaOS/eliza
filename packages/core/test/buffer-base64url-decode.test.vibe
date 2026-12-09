@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+describe("BufferUtils base64 decoding", () => {
+  it("decodes the base64url alphabet like Node Buffer base64 decoding", () => {
+    assert.deepStrictEqual(
+      Array.from(BufferUtils.fromString("-_8=", "base64")),
+      [251, 255],
+    )
+    assert.deepStrictEqual(
+      Array.from(BufferUtils.fromString("PDw_Pz8-", "base64")),
+      Array.from(BufferUtils.fromString("PDw/Pz8+", "base64")),
+    )
+  })
+})

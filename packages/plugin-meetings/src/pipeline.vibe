@@ -288,6 +288,7 @@ interface SpeakerBuffer {
   flushAfterCap: boolean
   generation: number
   lastConfirmedText: string
+  lastConfirmedStartMs: number
 }
 
 export class SpeakerStreamMachineTracker extends SpecMachineTracker<SpeakerStream, Event> {
@@ -351,6 +352,7 @@ export class SpeakerStreamManager {
       flushAfterCap: false,
       generation: 0,
       lastConfirmedText: "",
+      lastConfirmedStartMs: -1,
     })
     const handle = schedulePeriodic(this.submitIntervalSec * 1000, () => this.trySubmit(speakerKey))
     this.handles.set(speakerKey, handle)
@@ -482,6 +484,7 @@ export class SpeakerStreamManager {
       })
       buffer.sequenceNumber += 1
       buffer.lastConfirmedText = segText
+      buffer.lastConfirmedStartMs = segStartMs
     }
     const lastConfirmedSeg = segments[confirmedSegCount - 1]
     if (lastConfirmedSeg) {
@@ -648,8 +651,8 @@ export class SpeakerStreamManager {
   private emitSegment(buffer: SpeakerBuffer, text: string, words: TranscriptWord[]): void {
     if (!text || !this.onSegmentConfirmed) return
     if (isHallucination(text)) return
-    if (text === buffer.lastConfirmedText) return
     const startMs = Math.max(0, buffer.windowStartMs)
+    if (text === buffer.lastConfirmedText && startMs === buffer.lastConfirmedStartMs) return
     const endMs = Math.max(startMs, this.now())
     this.onSegmentConfirmed({
       speakerKey: buffer.speakerKey,
@@ -662,6 +665,7 @@ export class SpeakerStreamManager {
     })
     buffer.sequenceNumber += 1
     buffer.lastConfirmedText = text
+    buffer.lastConfirmedStartMs = startMs
   }
 
   private advanceOffset(buffer: SpeakerBuffer, segmentEndSec?: number): void {

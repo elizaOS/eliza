@@ -4,7 +4,7 @@
 // spec/agent/conversation/turns.md, "An interrupted reply keeps proof of an applied effect"; spec/agent/conversation/planning.md, "The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything"
 // spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"
 import {
-  defineAction, serviceContractKey, serviceOf, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type RoomHandlerLease, type State, ChannelType, executePlannedToolCall, MESSAGE_SOURCE_TRIGGER_PROMPT, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, readSystemNotice, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
+  defineAction, serviceContractKey, serviceOf, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type State, ChannelType, executePlannedToolCall, MESSAGE_SOURCE_TRIGGER_PROMPT, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, readSystemNotice, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
 } from "@elizaos/core"
 import { asksAgain, attachedDocumentBytes, attachedRead, documentTextFits, failureAnswered, followsTheReply, needsItsTelling, hostNoteLabels, markedUnanswered, offersContextRestore, partInPlace, putToTheModel, reachesTheOwner, replacesTheReply, replySource, replyStyleNote, reportsIt, settledOutcome, stampedForTheModel, type AttachedKind } from "../../gen/agent__conversation__planning.ts"
 import { carriesCutOffEffect, failureEndsTheRun, limitOriginOn, replyQuoteChars, storedFailureName } from "../../gen/agent__conversation__turns.ts"
@@ -358,10 +358,10 @@ function contextNote(message: Memory): string | undefined {
   return parts.length === 0 ? undefined : parts.join("\n")
 }
 
-function evaluateLater(runtime: AgentRuntime, message: Memory, state: State, responses: Memory[], lease: RoomHandlerLease): void {
+function evaluateLater(runtime: AgentRuntime, message: Memory, state: State, responses: Memory[]): void {
   try {
     void trackPostDeliveryTask(runtime, "turn-evaluators", (signal) => runTurnEvaluators(runtime, message, state, responses, signal),
-      { kind: "room-state", roomId: message.roomId, roomHandlerLease: lease }).catch(() => undefined)
+      { kind: "diagnostic" }).catch(() => undefined)
   } catch {
     return
   }
@@ -461,7 +461,13 @@ async function respond(
       const onStreamChunk = options?.onStreamChunk
       try {
         signal.throwIfAborted()
-        const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" })
+        const actions = offeredActions(runtime, message, actionGate)
+        const [recent, rawAttachments, quote, composedState] = await Promise.all([
+          runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" }),
+          Promise.all((message.content.attachments ?? []).map((media) => readAttachment(runtime, media))),
+          options?.replyTarget === undefined ? Promise.resolve(undefined) : replyQuote(runtime, options.replyTarget),
+          runtime.composeState(message, [], true, true),
+        ])
         const sources = (await Promise.all(recent.slice().reverse().map(async (previous, position) => {
           const content = previous.id === message.id ? "" : await spoken(runtime, previous)
           return content ? [{ id: previous.id ?? "", fromUser: previous.entityId !== runtime.agentId, text: content, position, storedAt: storedAtOf(previous) }] : []
@@ -477,15 +483,14 @@ async function respond(
           const read = unanswered.has(id) ? `${unansweredMark} ${text}` : text
           return [{ role: "user", content: stampedForTheModel(fromUser, storedAt) ? stampedMessage(read, storedAt, clock.zone, clockYear) : read }]
         })
-        const actions = offeredActions(runtime, message, actionGate)
-        const attachments = attachmentParts(await Promise.all((message.content.attachments ?? []).map((media) => readAttachment(runtime, media))))
+        const attachments = attachmentParts(rawAttachments)
         const hostNotes = hostNotesOf([
-          options?.replyTarget === undefined ? undefined : await replyQuote(runtime, options.replyTarget),
+          quote,
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           contextNote(message), spokenNote(message), clock.line, options?.deviceContext, ...actionNotes(runtime, message, actions), options?.taskContext,
           window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && window.deferred.length > 0 ? { kind: "restoreContext" } : undefined) : undefined,
         ])
-        state = await runtime.composeState(message, [], true, true)
+        state = composedState
         const recapOptions = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
         const recap = recapOptions === undefined ? undefined : await readCommunicationsRecap(runtime, {
           message, state, userRoles: roles, activeContexts: ["general", "slack", "telegram", "inbox"],
@@ -548,7 +553,7 @@ async function respond(
           ? { status: "completed" as const, effects: terminal.effects }
           : { status: "denied" as const, reason: "reply_not_admitted", effects: terminal.effects }
         await terminal.request(outcome)
-        if (result.success) evaluateLater(runtime, message, state, responseMessages, lease)
+        if (result.success) evaluateLater(runtime, message, state, responseMessages)
         return {
           didRespond: result.success, responseContent: result.success ? { text: replyText, ...(untoldActions.length === 0 ? {} : { untoldActions }) } : null, responseMessages,
           actionResults: [...ran, result], outcome,
@@ -567,7 +572,7 @@ async function respond(
         if (!signal.aborted && !failureEndsTheRun(responseMessages.length > 0)) {
           const answered = { status: "completed" as const, effects: terminal.effects }
           await terminal.request(answered).catch((cause: unknown) => runtime.reportError("MessageService.respond", cause, { roomId: message.roomId, messageId: message.id }))
-          if (state !== undefined) evaluateLater(runtime, message, state, responseMessages, lease)
+          if (state !== undefined) evaluateLater(runtime, message, state, responseMessages)
           return { didRespond: true, responseContent: { text: written }, responseMessages, outcome: answered }
         }
         const applied = carriesCutOffEffect(signal.aborted || kind !== undefined, hasFreshAppliedEffect(outcome.effects, began, Date.now()))

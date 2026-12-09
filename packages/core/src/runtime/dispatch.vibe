@@ -36,7 +36,7 @@ import { ProviderStateComposer } from "./state-composition.vibe"
 import type { Store } from "./store.vibe"
 import type { TurnAbortedError } from "./turn-aborted-error.vibe"
 import type { UnstableJson } from "./context-hash.vibe"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 
 export error EmptyGenerateTextInput { message: string }
 export error StructuredPromptExecutorMissing { message: string }
@@ -292,7 +292,7 @@ effect function admitModeAction(run: ModeRun, action: Action): boolean!(ElizaErr
   if (Result.isFailure(validation)) {
     const err = validation.failure.cause
     runtime.logger.warn(
-      { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: errorText(err) },
+      { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: formatError(err) },
       "runActionsByMode validate failed",
     )
     runtime.reportError("AgentRuntime.modeActionValidate", err, { action: action.name, mode })
@@ -385,7 +385,7 @@ effect function runModeAction(run: ModeRun, action: Action, composedState: State
   let outcome: ModeOutcome
   if (Result.isFailure(executed)) {
     const err = thrownValue(executed.failure)
-    outcome = { success: false, errorMsg: errorText(err) }
+    outcome = { success: false, errorMsg: formatError(err) }
     runtime.logger.warn(
       { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: outcome.errorMsg },
       "runActionsByMode handler failed",
