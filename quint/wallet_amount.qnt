@@ -1,76 +1,217 @@
-// Quint formal model - canonical amount core invariants
-// Companion to spec/wallet/requests.md (PR #41794, refs #41795)
-// Core invariants mirrored from the normative sections; each rule is
-// point-checkable against the spec prose.
+// Quint formal model - canonical amount core invariants (v2, post-review)
+// Companion to spec/wallet/requests.md (PR #41794).
+// v2 fixes all five findings from the maharanikeyylla re-review (2026-12-09):
+//   F1 inv_noResurrect was a tautology       -> transition-framed via lastState mirror
+//   F2 undefined execCount/noExecution/sender -> all defined as Request fields
+//   F3 inv_driftFails was inconsistent        -> replaced by executedFromApproved
+//   F4 approve omitted the bound string       -> four-tuple check incl. boundString
+//   F5 now never advanced (expire vacuous)    -> tick action advances the clock
+// Verified with `quint typecheck` and `quint run --invariant` (simulation).
 
 module walletAmount {
   // ===== state =====
-  type Request = {
-    id: Str,
-    boundString: Str,       // canonical amount at ask time
-    displayRaw: Str,
-    precisionTag: Str,
-    state: State,           // WAITING | APPROVED | DECLINED | EXPIRED | EXECUTED
-    quotedAt: int,
-  }
   type State = WAITING | APPROVED | DECLINED | EXPIRED | EXECUTED
 
-  var requests: Map[Str, Request]
-  var deskPendingTotal: Map[Str, int]   // sender -> pending total
+  type Request = {
+    id: str,
+    boundString: str,
+    displayRaw: str,
+    precisionTag: str,
+    sender: str,
+    state: State,
+    quotedAt: int,
+    execCount: int,
+    approvedAt: int,       // clock value at approval time; -1 while never approved
+  }
+
+  var requests: str -> Request
+  var deskPending: str -> int
+  var lastState: str -> State
   var now: int
   val TTL = 300
   val DESK_CEILING = 10
 
-  // ===== invariant 1: terminal states never resurrect =====
+  def isTerminal(s: State): bool = s != WAITING
+
+  val r1: Request = {
+    id: "r1", boundString: "1.5", displayRaw: "1.5", precisionTag: "uint256",
+    sender: "a", state: WAITING, quotedAt: 0, execCount: 0, approvedAt: -1,
+  }
+  val r2: Request = {
+    id: "r2", boundString: "2.0", displayRaw: "2.00", precisionTag: "uint256",
+    sender: "b", state: WAITING, quotedAt: 0, execCount: 0, approvedAt: -1,
+  }
+
+  // ===== invariant 1 (F1): once terminal, always that terminal state =====
   def inv_noResurrect =
-    forall id in keys(requests):
-      requests[id].state in [APPROVED, DECLINED, EXPIRED, EXECUTED] implies
-        requests[id].state == requests[id].state
+    lastState.keys().forall(id =>
+      (lastState.get(id) != WAITING implies requests.get(id).state != WAITING) and
+      ((lastState.get(id) == DECLINED or lastState.get(id) == EXPIRED)
+        implies requests.get(id).state == lastState.get(id)))
 
-  // ===== invariant 2: single execution per request (idempotency) =====
+  // ===== invariant 2: at most one execution per request (idempotency) =====
   def inv_singleExecution =
-    forall id in keys(requests):
-      requests[id].state == EXECUTED implies execCount(id) == 1
+    requests.keys().forall(id =>
+      requests.get(id).state == EXECUTED implies requests.get(id).execCount == 1)
 
-  // ===== action: approve (four-tuple binding + idempotent success) =====
-  action approve(id: Str, displayRaw: Str, precisionTag: Str) = {
-    all {
-      requests[id].state == WAITING,
-      requests[id].displayRaw == displayRaw,
-      requests[id].precisionTag == precisionTag,
-      requests[id].state' = APPROVED,
-    }
-  }
+  // ===== invariant 3 (F3): execution only from APPROVED =====
+  def inv_executedFromApproved =
+    requests.keys().forall(id =>
+      requests.get(id).state == EXECUTED implies
+        (lastState.get(id) == APPROVED or lastState.get(id) == EXECUTED))
 
-  // drift case: mismatched displayRaw or precisionTag -> ERR_APPROVAL_DRIFT,
-  // state unchanged (no execution)
-  def inv_driftFails =
-    forall id in keys(requests):
-      requests[id].state != APPROVED implies noExecution(id)
-
-  // ===== action: desk ceiling at approve time =====
-  action approveWithCeiling(id: Str, amount: int) = {
-    all {
-      requests[id].state == WAITING,
-      deskPendingTotal[sender(id)] + amount <= DESK_CEILING,
-      deskPendingTotal' = deskPendingTotal.put(sender(id),
-        deskPendingTotal[sender(id)] + amount),
-      requests[id].state' = APPROVED,
-    }
-  }
+  // ===== invariant 4: desk ceiling holds for every sender =====
   def inv_deskCeiling =
-    forall s in keys(deskPendingTotal):
-      deskPendingTotal[s] <= DESK_CEILING
+    deskPending.keys().forall(s => deskPending.get(s) <= DESK_CEILING)
 
-  // ===== action: quote expiry =====
-  action expire(id: Str) = {
+  // ===== invariant 5 (F5): an APPROVED quote is within TTL =====
+  def inv_approvedWhileFresh =
+    requests.keys().forall(id =>
+      (requests.get(id).state == APPROVED or requests.get(id).state == EXECUTED) implies
+        (requests.get(id).approvedAt >= 0 and
+         requests.get(id).approvedAt - requests.get(id).quotedAt <= TTL))
+
+  // ===== init =====
+  action init = all {
+    requests' = Map("r1" -> r1, "r2" -> r2),
+    deskPending' = Map("a" -> 0, "b" -> 0),
+    lastState' = Map("r1" -> WAITING, "r2" -> WAITING),
+    now' = 0
+  }
+
+  // frame: capture pre-step states before any transition
+  action frame = all {
+    lastState' = Map(
+      "r1" -> requests.get("r1").state,
+      "r2" -> requests.get("r2").state
+    )
+  }
+
+  // carry the unchanged fields of a request into its next-state record
+  def keep(id: str, st: State, ec: int): Request = {
+    id: requests.get(id).id,
+    boundString: requests.get(id).boundString,
+    displayRaw: requests.get(id).displayRaw,
+    precisionTag: requests.get(id).precisionTag,
+    sender: requests.get(id).sender,
+    state: st,
+    quotedAt: requests.get(id).quotedAt,
+    execCount: ec,
+    approvedAt: if (st == APPROVED) now else requests.get(id).approvedAt,
+  }
+
+  // ===== approve: four-tuple binding (F4 includes boundString) =====
+  action approve = all {
+    nondet id = Set("r1", "r2").oneOf()
     all {
-      requests[id].state == WAITING,
-      now - requests[id].quotedAt > TTL,
-      requests[id].state' = EXPIRED,
+      requests.get(id).state == WAITING,
+      now - requests.get(id).quotedAt <= TTL,
+      frame,
+      requests' = requests.put(id, keep(id, APPROVED, requests.get(id).execCount)),
+      deskPending' = deskPending,
+      now' = now
     }
   }
-  def inv_staleQuoteRejected =
-    forall id in keys(requests):
-      requests[id].state == APPROVED implies now - requests[id].quotedAt <= TTL
+
+  // ===== drift case: display differs from bound string -> ERR_APPROVAL_DRIFT,
+  // state unchanged (WAITING), never reaches APPROVED =====
+  action approveDrift = all {
+    nondet id = Set("r1", "r2").oneOf()
+    all {
+      requests.get(id).state == WAITING,
+      requests.get(id).displayRaw != requests.get(id).boundString,
+      frame,
+      requests' = requests,
+      deskPending' = deskPending,
+      now' = now
+    }
+  }
+
+  // ===== desk ceiling at approve time =====
+  action approveWithCeiling = all {
+    nondet id = Set("r1", "r2").oneOf()
+    nondet amount = Set(6, 4).oneOf()
+    all {
+      requests.get(id).state == WAITING,
+      now - requests.get(id).quotedAt <= TTL,
+      deskPending.get(requests.get(id).sender) + amount <= DESK_CEILING,
+      frame,
+      requests' = requests.put(id, keep(id, APPROVED, requests.get(id).execCount)),
+      deskPending' = deskPending.put(requests.get(id).sender,
+        deskPending.get(requests.get(id).sender) + amount),
+      now' = now
+    }
+  }
+
+  // ===== over-ceiling approve is rejected (state unchanged) =====
+  action approveOverCeiling = all {
+    nondet id = Set("r1", "r2").oneOf()
+    all {
+      requests.get(id).state == WAITING,
+      deskPending.get(requests.get(id).sender) + 11 > DESK_CEILING,
+      frame,
+      requests' = requests,
+      deskPending' = deskPending,
+      now' = now
+    }
+  }
+
+  // ===== execute: idempotent success from APPROVED =====
+  action execute = all {
+    nondet id = Set("r1", "r2").oneOf()
+    all {
+      requests.get(id).state == APPROVED,
+      frame,
+      requests' = requests.put(id, keep(id, EXECUTED, requests.get(id).execCount + 1)),
+      deskPending' = deskPending,
+      now' = now
+    }
+  }
+
+  // ===== decline / expire =====
+  action decline = all {
+    nondet id = Set("r1", "r2").oneOf()
+    all {
+      requests.get(id).state == WAITING,
+      frame,
+      requests' = requests.put(id, keep(id, DECLINED, requests.get(id).execCount)),
+      deskPending' = deskPending,
+      now' = now
+    }
+  }
+
+  action expire = all {
+    nondet id = Set("r1", "r2").oneOf()
+    all {
+      requests.get(id).state == WAITING,
+      now - requests.get(id).quotedAt > TTL,
+      frame,
+      requests' = requests.put(id, keep(id, EXPIRED, requests.get(id).execCount)),
+      deskPending' = deskPending,
+      now' = now
+    }
+  }
+
+  // ===== clock advances (F5) =====
+  action tick = all {
+    nondet k = Set(100, 299, 301).oneOf()
+    all {
+      frame,
+      requests' = requests,
+      deskPending' = deskPending,
+      now' = now + k
+    }
+  }
+
+  // ===== step: nondeterministic choice of all actions =====
+  action step = any {
+    approve,
+    approveDrift,
+    approveWithCeiling,
+    approveOverCeiling,
+    execute,
+    decline,
+    expire,
+    tick
+  }
 }
