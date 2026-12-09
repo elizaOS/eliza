@@ -727,7 +727,10 @@ async function respond(
           const currentLine = formatGroupEnvelope(asked, storedAtOf(message) || began, clock.zone, currentSpeaker, primaryRoleOf(callerRoles), String(message.entityId))
           currentBody = [...coalescedLines, currentLine].join("\n")
         } else {
-          currentBody = asked
+          const currentStoredAt = storedAtOf(message)
+          currentBody = !pathEActive && stampedForTheModel(true, currentStoredAt)
+            ? stampedMessage(asked, currentStoredAt, clock.zone, clockYear)
+            : asked
         }
         const latest = said(attachments.parts, currentBody, hostNotes)
         if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
