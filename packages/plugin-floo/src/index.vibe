@@ -1,0 +1,37 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import type { Plugin } from "@elizaos/core"
+import { createMcpPlugin, type McpHttpServerConfig, type McpServiceOptions } from "@elizaos/plugin-mcp"
+
+export const FLOO_MCP_URL = "https://api.getfloo.com/mcp"
+export const FLOO_SERVER_ID = "floo"
+
+export function createFlooFetch(apiKey: string): typeof fetch {
+  return (input, init) => {
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    headers.set("Authorization", `Bearer ${apiKey}`)
+    return fetch(input, { ...init, headers })
+  }
+}
+
+export function flooServerConfig(apiKey: string): McpHttpServerConfig {
+  return { transport: "HttpTransport", url: FLOO_MCP_URL, fetch: createFlooFetch(apiKey) }
+}
+
+export function flooMcpOptions(apiKey: string): McpServiceOptions {
+  return { servers: { [FLOO_SERVER_ID]: flooServerConfig(apiKey) } }
+}
+
+export function createFlooPlugin(apiKey: string): Plugin {
+  const plugin = createMcpPlugin(flooMcpOptions(apiKey))
+  return {
+    ...plugin,
+    name: "@elizaos/plugin-floo",
+    description: "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP.",
+  }
+}
+
+export function flooPluginFromEnv(env: Readonly<Record<string, string | undefined>>): Plugin {
+  return createFlooPlugin(env.FLOO_KEY ?? "")
+}
+
+export default createFlooPlugin

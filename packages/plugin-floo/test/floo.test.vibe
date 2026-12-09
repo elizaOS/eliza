@@ -1,0 +1,34 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { createFlooFetch, createFlooPlugin, FLOO_MCP_URL, flooMcpOptions, flooServerConfig } from "../src/index.vibe"
+
+it("Floo is configured as an explicitly enabled Streamable HTTP MCP server (spec/mcp/index.md, \"Story: Call an explicitly enabled server with valid tool arguments\")", () => {
+  const config = flooServerConfig("test-key")
+  assert.strictEqual(config.transport, "HttpTransport")
+  assert.strictEqual(config.url, FLOO_MCP_URL)
+  assert.strictEqual(config.url, "https://api.getfloo.com/mcp")
+  const options = flooMcpOptions("test-key")
+  assert.deepStrictEqual(Object.keys(options.servers ?? {}), ["floo"])
+})
+
+it("Floo requests carry the FLOO_KEY bearer credential (spec/mcp/index.md, \"Story: Call an explicitly enabled server with valid tool arguments\")", async () => {
+  const seen: { authorization: string | null } = { authorization: null }
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (_input, init) => {
+    seen.authorization = new Headers(init?.headers).get("Authorization")
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+  }
+  try {
+    await createFlooFetch("test-key")(FLOO_MCP_URL, { method: "POST" })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.strictEqual(seen.authorization, "Bearer test-key")
+})
+
+it("The Floo plugin reuses the MCP plugin surface under its own name (spec/mcp/index.md, \"Configured MCP servers and discovered tools are exposed through the MCP service and provider\")", () => {
+  const plugin = createFlooPlugin("test-key")
+  assert.strictEqual(plugin.name, "@elizaos/plugin-floo")
+  assert.strictEqual(plugin.services?.length, 1)
+  assert.strictEqual(plugin.providers?.length, 1)
+})
