@@ -707,6 +707,10 @@
         "61e9417bbdcb",
         "d981bffc05e8"
       ],
+      "Story: Get one account on first sign-in / A deployment may grant lifetime Pro after proof of an email at its configured domain": [
+        "9df830aed9a9",
+        "ab7b12fe8225"
+      ],
       "## Story: Read my account": [
         "4148f623e643"
       ],
@@ -1101,9 +1105,9 @@
         "cdaf68291d6b",
         "175584eb03da"
       ],
-      "Story: Answer with the backend the host chose / A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one": [
-        "1dbabea5d21f",
-        "875d2c8eab00",
+      "Story: Answer with the backend the host chose / A call on a Cerebras route sends the prompt cache key its caller names, and no call invents one": [
+        "c47502e28ddb",
+        "c29a45abed96",
         "e12833cdb7bd"
       ],
       "Story: Answer with the backend the host chose / A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool": [
@@ -1281,7 +1285,7 @@
         "18a1683a77d8"
       ],
       "Story: Remember what of a spoken reply was heard / The heard part and the unheard remainder together are the whole reply": [
-        "c6424f3160cb",
+        "4e5281f6d6ec",
         "2fb8bd0d786e",
         "03468715bdd6"
       ],
@@ -1620,8 +1624,8 @@
         "096f47483ecb"
       ],
       "Story: Ask the agent to do something and hear what happened / The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything": [
-        "8b19b11475c7",
-        "011392d6aff6",
+        "9a9e5e57ee22",
+        "211a0e89aa2b",
         "7f4089c2f351"
       ],
       "Story: Ask the agent to do something and hear what happened / Every offered action's parameters name the fields the action reads": [
@@ -1630,7 +1634,7 @@
         "30fd2c1e4dcb"
       ],
       "Story: Ask the agent to do something and hear what happened / Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history": [
-        "e53d87358639",
+        "8db40c538a33",
         "f24042e97213"
       ],
       "Story: Ask the agent to do something and hear what happened / A spoken message asks the model for one short spoken turn, and a typed message never does": [
@@ -1638,8 +1642,8 @@
         "8ac1bcd12ec7"
       ],
       "Story: Ask the agent to do something and hear what happened / A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing": [
-        "d1850fb6f43f",
-        "19c3c90c2eee"
+        "840c30acc167",
+        "3ca42fe9603b"
       ],
       "Story: Ask the agent to do something and hear what happened / Every planner call asks the model at temperature zero, unless the model takes only its default": [
         "5257e428d7f0",
@@ -1659,11 +1663,11 @@
         "a8b622470fb2"
       ],
       "Story: Ask the agent to do something and hear what happened / A message of the person that got no reply reaches the model marked unanswered, so each turn answers its own message": [
-        "ed525660a711",
+        "3228261654dd",
         "af4e7472c483"
       ],
       "Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended": [
-        "6731849e1c75",
+        "0687efeb2304",
         "ef03a029f46b",
         "bad42a29b7ca"
       ],
@@ -1695,6 +1699,10 @@
         "028fa98ad3ec",
         "089625d329b0",
         "b974ebd9fc76"
+      ],
+      "Story: Ask the agent to do something and hear what happened / A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure": [
+        "f75eabf9410b",
+        "6cee77a7a8da"
       ],
       "Story: Ask the agent to do something and hear what happened / A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it": [
         "13172691a2a9",
@@ -1781,7 +1789,7 @@
         "45f7af169a6e"
       ],
       "Story: Ask what time it is and hear my own clock / What the person said earlier reaches the model with the minute it was said, on the turn's clock": [
-        "13c02ccf3b43",
+        "d093772b1c26",
         "9f8de1da0ce1"
       ],
       "Story: Ask what time it is and hear my own clock / A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort": [
@@ -11742,6 +11750,10 @@
       "Story: Keep a long conversation within reach on a host with no reviewer / A note about one request leaves the view with that request": [
         "2a02c76c9e6b",
         "c7a92684cbb1"
+      ],
+      "Story: Keep a long conversation within reach on a host with no reviewer / A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim": [
+        "abbce9f6224a",
+        "9d678e0f80bf"
       ],
       "## Story: Know when each earlier message was said": [
         "9cbc5805d016"

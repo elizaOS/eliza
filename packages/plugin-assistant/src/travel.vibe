@@ -88,10 +88,12 @@ function travelPrompt(text: string, today: string | undefined): string {
   ].join("\n")
 }
 
+const travelCuePattern = /\b(?:travel(?:l?ing|ed|s)?|trip|vacation|holiday|flight|flying|flew|away|out\s+of\s+(?:town|office)|ooo|i['’]?m\s+out|out\s+for\s+a\s+while|back\s+(?:home|in\s+(?:town|the\s+office)|from)|returned|returning|home\s+now|leaving\s+for|heading\s+(?:to|out)|abroad|overseas)\b/iu
+
 export const ownerTravelEvaluator = defineEvaluator(travelInstance, {
   description: "Keeps the trip the owner states, such as \"I'm traveling until November 21st\", and ends it when they say they are back.",
   inputScope: "current_message",
-  shouldRun: isOwnerFactTurn,
+  shouldRun: async (context) => (await isOwnerFactTurn(context)) && travelCuePattern.test(context.message.content.text ?? ""),
   prepare: async ({ runtime }) => ({ today: await onAgent(runtime, effect {
     const now = try (try Facts).now()
     return civilDate(now, try ownerClockAt(now))
