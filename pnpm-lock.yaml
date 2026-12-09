@@ -719,6 +719,9 @@ importers:
       '@effect/platform-node-shared':
         specifier: 4.1.1
         version: 4.1.1(bufferutil@4.2.0)(effect@4.1.1)(utf-8-validate@6.1.0)
+      '@elizaos/agent':
+        specifier: workspace:*
+        version: link:../agent
       effect:
         specifier: 4.1.1
         version: 4.1.1
@@ -747,9 +750,6 @@ importers:
       '@effect/vitest':
         specifier: 4.1.1
         version: 4.1.1(effect@4.1.1)(vitest@5.1.0)
-      '@elizaos/agent':
-        specifier: workspace:*
-        version: link:../agent
       '@elizaos/agent-host':
         specifier: workspace:*
         version: link:../agent-host
