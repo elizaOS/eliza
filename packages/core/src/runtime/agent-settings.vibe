@@ -302,7 +302,7 @@ function toSecretStrings(values: Record<string, unknown> | undefined): Record<st
   const result: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(values ?? {})) {
     if (typeof value === "string" && isCredentialKey(key)) result[key] = value
-    }
+  }
   return result
 }
 
@@ -326,7 +326,7 @@ export effect function createSecretSwapSession(conversation?: string): SecretSwa
     ...toSecretStrings(runtime.character.secrets),
   }
   return new SecretSwapSession({
-    ...(stableKey === undefined ? {} : { stableKey }),
+      ...(stableKey === undefined ? {} : { stableKey }),
     knownSecrets,
     exemptValues: parseSecretSwapExemptValues(try instanceSetting(SECRET_SWAP_EXEMPT_VALUES_SETTING)),
   })
