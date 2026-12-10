@@ -658,4 +658,63 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+  it('a bridge count that falls below the baseline after an external read does not hide the next message (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-rebase-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "rebase-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+
+      const before = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual((before.body as { chats: Array<{ unread: number }> }).chats[0]?.unread, 2)
+
+      const readReply = await callRoute("POST", "/api/signal/account/read", { body: { chat: `aci:${PEER_UUID}`, upTo: 1700000005000 } })
+      assert.strictEqual(readReply.status, 200)
+
+      bridge.state.chatUnread = 0
+      const externalRead = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual((externalRead.body as { chats: Array<{ unread: number }> }).chats[0]?.unread, 0)
+
+      bridge.state.chatUnread = 1
+      const after = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual((after.body as { chats: Array<{ unread: number }> }).chats[0]?.unread, 1)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+  it('marking a chat read before its list loads still clears its unread count (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-unlisted-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "unlisted-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+
+      const readReply = await callRoute("POST", "/api/signal/account/read", { body: { chat: `aci:${PEER_UUID}`, upTo: 1700000005000 } })
+      assert.strictEqual(readReply.status, 200)
+      assert.strictEqual((readReply.body as { unread: number }).unread, 0)
+
+      const afterMark = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual((afterMark.body as { chats: Array<{ unread: number }> }).chats[0]?.unread, 0)
+
+      bridge.state.chatUnread = 3
+      const after = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual((after.body as { chats: Array<{ unread: number }> }).chats[0]?.unread, 1)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
 })

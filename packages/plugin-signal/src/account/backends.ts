@@ -742,6 +742,13 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   }
 }
 
+function rebaseUnreadBaseline(state: LoopbackState, wireId: string, overlay: LoopbackChatOverlay | undefined, bridgeUnread: number): number | undefined {
+  const baseline = overlay?.unreadBaseline
+  if (baseline === undefined || bridgeUnread >= baseline) return baseline
+  state.chatOverlays.set(wireId, { ...overlay, unreadBaseline: bridgeUnread })
+  return bridgeUnread
+}
+
 function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | undefined {
   const rec = asRecord(raw)
   const rawId = (readStr(rec, "id") ?? readStr(rec, "chat"))?.trim()
@@ -760,7 +767,8 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
   const rawAci = readStr(rec, "aci")?.trim()
   const aci = rawAci !== undefined && rawAci !== "" ? normalizeWireChatId(rawAci) : undefined
   const bridgeUnread = Math.max(0, Math.trunc(readNum(rec, "unreadCount") ?? readNum(rec, "unread") ?? 0))
-  const unread = overlay?.unreadBaseline !== undefined ? Math.max(0, bridgeUnread - overlay.unreadBaseline) : bridgeUnread
+  const unreadBaseline = rebaseUnreadBaseline(state, wireId, overlay, bridgeUnread)
+  const unread = unreadBaseline !== undefined ? Math.max(0, bridgeUnread - unreadBaseline) : bridgeUnread
   let lastMessage: SignalMessage | undefined
   if (typeof rec.lastMessage === "object" && rec.lastMessage !== null) {
     lastMessage = decodeBridgeMessage(rec.lastMessage, wireId, state)
@@ -1081,6 +1089,21 @@ function pruneStagedAttachments(state: LoopbackState, now: number): void {
   }
 }
 
+async function fetchUnlistedChat(
+  state: LoopbackState,
+  bridgeJson: LoopbackCtx["bridgeJson"],
+  wire: string,
+  signal: AbortSignal | undefined,
+): Promise<SignalChat | undefined> {
+  const body = await bridgeJson("GET", "/chats?limit=200", undefined, signal).catch(() => undefined)
+  if (body === undefined || !Array.isArray(body.chats)) return undefined
+  for (const item of body.chats) {
+    const decoded = decodeBridgeChat(item, state)
+    if (decoded !== undefined && decoded.chat === wire) return decoded
+  }
+  return undefined
+}
+
 function loopbackChatMethods(ctx: LoopbackCtx): Pick<
   SignalUserApi,
   | "chats" | "chat" | "createChat" | "pinChat" | "muteChat" | "archiveChat"
@@ -1353,14 +1376,15 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       emit({ kind: "changed", chat: wire })
       return Promise.resolve()
     },
-    markRead(chat, upTo) {
+    async markRead(chat, upTo, signal) {
       const wire = normalizeWireChatId(chat)
-      const current = state.chats.get(wire)
       const prev = state.chatOverlays.get(wire) ?? {}
-      state.chatOverlays.set(wire, { ...prev, unreadBaseline: (prev.unreadBaseline ?? 0) + (current?.unread ?? 0) })
+      const current = state.chats.get(wire) ?? (await fetchUnlistedChat(state, bridgeJson, wire, signal))
+      const read = current?.unread ?? 0
+      state.chatOverlays.set(wire, { ...prev, unreadBaseline: (prev.unreadBaseline ?? 0) + read })
       if (current !== undefined) state.chats.set(wire, { ...current, unread: 0 })
       emit({ kind: "read", chat: wire })
-      return Promise.resolve({ unread: 0, readUpTo: upTo })
+      return { unread: 0, readUpTo: upTo }
     },
     sendTyping: () => Promise.resolve(),
     uploadAttachment(mime, base64, fileName) {
