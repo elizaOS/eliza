@@ -622,7 +622,7 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
     
-  it('delete request decision survives the next chats refresh (spec/signal/chats.md, "accept/delete message requests")', async () => {
+  it('delete request decision survives the next chats refresh (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
   const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-delete-request-"))
   try {
