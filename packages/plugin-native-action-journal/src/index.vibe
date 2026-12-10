@@ -57,6 +57,20 @@ export effect function reserveJournalEntry(
 
 export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
   const journal = try Machine
+  const current = try journal.get()
+  if (current.tag === "Applying" && current.attemptId === attemptId) {
+    // Replay of the same attempt: the first call may have failed at the
+    // durable client after the machine transitioned, so re-drive the
+    // client write instead of refusing the retry (as reserve/finish do).
+    if (client !== undefined) {
+      try tryPromise(() => client.markApplying({
+        scope: current.reserved.ownerScope,
+        proposalId: current.reserved.proposalId,
+        attemptId: current.attemptId,
+      }))
+    }
+    return current
+  }
   const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot mark applying with attempt "${attemptId}" from phase ${error.state.tag}.`,
