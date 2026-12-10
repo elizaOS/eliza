@@ -1,0 +1,108 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/pluginServices.md, "Story: Retry and reload plugins without losing epoch ownership"
+import { assert, it } from "@effect/vitest"
+import {
+  AgentRuntime,
+  Foreign,
+} from "../src/index.vibe"
+
+it.live('A failed plugin registration does not steal the previous owner’s message connector: the owner keeps its claim and the runtime keeps the connector (spec/core/plugins.md, "Story: Load and roll back a plugin")', () => effect {
+  const run = effect {
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Alpha",
+          bio: ["test"],
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const ownerPlugin = {
+      name: "r26-connector-owner",
+      description: "Owns connector source r26-connector-source",
+      init: async (_config: Record<string, string>, hostRuntime: AgentRuntime) => {
+        hostRuntime.registerMessageConnector({ source: "r26-connector-source" })
+      },
+    }
+    const failingPlugin = {
+      name: "r26-connector-claimant",
+      description: "Claims the same connector source, then fails",
+      init: async (_config: Record<string, string>, hostRuntime: AgentRuntime) => {
+        hostRuntime.registerMessageConnector({ source: "r26-connector-source" })
+        throw new Error("r26 claimant init boom")
+      },
+    }
+    const outcome = try Effect.tryPromise({
+      try: async () => {
+        await runtime.registerPlugin(ownerPlugin)
+        let claimantFailed = false
+        try {
+          await runtime.registerPlugin(failingPlugin)
+        } catch {
+          claimantFailed = true
+        }
+        return {
+          claimantFailed,
+          claimantOwned: runtime.getPluginOwnership(failingPlugin.name)?.pluginName ?? null,
+          ownerSources: (runtime.getPluginOwnership(ownerPlugin.name)?.messageConnectors ?? []).map((connector) => connector.source),
+          runtimeSources: runtime.getMessageConnectors().map((connector) => connector.source),
+        }
+      },
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(outcome, {
+      claimantFailed: true,
+      claimantOwned: null,
+      ownerSources: ["r26-connector-source"],
+      runtimeSources: ["r26-connector-source"],
+    })
+  }
+
+  try run
+})
+
+it.live('A successful plugin registration still takes over a connector source from the previous owner (spec/core/pluginServices.md, "Story: Retry and reload plugins without losing epoch ownership")', () => effect {
+  const run = effect {
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Alpha",
+          bio: ["test"],
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const ownerPlugin = {
+      name: "r26-connector-owner",
+      description: "Owns connector source r26-connector-source",
+      init: async (_config: Record<string, string>, hostRuntime: AgentRuntime) => {
+        hostRuntime.registerMessageConnector({ source: "r26-connector-source" })
+      },
+    }
+    const takeoverPlugin = {
+      name: "r26-connector-takeover",
+      description: "Claims the same connector source and succeeds",
+      init: async (_config: Record<string, string>, hostRuntime: AgentRuntime) => {
+        hostRuntime.registerMessageConnector({ source: "r26-connector-source" })
+      },
+    }
+    const outcome = try Effect.tryPromise({
+      try: async () => {
+        await runtime.registerPlugin(ownerPlugin)
+        await runtime.registerPlugin(takeoverPlugin)
+        return {
+          ownerSources: (runtime.getPluginOwnership(ownerPlugin.name)?.messageConnectors ?? []).map((connector) => connector.source),
+          takeoverSources: (runtime.getPluginOwnership(takeoverPlugin.name)?.messageConnectors ?? []).map((connector) => connector.source),
+          runtimeSources: runtime.getMessageConnectors().map((connector) => connector.source),
+        }
+      },
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(outcome, {
+      ownerSources: [],
+      takeoverSources: ["r26-connector-source"],
+      runtimeSources: ["r26-connector-source"],
+    })
+  }
+
+  try run
+})
