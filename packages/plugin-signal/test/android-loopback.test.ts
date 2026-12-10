@@ -638,7 +638,8 @@ describe("Android loopback Signal bridge adapter", () => {
         const beforeBody = beforeReply.body as { chats: Array<{ chat: string }> }
         assert.strictEqual(beforeBody.chats.length, 1)
         assert.strictEqual(beforeBody.chats[0]?.chat, `aci:${PEER_UUID}`)
-        const deleteReply = await callRoute("POST", `/api/signal/account/chats/aci:${PEER_UUID}/request`, {
+      const deleteReply = await callRoute("POST", "/api/signal/account/chats/{id}/request", {
+        parameters: [["id", `aci:${PEER_UUID}`]],
           body: { decision: "delete" },
         })
         assert.strictEqual(deleteReply.status, 200)
