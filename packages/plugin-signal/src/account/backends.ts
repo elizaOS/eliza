@@ -1305,6 +1305,7 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
         if (new Set(attachmentIds).size !== attachmentIds.length) {
           throw new SignalWireError(400, "INVALID_ARGUMENT", "Duplicate attachment IDs are not allowed.")
         }
+        pruneStagedAttachments(state, Date.now());
         const resolved: StagedLoopbackAttachment[] = []
         for (const attId of attachmentIds) {
           const staged = state.stagedAttachments.get(attId)
@@ -1381,6 +1382,7 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       })
     },
     async getAttachment(id, signal) {
+      pruneStagedAttachments(state, Date.now());
       const staged = state.stagedAttachments.get(id)
       if (staged !== undefined) {
         return {
