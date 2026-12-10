@@ -254,8 +254,6 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
       const throughToday = { from: noon, to: "2026-11-23" }
       const dateFilter = try decodeFilesFilter(throughToday)
       const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
-      // Date.parse rolls these into the next month/day; the filter must refuse
-      // them instead of silently moving its window.
       const rolledDay = try Effect.flip(decodeFilesFilter({ from: "2026-02-31" }))
       const rolledLeapDay = try Effect.flip(decodeFilesFilter({ to: "2026-02-29" }))
       const rolledHour = try Effect.flip(decodeFilesFilter({ from: "2026-11-23T24:00" }))
