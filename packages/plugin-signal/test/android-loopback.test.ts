@@ -27,6 +27,7 @@ interface MockBridgeServer {
     disconnectedWipes: number
     failDisconnect: boolean
     failNextSendMediaIncomplete: boolean
+    chatUnread: number
   }
   readonly close: () => Promise<void>
 }
@@ -79,6 +80,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
     disconnectedWipes: 0,
     failDisconnect: false,
     failNextSendMediaIncomplete: false,
+    chatUnread: 2,
   }
   let port = 0
   const server = http.createServer((req, res) => {
@@ -154,7 +156,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
             aci: PEER_UUID,
             lastMessage: "See attached",
             lastMessageAt: 1700000005000,
-            unreadCount: 2,
+            unreadCount: state.chatUnread,
           }],
         })
         return
@@ -616,6 +618,41 @@ describe("Android loopback Signal bridge adapter", () => {
       assert.strictEqual(scopedBody.messages[0]?.text, "scoped match in Alice")
       const scopedReq = bridge.requests.find((r) => r.path === "/search" && r.query.includes("q=scoped"))
       assert.ok(scopedReq !== undefined && scopedReq.query.includes("limit=100"))
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('marking a chat read does not pin its unread count at zero when new messages arrive (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-read-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "read-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+
+      const before = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      const beforeBody = before.body as { chats: Array<{ chat: string; unread: number }> }
+      assert.strictEqual(beforeBody.chats[0]?.unread, 2)
+
+      const readReply = await callRoute("POST", "/api/signal/account/read", { body: { chat: `aci:${PEER_UUID}`, upTo: 1700000005000 } })
+      assert.strictEqual(readReply.status, 200)
+      assert.strictEqual((readReply.body as { unread: number }).unread, 0)
+
+      const read = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      const readBody = read.body as { chats: Array<{ chat: string; unread: number }> }
+      assert.strictEqual(readBody.chats[0]?.unread, 0)
+
+      bridge.state.chatUnread = 5
+      const after = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      const afterBody = after.body as { chats: Array<{ chat: string; unread: number }> }
+      assert.strictEqual(afterBody.chats[0]?.unread, 3)
     } finally {
       await bridge.close()
       rmSync(tempDir, { recursive: true, force: true })

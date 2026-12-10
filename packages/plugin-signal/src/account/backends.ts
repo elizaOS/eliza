@@ -590,7 +590,7 @@ interface LoopbackChatOverlay {
   readonly requestState?: RequestState
   readonly safetyState?: SafetyState
   readonly disappearingSeconds?: SignalDisappearingTimer
-  readonly unreadOverride?: number
+  readonly unreadBaseline?: number
 }
 
 interface LoopbackState {
@@ -760,7 +760,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
   const rawAci = readStr(rec, "aci")?.trim()
   const aci = rawAci !== undefined && rawAci !== "" ? normalizeWireChatId(rawAci) : undefined
   const bridgeUnread = Math.max(0, Math.trunc(readNum(rec, "unreadCount") ?? readNum(rec, "unread") ?? 0))
-  const unread = overlay?.unreadOverride !== undefined ? overlay.unreadOverride : bridgeUnread
+  const unread = overlay?.unreadBaseline !== undefined ? Math.max(0, bridgeUnread - overlay.unreadBaseline) : bridgeUnread
   let lastMessage: SignalMessage | undefined
   if (typeof rec.lastMessage === "object" && rec.lastMessage !== null) {
     lastMessage = decodeBridgeMessage(rec.lastMessage, wireId, state)
@@ -1065,7 +1065,6 @@ function applyLoopbackOverlay(state: LoopbackState, chat: string, patch: Partial
       ...(patch.requestState === undefined ? {} : { requestState: patch.requestState }),
       ...(patch.safetyState === undefined ? {} : { safetyState: patch.safetyState }),
       ...(patch.disappearingSeconds === undefined ? {} : { disappearingSeconds: patch.disappearingSeconds }),
-      ...(patch.unreadOverride === undefined ? {} : { unread: patch.unreadOverride }),
     })
   }
   return wire
@@ -1355,7 +1354,11 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       return Promise.resolve()
     },
     markRead(chat, upTo) {
-      const wire = applyLoopbackOverlay(state, chat, { unreadOverride: 0 })
+      const wire = normalizeWireChatId(chat)
+      const current = state.chats.get(wire)
+      const prev = state.chatOverlays.get(wire) ?? {}
+      state.chatOverlays.set(wire, { ...prev, unreadBaseline: (prev.unreadBaseline ?? 0) + (current?.unread ?? 0) })
+      if (current !== undefined) state.chats.set(wire, { ...current, unread: 0 })
       emit({ kind: "read", chat: wire })
       return Promise.resolve({ unread: 0, readUpTo: upTo })
     },
