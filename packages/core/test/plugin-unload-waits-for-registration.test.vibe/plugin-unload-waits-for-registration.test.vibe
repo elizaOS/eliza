@@ -1,0 +1,47 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/plugins.md, "Duplicate callers share the registration outcome"
+import { assert, it } from "@effect/vitest"
+import {
+  AgentRuntime,
+  Foreign,
+} from "../src/index.vibe"
+
+it.live('Unload issued while a plugin registration is still in flight waits for the registration and removes the plugin, instead of returning null and leaving it registered (spec/core/plugins.md, "Story: Load and roll back a plugin")', () => effect {
+  const run = effect {
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Alpha",
+          bio: ["test"],
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const plugin = {
+      name: "slow-init-plugin",
+      description: "Unload must wait for in-flight registration",
+      init: async (_config: Record<string, string>) => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      },
+    }
+    const outcome = try Effect.tryPromise({
+      try: async () => {
+        const registering = runtime.registerPlugin(plugin)
+        const unloaded = await runtime.unloadPlugin(plugin.name)
+        await registering
+        return {
+          unloaded: unloaded?.pluginName ?? null,
+          ownership: runtime.getPluginOwnership(plugin.name)?.pluginName ?? null,
+          stillListed: runtime.plugins.some((listed) => listed.name === plugin.name),
+        }
+      },
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(outcome, {
+      unloaded: "slow-init-plugin",
+      ownership: null,
+      stillListed: false,
+    })
+  }
+
+  try run
+})
