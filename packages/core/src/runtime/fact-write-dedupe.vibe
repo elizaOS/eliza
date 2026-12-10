@@ -70,13 +70,27 @@ export function mergeStrongerFactMetadata(
       && typeof incomingRevisions === "object"
       && !Array.isArray(incomingRevisions)
     ) {
-      upgrades.extractionSourceRevisions = {
+      const mergedRevisions = {
         ...(keptRevisions
             && typeof keptRevisions === "object"
             && !Array.isArray(keptRevisions)
-          ? keptRevisions
+            ? keptRevisions
           : {}),
         ...incomingRevisions,
+      }
+      const keptRevisionMap =
+        keptRevisions
+          && typeof keptRevisions === "object"
+          && !Array.isArray(keptRevisions)
+          ? keptRevisions
+          : {}
+      const revisionsChanged =
+        Object.keys(mergedRevisions).length !== Object.keys(keptRevisionMap).length
+        || Object.entries(mergedRevisions).some(
+          ([key, value]) => (keptRevisionMap as Record<string, unknown>)[key] !== value,
+        )
+      if (revisionsChanged) {
+        upgrades.extractionSourceRevisions = mergedRevisions
       }
     }
   }
