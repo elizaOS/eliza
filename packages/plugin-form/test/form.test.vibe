@@ -69,6 +69,11 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
     const invalidPath = try exit(normalizeControlPath(["billing", "   "]))
     try Effect.try(() => assert.strictEqual(Exit.isFailure(invalidPath), true))
 
+    for (const name of ["billing..zip", ".billing", "billing."]) {
+      const emptySegment = try exit(resolveFormDefinition({ formId: "empty-segment", controls: [{ name }] }))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(emptySegment), true))
+    }
+
     const intakeDefinition: FormDefinitionInput = {
       formId: "onboarding",
       title: "Customer onboarding",

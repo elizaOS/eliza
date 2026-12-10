@@ -58,10 +58,7 @@ export interface VisibilitySnapshot {
 const segmentPattern = /^[A-Za-z0-9_-]+$/
 
 function splitPathParts(raw: string): string[] {
-  return raw
-    .split(".")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
+  return raw.split(".").map((part) => part.trim())
 }
 
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
@@ -93,9 +90,6 @@ effect function collectControls(
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
-    if (rawParts.length === 0) {
-      throw new InvalidFormDefinition({ reason: "Control name must not be empty." })
-    }
     const segments = [...prefix, ...rawParts]
     const path = try normalizeControlPath(segments)
     if (seen.has(path)) {
