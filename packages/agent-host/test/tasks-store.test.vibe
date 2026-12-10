@@ -7,11 +7,12 @@ import { copyIn, sealedFor } from "./support/task-record.vibe"
 module node {
   import { randomBytes } from "node:crypto"
   import { spawnSync } from "node:child_process"
-  import { chmodSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+  import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
   import { join } from "node:path"
   import { DatabaseSync } from "node:sqlite"
   import { Redacted, Result } from "effect"
   import { createInteractiveTask, ElizaError, transitionInteractiveTask, type InteractiveTask, type TaskEvent, type TaskTransition } from "@elizaos/core"
+  import { processAlive, processStart } from "../src/host/process-owner.vibe"
   import { decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, storageKeySource, type TaskDatabaseOpener, type TaskRecord } from "../src/tasks/store.vibe"
   import { launchAccount } from "../src/tasks/launch-owner.auth.vibe"
 
@@ -116,6 +117,61 @@ module node {
     replaceLock(directory, process.pid)
   }
 
+  export function lockStats(directory: string): { exists: boolean; isFile: boolean; mode: number; nlink: number } {
+    const status = lstatSync(join(directory, "tasks.sqlite.lock"), { throwIfNoEntry: false })
+    if (status === undefined) return { exists: false, isFile: false, mode: 0, nlink: 0 }
+    return { exists: true, isFile: status.isFile(), mode: status.mode & 0o777, nlink: status.nlink }
+  }
+
+  export function plantSymlinkLock(directory: string): string {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const target = join(directory, "outside-target.txt")
+    writeFileSync(target, "untouched", { mode: 0o600 })
+    symlinkSync(target, join(directory, "tasks.sqlite.lock"))
+    return target
+  }
+
+  export function removeLockPath(directory: string): void {
+    unlinkSync(join(directory, "tasks.sqlite.lock"))
+  }
+
+  export function readText(file: string): string {
+    return readFileSync(file, "utf8")
+  }
+
+  function errno(code: string): Error & { code: string } {
+    return Object.assign(new Error(code), { code })
+  }
+
+  function statLine(pid: number, state: string, startTick: string): string {
+    const fields = Array.from({ length: 20 }, () => "0")
+    fields[0] = state
+    fields[19] = startTick
+    return `${pid} (node) ${fields.join(" ")}`
+  }
+
+  export function processOwnerChecks() {
+    const selfPid = 4242
+    const otherPid = 7777
+    const ownStat = statLine(selfPid, "S", "1001")
+    const throwEperm = () => { throw errno("EPERM") }
+    const throwEsrch = () => { throw errno("ESRCH") }
+    const throwEacces = () => { throw errno("EACCES") }
+    const readOwnOrDenyOther = (pid: number): string => pid === selfPid ? ownStat : throwEacces()
+    return {
+      otherUidDeniedRecycled: processAlive(otherPid, "555", { selfPid, signal: throwEperm, readStat: readOwnOrDenyOther }),
+      sameUidDeniedNonDumpable: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: readOwnOrDenyOther }),
+      selfStatDeniedStart: processStart(selfPid, throwEacces),
+      selfStatDeniedAlive: processAlive(otherPid, "555", { selfPid, signal: throwEperm, readStat: throwEacces }),
+      zombieStart: processStart(otherPid, () => statLine(otherPid, "Z", "555")),
+      zombieAlive: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "Z", "555") }),
+      sameStartAlive: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "S", "555") }),
+      differentStartDead: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "S", "999") }),
+      esrchDead: processAlive(otherPid, "555", { selfPid, signal: throwEsrch, readStat: () => ownStat }),
+      noStartEpermAlive: processAlive(otherPid, undefined, { selfPid, signal: throwEperm, readStat: readOwnOrDenyOther }),
+    }
+  }
+
   export function stealingDatabase(directory: string) {
     let armed: "run" | "all" | undefined
     const steal = (during: "run" | "all") => {
@@ -142,8 +198,8 @@ module node {
 }
 
 import {
-  account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, newKey, openPermissions, replaceLock,
-  stealingDatabase, storedIds, task, unknownOutcome,
+  account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, lockStats, newKey, openPermissions,
+  plantSymlinkLock, processOwnerChecks, readText, removeLockPath, replaceLock, stealingDatabase, storedIds, task, unknownOutcome,
 } from node
 
 effect function support<A>(step: string, call: () => A) {
@@ -338,4 +394,44 @@ it.effect('An accepted unknown outcome stays accepted across a restart and frees
     after: { marker: true, current: null, next: undefined },
     markedLive: "TASK_INVALID",
   }))
+})
+
+it.effect('Exclusive task lock acquires a private regular file without hardlinks, refuses symlinks, and handles hidepid EACCES safely (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const state = try scratch("task-store-android-lock")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const target = try support("plant symlink", () => plantSymlinkLock(directory))
+
+  const symlinkRefused = try outcome((try storeIn(directory, key)).open(account))
+  const targetAfterRefusal = try support("read symlink target", () => readText(target))
+  try support("remove symlink", () => removeLockPath(directory))
+
+  const store = try storeIn(directory, key)
+  try store.open(account)
+  const heldStats = try support("lock stats while open", () => lockStats(directory))
+  try store.close()
+  const closedStats = try support("lock stats after close", () => lockStats(directory))
+  const ownership = try support("process ownership checks", () => processOwnerChecks())
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { symlinkRefused, targetAfterRefusal, heldStats, closedStats, ownership },
+    {
+      symlinkRefused: "StorageUnavailable",
+      targetAfterRefusal: "untouched",
+      heldStats: { exists: true, isFile: true, mode: 0o600, nlink: 1 },
+      closedStats: { exists: false, isFile: false, mode: 0, nlink: 0 },
+      ownership: {
+        otherUidDeniedRecycled: false,
+        sameUidDeniedNonDumpable: true,
+        selfStatDeniedStart: undefined,
+        selfStatDeniedAlive: true,
+        zombieStart: undefined,
+        zombieAlive: false,
+        sameStartAlive: true,
+        differentStartDead: false,
+        esrchDead: false,
+        noStartEpermAlive: true,
+      },
+    },
+  ))
 })
