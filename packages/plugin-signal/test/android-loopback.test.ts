@@ -653,4 +653,5 @@ describe("Android loopback Signal bridge adapter", () => {
 await bridge.close()
         rmSync(tempDir, { recursive: true, force: true })
   }
-}})
+    })
+})
