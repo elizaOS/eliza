@@ -157,7 +157,9 @@ function lexicalPath(path: string): string {
   const rest = path.slice(drive.length)
   const absolute = rest.startsWith("/")
   const segments: string[] = []
-  for (const segment of rest.split("/")) {
+  for (const rawSegment of rest.split("/")) {
+    const stripped = rawSegment.replace(/[. ]+$/, "")
+    const segment = stripped === "" && rawSegment.includes("..") ? ".." : stripped
     if (segment === "" || segment === ".") continue
     if (segment === "..") {
       if (segments.length > 0 && segments[segments.length - 1] !== "..") segments.pop()
@@ -166,7 +168,7 @@ function lexicalPath(path: string): string {
     }
     segments.push(segment)
   }
-  return `${drive}${absolute ? "/" : ""}${segments.join("/")}`
+  return `${drive}${absolute || drive !== "" ? "/" : ""}${segments.join("/")}`
 }
 
 export function validateFilePath(targetPath: string): PathValidationResult {
