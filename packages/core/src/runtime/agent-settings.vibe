@@ -326,7 +326,7 @@ export effect function createSecretSwapSession(conversation?: string): SecretSwa
     ...toSecretStrings(runtime.character.secrets),
   }
   return new SecretSwapSession({
-      ...(stableKey === undefined ? {} : { stableKey }),
+      .(stableKey === undefined ? {} : { stableKey }),
     knownSecrets,
     exemptValues: parseSecretSwapExemptValues(try instanceSetting(SECRET_SWAP_EXEMPT_VALUES_SETTING)),
   })
