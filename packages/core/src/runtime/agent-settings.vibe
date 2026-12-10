@@ -303,7 +303,6 @@ function toSecretStrings(values: Record<string, unknown> | undefined): Record<st
   for (const [key, value] of Object.entries(values ?? {})) {
     if (typeof value === "string" && isCredentialKey(key)) result[key] = value
     }
-  }
   return result
 }
 
