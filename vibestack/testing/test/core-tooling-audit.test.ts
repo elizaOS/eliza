@@ -116,6 +116,19 @@ describe("redact.ts secret leak and DAG fixes", () => {
     expect(cleanedAws).not.toContain("stoken99");
     expect(cleanedAws).not.toContain("oauthcode123");
   });
+
+  it("redacts and flags inline secret params whose names only end in token, key or secret", () => {
+    const line = "GET /cb?session_token=VAL987654321&x-api-key=VAL123456789&private_key=VAL555444333&webhook_secret=VAL999888777&token_count=42&author=ada HTTP/1.1";
+    const scrubbed = redactStringSecrets(line);
+    expect(scrubbed).not.toContain("VAL987654321");
+    expect(scrubbed).not.toContain("VAL123456789");
+    expect(scrubbed).not.toContain("VAL555444333");
+    expect(scrubbed).not.toContain("VAL999888777");
+    expect(scrubbed).toContain("token_count=42");
+    expect(scrubbed).toContain("author=ada");
+    expect(findSecrets(line).length).toBeGreaterThanOrEqual(4);
+    expect(findSecrets(scrubbed)).toEqual([]);
+  });
 });
 
 describe("eslint.ts security, bypass, and false-positive fixes", () => {

@@ -119,8 +119,7 @@ const EVM_PRIVATE_KEY_RE = /\b(?:0x)?[0-9a-fA-F]{64}\b/g;
 const SOLANA_KEYPAIR_CONTEXT_RE = /(?:keypair|secret|private)/i;
 
 const INLINE_ABSOLUTE_URL_RE = /\b(?:https?|wss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|ftps?|sftp|ldaps?|smtps?):\/\/[^\s"'`<>()]+/gi;
-const INLINE_SECRET_PARAM_RE =
-  /([?&#])(key|api[_-]?key|apikey|token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret|client[_-]?secret|sig|signature|password|passwd|auth|credential|x-amz-signature|x-amz-credential|x-amz-security-token|code)=([^&#\s"'`<>]+)/gi;
+const INLINE_SECRET_PARAM_RE = /([?&#])([A-Za-z0-9_.%~-]+)=([^&#\s"'`<>]+)/g;
 
 const VALID_VOLATILE_KINDS = new Set<string>([
   "uuid",
@@ -276,8 +275,14 @@ export function isSecretHeaderName(name: string): boolean {
 }
 
 function isSecretParamName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return SECRET_QUERY_EXACT.has(lower) || isSecretKeyName(name);
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name.replaceAll("+", " "));
+  } catch {
+    decoded = name;
+  }
+  const lower = decoded.toLowerCase();
+  return SECRET_QUERY_EXACT.has(lower) || isSecretKeyName(decoded);
 }
 
 function isRedactedToken(value: string): boolean {
@@ -355,7 +360,7 @@ function containsEvmPrivateKey(text: string): boolean {
 function redactInlineParamsAndPatterns(text: string): string {
   INLINE_SECRET_PARAM_RE.lastIndex = 0;
   const scrubbed = text.replace(INLINE_SECRET_PARAM_RE, (full, sep: string, param: string, val: string) =>
-    isRedactedToken(val) ? full : `${sep}${param}=${REDACTED}`,
+    !isSecretParamName(param) || isRedactedToken(val) ? full : `${sep}${param}=${REDACTED}`,
   );
   return redactPatternMatches(scrubbed);
 }
@@ -591,7 +596,7 @@ function scanInlineSecretParams(value: string, currentPath: string, out: SecretM
   for (const m of value.matchAll(INLINE_SECRET_PARAM_RE)) {
     const paramKey = m[2]!;
     const paramVal = m[3]!;
-    if (!isRedactedToken(paramVal)) {
+    if (isSecretParamName(paramKey) && !isRedactedToken(paramVal)) {
       const matchPath = `${currentPath}?${paramKey}`;
       const reason = `unredacted-secret-query:${paramKey}`;
       const dedup = `${matchPath}\0${reason}`;
