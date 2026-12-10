@@ -157,7 +157,7 @@ export function isBlockedPseudoPath(p: string): boolean {
 export function isWithin(root: string, candidate: string): boolean {
   const rel = pathRelative(root, candidate)
   if (rel === "") return true
-  return !rel.startsWith("..") && !pathIsAbsolute(rel)
+  return rel !== ".." && !rel.startsWith(`..${pathSep()}`) && !pathIsAbsolute(rel)
 }
 
 export function defaultBlockedPaths(): string[] {
