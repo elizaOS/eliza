@@ -1,0 +1,427 @@
+import { randomBytes } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import http from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
+import { openSignalAccount } from "../src/account/service.vibe"
+import { openSignalAgent } from "../src/account/agent.vibe"
+import { signalAccountRoutes } from "../src/account/routes.vibe"
+
+const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
+const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
+const TEST_TOKEN = "a".repeat(64)
+
+interface MockBridgeServer {
+  readonly baseUrl: string
+  readonly requests: Array<{ readonly method: string; readonly path: string; readonly body?: Record<string, unknown> }>
+  readonly state: {
+    connected: boolean
+    linking: boolean
+    aci: string | null
+    deviceId: number | null
+    deviceName: string | null
+    disconnectedWipes: number
+  }
+  readonly close: () => Promise<void>
+}
+
+async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<MockBridgeServer> {
+  const requests: MockBridgeServer["requests"] = []
+  const state: MockBridgeServer["state"] = {
+    connected: false,
+    linking: false,
+    aci: null,
+    deviceId: null,
+    deviceName: "Alpha Phone",
+    disconnectedWipes: 0,
+  }
+  let port = 0
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      const sendJson = (status: number, payload: Record<string, unknown>) => {
+        const body = Buffer.from(JSON.stringify(payload), "utf8")
+        res.writeHead(status, { "Content-Type": "application/json", "Content-Length": body.length })
+        res.end(body)
+      }
+      if (req.headers.origin !== undefined) {
+        sendJson(403, { ok: false, code: "ORIGIN_FORBIDDEN", error: "Origin header is not allowed" })
+        return
+      }
+      if (req.headers.host !== `127.0.0.1:${port}`) {
+        sendJson(403, { ok: false, code: "INVALID_HOST", error: "Invalid Host header" })
+        return
+      }
+      if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
+        sendJson(401, { ok: false, code: "UNAUTHORIZED", error: "Valid Bearer token required" })
+        return
+      }
+      const rawText = Buffer.concat(chunks).toString("utf8")
+      const parsedBody = rawText.trim() === "" ? undefined : (JSON.parse(rawText) as Record<string, unknown>)
+      const rawUrl = req.url ?? "/"
+      const qIdx = rawUrl.indexOf("?")
+      const path = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+      requests.push({ method: req.method ?? "GET", path, ...(parsedBody === undefined ? {} : { body: parsedBody }) })
+
+      if (req.method === "GET" && path === "/status") {
+        sendJson(200, {
+          ok: true,
+          state: state.connected ? "connected" : state.linking ? "linking" : "disconnected",
+          connected: state.connected,
+          linking: state.linking,
+          aci: state.aci,
+          pni: state.connected ? "pni-test-1" : null,
+          number: state.connected ? "+15550199" : null,
+          deviceId: state.deviceId,
+          deviceName: state.deviceName,
+          provisioningUri: state.linking ? "sgnl://linkdevice?uuid=prov-1&pub_key=pub-1" : null,
+          chatCount: state.connected ? 1 : 0,
+          unreadCount: state.connected ? 2 : 0,
+          websocketConnected: state.connected,
+          lastSyncAt: state.connected ? 1700000001000 : null,
+          error: null,
+        })
+        return
+      }
+      if (req.method === "POST" && path === "/link/start") {
+        state.linking = true
+        state.deviceName = typeof parsedBody?.deviceName === "string" ? parsedBody.deviceName : "Alpha Phone"
+        sendJson(200, {
+          ok: true,
+          state: "linking",
+          provisioningUuid: "prov-1",
+          provisioningUri: "sgnl://linkdevice?uuid=prov-1&pub_key=pub-1",
+          deviceName: state.deviceName,
+          expiresAt: Date.now() + 300_000,
+        })
+        return
+      }
+      if (req.method === "GET" && path === "/chats") {
+        sendJson(200, {
+          ok: true,
+          chats: [{
+            id: PEER_UUID,
+            type: "direct",
+            title: "Alice",
+            number: "+15550101",
+            aci: PEER_UUID,
+            lastMessage: "See attached",
+            lastMessageAt: 1700000005000,
+            unreadCount: 2,
+          }],
+        })
+        return
+      }
+      if (req.method === "GET" && path === `/chats/${encodeURIComponent(PEER_UUID)}/messages`) {
+        sendJson(200, {
+          ok: true,
+          chatId: PEER_UUID,
+          messages: [
+            {
+              id: "sig-1700000004000-1",
+              chatId: PEER_UUID,
+              senderId: PEER_UUID,
+              senderName: "Alice",
+              direction: "inbound",
+              text: "First hello",
+              timestamp: 1700000004000,
+              read: true,
+            },
+            {
+              id: "sig-1700000005000-2",
+              chatId: PEER_UUID,
+              senderId: PEER_UUID,
+              senderName: "Alice",
+              direction: "inbound",
+              text: "",
+              timestamp: 1700000005000,
+              read: false,
+              attachments: [{
+                id: "att_large_payload_1",
+                contentType: "application/octet-stream",
+                fileName: "archive.bin",
+                size: 4 * 1024 * 1024,
+                width: 0,
+                height: 0,
+                caption: null,
+                cdnNumber: 3,
+                cached: true,
+              }],
+            },
+          ],
+        })
+        return
+      }
+      if (req.method === "GET" && path === "/search") {
+        sendJson(200, {
+          ok: true,
+          query: "hello",
+          results: [{
+            chatId: PEER_UUID,
+            chatTitle: "Alice",
+            messageId: "sig-1700000004000-1",
+            senderId: PEER_UUID,
+            senderName: "Alice",
+            text: "First hello",
+            timestamp: 1700000004000,
+          }],
+        })
+        return
+      }
+      if (req.method === "POST" && path === "/send") {
+        if (parsedBody?.chatId !== PEER_UUID) {
+          sendJson(400, { ok: false, code: "INVALID_ARGUMENT", error: "Expected bare UUID chatId" })
+          return
+        }
+        sendJson(200, {
+          ok: true,
+          sent: true,
+          message: {
+            id: "out-1700000006000-text",
+            chatId: PEER_UUID,
+            senderId: OWNER_UUID,
+            senderName: "You",
+            direction: "outbound",
+            text: typeof parsedBody.text === "string" ? parsedBody.text : "",
+            timestamp: 1700000006000,
+            read: true,
+          },
+        })
+        return
+      }
+      if (req.method === "POST" && path === "/send-media") {
+        if (parsedBody?.chatId !== PEER_UUID) {
+          sendJson(400, { ok: false, code: "INVALID_ARGUMENT", error: "Expected bare UUID chatId" })
+          return
+        }
+        const atts = Array.isArray(parsedBody.attachments) ? (parsedBody.attachments as Array<Record<string, unknown>>) : []
+        sendJson(200, {
+          ok: true,
+          sent: true,
+          message: {
+            id: "out-1700000007000-media",
+            chatId: PEER_UUID,
+            senderId: OWNER_UUID,
+            senderName: "You",
+            direction: "outbound",
+            text: typeof parsedBody.text === "string" ? parsedBody.text : "",
+            timestamp: 1700000007000,
+            read: true,
+            attachments: atts.map((att, index) => ({
+              id: `att_sent_${index + 1}`,
+              contentType: typeof att.contentType === "string" ? att.contentType : "application/octet-stream",
+              fileName: typeof att.fileName === "string" ? att.fileName : null,
+              size: 16,
+              width: 0,
+              height: 0,
+              caption: null,
+              cdnNumber: 3,
+              cached: true,
+            })),
+          },
+        })
+        return
+      }
+      if (req.method === "GET" && path === "/attachments/att_large_payload_1") {
+        sendJson(200, {
+          ok: true,
+          attachment: {
+            id: "att_large_payload_1",
+            contentType: "application/octet-stream",
+            fileName: "archive.bin",
+            size: 4 * 1024 * 1024,
+            width: 0,
+            height: 0,
+            caption: null,
+            cdnNumber: 3,
+            cached: true,
+          },
+          dataBase64: largePayloadB64,
+        })
+        return
+      }
+      if (req.method === "POST" && path === "/disconnect") {
+        state.connected = false
+        state.linking = false
+        state.aci = null
+        state.deviceId = null
+        state.disconnectedWipes += 1
+        sendJson(200, { ok: true, state: "disconnected", wiped: true })
+        return
+      }
+      sendJson(404, { ok: false, code: "NOT_FOUND", error: `Unknown endpoint: ${path}` })
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address()
+      port = typeof addr === "object" && addr !== null ? addr.port : 0
+      resolve()
+    })
+  })
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    requests,
+    state,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+describe("Android loopback Signal bridge adapter", () => {
+  it("routes link, status auto-restore, bidirectional UUIDs, caption-less media, large attachments, and disconnect with Bearer auth", async () => {
+    const fourMiB = randomBytes(4 * 1024 * 1024)
+    const largePayloadB64 = fourMiB.toString("base64")
+    const bridge = await startMockAlphaSignalBridge(largePayloadB64)
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-loopback-"))
+    const sessionFile = join(tempDir, "account-session.json")
+    try {
+      const api = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+      const account = await Effect.runPromise(openSignalAccount({
+        api,
+        sessionFile,
+        publish: () => undefined,
+        notices: undefined,
+      }))
+      const agent = await Effect.runPromise(openSignalAgent(account, () => undefined, {
+        show: () => Promise.resolve(),
+        withdraw: () => Promise.resolve(),
+      }))
+      const routes = signalAccountRoutes(account, agent)
+      const callRoute = (
+        method: string,
+        path: string,
+        opts: {
+          readonly body?: unknown
+          readonly query?: ReadonlyArray<readonly [string, string]>
+          readonly parameters?: ReadonlyArray<readonly [string, string]>
+        } = {},
+      ) => {
+        const matched = routes.find((route) => route.method === method && route.path === path)
+        assert.ok(matched !== undefined, `Missing route ${method} ${path}`)
+        return matched.handler({
+          body: opts.body,
+          query: new Map(opts.query ?? []),
+          parameters: new Map(opts.parameters ?? []),
+          headers: new Map<string, string>(),
+          signal: new AbortController().signal,
+        })
+      }
+
+      const startQrReply = await callRoute("POST", "/api/signal/account/sign-in/qr", { body: { deviceName: "Alpha Pixel" } })
+      assert.strictEqual(startQrReply.status, 200)
+      const qrStatus = startQrReply.body as { auth: { stage: string }; qrUri?: string }
+      assert.strictEqual(qrStatus.auth.stage, "LinkSecondaryNaming")
+      assert.strictEqual(qrStatus.qrUri, "sgnl://linkdevice?uuid=prov-1&pub_key=pub-1")
+
+      const pendingStatusReply = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((pendingStatusReply.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryNaming")
+
+      bridge.state.linking = false
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const linkedStatusReply = await callRoute("GET", "/api/signal/account/status")
+      const linkedBody = linkedStatusReply.body as { auth: { stage: string; mode: string; deviceId: number }; profile?: { aci: string; phone?: string } }
+      assert.strictEqual(linkedBody.auth.stage, "Authenticated")
+      assert.strictEqual(linkedBody.auth.mode, "LinkedDevice")
+      assert.strictEqual(linkedBody.auth.deviceId, 2)
+      assert.strictEqual(linkedBody.profile?.aci, `aci:${OWNER_UUID}`)
+      assert.strictEqual(linkedBody.profile?.phone, "+15550199")
+
+      const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual(chatsReply.status, 200)
+      const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string; unread: number; lastMessage?: { text: string } }> }
+      assert.strictEqual(chatsBody.chats.length, 1)
+      assert.strictEqual(chatsBody.chats[0]?.chat, `aci:${PEER_UUID}`)
+      assert.strictEqual(chatsBody.chats[0]?.unread, 2)
+      assert.strictEqual(chatsBody.chats[0]?.lastMessage?.text, "See attached")
+
+      const historyReply = await callRoute("GET", "/api/signal/account/history", { query: [["chat", `aci:${PEER_UUID}`], ["limit", "25"]] })
+      assert.strictEqual(historyReply.status, 200)
+      const historyBody = historyReply.body as { messages: Array<{ id: number; chat: string; out: boolean; text: string; attachments?: Array<{ id: string; mime: string }> }> }
+      assert.strictEqual(historyBody.messages.length, 2)
+      assert.ok(Number.isInteger(historyBody.messages[0]?.id) && (historyBody.messages[0]?.id ?? 0) > 0)
+      assert.strictEqual(historyBody.messages[0]?.chat, `aci:${PEER_UUID}`)
+      assert.strictEqual(historyBody.messages[0]?.out, false)
+      assert.strictEqual(historyBody.messages[0]?.attachments?.[0]?.mime, "application/octet-stream")
+
+      const searchReply = await callRoute("GET", "/api/signal/account/search", { query: [["query", "hello"], ["limit", "10"]] })
+      assert.strictEqual(searchReply.status, 200)
+      const searchBody = searchReply.body as { messages: Array<{ chat: string; text: string }>; chats: Array<{ chat: string }> }
+      assert.strictEqual(searchBody.messages.length, 1)
+      assert.strictEqual(searchBody.messages[0]?.chat, `aci:${PEER_UUID}`)
+      assert.strictEqual(searchBody.chats[0]?.chat, `aci:${PEER_UUID}`)
+
+      const emptySendReply = await callRoute("POST", "/api/signal/account/send", { body: { chat: `aci:${PEER_UUID}`, text: "   " } })
+      assert.strictEqual(emptySendReply.status, 400)
+
+      const textSendReply = await callRoute("POST", "/api/signal/account/send", { body: { chat: `aci:${PEER_UUID}`, text: "Ping over libsignal" } })
+      assert.strictEqual(textSendReply.status, 200)
+      const textSendBody = textSendReply.body as { outcome: string; message?: { chat: string; out: boolean; text: string } }
+      assert.strictEqual(textSendBody.outcome, "delivered")
+      assert.strictEqual(textSendBody.message?.chat, `aci:${PEER_UUID}`)
+      assert.strictEqual(textSendBody.message?.out, true)
+      assert.strictEqual(textSendBody.message?.text, "Ping over libsignal")
+
+      const uploadReply = await callRoute("POST", "/api/signal/account/attachments", {
+        body: {
+          mime: "application/octet-stream",
+          base64: Buffer.from("binary-attachment-bytes").toString("base64"),
+          fileName: "payload.bin",
+        },
+      })
+      assert.strictEqual(uploadReply.status, 200)
+      const uploaded = uploadReply.body as { id: string; mime: string }
+      assert.strictEqual(uploaded.mime, "application/octet-stream")
+
+      const captionlessMediaReply = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: [uploaded.id] },
+      })
+      assert.strictEqual(captionlessMediaReply.status, 200)
+      const mediaBody = captionlessMediaReply.body as { outcome: string; message?: { text: string; attachments?: Array<{ mime: string }> } }
+      assert.strictEqual(mediaBody.outcome, "delivered")
+      assert.strictEqual(mediaBody.message?.text, "")
+      assert.strictEqual(mediaBody.message?.attachments?.[0]?.mime, "application/octet-stream")
+
+      const largeAttReply = await callRoute("GET", "/api/signal/account/attachments/{id}", {
+        parameters: [["id", "att_large_payload_1"]],
+      })
+      assert.strictEqual(largeAttReply.status, 200)
+      const largeAttBody = largeAttReply.body as { id: string; mime: string; base64: string; fileName?: string }
+      assert.strictEqual(largeAttBody.id, "att_large_payload_1")
+      assert.strictEqual(largeAttBody.mime, "application/octet-stream")
+      assert.strictEqual(largeAttBody.fileName, "archive.bin")
+      assert.strictEqual(largeAttBody.base64.length, largePayloadB64.length)
+
+      const coldSessionFile = join(tempDir, "fresh-cold-session.json")
+      const coldApi = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+      const coldAccount = await Effect.runPromise(openSignalAccount({
+        api: coldApi,
+        sessionFile: coldSessionFile,
+        publish: () => undefined,
+        notices: undefined,
+      }))
+      await Effect.runPromise(coldAccount.restore())
+      const coldStatus = await Effect.runPromise(coldAccount.status())
+      assert.strictEqual(coldStatus.auth.stage, "Authenticated")
+      assert.strictEqual(coldStatus.profile?.aci, `aci:${OWNER_UUID}`)
+
+      const signOutReply = await callRoute("POST", "/api/signal/account/sign-out", { body: {} })
+      assert.strictEqual(signOutReply.status, 200)
+      assert.strictEqual((signOutReply.body as { auth: { stage: string } }).auth.stage, "SignedOut")
+      assert.strictEqual(bridge.state.disconnectedWipes, 1)
+
+      assert.strictEqual(bridge.requests.some((r) => r.path.startsWith("/v1/") || r.path.startsWith("/v2/")), false)
+      assert.strictEqual(bridge.requests.some((r) => r.method === "POST" && r.path === "/send-media"), true)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+})

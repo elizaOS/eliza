@@ -37,6 +37,7 @@ export const SignalAttachmentMimeWire = Schema.Literals([
   "video/mp4",
   "application/pdf",
   "text/plain",
+  "application/octet-stream",
 ])
 
 export const SignalAttachmentWire = Schema.Struct({

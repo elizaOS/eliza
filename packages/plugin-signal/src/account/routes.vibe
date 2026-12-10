@@ -20,6 +20,7 @@ import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
 const strict = { onExcessProperty: "error" } as const
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
 const NonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(signalMaxMessageChars))
+const OptionalMessageText = Schema.String.check(Schema.isMaxLength(signalMaxMessageChars))
 const NameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 const OptionalKey = Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))
 const FrontChat = Schema.Union([SignalChatIdWire, Schema.Literal("")])
@@ -48,7 +49,7 @@ schema MuteBody { readonly muted: boolean }
 schema ArchiveBody { readonly archived: boolean }
 schema RequestDecisionBody { readonly decision: RequestDecision }
 schema DisappearingBody { readonly seconds: SignalDisappearingTimerWire }
-const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: NonEmptyText, key: OptionalKey, attachmentIds: Schema.optionalKey(Schema.Array(NameText)) })
+const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: Schema.optionalKey(Schema.Array(NameText)) })
 const ReplyBody = Schema.Struct({ chat: SignalChatIdWire, replyTo: Positive, text: NonEmptyText, key: OptionalKey })
 const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
 schema EditBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly text: NonEmptyText }
@@ -167,7 +168,18 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
         return try account.search(q.slice(0, 128), queryText(input, "chat"), queryText(input, "cursor").slice(0, 256), try limitQuery(input))
       }),
     },
-    { method: "POST", path: `${signalAccountRoot}/send`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(SendBody, input, "send"); return try account.send(b.chat, b.text, b.key ?? "", b.attachmentIds ?? []) }) },
+    {
+      method: "POST",
+      path: `${signalAccountRoot}/send`,
+      maxBodyBytes: 16384,
+      handler: (input) => answer(effect {
+        const b = try bodyOf(SendBody, input, "send")
+        const text = b.text ?? ""
+        const attachmentIds = b.attachmentIds ?? []
+        if (text.trim() === "" && attachmentIds.length === 0) throw invalid("send")
+        return try account.send(b.chat, text, b.key ?? "", attachmentIds)
+      }),
+    },
     { method: "POST", path: `${signalAccountRoot}/reply`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(ReplyBody, input, "reply"); return try account.reply(b.chat, b.replyTo, b.text, b.key ?? "") }) },
     { method: "POST", path: `${signalAccountRoot}/react`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(ReactBody, input, "react"); return try account.react(b.chat, b.message, b.emoji) }) },
     { method: "POST", path: `${signalAccountRoot}/edit`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(EditBody, input, "edit"); return try account.edit(b.chat, b.message, b.text) }) },
