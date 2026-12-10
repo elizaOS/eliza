@@ -102,15 +102,27 @@ module node {
     readonly ino: number
   }
 
+  export const UNPARSEABLE_LOCK_GRACE_MS = 5_000
+
   const heldOwners = new Set<string>()
 
   function holderGone(path: string): boolean {
     const status = lstatSync(path)
     if (!status.isFile()) return false
-    const holder: unknown = JSON.parse(readFileSync(path, "utf8"))
+    let holder: unknown
+    try {
+      holder = JSON.parse(readFileSync(path, "utf8"))
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+      }
+      throw error
+    }
     const field = (name: string): unknown => typeof holder === "object" && holder !== null && name in holder ? (holder as Record<string, unknown>)[name] : undefined
     const [pid, owner, start] = [field("pid"), field("owner"), field("start")]
-    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return false
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+      return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+    }
     if (pid === process.pid) return typeof owner !== "string" || !heldOwners.has(owner)
     return !processAlive(pid, typeof start === "string" ? start : undefined)
   }
@@ -128,9 +140,13 @@ module node {
       return identity
     } finally {
       closeSync(fd)
-      if (!committed && identity !== undefined) {
-        const current = lstatSync(file, { throwIfNoEntry: false })
-        if (current !== undefined && current.isFile() && current.dev === identity.dev && current.ino === identity.ino) {
+      if (!committed) {
+        if (identity !== undefined) {
+          const current = lstatSync(file, { throwIfNoEntry: false })
+          if (current !== undefined && current.isFile() && current.dev === identity.dev && current.ino === identity.ino) {
+            rmSync(file, { force: true })
+          }
+        } else {
           rmSync(file, { force: true })
         }
       }
@@ -306,7 +322,7 @@ module node {
   }
 }
 export {
-  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, storageKeySource,
+  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, releaseLock, storageKeySource, takeLock, UNPARSEABLE_LOCK_GRACE_MS,
   type KeyReading, type TaskRecord, type TaskDatabase, type TaskDatabaseOpener, type TaskKeySource, type TaskStatement,
 } from node
 import {
