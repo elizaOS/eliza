@@ -1,0 +1,12 @@
+// spec/core/identityGroups.md
+import { assert, it } from "@effect/vitest";
+import { UnionFind } from "../src/utils/union-find.vibe";
+
+it("identityGroups: UnionFind terminates on NaN members (spec/core/identityGroups.md)", () => {
+  const sets = new UnionFind<number>([Number.NaN, 1]);
+  assert.isTrue(Number.isNaN(sets.find(Number.NaN)));
+  assert.isTrue(sets.connected(Number.NaN, Number.NaN));
+  assert.strictEqual(sets.componentOf(Number.NaN).length, 1);
+  sets.union(Number.NaN, 1);
+    assert.isTrue(sets.connected(Number.NaN, 1));
+});
