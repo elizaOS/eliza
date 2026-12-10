@@ -286,10 +286,23 @@ public final class AgentConfig {
     int start = "https://".length(), end = start;
     while (end < url.length() && url.charAt(end) != '/') end++;
     String authority = url.substring(start, end);
-    int colon = authority.lastIndexOf(':');
+    if (authority.startsWith("[")) {
+      int close = authority.indexOf(']');
+      if (close < 2 || !authority.substring(1, close).matches("[0-9A-Fa-f:.]+")
+          || !authority.substring(1, close).contains(":"))
+        return false;
+      if (close == authority.length() - 1) return true;
+      return authority.charAt(close + 1) == ':' && validPort(authority.substring(close + 2));
+    }
+    int colon = authority.indexOf(':');
     if (colon < 0) return !authority.isEmpty();
-    String port = authority.substring(colon + 1);
-    return colon > 0 && !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit) && Integer.parseInt(port) <= 65535;
+    if (authority.indexOf(':', colon + 1) >= 0) return false;
+    return colon > 0 && validPort(authority.substring(colon + 1));
+  }
+
+  private static boolean validPort(String port) {
+    return !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit)
+        && Integer.parseInt(port) <= 65535;
   }
 
   private static List<Object> views(Object value) throws Refused {
