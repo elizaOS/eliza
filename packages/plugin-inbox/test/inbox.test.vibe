@@ -30,6 +30,7 @@ import {
   managedInboxRead,
   normalizeGeneratedGmailReplyDraftBody,
   parseFlagsEffect,
+  parseListUnsubscribeTargets,
   parseMailtoUnsubscribe,
   parseTriageResults,
   performSsrfGuardedUnsubscribe,
@@ -1246,6 +1247,10 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
   assert.equal(classifyUnsubscribeMethod("<http://ex.com/u>, <https://ex.com/u>", "List-Unsubscribe=One-Click"), "http_one_click")
   assert.equal(classifyUnsubscribeMethod("<http://ex.com/unsub>", "List-Unsubscribe=One-Click"), "http_get")
   assert.equal(classifyUnsubscribeMethod("<https://ex.com/unsub>", "List-Unsubscribe=Not-One-Click"), "http_get")
+  assert.deepEqual(parseListUnsubscribeTargets("<https://user:pass@ex.com/u>, <https://ex.com/unsub>"), { httpUrl: "https://ex.com/unsub", mailto: null })
+  assert.deepEqual(parseListUnsubscribeTargets("<https://>, <http://ex.com/unsub>"), { httpUrl: "http://ex.com/unsub", mailto: null })
+  assert.equal(classifyUnsubscribeMethod("<https://user:pass@ex.com/u>, <mailto:u@ex.com>", "List-Unsubscribe=One-Click"), "mailto")
+  assert.deepEqual(parseListUnsubscribeTargets("<mailto:not-an-address>, <mailto:u@ex.com>"), { httpUrl: null, mailto: "mailto:u@ex.com" })
   assert.deepEqual(parseMailtoUnsubscribe("<mailto:unsub@ex.com?Subject=Bye&Body=tok+123>"), { recipient: "unsub@ex.com", subject: "Bye", body: "tok+123" })
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com%0D%0ABcc:victim@ex.com>"))
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com?subject=Bye%0D%0ABcc:victim@ex.com>"))
