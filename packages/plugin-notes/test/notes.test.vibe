@@ -981,6 +981,8 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   ])
   const erase = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "erase" }
   assert.deepEqual([family.prepare?.(erase), phoneTurn(model.runtime, "erase my groceries note", home).admit(family.prepare?.(erase) ?? erase)], [erase, undefined])
+  const inherited = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "__proto__" }
+  assert.deepEqual([family.prepare?.(inherited), phoneTurn(model.runtime, "pull up my groceries note", home).admit(family.prepare?.(inherited) ?? inherited)], [inherited, undefined])
   const unkept: IAgentRuntime = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as never
   const unkeptFamily = notesDeviceFamily(unkept)
   const unkeptGrounding = (words: string, call: unknown) => {
@@ -991,6 +993,9 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     try unkeptGrounding("get rid of my groceries note", { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "delete" }),
     try unkeptGrounding("pull up my groceries note", { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "read" }),
   ], ["NOTES_LOOKUP_UNAVAILABLE", { type: "notes_query", query: { kind: "title", text: "groceries" } }])
+  const protoTurn = phoneTurn(unkept, "pull up my groceries note", home)
+  assert.deepEqual(try map(unkeptFamily.ground(protoTurn.admit({ type: "notes_query", query: { kind: "title", text: "groceries" } })!, protoTurn, inherited),
+    (found) => found.kind === "Grounded" ? found.operation : found.code), { type: "notes_query", query: { kind: "title", text: "groceries" } })
 
   const pending = (operation: DeviceOperation, direct: boolean) => family.proposedText(operation, { direct, timeZone: "Etc/UTC", ownerText: "" })?.forOwner
   const handedOff = (operation: DeviceOperation) => pending(operation, true) !== pending(operation, false)

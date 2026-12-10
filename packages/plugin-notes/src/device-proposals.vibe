@@ -206,14 +206,18 @@ effect function keptIntent(runtime: IAgentRuntime, messageId: string, read: Devi
   return keptIntents.find((intent) => intent === kept) ?? "ReadIntent"
 }
 
+function intentNamed(said: string): LookupIntent | undefined {
+  return Object.hasOwn(intentOfCall, said) ? intentOfCall[said] : undefined
+}
+
 function askedIntent(asked: unknown): LookupIntent {
   const said = typeof asked === "object" && asked !== null && "intent" in asked && typeof asked.intent === "string" ? asked.intent : undefined
-  return (said === undefined ? undefined : intentOfCall[said]) ?? "ReadIntent"
+  return (said === undefined ? undefined : intentNamed(said)) ?? "ReadIntent"
 }
 
 function prepared(asked: unknown): unknown {
   if (typeof asked !== "object" || asked === null || !("type" in asked) || asked.type !== "notes_query" || !("intent" in asked)) return asked
-  if (typeof asked.intent !== "string" || intentOfCall[asked.intent] === undefined) return asked
+  if (typeof asked.intent !== "string" || intentNamed(asked.intent) === undefined) return asked
   return Object.fromEntries(Object.entries(asked).filter(([key]) => key !== "intent"))
 }
 
