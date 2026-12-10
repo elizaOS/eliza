@@ -402,17 +402,17 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
       return msg
     },
     async react(chat, message, emoji, signal) {
-            const target = (state.messages.get(chat) ?? []).find((m) => m.id === message)
-      if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")      
-          await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
-            const rows = state.messages.get(chat) ?? []
-            const current = rows.find((m) => m.id === message) ?? target
-            const updated: SignalMessage = { ...current, reactions: emoji === "" ? current.reactions.filter((r) => !r.chosen) : [...current.reactions.filter((r) => r.emoji !== emoji), { emoji, count: 1, chosen: true }] }
-            state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
-            emit({ kind: "changed", chat })
-            return updated
+      const target = (state.messages.get(chat) ?? []).find((m) => m.id === message)
+      if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
+      await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
+      const rows = state.messages.get(chat) ?? []
+      const current = rows.find((m) => m.id === message) ?? target
+      const updated: SignalMessage = { ...current, reactions: emoji === "" ? current.reactions.filter((r) => !r.chosen) : [...current.reactions.filter((r) => r.emoji !== emoji), { emoji, count: 1, chosen: true }] }
+      state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
+      emit({ kind: "changed", chat })
+      return updated
     },
-              async edit(chat, message, text, signal) {
+    async edit(chat, message, text, signal) {
       const rows = state.messages.get(chat) ?? []
       const target = rows.find((m) => m.id === message)
       if (target === undefined || !target.out) throw new SignalWireError(403, "EDIT_FORBIDDEN", "Only your own messages can be edited.")
