@@ -214,6 +214,13 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     content: "packing", dateRange: { field: "createdAt", start: new Date(dated.clock.ms).toISOString() },
   })
   assert.deepEqual((packingSinceYesterday.data?.notes as readonly { id: string }[]).map(({ id }) => id), [recentPacking.id])
+  assert.deepEqual([
+    try code(datedNotes.list({ dateRange: { field: "createdAt", start: "2026-02-30T00:00:00Z" } })),
+    try code(datedNotes.list({ dateRange: { field: "createdAt", end: "2026-02-29T00:00:00Z" } })),
+    try code(datedNotes.list({ dateRange: { field: "createdAt", start: "2026-04-31T00:00:00+07:00" } })),
+    try code(datedNotes.list({ dateRange: { field: "createdAt", start: "2026-11-21T24:00:00Z" } })),
+    (try datedNotes.list({ dateRange: { field: "createdAt", start: "2024-02-29T00:00:00Z", end: "2024-03-01T00:00:00Z" } })).notes.length,
+  ], ["NOTES_VALIDATION_FAILED", "NOTES_VALIDATION_FAILED", "NOTES_VALIDATION_FAILED", "NOTES_VALIDATION_FAILED", 0])
   dated.clock.ms += day
   const pineapple = (try datedNotes.create({ content: "Pineapple\nbuy a ripe one for Sunday" })).value.note
   const listing = action(notesPlugin(datedNotes), "NOTES_LIST")
