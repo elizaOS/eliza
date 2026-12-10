@@ -621,4 +621,36 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+    
+  it('delete request decision survives the next chats refresh (spec/signal/chats.md, "accept/delete message requests")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+      const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-delete-request-"))
+      try {
+        bridge.state.connected = true
+        bridge.state.aci = OWNER_UUID
+        bridge.state.deviceId = 2
+        bridge.state.deviceName = "Alpha Pixel"
+        const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "delete-request-session.json"))
+        const ready = await callRoute("GET", "/api/signal/account/status")
+        assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+        const beforeReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+        assert.strictEqual(beforeReply.status, 200)
+        const beforeBody = beforeReply.body as { chats: Array<{ chat: string }> }
+        assert.strictEqual(beforeBody.chats.length, 1)
+        assert.strictEqual(beforeBody.chats[0]?.chat, `aci:${PEER_UUID}`)
+        const deleteReply = await callRoute("POST", `/api/signal/account/chats/aci:${PEER_UUID}/request`, {
+          body: { decision: "delete" },
+        })
+        assert.strictEqual(deleteReply.status, 200)
+        const afterReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+        assert.strictEqual(afterReply.status, 200)
+        assert.strictEqual((afterReply.body as { chats: Array<{ chat: string }> }).chats.length, 0)
+        const refreshReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+        assert.strictEqual(refreshReply.status, 200)
+        assert.strictEqual((refreshReply.body as { chats: Array<{ chat: string }> }).chats.length, 0)
+      } finally {
+        await bridge.close()
+        rmSync(tempDir, { recursive: true, force: true })
+      }
+    })
 })
