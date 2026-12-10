@@ -1,0 +1,38 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, createCharacter, type Action, type Plugin } from "../src/index.vibe"
+import { host } from "./support/kernel.vibe"
+
+it.live('A plugin registered while the previous version of the same name is still unloading waits for the teardown and then registers, instead of resolving successfully while the new version is silently dropped', () => effect {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: createCharacter({ name: "Eliza" }) }))
+  const action: Action = { name: "R25_ACT", description: "r25", similes: [], handler: async () => ({ success: true }), validate: async () => true }
+  const v1: Plugin = {
+    name: "r25-plugin",
+    description: "r25 v1",
+    actions: [{ ...action, description: "v1" }],
+    dispose: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    },
+  }
+  const v2: Plugin = {
+    name: "r25-plugin",
+    description: "r25 v2",
+    actions: [{ ...action, description: "v2" }],
+    init: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    },
+  }
+  try host(() => runtime.registerPlugin(v1))
+  assert.isTrue(runtime.plugins.some((plugin) => plugin.name === "r25-plugin"))
+  // Unload starts the teardown, which suspends inside the async dispose
+  // hook; the teardown entry is in the map from the unload call onward.
+  const unloading = runtime.unloadPlugin("r25-plugin")
+  try host(() => runtime.registerPlugin(v2))
+  const unloaded = try host(() => unloading)
+  assert.equal(unloaded?.pluginName, "r25-plugin")
+  assert.isTrue(runtime.plugins.some((plugin) => plugin === v2))
+  assert.isTrue(runtime.getPluginOwnership("r25-plugin")?.registeredPlugin === v2)
+  assert.deepEqual(
+    runtime.actions.filter((candidate) => candidate.name === "R25_ACT").map((candidate) => candidate.description),
+    ["v2"],
+  )
+})
