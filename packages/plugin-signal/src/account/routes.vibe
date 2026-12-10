@@ -49,7 +49,7 @@ schema MuteBody { readonly muted: boolean }
 schema ArchiveBody { readonly archived: boolean }
 schema RequestDecisionBody { readonly decision: RequestDecision }
 schema DisappearingBody { readonly seconds: SignalDisappearingTimerWire }
-const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: Schema.optionalKey(Schema.Array(NameText)) })
+const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: Schema.optionalKey(Schema.Array(NameText).check(Schema.isMaxLength(4))) })
 const ReplyBody = Schema.Struct({ chat: SignalChatIdWire, replyTo: Positive, text: NonEmptyText, key: OptionalKey })
 const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
 schema EditBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly text: NonEmptyText }
@@ -176,7 +176,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
         const b = try bodyOf(SendBody, input, "send")
         const text = b.text ?? ""
         const attachmentIds = b.attachmentIds ?? []
-        if (text.trim() === "" && attachmentIds.length === 0) throw invalid("send")
+        if ((text.trim() === "" && attachmentIds.length === 0) || new Set(attachmentIds).size !== attachmentIds.length) throw invalid("send")
         return try account.send(b.chat, text, b.key ?? "", attachmentIds)
       }),
     },

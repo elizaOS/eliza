@@ -12,11 +12,12 @@ import { signalAccountRoutes } from "../src/account/routes.vibe"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
+const OTHER_PEER_UUID = "660e8400-e29b-41d4-a716-446655440000"
 const TEST_TOKEN = "a".repeat(64)
 
 interface MockBridgeServer {
   readonly baseUrl: string
-  readonly requests: Array<{ readonly method: string; readonly path: string; readonly body?: Record<string, unknown> }>
+  readonly requests: Array<{ readonly method: string; readonly path: string; readonly query: string; readonly body?: Record<string, unknown> }>
   readonly state: {
     connected: boolean
     linking: boolean
@@ -24,8 +25,47 @@ interface MockBridgeServer {
     deviceId: number | null
     deviceName: string | null
     disconnectedWipes: number
+    failDisconnect: boolean
+    failNextSendMediaIncomplete: boolean
   }
   readonly close: () => Promise<void>
+}
+
+function mockSearchPayload(query: string): Record<string, unknown> {
+  const params = new URLSearchParams(query)
+  const q = params.get("q") ?? ""
+  const reqLimit = Math.max(1, Number(params.get("limit") ?? "25"))
+  const results = q === "scoped"
+    ? [
+      {
+        chatId: OTHER_PEER_UUID,
+        chatTitle: "Bob",
+        messageId: "sig-other-1",
+        senderId: OTHER_PEER_UUID,
+        senderName: "Bob",
+        text: "scoped match in Bob",
+        timestamp: 1700000008000,
+      },
+      {
+        chatId: PEER_UUID,
+        chatTitle: "Alice",
+        messageId: "sig-alice-scoped-2",
+        senderId: PEER_UUID,
+        senderName: "Alice",
+        text: "scoped match in Alice",
+        timestamp: 1700000007500,
+      },
+    ]
+    : [{
+      chatId: PEER_UUID,
+      chatTitle: "Alice",
+      messageId: "sig-1700000004000-1",
+      senderId: PEER_UUID,
+      senderName: "Alice",
+      text: "First hello",
+      timestamp: 1700000004000,
+    }]
+  return { ok: true, query: q, results: results.slice(0, reqLimit) }
 }
 
 async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<MockBridgeServer> {
@@ -37,6 +77,8 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
     deviceId: null,
     deviceName: "Alpha Phone",
     disconnectedWipes: 0,
+    failDisconnect: false,
+    failNextSendMediaIncomplete: false,
   }
   let port = 0
   const server = http.createServer((req, res) => {
@@ -65,7 +107,8 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
       const rawUrl = req.url ?? "/"
       const qIdx = rawUrl.indexOf("?")
       const path = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
-      requests.push({ method: req.method ?? "GET", path, ...(parsedBody === undefined ? {} : { body: parsedBody }) })
+      const query = qIdx >= 0 ? rawUrl.slice(qIdx + 1) : ""
+      requests.push({ method: req.method ?? "GET", path, query, ...(parsedBody === undefined ? {} : { body: parsedBody }) })
 
       if (req.method === "GET" && path === "/status") {
         sendJson(200, {
@@ -157,19 +200,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
         return
       }
       if (req.method === "GET" && path === "/search") {
-        sendJson(200, {
-          ok: true,
-          query: "hello",
-          results: [{
-            chatId: PEER_UUID,
-            chatTitle: "Alice",
-            messageId: "sig-1700000004000-1",
-            senderId: PEER_UUID,
-            senderName: "Alice",
-            text: "First hello",
-            timestamp: 1700000004000,
-          }],
-        })
+        sendJson(200, mockSearchPayload(query))
         return
       }
       if (req.method === "POST" && path === "/send") {
@@ -196,6 +227,11 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
       if (req.method === "POST" && path === "/send-media") {
         if (parsedBody?.chatId !== PEER_UUID) {
           sendJson(400, { ok: false, code: "INVALID_ARGUMENT", error: "Expected bare UUID chatId" })
+          return
+        }
+        if (state.failNextSendMediaIncomplete) {
+          state.failNextSendMediaIncomplete = false
+          sendJson(200, { ok: true, sent: false })
           return
         }
         const atts = Array.isArray(parsedBody.attachments) ? (parsedBody.attachments as Array<Record<string, unknown>>) : []
@@ -245,6 +281,10 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
         return
       }
       if (req.method === "POST" && path === "/disconnect") {
+        if (state.failDisconnect) {
+          sendJson(500, { ok: false, code: "INTERNAL_ERROR", error: "Bridge disconnect failed" })
+          return
+        }
         state.connected = false
         state.linking = false
         state.aci = null
@@ -271,6 +311,43 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
   }
 }
 
+function createRouteCaller(routes: ReturnType<typeof signalAccountRoutes>) {
+  return (
+    method: string,
+    path: string,
+    opts: {
+      readonly body?: unknown
+      readonly query?: ReadonlyArray<readonly [string, string]>
+      readonly parameters?: ReadonlyArray<readonly [string, string]>
+    } = {},
+  ) => {
+    const matched = routes.find((route) => route.method === method && route.path === path)
+    assert.ok(matched !== undefined, `Missing route ${method} ${path}`)
+    return matched.handler({
+      body: opts.body,
+      query: new Map(opts.query ?? []),
+      parameters: new Map(opts.parameters ?? []),
+      headers: new Map<string, string>(),
+      signal: new AbortController().signal,
+    })
+  }
+}
+
+async function openLoopbackHarness(baseUrl: string, sessionFile: string) {
+  const api = createAndroidLoopbackSignalApi(baseUrl, TEST_TOKEN, 10_000)
+  const account = await Effect.runPromise(openSignalAccount({
+    api,
+    sessionFile,
+    publish: () => undefined,
+    notices: undefined,
+  }))
+  const agent = await Effect.runPromise(openSignalAgent(account, () => undefined, {
+    show: () => Promise.resolve(),
+    withdraw: () => Promise.resolve(),
+  }))
+  return { api, account, callRoute: createRouteCaller(signalAccountRoutes(account, agent)) }
+}
+
 describe("Android loopback Signal bridge adapter", () => {
   it("routes link, status auto-restore, bidirectional UUIDs, caption-less media, large attachments, and disconnect with Bearer auth", async () => {
     const fourMiB = randomBytes(4 * 1024 * 1024)
@@ -279,37 +356,7 @@ describe("Android loopback Signal bridge adapter", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-loopback-"))
     const sessionFile = join(tempDir, "account-session.json")
     try {
-      const api = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
-      const account = await Effect.runPromise(openSignalAccount({
-        api,
-        sessionFile,
-        publish: () => undefined,
-        notices: undefined,
-      }))
-      const agent = await Effect.runPromise(openSignalAgent(account, () => undefined, {
-        show: () => Promise.resolve(),
-        withdraw: () => Promise.resolve(),
-      }))
-      const routes = signalAccountRoutes(account, agent)
-      const callRoute = (
-        method: string,
-        path: string,
-        opts: {
-          readonly body?: unknown
-          readonly query?: ReadonlyArray<readonly [string, string]>
-          readonly parameters?: ReadonlyArray<readonly [string, string]>
-        } = {},
-      ) => {
-        const matched = routes.find((route) => route.method === method && route.path === path)
-        assert.ok(matched !== undefined, `Missing route ${method} ${path}`)
-        return matched.handler({
-          body: opts.body,
-          query: new Map(opts.query ?? []),
-          parameters: new Map(opts.parameters ?? []),
-          headers: new Map<string, string>(),
-          signal: new AbortController().signal,
-        })
-      }
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, sessionFile)
 
       const startQrReply = await callRoute("POST", "/api/signal/account/sign-in/qr", { body: { deviceName: "Alpha Pixel" } })
       assert.strictEqual(startQrReply.status, 200)
@@ -419,6 +466,156 @@ describe("Android loopback Signal bridge adapter", () => {
 
       assert.strictEqual(bridge.requests.some((r) => r.path.startsWith("/v1/") || r.path.startsWith("/v2/")), false)
       assert.strictEqual(bridge.requests.some((r) => r.method === "POST" && r.path === "/send-media"), true)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps account SignedOut after forget or failed disconnect until explicit link restarts", async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-forget-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const { account, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "forget-session.json"))
+
+      const initialStatus = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((initialStatus.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+
+      bridge.state.failDisconnect = true
+      const signOutReply = await callRoute("POST", "/api/signal/account/sign-out", { body: {} })
+      assert.strictEqual(signOutReply.status, 200)
+      assert.strictEqual((signOutReply.body as { auth: { stage: string } }).auth.stage, "SignedOut")
+      assert.strictEqual(bridge.state.connected, true)
+
+      const afterFailedDisconnectStatus = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((afterFailedDisconnectStatus.body as { auth: { stage: string } }).auth.stage, "SignedOut")
+      await Effect.runPromise(account.restore())
+      assert.strictEqual((await Effect.runPromise(account.status())).auth.stage, "SignedOut")
+
+      bridge.state.failDisconnect = false
+      const forgetApi = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+      const forgetAccount = await Effect.runPromise(openSignalAccount({
+        api: forgetApi,
+        sessionFile: join(tempDir, "forget-direct.json"),
+        publish: () => undefined,
+        notices: undefined,
+      }))
+      await forgetApi.forget()
+      assert.strictEqual(bridge.state.connected, false)
+      assert.strictEqual(bridge.state.disconnectedWipes, 1)
+
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      await Effect.runPromise(forgetAccount.restore())
+      assert.strictEqual((await Effect.runPromise(forgetAccount.status())).auth.stage, "SignedOut")
+
+      const relinkQr = await callRoute("POST", "/api/signal/account/sign-in/qr", { body: { deviceName: "Alpha Pixel" } })
+      assert.strictEqual(relinkQr.status, 200)
+      assert.strictEqual((relinkQr.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryNaming")
+      const relinkedStatus = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((relinkedStatus.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it("enforces attachment limits, preserves staged media on incomplete send, rejects reply, normalizes uppercase UUIDs, and over-fetches scoped search", async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-edge-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+
+      const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "edge-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+
+      const upperSend = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID.toUpperCase()}`, text: "Uppercase ACI" },
+      })
+      assert.strictEqual(upperSend.status, 200)
+      assert.strictEqual((upperSend.body as { message?: { chat: string } }).message?.chat, `aci:${PEER_UUID}`)
+
+      const uploadReply = await callRoute("POST", "/api/signal/account/attachments", {
+        body: { mime: "image/png", base64: Buffer.from("png-bytes").toString("base64"), fileName: "shot.png" },
+      })
+      assert.strictEqual(uploadReply.status, 200)
+      const uploaded = uploadReply.body as { id: string }
+
+      const sendMediaCountBefore = bridge.requests.filter((r) => r.path === "/send-media").length
+      const tooManyRoute = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: ["a1", "a2", "a3", "a4", "a5"] },
+      })
+      assert.strictEqual(tooManyRoute.status, 400)
+
+      const duplicateRoute = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: [uploaded.id, uploaded.id] },
+      })
+      assert.strictEqual(duplicateRoute.status, 400)
+
+      const directController = new AbortController()
+      let dupErrCode = ""
+      try {
+        await api.send(`aci:${PEER_UUID}`, "", "", [uploaded.id, uploaded.id], directController.signal)
+      } catch (err) {
+        dupErrCode = (err as { code?: string }).code ?? ""
+      }
+      assert.strictEqual(dupErrCode, "INVALID_ARGUMENT")
+
+      let limitErrCode = ""
+      try {
+        await api.send(`aci:${PEER_UUID}`, "", "", ["a1", "a2", "a3", "a4", "a5"], directController.signal)
+      } catch (err) {
+        limitErrCode = (err as { code?: string }).code ?? ""
+      }
+      assert.strictEqual(limitErrCode, "INVALID_ARGUMENT")
+      assert.strictEqual(bridge.requests.filter((r) => r.path === "/send-media").length, sendMediaCountBefore)
+
+      bridge.state.failNextSendMediaIncomplete = true
+      const incompleteSend = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: [uploaded.id] },
+      })
+      assert.strictEqual(incompleteSend.status, 502)
+      assert.strictEqual((incompleteSend.body as { error?: { code: string } }).error?.code, "BRIDGE_MALFORMED_RESPONSE")
+
+      const stillStaged = await callRoute("GET", "/api/signal/account/attachments/{id}", {
+        parameters: [["id", uploaded.id]],
+      })
+      assert.strictEqual(stillStaged.status, 200)
+
+      const retrySend = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: [uploaded.id] },
+      })
+      assert.strictEqual(retrySend.status, 200)
+      assert.strictEqual((retrySend.body as { outcome: string }).outcome, "delivered")
+
+      const sendCountBeforeReply = bridge.requests.filter((r) => r.path === "/send").length
+      const replyRes = await callRoute("POST", "/api/signal/account/reply", {
+        body: { chat: `aci:${PEER_UUID}`, replyTo: 42, text: "Quoted text" },
+      })
+      assert.strictEqual(replyRes.status, 502)
+      assert.strictEqual((replyRes.body as { error?: { code: string } }).error?.code, "BRIDGE_UNSUPPORTED")
+      assert.strictEqual(bridge.requests.filter((r) => r.path === "/send").length, sendCountBeforeReply)
+
+      const scopedSearch = await callRoute("GET", "/api/signal/account/search", {
+        query: [["query", "scoped"], ["chat", `aci:${PEER_UUID}`], ["limit", "1"]],
+      })
+      assert.strictEqual(scopedSearch.status, 200)
+      const scopedBody = scopedSearch.body as { messages: Array<{ chat: string; text: string }> }
+      assert.strictEqual(scopedBody.messages.length, 1)
+      assert.strictEqual(scopedBody.messages[0]?.chat, `aci:${PEER_UUID}`)
+      assert.strictEqual(scopedBody.messages[0]?.text, "scoped match in Alice")
+      const scopedReq = bridge.requests.find((r) => r.path === "/search" && r.query.includes("q=scoped"))
+      assert.ok(scopedReq !== undefined && scopedReq.query.includes("limit=100"))
     } finally {
       await bridge.close()
       rmSync(tempDir, { recursive: true, force: true })
