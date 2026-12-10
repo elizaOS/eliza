@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
+import { vi  } from "vitest"
+ import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
@@ -621,4 +622,45 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it("staged attachments expire after STAGED_ATTACHMENT_TTL_MS on send and getAttachment", async () =>  {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-ttl-"))
+  try {
+      bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "ttl-session.json"))
+    const ready = await callRoute("GET", "/api/signal/account/status")
+    assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+    const stagedBase64 = Buffer.from("ttl-attachment-bytes").toString("base64")
+    const uploadReply = await callRoute("POST", "/api/signal/account/attachments", {
+      body: { mime: "image/png", base64: stagedBase64, fileName: "ttl.png" },
+    })
+    assert.strictEqual(uploadReply.status, 200)
+    const uploaded = uploadReply.body as { id: string }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const expiredSend = await callRoute("POST", "/api/signal/account/send", {
+        body: { chat: `aci:${PEER_UUID}`, text: "", attachmentIds: [uploaded.id] },
+      })
+      const sendError = expiredSend.body as { error?: { code?: string } }
+      assert.strictEqual(expiredSend.status, 404)
+      assert.strictEqual(sendError.error?.code, "ATTACHMENT_NOT_FOUND")
+      const expiredGet = await callRoute("GET", "/api/signal/account/attachments/{id}", {
+        parameters: [["id", uploaded.id]],
+      })
+      const expiredBody = expiredGet.body as { base64?: string }
+      assert.strictEqual(expiredGet.status, 404)
+      assert.notStrictEqual(expiredBody.base64, stagedBase64)
+    } finally {
+      vi.useRealTimers()
+    }
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
 })
+  })
