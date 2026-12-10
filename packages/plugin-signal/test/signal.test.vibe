@@ -46,14 +46,22 @@ module nodeHttp {
   }
 
   /** @throws {never} */
-  export function recordingBridge(): RecordingBridge {
+  export function recordingBridge(delayReactionMs = 0): RecordingBridge {
     const requests: string[] = []
     const server: Server = createServer((req, res) => {
-      requests.push(`${req.method ?? ""} ${req.url ?? ""}`)
-      res.writeHead(200, { "Content-Type": "application/json" })
-      res.end("{}")
+      let body = ""
+      req.on("data", (chunk) => { body += chunk })
+      req.on("end", () => {
+        requests.push(`${req.method ?? ""} ${req.url ?? ""}`)
+        const reply = () => {
+          res.writeHead(200, { "Content-Type": "application/json" })
+          res.end("{}")
+        }
+        if (delayReactionMs > 0 && body.includes('"reaction"')) setTimeout(reply, delayReactionMs)
+        else reply()
+      })
     })
-    return {
+return {
       requests,
       listen: () => new Promise<number>((resolve) => {
         server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port))
@@ -228,13 +236,35 @@ it.effect("HTTP Signal backend never delivers a reaction for an unknown message"
   const api = createSignalServiceHttpApi(`http://127.0.0.1:${port}`)
   const signal = AbortSignal.timeout(5000)
   const unknown = try Effect.result(tryPromise(() => api.react("chat-1", 999999, "👍", signal)))
+  const unknownRemove = try Effect.result(tryPromise(() => api.react("chat-1", 999999, "", signal)))
   const sent = try tryPromise(() => api.send("chat-1", "hello", "k1", [], signal))
   const reacted = try tryPromise(() => api.react("chat-1", sent.id, "👍", signal)))
   try Effect.try(() => {
     assert.strictEqual(unknown._tag, "Failure")
+    assert.strictEqual(unknownRemove._tag, "Failure")
     assert.strictEqual(bridge.requests.length, 2)
     assert.strictEqual(reacted.reactions.length, 1)
     assert.strictEqual(reacted.reactions[0]?.emoji, "👍")
+  })
+  try tryPromise(() => bridge.close())
+})
+it.effect("HTTP Signal backend keeps messages that arrive during a reaction", effect () => {
+  const bridge = recordingBridge(300)
+  const port = try tryPromise(() => bridge.listen())
+  const api = createSignalServiceHttpApi(`http://127.0.0.1:${port}`)
+  const signal = AbortSignal.timeout(5000)
+  const first = try tryPromise(() => api.send("chat-1", "first", "k1", [], signal))
+  const pair = try tryPromise(() => Promise.all([
+    api.react("chat-1", first.id, "👍", signal),
+    (async () => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+      return api.send("chat-1", "second-arriving-during-put", "k2", [], signal)
+    })(),
+  ]))
+  const found = try tryPromise(() => api.search("second-arriving-during-put", "chat-1", "", 10))
+  try Effect.try(() => {
+    assert.strictEqual(pair[0].reactions.length, 1)
+    assert.strictEqual(found.messages.length, 1)
   })
   try tryPromise(() => bridge.close())
 })
