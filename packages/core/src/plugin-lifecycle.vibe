@@ -1280,14 +1280,21 @@ function installPluginOwnership(runtime: RuntimeWithPluginLifecycle): void {
   const originalRegisterPlugin = runtime.registerPlugin.bind(runtime)
 
   const registrations = new Map<string, Promise<void>>()
-  runtime.registerPlugin = ((plugin: Plugin) =>
-    shareUntilSettled(
+  const teardowns = new Map<string, Promise<PluginOwnership | null>>()
+  runtime.registerPlugin = ((plugin: Plugin) => {
+    const inFlightTeardown = teardowns.get(plugin.name)
+    if (inFlightTeardown) {
+      return inFlightTeardown.then(
+        () => runtime.registerPlugin(plugin),
+        () => runtime.registerPlugin(plugin),
+      )
+    }
+    return shareUntilSettled(
       registrations,
       plugin.name,
       registerWithOwnership(runtime, originalRegisterPlugin, plugin),
-    )) as typeof runtime.registerPlugin
-
-  const teardowns = new Map<string, Promise<PluginOwnership | null>>()
+    )
+  }) as typeof runtime.registerPlugin
   const unloadOnce = (pluginName: string): Promise<PluginOwnership | null> => {
     const inFlight = teardowns.get(pluginName)
     if (inFlight) return inFlight
