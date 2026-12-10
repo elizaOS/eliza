@@ -203,11 +203,11 @@ function getPendingPluginOwnership(
   }
   return runtime.__elizaPendingPluginOwnership
 }
+
 type RuntimeDeferredConnectorRegistration =
   | { kind: "messageConnectors"; registration: MessageConnectorRegistration }
   | { kind: "postConnectors"; registration: PostConnectorRegistration }
   | { kind: "sendHandler"; source: string; handler: RuntimeSendHandler }
-
 
 const deferredConnectorRegistrations = new WeakMap<
   PluginOwnership,
