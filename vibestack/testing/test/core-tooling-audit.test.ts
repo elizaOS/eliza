@@ -129,6 +129,21 @@ describe("redact.ts secret leak and DAG fixes", () => {
     expect(findSecrets(line).length).toBeGreaterThanOrEqual(4);
     expect(findSecrets(scrubbed)).toEqual([]);
   });
+
+  it("redacts and flags a secret param in first position of a form-encoded body", () => {
+    const body = "session_token=VAL987654321&token_count=42&author=ada";
+    const scrubbed = redactStringSecrets(body);
+    expect(scrubbed).not.toContain("VAL987654321");
+    expect(scrubbed).toContain("token_count=42");
+    expect(scrubbed).toContain("author=ada");
+    expect(findSecrets(body).length).toBeGreaterThanOrEqual(1);
+    expect(findSecrets(scrubbed)).toEqual([]);
+
+    const cookie = "session_token=VAL987654321; Path=/; HttpOnly";
+    expect(redactStringSecrets(cookie)).not.toContain("VAL987654321");
+    expect(redactStringSecrets(cookie)).toContain("; Path=/");
+    expect(findSecrets(cookie).length).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe("eslint.ts security, bypass, and false-positive fixes", () => {

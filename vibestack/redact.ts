@@ -119,7 +119,7 @@ const EVM_PRIVATE_KEY_RE = /\b(?:0x)?[0-9a-fA-F]{64}\b/g;
 const SOLANA_KEYPAIR_CONTEXT_RE = /(?:keypair|secret|private)/i;
 
 const INLINE_ABSOLUTE_URL_RE = /\b(?:https?|wss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|ftps?|sftp|ldaps?|smtps?):\/\/[^\s"'`<>()]+/gi;
-const INLINE_SECRET_PARAM_RE = /([?&#])([A-Za-z0-9_.%~-]+)=([^&#\s"'`<>]+)/g;
+const INLINE_SECRET_PARAM_RE = /(^|[?&#\s;])([A-Za-z0-9_.%~-]+)=([^&#;\s"'`<>]+)/g;
 
 const VALID_VOLATILE_KINDS = new Set<string>([
   "uuid",
