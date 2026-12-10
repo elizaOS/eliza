@@ -1100,10 +1100,10 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
       const seen = new Set<string>()
       for (const item of rawList) {
         const itemRecord = asRecord(item)
-          const rawId = readStr(itemRecord, "id") ?? readStr(itemRecord, "chat")
-            if (rawId !== undefined && state.declinedChats.has(normalizeWireChatId(rawId))) continue
-              const chat = decodeBridgeChat(item, state)
-                if (chat !== undefined && !seen.has(chat.chat)) {
+      const rawId = readStr(itemRecord, "id") ?? readStr(itemRecord, "chat")
+    if (rawId !== undefined && state.declinedChats.has(normalizeWireChatId(rawId))) continue
+  const chat = decodeBridgeChat(item, state)
+if (chat !== undefined && !seen.has(chat.chat)) {
           seen.add(chat.chat)
           decoded.push(chat)
         }
