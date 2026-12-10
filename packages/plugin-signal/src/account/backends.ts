@@ -602,6 +602,7 @@ interface LoopbackState {
   chats: Map<string, SignalChat>
   bridgeChatIds: Map<string, string>
   chatOverlays: Map<string, LoopbackChatOverlay>
+  declinedChats: Set<string>
   messages: Map<string, SignalMessage[]>
   stagedAttachments: Map<string, StagedLoopbackAttachment>
   safetyNumbers: Map<string, SignalSafetyNumber>
@@ -954,6 +955,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.chats.clear()
     state.bridgeChatIds.clear()
     state.chatOverlays.clear()
+    state.declinedChats.clear()
     state.messages.clear()
     state.stagedAttachments.clear()
     state.safetyNumbers.clear()
@@ -1097,8 +1099,11 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
       const decoded: SignalChat[] = []
       const seen = new Set<string>()
       for (const item of rawList) {
-        const chat = decodeBridgeChat(item, state)
-        if (chat !== undefined && !seen.has(chat.chat)) {
+        const itemRecord = asRecord(item)
+          const rawId = readStr(itemRecord, "id") ?? readStr(itemRecord, "chat")
+            if (rawId !== undefined && state.declinedChats.has(normalizeWireChatId(rawId))) continue
+              const chat = decodeBridgeChat(item, state)
+                if (chat !== undefined && !seen.has(chat.chat)) {
           seen.add(chat.chat)
           decoded.push(chat)
         }
@@ -1110,11 +1115,17 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
     },
     async chat(chat, signal) {
       const wire = normalizeWireChatId(chat)
+      if (state.declinedChats.has(wire)) return undefined
       const cached = state.chats.get(wire)
       if (cached !== undefined) return cached
       const body = await bridgeJson("GET", "/chats?limit=200", undefined, signal).catch(() => undefined)
       if (body !== undefined && Array.isArray(body.chats)) {
-        for (const item of body.chats) decodeBridgeChat(item, state)
+        for (const item of body.chats) {
+          const itemRecord = asRecord(item)
+          const rawId = readStr(itemRecord, "id") ?? readStr(itemRecord, "chat")
+          if (rawId !== undefined && state.declinedChats.has(normalizeWireChatId(rawId))) continue
+          decodeBridgeChat(item, state)
+        }
       }
       return state.chats.get(wire)
     },
@@ -1165,6 +1176,7 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
       else {
         state.chats.delete(wire)
         state.messages.delete(wire)
+        state.declinedChats.add(wire)
       }
       emit({ kind: "changed", chat: wire })
       return Promise.resolve()
@@ -1423,6 +1435,7 @@ export function createAndroidLoopbackSignalApi(baseUrl: string, bearerToken: str
     chats: new Map(),
     bridgeChatIds: new Map(),
     chatOverlays: new Map(),
+    declinedChats: new Set(),
     messages: new Map(),
     stagedAttachments: new Map(),
     safetyNumbers: new Map(),
