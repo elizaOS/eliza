@@ -897,7 +897,7 @@ export function logModelCall(
     spanMeta.reasoningTokens = reasoningTokens
   }
   recordInferenceSpan(`model:${modelType}`, elapsedTime, spanMeta)
-  if (modelType !== ModelType.TEXT_EMBEDDING) {
+  if (modelType !== ModelType.TEXT_EMBEDDING && modelType !== ModelType.PII_SCRUB) {
     setInferenceModelProvider(resolvedProvider)
   }
   const responseValue = Array.isArray(response) && response.every((x) => typeof x === "number")
@@ -913,8 +913,8 @@ export function logModelCall(
       body: {
         modelType,
         modelKey,
-        prompt: promptContent ?? undefined,
-        systemPrompt,
+        prompt: modelType === ModelType.PII_SCRUB ? undefined : (promptContent ?? undefined),
+        systemPrompt: modelType === ModelType.PII_SCRUB ? undefined : systemPrompt,
         runId: core.runtime.getCurrentRunId(),
         timestamp: Date.now(),
         executionTime: elapsedTime,
@@ -1943,7 +1943,7 @@ effect function finishCallbackStream(
     result.current,
     request.modelParams,
   )
-  if (String(modelType) !== ModelType.TEXT_EMBEDDING) {
+  if (String(modelType) !== ModelType.TEXT_EMBEDDING && String(modelType) !== ModelType.PII_SCRUB) {
     try recordUseModelTrajectory(core, {
       ...trajectoryOf(run, attempt, request, elapsedTime),
       result: result.current,
@@ -2014,7 +2014,7 @@ effect function finishResult(
   const undeliveredStream = stream.shouldStream
     && !stream.handlerDelivered
     && isTextStreamResult(result.current as object)
-  if (String(modelType) !== ModelType.TEXT_EMBEDDING && !undeliveredStream) {
+  if (String(modelType) !== ModelType.TEXT_EMBEDDING && String(modelType) !== ModelType.PII_SCRUB && !undeliveredStream) {
     try recordUseModelTrajectory(core, {
       ...trajectoryOf(run, attempt, request, elapsedTime),
       result: result.current,

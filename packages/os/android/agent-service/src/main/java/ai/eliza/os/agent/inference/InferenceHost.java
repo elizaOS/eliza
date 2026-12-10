@@ -571,19 +571,29 @@ public final class InferenceHost {
     String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
     String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
     byte[] utf8 = wellFormed(request.optString("text", ""));
-    float routeThreshold = (float) request.optDouble("routeThreshold", 0.0);
+    double defaultRouteThreshold = (routerFile != null && !routerFile.isEmpty()) ? 0.35 : 0.0;
+    float routeThreshold = (float) request.optDouble("routeThreshold", defaultRouteThreshold);
     float nerThreshold = (float) request.optDouble("nerThreshold", 0.35);
     boolean recallFirst = !"argmax".equals(request.optString("mode", "recall_first"));
     synchronized (piiLock) {
       openPiiLocked(file, sha256, routerFile, routerSha256);
       try {
         String raw = engine.scanPii(pii, utf8, routeThreshold, nerThreshold, recallFirst);
-        if (raw == null) throw new Refusal("FAILED", "the PII model returned no scan result");
+        if (raw == null) {
+          closePiiLocked();
+          throw new Refusal("FAILED", "the PII model returned no scan result");
+        }
         JSONObject parsed = new JSONObject(raw);
-        if (!parsed.optBoolean("ok", false)) throw new Refusal("FAILED", "the PII model returned an invalid scan result");
+        if (!parsed.optBoolean("ok", false)) {
+          closePiiLocked();
+          throw new Refusal("FAILED", "the PII model returned an invalid scan result");
+        }
         return parsed.toString();
       } catch (IllegalArgumentException rejected) {
         throw new Refusal("FAILED", "the PII model rejected the input");
+      } catch (JSONException malformed) {
+        closePiiLocked();
+        throw new Refusal("FAILED", "the PII model returned malformed JSON");
       } catch (RuntimeException | LinkageError failure) {
         closePiiLocked();
         throw new Refusal("UNAVAILABLE", "the PII model failed");

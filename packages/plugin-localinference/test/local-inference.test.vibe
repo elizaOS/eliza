@@ -13,7 +13,7 @@ import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
-import { PII_ROUTER_ENABLED_SETTING } from "../src/pii.vibe"
+import { createLocalPiiRecognizer, PII_ROUTER_ENABLED_SETTING } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
@@ -562,6 +562,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
         },
       ],
     }))
+    const loggedCalls: unknown[] = []
     runtime.registerDatabaseAdapter({
       isReady: async () => true,
       initialize: async () => undefined,
@@ -576,7 +577,9 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
       createRoomParticipants: async (ids: string[]) => ids,
       getAllWorlds: async () => [],
       getWorlds: async () => [],
-      createLogs: async () => undefined,
+      createLogs: async (logs: unknown[]) => {
+        loggedCalls.push(...logs)
+      },
     } as never)
     try promise(() => runtime.initialize({ skipMigrations: true }))
     try promise(() => runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE))
@@ -636,6 +639,20 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
+    const scrubLogs = loggedCalls.filter((entry) => (entry as { type?: string }).type === `useModel:${ModelType.PII_SCRUB}`)
+    for (const entry of scrubLogs) {
+      assert.isUndefined((entry as { body?: { prompt?: unknown } }).body?.prompt)
+    }
+
+    const dynamicModels = try openLocalModels(state, testCatalog)
+    const dynamicRecognizer = createLocalPiiRecognizer(dynamicModels, engine)
+    try dynamicModels.assign("PiiDetectorSlot", undefined)
+    assert.deepStrictEqual(try promise(() => dynamicRecognizer.recognize("Patient Nadia")), [])
+    assert.strictEqual(dynamicRecognizer.cacheSize, 0)
+    try dynamicModels.assign("PiiDetectorSlot", "model4")
+    const afterAssign = try promise(() => dynamicRecognizer.recognize("Patient Nadia"))
+    assert.strictEqual(afterAssign.some((span) => span.value === "Nadia"), true)
+    try dynamicModels.close()
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })

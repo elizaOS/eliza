@@ -139,6 +139,8 @@ public final class InferenceHostTest {
     AtomicInteger contextCloses = new AtomicInteger();
     AtomicInteger piiCloses = new AtomicInteger();
     AtomicInteger failNextPii = new AtomicInteger();
+    AtomicInteger malformedNextPii = new AtomicInteger();
+    float[] seenRouteThreshold = new float[] {-1f};
 
     InferenceNative fakeEngine = new InferenceNative() {
       @Override public boolean available() { return true; }
@@ -150,15 +152,17 @@ public final class InferenceHostTest {
       @Override public boolean piiReady() { return true; }
       @Override public long openPii(String detectorFile, String routerFile) { return 303L; }
       @Override public void closePii(long session) { piiCloses.incrementAndGet(); }
-      @Override public String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, int mode) {
+      @Override public String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, boolean recallFirst) {
+        seenRouteThreshold[0] = routeThreshold;
         if (failNextPii.getAndSet(0) == 1) throw new IllegalStateException("pii boom");
+        if (malformedNextPii.getAndSet(0) == 1) return "{not-json";
         piiEntered.countDown();
         try {
           if (!releasePii.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("timed out waiting");
         } catch (InterruptedException interrupted) {
           Thread.currentThread().interrupt();
         }
-        return "{\"routed\":true,\"spans\":[{\"kind\":\"GIVEN_NAME\",\"value\":\"Alice\",\"startByte\":0,\"endByte\":5,\"score\":0.95}]}";
+        return "{\"ok\":true,\"routed\":true,\"spans\":[{\"kind\":\"GIVEN_NAME\",\"value\":\"Alice\",\"startByte\":0,\"endByte\":5,\"score\":0.95}]}";
       }
       @Override public boolean synthesisReady(String speechBundle) { return true; }
       @Override public boolean transcriptionReady(String speechBundle) { return true; }
@@ -169,6 +173,13 @@ public final class InferenceHostTest {
       @Override public boolean endOfTurnReady(long context) { return false; }
       @Override public float endOfTurn(long context, byte[] utf8) { return 0f; }
     };
+
+    File router = new File(root, "bert-router.gguf");
+    byte[] routerContents = "pinned-pii-router".getBytes(StandardCharsets.UTF_8);
+    try (FileOutputStream out = new FileOutputStream(router)) {
+      out.write(routerContents);
+    }
+    String routerDigest = sha256Hex(routerContents);
 
     AtomicLong now = new AtomicLong(1000L);
     InferenceHost host = new InferenceHost("test-pii-socket", root.getAbsolutePath(), root, fakeEngine, 0L, 1000, now::get);
@@ -198,12 +209,31 @@ public final class InferenceHostTest {
       assertTrue(piiAnswer.getBoolean("ok"));
       assertTrue(piiAnswer.getBoolean("routed"));
       assertEquals(1, piiAnswer.getJSONArray("spans").length());
+      assertEquals(0.0f, seenRouteThreshold[0], 0.001f);
+
+      JSONObject routerReq = new JSONObject()
+          .put("file", detector.getAbsolutePath())
+          .put("sha256", digest)
+          .put("routerFile", router.getAbsolutePath())
+          .put("routerSha256", routerDigest)
+          .put("text", "Alice");
+      JSONObject routerAnswer = new JSONObject(host.answer(InferencePolicy.Op.SCAN_PII, routerReq, null));
+      assertTrue(routerAnswer.getBoolean("ok"));
+      assertEquals(0.35f, seenRouteThreshold[0], 0.001f);
+
+      malformedNextPii.set(1);
+      JSONObject malformedPii = new JSONObject(host.answer(InferencePolicy.Op.SCAN_PII, piiReq, null));
+      assertFalse(malformedPii.getBoolean("ok"));
+      assertEquals("FAILED", malformedPii.getString("code"));
+      int closesAfterMalformed = piiCloses.get();
+      assertTrue(closesAfterMalformed >= 2);
+      assertEquals(0, contextCloses.get());
 
       failNextPii.set(1);
       JSONObject failedPii = new JSONObject(host.answer(InferencePolicy.Op.SCAN_PII, piiReq, null));
       assertFalse(failedPii.getBoolean("ok"));
       assertEquals("UNAVAILABLE", failedPii.getString("code"));
-      assertEquals(1, piiCloses.get());
+      assertEquals(closesAfterMalformed + 1, piiCloses.get());
       assertEquals(0, contextCloses.get());
 
       host.release("test");
@@ -211,6 +241,7 @@ public final class InferenceHostTest {
     } finally {
       releasePii.countDown();
       pool.shutdownNow();
+      router.delete();
       detector.delete();
       root.delete();
     }

@@ -405,10 +405,18 @@ public final class LocalInferenceCoordinator {
         activeEmbeddingStatusLabel = "idle"
     }
 
-    /// Aborts any active generation streams and unloads BOTH resident chat and embedding models from unified memory.
+    /// Unloads ONLY the dedicated PII model, keeping any active chat or embedding model resident.
+    public func unloadPii() async {
+        await piiEngine.unload()
+        loadedPiiInfo = nil
+        activePiiStatusLabel = "idle"
+    }
+
+    /// Aborts any active generation streams and unloads resident chat, embedding, and PII models from unified memory.
     public func unload() async {
         await unloadChat()
         await unloadEmbedding()
+        await unloadPii()
     }
 
     /// Unloads (if active in its corresponding slot) and deletes an installed or partially downloaded model from disk.
@@ -421,6 +429,9 @@ public final class LocalInferenceCoordinator {
         }
         if loadedEmbeddingInfo?.modelId == entry.id {
             await unloadEmbedding()
+        }
+        if loadedPiiInfo?.modelId == entry.id {
+            await unloadPii()
         }
         try await downloader.delete(modelId: entry.id)
     }

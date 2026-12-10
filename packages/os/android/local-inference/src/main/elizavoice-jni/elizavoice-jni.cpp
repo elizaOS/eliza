@@ -2416,7 +2416,8 @@ jstring nativePiiScanUtf8(
         for (size_t i = 0; i < res.n_route_scores; ++i) {
             if (i > 0) json.push_back(',');
             char num[32];
-            std::snprintf(num, sizeof(num), "%.6f", res.route_scores[i]);
+            const float score = std::isfinite(res.route_scores[i]) ? res.route_scores[i] : 0.0f;
+            std::snprintf(num, sizeof(num), "%.6f", score);
             json += num;
         }
         json.push_back(']');
@@ -2432,7 +2433,8 @@ jstring nativePiiScanUtf8(
         json += ",\"startByte\":" + std::to_string(s.start_byte);
         json += ",\"endByte\":" + std::to_string(s.end_byte);
         char scoreBuf[32];
-        std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", s.score);
+        const float spanScore = std::isfinite(s.score) ? s.score : 0.0f;
+        std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", spanScore);
         json += ",\"score\":";
         json += scoreBuf;
         json.push_back('}');

@@ -152,7 +152,19 @@ export function createLocalPiiRecognizer(
   }
   return new CachingEntityRecognizer(inner, {
     maxEntries: options.maxCacheEntries,
-    cacheKeyPrefix: `${options.routerEnabled === true ? "r1" : "r0"}:${options.mode ?? DEFAULT_SCAN_MODE}:${options.nerThreshold ?? DEFAULT_NER_THRESHOLD}`,
+    cacheKeyPrefix: () => {
+      const detector = Effect.runSync(models.piiDetectorModel())
+      if (detector === undefined) return null
+      const router = options.routerEnabled === true ? Effect.runSync(models.piiRouterModel()) : undefined
+      return [
+        detector.model.name,
+        router?.model.name ?? "",
+        options.routerEnabled === true ? "r1" : "r0",
+        options.routeThreshold ?? "def",
+        options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+        options.mode ?? DEFAULT_SCAN_MODE,
+      ].join(":")
+    },
   })
 }
 
