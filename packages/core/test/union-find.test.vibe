@@ -8,5 +8,5 @@ it("identityGroups: UnionFind terminates on NaN members (spec/core/identityGroup
   assert.isTrue(sets.connected(Number.NaN, Number.NaN));
   assert.strictEqual(sets.componentOf(Number.NaN).length, 1);
   sets.union(Number.NaN, 1);
-    assert.isTrue(sets.connected(Number.NaN, 1));
+  assert.isTrue(sets.connected(Number.NaN, 1));
 });
