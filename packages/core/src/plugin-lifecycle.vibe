@@ -1291,6 +1291,13 @@ function installPluginOwnership(runtime: RuntimeWithPluginLifecycle): void {
   const unloadOnce = (pluginName: string): Promise<PluginOwnership | null> => {
     const inFlight = teardowns.get(pluginName)
     if (inFlight) return inFlight
+    const pendingRegistration = registrations.get(pluginName)
+    if (pendingRegistration) {
+      return pendingRegistration.then(
+        () => unloadOnce(pluginName),
+        () => unloadOnce(pluginName),
+      )
+    }
     const ownership = getPluginOwnershipStore(runtime).get(pluginName)
     if (!ownership) return Promise.resolve(null)
     return shareUntilSettled(
