@@ -275,7 +275,7 @@ export function isSecretHeaderName(name: string): boolean {
 }
 
 function isSecretParamName(name: string): boolean {
-  let decoded = name;
+  let decoded: string;
   try {
     decoded = decodeURIComponent(name.replaceAll("+", " "));
   } catch {
