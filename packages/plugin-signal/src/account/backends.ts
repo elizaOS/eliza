@@ -403,7 +403,7 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
     },
     async react(chat, message, emoji, signal) {
             const target = (state.messages.get(chat) ?? []).find((m) => m.id === message)
-                    if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
+      if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")      
           await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
             const rows = state.messages.get(chat) ?? []
             const current = rows.find((m) => m.id === message) ?? target
