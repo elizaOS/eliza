@@ -28,7 +28,7 @@ module node {
   import { createHash, randomUUID } from "node:crypto"
   import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
-  import { isAbsolute, join, relative, resolve } from "node:path"
+  import { isAbsolute, join, relative, resolve, sep } from "node:path"
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
@@ -68,7 +68,7 @@ module node {
     if (allowedRoot !== undefined) {
       const root = await realpath(allowedRoot)
       const rel = relative(root, resolved)
-      if (rel.startsWith("..") || isAbsolute(rel)) {
+      if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         throw new Error("Local video path is outside the allowed directory.")
       }
     }

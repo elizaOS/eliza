@@ -59,6 +59,7 @@ module node {
     readonly dir: string
     readonly cacheDir: string
     readonly localClip: string
+    readonly dotDotClip: string
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
     readonly listCacheEntries: () => Promise<readonly string[]>
@@ -68,6 +69,7 @@ module node {
     const dir = await mkdtemp(join(tmpdir(), "eliza-video-local-"))
     const cacheDir = join(dir, "cache")
     const localClip = join(dir, "sample.mp4")
+    const dotDotClip = join(dir, "..clip.mp4")
     const countFile = join(dir, "ffmpeg-count.txt")
     const failFlag = join(dir, "ffmpeg-fail.txt")
     const { PATH: previousPath } = process.env
@@ -86,12 +88,14 @@ module node {
     ].join("\n")
     try {
       await writeFile(localClip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(dotDotClip, Buffer.from("dot-dot-clip-bytes"))
       await writeFile(join(dir, "ffmpeg"), fakeFfmpeg, { mode: 0o700 })
       process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
       await run({
         dir,
         cacheDir,
         localClip,
+        dotDotClip,
         ffmpegCalls: async () => {
           try {
             return Number((await readFile(countFile, "utf8")).trim())
@@ -190,6 +194,8 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         await env.setFfmpegFail(false)
         const downloaded = await service.downloadVideo(env.localClip)
         assert.strictEqual(new TextDecoder().decode(downloaded), "fake-mp4-payload-bytes")
+        const dotDotDownloaded = await service.downloadVideo(env.dotDotClip)
+        assert.strictEqual(new TextDecoder().decode(dotDotDownloaded), "dot-dot-clip-bytes")
 
         const [convertedA, convertedB] = await Promise.all([
           service.convertMedia(env.localClip, "wav"),
